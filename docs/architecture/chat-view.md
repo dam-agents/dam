@@ -24,6 +24,7 @@ It also opens the Agent's [browser](browser-panel.md) and [processes](agent-proc
 Rename and Add editors show only to a viewer whose Agent Permissions allow them.
 Delete and Leave are not here: they are in the **Agent actions** menu of the Agent's sidebar row and Home card ([home feed](home-feed.md)).
 *New chat* sits at the other end of the header, and on an empty chat it puts the cursor in the composer.
+The header keeps its layout while the Agent runs and while it idles: its status, such as the running count, never moves the agent menu or *New chat*.
 
 ### The composer
 
