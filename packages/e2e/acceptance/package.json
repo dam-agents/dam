@@ -1,16 +1,18 @@
 {
-  "name": "e2e-playwright",
+  "name": "e2e-acceptance",
   "version": "0.0.1",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@playwright/test": "^1.65.1",
-    "@trpc/client": "^11.31.0",
-    "@trpc/server": "^11.31.0",
+    "@playwright/test": "^1.65.0",
+    "@trpc/client": "^11.25.2",
+    "@trpc/server": "^11.25.2",
     "api-server-api": "workspace:*",
-    "platform-ui": "workspace:*"
+    "playwright-bdd": "9.2.1"
   },
   "devDependencies": {
+    "@cucumber/gherkin": "39.1.0",
+    "@cucumber/messages": "32.3.1",
     "@types/node": "^26.6.6",
     "dev-config": "workspace:*",
     "typescript": "^6.0.3"
