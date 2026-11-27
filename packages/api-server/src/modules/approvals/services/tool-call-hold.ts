@@ -21,6 +21,7 @@ import {
   type ToolAccessRefusal,
 } from "../domain/tool-access-refusal.js";
 import { type HoldWaiters, waitForVerdict } from "./held-verdict.js";
+import { takeAllowOnce } from "./allow-once.js";
 import type { AgentIdentityResolver } from "./ext-authz-gate.js";
 import {
   type EgressAttendance,
@@ -122,6 +123,7 @@ export function createToolCallHold(deps: {
   waiters?: HoldWaiters;
   toolCallLabels: ToolCallLabels;
   holdSeconds: number;
+  allowOnceOutlivesClient?: boolean;
 }): ToolCallHold {
   return {
     async hold({ identity, via, method, path, toolCall, signal }) {
@@ -185,10 +187,9 @@ export function createToolCallHold(deps: {
         toolCall.arguments,
       );
       const holdMs = deps.holdSeconds * 1000;
-      const approved = await deps.repo.consumeAllowOnce({
+      const approved = await takeAllowOnce(deps, {
         agentId: identity.agentId,
         shape: { type: "mcp_tool_call", key },
-        answeredSince: new Date(Date.now() - holdMs),
       });
       if (approved) {
         log("info", "egress.decision", {

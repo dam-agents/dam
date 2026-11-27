@@ -183,6 +183,7 @@ Until the app is moved, the working status still shows through the older assista
 
 `apiServer.slackOwnerRequests.enabled` (default on) lets a request of an addressed Slack turn that needs the owner's approval wait for an owner who has linked Slack, instead of being refused at once ([owner requests in Slack](architecture/slack-owner-requests.md)).
 Off gives every owner the behavior from before: such a request is refused at once and waits for the owner in the app.
+The agent's instructions then say nothing about Slack, an approve once lets through only the requests that wait on it and a tool call sent again before its approval expires, and a harness prompt that nobody watches waits ten minutes.
 
 ### Connecting a workspace
 

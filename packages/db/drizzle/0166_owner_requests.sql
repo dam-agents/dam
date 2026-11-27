@@ -18,6 +18,8 @@ CREATE TABLE "owner_request_cards" (
 	"message_ts" text,
 	"posted_at" timestamp with time zone,
 	"threads" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"buttons" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"agent_name" text,
 	"last_change" timestamp with time zone DEFAULT now() NOT NULL,
 	"sealed_at" timestamp with time zone,
 	"closed_at" timestamp with time zone,
@@ -30,6 +32,14 @@ CREATE TABLE "owner_request_dismissals" (
 	"host" text NOT NULL,
 	"until" timestamp with time zone NOT NULL,
 	CONSTRAINT "owner_request_dismissals_owner_sub_agent_id_host_pk" PRIMARY KEY("owner_sub","agent_id","host")
+);
+--> statement-breakpoint
+CREATE TABLE "owner_request_list_buttons" (
+	"owner_sub" text NOT NULL,
+	"key" text NOT NULL,
+	"request_ids" jsonb NOT NULL,
+	"drawn_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "owner_request_list_buttons_owner_sub_key_pk" PRIMARY KEY("owner_sub","key")
 );
 --> statement-breakpoint
 CREATE TABLE "owner_request_mutes" (

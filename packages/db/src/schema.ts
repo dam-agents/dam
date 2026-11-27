@@ -256,6 +256,15 @@ export const ownerRequestCards = pgTable(
     messageTs: text("message_ts"),
     postedAt: timestamp("posted_at", { withTimezone: true }),
     threads: jsonb("threads").notNull().default([]),
+    /* UNIT_BOUNDARY_DESCRIPTION: the request ids of each answer button of the
+     * card's last drawing, by the short key the button's value carries, so a
+     * click answers exactly the requests the card showed and a value stays
+     * within Slack's 2,000 characters. */
+    buttons: jsonb("buttons").notNull().default({}),
+    /* UNIT_BOUNDARY_DESCRIPTION: the agent's display name at the card's last
+     * drawing, so the card can still name the agent once a deletion removed
+     * the agent's own record. */
+    agentName: text("agent_name"),
     lastChange: timestamp("last_change", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -306,6 +315,23 @@ export const ownerRequestDismissals = pgTable(
   (table) => [
     primaryKey({ columns: [table.ownerSub, table.agentId, table.host] }),
   ],
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the request ids each answer button of an owner's
+ * `/approvals` list names, by the short key the button's value carries. The
+ * list is a private message with no card behind it, so its drawings are kept
+ * per owner for a day; a click answers exactly the requests the list showed. */
+export const ownerRequestListButtons = pgTable(
+  "owner_request_list_buttons",
+  {
+    ownerSub: text("owner_sub").notNull(),
+    key: text("key").notNull(),
+    requestIds: jsonb("request_ids").notNull(),
+    drawnAt: timestamp("drawn_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.ownerSub, table.key] })],
 );
 
 export const ownerRequestMutes = pgTable("owner_request_mutes", {

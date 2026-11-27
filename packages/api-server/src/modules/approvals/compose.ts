@@ -135,6 +135,8 @@ interface ComposeApprovalsSystemDeps {
   };
   wrapperFrameSender: WrapperFrameSender;
   holdSeconds: number;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an approve once outlives the client that asked, for a hold window after the answer; off keeps the rule from before owner requests in Slack. */
+  allowOnceOutlivesClient: boolean;
   platformAllowedAuthorities: readonly string[];
   waitingRuleSpeaksFor: WaitingRuleSpeaksFor;
   promotionRulesOf: (
@@ -179,6 +181,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
       cardReach: deps.cardReach,
       waiters,
       holdSeconds: deps.holdSeconds,
+      allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
       ...deps.webSearch,
     }),
     toolAccess: createToolAccessGate({
@@ -186,6 +189,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     }),
     toolCallLabels: deps.toolCallLabels,
     holdSeconds: deps.holdSeconds,
+    allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
     platformAllowedAuthorities: deps.platformAllowedAuthorities,
     waitingRuleSpeaksFor: deps.waitingRuleSpeaksFor,
   });

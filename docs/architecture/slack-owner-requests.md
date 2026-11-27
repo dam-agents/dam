@@ -19,19 +19,20 @@ A press moves its turn from the addressed count to the released count, and the m
 The network gate, the web-search gate and the MCP tool-call hold call one decision, after the agent's own rules and the sub-agent refusal.
 It gives each request a verdict (hold or refuse) and a **route**, which says how the request reaches its owner:
 
-1. an addressed Slack turn is open and the owner can get cards → hold, route `turn`;
-2. a released Slack turn is open → refuse, route `background`, also while someone has the agent open, so a retry after "Don't wait" does not wait again;
-3. a channel turn is open and nobody is attached → refuse, route `background`;
-4. a web search of a scheduled session, and the owner cannot get cards → refuse, route `background`;
+1. a web search of a scheduled session → refuse, route `background`, as before this feature, also while a Slack turn of the agent is open, because the search names its own session;
+2. an addressed Slack turn is open and the owner can get cards → hold, route `turn`;
+3. a released Slack turn is open → refuse, route `background`, also while someone has the agent open, so a retry after "Don't wait" does not wait again;
+4. a channel turn is open and nobody is attached → refuse, route `background`;
 5. otherwise → hold, route `background`.
 
 A channel turn with nobody attached refuses because nobody there can answer: the owner may be absent, and the conversation's other members are not the owner.
-A refused request still files its approval for the owner, and records in which kind of conversation it was refused; retries join that one approval, and no in-session prompt goes out, because the clients that would read it are absent.
+A refused request still files its approval for the owner, and records where it was refused, a kind of conversation or a scheduled run; retries join that one approval, and no in-session prompt goes out, because the clients that would read it are absent.
 The attendance reads cover every api-server replica and fail toward attended, so losing them degrades to an ordinary hold rather than a silent denial.
 An agent whose rules allow everything never reaches the decision, because nothing it requests is unmatched.
 The gate cannot tell which session sent a network or MCP request, so while an addressed Slack turn runs, a schedule's request of the same agent also gets the `turn` route.
 
 **The owner can get cards** when the owner has a Slack identity link in a workspace whose install is on record with an active credential, has not [turned the cards off](#turning-cards-off), and the operator has not turned the feature off ([configuration](../configuration.md)); otherwise every request behaves as before this feature.
+A link that names no workspace counts only while exactly one install is active, because only then can a card find its workspace.
 
 ## Route, raise and expiry
 
@@ -60,11 +61,13 @@ A released request was not denied: each gate answers it with a neutral refusal t
 An approve once lets every request that waits on the approval through.
 For network and web search, every such request marks the approval used; when nobody waits, the next identical request within a hold window of the answer uses it, once.
 An MCP approve once serves exactly one call, as before.
+With the operator switch off, an approve once keeps the rule from before this feature: it lets through the requests that wait on it, and only a tool call sent again before its approval expires can use it later.
 
 ## What the agent reads
 
 On an addressed Slack turn of an owner who can get cards, the turn's instructions say that such a request goes to the owner in Slack and waits while the tool waits, and that a request that ends without an answer was not denied: the agent finishes without the step and tells the person who asked that the thread will say when the owner allows it.
 For an owner without a Slack link, the agent also says that the owner can answer such requests from Slack after linking with the login command; for an owner who turned the cards off, that the owner does not take such requests in Slack now.
+With the operator switch off, the agent reads the text from before this feature, which does not mention Slack.
 
 ## Cards
 
@@ -78,7 +81,8 @@ Agent-written text never reaches Slack as markup, and host, Connection and agent
 Placing runs on the channels leader, one owner at a time, so requests that arrive together join one card.
 The card is recorded before it is posted, so a post that failed can be posted later.
 A join from a thread the turn card does not name yet, or a background row that starts to wait, posts the card again when the old post is more than five minutes old, so Slack notifies the owner once more; any other join edits the card silently.
-A turn card that cannot be posted for a lasting reason, such as a missing scope or a direct message that cannot open, denies its waiting requests at once, so no thread waits for a card that never comes.
+When no workspace of the owner can post the turn card for a lasting reason, such as a missing scope or a direct message that cannot open, the platform denies the card's waiting requests at once, so no thread waits for a card that never comes.
+While one workspace shows the card, or can still show it after a passing error, the requests keep waiting.
 Every card post carries message metadata that marks it as a card: history reads drop such posts, and the app's own posts are never turns, so an agent bound to the owner's direct message never reads or answers a card.
 
 ## When background cards go out
@@ -112,6 +116,7 @@ An agent's own rule proposal gets no row, because it holds nothing.
 
 A harness can still stop to ask before a tool call while nobody watches its session, as Bob does before a write into `~/.bob`: in a schedule fire, a sub-agent run, or a chat that nobody has open.
 The runtime reports such a prompt with the time it will wait, which is the hold window for a permission prompt ([sessions](sessions.md#prompt-delivery)), and the approval gets the `background` route and that time as its expiry.
+With the operator switch off, the api-server names no wait, so the runtime keeps its ten minutes, as before this feature.
 An older runtime names no time and waits ten minutes, so the approval expires then.
 The runtime reports how each prompt ended, and that report expires the approval when the wait ends; the platform's own expiry sweep leaves such an approval for a day after its expiry, because the runtime starts a new wait when someone opens the session and leaves without answering.
 The prompt is a row of the agent's background card under the same timing: the agent and the harness's own title of the call, the kind of session, the call's input cut at about 2,500 characters, the deadline, and one button for each option the harness offered (Allow once, Always allow, Deny, Always deny).
@@ -134,6 +139,9 @@ A press first takes the turn out of the addressed count, so its later requests a
 Only the owner answers in Slack: a click counts only when the clicking Slack user's identity link resolves to the request's owner, and anyone else gets a private note that only the owner can answer.
 Editors answer in the web, and their answer shows on the card.
 A click goes through the same approvals service as an answer in the web, run as the owner, so the first answer counts wherever it comes from; a click on a request that is already settled gets a private "Already answered".
+A card button's value carries a short key, and each drawing of the card stores the requests of every key, so a click answers exactly the requests the card showed and a value stays within Slack's 2,000 characters.
+A button of an earlier drawing whose requests the card no longer shows gets a private note to use the card as it is now.
+The [approvals list](#the-approvals-list) keys its buttons the same way, and keeps each owner's list drawings for a day, so a list on the owner's screen answers what it showed; a click on an older list asks to run the list again.
 Every click redraws the cards of the requests it answered from those requests, so a card shows the real outcome even where Slack shows no private note.
 The verdict records the owner as who decided, and its audit line names the Slack user and workspace that clicked.
 A click never posts a message, so a direct message bound to an Agent through the DM Bridge starts no turn from it.
@@ -151,7 +159,7 @@ A turn card that names one thread and shows at least two waiting network or web-
 On a background card, every network request to one host shares one row, and every web search shares another: "Blocked on <host>", its paths with their query strings while they wait (up to five, then how many more), how many times the agent was blocked there today, and the expiry of the newest waiting request.
 Allow once and Deny answer every waiting request of the row.
 
-A row whose request expired, or that the gate refused at once, is a **rule row**: it offers only the rule buttons, because nobody waits on it, and a refused row says where it was refused, such as "Refused at once in a Slack channel".
+A row whose request expired, or that the gate refused at once, is a **rule row**: it offers only the rule buttons, because nobody waits on it, and a refused row says where it was refused, such as "Refused at once in a Slack channel" or "Refused at once in a scheduled run".
 A rule verdict writes the same rule as the web, also on an expired request.
 "Always deny…" writes the web's deny rule for each path of the row, and Slack asks to confirm it first; so does a rule that restarts the agent's network access, which the card checks against the agent's current rules when it is drawn.
 A rule that clashes with an existing rule of the opposite verdict changes nothing, and the owner is sent to the app.
@@ -173,11 +181,18 @@ Each settled item writes one `owner_request.card_settled` log line: how and wher
 
 A turn card with no waiting row is sealed: it takes no new rows, so the next Slack-turn request opens a new card.
 It closes at once when none of its rows offers a rule, else 24 hours after its last change; a call card closes once its call settled, and a background card closes when nothing on it waits and its last change is 24 hours old.
+A change is a row that joins, leaves or settles; a redraw, a repost or a change of a thread's line does not count, so a card that keeps being redrawn still closes.
 An owner linked in several workspaces has a card in each, and every settle edits all of them.
 `/dam logout` closes the owner's cards in that workspace with "Slack was unlinked: answer in the app"; their requests stay pending on Home.
+Deleting an agent first edits each of its open cards that has a post, once and in every workspace: the card says that the agent was deleted and that nothing waits there any more, and it has no buttons.
+The line in each thread of a turn card then says that the wait ended.
+The edit reads no request and names the agent as the card last drew it, so it works after the agent's approvals are gone; a failed edit is logged and does not stop the deletion.
+Then the platform deletes the agent's cards and dismissals, with its approvals.
 
 A sweep on the channels leader every 30 seconds repairs what a lost event or a leader change missed: it posts a card row that has no post after a minute, places a waiting routed request that no open card holds, settles items whose request settled, applies the close rules, and deletes ended dismissals.
-It reads only open cards and the routed requests of the last hold window, through an index on the route, so it never scans every approval.
+It reads only open cards and, of the routed requests of the last hold window, those of owners who can get cards that no open card holds yet, through an index on the route, so it never scans every approval.
+So the batch of requests it reads holds only requests that still need a card, and older requests that never get one cannot crowd out a newer one.
+With the operator switch off, the sweep does not run; a card that was open then still changes when its requests settle.
 A Slack error leaves an item as it was, and the sweep tries it again until its card closes.
 
 ## The approvals list

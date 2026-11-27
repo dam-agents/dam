@@ -21,6 +21,7 @@ import {
 } from "../domain/web-search-refusal.js";
 import { decodedUtf8 } from "../domain/check-body.js";
 import { type HoldWaiters, waitForVerdict } from "./held-verdict.js";
+import { takeAllowOnce } from "./allow-once.js";
 import type { AgentIdentityResolver } from "./ext-authz-gate.js";
 import {
   type EgressAttendance,
@@ -83,6 +84,7 @@ export interface CreateWebSearchGateDeps {
   rules: WebSearchRules;
   sessions: ScheduledSessions;
   holdSeconds: number;
+  allowOnceOutlivesClient?: boolean;
 }
 
 const PASS: WebSearchGateOutcome = { pass: true };
@@ -190,10 +192,9 @@ export function createWebSearchGate(
         request.query !== null
           ? `query:${sha256(request.query)}`
           : `body:${sha256(body.bytes)}`;
-      const usedOnce = await deps.repo.consumeAllowOnce({
+      const usedOnce = await takeAllowOnce(deps, {
         agentId: identity.agentId,
         shape: { type: "web_search", key },
-        answeredSince: new Date(Date.now() - holdMs),
       });
       if (usedOnce) {
         log("info", input, {

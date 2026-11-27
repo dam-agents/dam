@@ -176,6 +176,7 @@ export interface ChannelManager {
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
   settleOwnerRequest(approvalId: string): Promise<void>;
   ownerRequestSweep(): Promise<void>;
+  ownerRequestAgentDeleted(agentId: string): Promise<void>;
   placeOwnerQuestion(runId: string): Promise<{ placed: number }>;
   settleOwnerQuestion(runId: string): Promise<void>;
   readThread(
@@ -249,6 +250,7 @@ const METHOD_NAMES = [
   "ownerRequestWaitChanged",
   "settleOwnerRequest",
   "ownerRequestSweep",
+  "ownerRequestAgentDeleted",
   "placeOwnerQuestion",
   "settleOwnerQuestion",
   "notifyPerson",
@@ -328,6 +330,7 @@ const rpcArgSchemas: Record<ChannelRpcRequest["method"], z.ZodTypeAny> = {
   ownerRequestWaitChanged: z.tuple([z.string()]),
   settleOwnerRequest: z.tuple([z.string()]),
   ownerRequestSweep: z.tuple([]),
+  ownerRequestAgentDeleted: z.tuple([z.string()]),
   placeOwnerQuestion: z.tuple([z.string()]),
   settleOwnerQuestion: z.tuple([z.string()]),
   readThread: forInstance.rest(z.unknown()),
@@ -422,6 +425,7 @@ const rpcResponseSchemas: Record<ChannelRpcRequest["method"], z.ZodTypeAny> = {
   ownerRequestWaitChanged: z.null(),
   settleOwnerRequest: z.null(),
   ownerRequestSweep: z.null(),
+  ownerRequestAgentDeleted: z.null(),
   placeOwnerQuestion: z.object({ placed: z.number() }),
   settleOwnerQuestion: z.null(),
   readThread: z.union([threadResultSchema, z.object({ error: z.string() })]),
@@ -701,6 +705,10 @@ export function createChannelManager(deps: {
     },
     ownerRequestSweep: async () => {
       await deps.slackWorker?.ownerRequestSweep();
+      return null;
+    },
+    ownerRequestAgentDeleted: async (agentId: string) => {
+      await deps.slackWorker?.ownerRequestAgentDeleted(agentId);
       return null;
     },
     placeOwnerQuestion: (runId: string) =>
@@ -992,6 +1000,12 @@ export function createChannelManager(deps: {
     async ownerRequestSweep() {
       await dispatch("ownerRequestSweep", [], () =>
         explicitHandlers.ownerRequestSweep(),
+      );
+    },
+
+    async ownerRequestAgentDeleted(agentId) {
+      await dispatch("ownerRequestAgentDeleted", [agentId], () =>
+        explicitHandlers.ownerRequestAgentDeleted(agentId),
       );
     },
 

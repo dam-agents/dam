@@ -156,7 +156,7 @@ function startOfDay(now: Date): Date {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the approvals module gives the Slack cards of owner requests: a view of one routed request in the platform's own words, the refusal of a `turn` request whose card cannot reach its owner (denied as the system, so the thread does not wait for a card that never comes), whether any held request still waits for an answer, the routed requests that still wait, bounded by age, for the sweep, and every pending request of one owner, newest first, as the web's approvals list has them.
+// UNIT_BOUNDARY_DESCRIPTION: what the approvals module gives the Slack cards of owner requests: a view of one routed request in the platform's own words, the refusal of a `turn` request whose card cannot reach its owner (denied as the system, so the thread does not wait for a card that never comes), whether any held request still waits for an answer, the routed requests that still wait, bounded by age, of the owners who can get cards and not yet on a card, for the sweep, and every pending request of one owner, newest first, as the web's approvals list has them.
 export function createOwnerRequestPorts(deps: {
   repo: Pick<
     ApprovalsRepository,
@@ -337,7 +337,12 @@ export function createOwnerRequestPorts(deps: {
       return (await deps.waiters.count(id)) > 0;
     },
 
-    waiting(input: { since: Date; limit: number }): Promise<string[]> {
+    waiting(input: {
+      since: Date;
+      limit: number;
+      ownerSubs: readonly string[];
+      excluding: readonly string[];
+    }): Promise<string[]> {
       return deps.repo.listPendingRouted(input);
     },
 

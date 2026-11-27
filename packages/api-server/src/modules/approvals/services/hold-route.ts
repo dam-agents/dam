@@ -32,7 +32,7 @@ const REFUSAL_PLACES: readonly RefusedIn[] = [
   "unknown",
 ];
 
-// UNIT_BOUNDARY_DESCRIPTION: reads what the shared hold decision needs for one request and decides it. A read that fails counts toward holding, as before: no addressed or released turn, no reach, and someone attending. A refused request carries where it was refused: a released turn is always a Slack turn, and a channel turn nobody attends names its kind, Slack first.
+// UNIT_BOUNDARY_DESCRIPTION: reads what the shared hold decision needs for one request and decides it. A read that fails counts toward holding, as before: no addressed or released turn, no reach, and someone attending. A refused request carries where it was refused: a released turn is always a Slack turn, a scheduled web search names the schedule, and a channel turn nobody attends names its kind, Slack first.
 export async function routeHold(
   deps: { attendance: EgressAttendance; cardReach: OwnerCardReach },
   input: {
@@ -66,6 +66,7 @@ export async function routeHold(
   });
   const refusedIn = await match(decision.basis)
     .with("released-turn", async (): Promise<RefusedIn> => "slack")
+    .with("scheduled-web-search", async (): Promise<RefusedIn> => "schedule")
     .with("unattended-channel-turn", async () => {
       const kinds = await deps.attendance
         .channelTurnKinds(input.attendee)
@@ -74,7 +75,6 @@ export async function routeHold(
     })
     .with(
       "addressed-turn",
-      "scheduled-web-search",
       "hold",
       async (): Promise<RefusedIn | undefined> => undefined,
     )

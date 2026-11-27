@@ -8,6 +8,7 @@ import {
   lt,
   lte,
   ne,
+  notInArray,
   or,
   sql,
   type Db,
@@ -72,8 +73,13 @@ export interface ApprovalsRepository {
     agentId: string;
     key: string;
   }): Promise<PendingApprovalRow | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the ids of routed approvals that still wait and have not expired, filed since a time, oldest first and at most `limit`, for the sweep that keeps the owner's Slack cards true. */
-  listPendingRouted(input: { since: Date; limit: number }): Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the ids of routed approvals that still wait and have not expired, filed since a time by one of `ownerSubs` and not in `excluding`, oldest first and at most `limit`, for the sweep that keeps the owner's Slack cards true. The sweep passes the owners who can get cards and the requests already on a card, so the batch holds only requests that still need a card, and a newer request is not crowded out by older ones that never will. */
+  listPendingRouted(input: {
+    since: Date;
+    limit: number;
+    ownerSubs: readonly string[];
+    excluding: readonly string[];
+  }): Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: how many approvals of one type an agent filed since a time, in every state: for a network request only those of one host, for a web search all of them. A request that joined a waiting approval filed none, so it does not count. */
   countSince(input: {
     agentId: string;
@@ -81,10 +87,15 @@ export interface ApprovalsRepository {
     host: string | null;
     since: Date;
   }): Promise<number>;
-  /* UNIT_BOUNDARY_DESCRIPTION: uses up one approve once, so a request the client sent again after it gave up can pass once. By shape, it takes the oldest unused approve once of that request (a network request by host, port, method and path; a web search or a tool call by its key) answered after `answeredSince`, so an answer stays usable for a hold window after it was given; by id, it takes that approval, for the held request it released. It returns the id it used, or null when there was none to use, such as when another request got there first. */
+  /* UNIT_BOUNDARY_DESCRIPTION: uses up one approve once, so a request the client sent again after it gave up can pass once. By shape, it takes the oldest unused approve once of that request (a network request by host, port, method and path; a web search or a tool call by its key) answered after `answeredSince`, so an answer stays usable for a hold window after it was given; with `unexpired`, only one whose approval has not reached its expiry. By id, it takes that approval, for the held request it released. It returns the id it used, or null when there was none to use, such as when another request got there first. */
   consumeAllowOnce(
     target:
-      | { agentId: string; shape: AllowOnceShape; answeredSince: Date }
+      | {
+          agentId: string;
+          shape: AllowOnceShape;
+          answeredSince: Date;
+          unexpired?: boolean;
+        }
       | { id: string },
   ): Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: moves a waiting request to the `turn` route and gives it a new expiry, when a request of an addressed Slack turn joins it. A route is never lowered, so a row already on `turn` is left as it is; it returns whether the row changed. */
@@ -372,7 +383,8 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
       return rows.length ? toPendingRow(rows[0] as RawPending) : null;
     },
 
-    async listPendingRouted({ since, limit }) {
+    async listPendingRouted({ since, limit, ownerSubs, excluding }) {
+      if (ownerSubs.length === 0) return [];
       const rows = await db
         .select({ id: pendingApprovals.id })
         .from(pendingApprovals)
@@ -382,6 +394,10 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
             eq(pendingApprovals.status, "pending"),
             sql`${pendingApprovals.createdAt} >= ${since.toISOString()}::timestamptz`,
             sql`${pendingApprovals.expiresAt} > now()`,
+            inArray(pendingApprovals.ownerSub, [...ownerSubs]),
+            excluding.length > 0
+              ? notInArray(pendingApprovals.id, [...excluding])
+              : undefined,
           ),
         )
         .orderBy(asc(pendingApprovals.createdAt))
@@ -426,6 +442,9 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
                     eq(pendingApprovals.agentId, target.agentId),
                     sameShape(target.shape),
                     sql`${pendingApprovals.resolvedAt} > ${target.answeredSince.toISOString()}::timestamptz`,
+                    target.unexpired
+                      ? sql`${pendingApprovals.expiresAt} > now()`
+                      : undefined,
                   ),
                 )
                 .orderBy(asc(pendingApprovals.createdAt))

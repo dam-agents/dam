@@ -1065,7 +1065,9 @@ export async function bootstrap() {
     namespace: config.namespace,
     damSkill,
     mcpToolTimeoutSeconds: config.approvalHoldSeconds,
-    permissionWaitMs: config.approvalHoldSeconds * 1000,
+    ...(config.slackOwnerRequests
+      ? { permissionWaitMs: config.approvalHoldSeconds * 1000 }
+      : {}),
     bullConnection,
     agentRunningPort: {
       isRunning: (agentId) => agentsRepo.isReady(agentId),
@@ -2257,10 +2259,14 @@ export async function bootstrap() {
         },
         pendingOAuthFlows: pendingSlackOAuthFlows,
         getInstanceOwner: (agentId) => agentsRepo.getOwner(agentId),
-        ownerRequestReach: async (agentId) => {
-          const owner = await agentsRepo.getOwner(agentId);
-          return owner ? ownerCardReach.reachOf(owner) : "unlinked";
-        },
+        ...(config.slackOwnerRequests
+          ? {
+              ownerRequestReach: async (agentId: string) => {
+                const owner = await agentsRepo.getOwner(agentId);
+                return owner ? ownerCardReach.reachOf(owner) : "unlinked";
+              },
+            }
+          : {}),
         ownerDisplayName: (sub) => userDirectory.resolveDisplayNameBySub(sub),
         templateDescription: async (id) =>
           (await templatesRepo.readSpec(id))?.spec.description ?? null,
@@ -2503,6 +2509,7 @@ export async function bootstrap() {
     },
     wrapperFrameSender,
     holdSeconds: config.approvalHoldSeconds,
+    allowOnceOutlivesClient: config.slackOwnerRequests,
     platformAllowedAuthorities: objectStoreAgentUrl
       ? [
           `${objectStoreAgentUrl.hostname}:${objectStoreAgentUrl.port || (objectStoreAgentUrl.protocol === "https:" ? 443 : 80)}`,
@@ -2518,9 +2525,11 @@ export async function bootstrap() {
     placeQuestion: (runId) => channelManager.placeOwnerQuestion(runId),
     settleQuestion: (runId) => channelManager.settleOwnerQuestion(runId),
   });
-  await periodicJobs.register("owner-request-sweep", 30_000, () =>
-    channelManager.ownerRequestSweep(),
-  );
+  if (config.slackOwnerRequests)
+    await periodicJobs.register("owner-request-sweep", 30_000, () =>
+      channelManager.ownerRequestSweep(),
+    );
+  else await periodicJobs.retire("owner-request-sweep");
   if (slackAppTokens) {
     const renewAppToken = slackAppTokens.renew;
     await periodicJobs.register("slack-token-renew", 10 * 60_000, () =>
@@ -2695,6 +2704,21 @@ export async function bootstrap() {
       name: "pending-approvals",
       listAgentIds: () => listPendingApprovalAgentIds(db),
       cleanup: createApprovalsCleanupHook(db),
+    },
+    {
+      name: "owner-request-cards",
+      listAgentIds: () => ownerRequestCards.listAgentIds(),
+      cleanup: async (agentId: string) => {
+        await channelManager
+          .ownerRequestAgentDeleted(agentId)
+          .catch((err: unknown) =>
+            getLogger().warn(
+              { agentId, error: formatError(err) },
+              "owner_request.agent_deleted_failed",
+            ),
+          );
+        await ownerRequestCards.deleteForAgent(agentId);
+      },
     },
     {
       name: "spend-limits",

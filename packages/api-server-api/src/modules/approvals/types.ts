@@ -16,8 +16,9 @@ export type ApprovalVerdict = "allow_once" | "allow" | "deny_once" | "deny";
 // UNIT_BOUNDARY_DESCRIPTION: how a held or refused request reaches its owner. `turn` is a request of an addressed Slack turn, whose owner gets a card at once while the person who asked waits; `background` is every other request a gate files, held or refused, which reaches the owner later. A route is set when the gate files the request and is never lowered.
 export type OwnerRoute = "turn" | "background";
 
-// UNIT_BOUNDARY_DESCRIPTION: the kind of conversation a channel turn ran in when a gate refused its request at once, because nobody could answer it there; `unknown` when the turn's attendance was written before it recorded its kind.
-export type RefusedIn = "slack" | "telegram" | "artifact" | "unknown";
+// UNIT_BOUNDARY_DESCRIPTION: where a gate refused a request at once, because nobody could answer it there: the kind of conversation a channel turn ran in, `unknown` when the turn's attendance was written before it recorded its kind, or `schedule` for a web search of a scheduled run.
+export type RefusedIn =
+  "slack" | "telegram" | "artifact" | "unknown" | "schedule";
 
 interface ExtAuthzPayload {
   kind: "ext_authz";

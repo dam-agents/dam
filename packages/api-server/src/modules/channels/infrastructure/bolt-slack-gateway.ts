@@ -829,6 +829,7 @@ export function createBoltSlackGateway(
         ...(args.oldest ? { oldest: args.oldest } : {}),
         ...(args.latest ? { latest: args.latest } : {}),
         ...(args.inclusive ? { inclusive: true } : {}),
+        include_all_metadata: true,
       });
       const self = await selfOf(args.teamId);
       return {
@@ -885,6 +886,7 @@ export function createBoltSlackGateway(
           ...(args.oldest ? { oldest: args.oldest } : {}),
           ...(args.latest ? { latest: args.latest } : {}),
           ...(cursor ? { cursor } : {}),
+          include_all_metadata: true,
         });
         newestFirst.push(
           ...(history.messages ?? [])

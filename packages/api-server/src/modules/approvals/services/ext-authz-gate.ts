@@ -25,6 +25,7 @@ import {
 import type { ModelCallBody, WebSearchGate } from "./web-search-gate.js";
 import type { ToolAccessGate } from "./tool-access-gate.js";
 import { createToolCallHold, type ToolCallLabels } from "./tool-call-hold.js";
+import { takeAllowOnce } from "./allow-once.js";
 
 export type ExtAuthzVerdict = "allow" | "deny";
 
@@ -135,6 +136,7 @@ interface CreateExtAuthzGateDeps {
   toolAccess: ToolAccessGate;
   toolCallLabels: ToolCallLabels;
   holdSeconds: number;
+  allowOnceOutlivesClient?: boolean;
   platformAllowedAuthorities: readonly string[];
   waitingRuleSpeaksFor: WaitingRuleSpeaksFor;
 }
@@ -430,10 +432,9 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       const attendee = identity.own?.parentAgentId ?? identity.agentId;
       const nonDefaultPort = port === (tls ? 443 : 80) ? undefined : port;
       const holdMs = deps.holdSeconds * 1000;
-      const usedOnce = await deps.repo.consumeAllowOnce({
+      const usedOnce = await takeAllowOnce(deps, {
         agentId: identity.agentId,
         shape: { type: "ext_authz", host, port: nonDefaultPort, method, path },
-        answeredSince: new Date(Date.now() - holdMs),
       });
       if (usedOnce) {
         securityLog("info", "egress.decision", {

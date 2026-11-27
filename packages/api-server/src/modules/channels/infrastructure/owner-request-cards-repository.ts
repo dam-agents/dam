@@ -2,11 +2,17 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   eq,
+  gte,
+  identityLinks,
+  inArray,
   isNull,
+  or,
   ownerRequestCardItems,
   ownerRequestCards,
   ownerRequestDismissals,
+  ownerRequestListButtons,
   ownerRequestMutes,
+  slackInstalls,
   sql,
   type Db,
 } from "db";
@@ -25,6 +31,7 @@ export interface OwnerCard {
   messageTs: string | null;
   postedAt: Date | null;
   threads: OwnerCardThread[];
+  agentName: string | null;
   lastChange: Date;
   createdAt: Date;
   sealedAt: Date | null;
@@ -68,6 +75,21 @@ export interface OwnerRequestCardsRepository {
     posted: { dmChannel: string; messageTs: string; postedAt: Date },
   ): Promise<void>;
   setThreads(cardId: string, threads: OwnerCardThread[]): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the card before it goes to Slack: the request ids of each answer button by its key, which replace those of the drawing before, and the agent's name as drawn. */
+  setDrawn(
+    cardId: string,
+    drawn: { buttons: Record<string, string[]>; agentName: string },
+  ): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the request ids that a button of the card's last drawing names by its key, also on a closed card; null when the card or the key is gone, such as after the card was drawn again without that button. */
+  buttonRequests(cardId: string, key: string): Promise<string[] | null>;
+  openCardsOfAgent(agentId: string): Promise<OwnerCard[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the owner's approvals list: the request ids of each answer button by its key, kept for a day from the last drawing that showed them, so an older list on the owner's screen still answers what it showed. Keys of an earlier day go. */
+  saveListButtons(
+    ownerSub: string,
+    buttons: Record<string, string[]>,
+  ): Promise<void>;
+  listButtonRequests(ownerSub: string, key: string): Promise<string[] | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: records a change of the card's rows: a row joined, left or settled. Only such a change restarts the 24 hours after which a card that nothing waits on closes; a redraw, a post or a thread's line does not, so a card that keeps being redrawn still closes. */
   touch(cardId: string): Promise<void>;
   setItemState(
     cardId: string,
@@ -98,6 +120,12 @@ export interface OwnerRequestCardsRepository {
     agentId: string;
     since: Date;
   }): Promise<number>;
+  listAgentIds(): Promise<string[]>;
+  deleteForAgent(agentId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: every owner who can get cards, read in one query for the sweep: a Slack link in a workspace whose install is active, or a link with no workspace while exactly one install is active, and cards not turned off. It is the same rule as the owner's reach, so the sweep reads only the requests that a card can reach. */
+  ownersWhoGetCards(): Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the requests that joined an open card since a time, so the sweep does not read them again as requests that still need a card. */
+  placedSince(since: Date): Promise<string[]>;
 }
 
 type CardRow = typeof ownerRequestCards.$inferSelect;
@@ -113,13 +141,14 @@ function toCard(row: CardRow): OwnerCard {
     messageTs: row.messageTs,
     postedAt: row.postedAt,
     threads: (row.threads as OwnerCardThread[] | null) ?? [],
+    agentName: row.agentName,
     lastChange: row.lastChange,
     createdAt: row.createdAt,
     sealedAt: row.sealedAt,
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the owner's request cards in Slack and what each one holds. One open turn card and one open background card exist per owner, agent and workspace, which a unique index holds even when two placements race; a request is an item of a card until the card closes. A card's row is written before its post, so a post that fails leaves a row the sweep can post later. A dismissal keeps new background rows of one agent and host off the owner's cards until it ends. A sealed card stays open for its buttons but takes no new rows, so the next request opens a new card.
+// UNIT_BOUNDARY_DESCRIPTION: the owner's request cards in Slack and what each one holds. One open turn card and one open background card exist per owner, agent and workspace, which a unique index holds even when two placements race; a request is an item of a card until the card closes. A card's row is written before its post, so a post that fails leaves a row the sweep can post later. A dismissal keeps new background rows of one agent and host off the owner's cards until it ends. A sealed card stays open for its buttons but takes no new rows, so the next request opens a new card. Deleting an agent deletes its cards, their items and its dismissals.
 export function createOwnerRequestCardsRepository(
   db: Db,
 ): OwnerRequestCardsRepository {
@@ -241,15 +270,94 @@ export function createOwnerRequestCardsRepository(
     async setPosted(cardId, posted) {
       await db
         .update(ownerRequestCards)
-        .set({ ...posted, lastChange: new Date() })
+        .set(posted)
         .where(eq(ownerRequestCards.id, cardId));
     },
 
     async setThreads(cardId, threads) {
       await db
         .update(ownerRequestCards)
-        .set({ threads, lastChange: new Date() })
+        .set({ threads })
         .where(eq(ownerRequestCards.id, cardId));
+    },
+
+    async setDrawn(cardId, drawn) {
+      await db
+        .update(ownerRequestCards)
+        .set(drawn)
+        .where(eq(ownerRequestCards.id, cardId));
+    },
+
+    async buttonRequests(cardId, key) {
+      const rows = await db
+        .select({ buttons: ownerRequestCards.buttons })
+        .from(ownerRequestCards)
+        .where(eq(ownerRequestCards.id, cardId))
+        .limit(1);
+      const ids = (rows[0]?.buttons as Record<string, unknown> | undefined)?.[
+        key
+      ];
+      return Array.isArray(ids) && ids.every((id) => typeof id === "string")
+        ? (ids as string[])
+        : null;
+    },
+
+    async saveListButtons(ownerSub, buttons) {
+      await db
+        .delete(ownerRequestListButtons)
+        .where(
+          and(
+            eq(ownerRequestListButtons.ownerSub, ownerSub),
+            sql`${ownerRequestListButtons.drawnAt} < now() - interval '1 day'`,
+          ),
+        );
+      const rows = Object.entries(buttons).map(([key, requestIds]) => ({
+        ownerSub,
+        key,
+        requestIds,
+      }));
+      if (rows.length === 0) return;
+      await db
+        .insert(ownerRequestListButtons)
+        .values(rows)
+        .onConflictDoUpdate({
+          target: [
+            ownerRequestListButtons.ownerSub,
+            ownerRequestListButtons.key,
+          ],
+          set: { drawnAt: sql`now()` },
+        });
+    },
+
+    async listButtonRequests(ownerSub, key) {
+      const rows = await db
+        .select({ requestIds: ownerRequestListButtons.requestIds })
+        .from(ownerRequestListButtons)
+        .where(
+          and(
+            eq(ownerRequestListButtons.ownerSub, ownerSub),
+            eq(ownerRequestListButtons.key, key),
+            sql`${ownerRequestListButtons.drawnAt} >= now() - interval '1 day'`,
+          ),
+        )
+        .limit(1);
+      const ids: unknown = rows[0]?.requestIds;
+      return Array.isArray(ids) && ids.every((id) => typeof id === "string")
+        ? (ids as string[])
+        : null;
+    },
+
+    async openCardsOfAgent(agentId) {
+      const rows = await db
+        .select()
+        .from(ownerRequestCards)
+        .where(
+          and(
+            eq(ownerRequestCards.agentId, agentId),
+            isNull(ownerRequestCards.closedAt),
+          ),
+        );
+      return rows.map(toCard);
     },
 
     async touch(cardId) {
@@ -395,6 +503,71 @@ export function createOwnerRequestCardsRepository(
           ),
         );
       return rows[0]?.n ?? 0;
+    },
+
+    async ownersWhoGetCards() {
+      const active = db
+        .select({ teamId: slackInstalls.teamId })
+        .from(slackInstalls)
+        .where(eq(slackInstalls.credentialState, "active"));
+      const rows = await db
+        .selectDistinct({ ownerSub: identityLinks.keycloakSub })
+        .from(identityLinks)
+        .where(
+          and(
+            eq(identityLinks.provider, "slack"),
+            or(
+              inArray(identityLinks.teamId, active),
+              and(
+                isNull(identityLinks.teamId),
+                sql`(SELECT count(*) FROM ${slackInstalls} WHERE ${slackInstalls.credentialState} = 'active') = 1`,
+              ),
+            ),
+            sql`NOT EXISTS (SELECT 1 FROM ${ownerRequestMutes} WHERE ${ownerRequestMutes.ownerSub} = ${identityLinks.keycloakSub})`,
+          ),
+        );
+      return rows.map((row) => row.ownerSub);
+    },
+
+    async placedSince(since) {
+      const rows = await db
+        .selectDistinct({ requestId: ownerRequestCardItems.requestId })
+        .from(ownerRequestCardItems)
+        .innerJoin(
+          ownerRequestCards,
+          eq(ownerRequestCardItems.cardId, ownerRequestCards.id),
+        )
+        .where(
+          and(
+            eq(ownerRequestCardItems.requestKind, "approval"),
+            isNull(ownerRequestCards.closedAt),
+            gte(ownerRequestCardItems.createdAt, since),
+          ),
+        );
+      return rows.map((row) => row.requestId);
+    },
+
+    async listAgentIds() {
+      const cardAgents = await db
+        .selectDistinct({ agentId: ownerRequestCards.agentId })
+        .from(ownerRequestCards);
+      const dismissalAgents = await db
+        .selectDistinct({ agentId: ownerRequestDismissals.agentId })
+        .from(ownerRequestDismissals);
+      return [
+        ...new Set(
+          [...cardAgents, ...dismissalAgents].map((row) => row.agentId),
+        ),
+      ];
+    },
+
+    async deleteForAgent(agentId) {
+      await db
+        .delete(ownerRequestCards)
+        .where(eq(ownerRequestCards.agentId, agentId));
+      await db
+        .delete(ownerRequestDismissals)
+        .where(eq(ownerRequestDismissals.agentId, agentId));
     },
 
     async dismissed({ ownerSub, agentId, host }) {

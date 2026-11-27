@@ -21,7 +21,7 @@ import {
 } from "../domain/owner-question-card.js";
 import {
   answerOfAction,
-  requestsOfValue,
+  buttonTargetOfValue,
   OWNER_REQUEST_OPEN_ACTION,
   OWNER_REQUEST_RELEASE_ACTION,
 } from "../domain/owner-request-cards.js";
@@ -1166,6 +1166,7 @@ export interface SlackWorker extends ChannelWorker, AddressedWorker {
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
   settleOwnerRequest(approvalId: string): Promise<void>;
   ownerRequestSweep(): Promise<void>;
+  ownerRequestAgentDeleted(agentId: string): Promise<void>;
   placeOwnerQuestion(runId: string): Promise<{ placed: number }>;
   settleOwnerQuestion(runId: string): Promise<void>;
   conversationStanding(
@@ -5722,10 +5723,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
     const ownerAnswer = answerOfAction(event.actionId);
     if (ownerAnswer !== null) {
-      const requestIds = requestsOfValue(event.value);
-      if (!requestIds) return;
+      const target = buttonTargetOfValue(event.value);
+      if (!target) return;
       await ownerRequestCards?.answer({
-        requestIds,
+        target,
         answer: ownerAnswer,
         slackUserId: event.userId,
         teamId: event.teamId,
@@ -9321,7 +9322,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         agentName: resolveAgentName,
         ownerName: async (agentId, teamId) =>
           (await resolveChannelOwner(agentId, teamId).catch(() => null))
-            ?.name ?? "its owner",
+            ?.name ?? null,
         addressedTurns: addressedTurnsOf,
         ownerSentBy: async (slackUserId, ownerSub) =>
           (await identityLinks.resolve("slack", slackUserId)) === ownerSub,
@@ -9373,6 +9374,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             "owner_request.sweep_failed",
           ),
         );
+    },
+
+    async ownerRequestAgentDeleted(agentId) {
+      await ownerRequestCards?.agentDeleted(agentId);
     },
 
     type: ChannelType.Slack,

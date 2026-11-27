@@ -43,8 +43,15 @@ export function answerOfAction(actionId: string): OwnerAnswer | null {
   return ANSWER_OF_ACTION[actionId] ?? null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the requests a card button answers, from its value: one request, or every request of a host row or of the turn card's "Allow all once" and "Deny all". Null for a value the platform did not write.
-export function requestsOfValue(value: string): string[] | null {
+export type ButtonTarget =
+  | { kind: "requests"; ids: string[] }
+  | { kind: "card"; cardId: string; key: string }
+  | { kind: "list"; key: string };
+
+export type ButtonScope = { card: string } | { list: true };
+
+// UNIT_BOUNDARY_DESCRIPTION: what an answer button names, from its value: the requests themselves, as a card or a list drawn before keyed buttons wrote them, or a card, or the clicker's approvals list, and the key under which the drawing stored the button's requests. Null for a value the platform did not write.
+export function buttonTargetOfValue(value: string): ButtonTarget | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
@@ -52,18 +59,61 @@ export function requestsOfValue(value: string): string[] | null {
     return null;
   }
   if (typeof parsed !== "object" || parsed === null) return null;
-  const { request, requests } = parsed as {
+  const { request, requests, card, list, key } = parsed as {
     request?: unknown;
     requests?: unknown;
+    card?: unknown;
+    list?: unknown;
+    key?: unknown;
   };
-  if (typeof request === "string") return [request];
+  if (typeof card === "string" && typeof key === "string")
+    return { kind: "card", cardId: card, key };
+  if (list === true && typeof key === "string") return { kind: "list", key };
+  if (typeof request === "string") return { kind: "requests", ids: [request] };
   if (
     Array.isArray(requests) &&
     requests.length > 0 &&
     requests.every((id) => typeof id === "string")
   )
-    return requests as string[];
+    return { kind: "requests", ids: requests as string[] };
   return null;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a card's or an approvals list's blocks with each answer button's request ids swapped for a short key, and the ids by key, which the platform stores with this drawing. Slack caps a button value at 2,000 characters, which a host row of many requests would pass; the key keeps the value short, and the stored ids keep a click on exactly the requests the drawing showed. The key comes from the ids, so a button whose requests did not change keeps its key when it is drawn again.
+export function keyButtons(
+  blocks: readonly SlackBlock[],
+  scope: ButtonScope,
+  keyOf: (ids: readonly string[]) => string,
+): { blocks: SlackBlock[]; buttons: Record<string, string[]> } {
+  const buttons: Record<string, string[]> = {};
+  const keyed = (element: unknown): unknown => {
+    if (typeof element !== "object" || element === null) return element;
+    const button = element as {
+      type?: unknown;
+      action_id?: unknown;
+      value?: unknown;
+    };
+    if (
+      button.type !== "button" ||
+      typeof button.action_id !== "string" ||
+      answerOfAction(button.action_id) === null ||
+      typeof button.value !== "string"
+    )
+      return element;
+    const target = buttonTargetOfValue(button.value);
+    if (target?.kind !== "requests") return element;
+    const key = keyOf(target.ids);
+    buttons[key] = target.ids;
+    return { ...button, value: JSON.stringify({ ...scope, key }) };
+  };
+  return {
+    blocks: blocks.map((block) =>
+      block.type === "actions" && Array.isArray(block.elements)
+        ? { ...block, elements: block.elements.map(keyed) }
+        : block,
+    ),
+    buttons,
+  };
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a card shows of one held request, built on the server from the approval row: its type, whether it still waits for the owner, the agent by its display name, the route, a one-line summary in the platform's words (method, host and path; the search; the tool and the Connection), the host its row groups under, and when it expires.
@@ -97,7 +147,7 @@ export interface OwnerRequestView {
   } | null;
   search: { query: string | null; followUps: number } | null;
   from: { kind: "environment"; name: string } | { kind: "sub-agent" } | null;
-  refusedIn: "slack" | "telegram" | "artifact" | "unknown" | null;
+  refusedIn: "slack" | "telegram" | "artifact" | "unknown" | "schedule" | null;
   timesToday: number;
   restart: { path: boolean; host: boolean };
   cardAgentId: string;
@@ -157,8 +207,26 @@ export function escapeMrkdwn(text: string): string {
     .replaceAll(">", "&gt;");
 }
 
-export function codeBlock(text: string, max: number): string {
-  return `\`\`\`${cut(text, max).replaceAll("`", "ˋ")}\`\`\``;
+// UNIT_BOUNDARY_DESCRIPTION: agent-written text as a Slack code block. Slack reads `<…>` as a link or a mention even inside a code block, so `&`, `<` and `>` are escaped, and a backtick is swapped for a look-alike so the text cannot close the block. The cut counts the escaped text, so a text of many `<` still fits Slack's 3,000-character section; `cut` says whether text was dropped.
+export function codeBlock(
+  text: string,
+  max: number,
+): { text: string; cut: boolean } {
+  const kept: string[] = [];
+  let used = 0;
+  let overflow = false;
+  for (const char of text) {
+    const piece = char === "`" ? "ˋ" : escapeMrkdwn(char);
+    if (used + piece.length > max) {
+      overflow = true;
+      break;
+    }
+    kept.push(piece);
+    used += piece.length;
+  }
+  if (overflow) kept.pop();
+  const body = `${kept.join("")}${overflow ? "…" : ""}`;
+  return { text: `\`\`\`${body}\`\`\``, cut: overflow };
 }
 
 function slackDate(iso: string): string {
@@ -240,6 +308,7 @@ const REFUSED_IN: Record<NonNullable<OwnerRequestView["refusedIn"]>, string> = {
   telegram: "Refused at once in a Telegram chat",
   artifact: "Refused at once in an artifact's viewer",
   unknown: "Refused at once in a chat",
+  schedule: "Refused at once in a scheduled run",
 };
 
 const NOBODY_WAITS =
@@ -634,17 +703,15 @@ export function callRow(
 ): SlackBlock[] {
   const { view } = row;
   const call = view.call;
-  const args = call?.arguments ?? null;
-  const argsCut = args !== null && [...args].length > argumentsMax;
+  const args =
+    call && call.arguments !== null
+      ? codeBlock(call.arguments, argumentsMax)
+      : null;
+  const argsCut = args?.cut ?? false;
   return [
     { type: "section", text: plainText(cut(callTitle(view), 300)) },
     ...(args !== null
-      ? [
-          {
-            type: "section",
-            text: { type: "mrkdwn", text: codeBlock(args, argumentsMax) },
-          },
-        ]
+      ? [{ type: "section", text: { type: "mrkdwn", text: args.text } }]
       : []),
     ...infoContext(
       call?.targetLabel ? [`To: ${cut(call.targetLabel, 200)}`] : [],
@@ -703,8 +770,9 @@ export function promptRow(
   const { view } = row;
   const prompt = view.prompt;
   if (!prompt) return fallbackRow(row, appUrl);
-  const input = prompt.input;
-  const inputCut = input !== null && [...input].length > argumentsMax;
+  const input =
+    prompt.input !== null ? codeBlock(prompt.input, argumentsMax) : null;
+  const inputCut = input?.cut ?? false;
   const session = prompt.session ? PROMPT_SESSION[prompt.session] : undefined;
   return [
     {
@@ -714,12 +782,7 @@ export function promptRow(
       ),
     },
     ...(input !== null
-      ? [
-          {
-            type: "section",
-            text: { type: "mrkdwn", text: codeBlock(input, argumentsMax) },
-          },
-        ]
+      ? [{ type: "section", text: { type: "mrkdwn", text: input.text } }]
       : []),
     ...infoContext(
       session ? [session] : [],
@@ -996,10 +1059,11 @@ export function ownerCard(input: {
       blocks: row ? rowBlocks(row, input.appUrl) : [],
     };
   }
+  const count = waiting.length > 0 ? `: ${requestCount(waiting.length)}` : "";
   const header =
     input.kind === "turn"
-      ? `${input.agentName} waits in Slack: ${requestCount(waiting.length)}`
-      : `${input.agentName} needs you: ${requestCount(waiting.length)}`;
+      ? `${input.agentName} waits in Slack${count}`
+      : `${input.agentName} needs you${count}`;
   const above = [
     { type: "header", text: plainText(cut(header, 150)) },
     ...(input.kind === "turn" ? threadContext(input.threads) : []),
@@ -1019,14 +1083,18 @@ export type ThreadLineState =
 // UNIT_BOUNDARY_DESCRIPTION: the visible line the app posts in a thread whose turn waits on its owner. While a request waits it says that the agent asked its owner and offers "Don't wait"; when nobody waits any more but a request is still pending it says that the agent went on without the step and until when the owner can approve it; when every request settled it says that the wait ended. It never gives a wait time, names no host, path or command, and names the owner without a mention, so the owner gets no second notice.
 export function threadLine(input: {
   agentName: string;
-  ownerName: string;
+  ownerName: string | null;
   state: ThreadLineState;
   release: { teamId: string; channelId: string; threadTs: string };
 }): { text: string; blocks: SlackBlock[] } {
   const agent = escapeMrkdwn(input.agentName);
-  const owner = escapeMrkdwn(input.ownerName);
+  const owner = input.ownerName === null ? null : escapeMrkdwn(input.ownerName);
   if (input.state.kind === "asked") {
-    const text = `${input.agentName} asked its owner, ${input.ownerName}, to approve a step.`;
+    const asked = (name: string, ownerName: string | null) =>
+      ownerName === null
+        ? `${name} asked its owner to approve a step.`
+        : `${name} asked its owner, ${ownerName}, to approve a step.`;
+    const text = asked(input.agentName, input.ownerName);
     return {
       text,
       blocks: [
@@ -1034,7 +1102,7 @@ export function threadLine(input: {
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `${agent} asked its owner, ${owner}, to approve a step.`,
+            text: asked(agent, owner),
           },
           accessory: {
             type: "button",
@@ -1056,7 +1124,7 @@ export function threadLine(input: {
     };
   }
   if (input.state.kind === "went-on") {
-    const text = `${input.agentName} went on without the step. ${input.ownerName} can still approve it.`;
+    const text = `${input.agentName} went on without the step. ${input.ownerName ?? "Its owner"} can still approve it.`;
     return {
       text,
       blocks: [
@@ -1064,7 +1132,7 @@ export function threadLine(input: {
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `${agent} went on without the step. ${owner} can still approve it until ${slackDate(input.state.until)}.`,
+            text: `${agent} went on without the step. ${owner ?? "Its owner"} can still approve it until ${slackDate(input.state.until)}.`,
           },
         },
       ],
@@ -1080,16 +1148,19 @@ export function threadLine(input: {
 
 // UNIT_BOUNDARY_DESCRIPTION: the reply the app posts in a thread after the owner allowed a request that nobody waited for any more, because Slack sends no notice for an edit: it mentions the people whose messages the turn carried and says by when to ask again for an approve once, or to ask again for a rule.
 export function lateAllowReply(input: {
-  ownerName: string;
+  ownerName: string | null;
   askers: readonly string[];
   askBy: string | null;
 }): { text: string; blocks: SlackBlock[] } {
   const mentions = input.askers.map((user) => `<@${user}>`).join(" ");
-  const owner = escapeMrkdwn(input.ownerName);
+  const owner =
+    input.ownerName === null
+      ? "The agent's owner"
+      : escapeMrkdwn(input.ownerName);
   const next = input.askBy
     ? `Ask again by ${slackDate(input.askBy)}.`
     : "Ask again to use it.";
-  const text = `${input.ownerName} allowed it. ${input.askBy ? "Ask again soon." : "Ask again to use it."}`;
+  const text = `${input.ownerName ?? "The agent's owner"} allowed it. ${input.askBy ? "Ask again soon." : "Ask again to use it."}`;
   return {
     text,
     blocks: [
@@ -1126,6 +1197,18 @@ export function closedCard(input: {
       { type: "section", text: plainText(line) },
       { type: "actions", elements: [openInAppButton(input.appUrl)] },
     ],
+  };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what an owner's card becomes when its agent is deleted: it names the agent and says that nothing waits on it any more, with no buttons, because the agent's requests went with it.
+export function deletedAgentCard(agentName: string): {
+  text: string;
+  blocks: SlackBlock[];
+} {
+  const text = `${agentName} was deleted. Nothing waits here any more.`;
+  return {
+    text,
+    blocks: [{ type: "section", text: plainText(cut(text, 3000)) }],
   };
 }
 

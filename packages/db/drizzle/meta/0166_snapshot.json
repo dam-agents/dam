@@ -4868,6 +4868,19 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
+        "buttons": {
+          "name": "buttons",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "agent_name": {
+          "name": "agent_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "last_change": {
           "name": "last_change",
           "type": "timestamp with time zone",
@@ -4997,6 +5010,52 @@
             "owner_sub",
             "agent_id",
             "host"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.owner_request_list_buttons": {
+      "name": "owner_request_list_buttons",
+      "schema": "",
+      "columns": {
+        "owner_sub": {
+          "name": "owner_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_ids": {
+          "name": "request_ids",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "drawn_at": {
+          "name": "drawn_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "owner_request_list_buttons_owner_sub_key_pk": {
+          "name": "owner_request_list_buttons_owner_sub_key_pk",
+          "columns": [
+            "owner_sub",
+            "key"
           ]
         }
       },
