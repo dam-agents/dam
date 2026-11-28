@@ -2,26 +2,30 @@ import type { ConnectionView } from "api-server-api";
 
 import { cn } from "@/lib/utils";
 
+import { getBrand } from "../../../brand.js";
 import {
   type ConnectionDetail,
   connectionDetail,
 } from "../lib/connection-detail.js";
-import { isDamConnection } from "../lib/dam-connection.js";
+import { damActsAsItself, isDamConnection } from "../lib/dam-connection.js";
 
 export function ConnectionRowDetail({
   connection,
   grantAccess,
+  actsAsItself,
 }: {
   connection: ConnectionView;
   grantAccess?: string;
+  actsAsItself?: boolean;
 }) {
   const detail = connectionDetail(connection);
-  const account = detail.account;
+  const ownKey = actsAsItself === true && isDamConnection(connection);
+  const account = ownKey ? damActsAsItself(getBrand().name) : detail.account;
   const reach: ConnectionDetail["reach"] = grantAccess
     ? { text: grantAccess }
     : detail.reach;
   if (!account && !reach) return null;
-  const dam = isDamConnection(connection);
+  const dam = isDamConnection(connection) && !ownKey;
   return (
     <p
       className={cn(
