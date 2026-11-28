@@ -1209,15 +1209,15 @@
     {
       "idx": 172,
       "version": "7",
-      "when": 1796115351026,
-      "tag": "0172_grant_credentials",
+      "when": 1796115435827,
+      "tag": "0172_grant_scope",
       "breakpoints": true
     },
     {
       "idx": 173,
       "version": "7",
-      "when": 1796115354635,
-      "tag": "0173_agent_connection_grants_credential",
+      "when": 1796115439319,
+      "tag": "0173_agent_connection_grants_derived_key",
       "breakpoints": true
     }
   ]

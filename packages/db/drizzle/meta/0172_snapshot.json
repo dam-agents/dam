@@ -1,5 +1,5 @@
 {
-  "id": "47fd7839-bc98-488d-b9d6-b9f928aa4cb7",
+  "id": "d827ad7c-5517-4faa-9b1f-4b1475fc5ef6",
   "prevId": "d47759a1-d0d6-4b73-988a-e185aa47dc66",
   "version": "7",
   "dialect": "postgresql",
@@ -2307,86 +2307,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.connection_credentials": {
-      "name": "connection_credentials",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "connection_id": {
-          "name": "connection_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "owner": {
-          "name": "owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "secret_ref": {
-          "name": "secret_ref",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "inputs": {
-          "name": "inputs",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "connection_credentials_connection_idx": {
-          "name": "connection_credentials_connection_idx",
-          "columns": [
-            {
-              "expression": "connection_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "connection_credentials_connection_id_connections_id_fk": {
-          "name": "connection_credentials_connection_id_connections_id_fk",
-          "tableFrom": "connection_credentials",
-          "tableTo": "connections",
-          "columnsFrom": [
-            "connection_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.connection_grants": {
       "name": "connection_grants",
       "schema": "",
@@ -2423,8 +2343,14 @@
           "primaryKey": false,
           "notNull": false
         },
-        "credential_id": {
-          "name": "credential_id",
+        "scope": {
+          "name": "scope",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "derived_key": {
+          "name": "derived_key",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2459,19 +2385,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "connection_grants_credential_id_connection_credentials_id_fk": {
-          "name": "connection_grants_credential_id_connection_credentials_id_fk",
-          "tableFrom": "connection_grants",
-          "tableTo": "connection_credentials",
-          "columnsFrom": [
-            "credential_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
