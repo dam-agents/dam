@@ -9,6 +9,12 @@ import { DAM_TEMPLATE_ID } from "api-server-api";
 export const isDamConnection = (connection: { templateId: string }): boolean =>
   connection.templateId === DAM_TEMPLATE_ID;
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a grant lets the Agent act as its owner on this install: a grant of that Connection with no scope of its own. A grant with the Agent's own scope reaches the platform with the Agent's own key. */
+export const grantActsAsOwner = (
+  connection: { templateId: string },
+  scope: unknown,
+): boolean => isDamConnection(connection) && scope === undefined;
+
 /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent holds it, as far as a page can tell: `unknown` is a library that has not arrived or a read that failed, and every warning treats it as held, because a warning that is wrong costs a sentence and one that is missing costs an account. */
 export type DamHold = "held" | "not-held" | "unknown";
 
