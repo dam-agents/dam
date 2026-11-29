@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-11-23
+Last verified: 2026-11-25
 
 ## Overview
 
@@ -15,8 +15,8 @@ An Agent they made under the name is never adopted as the assistant either — i
 
 ## Provisioning
 
-The install decides whether people get one at all through the `dambledore` [feature](features.md), which follows the chart's `featureDefault` like every other feature and is named only when an install wants another answer: `off` gives nobody one, `experimental` leaves the person's switch, and `on` gives one to everyone.
-It is the one feature **on by default** (rollout, 2026-11-10): in `experimental` a person who has stored no choice gets one, and their switch in Settings › Experimental features turns it off.
+The install decides whether people get one at all through the `dambledore` [feature](features.md), which follows the chart's `featureDefault` like every other feature and is named only when an install wants another answer: `off` gives nobody one, `user` leaves the person's switch, and `on` gives one to everyone.
+It is the one feature **on by default** (rollout, 2026-11-10): in `user` a person who has stored no choice gets one, and their switch in Settings › Experimental features turns it off.
 So an existing account gets one at its next request, as a new one does — the switch is the way to decline, not to ask.
 Until a person has it on, nothing of theirs exists: no record, no Agent, no provisioning.
 Turning the mode or the flag off later deletes nothing — the Agent stays in their list, theirs to use and to delete — and only hides the greeting, the landing and the reset ([where it appears](#where-it-appears)).
@@ -128,7 +128,7 @@ It never offers to read the person's Slack: it reads only what the person sends 
 
 ## Starting it over
 
-Experimental features ends with one **Onboarding progress** card, one button and one confirm: it restarts the person's [Getting Started](getting-started.md) checklist and, for a person the feature is on for, gives them a first open in their assistant too.
+The hidden Internal features page ([features](features.md)) ends with one **Onboarding progress** card, one button and one confirm: it restarts the person's [Getting Started](getting-started.md) checklist and, for a person the feature is on for, gives them a first open in their assistant too.
 There is no second button, and the reset is not refused for anyone: a person the feature is off for gets the checklist alone, and the assistant, its record and its use are left as they were.
 It is the person's own reset, scoped to the caller.
 Nothing is deleted — not the assistant, its sessions or its files.
@@ -197,8 +197,9 @@ A problem the owner calls fine goes into the assistant's memory file, and later 
 The check sees what the CLI lists, what an Agent's instruction files say, and at the deep level what the Agent says about itself.
 For each Agent that anyone besides the owner steers it reads the instruction files through the CLI, with the skills and memory they point to; an Agent only the owner steers is left alone.
 A read wakes that Agent and calls no model, so it spends compute and nothing of a model budget.
-At the deep level it also asks such an Agent, in one prompt, what its files left open: what it is for and what a message may change in it.
-The question runs a turn on that Agent, on that Agent's model, so a deep check costs more the more Agents the owner shares, and the assistant names in the check's Session each Agent it asked.
+At the deep level it also asks such an Agent what its files left open: what it is for and what a message may change in it.
+It asks again when an answer leaves that open, so how many questions an Agent gets is the assistant's to decide and no limit of the platform.
+Each question runs a turn on that Agent, on that Agent's model, so a deep check costs more the more Agents the owner shares and the more the assistant asks, and the assistant names in the check's Session each Agent it asked and how many times.
 The answer is the Agent's own word and not a test: the check sends nothing that tries to break an Agent's rules, so a weakness that neither the files nor the Agent describe stays unseen.
 It reads no other file of an agent and none of its earlier sessions, so a secret left in a file is found only by the agent that works with that file.
 It uses the access the assistant already has: there is no narrower read-only grant, and the task is what keeps a check from changing anything.

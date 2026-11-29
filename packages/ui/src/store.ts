@@ -10,10 +10,6 @@ import {
   type BrowserSlice,
   createBrowserSlice,
 } from "./modules/browser/store.js";
-import {
-  createFeaturesSlice,
-  type FeaturesSlice,
-} from "./modules/features/store.js";
 import { createFilesSlice, type FilesSlice } from "./modules/files/store.js";
 import {
   createGettingStartedSlice,
@@ -23,6 +19,7 @@ import {
   createOwnerQuestionsSlice,
   type OwnerQuestionsSlice,
 } from "./modules/invocations/store.js";
+import { sidebarAgentAfterShown } from "./modules/platform/lib/sidebar-agent-view.js";
 import {
   createDialogSlice,
   type DialogSlice,
@@ -77,7 +74,6 @@ export type PlatformStore = DialogSlice &
   FilesSlice &
   ArtifactsSlice &
   BrowserSlice &
-  FeaturesSlice &
   PermissionsSlice &
   GettingStartedSlice &
   ProcessesSlice &
@@ -97,7 +93,6 @@ export const useStore = create<PlatformStore>()((...a) => ({
   ...createFilesSlice(...a),
   ...createArtifactsSlice(...a),
   ...createBrowserSlice(...a),
-  ...createFeaturesSlice(...a),
   ...createPermissionsSlice(...a),
   ...createGettingStartedSlice(...a),
   ...createProcessesSlice(...a),
@@ -106,6 +101,12 @@ export const useStore = create<PlatformStore>()((...a) => ({
   ...createAgentSettingsSlice(...a),
   ...createOwnerQuestionsSlice(...a),
 }));
+
+useStore.subscribe((state, prev) => {
+  if (state.selectedAgent === prev.selectedAgent) return;
+  const next = sidebarAgentAfterShown(state.sidebarAgent, state.selectedAgent);
+  if (next !== state.sidebarAgent) useStore.setState({ sidebarAgent: next });
+});
 
 let draftSyncStarted = false;
 

@@ -3,7 +3,6 @@ import { useMemo } from "react";
 
 import { getBrand } from "../../../brand.js";
 import { useStore } from "../../../store.js";
-import { useChatFormsEnabled } from "../../a2ui/hooks/use-chat-forms-enabled.js";
 import { useAgents } from "../../agents/api/queries.js";
 import { deniableApprovalIds } from "../../approvals/lib/deny-all.js";
 import { useArtifacts } from "../../artifacts/api/queries.js";
@@ -45,7 +44,6 @@ export function usePaletteInput(): PaletteInput {
   const sessionId = useStore((s) => (s.view === "chat" ? s.sessionId : null));
   const settingsTab = useStore((s) => s.settingsTab);
   const theme = useStore((s) => s.theme);
-  const showSleeping = useStore((s) => s.sidebarShowHibernating);
   const approvalsOpen = useStore((s) => s.sidePanelTab === "approvals");
   const dock = useStore((s) => s.dock);
   const restarting = useStore((s) => s.restartingAgents);
@@ -57,7 +55,6 @@ export function usePaletteInput(): PaletteInput {
   const kits = useStarterKits().data;
   const { tabs } = useSettingsTabs();
   const environments = useEnvironmentsEnabled();
-  const chatForms = useChatFormsEnabled();
   const openSession = useAgentSession(chatAgentId, sessionId).data ?? null;
   const changeSets = useChangeSets(chatAgentId, sessionId);
   const { items: feed } = useFeed();
@@ -121,9 +118,7 @@ export function usePaletteInput(): PaletteInput {
     kits: kits ?? [],
     settingsTabs: tabs,
     sections: SECTIONS.filter(
-      (e) =>
-        (chatForms || e.section !== "chat-forms") &&
-        (environments || e.section !== "environments"),
+      (e) => environments || e.section !== "environments",
     ),
     channels: agentsData?.availableChannels ?? {},
     browserOpen: chatAgent?.requireConnectionAddress
@@ -134,7 +129,6 @@ export function usePaletteInput(): PaletteInput {
         ? dock?.kind === "changes" && dock.agentId === chatAgent.id
         : null,
     theme,
-    showSleeping,
     approvalsOpen,
     checklist:
       checklist === null || checklist.complete

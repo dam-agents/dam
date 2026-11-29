@@ -3,7 +3,6 @@ import { z } from "zod";
 export const featureIdSchema = z.enum([
   "advanced-connections",
   "processes",
-  "chat-forms",
   "custom-avatars",
   "environments",
   "hermes",
@@ -16,7 +15,9 @@ export const featureIdSchema = z.enum([
   "mcp-tool-approval",
 ]);
 
-export const featureModeSchema = z.enum(["off", "experimental", "on"]);
+export const featureLevelSchema = z.enum(["internal", "experimental"]);
+
+export const featureModeSchema = z.enum(["off", "user", "on"]);
 
 export const featureSetFlagInputSchema = z.object({
   feature: featureIdSchema,

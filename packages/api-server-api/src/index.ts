@@ -381,6 +381,9 @@ export type {
   SubAgentSpendRow,
   SpendStatus,
   SpendStatusInput,
+  SpendStopped,
+  SpendStoppedAgent,
+  SpendStoppedLimit,
   SpendTotal,
   SpendTurns,
   SpendTurnsInput,
@@ -425,6 +428,9 @@ export type {
   StarterKitApplyInput,
   ResolvedSkill,
   StarterKitApplyResult,
+  StarterKitApplyToAgentInput,
+  StarterKitApplyToAgentResult,
+  StarterKitPartKept,
   StarterKitCatalogEntry,
   StarterKitConnectionRequirement,
   StarterKitEgressRule,
@@ -446,6 +452,7 @@ export {
   LINKED_KIT_CATALOG,
   onboardingStepSchema,
   starterKitApplyInputSchema,
+  starterKitApplyToAgentInputSchema,
   starterKitCatalogEntrySchema,
   starterKitCatalogSchema,
   starterKitScheduleOverrideSchema,
@@ -546,17 +553,21 @@ export {
 export type {
   FeatureId,
   FeatureFlags,
+  FeatureLevel,
   FeatureMode,
   FeatureModes,
   FeaturesService,
 } from "./modules/features/types.js";
 export {
   featureIdSchema,
+  featureLevelSchema,
   featureModeSchema,
 } from "./modules/features/schemas.js";
 export {
+  FEATURE_LEVELS,
   FEATURES_ON_BY_DEFAULT,
   featureOnForUser,
+  featuresOfLevel,
   hiddenHarnessesFor,
 } from "./modules/features/modes.js";
 export type {
@@ -595,6 +606,13 @@ export type {
   SidebarOrderService,
 } from "./modules/sidebar-order/types.js";
 export { SIDEBAR_ORDER_MAX } from "./modules/sidebar-order/schemas.js";
+export type {
+  SessionPin,
+  SessionPinKey,
+  SessionPinList,
+  SessionPinsService,
+} from "./modules/session-pins/types.js";
+export { SESSION_PINS_MAX } from "./modules/session-pins/schemas.js";
 export { quietWindowSchema } from "./modules/schedules/schemas.js";
 export {
   ONCE_DELIVERY_WINDOW_MS,

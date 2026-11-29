@@ -23,6 +23,10 @@ import { createAgentTargetResolver } from "./agent-target.js";
 import { createActOnAgent } from "./act-on-agent.js";
 import { ANN_STARTER_KIT_ONBOARDED } from "../../../modules/agents/infrastructure/labels.js";
 import { createKitUpdateMarks } from "../../../modules/agents/infrastructure/kit-update-marks.js";
+import {
+  createKitClaim,
+  createKitStamp,
+} from "../../../modules/agents/infrastructure/kit-stamp.js";
 import { TRPCError } from "@trpc/server";
 import {
   composeHarnessConfigModule,
@@ -66,7 +70,10 @@ import {
   composeInvocationsControlForOwner,
   isInvocationTargetName,
 } from "../../../modules/invocations/index.js";
-import { composeStarterKitsForOwner } from "../../../modules/starter-kits/index.js";
+import {
+  composeStarterKitsForOwner,
+  createKitSeedDelivery,
+} from "../../../modules/starter-kits/index.js";
 import { composeKbSharesForOwner } from "../../../modules/kb-shares/index.js";
 import { composeCaseStudiesForOwner } from "../../../modules/case-studies/index.js";
 import {
@@ -180,6 +187,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     onboardingChecklists,
     gettingStarted,
     sidebarOrder,
+    sessionPins,
     getAgentCapabilities,
     schedulesBoot,
     listRegisteredAgentIds,
@@ -239,18 +247,18 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       surface,
       modes: config.featureModes,
     });
-    /* UNIT_BOUNDARY_DESCRIPTION: whether a feature is on for this person — the install's mode, and in `experimental` their own switch — asked so that a mode set to `on` or `off` costs no read at all. */
+    /* UNIT_BOUNDARY_DESCRIPTION: whether a feature is on for this person — the install's mode, and in `user` their own switch — asked so that a mode set to `on` or `off` costs no read at all. */
     const featureOn = (feature: FeatureId) => async (): Promise<boolean> => {
       const mode = config.featureModes[feature];
       if (mode === "on") return true;
-      if (mode !== "experimental") return false;
+      if (mode !== "user") return false;
       return featureOnForUser(mode, (await features.flags())[feature]);
     };
-    /* UNIT_BOUNDARY_DESCRIPTION: whether this person is offered the Connection that drives the install — the install's mode, and in `experimental` their own switch. It gates their own create and grants of it, never the platform's provisioning: Dambledore is made holding it whatever this says. */
+    /* UNIT_BOUNDARY_DESCRIPTION: whether this person is offered the Connection that drives the install — the install's mode, and in `user` their own switch. It gates their own create and grants of it, never the platform's provisioning: Dambledore is made holding it whatever this says. */
     const damConnectionOffered = async (): Promise<boolean> => {
       const mode = config.featureModes.damConnection;
       if (mode === "on") return true;
-      if (mode !== "experimental") return false;
+      if (mode !== "user") return false;
       return featureOnForUser(mode, (await features.flags()).damConnection);
     };
     const connections = composeConnectionsForOwner({
@@ -429,6 +437,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           channelManager.postMessage(agentId, ChannelType.Slack, text, {
             conversationId: slackChannelId,
           }),
+        brand: config.brand,
       },
       resolveSlackConversationLabels: (refs) =>
         channelManager.resolveSlackConversationLabels(refs),
@@ -575,12 +584,16 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       egressRules: createKitRulesSeederAdapter(db, l7Hosts),
       kitUpstream,
       kitUpdateMarks: createKitUpdateMarks(agentsRepo),
+      stampKit: createKitStamp(agentsRepo),
+      kitClaim: createKitClaim(agentsRepo),
+      kitSeed: createKitSeedDelivery({
+        capabilities: getAgentCapabilities,
+        runtimeMutator,
+        readEventReport: (agentId, eventId) =>
+          outboxRepo.readEventReport(agentId, eventId),
+      }),
       linkedKits,
-      chatFormPreferences: (agentId) =>
-        readChatFormPreferences(
-          agentId,
-          async () => (await features.flags())["chat-forms"],
-        ),
+      chatFormPreferences: readChatFormPreferences,
     });
     const isAgentOwnedBy = async (agentId: string, ownerSub: string) =>
       (await agentExists(agentId)) && ownerSub === user.sub;
@@ -925,6 +938,16 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       chatFormPreferences,
       gettingStarted: gettingStarted.forOwner(user.sub),
       sidebarOrder: sidebarOrder.forOwner(user.sub),
+      sessionPins: sessionPins.forOwner(user.sub, async (agentId) => {
+        if (await agentsRepo.isOwnedBy(agentId, user.sub)) return true;
+        const editorEmail = editorEmailOf(user);
+        if (editorEmail === null) return false;
+        const standing = await editorStanding(agentId, {
+          sub: user.sub,
+          editorEmail,
+        });
+        return standing?.permissions.includes("sessions") ?? false;
+      }),
       files,
       harnessConfig,
       links: config.links,
