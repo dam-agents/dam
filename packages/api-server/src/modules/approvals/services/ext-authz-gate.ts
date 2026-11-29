@@ -136,7 +136,7 @@ interface CreateExtAuthzGateDeps {
   toolAccess: ToolAccessGate;
   toolCallLabels: ToolCallLabels;
   holdSeconds: number;
-  allowOnceOutlivesClient?: boolean;
+  allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
   waitingRuleSpeaksFor: WaitingRuleSpeaksFor;
 }
@@ -434,6 +434,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       const holdMs = deps.holdSeconds * 1000;
       const usedOnce = await takeAllowOnce(deps, {
         agentId: identity.agentId,
+        ownerSub: identity.ownerSub,
         shape: { type: "ext_authz", host, port: nonDefaultPort, method, path },
       });
       if (usedOnce) {

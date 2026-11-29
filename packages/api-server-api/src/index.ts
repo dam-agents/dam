@@ -991,6 +991,7 @@ export type {
   McpToolCallPayload,
   AcpPermissionOption,
   AcpPermissionOptionKind,
+  HeldPromptEnd,
   ApprovalView,
   ApprovalsService,
   ApprovalListOptions,

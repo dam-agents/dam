@@ -19,6 +19,7 @@ import type {
   ApprovalStatus,
   ApprovalType,
   ApprovalVerdict,
+  HeldPromptEnd,
   OwnerRoute,
 } from "api-server-api";
 import type { PendingApprovalRow } from "../domain/types.js";
@@ -137,7 +138,11 @@ export interface ApprovalsRepository {
     staleMs: number;
     limit: number;
   }): Promise<PendingApprovalRow[]>;
-  expirePending(id: string, opts?: { onlyIfDue?: boolean }): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: expires a pending approval; `ended` records on a held prompt why it ended without an answer. */
+  expirePending(
+    id: string,
+    opts?: { onlyIfDue?: boolean; ended?: HeldPromptEnd },
+  ): Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: expires every pending approval whose expiry has passed, except a harness prompt the runtime reported: the runtime holds that prompt and reports how it ended, and it starts a new wait when a viewer leaves without answering, so such a prompt expires here only a day after its expiry, when its runtime is gone. */
   expireOverdue(now: Date): Promise<
     Array<{
@@ -649,7 +654,9 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
         .set({
           status: "expired",
           resolvedAt: now,
-          payload: payloadLeavingPending,
+          payload: opts?.ended
+            ? sql`${payloadLeavingPending} || jsonb_build_object('ended', ${opts.ended}::text)`
+            : payloadLeavingPending,
         })
         .where(
           and(

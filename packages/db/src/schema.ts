@@ -334,11 +334,6 @@ export const ownerRequestListButtons = pgTable(
   (table) => [primaryKey({ columns: [table.ownerSub, table.key] })],
 );
 
-export const ownerRequestMutes = pgTable("owner_request_mutes", {
-  ownerSub: text("owner_sub").primaryKey(),
-  mutedAt: timestamp("muted_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
 export const publicImageUrls = pgTable("public_image_urls", {
   sha256: text("sha256").primaryKey(),
   url: text("url").notNull(),

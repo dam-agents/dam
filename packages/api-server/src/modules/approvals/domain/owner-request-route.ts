@@ -1,6 +1,6 @@
 import type { OwnerRoute } from "api-server-api";
 
-export type CardReach = "ok" | "unlinked" | "muted";
+export type CardReach = "ok" | "unlinked" | "off";
 
 export interface HoldSituation {
   addressedTurnOpen: boolean;

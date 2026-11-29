@@ -1,6 +1,6 @@
 # The Slack DM Bridge
 
-Last verified: 2026-11-26
+Last verified: 2026-11-27
 
 How the platform pairs an owner's Slack account with their own DAM account so that one of their Agents can reach them in a 1:1 DM with the bot, and can be asked to act from there.
 Bindings, DMs and turns are [channels](channels.md); what is guaranteed in Slack is [slack-guarantees](slack-guarantees.md); threads a Session owns are [slack-threads](slack-threads.md).
@@ -50,6 +50,7 @@ The greeting is the one step after that transaction, on its own claim.
 
 - **An email link inserts and nothing more.** It is written only when that Slack user has no link at all, and it never moves an existing one, so a Slack account already linked to a different person, or in another workspace, refuses the connect and is left exactly as it was.
 - **A proven link wins.** A Keycloak sign-in keeps its overwrite and marks the link proven, which is what a later revoke then leaves alone.
+- **An email link carries no approval power.** Owner request cards go only to a proven link, and only a proven link answers them, so an owner paired by email runs `/dam login` once to get cards and answer in Slack ([owner requests in Slack](slack-owner-requests.md#the-shared-decision)); a pairing never turns a proven link back into an email one.
 - **The DM's default is never replaced.** An Agent that finds the DM already defaulted to another binds beside it, and the hello says to start a message with its name.
 - **One greeting at a time.** The record claims the greeting before posting it and records it once Slack took the message, so a second connect — or one running at the same time — posts nothing, and a greeting Slack refused gives its claim back for the next connect to retry.
   A claim nobody finished, because the process died between claiming and posting, goes stale instead of stranding the greeting: a connect that finds a stale claim takes it over.

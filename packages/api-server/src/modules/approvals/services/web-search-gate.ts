@@ -84,7 +84,7 @@ export interface CreateWebSearchGateDeps {
   rules: WebSearchRules;
   sessions: ScheduledSessions;
   holdSeconds: number;
-  allowOnceOutlivesClient?: boolean;
+  allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
 }
 
 const PASS: WebSearchGateOutcome = { pass: true };
@@ -194,6 +194,7 @@ export function createWebSearchGate(
           : `body:${sha256(body.bytes)}`;
       const usedOnce = await takeAllowOnce(deps, {
         agentId: identity.agentId,
+        ownerSub: identity.ownerSub,
         shape: { type: "web_search", key },
       });
       if (usedOnce) {

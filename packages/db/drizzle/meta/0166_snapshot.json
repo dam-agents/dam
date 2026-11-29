@@ -5064,32 +5064,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.owner_request_mutes": {
-      "name": "owner_request_mutes",
-      "schema": "",
-      "columns": {
-        "owner_sub": {
-          "name": "owner_sub",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "muted_at": {
-          "name": "muted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.pending_approvals": {
       "name": "pending_approvals",
       "schema": "",

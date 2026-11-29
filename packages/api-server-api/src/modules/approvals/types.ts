@@ -49,7 +49,18 @@ interface AcpNativePayload {
   rpcId?: number | string;
   options?: AcpPermissionOption[];
   optionsWhole?: true;
+  // UNIT_BOUNDARY_DESCRIPTION: the addressed Slack turn a prompt waits in for its owner's answer: the workspace, the conversation, the thread and the person whose message started the turn.
+  slackTurn?: {
+    teamId: string;
+    channelId: string;
+    threadTs: string;
+    startedBy: string | null;
+  };
+  // UNIT_BOUNDARY_DESCRIPTION: why a prompt held on a Slack turn ended without the owner's answer: the turn was stopped, or the person who asked pressed "Don't wait".
+  ended?: HeldPromptEnd;
 }
+
+export type HeldPromptEnd = "stopped" | "released";
 
 export interface SpendLimitPayload {
   kind: "spend_limit";

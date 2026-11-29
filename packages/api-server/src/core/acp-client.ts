@@ -225,6 +225,7 @@ async function probeTurnStatus(
 interface ClientHandlers {
   requestPermission: (
     params: RequestPermissionRequest,
+    request: { rpcId: number | string | null; signal: AbortSignal },
   ) => Promise<RequestPermissionResponse>;
   sessionUpdate?: (params: SessionNotification) => Promise<void>;
 }
@@ -235,7 +236,10 @@ function connectClient(
 ): ClientConnection {
   return client()
     .onRequest("session/request_permission", (ctx) =>
-      handlers.requestPermission(ctx.params),
+      handlers.requestPermission(ctx.params, {
+        rpcId: ctx.requestId,
+        signal: ctx.signal,
+      }),
     )
     .onNotification("session/update", async (ctx) => {
       await handlers.sessionUpdate?.(ctx.params);
@@ -385,6 +389,24 @@ export function toPromptUpdate(update: unknown): PromptUpdate | null {
   }
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: how a held permission prompt ended: the owner's
+ *  answer, with the option it gives the harness (none: the prompt is
+ *  cancelled), the end of the hold window, a stop of the turn, or a "Don't
+ *  wait" of the person who asked. */
+export type PermissionHold =
+  | { end: "answered"; optionId: string | null }
+  | { end: "expired" | "stopped" | "released" };
+
+/** UNIT_BOUNDARY_DESCRIPTION: holds a permission prompt for an answer from
+ *  elsewhere, or returns null to leave the prompt to the relay's refusal. The
+ *  prompt's JSON-RPC id names it as the runtime reports it, and the signal
+ *  aborts when the request ends on the connection. */
+export type PermissionHolder = (request: {
+  params: RequestPermissionRequest;
+  rpcId: number | string;
+  signal: AbortSignal;
+}) => Promise<PermissionHold | null>;
+
 export type SendPromptOpts = (
   { resumeSessionId: string } | { platformMeta?: PlatformSessionMeta }
 ) & {
@@ -393,6 +415,7 @@ export type SendPromptOpts = (
   onSession?: (sessionId: string, promptId?: string) => void;
   signal?: AbortSignal;
   surface?: string;
+  holdPermission?: PermissionHolder;
 };
 
 export type TriggerSessionOpts = {
@@ -457,7 +480,10 @@ async function withAcpConnection<T>(
   url: string,
   agentId: string,
   clientName: string,
-  handlers: { sessionUpdate?: (params: SessionNotification) => Promise<void> },
+  handlers: {
+    sessionUpdate?: (params: SessionNotification) => Promise<void>;
+    holdPermission?: PermissionHolder;
+  },
   watch: ConnectionWatch,
   fn: (connection: ClientConnection, init: InitializeResponse) => Promise<T>,
 ): Promise<T> {
@@ -501,7 +527,7 @@ async function withAcpConnection<T>(
   });
 
   const connection = connectClient(stream, {
-    async requestPermission(params) {
+    async requestPermission(params, request) {
       const toolName = permissionToolLabel(params.toolCall);
       const sessionId = params.sessionId ?? null;
       const allowId = isPlatformMcpTool(permissionToolName(params.toolCall))
@@ -520,6 +546,36 @@ async function withAcpConnection<T>(
         return {
           outcome: { outcome: "selected" as const, optionId: allowId },
         };
+      }
+      const { rpcId } = request;
+      const held =
+        handlers.holdPermission && rpcId !== null
+          ? await handlers
+              .holdPermission({ params, rpcId, signal: request.signal })
+              .catch((err: unknown) => {
+                getLogger().warn(
+                  { agentId, sessionId, err },
+                  "acp permission hold failed; refusing",
+                );
+                return null;
+              })
+          : null;
+      if (held) {
+        const heldOptionId = match(held)
+          .with({ end: "answered" }, (answered) => answered.optionId)
+          .with({ end: "stopped" }, () => null)
+          .with({ end: "expired" }, { end: "released" }, () =>
+            rejectOptionId(params.options ?? []),
+          )
+          .exhaustive();
+        return heldOptionId
+          ? {
+              outcome: {
+                outcome: "selected" as const,
+                optionId: heldOptionId,
+              },
+            }
+          : { outcome: { outcome: "cancelled" as const } };
       }
       const optionId = rejectOptionId(params.options ?? []);
       securityLog("warn", "approval.unattended_deny", {
@@ -759,6 +815,9 @@ export function createAcpClient(opts: {
         agentId,
         "platform-acp",
         {
+          ...(sendOpts.holdPermission && {
+            holdPermission: sendOpts.holdPermission,
+          }),
           async sessionUpdate(params: any) {
             if (
               params.update?.sessionUpdate === "agent_message_chunk" &&

@@ -33,6 +33,7 @@ describe("feature modes", () => {
         "one-time-tasks": "experimental",
         "security-check": "experimental",
         "mcp-tool-approval": "experimental",
+        "slack-owner-requests": "experimental",
       },
     });
     expect(await service.flags()).toMatchObject({
@@ -66,6 +67,7 @@ describe("feature modes", () => {
           "one-time-tasks": "experimental",
           "security-check": "experimental",
           "mcp-tool-approval": "experimental",
+          "slack-owner-requests": "experimental",
         },
       }).flags();
     expect(await flags({})).toMatchObject({

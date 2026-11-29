@@ -53,4 +53,5 @@ With no agent value and no pick, a session starts on the mode the runtime derive
 The chat's picker shows the approval the session really starts on: its own pick, else the agent's, else Auto mode.
 
 A harness can still ask before a call where its own rules say so, as Bob does before a write into `~/.bob`, also on Auto.
-In a session nobody watches, such as a schedule fire, the prompt waits the hold window and reaches the owner in Slack and on Home ([owner requests in Slack](slack-owner-requests.md#harness-prompts)); on a Slack turn, the relay refuses it at once.
+In a session nobody watches, such as a schedule fire, the prompt waits the hold window and reaches the owner in Slack and on Home ([owner requests in Slack](slack-owner-requests.md#harness-prompts)).
+On an addressed Slack turn of an owner who can get cards, it reaches the owner's turn card in Slack and waits for the answer, while the session's start mode stays as it is; on any other channel turn, the relay refuses it at once.

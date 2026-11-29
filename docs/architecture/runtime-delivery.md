@@ -183,7 +183,8 @@ sequenceDiagram
 
 `hello` is read-only with respect to the outbox — the worker dispatch it enqueues is what stamps `dispatched_at`.
 Events never travel inside the `hello` response.
-The response names one setting: how long the runtime keeps a permission prompt that nobody watches, which is the platform's hold window ([sessions](sessions.md#prompt-delivery)); with owner requests in Slack turned off ([configuration](../configuration.md)), or against an older api-server, it names none and the runtime keeps ten minutes.
+The response names one setting: how long the runtime keeps a permission prompt that nobody watches, which is the platform's hold window ([sessions](sessions.md#prompt-delivery)), read for the Agent's owner on every `hello`.
+For an owner who does not have [owner requests in Slack](slack-owner-requests.md#rollout) on, or against an older api-server, it names none and the runtime keeps ten minutes; a change of the owner's switch reaches a running Agent at its next `hello`.
 
 ### Per-kind event handlers (agent-side)
 

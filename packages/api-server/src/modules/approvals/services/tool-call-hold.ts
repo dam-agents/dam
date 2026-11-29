@@ -123,7 +123,7 @@ export function createToolCallHold(deps: {
   waiters?: HoldWaiters;
   toolCallLabels: ToolCallLabels;
   holdSeconds: number;
-  allowOnceOutlivesClient?: boolean;
+  allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
 }): ToolCallHold {
   return {
     async hold({ identity, via, method, path, toolCall, signal }) {
@@ -189,6 +189,7 @@ export function createToolCallHold(deps: {
       const holdMs = deps.holdSeconds * 1000;
       const approved = await takeAllowOnce(deps, {
         agentId: identity.agentId,
+        ownerSub: identity.ownerSub,
         shape: { type: "mcp_tool_call", key },
       });
       if (approved) {

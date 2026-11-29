@@ -36,13 +36,18 @@ export function createHelloHandler(deps: {
   uow: UnitOfWork;
   resolveOwner: (agentId: string) => Promise<string | null>;
   eventOutcomeHandler?: (kind: string) => EventOutcomeHandler | undefined;
-  permissionWaitMs?: number;
+  permissionWaitMs?: (ownerSub: string) => Promise<number | undefined>;
   log: (msg: string) => void;
 }): RuntimeDeliveryService {
-  const settings: Pick<HelloResult, "permissionWaitMs"> =
-    deps.permissionWaitMs === undefined
-      ? {}
-      : { permissionWaitMs: deps.permissionWaitMs };
+  async function settingsFor(
+    ownerSub: string | null,
+  ): Promise<Pick<HelloResult, "permissionWaitMs">> {
+    const waitMs =
+      ownerSub && deps.permissionWaitMs
+        ? await deps.permissionWaitMs(ownerSub).catch(() => undefined)
+        : undefined;
+    return waitMs === undefined ? {} : { permissionWaitMs: waitMs };
+  }
 
   async function stateDrifted(
     agentId: string,
@@ -115,6 +120,7 @@ export function createHelloHandler(deps: {
       if (ownerSub) {
         emit({ type: EventType.RuntimeHelloReceived, agentId, ownerSub });
       }
+      const settings = await settingsFor(ownerSub);
 
       if (bumpedVersion !== null) {
         deps.log(

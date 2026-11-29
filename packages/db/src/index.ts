@@ -12,7 +12,6 @@ export {
   ownerRequestCardItems,
   ownerRequestDismissals,
   ownerRequestListButtons,
-  ownerRequestMutes,
   slackUntaggedReplyNotes,
   publicImageUrls,
   telegramConversations,

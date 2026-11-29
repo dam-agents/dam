@@ -5,6 +5,23 @@ Last verified: 2026-11-27
 When an agent needs its owner's decision on a request nobody has allowed, the owner should be able to answer where the request was made.
 This page owns how the three gates of [HITL ext_authz](security-and-credentials.md#hitl-ext_authz) decide between holding and refusing a request, how a held request reaches its owner, and how long it waits.
 
+## Rollout
+
+Owner requests in Slack are an [experimental feature](features.md), off by default.
+An owner turns them on with `/dam approvals on` or with the switch in the hidden settings tab, and off with `/dam approvals off`; both write the owner's own switch.
+The chart's mode for the feature decides as for every feature:
+
+| Mode           | Owner's switch   | Result                                                                                                                     |
+| -------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `off`          | any              | the behavior from before the feature for everyone; no sweep; `/dam approvals on` says that the install has the feature off |
+| `experimental` | on               | the feature as this page describes it                                                                                      |
+| `experimental` | off or never set | the behavior from before the feature for this owner                                                                        |
+| `on`           | any              | the feature for every owner; the switch is hidden, and `/dam approvals off` says that the operator turned it on            |
+
+The behavior from before the feature is all of it: no card, no hold on a Slack turn, the agent's text that does not mention Slack, the runtime's own ten-minute wait for a prompt nobody watches, and the earlier rule for an approve once.
+The general release adds the feature to the set that is on by default, so an owner who never set the switch has it on and can still turn it off; the mode `on` would take the switch away, so it is not the way to release the feature.
+A change of the switch reaches the gates and the cards at the next request, and a running agent's prompt wait at its next hello ([runtime delivery](runtime-delivery.md)).
+
 ## Addressed Slack turns
 
 An **addressed Slack turn** is a turn that a person's message started and that shows the working status: a mention, a message in a DM, a whisper thread in a DM, or the nudge after an undelivered reply to such a turn.
@@ -31,8 +48,10 @@ The attendance reads cover every api-server replica and fail toward attended, so
 An agent whose rules allow everything never reaches the decision, because nothing it requests is unmatched.
 The gate cannot tell which session sent a network or MCP request, so while an addressed Slack turn runs, a schedule's request of the same agent also gets the `turn` route.
 
-**The owner can get cards** when the owner has a Slack identity link in a workspace whose install is on record with an active credential, has not [turned the cards off](#turning-cards-off), and the operator has not turned the feature off ([configuration](../configuration.md)); otherwise every request behaves as before this feature.
+**The owner can get cards** when the owner has the feature on ([rollout](#rollout)) and a Slack identity link that a sign-in made, in a workspace whose install is on record with an active credential; otherwise every request behaves as before this feature.
+A link that an email pairing of the [DM Bridge](slack-dm-bridge.md) made does not count, because nothing on the Slack side proved it, so its owner runs the login command once.
 A link that names no workspace counts only while exactly one install is active, because only then can a card find its workspace.
+The gate reads this for any workspace, because it does not know the turn's workspace; the turn's instructions read it for the turn's workspace, and a turn request whose owner has no such link there is refused when its card is placed ([cards](#cards)).
 
 ## Route, raise and expiry
 
@@ -61,17 +80,20 @@ A released request was not denied: each gate answers it with a neutral refusal t
 An approve once lets every request that waits on the approval through.
 For network and web search, every such request marks the approval used; when nobody waits, the next identical request within a hold window of the answer uses it, once.
 An MCP approve once serves exactly one call, as before.
-With the operator switch off, an approve once keeps the rule from before this feature: it lets through the requests that wait on it, and only a tool call sent again before its approval expires can use it later.
+For an owner who does not have the feature on, an approve once keeps the rule from before this feature: it lets through the requests that wait on it, and only a tool call sent again before its approval expires can use it later.
 
 ## What the agent reads
 
-On an addressed Slack turn of an owner who can get cards, the turn's instructions say that such a request goes to the owner in Slack and waits while the tool waits, and that a request that ends without an answer was not denied: the agent finishes without the step and tells the person who asked that the thread will say when the owner allows it.
-For an owner without a Slack link, the agent also says that the owner can answer such requests from Slack after linking with the login command; for an owner who turned the cards off, that the owner does not take such requests in Slack now.
-With the operator switch off, the agent reads the text from before this feature, which does not mention Slack.
+On an addressed Slack turn of an owner who can get cards in the turn's workspace, the turn's instructions say that such a request goes to the owner in Slack and waits while the tool waits, and that a request that ends without an answer was not denied: the agent finishes without the step and tells the person who asked that the thread will say when the owner allows it.
+For an owner who has the feature on but no such link in the turn's workspace, the agent also says that the owner can answer such requests from Slack after running the login command in this workspace.
+For an owner who does not have the feature on, the agent reads the text from before this feature, which does not mention Slack.
+Where the owner can get cards, the instructions also say that a tool call the harness asks about waits for the owner's answer in Slack, and that its refusal after "Don't wait" means that the person who asked went on without it.
 
 ## Cards
 
-A routed request reaches its owner as a row of a **card** in the owner's direct message with the app, at once for a `turn` request and after a minute for a `background` one ([when background cards go out](#when-background-cards-go-out)), in every workspace where the owner can get cards; the card comes from the app with no agent persona, like the platform's other notices.
+A routed request reaches its owner as a row of a **card** in the owner's direct message with the app, at once for a `turn` request and after a minute for a `background` one ([when background cards go out](#when-background-cards-go-out)); the card comes from the app with no agent persona, like the platform's other notices.
+A turn card goes only to the workspace of the agent's open addressed turn, so what a request carries never reaches another workspace, maybe another company's; with addressed turns open in two workspaces it goes to both, because the gate cannot tell which turn asked.
+Background, call and question cards go to every workspace where the owner can get cards.
 Each agent has at most one open **turn card** for its `turn` requests and one open **background card** for the rest, per workspace; a raise moves a request from the background card to the turn card.
 A turn card names each thread it holds requests from and who started it, because it cannot tell which thread sent which request.
 Rows that still wait come first, at most ten, then a count with "Open in app"; a row of a gateway hold that nobody waits for any more says that the answer counts for the next try.
@@ -81,7 +103,8 @@ Agent-written text never reaches Slack as markup, and host, Connection and agent
 Placing runs on the channels leader, one owner at a time, so requests that arrive together join one card.
 The card is recorded before it is posted, so a post that failed can be posted later.
 A join from a thread the turn card does not name yet, or a background row that starts to wait, posts the card again when the old post is more than five minutes old, so Slack notifies the owner once more; any other join edits the card silently.
-When no workspace of the owner can post the turn card for a lasting reason, such as a missing scope or a direct message that cannot open, the platform denies the card's waiting requests at once, so no thread waits for a card that never comes.
+A turn request whose owner has no sign-in link in the turn's workspace, and that no open card holds yet, is denied at once, and no thread line goes out.
+When no workspace of the owner can post the turn card for a lasting reason, such as a missing scope or a direct message that cannot open, the platform denies the card's waiting requests at once too, so no thread waits for a card that never comes.
 While one workspace shows the card, or can still show it after a passing error, the requests keep waiting.
 Every card post carries message metadata that marks it as a card: history reads drop such posts, and the app's own posts are never turns, so an agent bound to the owner's direct message never reads or answers a card.
 
@@ -116,12 +139,20 @@ An agent's own rule proposal gets no row, because it holds nothing.
 
 A harness can still stop to ask before a tool call while nobody watches its session, as Bob does before a write into `~/.bob`: in a schedule fire, a sub-agent run, or a chat that nobody has open.
 The runtime reports such a prompt with the time it will wait, which is the hold window for a permission prompt ([sessions](sessions.md#prompt-delivery)), and the approval gets the `background` route and that time as its expiry.
-With the operator switch off, the api-server names no wait, so the runtime keeps its ten minutes, as before this feature.
+For an owner who does not have the feature on, the api-server names no wait, so the runtime keeps its ten minutes, as before this feature.
 An older runtime names no time and waits ten minutes, so the approval expires then.
 The runtime reports how each prompt ended, and that report expires the approval when the wait ends; the platform's own expiry sweep leaves such an approval for a day after its expiry, because the runtime starts a new wait when someone opens the session and leaves without answering.
 The prompt is a row of the agent's background card under the same timing: the agent and the harness's own title of the call, the kind of session, the call's input cut at about 2,500 characters, the deadline, and one button for each option the harness offered (Allow once, Always allow, Deny, Always deny).
 A click answers through the approvals service, as a verdict in Home does, and the harness gets the option clicked.
-On a Slack turn, the relay refuses a prompt at once, and it gets no row ([channel turns](channel-turns.md)).
+
+On an addressed Slack turn of an owner who can get cards in the turn's workspace, the Slack relay holds a prompt instead of refusing it.
+The prompt becomes a `turn` request under the id the runtime reports it by, so it is a row of the agent's turn card at once, the thread gets its line, and the runtime's report of the end settles the same request.
+It waits the hold window: the owner's click answers the harness with the option clicked, and at the end of the window the request expires and the harness gets its reject option, or a cancel where it offered none.
+Stop ends the wait and cancels the call, and the row says that the turn was stopped.
+"Don't wait" ends the waits of that turn's Session and refuses the call at once, and the row says that the person who asked went on without it: the harness takes one answer per prompt, so a later answer could not reach it.
+"Allow all once" and "Deny all" never cover a prompt row.
+A prompt about the platform's own tools is still allowed once with no row, and a prompt of any other channel turn, after "Don't wait", or of an owner who cannot get cards there, is refused at once with no row ([channel turns](channel-turns.md)).
+Claude Code names the tool of a prompt with its canonical name, which that allow-once reads; Bob sends only a title and the input, and its protected calls offer only allow once and reject.
 
 ## The thread line
 
@@ -136,7 +167,8 @@ A press first takes the turn out of the addressed count, so its later requests a
 
 ## Answering in Slack
 
-Only the owner answers in Slack: a click counts only when the clicking Slack user's identity link resolves to the request's owner, and anyone else gets a private note that only the owner can answer.
+Only the owner answers in Slack: a click counts only when the clicking Slack user's identity link resolves to the request's owner and a sign-in made it.
+An owner whose link there came from an email pairing gets a private note to run the login command once, and anyone else a private note that only the owner can answer.
 Editors answer in the web, and their answer shows on the card.
 A click goes through the same approvals service as an answer in the web, run as the owner, so the first answer counts wherever it comes from; a click on a request that is already settled gets a private "Already answered".
 A card button's value carries a short key, and each drawing of the card stores the requests of every key, so a click answers exactly the requests the card showed and a value stays within Slack's 2,000 characters.
@@ -182,7 +214,7 @@ Each settled item writes one `owner_request.card_settled` log line: how and wher
 A turn card with no waiting row is sealed: it takes no new rows, so the next Slack-turn request opens a new card.
 It closes at once when none of its rows offers a rule, else 24 hours after its last change; a call card closes once its call settled, and a background card closes when nothing on it waits and its last change is 24 hours old.
 A change is a row that joins, leaves or settles; a redraw, a repost or a change of a thread's line does not count, so a card that keeps being redrawn still closes.
-An owner linked in several workspaces has a card in each, and every settle edits all of them.
+An owner linked in several workspaces has a background, call or question card in each, and every settle edits all of them.
 `/dam logout` closes the owner's cards in that workspace with "Slack was unlinked: answer in the app"; their requests stay pending on Home.
 Deleting an agent first edits each of its open cards that has a post, once and in every workspace: the card says that the agent was deleted and that nothing waits there any more, and it has no buttons.
 The line in each thread of a turn card then says that the wait ended.
@@ -192,24 +224,26 @@ Then the platform deletes the agent's cards and dismissals, with its approvals.
 A sweep on the channels leader every 30 seconds repairs what a lost event or a leader change missed: it posts a card row that has no post after a minute, places a waiting routed request that no open card holds, settles items whose request settled, applies the close rules, and deletes ended dismissals.
 It reads only open cards and, of the routed requests of the last hold window, those of owners who can get cards that no open card holds yet, through an index on the route, so it never scans every approval.
 So the batch of requests it reads holds only requests that still need a card, and older requests that never get one cannot crowd out a newer one.
-With the operator switch off, the sweep does not run; a card that was open then still changes when its requests settle.
+With the feature's mode `off`, the sweep does not run; a card that was open then still changes when its requests settle.
 A Slack error leaves an item as it was, and the sweep tries it again until its card closes.
 
 ## The approvals list
 
 Cards are a push, and not every request gets one, so `/dam approvals` is the pull: it answers the caller alone, in any conversation, with every request that waits for them as an owner, the same set as the web's approvals list, carded or not.
-A caller without a link is told to log in first, and an editor sees only the agents they own.
+The list works for every owner with a link, whether or not they have the feature on; a caller without a link is told to log in first, and an editor sees only the agents they own.
+An owner who has the feature off while its mode is `experimental` sees how to turn cards on at the end of the list.
 The list groups the requests by agent, newest first; a network host or the web searches of one agent are one entry, as on the background card.
 A network, web-search, MCP tool-call, launch-rule, harness-prompt or question entry carries the buttons or the form of its card, with the arguments and the question cut shorter; any other type shows its summary and "Open in app".
 The fields of each question carry its run in their ids, so the fields of one question are read apart from another's.
 The list stops before Slack's limit of 50 blocks and ends with how many more requests wait in the app.
 A click in the list answers through the same path as a click on a card, so it edits the request's cards too, and then draws the list again in place through the click's own response URL; when that fails, a new private list goes out.
-The command menu offers the list as "Your approvals".
+The command menu offers the list as "Your approvals" to an owner who has the feature on.
 
-## Turning cards off
+## Turning cards on and off
 
-`/dam approvals off` turns the owner's cards off, a choice kept per owner in the channels module's database.
-The owner's reach then reads as muted, which the [shared decision](#the-shared-decision) treats like no link: a new Slack-turn request is refused at once, and no new card or row goes out.
+`/dam approvals on` and `/dam approvals off` write the owner's own switch of the feature, as the settings tab does, so the change is recorded like any feature change.
+`on` answers with what comes, where, and how to stop it; to an account whose link came from an email pairing, it also says to run the login command once, so that cards reach the account and its answers count.
+With the switch off, the owner's reach reads as off, which the [shared decision](#the-shared-decision) treats like no link: a new Slack-turn request is refused at once, and no new card or row goes out.
 A card whose request still waits stays until the request ends, so a held turn keeps its card; every other open card closes with "You turned cards off: answer in the app", and the sweep closes the rest once nothing on them waits.
-`/dam approvals on` turns the cards back on, and the list works either way.
 Each writes one log line, `owner_request.cards_off` or `owner_request.cards_on`, which gives the share of owners who turn cards off.
+In the modes `off` and `on`, the command changes nothing and says which mode the install has.

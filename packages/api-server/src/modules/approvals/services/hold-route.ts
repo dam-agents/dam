@@ -15,7 +15,7 @@ export interface EgressAttendance {
   hasInteractiveSession(agentId: string): Promise<boolean>;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether an owner can get request cards in Slack: `ok` when linked in an installed, active workspace, `unlinked` when not or when the operator turned the cards off, `muted` when the owner turned them off.
+// UNIT_BOUNDARY_DESCRIPTION: whether an owner can get request cards in Slack: `off` when the owner does not have owner requests in Slack on, `ok` when signed in to Slack in an installed, active workspace, `unlinked` when not.
 export interface OwnerCardReach {
   reachOf(ownerSub: string): Promise<CardReach>;
 }

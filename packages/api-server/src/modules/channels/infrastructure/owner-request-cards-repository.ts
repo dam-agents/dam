@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { FeatureId, FeatureMode } from "api-server-api";
 import {
   and,
   eq,
@@ -11,9 +12,9 @@ import {
   ownerRequestCards,
   ownerRequestDismissals,
   ownerRequestListButtons,
-  ownerRequestMutes,
   slackInstalls,
   sql,
+  userFeatures,
   type Db,
 } from "db";
 import type {
@@ -112,8 +113,6 @@ export interface OwnerRequestCardsRepository {
   openCards(limit: number): Promise<OwnerCard[]>;
   openCardsInTeam(ownerSub: string, teamId: string): Promise<OwnerCard[]>;
   openCardsOf(ownerSub: string): Promise<OwnerCard[]>;
-  setMuted(ownerSub: string, muted: boolean): Promise<void>;
-  isMuted(ownerSub: string): Promise<boolean>;
   deleteEndedDismissals(): Promise<number>;
   hostsBlockedSince(input: {
     ownerSub: string;
@@ -122,11 +121,26 @@ export interface OwnerRequestCardsRepository {
   }): Promise<number>;
   listAgentIds(): Promise<string[]>;
   deleteForAgent(agentId: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: every owner who can get cards, read in one query for the sweep: a Slack link in a workspace whose install is active, or a link with no workspace while exactly one install is active, and cards not turned off. It is the same rule as the owner's reach, so the sweep reads only the requests that a card can reach. */
+  /* UNIT_BOUNDARY_DESCRIPTION: every owner who can get cards, read in one query for the sweep: owner requests in Slack on for the owner, and a Slack link that a sign-in made in a workspace whose install is active, or such a link with no workspace while exactly one install is active. It is the same rule as the owner's reach, so the sweep reads only the requests that a card can reach. */
   ownersWhoGetCards(): Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the requests that joined an open card since a time, so the sweep does not read them again as requests that still need a card. */
   placedSince(since: Date): Promise<string[]>;
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: who has owner requests in Slack on, in the form the sweep's query reads it: from the install's mode for the feature and whether the feature is on by default, so the release that turns it on by default changes no SQL. In `experimental`, a feature on by default is on for every owner who has not stored it off, and any other feature only for the owners who stored it on. */
+export type OwnerRequestsAudience =
+  "everyone" | "stored-on" | "not-stored-off" | "nobody";
+
+export function ownerRequestsAudience(
+  mode: FeatureMode,
+  onByDefault: boolean,
+): OwnerRequestsAudience {
+  if (mode === "on") return "everyone";
+  if (mode === "off") return "nobody";
+  return onByDefault ? "not-stored-off" : "stored-on";
+}
+
+const OWNER_REQUESTS_FEATURE: FeatureId = "slack-owner-requests";
 
 type CardRow = typeof ownerRequestCards.$inferSelect;
 
@@ -151,6 +165,7 @@ function toCard(row: CardRow): OwnerCard {
 // UNIT_BOUNDARY_DESCRIPTION: the owner's request cards in Slack and what each one holds. One open turn card and one open background card exist per owner, agent and workspace, which a unique index holds even when two placements race; a request is an item of a card until the card closes. A card's row is written before its post, so a post that fails leaves a row the sweep can post later. A dismissal keeps new background rows of one agent and host off the owner's cards until it ends. A sealed card stays open for its buttons but takes no new rows, so the next request opens a new card. Deleting an agent deletes its cards, their items and its dismissals.
 export function createOwnerRequestCardsRepository(
   db: Db,
+  audience: OwnerRequestsAudience,
 ): OwnerRequestCardsRepository {
   async function findOpen(input: {
     ownerSub: string;
@@ -454,27 +469,6 @@ export function createOwnerRequestCardsRepository(
       return rows.map(toCard);
     },
 
-    async setMuted(ownerSub, muted) {
-      if (muted)
-        await db
-          .insert(ownerRequestMutes)
-          .values({ ownerSub })
-          .onConflictDoNothing();
-      else
-        await db
-          .delete(ownerRequestMutes)
-          .where(eq(ownerRequestMutes.ownerSub, ownerSub));
-    },
-
-    async isMuted(ownerSub) {
-      const rows = await db
-        .select({ ownerSub: ownerRequestMutes.ownerSub })
-        .from(ownerRequestMutes)
-        .where(eq(ownerRequestMutes.ownerSub, ownerSub))
-        .limit(1);
-      return rows.length > 0;
-    },
-
     async deleteEndedDismissals() {
       const removed = await db
         .delete(ownerRequestDismissals)
@@ -506,6 +500,15 @@ export function createOwnerRequestCardsRepository(
     },
 
     async ownersWhoGetCards() {
+      if (audience === "nobody") return [];
+      const stored = (enabled: boolean) =>
+        sql`EXISTS (SELECT 1 FROM ${userFeatures} WHERE ${userFeatures.owner} = ${identityLinks.keycloakSub} AND ${userFeatures.feature} = ${OWNER_REQUESTS_FEATURE} AND ${userFeatures.enabled} = ${enabled})`;
+      const optedIn =
+        audience === "stored-on"
+          ? stored(true)
+          : audience === "not-stored-off"
+            ? sql`NOT ${stored(false)}`
+            : undefined;
       const active = db
         .select({ teamId: slackInstalls.teamId })
         .from(slackInstalls)
@@ -516,6 +519,7 @@ export function createOwnerRequestCardsRepository(
         .where(
           and(
             eq(identityLinks.provider, "slack"),
+            eq(identityLinks.source, "oauth"),
             or(
               inArray(identityLinks.teamId, active),
               and(
@@ -523,7 +527,7 @@ export function createOwnerRequestCardsRepository(
                 sql`(SELECT count(*) FROM ${slackInstalls} WHERE ${slackInstalls.credentialState} = 'active') = 1`,
               ),
             ),
-            sql`NOT EXISTS (SELECT 1 FROM ${ownerRequestMutes} WHERE ${ownerRequestMutes.ownerSub} = ${identityLinks.keycloakSub})`,
+            optedIn,
           ),
         );
       return rows.map((row) => row.ownerSub);

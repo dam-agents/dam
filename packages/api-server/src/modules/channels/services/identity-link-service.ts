@@ -12,6 +12,10 @@ export interface ExternalLink {
 
 export interface IdentityLinkService {
   resolve(provider: string, externalUserId: string): Promise<string | null>;
+  resolveLink(
+    provider: string,
+    externalUserId: string,
+  ): Promise<{ keycloakSub: string; source: IdentityLinkSource } | null>;
   externalUsersOf(provider: string, keycloakSub: string): Promise<string[]>;
   externalLinksOf(
     provider: string,
@@ -60,6 +64,13 @@ export function createIdentityLinkService(deps: {
     async resolve(provider, externalUserId) {
       const link = await deps.findByExternalUser(provider, externalUserId);
       return link?.keycloakSub ?? null;
+    },
+
+    async resolveLink(provider, externalUserId) {
+      const link = await deps.findByExternalUser(provider, externalUserId);
+      return link
+        ? { keycloakSub: link.keycloakSub, source: link.source }
+        : null;
     },
 
     async externalUsersOf(provider, keycloakSub) {

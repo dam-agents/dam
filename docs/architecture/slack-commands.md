@@ -1,6 +1,6 @@
 # Slack commands
 
-Last verified: 2026-11-26
+Last verified: 2026-11-27
 
 How a person runs the in-chat Slack commands without typing them: the menu the bare slash command opens.
 What each command does and who may run it lives on [channels](channels.md), and which outcomes are guaranteed on [slack-guarantees](slack-guarantees.md).
@@ -10,7 +10,7 @@ What each command does and who may run it lives on [channels](channels.md), and 
 `/platform` with no text answers with an ephemeral message, so the person stays in the conversation and nobody else sees it.
 It lists the conversation's Agents, the default first, each with the mention that reaches it, its owner and its role.
 Under each Agent sit Whisper, which opens the private thread, Make default where it is not the default, and a "more" control with ambient, channel history, whispers, deleting a post and disconnect.
-The last row adds an Agent, closes the menu, and holds the person's approvals when they are linked, the ignored apps, all commands and log in or out under its own "more" control.
+The last row adds an Agent, closes the menu, and holds the person's approvals when they are linked and have owner requests in Slack on, the ignored apps, all commands and log in or out under its own "more" control.
 A control carries the text of the command it stands for and runs through the same handler as the typed command, so both do the same thing under the same authorization.
 The command's reply then takes the menu's place, so the menu is gone once an action is done.
 Disconnect first swaps the menu for a confirmation, and the ignored apps for their own list, each with a way back.
@@ -26,5 +26,5 @@ Ignoring an app and deleting a post take a message link, so they stay typed comm
 ## Approvals
 
 `/platform approvals` lists, privately and in any conversation, every request that waits for the caller as an owner, with the buttons or the form of each request's card.
-`/platform approvals off` turns the caller's request cards off, and `/platform approvals on` turns them back on; the list works either way.
-What the list holds and what turning cards off changes live on [owner requests](slack-owner-requests.md#the-approvals-list).
+`/platform approvals on` and `/platform approvals off` write the caller's own switch of the experimental feature that gives them request cards, the same switch as in the settings tab; the list works either way.
+What the list holds, what the switch changes and what the command says when the install pins the feature live on [owner requests](slack-owner-requests.md#rollout).

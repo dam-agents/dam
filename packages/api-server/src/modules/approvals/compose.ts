@@ -77,6 +77,10 @@ import {
   createOwnerRequestPorts,
   type OwnerRequestPorts,
 } from "./services/owner-request-ports.js";
+import {
+  createHeldPrompts,
+  type HeldPrompts,
+} from "./services/held-prompts.js";
 
 interface ComposeApprovalsServiceDeps {
   db: Db;
@@ -135,8 +139,8 @@ interface ComposeApprovalsSystemDeps {
   };
   wrapperFrameSender: WrapperFrameSender;
   holdSeconds: number;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an approve once outlives the client that asked, for a hold window after the answer; off keeps the rule from before owner requests in Slack. */
-  allowOnceOutlivesClient: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's approve once outlives the client that asked, for a hold window after the answer: so for an owner with owner requests in Slack on; false keeps the rule from before that feature. */
+  allowOnceOutlivesClient: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
   waitingRuleSpeaksFor: WaitingRuleSpeaksFor;
   promotionRulesOf: (
@@ -151,6 +155,11 @@ interface ComposeApprovalsSystemDeps {
 
 export { turnReleaseChannelOf } from "./services/held-verdict.js";
 export type { OwnerRequestPorts } from "./services/owner-request-ports.js";
+export type {
+  HeldPromptOutcome,
+  HeldPromptRequest,
+  HeldPrompts,
+} from "./services/held-prompts.js";
 
 export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
   relay: ApprovalsRelayService;
@@ -158,6 +167,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
   sweeper: DeliverySweeper;
   wakeSaga: Subscription;
   ownerRequests: OwnerRequestPorts;
+  heldPrompts: HeldPrompts;
 } {
   const repo = createApprovalsRepository(deps.db);
   const waiters = createHoldWaiters(deps.redis);
@@ -208,7 +218,13 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
       ? { sessionCategoryOf: deps.sessionCategoryOf }
       : {}),
   });
-  return { relay, gate, sweeper, wakeSaga, ownerRequests };
+  const heldPrompts = createHeldPrompts({
+    relay,
+    repo,
+    bus: deps.bus,
+    holdSeconds: deps.holdSeconds,
+  });
+  return { relay, gate, sweeper, wakeSaga, ownerRequests, heldPrompts };
 }
 
 export function composeToolApprovalReports(

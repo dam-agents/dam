@@ -60,6 +60,7 @@ export interface CommandMenuIgnoredApp {
 
 export interface CommandMenuState {
   linked: boolean;
+  ownerRequestsOn: boolean;
   agents: CommandMenuAgent[];
   hiddenAgents: number;
   ignoredApps: CommandMenuIgnoredApp[];
@@ -273,7 +274,7 @@ export function commandMenu(
       },
       { kind: "button", label: "Close", value: CLOSE },
       ...more([
-        ...(state.linked
+        ...(state.linked && state.ownerRequestsOn
           ? [{ label: "Your approvals", value: APPROVALS }]
           : []),
         ...(state.agents.length > 0

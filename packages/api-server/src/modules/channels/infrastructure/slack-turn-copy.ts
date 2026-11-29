@@ -3,7 +3,7 @@ import {
   type OwnerRequestReach,
 } from "./network-access-copy.js";
 import { channelOwnerGuidance, type ChannelOwner } from "./owner-copy.js";
-import { channelPermissionCheckGuidance } from "./permission-check-copy.js";
+import { slackPermissionCheckGuidance } from "./permission-check-copy.js";
 import { escapeFrameText } from "./frame-text.js";
 import { OUTBOUND_TOOL_PREFIX } from "../../../core/platform-mcp.js";
 import { formatSlackTs } from "./agent-footer.js";
@@ -239,7 +239,7 @@ export function slackTurnContract(ctx: {
           }
         : undefined,
     ),
-    channelPermissionCheckGuidance,
+    slackPermissionCheckGuidance(ctx.ownerRequests),
   ].join("\n");
 }
 

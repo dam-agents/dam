@@ -14,6 +14,7 @@ export const featureIdSchema = z.enum([
   "one-time-tasks",
   "security-check",
   "mcp-tool-approval",
+  "slack-owner-requests",
 ]);
 
 export const featureModeSchema = z.enum(["off", "experimental", "on"]);

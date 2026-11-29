@@ -164,6 +164,7 @@ export interface OwnerRequestView {
     input: string | null;
     options: PromptOption[];
     session: "chats" | "scheduled" | "channels" | "runs" | "terminal" | null;
+    ended: "stopped" | "released" | null;
   } | null;
 }
 
@@ -268,6 +269,10 @@ export function outcomeLine(
 ): string {
   const { view } = row;
   if (row.dismissed) return `Dismissed for ${DISMISS_DAYS} days`;
+  if (view.status === "expired" && view.prompt?.ended === "stopped")
+    return "The turn was stopped";
+  if (view.status === "expired" && view.prompt?.ended === "released")
+    return "The person who asked went on without it";
   if (view.status === "expired")
     return view.kind === "mcp_tool_call" || view.kind === "acp_native"
       ? "Expired: the call was refused"
@@ -761,7 +766,7 @@ const PROMPT_SESSION: Partial<
   chats: "In a chat that nobody has open",
 };
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of a harness's permission prompt in a session nobody watches: the agent and the harness's own title of the call, the kind of session, the call's input as a code block cut at about 2,500 characters with "Open in app" when cut, the deadline the runtime keeps, and one button for each option the harness offered, which answers the harness with that option. Every part the harness wrote shows as plain text or inside the code block, never as Slack markup.
+// UNIT_BOUNDARY_DESCRIPTION: the row of a harness's permission prompt, on the background card for a session nobody watches and on the turn card for an addressed Slack turn: the agent and the harness's own title of the call, the kind of an unwatched session, the call's input as a code block cut at about 2,500 characters with "Open in app" when cut, the deadline, and one button for each option the harness offered, which answers the harness with that option. "Allow all once" and "Deny all" never cover it. Every part the harness wrote shows as plain text or inside the code block, never as Slack markup.
 export function promptRow(
   row: CardRow,
   appUrl: string,

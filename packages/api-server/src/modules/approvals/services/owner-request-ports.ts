@@ -6,6 +6,7 @@ import {
   wildcardHostReach,
   type AcpPermissionOptionKind,
   type ApprovalStatus,
+  type HeldPromptEnd,
   type ApprovalVerdict,
   type OwnerRoute,
   type PromotionRule,
@@ -64,6 +65,7 @@ export interface OwnerRequestViewData {
     input: string | null;
     options: AcpPermissionOptionKind[];
     session: SessionCategory | null;
+    ended: HeldPromptEnd | null;
   } | null;
 }
 
@@ -248,6 +250,7 @@ export function createOwnerRequestPorts(deps: {
           }) !== undefined,
       ),
       session,
+      ended: payload.ended ?? null,
     };
   }
 

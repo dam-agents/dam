@@ -1,4 +1,8 @@
-import type { AcpPermissionOption, OwnerRoute } from "api-server-api";
+import type {
+  AcpPermissionOption,
+  ApprovalPayload,
+  OwnerRoute,
+} from "api-server-api";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { PendingApprovalRow } from "../domain/types.js";
 import type { RedisBus } from "../../../core/redis-bus.js";
@@ -26,7 +30,12 @@ interface RecordAcpNativePendingInput {
   options: readonly AcpPermissionOption[];
   expiresAt?: Date;
   ownerRoute?: OwnerRoute;
+  slackTurn?: SlackTurnOfPrompt;
 }
+
+export type SlackTurnOfPrompt = NonNullable<
+  Extract<ApprovalPayload, { kind: "acp_native" }>["slackTurn"]
+>;
 
 export interface ApprovalsRelayService {
   recordAcpNativePending(
@@ -190,6 +199,7 @@ export function createApprovalsRelayService(
           kind: o.kind,
         })),
         ...(input.idsWhole === true && { optionsWhole: true as const }),
+        ...(input.slackTurn && { slackTurn: input.slackTurn }),
       };
       const written = await deps.repo.insertIfAbsent({
         id: rowId,

@@ -42,11 +42,6 @@ CREATE TABLE "owner_request_list_buttons" (
 	CONSTRAINT "owner_request_list_buttons_owner_sub_key_pk" PRIMARY KEY("owner_sub","key")
 );
 --> statement-breakpoint
-CREATE TABLE "owner_request_mutes" (
-	"owner_sub" text PRIMARY KEY NOT NULL,
-	"muted_at" timestamp with time zone DEFAULT now() NOT NULL
-);
---> statement-breakpoint
 ALTER TABLE "pending_approvals" ADD COLUMN "owner_route" text;--> statement-breakpoint
 ALTER TABLE "owner_request_card_items" ADD CONSTRAINT "owner_request_card_items_card_id_owner_request_cards_id_fk" FOREIGN KEY ("card_id") REFERENCES "public"."owner_request_cards"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "owner_request_card_items_request_idx" ON "owner_request_card_items" USING btree ("request_id");--> statement-breakpoint
