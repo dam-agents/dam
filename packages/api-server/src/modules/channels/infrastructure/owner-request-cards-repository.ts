@@ -127,7 +127,7 @@ export interface OwnerRequestCardsRepository {
   placedSince(since: Date): Promise<string[]>;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: who has owner requests in Slack on, in the form the sweep's query reads it: from the install's mode for the feature and whether the feature is on by default, so the release that turns it on by default changes no SQL. In `experimental`, a feature on by default is on for every owner who has not stored it off, and any other feature only for the owners who stored it on. */
+/* UNIT_BOUNDARY_DESCRIPTION: who has owner requests in Slack on, in the form the sweep's query reads it: from the install's mode for the feature and whether the feature is on by default, so the release that turns it on by default changes no SQL. In `user`, a feature on by default is on for every owner who has not stored it off, and any other feature only for the owners who stored it on. */
 export type OwnerRequestsAudience =
   "everyone" | "stored-on" | "not-stored-off" | "nobody";
 

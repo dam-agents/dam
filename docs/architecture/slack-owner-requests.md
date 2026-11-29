@@ -8,15 +8,15 @@ This page owns how the three gates of [HITL ext_authz](security-and-credentials.
 ## Rollout
 
 Owner requests in Slack are an [experimental feature](features.md), off by default.
-An owner turns them on with `/dam approvals on` or with the switch in the hidden settings tab, and off with `/dam approvals off`; both write the owner's own switch.
+An owner turns them on with `/dam approvals on` or with the switch under Settings › Experimental features, and off with `/dam approvals off`; both write the owner's own switch.
 The chart's mode for the feature decides as for every feature:
 
-| Mode           | Owner's switch   | Result                                                                                                                     |
-| -------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `off`          | any              | the behavior from before the feature for everyone; no sweep; `/dam approvals on` says that the install has the feature off |
-| `experimental` | on               | the feature as this page describes it                                                                                      |
-| `experimental` | off or never set | the behavior from before the feature for this owner                                                                        |
-| `on`           | any              | the feature for every owner; the switch is hidden, and `/dam approvals off` says that the operator turned it on            |
+| Mode   | Owner's switch   | Result                                                                                                                     |
+| ------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `off`  | any              | the behavior from before the feature for everyone; no sweep; `/dam approvals on` says that the install has the feature off |
+| `user` | on               | the feature as this page describes it                                                                                      |
+| `user` | off or never set | the behavior from before the feature for this owner                                                                        |
+| `on`   | any              | the feature for every owner; the switch is hidden, and `/dam approvals off` says that the operator turned it on            |
 
 The behavior from before the feature is all of it: no card, no hold on a Slack turn, the agent's text that does not mention Slack, the runtime's own ten-minute wait for a prompt nobody watches, and the earlier rule for an approve once.
 The general release adds the feature to the set that is on by default, so an owner who never set the switch has it on and can still turn it off; the mode `on` would take the switch away, so it is not the way to release the feature.
@@ -231,7 +231,7 @@ A Slack error leaves an item as it was, and the sweep tries it again until its c
 
 Cards are a push, and not every request gets one, so `/dam approvals` is the pull: it answers the caller alone, in any conversation, with every request that waits for them as an owner, the same set as the web's approvals list, carded or not.
 The list works for every owner with a link, whether or not they have the feature on; a caller without a link is told to log in first, and an editor sees only the agents they own.
-An owner who has the feature off while its mode is `experimental` sees how to turn cards on at the end of the list.
+An owner who has the feature off while its mode is `user` sees how to turn cards on at the end of the list.
 The list groups the requests by agent, newest first; a network host or the web searches of one agent are one entry, as on the background card.
 A network, web-search, MCP tool-call, launch-rule, harness-prompt or question entry carries the buttons or the form of its card, with the arguments and the question cut shorter; any other type shows its summary and "Open in app".
 The fields of each question carry its run in their ids, so the fields of one question are read apart from another's.

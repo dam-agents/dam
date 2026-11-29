@@ -1064,9 +1064,9 @@ export async function bootstrap() {
     (await agentsRepo.get(agentId).catch(() => null))?.owner ?? null;
   const featuresRepo = createFeaturesRepository(db);
   const ownerRequestsMode = config.featureModes["slack-owner-requests"];
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner has owner requests in Slack on: the install's mode decides, and in `experimental` the person's own switch, or where nothing is stored whether the feature is on by default, so the release that turns it on by default reaches every owner here too. Off, the owner gets the behavior from before the feature: no card, no hold on a Slack turn, the agent text that does not mention Slack, the runtime's own wait for a prompt nobody watches, and the earlier approve-once rule. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner has owner requests in Slack on: the install's mode decides, and in `user` the person's own switch, or where nothing is stored whether the feature is on by default, so the release that turns it on by default reaches every owner here too. Off, the owner gets the behavior from before the feature: no card, no hold on a Slack turn, the agent text that does not mention Slack, the runtime's own wait for a prompt nobody watches, and the earlier approve-once rule. */
   const ownerRequestsOnFor = async (ownerSub: string): Promise<boolean> => {
-    if (ownerRequestsMode !== "experimental") return ownerRequestsMode === "on";
+    if (ownerRequestsMode !== "user") return ownerRequestsMode === "on";
     const stored = (await featuresRepo.listEnabled(ownerSub))[
       "slack-owner-requests"
     ];
@@ -1353,11 +1353,11 @@ export async function bootstrap() {
         : {}),
     },
   });
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner is offered the Connection that drives this install, for every composition root that needs it — the per-request one in the tRPC context, and this one, which feeds the harness grant provisioner and so an Agent that spawns another: the install's mode decides, and in `experimental` the person's own switch. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner is offered the Connection that drives this install, for every composition root that needs it — the per-request one in the tRPC context, and this one, which feeds the harness grant provisioner and so an Agent that spawns another: the install's mode decides, and in `user` the person's own switch. */
   const damConnectionOfferedFor = async (ownerId: string): Promise<boolean> => {
     const mode = config.featureModes.damConnection;
     if (mode === "on") return true;
-    if (mode !== "experimental") return false;
+    if (mode !== "user") return false;
     const stored = await featuresRepo.listEnabled(ownerId);
     return stored.damConnection === true;
   };
@@ -1365,7 +1365,7 @@ export async function bootstrap() {
   const toolApprovalOfferedFor = async (ownerId: string): Promise<boolean> => {
     const mode = config.featureModes["mcp-tool-approval"];
     if (mode === "on") return true;
-    if (mode !== "experimental") return false;
+    if (mode !== "user") return false;
     const stored = await featuresRepo.listEnabled(ownerId);
     return stored["mcp-tool-approval"] === true;
   };

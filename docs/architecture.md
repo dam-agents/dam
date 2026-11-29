@@ -71,7 +71,7 @@ Each page is the authoritative, self-contained description of its subsystem.
 - [channels](architecture/channels.md) — Slack and Telegram adapters inside the api-server, bindings, ambient mode, identity linking.
 - [channel-turns](architecture/channel-turns.md) — a channel message becoming an agent turn: inbound relay, outbound tools, the liveness watch, delivery recovery.
 - [channel-cards](architecture/channel-cards.md) — Slack Block Kit blocks in agents' Slack and Telegram posts: the check, rendering and the text form.
-- Slack in depth: [threads](architecture/slack-threads.md) a Session started, the [channel history](architecture/slack-channel-history.md) an Agent may read, [message edits](architecture/slack-edits.md), the [companion apps](architecture/slack-companion-apps.md) of other installs, [token rotation](architecture/slack-tokens.md), [owner requests](architecture/slack-owner-requests.md), and [what is guaranteed](architecture/slack-guarantees.md).
+- Slack in depth: [threads](architecture/slack-threads.md) a Session started, the [channel history](architecture/slack-channel-history.md) an Agent may read, [message edits](architecture/slack-edits.md), the [companion apps](architecture/slack-companion-apps.md) of other installs, [token rotation](architecture/slack-tokens.md), and [what is guaranteed](architecture/slack-guarantees.md).
 - [agent-editors](architecture/agent-editors.md) — the people an Agent's owner names to work on it with them, matched by verified email; the Shared Agent and what an editor may do.
 - [public-agent-page](architecture/public-agent-page.md) — an unauthenticated page from the Slack Agent Footer, naming a channel-bound Agent and its owner.
 - [cli](architecture/cli.md) — `dam` command-line client, an npm-distributed Node package that points at a configured Platform deployment.
@@ -93,7 +93,7 @@ Each page is the authoritative, self-contained description of its subsystem.
 - [chat-forms](architecture/chat-forms.md) — agents put A2UI forms, choices and cards into chat replies, rendered with the app's own components.
 - [case-studies](architecture/case-studies.md) — agents write sanitized weekly accounts of their own use case: the skill that produces them, and the edition store the owner releases them from.
 - [getting-started](architecture/getting-started.md) — a per-user first-run checklist; each task done unlocks an avatar.
-- [features](architecture/features.md) — per-user experimental-feature flags: server-stored, default off, gating pre-release surfaces (progressive disclosure, not authorization).
+- [features](architecture/features.md) — per-user feature flags, experimental or internal: server-stored, default off, gating pre-release surfaces (progressive disclosure, not authorization).
 - [usage-tracking](architecture/usage-tracking.md) — append-only activity log in Postgres, SQL views as the read interface, HMAC-pseudonymized identifiers, the inspector-gated analytics dashboard.
 - [agent-telemetry](architecture/agent-telemetry.md) — the user-facing read path over raw agent traces and log records, scoped to the agents you own.
 - [metrics](architecture/metrics.md) — the user-facing spend read path behind the global and per-agent Usage surfaces: how much the agents you own have spent.

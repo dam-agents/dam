@@ -365,7 +365,7 @@ export function createSlackOwnerRequests(deps: {
       deps.questions
         ? deps.questions.waitingFor(ownerSub).catch(() => [])
         : Promise.resolve([]),
-      deps.optIn.mode === "experimental"
+      deps.optIn.mode === "user"
         ? deps.optIn.isOn(ownerSub).then(
             (on) => !on,
             () => false,
