@@ -830,6 +830,60 @@ describe("GitHub sign-in — renewal", () => {
     expect(await refusedFor("agent-b")).toBeUndefined();
   });
 
+  // TEST_SCENARIO: a grant token is marked refused. Giving another agent the same scope asks GitHub for the token again: while GitHub still refuses, that agent gets no grant; once GitHub gives it, the agent is granted, the token is renewed in the Secret both grants name, and the mark is gone for the first agent too.
+  it("asks GitHub again when a refused scope is given to another agent", async () => {
+    const { svc, repo, rows, store, stored, github, grants } = makeService();
+    const scope = {
+      kind: "github-sign-in" as const,
+      scope: { targetId: 42, repositoryIds: [7] },
+    };
+    await svc.setGrantScope({
+      agentId: "agent-b",
+      connectionId: "conn-signin",
+      scope,
+    });
+    github.state.refuseScoped = true;
+    const parent = rows.get("conn-signin")!;
+    const out = await refreshOAuthAccessToken({
+      conn: parent,
+      auth: oauthAuthOf(parent),
+      engine: refreshingEngine(),
+      githubAppEngine: github.engine,
+      templates,
+      secretStore: store,
+      children: repo,
+    });
+    await repo.updateAuth("conn-signin", {
+      ...oauthAuthOf(rows.get("conn-signin")),
+      ...(out.derived ? { derived: out.derived } : {}),
+    });
+    const entry = oauthAuthOf(rows.get("conn-signin")).derived![0]!;
+    expect(entry.inputs.refusedAt).toBeDefined();
+
+    await expect(
+      svc.setGrantScope({
+        agentId: "agent-c",
+        connectionId: "conn-signin",
+        scope,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(grants.has("conn-signin|agent-c")).toBe(false);
+
+    github.state.refuseScoped = false;
+    await svc.setGrantScope({
+      agentId: "agent-c",
+      connectionId: "conn-signin",
+      scope,
+    });
+    const renewed = oauthAuthOf(rows.get("conn-signin")).derived![0]!;
+    expect(renewed.inputs.refusedAt).toBeUndefined();
+    expect(renewed.valueRef.path).toBe(entry.valueRef.path);
+    expect(stored.get(renewed.valueRef.path)!.value).toMatch(/^ghu_scoped_/);
+    expect(
+      (await svc.getAgentConnections("agent-b")).connections[0]!.tokenRefused,
+    ).toBeUndefined();
+  });
+
   // TEST_SCENARIO: when GitHub refuses one connection's scope, that connection reads expired while its sibling is still renewed, so one narrowing never costs the others their access.
   it("parks a refused connection without costing its sibling", async () => {
     const { svc, repo, rows, stored, store, github } = makeService();

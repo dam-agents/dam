@@ -38,6 +38,7 @@ import {
   type ConnectionProviderView,
   type ConnectionToolAccess,
   type ConnectionToolAccessRecord,
+  type DerivedCredential,
   type GrantScope,
   type GrantToolAccess,
   type HarnessCatalog,
@@ -179,6 +180,7 @@ import {
   describedUserTokenScope,
   githubGrantKey,
   grantUserToken,
+  refusalMarked,
   writeChildToken,
 } from "./github-children.js";
 import { connectionRefreshLockKey } from "./oauth-refresh.js";
@@ -1307,6 +1309,7 @@ export function createConnectionsService(deps: {
         await deps.repo.updateAuth(conn.id, {
           ...withoutParentScope(fresh, withoutRefreshFailureMarker(fresh.auth)),
           expiresAt: next.expiresAt,
+          ...(next.derived ? { derived: next.derived } : {}),
         });
       });
     } catch (err) {
@@ -2663,7 +2666,26 @@ export function createConnectionsService(deps: {
     await removeAgentDerived(connectionId, agentId);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the token for one scope of a GitHub sign-in, issued once and shared by every grant with that scope. It is made from the sign-in's user token under the sign-in's refresh lock, written to a derived Secret with the sign-in's injection, and recorded with the sign-in; a failure before the record writes nothing that stays. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a grant token GitHub had refused to renew, given again when a grant asks for its scope: the new token goes into the Secret the record already names, and the record loses its mark. The caller holds the account's lock and has just been given the token, so a scope GitHub still refuses never gets here. */
+  async function renewRefused(
+    account: Connection,
+    auth: Extract<Connection["auth"], { kind: "oauth" | "github-app" }>,
+    recorded: DerivedCredential,
+    token: string,
+  ): Promise<void> {
+    await deps.secretStore.putFields(recorded.valueRef, {
+      [recorded.valueRef.field]: token,
+      ...buildConnectionSdsFields(account.contributions, token),
+    });
+    await deps.repo.updateAuth(account.id, {
+      ...auth,
+      derived: (auth.derived ?? []).map((d) =>
+        d.key === recorded.key ? refusalMarked(d, null) : d,
+      ),
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the token for one scope of a GitHub sign-in, issued once and shared by every grant with that scope. It is made from the sign-in's user token under the sign-in's refresh lock, written to a derived Secret with the sign-in's injection, and recorded with the sign-in; a failure before the record writes nothing that stays. A token GitHub had refused to renew is asked for again, so a grant of a refused scope either renews it or is refused itself. */
   async function ensureGitHubGrantToken(
     connectionId: string,
     scope: GitHubUserTokenScope | null,
@@ -2679,7 +2701,8 @@ export function createConnectionsService(deps: {
             message: "connection not found",
           });
         const auth = fresh.auth;
-        if ((auth.derived ?? []).some((d) => d.key === key)) return key;
+        const recorded = (auth.derived ?? []).find((d) => d.key === key);
+        if (recorded && recorded.inputs.refusedAt === undefined) return key;
         if (deriveStatus(fresh) === "pending")
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -2702,6 +2725,10 @@ export function createConnectionsService(deps: {
             }),
           ),
         );
+        if (recorded) {
+          await renewRefused(fresh, auth, recorded, minted.accessToken);
+          return key;
+        }
         const ref = deps.secretStore.mintRef({
           owner: deps.ownerId,
           purpose: `connection:${fresh.templateId}`,
@@ -2770,7 +2797,8 @@ export function createConnectionsService(deps: {
           message: "connection not found",
         });
       const auth = fresh.auth;
-      if ((auth.derived ?? []).some((d) => d.key === key)) return key;
+      const recorded = (auth.derived ?? []).find((d) => d.key === key);
+      if (recorded && recorded.inputs.refusedAt === undefined) return key;
       const privateKeyPem = await deps.secretStore.getField(auth.privateKeyRef);
       if (!privateKeyPem)
         throw new TRPCError({
@@ -2784,6 +2812,10 @@ export function createConnectionsService(deps: {
           privateKeyPem,
         }),
       );
+      if (recorded) {
+        await renewRefused(fresh, auth, recorded, minted.accessToken);
+        return key;
+      }
       const ref = deps.secretStore.mintRef({
         owner: deps.ownerId,
         purpose: `connection:${fresh.templateId}`,
