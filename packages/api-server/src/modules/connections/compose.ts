@@ -465,7 +465,11 @@ export function composeSecretRequestsForOwner(opts: {
   templates: ReturnType<typeof createConnectionTemplateRegistry>;
   connections: Pick<
     ConnectionsService,
-    "createFromTemplate" | "update" | "getConnection" | "updateAgentConnections"
+    | "createFromTemplate"
+    | "update"
+    | "getConnection"
+    | "updateAgentConnections"
+    | "setGrantScope"
   >;
   agentName: (agentId: string) => Promise<string | null>;
 }): SecretRequestsService {

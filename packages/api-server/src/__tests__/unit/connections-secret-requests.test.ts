@@ -61,6 +61,7 @@ function world(
   );
   const update = vi.fn(async () => {});
   const updateAgentConnections = vi.fn(async () => {});
+  const setGrantScope = vi.fn(async (_input: object) => {});
   const repo = {
     get: async (id: string, owner: string) =>
       opts.connections?.find((c) => c.id === id && c.ownerId === owner) ?? null,
@@ -91,6 +92,7 @@ function world(
         update,
         getConnection,
         updateAgentConnections,
+        setGrantScope,
       },
       agentName: async (id) => (id === "agent-1" ? "reviewer" : null),
       now: () => clock.now,
@@ -112,6 +114,7 @@ function world(
     createFromTemplate,
     update,
     updateAgentConnections,
+    setGrantScope,
     clock,
   };
 }
@@ -539,8 +542,8 @@ describe("secret requests an agent makes", () => {
     });
   });
 
-  // TEST_SCENARIO: an agent may ask for a GitHub App connection narrowed to repositories and permissions, which the page shows; asked for none, the owner's save keeps the installation alone, which no agent can hold, so the agent is told it got nothing.
-  it("shows the App access an agent asks for and grants no installation", async () => {
+  // TEST_SCENARIO: an agent asks for a GitHub App installation narrowed to repositories and permissions, which the page shows. The owner's save keeps the installation alone, with no connection made from it, and gives the agent the installation with that scope on its grant in one step. Asked for nothing, the agent gets no grant and is told so.
+  it("gives the agent that asked the installation with the scope it asked for", async () => {
     const w = world({ saved: { isParent: true } });
     const agent = w.forAgent("alice", "agent-1");
     const alice = w.forOwner("alice");
@@ -559,6 +562,23 @@ describe("secret requests an agent makes", () => {
       repositories: ["docs"],
       permissions: { contents: "read" },
     });
+    expect(
+      await alice.submit({
+        requestId: narrowed.requestId,
+        fields: { privateKey: "pem" },
+      }),
+    ).toMatchObject({ status: "saved", granted: true });
+    const created = w.createFromTemplate.mock.calls[0]![0];
+    expect(created).not.toHaveProperty("repositories");
+    expect(created).not.toHaveProperty("permissions");
+    expect(w.setGrantScope).toHaveBeenCalledWith({
+      agentId: "agent-1",
+      connectionId: "conn-000000000001",
+      scope: {
+        kind: "github-installation",
+        scope: { repositories: ["docs"], permissions: { contents: "read" } },
+      },
+    });
 
     const bare = await agent.requestNew({
       templateId: "github-app",
@@ -572,6 +592,7 @@ describe("secret requests an agent makes", () => {
         fields: { privateKey: "pem" },
       }),
     ).toMatchObject({ status: "saved", granted: false });
+    expect(w.setGrantScope).toHaveBeenCalledTimes(1);
     expect(w.updateAgentConnections).not.toHaveBeenCalled();
   });
 
