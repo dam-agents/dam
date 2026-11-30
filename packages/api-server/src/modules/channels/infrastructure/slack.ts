@@ -2353,6 +2353,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     removeFrom(inFlightTurns, instanceName, ref);
     ref.releaseAttendance?.();
     ref.releaseAttendance = undefined;
+    if (ref.addressed === true) void turnLinesAfterEnd(instanceName, ref);
     if (opts?.harnessMayStillRun) {
       let lingering = lingeringTurns.get(instanceName);
       if (!lingering) {
@@ -2360,6 +2361,26 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         lingeringTurns.set(instanceName, lingering);
       }
       lingering.set(ref, Date.now() + TURN_LINGER_MS);
+    }
+  }
+
+  async function turnLinesAfterEnd(instanceName: string, ref: TurnRef) {
+    if (!ownerRequestCards) return;
+    try {
+      const ownerSub = await getInstanceOwner(instanceName);
+      if (!ownerSub) return;
+      await ownerRequestCards.turnEnded({
+        agentId: instanceName,
+        ownerSub,
+        teamId: ref.teamId,
+        channelId: ref.channel,
+        threadTs: ref.threadTs,
+      });
+    } catch (err) {
+      getLogger().warn(
+        { agentId: instanceName, error: formatError(err) },
+        "owner_request.turn_end_lines_failed",
+      );
     }
   }
 
@@ -2376,6 +2397,36 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   };
 
   const stoppableTurns = new Map<string, Set<StoppableTurn>>();
+
+  // UNIT_BOUNDARY_DESCRIPTION: the "Don't wait" of one addressed Slack turn, for its first turn and for the nudge after an undelivered reply alike: its refs stop being addressed and leave the addressed attendance, so the agent's next request is refused at once, and the release names when the turn began, its sessions and the people who asked. Null when none of the refs is addressed any more, so a second press does nothing.
+  async function releaseAddressedTurn(
+    refs: readonly TurnRef[],
+    turnStartedAt: number,
+    sessionIds: Iterable<string>,
+  ): Promise<{
+    turnStartedAt: number;
+    sessionIds: string[];
+    askers: string[];
+  } | null> {
+    const addressed = refs.filter((ref) => ref.addressed === true);
+    if (addressed.length === 0) return null;
+    for (const ref of addressed) {
+      ref.addressed = false;
+      if (ref.releaseAttendance)
+        await attendance.releaseAddressed(ref.releaseAttendance);
+    }
+    return {
+      turnStartedAt,
+      sessionIds: [...sessionIds],
+      askers: [
+        ...new Set(
+          addressed.flatMap((ref) =>
+            ref.slackUserId ? [ref.slackUserId] : [],
+          ),
+        ),
+      ],
+    };
+  }
 
   function holdStoppableTurn(
     channel: string,
@@ -3847,6 +3898,30 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           return;
         }
         const before = disposition();
+        const nudgeStartedAt = Date.now();
+        const stopper = new AbortController();
+        /* UNIT_BOUNDARY_DESCRIPTION: the nudge can hold a request for the
+         * owner only when the owner gets cards in this workspace, so only
+         * then is it a turn that Stop and "Don't wait" end; for any other
+         * owner a Stop during the nudge does nothing, as before. */
+        const ownerGetsCards =
+          deps.ownerRequestReach !== undefined &&
+          (await deps
+            .ownerRequestReach(instanceName, args.anchorRef.teamId)
+            .catch((): OwnerRequestReach => "off")) === "ok";
+        const releaseStoppable = ownerGetsCards
+          ? holdStoppableTurn(args.anchorRef.channel, args.anchorRef.threadTs, {
+              instanceName,
+              startedBy: (slackUserId) =>
+                args.verdictRefs.some((ref) => ref.slackUserId === slackUserId),
+              sessionIds: new Set([sessionId]),
+              stop: async () => stopper.abort(),
+              release: () =>
+                releaseAddressedTurn(args.verdictRefs, nudgeStartedAt, [
+                  sessionId,
+                ]),
+            })
+          : () => {};
         beginTurn(instanceName, args.anchorRef);
         try {
           await makeAcpClient(instanceName).sendPrompt(
@@ -3855,9 +3930,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               outOfMemory,
               ...(args.followUps && { followUps: args.followUps }),
             }),
-            { resumeSessionId: sessionId },
+            { resumeSessionId: sessionId, signal: stopper.signal },
           );
         } finally {
+          releaseStoppable();
           endTurn(instanceName, args.anchorRef);
           answered = disposition() !== before;
           if (!answered) {
@@ -4452,24 +4528,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         stopper.abort();
         await presenter.clearStatus();
       },
-      release: async () => {
-        const refs = verdictRefs().filter((ref) => ref.addressed === true);
-        if (refs.length === 0) return null;
-        for (const ref of refs) {
-          ref.addressed = false;
-          if (ref.releaseAttendance)
-            await attendance.releaseAddressed(ref.releaseAttendance);
-        }
-        return {
-          turnStartedAt,
-          sessionIds: [...seenSessionIds],
-          askers: [
-            ...new Set(
-              refs.flatMap((ref) => (ref.slackUserId ? [ref.slackUserId] : [])),
-            ),
-          ],
-        };
-      },
+      release: () =>
+        releaseAddressedTurn(verdictRefs(), turnStartedAt, seenSessionIds),
     });
     let superseded = false;
     const onSuperseded = () => {
@@ -5839,6 +5899,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         fields: event.post?.fields,
         slackUserId: event.userId,
         teamId: event.teamId,
+        inList: event.ephemeral,
         reply,
       });
       if (event.ephemeral) await refreshApprovalsList(event, replace);

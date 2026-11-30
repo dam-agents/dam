@@ -45,7 +45,10 @@ const END_REASONS: Record<"expired" | HeldPromptEnd, string> = {
  * addressed Slack turn for its owner. The prompt becomes an approval on the
  * `turn` route under the id the runtime reports it by, so the owner's turn
  * card shows it and the runtime's own report of the end settles the same
- * record; it expires after the hold window. The wait ends when the owner
+ * record; it expires after the hold window. An approval that a web viewer's
+ * client recorded first with no route gets the `turn` route and that expiry
+ * too, and the raise is announced, so its row goes on the turn card at once.
+ * The wait ends when the owner
  * answers, which gives the option of the verdict; when the hold window ends,
  * which expires the approval; when the turn is stopped (`stop`); when the
  * person who asked presses "Don't wait" for this turn's Session; or when the

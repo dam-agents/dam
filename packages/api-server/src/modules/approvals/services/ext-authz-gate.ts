@@ -512,6 +512,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             approvalId: pendingId,
             agentId: identity.agentId,
             ownerSub: identity.ownerSub,
+            ownerRoute: "turn",
           });
           securityLog("info", "egress.hold_raised", {
             category: "egress",

@@ -268,6 +268,7 @@ export function createWebSearchGate(
             approvalId: pendingId,
             agentId: identity.agentId,
             ownerSub: identity.ownerSub,
+            ownerRoute: "turn",
           });
           log("info", input, {
             decision: "hold",

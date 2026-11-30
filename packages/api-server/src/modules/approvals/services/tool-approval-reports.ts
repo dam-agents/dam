@@ -16,7 +16,9 @@ const OLDER_RUNTIME_PROMPT_WAIT_MS = 10 * 60 * 1000;
  * request it dropped unanswered expires the row.
  * The row has the runtime's deadline as its expiry, or the 10 minutes an
  * older runtime waits when the report names none, and the `background`
- * route, so its owner can answer it from a Slack card while it waits.
+ * route, so its owner can answer it from a Slack card while it waits. A row
+ * that a viewer's client wrote first with no route gets that route and that
+ * expiry too; a row that has a route keeps it and its expiry.
  * The end may arrive before anything recorded the request: the ACP relay's
  * insert is queued behind the frame it already forwarded, and a report's own
  * attempt may commit after its deadline. Such an end leaves a settled row

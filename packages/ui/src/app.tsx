@@ -93,7 +93,6 @@ export default function App() {
   const theme = useStore((s) => s.theme);
 
   useBrowserHistory();
-  useOwnerActivity();
 
   useEffect(() => {
     if (
@@ -184,6 +183,7 @@ function MainApp() {
   useAgentCrashToasts();
   useLandInAssistantChat();
   useApprovalToasts();
+  useOwnerActivity();
 
   useEffect(() => {
     const path = window.location.pathname;

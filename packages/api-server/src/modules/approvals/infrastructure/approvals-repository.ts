@@ -74,7 +74,7 @@ export interface ApprovalsRepository {
     agentId: string;
     key: string;
   }): Promise<PendingApprovalRow | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the ids of routed approvals that still wait and have not expired, filed since a time by one of `ownerSubs` and not in `excluding`, oldest first and at most `limit`, for the sweep that keeps the owner's Slack cards true. The sweep passes the owners who can get cards and the requests already on a card, so the batch holds only requests that still need a card, and a newer request is not crowded out by older ones that never will. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the ids of routed approvals that still wait and have not expired, filed since a time by one of `ownerSubs` and not in `excluding`, oldest first and at most `limit`, for the sweep that keeps the owner's Slack cards true. A harness prompt counts at any age, because a runtime's report can give a route to a prompt that a viewer's client filed long before, and its expiry is then a hold window from that report at most. The sweep passes the owners who can get cards and the requests already on a card, so the batch holds only requests that still need a card, and a newer request is not crowded out by older ones that never will. */
   listPendingRouted(input: {
     since: Date;
     limit: number;
@@ -99,8 +99,12 @@ export interface ApprovalsRepository {
         }
       | { id: string },
   ): Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: moves a waiting request to the `turn` route and gives it a new expiry, when a request of an addressed Slack turn joins it. A route is never lowered, so a row already on `turn` is left as it is; it returns whether the row changed. */
-  raiseRoute(id: string, expiresAt: Date): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: moves a waiting request to the `turn` route and gives it a new expiry, when a request of an addressed Slack turn joins it. With `unrouted`, only a waiting request with no route changes, to that route: a harness prompt that a viewer's client filed before the runtime's report or the Slack relay named a route for it. A route is never lowered or replaced, so a row already on `turn`, or on any route with `unrouted`, is left as it is; it returns whether the row changed. */
+  raiseRoute(
+    id: string,
+    expiresAt: Date,
+    unrouted?: OwnerRoute,
+  ): Promise<boolean>;
   listPendingForOwner(
     ownerSub: string,
     opts?: ListApprovalsRepoOpts,
@@ -397,7 +401,10 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
           and(
             inArray(pendingApprovals.ownerRoute, ["turn", "background"]),
             eq(pendingApprovals.status, "pending"),
-            sql`${pendingApprovals.createdAt} >= ${since.toISOString()}::timestamptz`,
+            or(
+              sql`${pendingApprovals.createdAt} >= ${since.toISOString()}::timestamptz`,
+              eq(pendingApprovals.type, "acp_native"),
+            ),
             sql`${pendingApprovals.expiresAt} > now()`,
             inArray(pendingApprovals.ownerSub, [...ownerSubs]),
             excluding.length > 0
@@ -464,15 +471,17 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
       return rows[0]?.id ?? null;
     },
 
-    async raiseRoute(id, expiresAt) {
+    async raiseRoute(id, expiresAt, unrouted) {
       const rows = await db
         .update(pendingApprovals)
-        .set({ ownerRoute: "turn", expiresAt })
+        .set({ ownerRoute: unrouted ?? "turn", expiresAt })
         .where(
           and(
             eq(pendingApprovals.id, id),
             eq(pendingApprovals.status, "pending"),
-            sql`${pendingApprovals.ownerRoute} IS DISTINCT FROM 'turn'`,
+            unrouted
+              ? isNull(pendingApprovals.ownerRoute)
+              : sql`${pendingApprovals.ownerRoute} IS DISTINCT FROM 'turn'`,
           ),
         )
         .returning({ id: pendingApprovals.id });

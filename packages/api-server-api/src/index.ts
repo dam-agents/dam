@@ -1002,6 +1002,17 @@ export type {
   ApprovalActionOutcome,
 } from "./modules/approvals/types.js";
 export { describeApprovalPayload } from "./modules/approvals/format.js";
+export type {
+  SlackMessageCall,
+  TemplateToolCall,
+} from "./modules/approvals/tool-call-renderers.js";
+export { templateToolCallOf } from "./modules/approvals/tool-call-renderers.js";
+export {
+  messageVerb,
+  placeOf,
+  targetName,
+  threadPlace,
+} from "./modules/approvals/tool-call-titles.js";
 export {
   EGRESS_PROPOSAL_REASON_MAX,
   egressProposalInputSchema,

@@ -72,10 +72,19 @@ Builds published before these accounts were added have only `qa-owner`; there an
   It waits in the approvals bell and on Home as a card, in a toast headed *Wants to <action>* (such as *Wants to send a Slack message*) or *Wants to use <tool> on <connection>*, and, with `chat-network-approvals` on, as the same card in every open conversation of the agent.
 - **Owner request in Slack** — the experimental feature `slack-owner-requests`, off by default: the owner turns it on with `/dam approvals on` (or the *Owner requests in Slack* switch in Experimental features) and needs a Slack link made with `/dam login`; a link from the DM Bridge's email pairing gets no card and no `/dam approvals` list, and its clicks answer nothing; `/dam approvals` and `/dam approvals on` from it say to run `/dam login` once.
   Without the feature, everything is as before: a Slack-turn request is refused at once and waits in the app, and no card goes out.
-  With it, when a person's Slack mention or DM makes an agent need its owner's approval, the request waits instead of being refused: the owner gets a card in their DM with the app, in the workspace of that thread only, and the thread shows a line that the agent asked its owner, with *Don't wait*; the line changes when the agent's tool gives up.
+  With it, when a person's Slack mention or DM makes an agent need its owner's approval, the request waits instead of being refused: the owner gets a card in their DM with the app, in the workspace of that thread only, and the thread shows a line that the agent asked its owner, with *Don't wait*; the line changes when the agent's tool gives up, and at once after *Don't wait*.
+  Once every request on the card settled, the line names the outcome: *<owner> allowed the step.*, *<owner> denied the step.
+  <agent> went on without it.*, *No answer came.
+  <agent> went on without the step.* or *<owner> answered some steps.
+  <agent> went on without the rest.*; after Stop it reads *The wait ended.*
+  A row of the turn card says who waits (*@person waits in the thread for your answer.*, or *A person waits in a thread for your answer.* when the card names several threads), and once nobody waits *<agent> went on without it.
+  You can answer until …* or, after *Don't wait*, *@person chose not to wait.
+  You can answer until …*.
   An owner with no `/dam login` link in the thread's workspace has the request refused at once, and the agent says to run `/dam login` there.
-  A held MCP tool call reaches a linked owner as a row or a card with *Allow once* and *Deny*.
-  A held network request or web search reaches a linked owner as a row of the turn card or of the background card, where one row holds every request to one host; *Always deny…* and a path rule that restarts the agent's network access ask to confirm.
+  A held MCP tool call reaches a linked owner as a row or a card with *Allow once* and *Deny*; a Slack post shows the web's title (*<Agent> wants to post in #channel*) and the message as a code block above the arguments.
+  A held network request or web search reaches a linked owner as a row of the turn card or of the background card, where one row holds every request to one host and its *Allow once* and *Deny* answer only the waiting paths the row lists; *Always deny…* and a path rule that restarts the agent's network access ask to confirm.
+  A note after a click on a card (*Already answered.*, *That didn't work.
+  Try again.*, a rule that says the opposite, *Pick an option or write an answer.*) shows as a line in the card until the card is drawn again; in the `/dam approvals` list it stays private.
   A request answered anywhere else shows its outcome on the card within seconds (*… in the app by <name>*); after the agent went on without the step, an allow posts a reply in the thread that mentions who asked and says when to ask again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
   A request of a run nobody watches (a schedule fire) reaches the owner in Slack about a minute later, and not while the owner uses the web UI, which tells the server every minute while its tab is visible and used; a Slack-turn request still arrives at once.
   A sub-agent's `ask_owner` question reaches the owner the same way, as a card with the options as a radio list, *Other*, a text field and *Send answer*; a Driver's network rule for a one-off sub-agent's launch is a row of the Driver's background card.

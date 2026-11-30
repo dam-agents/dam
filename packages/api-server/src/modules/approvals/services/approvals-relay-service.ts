@@ -201,6 +201,8 @@ export function createApprovalsRelayService(
         ...(input.idsWhole === true && { optionsWhole: true as const }),
         ...(input.slackTurn && { slackTurn: input.slackTurn }),
       };
+      const expiresAt =
+        input.expiresAt ?? new Date(Date.now() + ACP_NATIVE_TTL_MS);
       const written = await deps.repo.insertIfAbsent({
         id: rowId,
         type: "acp_native",
@@ -208,12 +210,26 @@ export function createApprovalsRelayService(
         ownerSub: input.ownerSub,
         sessionId: input.sessionId,
         payload,
-        expiresAt: input.expiresAt ?? new Date(Date.now() + ACP_NATIVE_TTL_MS),
+        expiresAt,
         ...(input.ownerRoute && { ownerRoute: input.ownerRoute }),
       });
       if (!written) {
         const held = await deps.repo.getPending(rowId);
-        return held && describesSameRequest(held, payload) ? rowId : null;
+        if (!held || !describesSameRequest(held, payload)) return null;
+        if (
+          input.ownerRoute &&
+          held.status === "pending" &&
+          held.ownerRoute === null &&
+          (await deps.repo.raiseRoute(rowId, expiresAt, input.ownerRoute))
+        )
+          emit({
+            type: EventType.ApprovalRouteRaised,
+            approvalId: rowId,
+            agentId: held.agentId,
+            ownerSub: held.ownerSub,
+            ownerRoute: input.ownerRoute,
+          });
+        return rowId;
       }
       emit({
         type: EventType.ApprovalRequested,

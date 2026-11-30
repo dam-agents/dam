@@ -264,6 +264,7 @@ export function createToolCallHold(deps: {
             approvalId: pendingId,
             agentId: identity.agentId,
             ownerSub: identity.ownerSub,
+            ownerRoute: "turn",
           });
           log("info", "egress.hold", {
             decision: "hold",

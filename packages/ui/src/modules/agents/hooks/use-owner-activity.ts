@@ -19,7 +19,9 @@ const INPUT_EVENTS = [
  * signed-in user uses the web UI, while the tab is visible and the keyboard,
  * the mouse or touch was used in the last two minutes; opening the app counts
  * as a use. A request that waits for the user then reaches them here instead
- * of as a Slack card. It shows nothing, and a failed call stays silent.
+ * of as a Slack card. Only the main app runs it, where such requests show; a
+ * standalone page, such as an artifact's page or analytics, does not count.
+ * It shows nothing, and a failed call stays silent.
  */
 export function useOwnerActivity(): void {
   const visible = usePageVisible();

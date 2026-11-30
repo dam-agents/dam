@@ -38,6 +38,9 @@ export interface OwnerRequestViewData {
     connectionName: string;
     targetLabel: string | null;
     arguments: string | null;
+    templateId: string | null;
+    argumentsValue: unknown;
+    argumentsBytes: number;
   } | null;
   network: {
     method: string;
@@ -110,6 +113,9 @@ function callOf(row: PendingApprovalRow): OwnerRequestViewData["call"] {
         : typeof args === "string"
           ? args
           : JSON.stringify(args, null, 2),
+    templateId: payload.templateId ?? null,
+    argumentsValue: args,
+    argumentsBytes: payload.argumentsBytes,
   };
 }
 
@@ -158,7 +164,7 @@ function startOfDay(now: Date): Date {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the approvals module gives the Slack cards of owner requests: a view of one routed request in the platform's own words, the refusal of a `turn` request whose card cannot reach its owner (denied as the system, so the thread does not wait for a card that never comes), whether any held request still waits for an answer, the routed requests that still wait, bounded by age, of the owners who can get cards and not yet on a card, for the sweep, and every pending request of one owner, newest first, as the web's approvals list has them.
+// UNIT_BOUNDARY_DESCRIPTION: what the approvals module gives the Slack cards of owner requests: a view of one routed request in the platform's own words, with the agent whose cards hold it, which for a sub-agent's request is the agent it surfaces on, the refusal of a `turn` request whose card cannot reach its owner (denied as the system, so the thread does not wait for a card that never comes), whether any held request still waits for an answer, the routed requests that still wait, bounded by age, of the owners who can get cards and not yet on a card, for the sweep, and every pending request of one owner, newest first, as the web's approvals list has them.
 export function createOwnerRequestPorts(deps: {
   repo: Pick<
     ApprovalsRepository,
@@ -298,7 +304,7 @@ export function createOwnerRequestPorts(deps: {
         timesToday: await timesTodayOf(row),
         restart: await restartOf(row),
         cardAgentId:
-          row.payload.kind === "egress_proposal" && row.payload.forAgentId
+          "forAgentId" in row.payload && row.payload.forAgentId
             ? row.payload.forAgentId
             : row.agentId,
         launch: await launchOf(row),

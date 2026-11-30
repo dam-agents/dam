@@ -275,12 +275,13 @@ export type ApprovalRequested = {
   ownerRoute?: OwnerRoute;
 };
 
-// UNIT_BOUNDARY_DESCRIPTION: a request of an addressed Slack turn joined a waiting request that was on the `background` route, which moved it to the `turn` route and gave it a new expiry.
+// UNIT_BOUNDARY_DESCRIPTION: a waiting request got a higher route and a new expiry: a request of an addressed Slack turn joined it, which moved it to the `turn` route, or a harness prompt that a viewer's client recorded with no route got the route that the runtime's report or the Slack relay named.
 export type ApprovalRouteRaised = {
   type: EventType.ApprovalRouteRaised;
   approvalId: string;
   agentId: string;
   ownerSub: string;
+  ownerRoute: OwnerRoute;
 };
 
 // UNIT_BOUNDARY_DESCRIPTION: a sub-agent's run ended on a question for its owner, which waits for an answer until its deadline.
