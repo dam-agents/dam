@@ -1,7 +1,7 @@
 import { t } from "../../trpc.js";
 import {
   browserOnlyProcedure,
-  readAgentProcedure,
+  readOwnerProcedure,
 } from "../../auth-procedures.js";
 import {
   markAvatarPickedInputSchema,
@@ -10,7 +10,7 @@ import {
 } from "./schemas.js";
 
 export const gettingStartedRouter = t.router({
-  progress: readAgentProcedure.query(({ ctx }) =>
+  progress: readOwnerProcedure.query(({ ctx }) =>
     ctx.gettingStarted.progress(),
   ),
 

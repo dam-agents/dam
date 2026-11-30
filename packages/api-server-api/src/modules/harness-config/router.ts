@@ -3,7 +3,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import { t } from "../../trpc.js";
 import {
@@ -23,7 +23,7 @@ import {
 } from "./schemas.js";
 
 export const harnessConfigRouter = t.router({
-  status: readAgentProcedure
+  status: readBoundAgentProcedure
     .input(harnessConfigStatusInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(harnessConfigStatusSchema)
@@ -32,7 +32,7 @@ export const harnessConfigRouter = t.router({
       return ctx.harnessConfig.status(input.agentId);
     }),
 
-  settled: readAgentProcedure
+  settled: readBoundAgentProcedure
     .input(harnessConfigStatusInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(harnessConfigSettledSchema)
@@ -41,7 +41,7 @@ export const harnessConfigRouter = t.router({
       return ctx.harnessConfig.settled(input.agentId);
     }),
 
-  snapshot: readAgentProcedure
+  snapshot: readBoundAgentProcedure
     .input(harnessConfigSnapshotInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(harnessConfigSnapshotResultSchema)
@@ -50,7 +50,7 @@ export const harnessConfigRouter = t.router({
       return ctx.harnessConfig.snapshot(input.agentId, input.harness);
     }),
 
-  sessionPair: readAgentProcedure
+  sessionPair: readBoundAgentProcedure
     .input(sessionPairInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(sessionPairSchema.nullable())
@@ -59,7 +59,7 @@ export const harnessConfigRouter = t.router({
       return ctx.harnessConfig.sessionPair(input.agentId, input.kind);
     }),
 
-  sessionDefaults: readAgentProcedure
+  sessionDefaults: readBoundAgentProcedure
     .input(harnessConfigStatusInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(sessionDefaultsViewSchema)
@@ -68,7 +68,7 @@ export const harnessConfigRouter = t.router({
       return ctx.harnessConfig.sessionDefaults(input.agentId);
     }),
 
-  defaultFor: readAgentProcedure
+  defaultFor: readBoundAgentProcedure
     .input(harnessConfigDefaultForInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(sessionPairSchema.nullable())

@@ -5,7 +5,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
   egressRuleApplyPresetInputSchema,
@@ -26,7 +26,7 @@ function ruleTarget(ruleId: string): AgentTarget {
 }
 
 export const egressRulesRouter = t.router({
-  listForAgent: readAgentProcedure
+  listForAgent: readBoundAgentProcedure
     .input(egressRuleListForAgentInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -34,7 +34,7 @@ export const egressRulesRouter = t.router({
       return ctx.egressRules.listForAgent(input.agentId);
     }),
 
-  get: readAgentProcedure
+  get: readBoundAgentProcedure
     .input(egressRuleGetInputSchema)
     .use(agentPermission("view", (input) => ruleTarget(input.id)))
     .query(async ({ ctx, input }) => {
@@ -50,7 +50,7 @@ export const egressRulesRouter = t.router({
       return rule;
     }),
 
-  currentPreset: readAgentProcedure
+  currentPreset: readBoundAgentProcedure
     .input(egressRuleCurrentPresetInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -80,7 +80,7 @@ export const egressRulesRouter = t.router({
       ctx.egressRules.applyPreset(input.agentId, input.preset),
     ),
 
-  platformRule: readAgentProcedure
+  platformRule: readBoundAgentProcedure
     .input(egressPlatformRuleInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -96,7 +96,7 @@ export const egressRulesRouter = t.router({
       return ctx.egressRules.restorePlatformRule(input.agentId);
     }),
 
-  childEgress: readAgentProcedure
+  childEgress: readBoundAgentProcedure
     .input(egressChildEgressInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -112,7 +112,7 @@ export const egressRulesRouter = t.router({
       return ctx.egressRules.setChildEgress(input.agentId, input.on);
     }),
 
-  trustedHosts: readAgentProcedure.query(({ ctx }) =>
+  trustedHosts: readBoundAgentProcedure.query(({ ctx }) =>
     ctx.egressRules.trustedHosts(),
   ),
 });

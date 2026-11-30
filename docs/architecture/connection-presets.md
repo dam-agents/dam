@@ -109,6 +109,8 @@ Nothing mints a replacement by itself, so a key revoked on purpose stays revoked
 **An API key that belongs to an Agent.** An API key can name the Agent it belongs to; a call made with it is that Agent's call, and the security log names the Agent as the actor, not its owner.
 Only the platform issues one, as the derived credential of a scoped grant of this Connection ([connections](connections.md#connection)): bound to its Agent alone, with the read scope only, so it reads that Agent and nothing else; no person and no key can create one.
 It shows in the owner's list of API keys with its Agent's name, and the owner can revoke it there; deleting the Agent revokes it.
+Every read decides whether a key bound to some Agents may make it: a read limited to the key's Agents takes one, and every other read, one across the owner's Agents or of the owner's own data, refuses it before it runs, so a new read refuses such a key until it limits itself.
+The artifact library answers a key bound to one Agent with that Agent's artifacts alone.
 
 **The client's limits.** `dam` has the whole surface a person has, and every command acts as the owner.
 The doors that open a live conversation or a shell — `dam chat`, `dam run`, `dam ssh`, a session's stream — open a WebSocket and send their credential in the header this Connection injects as well as in its query string, so they work from inside an Agent too: `dam run` there prompts the Agent itself or another of the owner's Agents ([CLI](cli.md)).

@@ -4,7 +4,8 @@ import {
   agentPermission,
   agentTarget,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
 import {
@@ -34,23 +35,23 @@ export const slackDmAgentInputSchema = z.object({
 });
 
 export const channelsRouter = t.router({
-  available: readAgentProcedure.query(({ ctx }) => ctx.channels.available),
+  available: readBoundAgentProcedure.query(({ ctx }) => ctx.channels.available),
 
   setChoice: manageAgentsProcedure
     .input(channelChoiceInputSchema)
     .use(agentPermission("settings", (input) => agentTarget(input.agentId)))
     .mutation(({ ctx, input }) => ctx.channels.setChoice(input)),
 
-  telegramBot: readAgentProcedure.query(({ ctx }) => {
+  telegramBot: readBoundAgentProcedure.query(({ ctx }) => {
     const username = ctx.channels.telegramBotUsername();
     return username ? { username } : null;
   }),
 
-  slackChannelChoices: readAgentProcedure
+  slackChannelChoices: readOwnerProcedure
     .use(requireWildcardBinding)
     .query(({ ctx }) => ctx.channels.slackChannelChoices()),
 
-  slackDmStatus: readAgentProcedure.query(({ ctx }) =>
+  slackDmStatus: readOwnerProcedure.query(({ ctx }) =>
     ctx.channels.slackDm.status(),
   ),
 
