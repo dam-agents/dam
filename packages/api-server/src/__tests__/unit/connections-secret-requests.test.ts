@@ -163,6 +163,11 @@ describe("secret requests", () => {
         headerName: "Authorization",
         valueFormat: "Bearer {value}",
       },
+      {
+        host: "uploads.github.com",
+        headerName: "Authorization",
+        valueFormat: "Bearer {value}",
+      },
     ]);
     expect(await alice.status(ticket.requestId)).toEqual({
       status: "pending",

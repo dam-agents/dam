@@ -497,6 +497,12 @@ const GITHUB_CONTRIBUTIONS: readonly Contribution[] = [
     headerName: "Authorization",
     valueFormat: "Bearer {value}",
   },
+  {
+    kind: "egress-inject",
+    host: "uploads.github.com",
+    headerName: "Authorization",
+    valueFormat: "Bearer {value}",
+  },
 ];
 
 function github(creds?: OAuthClientCredentials): OAuthConnectionTemplate {
