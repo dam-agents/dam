@@ -391,6 +391,7 @@ describe("github-app connection create", () => {
       "api.github.com",
       "github.com",
       "raw.githubusercontent.com",
+      "uploads.github.com",
     ]);
   });
 
