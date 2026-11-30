@@ -1,0 +1,184 @@
+// TEST_OVERVIEW: What one Agent reaches through a GitHub sign-in or App installation, set as the scope on that Agent's grant of the account. With --agent the scope command shows it; the scope flags a connection's scope takes set it, for that one Agent, and an Agent that does not hold the account is given it with the scope in one step. Full access is named with --full-access, and what the server stored is what the command reports.
+import type { GrantScope } from "api-server-api";
+import { describe, expect, it, vi } from "vitest";
+
+import type { AgentView } from "../modules/agent/domain/agent-view.js";
+import { buildScopeCommand } from "../modules/connection/commands/scope.js";
+import type { AgentGrant } from "../modules/connection/domain/default-account.js";
+import type { ConnectionService } from "../modules/connection/services/connection-service.js";
+import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
+import {
+  captureOutput,
+  deps,
+  ok,
+  output,
+  run,
+  view,
+} from "./connection-commands.js";
+
+captureOutput();
+
+const CODER = "agent-000000000000000c";
+const coder: AgentView = {
+  id: CODER,
+  name: "coder",
+  templateId: null,
+  image: "",
+  state: "running",
+  channels: [],
+};
+const agents = { list: async () => ok([coder]) };
+
+const signIn = view({
+  id: "conn-signin",
+  name: "github",
+  templateId: "github",
+  authKind: "oauth",
+  isParent: true,
+});
+const installation = view({
+  id: "conn-install",
+  name: "acme-app",
+  templateId: "github-app",
+  authKind: "github-app",
+  isParent: true,
+});
+
+const DOCS_READ: GrantScope = {
+  kind: "github-sign-in",
+  scope: {
+    targetId: 42,
+    targetLogin: "acme",
+    repositoryIds: [7],
+    repositoryNames: ["docs"],
+    permissions: { contents: "read" },
+  },
+};
+
+const grant = (connectionId: string, scope?: GrantScope): AgentGrant => ({
+  connectionId,
+  grantedAt: "2026-11-30T09:00:00Z",
+  preferred: false,
+  ...(scope && { scope }),
+});
+
+const service = (...reads: (readonly AgentGrant[])[]) => {
+  const agentGrants = vi.fn<ConnectionService["agentGrants"]>();
+  for (const read of reads) agentGrants.mockResolvedValueOnce(ok(read));
+  return {
+    list: async () => ok([signIn, installation]),
+    agentGrants,
+    setGrantScope: vi.fn(async () => ok(undefined)),
+    probeGitHubUserToken: vi.fn(async () =>
+      ok({
+        installations: [
+          {
+            installationId: 100,
+            targetId: 42,
+            accountLogin: "acme",
+            permissions: { contents: "write" },
+            repositories: [
+              { id: 7, name: "docs" },
+              { id: 8, name: "web" },
+            ],
+            repositorySelection: "selected" as const,
+          },
+        ],
+      }),
+    ),
+  };
+};
+
+const scope = (svc: Partial<ConnectionService>) =>
+  buildScopeCommand(deps(svc, agents));
+
+describe("dam connection scope --agent on a GitHub account", () => {
+  // TEST_SCENARIO: an owner reads what one Agent reaches through the sign-in before changing anything: the account, repositories and permissions of that Agent's grant.
+  it("shows what an agent reaches", async () => {
+    const svc = service([grant("conn-signin", DOCS_READ)]);
+    const out = await run(scope(svc), ["github", "--agent", "coder"]);
+    expect(out).toContain("github (conn-signin) for coder:");
+    expect(out).toContain("acme");
+    expect(out).toContain("docs");
+    expect(svc.setGrantScope).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: the owner gives an Agent that does not hold the sign-in one repository with read access. The names are resolved against what the sign-in reaches, and the scope is sent for that Agent's grant in one call, which also grants the account.
+  it("gives an agent the account with a scope in one step", async () => {
+    const svc = service([], [grant("conn-signin", DOCS_READ)]);
+    const out = await run(scope(svc), [
+      "github",
+      "--agent",
+      "coder",
+      "--account",
+      "acme",
+      "--repositories",
+      "docs",
+      "--permissions",
+      "contents:read",
+    ]);
+    expect(svc.setGrantScope).toHaveBeenCalledExactlyOnceWith({
+      agentId: CODER,
+      connectionId: "conn-signin",
+      scope: {
+        kind: "github-sign-in",
+        scope: {
+          targetId: 42,
+          repositoryIds: [7],
+          permissions: { contents: "read" },
+        },
+      },
+    });
+    expect(out).toContain("✓ Set github (conn-signin) for coder:");
+  });
+
+  // TEST_SCENARIO: full access is named on purpose. For an Agent that holds the account it clears the scope of its grant.
+  it("widens an agent to full access only with --full-access", async () => {
+    const svc = service(
+      [grant("conn-signin", DOCS_READ)],
+      [grant("conn-signin")],
+    );
+    await run(scope(svc), ["github", "--agent", "coder", "--full-access"]);
+    expect(svc.setGrantScope).toHaveBeenCalledExactlyOnceWith({
+      agentId: CODER,
+      connectionId: "conn-signin",
+      scope: null,
+    });
+  });
+
+  // TEST_SCENARIO: an Agent that does not hold the account has no grant to show or to clear; the command says so and names the plain grant that gives full access.
+  it("refuses full access for an agent that does not hold the account", async () => {
+    const svc = service([]);
+    await run(
+      scope(svc),
+      ["github", "--agent", "coder", "--full-access"],
+      EXIT_INVALID_INPUT,
+    );
+    expect(output.stderr).toContain("coder does not hold github");
+    expect(output.stderr).toContain("dam connection grant");
+    expect(svc.setGrantScope).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: an App installation's grant takes repositories and permissions, with no account to name.
+  it("limits an agent on an App installation", async () => {
+    const sent: GrantScope = {
+      kind: "github-installation",
+      scope: { repositories: ["api"], permissions: { issues: "write" } },
+    };
+    const svc = service([], [grant("conn-install", sent)]);
+    await run(scope(svc), [
+      "acme-app",
+      "--agent",
+      "coder",
+      "--repositories",
+      "api",
+      "--permissions",
+      "issues:write",
+    ]);
+    expect(svc.setGrantScope).toHaveBeenCalledExactlyOnceWith({
+      agentId: CODER,
+      connectionId: "conn-install",
+      scope: sent,
+    });
+  });
+});
