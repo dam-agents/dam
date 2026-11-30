@@ -11,26 +11,25 @@ import {
 describe("the features Settings offers", () => {
   // TEST_SCENARIO: nothing is offered until the install has answered.
   test("offers nothing before the install answers", () => {
-    expect(isFeatureOffered("dambledore", undefined)).toBe(false);
+    expect(isFeatureOffered("hermes", undefined)).toBe(false);
     expect(offeredFeatures("experimental", undefined)).toEqual([]);
   });
 
   // TEST_SCENARIO: a feature the install pins on or off is hidden; one left to each user, or omitted, is offered.
   test("hides a feature the install pins", () => {
     const install = (mode?: "off" | "user" | "on") => ({
-      features: mode ? { dambledore: mode } : {},
+      features: mode ? { hermes: mode } : {},
     });
-    expect(isFeatureOffered("dambledore", install())).toBe(true);
-    expect(isFeatureOffered("dambledore", install("user"))).toBe(true);
-    expect(isFeatureOffered("dambledore", install("on"))).toBe(false);
-    expect(isFeatureOffered("dambledore", install("off"))).toBe(false);
+    expect(isFeatureOffered("hermes", install())).toBe(true);
+    expect(isFeatureOffered("hermes", install("user"))).toBe(true);
+    expect(isFeatureOffered("hermes", install("on"))).toBe(false);
+    expect(isFeatureOffered("hermes", install("off"))).toBe(false);
   });
 
-  // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch.
+  // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch. An install that leaves the experimental feature to each person offers it.
   test("splits the switches by level", () => {
     const install = {
       features: {
-        dambledore: "off",
         "slack-owner-requests": "off",
         environments: "user",
         hermes: "user",
@@ -38,11 +37,11 @@ describe("the features Settings offers", () => {
     } as const;
     expect(offeredFeatures("experimental", install)).toEqual([]);
     expect(offeredFeatures("internal", install)).toContain("environments");
-    expect(offeredFeatures("internal", install)).not.toContain("dambledore");
+    expect(offeredFeatures("internal", install)).toContain("hermes");
     expect(
       offeredFeatures("experimental", {
-        features: { dambledore: "user" },
+        features: { "slack-owner-requests": "user" },
       }),
-    ).toContain("dambledore");
+    ).toEqual(["slack-owner-requests"]);
   });
 });

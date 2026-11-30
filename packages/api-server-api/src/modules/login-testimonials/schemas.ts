@@ -10,7 +10,10 @@ export const LOGIN_TESTIMONIAL_LIMITS = {
 
 export const loginTestimonialPhotoIdSchema = z
   .string()
-  .regex(/^[0-9a-f]{64}$/, "a photo is the id an avatar upload returns");
+  .regex(
+    /^[0-9a-f]{64}$/,
+    "a photo is the id a testimonial photo upload returns",
+  );
 
 export const loginTestimonialInputSchema = z.object({
   name: z

@@ -19,7 +19,7 @@ The chart's mode for the feature decides as for every feature:
 | `on`   | any              | the feature for every owner; the switch is hidden, and `/dam approvals off` says that the operator turned it on    |
 
 The behavior from before the feature is all of it: no card, no hold on a Slack turn, the agent's text that does not mention Slack, the runtime's own ten-minute wait for a prompt nobody watches, and the earlier rule for an approve once.
-The general release adds the feature to the set that is on by default, so an owner who never set the switch has it on and can still turn it off; the mode `on` would take the switch away, so it is not the way to release the feature.
+The mode `on` takes the switch away from every owner, so it is not the way to release the feature to everyone while each owner can still turn it off.
 A change of the switch reaches the gates and the cards at the next request.
 A running agent keeps its prompt wait until it next starts or wakes, because the runtime reads the wait only then ([runtime delivery](runtime-delivery.md)).
 

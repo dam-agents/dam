@@ -127,17 +127,15 @@ export interface OwnerRequestCardsRepository {
   placedSince(since: Date): Promise<string[]>;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: who has owner requests in Slack on, in the form the sweep's query reads it: from the install's mode for the feature and whether the feature is on by default, so the release that turns it on by default changes no SQL. In `user`, a feature on by default is on for every owner who has not stored it off, and any other feature only for the owners who stored it on. */
-export type OwnerRequestsAudience =
-  "everyone" | "stored-on" | "not-stored-off" | "nobody";
+/* UNIT_BOUNDARY_DESCRIPTION: who has owner requests in Slack on, in the form the sweep's query reads it: from the install's mode for the feature. In `user`, it is on only for the owners who stored it on. */
+export type OwnerRequestsAudience = "everyone" | "stored-on" | "nobody";
 
 export function ownerRequestsAudience(
   mode: FeatureMode,
-  onByDefault: boolean,
 ): OwnerRequestsAudience {
   if (mode === "on") return "everyone";
   if (mode === "off") return "nobody";
-  return onByDefault ? "not-stored-off" : "stored-on";
+  return "stored-on";
 }
 
 const OWNER_REQUESTS_FEATURE: FeatureId = "slack-owner-requests";
@@ -501,14 +499,10 @@ export function createOwnerRequestCardsRepository(
 
     async ownersWhoGetCards() {
       if (audience === "nobody") return [];
-      const stored = (enabled: boolean) =>
-        sql`EXISTS (SELECT 1 FROM ${userFeatures} WHERE ${userFeatures.owner} = ${identityLinks.keycloakSub} AND ${userFeatures.feature} = ${OWNER_REQUESTS_FEATURE} AND ${userFeatures.enabled} = ${enabled})`;
       const optedIn =
         audience === "stored-on"
-          ? stored(true)
-          : audience === "not-stored-off"
-            ? sql`NOT ${stored(false)}`
-            : undefined;
+          ? sql`EXISTS (SELECT 1 FROM ${userFeatures} WHERE ${userFeatures.owner} = ${identityLinks.keycloakSub} AND ${userFeatures.feature} = ${OWNER_REQUESTS_FEATURE} AND ${userFeatures.enabled} = true)`
+          : undefined;
       const active = db
         .select({ teamId: slackInstalls.teamId })
         .from(slackInstalls)

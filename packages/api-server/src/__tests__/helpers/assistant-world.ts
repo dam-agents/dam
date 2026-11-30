@@ -170,7 +170,6 @@ export function assistantService(
   deps: {
     rows?: ReturnType<typeof rowStore>;
     agents?: ReturnType<typeof agentStore>;
-    enabled?: boolean;
     admitted?: boolean;
     assistantName?: string;
     damConnection?: () => Promise<string | null>;
@@ -218,7 +217,6 @@ export function assistantService(
     owner: OWNER,
     assistantName: deps.assistantName ?? NAME,
     brandName: "DAM",
-    enabled: async () => deps.enabled ?? true,
     admitted: async () => deps.admitted ?? true,
     agentOf: agents.agentOf,
     agents: { list: agents.list, create: agents.create },

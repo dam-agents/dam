@@ -9,15 +9,15 @@ Every feature has a **level**, set in the contract beside its id.
 
 An **experimental feature** is one any person may try.
 The test is whether it is fine for a normal user to turn it on today.
-Its switch is under Settings › Experimental features, a tab everyone sees, and the install gives it a mode.
-The experimental features are owner requests in Slack (a card in the owner's Slack DM when an Agent needs the owner's answer, which an addressed Slack turn waits for; the person also switches it with `/platform approvals on` and `off`; see [owner requests in Slack](slack-owner-requests.md#rollout)) and the assistant (the ordinary Agent the platform makes for a person under its brand's assistant name; see [assistant](assistant.md)).
+Its switch is under Settings › Experimental features, a tab that hides while it has no switch to offer, and the install gives it a mode.
+The one experimental feature is owner requests in Slack (a card in the owner's Slack DM when an Agent needs the owner's answer, which an addressed Slack turn waits for; the person also switches it with `/platform approvals on` and `off`; see [owner requests in Slack](slack-owner-requests.md#rollout)).
 
 An **internal feature** is one the team is still trying out, and most of them will not stay as they are.
 Its switch is on the Internal features page, which no navigation lists: only its address, `/settings/internal`, opens it.
 The page is hidden, not locked, so whoever knows the address may switch an internal feature on for themselves, on any install.
 The install has no say over an internal feature, which is what lets the team try one where real work happens.
 The page also carries a button that resets the user's [onboarding progress](getting-started.md#in-the-browser).
-The internal features are advanced connection types, the processes panel (a chat-view section listing what runs in the agent, what keeps it awake and what finished, with each process's output, a Stop per process and a keep switch per background process, the agent's Login items with their controls, and a header indicator that replaces the background-task one; see [agent-processes](agent-processes.md)), Environments and kept sub-agents (sandboxes an agent creates for others to open, and sub-agents it keeps after their result to enter, run more work in and continue; see [environments](environments.md) and [invocations](invocations.md#outcomes)), the Hermes harness (Nous Research's Hermes Agent offered beside the other harnesses an agent's image carries), the install's own Connection ([connection presets](connection-presets.md#platform-preset-this-install-itself)), which lets an Agent act as its owner, GitHub Enterprise hosts (a host picker in the connect form, of the offered hosts or one with the user's own app, and a move between offered hosts; see [github-connections](github-connections.md#github-enterprise-hosts)), network approvals in the chat (an Agent's waiting network approvals above the message box of its open conversation, which otherwise wait in the approvals list and the notifications; see [security-and-credentials](security-and-credentials.md#hitl-ext_authz)), one-time tasks in the schedule form (its Repeat / Once choice and the one-time task editor; agents, the CLI and the API create one-time tasks whatever the flag says, and without it the schedules list shows one as a row that can only be deleted; see [schedules](schedules.md#one-time-schedules)), tool approval for MCP connections (each Agent's own tool access on an MCP Connection, allow, ask or block per tool, which the owner sets only with the flag on and which a new grant starts safe in; the gate reads a stored access whatever the flag says, though with the flag off nothing shows it; see [connections](connections.md#connection)), and the assistant's security check (a weekly scheduled run that reports what in the person's setup goes against the security advisory; see [assistant](assistant.md#the-security-check)).
+The internal features are advanced connection types, the processes panel (a chat-view section listing what runs in the agent, what keeps it awake and what finished, with each process's output, a Stop per process and a keep switch per background process, the agent's Login items with their controls, and a header indicator that replaces the background-task one; see [agent-processes](agent-processes.md)), Environments and kept sub-agents (sandboxes an agent creates for others to open, and sub-agents it keeps after their result to enter, run more work in and continue; see [environments](environments.md) and [invocations](invocations.md#outcomes)), the Hermes harness (Nous Research's Hermes Agent offered beside the other harnesses an agent's image carries), GitHub Enterprise hosts (a host picker in the connect form, of the offered hosts or one with the user's own app, and a move between offered hosts; see [github-connections](github-connections.md#github-enterprise-hosts)), network approvals in the chat (an Agent's waiting network approvals above the message box of its open conversation, which otherwise wait in the approvals list and the notifications; see [security-and-credentials](security-and-credentials.md#hitl-ext_authz)), one-time tasks in the schedule form (its Repeat / Once choice and the one-time task editor; agents, the CLI and the API create one-time tasks whatever the flag says, and without it the schedules list shows one as a row that can only be deleted; see [schedules](schedules.md#one-time-schedules)), tool approval for MCP connections (each Agent's own tool access on an MCP Connection, allow, ask or block per tool, which the owner sets only with the flag on and which a new grant starts safe in; the gate reads a stored access whatever the flag says, though with the flag off nothing shows it; see [connections](connections.md#connection)), and the assistant's security check (a weekly scheduled run that reports what in the person's setup goes against the security advisory; see [assistant](assistant.md#the-security-check)).
 
 Every feature has a **tracking issue** and a **since** release, set in the contract beside its level.
 The issue names the owner, why the feature exists and what the team wants to learn from it, and, once made, the decision.
@@ -25,10 +25,10 @@ The since release is the one the feature first shipped in at its current level.
 The issue carries the label of the feature's level, `feature:internal` or `feature:experimental`, and the label changes when the level does.
 The open issues with either label are the list of features and their reasons.
 
-Every feature defaults **off**, except the assistant, which every person has on and can turn off.
+Every feature defaults **off**.
 A feature moves from internal to experimental by changing its level, and each user's stored choice stays.
 The change also sets the feature's since release to the release that ships it, and changes the label of its issue.
-Graduating a feature to always-on is deletion: drop its id from the enum and its gates from the UI — stored rows for a dropped id are simply never read again (Knowledge Bases, the [starter kit](starter-kits.md) catalog, session costs, [agent avatars](agent-avatars.md), addressed credential injection, [interactive artifacts](artifact-library.md#interactive-pages), [agent telemetry](agent-telemetry.md) and [chat forms](chat-forms.md) graduated this way).
+Graduating a feature to always-on is deletion: drop its id from the enum and its gates from the UI — stored rows for a dropped id are simply never read again (Knowledge Bases, the [starter kit](starter-kits.md) catalog, session costs, [agent avatars](agent-avatars.md), addressed credential injection, [interactive artifacts](artifact-library.md#interactive-pages), [agent telemetry](agent-telemetry.md), [chat forms](chat-forms.md), the [assistant](assistant.md) and the install's own Connection ([connection presets](connection-presets.md#platform-preset-this-install-itself)) graduated this way).
 A graduation may also add a migration that deletes the dropped id's rows, so no stored choice outlives the feature; interactive artifacts, agent telemetry and chat forms did.
 
 An operator can take an experimental feature out of users' hands: the chart's `features` value gives each one a mode, `user` leaving the per-user switch, `on` or `off` deciding for every user whatever they stored.
@@ -39,8 +39,7 @@ A pinned feature's switch is hidden from the settings tab, the tab itself hides 
 Stored rows are kept, so returning a feature to `user` restores each user's own choice.
 Values that name an internal feature fail the install, at the chart's render and again when the api-server starts, so an operator never trusts a pin that does nothing.
 An internal feature always reads as the `user` mode.
-One feature is **on by default** — the [assistant](assistant.md) — so in `user` a person who has stored nothing has it on, and their switch turns it off; every other feature is off until switched on.
-Owner requests in Slack join that set at their general release, so the release reaches every person who stored nothing and keeps each switch.
+No feature is **on by default**: in `user` a person who has stored nothing has every feature off until they switch it on.
 
 Flags are stored server-side, per user, in Postgres — not in the browser.
 That is deliberate: feature surfaces are not necessarily UI-only.
@@ -62,9 +61,8 @@ It controls where a feature *appears*:
   Environments carries the Environment tools and the kept sub-agent ones: `spawn_subagent`'s `keep`, `keepForMs`, `idleTimeout` and `egress` and its clean slate, and `run_subagent`, `wake_subagent`, `update_subagent` and `update_subagent_egress`; the driver SDK's routes for them stay open, as every endpoint does.
   The endpoint creates a session per request, so the owner's flags are read on every request.
 
-- **A create the platform makes for the person** — switching the assistant's flag on gives that person their assistant, and an install that pins the flag `on` gives it at the first request instead ([assistant](assistant.md#provisioning)).
-  The flag decides who is offered one; it protects nothing afterwards, since the Agent it makes is the person's own.
-  The security check's flag works the same way for a Schedule: switching it on gives the person's assistant its weekly check, and switching it off deletes that Schedule ([assistant](assistant.md#the-security-check)).
+- **A create the platform makes for the person** — the security check's flag gives the person's assistant a Schedule ([assistant](assistant.md#the-security-check)).
+  Switching it on gives the person's assistant its weekly check, and switching it off deletes that Schedule ([assistant](assistant.md#the-security-check)).
   How much a check does is not a flag: it is a level the person chooses in the assistant's own settings, so it stays when the feature stops being an experiment.
 
 - **How a request reaches the person** — owner requests in Slack decide, per owner, whether a request that needs the owner's answer reaches their Slack DM and whether an addressed Slack turn waits for it, and with them the Agent's text about such requests, the runtime's wait for a prompt nobody watches and how long an approve once lasts.
@@ -77,8 +75,7 @@ It controls where a feature *appears*:
 
 What none of these do is **gate an endpoint**: the feature's tRPC procedures remain callable by the authenticated owner regardless of the flag, and a flagged-off client that calls one gets a valid, owner-scoped answer rather than a refusal.
 Every endpoint is owner-scoped and safe on its own terms — a flag decides what is shown and what is computed, it is not a security boundary.
-Two internal features refuse with the flag off, for that person alone; no install mode stands behind the refusal.
-`damConnection` refuses its own create and its grants, because they make the Connection that acts as the owner and hand it to an Agent.
+One internal feature refuses with the flag off, for that person alone; no install mode stands behind the refusal.
 `mcp-tool-approval` refuses a tool mode that asks and any change of one Agent's tool access, and it also decides whether a new grant stores a tool access of its own and whether a client is shown one ([connections](connections.md#connection)).
 Anything else that must actually be denied is enforced by auth and owner scoping, never by a flag check.
 

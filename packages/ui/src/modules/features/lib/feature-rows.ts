@@ -1,7 +1,5 @@
 import type { Brand, FeatureId } from "api-server-api";
 
-import { assistantFeatureRow } from "./assistant-feature-row.js";
-import { damConnectionFeatureRow } from "./dam-connection-feature-row.js";
 import { securityCheckFeatureRow } from "./security-check-feature-row.js";
 
 export interface FeatureRow {
@@ -57,8 +55,6 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "When one of your agents needs your answer, get a card in your Slack DM with the app, and answer there.",
     },
-    damConnection: damConnectionFeatureRow(brand),
-    dambledore: assistantFeatureRow(brand),
     "security-check": securityCheckFeatureRow(brand),
   };
 }

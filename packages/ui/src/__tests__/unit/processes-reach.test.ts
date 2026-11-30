@@ -22,7 +22,7 @@ vi.mock("../../store.js", () => ({
   useStore: (select: (s: Record<string, unknown>) => unknown) =>
     select({
       setSidePanelTab: vi.fn(),
-      setProcessesSectionOpen: vi.fn(),
+      setAgentSection: vi.fn(),
       setMobileScreen: vi.fn(),
     }),
 }));

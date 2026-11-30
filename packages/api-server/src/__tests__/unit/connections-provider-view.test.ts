@@ -90,7 +90,6 @@ function makeService(
 ) {
   return createConnectionsService({
     parentOf: noConnectionsParent,
-    damConnectionOffered: async () => true,
     toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
     ...(newAgentProvider && { newAgentProvider }),

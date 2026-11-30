@@ -566,7 +566,6 @@ export {
 } from "./modules/features/schemas.js";
 export {
   FEATURES,
-  FEATURES_ON_BY_DEFAULT,
   featureOnForUser,
   featuresOfLevel,
   hiddenHarnessesFor,

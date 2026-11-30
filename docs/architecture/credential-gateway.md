@@ -137,7 +137,7 @@ An Agent opens an [Environment](environments.md#agents-at-the-gate) as itself be
 - **Where it goes.** The route sends every request to the api-server's public Service inside the cluster, plain HTTP, Host kept, WebSocket upgrades included, and never to an address the name resolves to: that works on a cluster whose environments domain resolves only from outside, and behind a proxy.
   A Host outside the domain is answered 421 at the gateway, before ext_authz, so the key reaches the gate and no other route of the api-server; `X-Forwarded-For` and `X-Real-IP` are removed, as the ingress would.
 - **The port.** The gateway's egress policy admits the api-server's public port on every install; the routes that carry an owner's data authenticate their caller, as the ingress already sends the whole internet to it, and only the gateway reaches it, never the machine behind it.
-  A few routes on that port answer without a bearer — health, readiness, the version, the auth config, the brand, the public avatars and testimonials, the terms, and the OAuth callbacks — and none of them serves an owner's data.
+  A few routes on that port answer without a bearer — health, readiness, the version, the auth config, the brand, the public testimonials and their photos, the terms, and the OAuth callbacks — and none of them serves an owner's data.
   The controller reads the domain and the port from `PLATFORM_ENVIRONMENTS_DOMAIN` and `PLATFORM_APISERVER_PORT`.
 
 ## The chain to the install's own Service

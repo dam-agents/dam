@@ -39,7 +39,7 @@ describe("the first result", () => {
   // TEST_SCENARIO: the assistant reports a schedule it set; the record holds it, the checklist counts that task as done, and one event carries the news with the owner, the kind, the reference and the onboarding epoch it completed in.
   it("records the first result, its checklist task and one event", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     const { value, recorded } = await withEvents(() =>
       w.assistants.recordFirstResult({
         kind: "schedule",
@@ -70,7 +70,7 @@ describe("the first result", () => {
   // TEST_SCENARIO: a second report — another artifact, later the same day — writes nothing: it is answered with the first result, announces nothing, and counts no second task.
   it("answers a later report with the first one, changing nothing", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     const first = await w.assistants.recordFirstResult({ kind: "artifact" });
     const { value, recorded } = await withEvents(() =>
       w.assistants.recordFirstResult({ kind: "schedule", ref: "later" }),
@@ -84,7 +84,7 @@ describe("the first result", () => {
   // TEST_SCENARIO: a saved knowledge base has no checklist item, so the result is recorded and nothing new shows on the checklist.
   it("records a knowledge base without counting a task", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     const result = await w.assistants.recordFirstResult({
       kind: "knowledgeBase",
       ref: "Team handbook",
@@ -147,7 +147,7 @@ describe("the first result's side effects", () => {
   // TEST_SCENARIO: a report dies inside its critical section, at its checklist tick: nothing it wrote lands — no result, no tick, no event — and a later report starts the onboarding's first result from nothing.
   it("lands nothing when a report dies inside the lock", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     w.recordTaskIn.mockRejectedValueOnce(
       new Error("the checklist is unreachable"),
     );
@@ -169,7 +169,7 @@ describe("the first result's side effects", () => {
   // TEST_SCENARIO: a report that has finished leaves nothing for the next caller: no second tick and no second event, however many calls come.
   it("announces once for a completed result", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     await w.assistants.recordFirstResult({ kind: "schedule" });
     const { recorded } = await withEvents(async () => {
       await w.assistants.recordFirstResult({ kind: "schedule" });
@@ -182,7 +182,7 @@ describe("the first result's side effects", () => {
   // TEST_SCENARIO: a report holds the lock, parked at its checklist tick, while a reset waits behind it: the report finishes first — its tick and its event — and only then does the reset clear the result and move the epoch on.
   it("lets a report finish before a waiting reset", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     let open = () => {};
     const gate = new Promise<void>((resolve) => {
       open = resolve;
@@ -215,7 +215,7 @@ describe("the first result's side effects", () => {
   // TEST_SCENARIO: a reset holds the lock, parked after clearing the result and moving the epoch, while a report waits behind it: the report then records its own result in the onboarding it finds, and nothing is announced for the one that was cleared.
   it("makes a waiting report start over after a reset", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     await w.assistants.recordFirstResult({ kind: "schedule" });
 
     let open = () => {};
@@ -242,34 +242,15 @@ describe("the first result's side effects", () => {
     expect(w.recordTaskIn.mock.calls[1]![1]).toBe("create-artifact");
   });
 
-  // TEST_SCENARIO: the reset forgets the first result whether or not the feature is on for the person, and each reset moves the onboarding epoch on by exactly one — a number, not a timestamp, so nothing is decided by a clock.
-  it("is cleared by the reset, with the feature on or off", async () => {
+  // TEST_SCENARIO: the reset forgets the first result, and each reset moves the onboarding epoch on by exactly one — a number, not a timestamp, so nothing is decided by a clock.
+  it("is cleared by the reset", async () => {
     const on = assistantService();
-    await on.optIn();
+    await on.ensure();
     await on.assistants.recordFirstResult({ kind: "schedule" });
     await on.assistants.resetOnboarding();
     expect(on.rows.rows.get(OWNER)?.firstResult).toBeNull();
     expect(on.rows.rows.get(OWNER)?.epoch).toBe(1);
     await on.assistants.resetOnboarding();
     expect(on.rows.rows.get(OWNER)?.epoch).toBe(2);
-
-    const rows = rowStore({
-      owner: OWNER,
-      agentId: "agent-dammy",
-      state: "ready",
-      used: true,
-      resetAt: null,
-      firstResult: {
-        kind: "schedule",
-        ref: null,
-        at: new Date(),
-        completed: true,
-      },
-      epoch: 0,
-    });
-    const off = assistantService({ rows, enabled: false });
-    await off.assistants.resetOnboarding();
-    expect(rows.rows.get(OWNER)?.firstResult).toBeNull();
-    expect(rows.rows.get(OWNER)?.epoch).toBe(1);
   });
 });

@@ -1,6 +1,7 @@
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
 import { composeLoginTestimonialsModule } from "./modules/login-testimonials/index.js";
+import { sweepTestimonialPhotos } from "./modules/login-testimonials/infrastructure/testimonial-photos.js";
 import {
   controlAgents,
   createDb,
@@ -13,10 +14,7 @@ import {
   type InvocationCancelEventPayload,
   workspaceMutationEventKinds,
 } from "agent-runtime-api";
-import {
-  CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
-  FEATURES_ON_BY_DEFAULT,
-} from "api-server-api";
+import { CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID } from "api-server-api";
 import {
   createAgentInformer,
   createApi,
@@ -109,8 +107,6 @@ import {
   createImageUpdate,
   createIdleOverrideSweep,
   agentServiceIsIdle,
-  createAvatarImagesRepository,
-  sweepAvatarImages,
   startWaitOf,
 } from "./modules/agents/index.js";
 import {
@@ -1000,13 +996,18 @@ export async function bootstrap() {
         return found ? { agentId: found.agentId } : null;
       },
     });
-  await periodicJobs.register("avatar-images-sweep", 3_600_000, async () => {
-    const removed = await sweepAvatarImages(
-      createAvatarImagesRepository(db),
-      await loginTestimonials.photoIds(),
-    );
-    if (removed > 0) getLogger().info({ removed }, "avatar_images.swept");
-  });
+  await periodicJobs.register(
+    "login-testimonial-photos-sweep",
+    3_600_000,
+    async () => {
+      const removed = await sweepTestimonialPhotos(
+        loginTestimonials.photos,
+        await loginTestimonials.photoIds(),
+      );
+      if (removed > 0)
+        getLogger().info({ removed }, "login_testimonial_photos.swept");
+    },
+  );
   const sessionPresence = createSessionPresence(liveAgentsRepo, sharedRedis);
   await periodicJobs.register("session-presence-reconcile", 60_000, () =>
     sessionPresence.reconcile(),
@@ -1054,13 +1055,11 @@ export async function bootstrap() {
     (await agentsRepo.get(agentId).catch(() => null))?.owner ?? null;
   const featuresRepo = createFeaturesRepository(db);
   const ownerRequestsMode = config.featureModes["slack-owner-requests"];
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner has owner requests in Slack on: the install's mode decides, and in `user` the person's own switch, or where nothing is stored whether the feature is on by default, so the release that turns it on by default reaches every owner here too. Off, the owner gets the behavior from before the feature: no card, no hold on a Slack turn, the agent text that does not mention Slack, the runtime's own wait for a prompt nobody watches, and the earlier approve-once rule. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner has owner requests in Slack on: the install's mode decides, and in `user` the person's own switch, which is off where nothing is stored. Off, the owner gets the behavior from before the feature: no card, no hold on a Slack turn, the agent text that does not mention Slack, the runtime's own wait for a prompt nobody watches, and the earlier approve-once rule. */
   const ownerRequestsOnFor = async (ownerSub: string): Promise<boolean> => {
     if (ownerRequestsMode !== "user") return ownerRequestsMode === "on";
-    const stored = (await featuresRepo.listEnabled(ownerSub))[
-      "slack-owner-requests"
-    ];
-    return stored ?? FEATURES_ON_BY_DEFAULT.has("slack-owner-requests");
+    const stored = await featuresRepo.listEnabled(ownerSub);
+    return stored["slack-owner-requests"] === true;
   };
   const ownerRequestsAvailable = ownerRequestsMode !== "off";
   const resolveAgentName = async (agentId: string) =>
@@ -1343,15 +1342,7 @@ export async function bootstrap() {
         : {}),
     },
   });
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner is offered the Connection that drives this install, for every composition root that needs it — the per-request one in the tRPC context, and this one, which feeds the harness grant provisioner and so an Agent that spawns another: the install's mode decides, and in `user` the person's own switch. */
-  const damConnectionOfferedFor = async (ownerId: string): Promise<boolean> => {
-    const mode = config.featureModes.damConnection;
-    if (mode === "on") return true;
-    if (mode !== "user") return false;
-    const stored = await featuresRepo.listEnabled(ownerId);
-    return stored.damConnection === true;
-  };
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner may set a Connection to need approval for its tool calls, read the same way for this composition root. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner may set a Connection to need approval for its tool calls, read for this composition root, which feeds the harness grant provisioner and so an Agent that spawns another. */
   const toolApprovalOfferedFor = async (ownerId: string): Promise<boolean> => {
     const mode = config.featureModes["mcp-tool-approval"];
     if (mode === "on") return true;
@@ -1389,7 +1380,6 @@ export async function bootstrap() {
       harnesses: harnessCatalog,
       providerModelCatalog: connectionsBoot.providerModelCatalog,
       damKey: damKeyFor(ownerId),
-      damConnectionOffered: () => damConnectionOfferedFor(ownerId),
       toolApprovalOffered: () => toolApprovalOfferedFor(ownerId),
       mcpToolLister: connectionsBoot.mcpToolLister,
     });
@@ -1772,10 +1762,7 @@ export async function bootstrap() {
 
   const ownerRequestCards = createOwnerRequestCardsRepository(
     db,
-    ownerRequestsAudience(
-      ownerRequestsMode,
-      FEATURES_ON_BY_DEFAULT.has("slack-owner-requests"),
-    ),
+    ownerRequestsAudience(ownerRequestsMode),
   );
   const ownerCardReach = createOwnerCardReach({
     enabledFor: ownerRequestsOnFor,
@@ -1858,13 +1845,10 @@ export async function bootstrap() {
     (await invocationDriverResolution.resolveRoot(agentId)) ?? agentId;
 
   const assistantsRepo = createAssistantsRepository(db);
-  /* UNIT_BOUNDARY_DESCRIPTION: the assistant's "used" mark follows the install's mode, so an install that offers no assistants writes nothing for any session report. */
   const { sessionDirectory, retentionTick: sessionDirectoryRetentionTick } =
     composeSessionDirectory(
       db,
-      config.featureModes.dambledore === "off"
-        ? undefined
-        : createAssistantUsageMarker({ repo: assistantsRepo }),
+      createAssistantUsageMarker({ repo: assistantsRepo }),
     );
   const spend = composeSpendSystem({
     db,
