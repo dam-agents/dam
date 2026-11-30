@@ -49,10 +49,8 @@ import { buildCatalog, type OperatorCredentials } from "./domain/catalog.js";
 import {
   createConnectionsService,
   REMOVED_PROVIDER_TEMPLATE_IDS,
-  type GitHubHostBackfill,
   type ManagedProviderConnections,
 } from "./services/connections-service.js";
-import { GITHUB_FAMILY } from "./domain/families.js";
 import {
   createProviderModelCatalog,
   type ProviderModelCatalog,
@@ -201,20 +199,6 @@ export async function listManagedConnectionOwners(db: Db): Promise<string[]> {
     [CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID, ...REMOVED_PROVIDER_TEMPLATE_IDS].map(
       (templateId) => repo.listOwnersOfTemplate(templateId),
     ),
-  );
-  return [...new Set(owners.flat())];
-}
-
-export async function listGitHubConnectionOwners(
-  db: Db,
-  templates: ConnectionTemplateRegistry,
-): Promise<string[]> {
-  const repo = createConnectionsRepository(db);
-  const owners = await Promise.all(
-    templates
-      .list()
-      .filter((t) => t.family?.id === GITHUB_FAMILY.id)
-      .map((t) => repo.listOwnersOfTemplate(t.id)),
   );
   return [...new Set(owners.flat())];
 }
@@ -389,7 +373,7 @@ export function composeConnectionsForOwner(opts: {
   } | null>;
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   parentOf: (agentId: string) => Promise<string | null>;
-}): ConnectionsService & ManagedProviderConnections & GitHubHostBackfill {
+}): ConnectionsService & ManagedProviderConnections {
   const repo = createConnectionsRepository(opts.db);
   const connectionLock = createXactLock(opts.db);
 

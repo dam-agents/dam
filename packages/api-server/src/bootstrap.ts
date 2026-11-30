@@ -418,7 +418,6 @@ import {
   createToolCallLabels,
   listConnectionGrantAgentIds,
   listConnectionTemplateIds,
-  listGitHubConnectionOwners,
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
@@ -426,7 +425,6 @@ import { damKeyPortFor } from "./modules/connections/domain/dam-connection.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
-import { sweepGitHubHosts } from "./modules/connections/sagas/github-hosts.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
 import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
 import {
@@ -1464,15 +1462,6 @@ export async function bootstrap() {
     getLogger().error(
       { reason: formatError(err) },
       "connections.managed_provider_sweep_failed",
-    ),
-  );
-  sweepGitHubHosts(
-    () => listGitHubConnectionOwners(db, connectionsBoot.templates),
-    connectionsServiceFor,
-  ).catch((err: unknown) =>
-    getLogger().error(
-      { reason: formatError(err) },
-      "connections.github_hosts_sweep_failed",
     ),
   );
   const publicAgentPageService = publicAgentPage.service;

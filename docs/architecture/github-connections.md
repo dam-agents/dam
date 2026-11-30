@@ -10,8 +10,7 @@ A sign-in and an installation hold a credential that reaches far more than one A
 This page owns those two parents, the Connections made from them, and how an Agent that holds several GitHub accounts uses them; the credential mechanics are in [security-and-credentials](security-and-credentials.md).
 
 Every github.com Connection injects its token on `api.github.com`, `github.com`, `raw.githubusercontent.com` and `uploads.github.com`, the host where `gh` uploads what `--attach` puts in an issue, a pull request or a comment; the chains are in [agent-skills](agent-skills.md#credential-injection-on-the-wire).
-A Connection keeps the injections it was made with, so when the Templates inject on a new host, each api-server adds it at boot to every github.com Connection that lacks it: to its row and its Secret, under the locks its token writers hold, and to the parent of a sign-in or an installation in its row alone, for the Connections made from it later.
-The Secret's new file copies the one of `api.github.com`, which carries the same token in the same Bearer header, so no Connection is reconnected, and every Agent that holds a changed Connection is delivered again, which gives it the egress rule for the new host.
+A Connection keeps the injections it was made with, in its row and its Secret, so a host the Templates add later reaches the Connections made before only through a one-off backfill an operator runs once on each install ([github-hosts-backfill](../notes/github-hosts-backfill.md)).
 
 ```mermaid
 flowchart LR
