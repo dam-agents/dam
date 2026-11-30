@@ -12,6 +12,7 @@ export interface ConnectionEntry<T> {
   children?: T[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a Connection is added to an Agent as it is, with nothing to choose first. A GitHub sign-in or installation is not: it is added through the dialog that asks what the Agent reaches through it. */
 export function isGrantable(
   connection: Pick<ConnectionView, "isParent">,
 ): boolean {

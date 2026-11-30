@@ -42,6 +42,7 @@ export function ConnectionGroup({
   const rows = (
     <ConnectionRows
       bare
+      held
       connections={connections}
       templateById={templateById}
       grant={grant}

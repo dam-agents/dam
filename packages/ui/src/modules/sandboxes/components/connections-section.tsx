@@ -1,3 +1,4 @@
+import type { ConnectionView } from "api-server-api";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -11,6 +12,7 @@ import { useSetPreferredConnection } from "../../connections/api/mutations.js";
 import { ConnectionAudienceNotice } from "../../connections/components/connection-audience-notice.js";
 import { ConnectionAudienceSentence } from "../../connections/components/connection-audience-sentence.js";
 import { ConnectionCatalogModal } from "../../connections/components/connection-catalog-modal.js";
+import { GrantGithubScopeDialog } from "../../connections/components/grant-github-scope-dialog.js";
 import { useCatalogGroups } from "../../connections/hooks/use-catalog-groups.js";
 import { useGrantRowScope } from "../../connections/hooks/use-grant-row-scope.js";
 import {
@@ -57,6 +59,11 @@ export function ConnectionsSection({
   const setPreferred = useSetPreferredConnection();
   const [catalogOpen, setCatalogOpen] = useState(false);
   const catalogScope = useGrantRowScope(grants);
+  const [scoping, setScoping] = useState<ConnectionView | null>(null);
+  const scopeAgent =
+    agent && access?.role === "owner"
+      ? { id: agentId, name: agent.name }
+      : undefined;
   const openAgentSettings = useStore((st) => st.openAgentSettings);
   const satellites = useAgentSatellites(agentId);
 
@@ -118,11 +125,7 @@ export function ConnectionsSection({
         addRowHidden={panelHeading !== undefined}
         flush={panelHeading !== undefined}
         flat={panelHeading !== undefined}
-        toolAccessFor={
-          agent && access?.role === "owner"
-            ? { id: agentId, name: agent.name }
-            : undefined
-        }
+        toolAccessFor={scopeAgent}
         extraGroups={
           managesConnections &&
           satellites.granted.length > 0 && (
@@ -150,11 +153,20 @@ export function ConnectionsSection({
             onToggleGrant: toggleGrant,
             onRevoke: revokeGrants,
             ...(catalogScope ? { grantScope: catalogScope } : {}),
+            ...(scopeAgent ? { onGrantWithScope: setScoping } : {}),
           }}
           sharing={shareConfirm}
           satelliteGrant={satellites.grantControls}
           oauthReturnView={oauthReturnView}
           singlePage={panelHeading !== undefined}
+        />
+      )}
+      {scopeAgent && scoping && (
+        <GrantGithubScopeDialog
+          agent={scopeAgent}
+          connection={scoping}
+          onGrantFull={() => toggleGrant(scoping.id, true)}
+          onClose={() => setScoping(null)}
         />
       )}
     </>

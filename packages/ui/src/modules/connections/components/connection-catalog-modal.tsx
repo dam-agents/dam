@@ -178,7 +178,9 @@ export function ConnectionCatalogModal({
       void (async () => {
         const connection = connectionsQ.data?.find((c) => c.id === id);
         if (on && !(await confirmShare(connection))) return;
-        sandbox.onToggleGrant(id, on);
+        if (on && connection?.isParent && sandbox.onGrantWithScope)
+          sandbox.onGrantWithScope(connection);
+        else sandbox.onToggleGrant(id, on);
       })(),
   };
 
