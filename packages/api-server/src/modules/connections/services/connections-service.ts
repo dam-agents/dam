@@ -1,3 +1,4 @@
+import { earliestExpiry } from "../domain/github-user-token-scope.js";
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { TRPCError } from "@trpc/server";
@@ -2045,6 +2046,20 @@ export function createConnectionsService(deps: {
       },
       injected,
     );
+    for (const entry of auth.derived ?? [])
+      await putConnectionSecret(
+        conn,
+        entry.valueRef.path,
+        {
+          [entry.valueRef.field]: "",
+          ...buildConnectionSdsFields(
+            contributions,
+            CONNECTION_TOKEN_PLACEHOLDER,
+          ),
+        },
+        contributions,
+        entry.key,
+      );
     await deps.repo.updateContributions(conn.id, contributions);
     await deps.repo.mergeInputs(conn.id, { host: to });
     await deps.repo.updateAuth(conn.id, next);
@@ -2599,8 +2614,10 @@ export function createConnectionsService(deps: {
             fresh.contributions,
             key,
           );
+          const expiresAt = earliestExpiry(auth.expiresAt, minted.expiresAt);
           await deps.repo.updateAuth(fresh.id, {
             ...auth,
+            ...(expiresAt !== undefined ? { expiresAt } : {}),
             derived: [
               ...(auth.derived ?? []),
               {
