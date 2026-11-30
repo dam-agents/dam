@@ -2,7 +2,6 @@ import type { ConnectionView } from "api-server-api";
 
 import { cn } from "@/lib/utils";
 
-import { useToolApprovalOffered } from "../hooks/use-tool-approval-offered.js";
 import {
   type ConnectionDetail,
   connectionDetail,
@@ -16,8 +15,7 @@ export function ConnectionRowDetail({
   connection: ConnectionView;
   grantAccess?: string;
 }) {
-  const toolApproval = useToolApprovalOffered();
-  const detail = connectionDetail(connection, toolApproval);
+  const detail = connectionDetail(connection);
   const account = detail.account;
   const reach: ConnectionDetail["reach"] = grantAccess
     ? { text: grantAccess }

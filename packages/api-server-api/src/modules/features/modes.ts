@@ -34,7 +34,6 @@ export const FEATURES = featureRegistrySchema.parse({
   "chat-network-approvals": { level: "internal", issue: 6915, since: "v0.3.3" },
   "one-time-tasks": { level: "internal", issue: 6916, since: "v0.3.3" },
   "security-check": { level: "internal", issue: 6917, since: "v0.3.3" },
-  "mcp-tool-approval": { level: "internal", issue: 6918, since: "v0.3.3" },
   "slack-owner-requests": {
     level: "experimental",
     issue: 6942,

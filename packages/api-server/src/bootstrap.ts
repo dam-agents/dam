@@ -1342,14 +1342,6 @@ export async function bootstrap() {
         : {}),
     },
   });
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner may set a Connection to need approval for its tool calls, read for this composition root, which feeds the harness grant provisioner and so an Agent that spawns another. */
-  const toolApprovalOfferedFor = async (ownerId: string): Promise<boolean> => {
-    const mode = config.featureModes["mcp-tool-approval"];
-    if (mode === "on") return true;
-    if (mode !== "user") return false;
-    const stored = await featuresRepo.listEnabled(ownerId);
-    return stored["mcp-tool-approval"] === true;
-  };
   const damKeyFor = (ownerId: string) =>
     damKeyPortFor(
       apiKeysModule.createService({ ownerSub: ownerId, surface: "platform" }),
@@ -1380,7 +1372,6 @@ export async function bootstrap() {
       harnesses: harnessCatalog,
       providerModelCatalog: connectionsBoot.providerModelCatalog,
       damKey: damKeyFor(ownerId),
-      toolApprovalOffered: () => toolApprovalOfferedFor(ownerId),
       mcpToolLister: connectionsBoot.mcpToolLister,
     });
   await periodicJobs

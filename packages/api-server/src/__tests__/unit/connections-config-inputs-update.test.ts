@@ -37,7 +37,6 @@ function makeService() {
   const fannedOut: string[] = [];
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,
-    toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     ownerId: "owner",
