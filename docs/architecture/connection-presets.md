@@ -1,6 +1,6 @@
 # Connection presets
 
-Last verified: 2026-11-19
+Last verified: 2026-11-30
 
 What each shipped Connection Template gives an Agent: the template's shape, the hosts it reaches, the credential the gateway injects and the Contributions a grant materializes.
 The model they all share — a template, a grant, and which rail each Contribution kind takes — is on [connections](connections.md).
@@ -80,12 +80,12 @@ The CA is optional, never reaches the agent, and configures gateway-side upstrea
 ## Platform preset: this install itself
 
 The Connection that lets an Agent drive this install as its owner, one per owner, and the client of the [CLI](cli.md#agent-skill) inside the agent: the `dam` of the agent's own image, pointed at the install it runs on.
-It is never offered in the catalog unless the install offers it to that person — the `damConnection` [internal feature](features.md) — and the owner can neither paste a credential into it nor choose its key, because the platform mints both.
+It is offered in the catalog to everyone, and the owner can neither paste a credential into it nor choose its key, because the platform mints both.
 Provisioning is idempotent and takes the first free name, which is the brand's.
-With the flag on, the person has the same create themselves, from the catalog: it answers with the one Connection they hold — the one it makes, or the one already there — and they may grant it to any of their Agents.
-An install that cannot offer it makes nothing and says so, and the pane stays where it is rather than closing on a Connection that does not exist.
-With it off, their own create and their own grants are refused, and hidden from the UI; the Connection, its grants, its key and its injection keep working, and rotating or deleting it stays available, since those reduce risk.
-The platform's own provisioning is not gated: the Agent [Dammy](assistant.md) makes is created holding this Connection whatever the flag says.
+The person's own create comes from the catalog: it answers with the one Connection they hold — the one it makes, or the one already there — and they may grant it to any of their Agents.
+An install that cannot have it makes nothing and says so, and the pane stays where it is rather than closing on a Connection that does not exist.
+Rotating or deleting it stays available, since those reduce risk.
+The Agent [Dammy](assistant.md) makes is created holding this Connection.
 
 Its credential is an **owner API key** the platform mints at create, named so the owner sees it in Settings › API keys.
 It carries every scope a person's own key can and none of the satellite scopes, which run work queued for other Agents; an API key never carries the operator role.

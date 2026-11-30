@@ -1301,15 +1301,7 @@ export async function bootstrap() {
     },
   });
   const featuresRepo = createFeaturesRepository(db);
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner is offered the Connection that drives this install, for every composition root that needs it — the per-request one in the tRPC context, and this one, which feeds the harness grant provisioner and so an Agent that spawns another: the install's mode decides, and in `user` the person's own switch. */
-  const damConnectionOfferedFor = async (ownerId: string): Promise<boolean> => {
-    const mode = config.featureModes.damConnection;
-    if (mode === "on") return true;
-    if (mode !== "user") return false;
-    const stored = await featuresRepo.listEnabled(ownerId);
-    return stored.damConnection === true;
-  };
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner may set a Connection to need approval for its tool calls, read the same way for this composition root. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner may set a Connection to need approval for its tool calls, read for this composition root, which feeds the harness grant provisioner and so an Agent that spawns another. */
   const toolApprovalOfferedFor = async (ownerId: string): Promise<boolean> => {
     const mode = config.featureModes["mcp-tool-approval"];
     if (mode === "on") return true;
@@ -1347,7 +1339,6 @@ export async function bootstrap() {
       harnesses: harnessCatalog,
       providerModelCatalog: connectionsBoot.providerModelCatalog,
       damKey: damKeyFor(ownerId),
-      damConnectionOffered: () => damConnectionOfferedFor(ownerId),
       toolApprovalOffered: () => toolApprovalOfferedFor(ownerId),
       mcpToolLister: connectionsBoot.mcpToolLister,
     });
@@ -1800,13 +1791,10 @@ export async function bootstrap() {
     (await invocationDriverResolution.resolveRoot(agentId)) ?? agentId;
 
   const assistantsRepo = createAssistantsRepository(db);
-  /* UNIT_BOUNDARY_DESCRIPTION: the assistant's "used" mark follows the install's mode, so an install that offers no assistants writes nothing for any session report. */
   const { sessionDirectory, retentionTick: sessionDirectoryRetentionTick } =
     composeSessionDirectory(
       db,
-      config.featureModes.dambledore === "off"
-        ? undefined
-        : createAssistantUsageMarker({ repo: assistantsRepo }),
+      createAssistantUsageMarker({ repo: assistantsRepo }),
     );
   const spend = composeSpendSystem({
     db,

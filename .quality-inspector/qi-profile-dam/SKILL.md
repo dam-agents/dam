@@ -63,10 +63,10 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Artifact** — a work product an agent or user publishes, shareable by link.
 - **Settings** — API keys, providers, connections, appearance, usage, schedules, about.
 - **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
-  *Experimental features* is a Settings tab every account sees while the install leaves it a switch: the assistant.
+  *Experimental features* is a Settings tab that hides while it has no switch to offer: no feature is experimental today.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
-- **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from an agent's Connections page once the internal feature `damConnection` is on for it.
-  Turning that switch off leaves every connection and grant working and only stops new ones being offered.
+  The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
+- **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from the Connections page, where it is offered like any other connection and its pane has no field to fill.
 - **Home** — what changed since the user last looked; agents, usage, spend.
 - **Tool-call approval** — an agent's call of an MCP connection's tool whose rule for that agent is *Ask* (internal feature `mcp-tool-approval`; the rules are set per agent in the *Tool access* dialog, see the Slack Account below).
   A tool set to *Allow* passes at once, with no card; a tool set to *Block* is refused at once, and the agent's reply says the tool is blocked for this agent on that connection.
@@ -80,15 +80,13 @@ Builds published before these accounts were added have only `qa-owner`; there an
   *Details* opens the connection and the tool, the raw arguments and the note that the answer counts for this call only.
   After the answer the card says what happened, such as *Posted in #launch-team as you*, or that it was not posted and the agent was told.
   The same call sent again while one waits shows as one card with a request count.
-- **Assistant** — an ordinary agent the platform makes for a person when the install offers it: it is created under the install's assistant name (Dammy by default) and tracked from then on by a small record per account, so it appears in the agent list and the sidebar like any other agent and can be renamed, shared, bound to a channel and deleted as any other agent can.
+- **Assistant** — an ordinary agent the platform makes for every account: it is created under the install's assistant name (Dammy by default) at the account's first signed-in request, and tracked from then on by a small record per account, so it appears in the agent list and the sidebar like any other agent and can be renamed, shared, bound to a channel and deleted as any other agent can.
   The record, not the name, is what makes it the assistant: renaming it keeps it one, and an agent the account makes under the same name is never it — that agent only stops a new one being created, and never opens on the greeting.
-  It is the experimental feature `dambledore`, and the one feature **on by default**: an account that stored nothing has it on, so a fresh account and an existing one both get Dammy at their next request, and the switch under Settings → Experimental features (its row is labelled with the install's assistant name and described as *An assistant that can control DAM for you.*) is how they decline.
-  Switching it on after turning it off makes Dammy, unless the account already has an agent under that exact name, matched case-sensitively: the name belongs to whoever holds it, so nothing is made beside it.
-  Deleting the Dammy the platform made and switching the feature off and on again makes a new one, unused; renaming it does not, since the record still names it, and the renamed assistant keeps its greeting while it has never been used.
+  Every account has it: the assistant is not a feature and has no switch anywhere, so a fresh account and an existing one both get Dammy at their next request, and deleting it is the only way to be without one.
+  Deleting the Dammy the platform made and confirming the *Onboarding progress* reset makes a new one, unused, unless the account already has an agent under that exact name, matched case-sensitively: the name belongs to whoever holds it, so nothing is made beside it.
+  Renaming it does not make a new one, since the record still names it, and the renamed assistant keeps its greeting while it has never been used.
   There is never a numbered second name like "Dammy 2", and no agent is ever renamed to free the name.
-  With `on` the install pins it (no switch): a fresh account gets one at its next request, once, so deleting it there is not undone by a reload — the reset is the way to ask again.
-  With `off`, nobody does.
-  Turning its switch off deletes nothing — the agent stays in the list — and only hides what the next bullets describe.
+  Deleting it is not undone by a reload: a request never makes another once the record names one, so the reset is the way to ask again.
   An assistant that has never sent anything opens its chat with a **greeting** in its own voice — the person's first name, its name and the install's brand, e.g. *Hi Jenna!
   I'm Dammy, your personal DAM agent.* — and under it five labelled **ideas**: *Artifact:*, *Schedule:*, *Knowledge base:*, *Skill:* and *DAM:*.
   A click on an idea fills the message box and sends nothing; the empty box itself hints *Message* and the assistant's name, never an idea's text.
@@ -100,8 +98,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A knowledge base finishes no checklist item, because the checklist has none for one; the result is recorded all the same.
   The Internal features page (`/settings/internal`, which no menu lists) ends with one **Onboarding progress** card — *Restarts your onboarding.
   Nothing in your account is deleted.* — and one button, the only onboarding reset there is: it asks first, locks every avatar again and starts the Get started checklist over, the assistant's own create task counting as done once its celebration has been dismissed — wait for it and click *Nice* before asserting the checklist, since until then the task is unlocked but unseen.
-  For an account the assistant is on for it also gives them a first open in it: the greeting comes back, a Dammy the platform made is reused with its use forgotten, one that is gone is made again when the name is free, and the account is taken to the entry route.
-  For an account it is off for the card does the checklist alone and leaves the account where it is.
+  The reset also gives the account a first open in its assistant: the greeting comes back, a Dammy the platform made is reused with its use forgotten, one that is gone is made again when the name is free, and the account is taken to the entry route.
   The assistant can also run a weekly **security check** of the account's whole setup: the internal feature `security-check`, off by default, whose row on the Internal features page (`/settings/internal`) is labelled *Security advisory* and says that the assistant looks for security problems once a week, and that the person chooses how much it checks in the assistant's settings.
   Switching it on adds an ordinary schedule named *Security advisory* to the assistant's schedules, and switching it off removes that schedule; an account with no assistant gets an error and the switch stays off.
   With the feature on, the General section of the assistant's settings, and of no other agent's, shows a *Security advisory* choice: *Off*, *Standard* and *Deep*, each with one short line; it starts at *Standard*, whose line says that the other agents do not run, *Off* removes the schedule, and only *Deep* lets the check run the other agents, which its line says costs what a run of each usually costs.

@@ -97,7 +97,6 @@ describe("the failure's first line", () => {
 
 describe("whether the link is offered", () => {
   const ok = {
-    assistantOn: true,
     assistantKnown: true,
     assistantId: "assistant-1",
     agentId: "agent-1",
@@ -114,12 +113,7 @@ describe("whether the link is offered", () => {
     expect(canAskAssistant({ ...ok, assistantKnown: false })).toBe(false);
   });
 
-  // TEST_SCENARIO: the install or the person has the assistant off. It may not be asked.
-  it("is withheld for a person the feature is off for", () => {
-    expect(canAskAssistant({ ...ok, assistantOn: false })).toBe(false);
-  });
-
-  // TEST_SCENARIO: the feature is on but no Agent is recorded as the assistant, so there is no chat to open.
+  // TEST_SCENARIO: no Agent is recorded as the assistant, so there is no chat to open.
   it("is withheld with no assistant's Agent", () => {
     expect(canAskAssistant({ ...ok, assistantId: null })).toBe(false);
     expect(canAskAssistant({ ...ok, assistantId: undefined })).toBe(false);
