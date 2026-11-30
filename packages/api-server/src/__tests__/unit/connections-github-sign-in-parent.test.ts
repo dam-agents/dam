@@ -523,6 +523,19 @@ describe("GitHub sign-in — given to an agent", () => {
     expect(stored.has(full.valueRef.path)).toBe(false);
   });
 
+  // TEST_SCENARIO: the grant tokens recorded with a sign-in are the sign-in's alone. A connection made from the sign-in does not take a copy of their records, so removing that connection leaves every grant's token and Secret in place.
+  it("keeps its grant tokens out of a connection made from it", async () => {
+    const { svc, rows, stored } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    const [entry] = derivedOf(rows);
+    const child = await svc.createFromParent(NARROWED);
+
+    expect(oauthAuthOf(rows.get(child)).derived).toBeUndefined();
+    await svc.deleteConnection(child);
+    expect(derivedOf(rows)).toHaveLength(1);
+    expect(stored.has(entry!.valueRef.path)).toBe(true);
+  });
+
   // TEST_SCENARIO: a scope that names another kind of connection's scope is refused on a sign-in.
   it("refuses a scope that does not fit a sign-in", async () => {
     const { svc } = makeService();
