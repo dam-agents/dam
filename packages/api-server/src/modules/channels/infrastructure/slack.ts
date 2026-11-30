@@ -1658,6 +1658,7 @@ export type OwnerPromptHold = (request: {
   };
   signal: AbortSignal;
   stop: AbortSignal;
+  decidedAt: number;
 }) => Promise<PermissionHold | null>;
 
 export type SlackWorkerDeps = {
@@ -4377,6 +4378,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       ? async ({ params, rpcId, signal }) => {
           const asked = verdictRefs().find((ref) => ref.addressed === true);
           if (!asked || !params.sessionId || stopped()) return null;
+          const decidedAt = Date.now();
           const [ownerSub, reach] = await Promise.all([
             getInstanceOwner(instanceName).catch(() => null),
             deps.ownerRequestReach
@@ -4401,6 +4403,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             },
             signal,
             stop: stopper.signal,
+            decidedAt,
           });
         }
       : undefined;
@@ -5003,7 +5006,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   }
 
   async function handleDontWait(event: SlackMessageAction) {
-    let target: { channelId?: unknown; threadTs?: unknown };
+    let target: { channelId?: unknown; threadTs?: unknown; teamId?: unknown };
     try {
       target = JSON.parse(event.value) as typeof target;
     } catch {
@@ -5017,7 +5020,29 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const channel = target.channelId;
     const threadTs = target.threadTs;
     const running = [...(stoppableTurns.get(`${channel} ${threadTs}`) ?? [])];
-    if (running.length === 0) return;
+    if (running.length === 0) {
+      await ephemeral(
+        event.channelId,
+        event.userId,
+        threadTs,
+        "This turn is no longer running.",
+        event.teamId,
+      );
+      await ownerRequestCards
+        ?.threadIdle({
+          teamId:
+            typeof target.teamId === "string" ? target.teamId : event.teamId,
+          channelId: channel,
+          threadTs,
+        })
+        .catch((err: unknown) =>
+          getLogger().warn(
+            { channelId: channel, error: formatError(err) },
+            "owner_request.idle_line_failed",
+          ),
+        );
+      return;
+    }
     const invoker = await identityLinks
       .resolve("slack", event.userId)
       .catch(() => null);
@@ -9467,6 +9492,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
       gateway = gw;
       process.stderr.write("Slack bot started (single app)\n");
+      void ownerRequestCards
+        ?.leaderStarted()
+        .catch((err: unknown) =>
+          getLogger().warn(
+            { error: formatError(err) },
+            "owner_request.leader_lines_failed",
+          ),
+        );
       for (const teamId of await listWorkspaces().catch(() => [])) {
         await reportMissingPermissions(gw, teamId);
       }
@@ -9476,11 +9509,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
   }
 
+  // UNIT_BOUNDARY_DESCRIPTION: the threads of an agent that hold an addressed Slack turn now, for the owner's turn card and the lines. A thread's turn key comes from its first ref in flight, whatever its state: "Don't wait" makes the turn's refs not addressed but leaves them in flight, so a message written after the press does not change the key, and the thread keeps its one line.
   function addressedTurnsOf(agentId: string): AddressedTurnThread[] {
+    const firstRef = new Map<string, TurnRef>();
     const byThread = new Map<string, AddressedTurnThread>();
     for (const ref of inFlightTurns.get(agentId) ?? []) {
-      if (ref.addressed !== true) continue;
       const key = `${ref.channel} ${ref.threadTs}`;
+      if (!firstRef.has(key)) firstRef.set(key, ref);
+      if (ref.addressed !== true) continue;
       const known = byThread.get(key);
       if (known) {
         if (ref.slackUserId && !known.askers.includes(ref.slackUserId))
@@ -9488,7 +9524,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         continue;
       }
       byThread.set(key, {
-        turnKey: `${key} ${ref.eventTs}`,
+        turnKey: `${key} ${firstRef.get(key)!.eventTs}`,
         channelId: ref.channel,
         threadTs: ref.threadTs,
         teamId: ref.teamId,

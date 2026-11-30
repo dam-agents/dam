@@ -99,12 +99,14 @@ export interface ApprovalsRepository {
         }
       | { id: string },
   ): Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: moves a waiting request to the `turn` route and gives it a new expiry, when a request of an addressed Slack turn joins it. With `unrouted`, only a waiting request with no route changes, to that route: a harness prompt that a viewer's client filed before the runtime's report or the Slack relay named a route for it. A route is never lowered or replaced, so a row already on `turn`, or on any route with `unrouted`, is left as it is; it returns whether the row changed. */
+  /* UNIT_BOUNDARY_DESCRIPTION: moves a waiting request to the `turn` route and gives it a new expiry, when a request of an addressed Slack turn joins it. With `unrouted`, only a waiting request with no route changes, to that route: a harness prompt that a viewer's client filed before the runtime's report or the Slack relay named a route for it. A route is never lowered or replaced, so a row already on `turn`, or on any route with `unrouted`, is left as it is; it returns whether the row changed. The same update drops where the gate refused the request at once, because a request that joins it now waits. */
   raiseRoute(
     id: string,
     expiresAt: Date,
     unrouted?: OwnerRoute,
   ): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: drops where the gate refused a waiting request at once, when a request that the gate holds joins it, so the request reads as waiting again. It returns whether the row changed. */
+  clearRefusal(id: string): Promise<boolean>;
   listPendingForOwner(
     ownerSub: string,
     opts?: ListApprovalsRepoOpts,
@@ -474,7 +476,11 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
     async raiseRoute(id, expiresAt, unrouted) {
       const rows = await db
         .update(pendingApprovals)
-        .set({ ownerRoute: unrouted ?? "turn", expiresAt })
+        .set({
+          ownerRoute: unrouted ?? "turn",
+          expiresAt,
+          payload: sql`${pendingApprovals.payload} - 'refusedIn'`,
+        })
         .where(
           and(
             eq(pendingApprovals.id, id),
@@ -482,6 +488,21 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
             unrouted
               ? isNull(pendingApprovals.ownerRoute)
               : sql`${pendingApprovals.ownerRoute} IS DISTINCT FROM 'turn'`,
+          ),
+        )
+        .returning({ id: pendingApprovals.id });
+      return rows.length > 0;
+    },
+
+    async clearRefusal(id) {
+      const rows = await db
+        .update(pendingApprovals)
+        .set({ payload: sql`${pendingApprovals.payload} - 'refusedIn'` })
+        .where(
+          and(
+            eq(pendingApprovals.id, id),
+            eq(pendingApprovals.status, "pending"),
+            sql`${pendingApprovals.payload}->>'refusedIn' IS NOT NULL`,
           ),
         )
         .returning({ id: pendingApprovals.id });

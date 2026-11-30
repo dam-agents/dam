@@ -14,6 +14,7 @@ import type { SpendCheck } from "../../spend/index.js";
 import type { SpendLimitQuestions } from "./spend-limit-questions.js";
 import {
   type HoldWaiters,
+  type TurnReleases,
   type SettledVerdict,
   waitForVerdict,
 } from "./held-verdict.js";
@@ -130,6 +131,7 @@ interface CreateExtAuthzGateDeps {
   attendance: EgressAttendance;
   cardReach: OwnerCardReach;
   waiters?: HoldWaiters;
+  releases?: TurnReleases;
   spend: Pick<SpendCheck, "checkCall">;
   questions: SpendLimitQuestions;
   webSearch?: WebSearchGate;
@@ -453,6 +455,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         return "allow";
       }
 
+      const decidedAt = Date.now();
       const routed = await routeHold(deps, {
         attendee,
         ownerSub: identity.ownerSub,
@@ -526,6 +529,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             detail: { method, path, via, expiresAt: raisedUntil.toISOString() },
           });
         }
+      } else if (
+        routed.verdict === "hold" &&
+        existing.payload.kind === "ext_authz" &&
+        existing.payload.refusedIn
+      ) {
+        await deps.repo.clearRefusal(pendingId);
       }
 
       if (routed.verdict === "refuse") {
@@ -573,7 +582,9 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       const settledVerdict = await waitForVerdict(deps, pendingId, {
         signal,
         expiresAt,
-        ...(routed.route === "turn" ? { release: { agentId: attendee } } : {}),
+        ...(routed.route === "turn"
+          ? { release: { agentId: attendee, decidedAt } }
+          : {}),
         tracked: {
           agentId: identity.agentId,
           ownerSub: identity.ownerSub,

@@ -63,6 +63,7 @@ function makeService(rows: PendingApprovalRow[]) {
     listPendingRouted: async () => [],
     countSince: async () => 0,
     raiseRoute: async () => false,
+    clearRefusal: async () => false,
     expirePending: async () => false,
     expireOverdue: async () => [],
     deleteForAgent: async () => {},

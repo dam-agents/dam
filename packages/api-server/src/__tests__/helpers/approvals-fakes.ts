@@ -122,6 +122,7 @@ export function makeFakeApprovalsRepo(): FakeRepo {
     listPendingRouted: async () => [],
     countSince: async () => 0,
     raiseRoute: async () => false,
+    clearRefusal: async () => false,
     expirePending: async (id) => {
       expirePendingCalls.push(id);
       const row = rows.find((r) => r.id === id && r.status === "pending");

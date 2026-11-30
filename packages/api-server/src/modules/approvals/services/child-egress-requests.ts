@@ -25,7 +25,11 @@ export interface ChildEgressRequests {
   ): Promise<void>;
 }
 
-const reachOf = (rule: ChildEgressRuleSeed, ask: ChildEgressAsk): string => {
+// UNIT_BOUNDARY_DESCRIPTION: what a child's rule reaches, in the words the request's reason and the owner's card use: a wildcard host with an example subdomain, or the method, host, port and path of a rule wider than its driver's.
+export const reachOf = (
+  rule: Omit<ChildEgressRuleSeed, "verdict">,
+  ask: ChildEgressAsk,
+): string => {
   if (ask === "wildcard") {
     const reach = wildcardHostReach(rule.host);
     return rule.host === "*"

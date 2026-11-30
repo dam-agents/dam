@@ -2220,7 +2220,12 @@ export async function bootstrap() {
     waitingFor: async (ownerSub) =>
       ownerRequestPorts ? ownerRequestPorts.waitingFor(ownerSub) : [],
     releaseTurnWaits: (agentId, release) =>
-      redisBus.publish(turnReleaseChannelOf(agentId), JSON.stringify(release)),
+      ownerRequestPorts
+        ? ownerRequestPorts.releaseTurnWaits(agentId, release)
+        : redisBus.publish(
+            turnReleaseChannelOf(agentId),
+            JSON.stringify(release),
+          ),
     decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
       const { service } = composeApprovalsService({
         db,

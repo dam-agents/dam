@@ -73,6 +73,8 @@ import type { Subscription } from "rxjs";
 import type { RedisBus } from "../../core/redis-bus.js";
 import type { Redis } from "ioredis";
 import { createHoldWaiters } from "./infrastructure/hold-waiters.js";
+import { createTurnReleases } from "./infrastructure/turn-releases.js";
+import { releaseTurnWaits } from "./services/held-verdict.js";
 import {
   createOwnerRequestPorts,
   type OwnerRequestPorts,
@@ -171,6 +173,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
 } {
   const repo = createApprovalsRepository(deps.db);
   const waiters = createHoldWaiters(deps.redis);
+  const releases = createTurnReleases(deps.redis, deps.holdSeconds * 1000);
   const wakeSaga = startWakeHeldCallsSaga(deps.bus);
   const relay = createApprovalsRelayService({ repo, bus: deps.bus });
   const gate = createExtAuthzGate({
@@ -182,6 +185,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     attendance: deps.attendance,
     cardReach: deps.cardReach,
     waiters,
+    releases,
     spend: deps.spend,
     questions: createSpendLimitQuestions({ repo }),
     webSearch: createWebSearchGate({
@@ -190,6 +194,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
       attendance: deps.attendance,
       cardReach: deps.cardReach,
       waiters,
+      releases,
       holdSeconds: deps.holdSeconds,
       allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
       ...deps.webSearch,
@@ -212,6 +217,8 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
   const ownerRequests = createOwnerRequestPorts({
     repo,
     waiters,
+    releaseTurnWaits: (agentId, release) =>
+      releaseTurnWaits({ bus: deps.bus, releases }, agentId, release),
     promotionRulesOf: deps.promotionRulesOf,
     ...(deps.spawnDeadlineOf ? { spawnDeadlineOf: deps.spawnDeadlineOf } : {}),
     ...(deps.sessionCategoryOf
@@ -222,6 +229,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     relay,
     repo,
     bus: deps.bus,
+    releases,
     holdSeconds: deps.holdSeconds,
   });
   return { relay, gate, sweeper, wakeSaga, ownerRequests, heldPrompts };

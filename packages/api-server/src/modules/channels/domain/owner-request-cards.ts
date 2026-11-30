@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import {
   messageVerb,
   targetName,
@@ -26,6 +27,8 @@ export const CALL_MESSAGE_MAX = 1200;
 export const CALL_ARGUMENTS_MAX = 800;
 export const QUERY_MAX = 200;
 export const HOST_ROW_PATHS = 5;
+export const PATH_LINE_MAX = 500;
+export const REACH_MAX = 300;
 export const DISMISS_DAYS = 7;
 export const MANY_HOSTS = 10;
 
@@ -165,6 +168,7 @@ export interface OwnerRequestView {
   cardAgentId: string;
   launch: {
     reason: string;
+    reach: string;
     driverName: string | null;
     wider: boolean;
     allowLabel: string;
@@ -209,6 +213,31 @@ export function cut(text: string, max: number): string {
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
 }
 
+type Clipped = { text: string; cut: boolean };
+
+function clipped(text: string, max: number): Clipped {
+  const kept = cut(text, max);
+  return { text: kept, cut: kept !== text };
+}
+
+const CUT_NOTE = "Part of this request is cut. Open in app to see all of it.";
+
+function cutNote(...parts: readonly (Clipped | null)[]): string[] {
+  return parts.some((part) => part?.cut) ? [CUT_NOTE] : [];
+}
+
+const HIDDEN_CHARS =
+  /[\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/gu;
+
+// UNIT_BOUNDARY_DESCRIPTION: agent-written text with each bidirectional control and zero-width character swapped for its code point, such as `[U+202E]`, so a path, a query or a code block on a card cannot reorder or hide what the owner reads.
+export function visible(text: string): string {
+  return text.replace(
+    HIDDEN_CHARS,
+    (char) =>
+      `[U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`,
+  );
+}
+
 export function plainText(text: string) {
   return { type: "plain_text", text: text.length > 0 ? text : " " };
 }
@@ -220,15 +249,11 @@ export function escapeMrkdwn(text: string): string {
     .replaceAll(">", "&gt;");
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: agent-written text as a Slack code block. Slack reads `<…>` as a link or a mention even inside a code block, so `&`, `<` and `>` are escaped, and a backtick is swapped for a look-alike so the text cannot close the block. The cut counts the escaped text, so a text of many `<` still fits Slack's 3,000-character section; `cut` says whether text was dropped.
-export function codeBlock(
-  text: string,
-  max: number,
-): { text: string; cut: boolean } {
+function escapedCode(text: string, max: number): Clipped {
   const kept: string[] = [];
   let used = 0;
   let overflow = false;
-  for (const char of text) {
+  for (const char of visible(text)) {
     const piece = char === "`" ? "ˋ" : escapeMrkdwn(char);
     if (used + piece.length > max) {
       overflow = true;
@@ -238,8 +263,18 @@ export function codeBlock(
     used += piece.length;
   }
   if (overflow) kept.pop();
-  const body = `${kept.join("")}${overflow ? "…" : ""}`;
-  return { text: `\`\`\`${body}\`\`\``, cut: overflow };
+  return { text: `${kept.join("")}${overflow ? "…" : ""}`, cut: overflow };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: agent-written text as a Slack code block. Slack reads `<…>` as a link or a mention even inside a code block, so `&`, `<` and `>` are escaped, a backtick is swapped for a look-alike so the text cannot close the block, and bidirectional and zero-width characters show as their code points. The cut counts the escaped text, so a text of many `<` still fits Slack's 3,000-character section; `cut` says whether text was dropped.
+export function codeBlock(text: string, max: number): Clipped {
+  const body = escapedCode(text, max);
+  return { text: `\`\`\`${body.text}\`\`\``, cut: body.cut };
+}
+
+function inlineCode(text: string, max: number): Clipped {
+  const body = escapedCode(text, max);
+  return { text: `\`${body.text}\``, cut: body.cut };
 }
 
 function slackDate(iso: string): string {
@@ -335,7 +370,7 @@ function isWaiting(view: OwnerRequestView): boolean {
   return rowWaits(view);
 }
 
-export function isRuleKind(view: OwnerRequestView): boolean {
+export function isRuleKind(view: Pick<OwnerRequestView, "kind">): boolean {
   return view.kind === "ext_authz" || view.kind === "web_search";
 }
 
@@ -390,16 +425,19 @@ function requestLine(view: OwnerRequestView): string {
   const { network } = view;
   if (network) {
     const host = hostLabel(network);
-    return network.method === "*"
-      ? `HTTPS to ${host}`
-      : `${network.method} ${host}${network.path}`;
+    return visible(
+      network.method === "*"
+        ? `HTTPS to ${host}`
+        : `${network.method} ${host}${network.path}`,
+    );
   }
   if (view.kind === "web_search") return "Web search";
   return callTitle(view);
 }
 
 function searchLine(view: OwnerRequestView): string {
-  return `Web search: ${view.search?.query ?? "the model chooses the query"}`;
+  const query = view.search?.query;
+  return `Web search: ${query ? visible(query) : "the model chooses the query"}`;
 }
 
 function fromLine(view: OwnerRequestView): string | null {
@@ -594,7 +632,7 @@ function followUpLine(view: OwnerRequestView): string {
   return `If you allow it, the search can also run up to ${String(view.search?.followUps ?? 0)} more queries that the model writes after it reads the first results.`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of one network request or web search on a turn card. While it waits: the request without its query string as the title, the query string or the search under it as plain text cut at about 200 characters, the sub-agent or Environment it came from, who waits for it, and the web's verdicts for its type. Without the turn card's threads, as in the approvals list, it shows the expiry instead of who waits. A row whose request expired or was refused at once offers only the rule buttons.
+// UNIT_BOUNDARY_DESCRIPTION: the row of one network request or web search on a turn card. While it waits: the request without its query string as the title, the query string or the search under it as plain text cut at about 200 characters, the sub-agent or Environment it came from, who waits for it, and the web's verdicts for its type. Without the turn card's threads, as in the approvals list, it shows the expiry instead of who waits. A row whose request expired or was refused at once offers only the rule buttons. When a cut hides part of the request or its query, the row says so once.
 export function networkRow(
   row: CardRow,
   appUrl: string,
@@ -602,12 +640,13 @@ export function networkRow(
 ): SlackBlock[] {
   const { view } = row;
   const search = view.kind === "web_search";
-  const title = search ? searchLine(view) : requestLine(view);
-  if (!isWaiting(view))
+  if (!isWaiting(view)) {
+    const line = clipped(requestLine(view), SUMMARY_MAX);
     return [
-      { type: "section", text: plainText(cut(requestLine(view), SUMMARY_MAX)) },
+      { type: "section", text: plainText(line.text) },
       ...contextOf([
         view.refusedIn ? REFUSED_IN[view.refusedIn] : outcomeLine(row),
+        ...cutNote(line),
       ]),
       {
         type: "actions",
@@ -617,15 +656,21 @@ export function networkRow(
         ],
       },
     ];
-  const query = search ? null : view.network?.query;
+  }
+  const title = clipped(search ? searchLine(view) : requestLine(view), 300);
+  const query =
+    !search && view.network?.query
+      ? clipped(visible(view.network.query), QUERY_MAX)
+      : null;
   const from = fromLine(view);
   return [
-    { type: "section", text: plainText(cut(title, 300)) },
+    { type: "section", text: plainText(title.text) },
     ...infoContext(
       [
-        ...(query ? [`Query: ${cut(query, QUERY_MAX)}`] : []),
+        ...(query ? [`Query: ${query.text}`] : []),
         ...(search ? [followUpLine(view)] : []),
         ...(from ? [from] : []),
+        ...cutNote(title, query),
       ],
       threads ? turnWaitText(row, threads) : waitText([row]),
     ),
@@ -640,16 +685,27 @@ export function networkRow(
   ];
 }
 
-function pathLine(view: OwnerRequestView): string {
+// UNIT_BOUNDARY_DESCRIPTION: one path line of a host row: the method and path, with the query string cut at about 200 characters while the request waits, or the search; the whole line is cut at about 500 characters, so the title, five lines and "and N more" always fit in the row's section and a long path cannot hide the other lines that the row's Allow once and Deny answer.
+function pathLine(view: OwnerRequestView): Clipped {
   const network = view.network;
-  if (!network) return view.search?.query ?? "the model chooses the query";
-  const path = `${network.method === "*" ? "" : `${network.method} `}${network.path}`;
-  return isWaiting(view) && network.query
-    ? `${path}${cut(network.query, QUERY_MAX)}`
-    : path;
+  if (!network) {
+    const query = view.search?.query;
+    return query
+      ? clipped(visible(query), PATH_LINE_MAX)
+      : { text: "the model chooses the query", cut: false };
+  }
+  const path = visible(
+    `${network.method === "*" ? "" : `${network.method} `}${network.path}`,
+  );
+  const query =
+    isWaiting(view) && network.query
+      ? clipped(visible(network.query), QUERY_MAX)
+      : null;
+  const line = clipped(`${path}${query?.text ?? ""}`, PATH_LINE_MAX);
+  return { text: line.text, cut: line.cut || (query?.cut ?? false) };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of every network request to one host, or every web search, on a background card: "Blocked on <host>", its paths with their query strings while they wait, the waiting ones first (up to five, then how many more), how many times the agent was blocked there today, the sub-agent or Environment, and the expiry of the newest waiting request. While a request waits it offers Allow once and Deny for the waiting requests whose paths the row lists, so a click answers only what the owner saw; a waiting request past the five paths keeps waiting and moves up when the row is drawn again. It always offers the rule buttons and "Dismiss" until every request settled. A row whose requests the gate refused at once says so and where, and offers no Allow once.
+// UNIT_BOUNDARY_DESCRIPTION: the row of every network request to one host from one source, or every web search from one source, on a background card: "Blocked on <host>", its paths with their query strings while they wait, the waiting ones first (up to five, then how many more), how many times the agent was blocked there today, the sub-agent or Environment, and the expiry of the newest waiting request. While a request waits it offers Allow once and Deny for the waiting requests whose paths the row lists, so a click answers only what the owner saw; a waiting request past the five paths keeps waiting and moves up when the row is drawn again. It always offers the rule buttons and "Dismiss" until every request settled. A row whose requests the gate refused at once says so and where, and offers no Allow once. When a cut hides part of a listed path or query, the row says so once.
 export function hostRow(
   rows: readonly CardRow[],
   appUrl: string,
@@ -658,16 +714,19 @@ export function hostRow(
   const [first] = views;
   if (!first) return [];
   const search = first.kind === "web_search";
-  const title = search
-    ? `Web search blocked`
-    : `Blocked on ${first.network ? hostLabel(first.network) : (first.host ?? "a host")}`;
+  const title = clipped(
+    search
+      ? `Web search blocked`
+      : `Blocked on ${visible(first.network ? hostLabel(first.network) : (first.host ?? "a host"))}`,
+    SUMMARY_MAX,
+  );
   const open = rows.filter(
     (row) => row.view.status !== "resolved" && !row.dismissed,
   );
   if (open.length === 0) {
     const last = rows.at(-1)!;
     return [
-      { type: "section", text: plainText(cut(title, SUMMARY_MAX)) },
+      { type: "section", text: plainText(title.text) },
       ...contextOf([outcomeLine(last)]),
     ];
   }
@@ -675,10 +734,13 @@ export function hostRow(
   const listedRows = search
     ? waiting
     : [...waiting, ...open.filter((row) => !isWaiting(row.view))];
-  const paths = [...new Set(listedRows.map((row) => pathLine(row.view)))];
+  const lineOf = new Map(
+    listedRows.map((row) => [row, pathLine(row.view)] as const),
+  );
+  const paths = [...new Set(listedRows.map((row) => lineOf.get(row)!.text))];
   const shown = paths.slice(0, HOST_ROW_PATHS);
   const answerable = waiting.filter((row) =>
-    shown.includes(pathLine(row.view)),
+    shown.includes(lineOf.get(row)!.text),
   );
   const more = paths.length - shown.length;
   const refused = open.find((row) => row.view.refusedIn !== null)?.view
@@ -689,12 +751,14 @@ export function hostRow(
     shown.length > 0 && !(paths.length === 1 && paths[0] === "*")
       ? [...shown, ...(more > 0 ? [`and ${String(more)} more`] : [])]
       : [];
+  const shownLines = listed.length > 0 ? [...lineOf.values()] : [];
+  const shownCut = shownLines.find(
+    (line) => line.cut && shown.includes(line.text),
+  );
   return [
     {
       type: "section",
-      text: plainText(
-        cut([cut(title, SUMMARY_MAX), ...listed].join("\n"), 2900),
-      ),
+      text: plainText(cut([title.text, ...listed].join("\n"), 2900)),
     },
     ...infoContext(
       [
@@ -704,6 +768,7 @@ export function hostRow(
         ...(waiting.length === 0
           ? [refused ? REFUSED_IN[refused] : outcomeLine(open.at(-1)!)]
           : []),
+        ...cutNote(title, shownCut ?? null),
       ],
       waiting.length > 0 ? waitText(waiting) : null,
     ),
@@ -744,10 +809,14 @@ function callTitle(view: OwnerRequestView): string {
   const template = templateCallOf(view);
   const message = template?.message;
   if (template && message)
-    return `${view.agentName} wants to ${messageVerb(template, message)} ${targetName(message)}`;
+    return visible(
+      `${view.agentName} wants to ${messageVerb(template, message)} ${targetName(message)}`,
+    );
   if (template) return `${view.agentName} wants to ${template.action}`;
   return view.call
-    ? `${view.agentName} wants to call ${view.call.tool} on ${view.call.connectionName}`
+    ? visible(
+        `${view.agentName} wants to call ${view.call.tool} on ${view.call.connectionName}`,
+      )
     : cut(view.summary, SUMMARY_MAX);
 }
 
@@ -849,7 +918,7 @@ export function promptRow(
     {
       type: "section",
       text: plainText(
-        cut(`${view.agentName} asks before: ${prompt.title}`, 300),
+        cut(`${view.agentName} asks before: ${visible(prompt.title)}`, 300),
       ),
     },
     ...(input !== null
@@ -873,7 +942,7 @@ export function promptRow(
   ];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of a network rule a Driver set at a one-off sub-agent's launch, which holds the sub-agent's task until the owner answers: the rule in the platform's words, whether it is wider than the Driver's own rules, until when the sub-agent waits, and the web's verdicts for it. Letting the Driver widen every later launch on its own stays in the app.
+// UNIT_BOUNDARY_DESCRIPTION: the row of a network rule a Driver set at a one-off sub-agent's launch, which holds the sub-agent's task until the owner answers: what the rule reaches, on a line of its own cut at about 300 characters, so a long sub-agent name in the reason cannot hide the host that "Allow this" writes a rule for; the rule in the platform's words; whether it is wider than the Driver's own rules; until when the sub-agent waits; and the web's verdicts for it. Letting the Driver widen every later launch on its own stays in the app.
 export function launchRow(row: CardRow, appUrl: string): SlackBlock[] {
   const { view } = row;
   const launch = view.launch;
@@ -884,12 +953,17 @@ export function launchRow(row: CardRow, appUrl: string): SlackBlock[] {
     text: `The sub-agent's network access restarts to apply the rule, so its outbound requests stop for a moment.`,
     confirm: "Allow and restart",
   });
+  const reach = inlineCode(launch.reach, REACH_MAX);
   return [
-    { type: "section", text: plainText(cut(launch.reason, 600)) },
+    { type: "section", text: { type: "mrkdwn", text: `Reach: ${reach.text}` } },
+    { type: "section", text: plainText(cut(visible(launch.reason), 600)) },
     ...infoContext(
-      launch.wider && launch.driverName
-        ? [`This is wider than ${launch.driverName}'s own network rules.`]
-        : [],
+      [
+        ...(launch.wider && launch.driverName
+          ? [`This is wider than ${launch.driverName}'s own network rules.`]
+          : []),
+        ...cutNote(reach),
+      ],
       launch.deadline
         ? `The sub-agent waits until ${slackDate(launch.deadline)}, then stops.`
         : `Answer by ${slackDate(view.expiresAt)}`,
@@ -955,13 +1029,22 @@ export function rowBlocks(
     : fallbackRow(row, appUrl);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: where a turn card's requests were asked: the threads grouped by the person who started them, one phrase per person, such as "a thread started by @A" or "2 threads started by @B (1, 2)", where "a thread" and each number link to its thread.
 function threadContext(threads: readonly OwnerCardThread[]): SlackBlock[] {
   if (threads.length === 0) return [];
-  const named = threads.map((thread) => {
-    const link = `<https://slack.com/app_redirect?channel=${thread.channelId}&message_ts=${thread.threadTs}|a thread>`;
-    return thread.startedBy
-      ? `${link} started by <@${thread.startedBy}>`
-      : link;
+  const byStarter = new Map<string | null, OwnerCardThread[]>();
+  for (const thread of threads)
+    byStarter.set(thread.startedBy, [
+      ...(byStarter.get(thread.startedBy) ?? []),
+      thread,
+    ]);
+  const link = (thread: OwnerCardThread, label: string) =>
+    `<https://slack.com/app_redirect?channel=${thread.channelId}&message_ts=${thread.threadTs}|${label}>`;
+  const named = [...byStarter].map(([starter, started]) => {
+    const by = starter ? ` started by <@${starter}>` : "";
+    return started.length === 1
+      ? `${link(started[0]!, "a thread")}${by}`
+      : `${String(started.length)} threads${by} (${started.map((thread, i) => link(thread, String(i + 1))).join(", ")})`;
   });
   return [
     {
@@ -978,13 +1061,26 @@ function threadContext(threads: readonly OwnerCardThread[]): SlackBlock[] {
 
 type CardUnit = { rows: CardRow[]; host: boolean };
 
+// UNIT_BOUNDARY_DESCRIPTION: what puts network requests or web searches in one host row: the host and the source, which is the agent itself, one sub-agent, or one Environment. A row names one source and its rule buttons write rules for every request in it, so the requests of two sources never share a row. Null for a request that has no host row.
+export function hostRowKey(
+  view: Pick<OwnerRequestView, "kind" | "host" | "from" | "agentId">,
+): string | null {
+  if (!isRuleKind(view) || view.host === null) return null;
+  const source = !view.from
+    ? "own"
+    : view.from.kind === "environment"
+      ? `environment ${view.from.name}`
+      : `sub-agent ${view.agentId}`;
+  return `${view.host} ${source}`;
+}
+
 function unitsOf(kind: OwnerCardKind, rows: readonly CardRow[]): CardUnit[] {
   if (kind !== "background")
     return rows.map((row) => ({ rows: [row], host: false }));
   const units: CardUnit[] = [];
   const byHost = new Map<string, CardUnit>();
   for (const row of rows) {
-    const key = isRuleKind(row.view) ? row.view.host : null;
+    const key = hostRowKey(row.view);
     if (key === null) {
       units.push({ rows: [row], host: false });
       continue;
@@ -1131,7 +1227,7 @@ export function noteBlock(note: string): SlackBlock {
   return { type: "context", elements: [plainText(cut(note, 3000))] };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a card in the owner's DM, as text and blocks: the turn card holds the requests of the agent's addressed Slack turns, one row per request, and names each thread with the person who started it; the background card holds the agent's other requests, with one row per host for network requests and one for web searches. Rows that still wait come first, then rule rows, then settled rows, at most ten, then a count with "Open in app". The note of the click that drew the card goes under the header, or last on a call card. Agent-written text never appears as Slack markup, and a call card's notification text names only the agent and the Connection.
+// UNIT_BOUNDARY_DESCRIPTION: a card in the owner's DM, as text and blocks: the turn card holds the requests of the agent's addressed Slack turns, one row per request, names its threads by the people who started them, and says that the agent waits in Slack while a row waits, else that it asked in Slack; the background card holds the agent's other requests, with one row per host and source for network requests and one per source for web searches. Rows that still wait come first, then rule rows, then settled rows, at most ten, then a count with "Open in app". The note of the click that drew the card goes under the header, or last on a call card. Agent-written text never appears as Slack markup, and a call card's notification text names only the agent and the Connection.
 export function ownerCard(input: {
   kind: OwnerCardKind;
   agentName: string;
@@ -1155,9 +1251,11 @@ export function ownerCard(input: {
   }
   const count = waiting.length > 0 ? `: ${requestCount(waiting.length)}` : "";
   const header =
-    input.kind === "turn"
-      ? `${input.agentName} waits in Slack${count}`
-      : `${input.agentName} needs you${count}`;
+    input.kind !== "turn"
+      ? `${input.agentName} needs you${count}`
+      : waiting.length > 0
+        ? `${input.agentName} waits in Slack${count}`
+        : `${input.agentName} asked in Slack`;
   const above = [
     { type: "header", text: plainText(cut(header, 150)) },
     ...(input.kind === "turn" ? threadContext(input.threads) : []),
@@ -1172,14 +1270,17 @@ export function ownerCard(input: {
   };
 }
 
-export type LineOutcome = "allowed" | "denied" | "no-answer" | "mixed";
+export type LineOutcome = {
+  how: "allowed" | "denied" | "no-answer" | "mixed";
+  byOwner: boolean;
+};
 
 export type ThreadLineState =
   | { kind: "asked" }
   | { kind: "went-on"; until: string }
   | { kind: "ended"; outcome?: LineOutcome | null };
 
-// UNIT_BOUNDARY_DESCRIPTION: how the requests of a turn card ended, for the last words of its thread lines: all allowed; all denied by a person; none answered, because they expired, "Don't wait" ended them, or the platform refused them; or some of each. Null for a card with no rows, or when a harness prompt on it ended because the turn was stopped, so the line keeps "The wait ended.".
+// UNIT_BOUNDARY_DESCRIPTION: how the requests of a turn card ended, for the last words of its thread lines: all allowed; all denied by a person; none answered, because they expired, "Don't wait" ended them, or the platform refused them; or some of each; and whether the owner gave every answer, since an editor can answer in the web. Null for a card with no rows, or when a harness prompt on it ended because the turn was stopped, so the line keeps "The wait ended.".
 export function lineOutcomeOf(
   views: readonly OwnerRequestView[],
 ): LineOutcome | null {
@@ -1188,15 +1289,20 @@ export function lineOutcomeOf(
     views.some((view) => view.prompt?.ended === "stopped")
   )
     return null;
-  const outcomes = new Set<LineOutcome>(
-    views.map((view) => {
-      if (view.status !== "resolved") return "no-answer";
-      if (view.verdict === "allow_once" || view.verdict === "allow")
-        return "allowed";
-      return view.decidedBy?.startsWith("system:") ? "no-answer" : "denied";
-    }),
-  );
-  return outcomes.size === 1 ? [...outcomes][0]! : "mixed";
+  const howOf = (view: OwnerRequestView): LineOutcome["how"] => {
+    if (view.status !== "resolved") return "no-answer";
+    if (view.verdict === "allow_once" || view.verdict === "allow")
+      return "allowed";
+    return view.decidedBy?.startsWith("system:") ? "no-answer" : "denied";
+  };
+  const ended = views.map((view) => ({ view, how: howOf(view) }));
+  const hows = new Set(ended.map(({ how }) => how));
+  return {
+    how: hows.size === 1 ? [...hows][0]! : "mixed",
+    byOwner: ended
+      .filter(({ how }) => how !== "no-answer")
+      .every(({ view }) => view.decidedBy === view.ownerSub),
+  };
 }
 
 function endedLine(
@@ -1204,17 +1310,30 @@ function endedLine(
   agent: string,
   owner: string,
 ): string {
-  if (outcome === "allowed") return `${owner} allowed the step.`;
-  if (outcome === "denied")
-    return `${owner} denied the step. ${agent} went on without it.`;
-  if (outcome === "no-answer")
-    return `No answer came. ${agent} went on without the step.`;
-  if (outcome === "mixed")
-    return `${owner} answered some steps. ${agent} went on without the rest.`;
-  return "The wait ended.";
+  if (!outcome) return "The wait ended.";
+  const named = outcome.byOwner;
+  return match(outcome.how)
+    .with("allowed", () =>
+      named ? `${owner} allowed the step.` : "The step was allowed.",
+    )
+    .with(
+      "denied",
+      () =>
+        `${named ? `${owner} denied the step.` : "The step was denied."} ${agent} went on without it.`,
+    )
+    .with(
+      "no-answer",
+      () => `No answer came. ${agent} went on without the step.`,
+    )
+    .with(
+      "mixed",
+      () =>
+        `${named ? `${owner} answered some steps.` : "Some steps were answered."} ${agent} went on without the rest.`,
+    )
+    .exhaustive();
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the visible line the app posts in a thread whose turn waits on its owner. While a request waits it says that the agent asked its owner and offers "Don't wait"; when nobody waits any more but a request is still pending it says that the agent went on without the step and until when the owner can approve it; when every request settled it says how they ended: that the owner allowed or denied the step, that no answer came, or that the owner answered some steps, and "The wait ended." for a stopped turn or a deleted agent. It never gives a wait time, names no host, path or command, and names the owner without a mention, so the owner gets no second notice.
+// UNIT_BOUNDARY_DESCRIPTION: the visible line the app posts in a thread whose turn waits on its owner. While a request waits it says that the agent asked its owner and offers "Don't wait"; when nobody waits any more but a request is still pending it says that the agent went on without the step and until when the owner can approve it; when every request settled it says how they ended: that the owner allowed or denied the step, that no answer came, or that the owner answered some steps, naming the owner only when the owner gave every answer, and "The wait ended." for a stopped turn or a deleted agent. It never gives a wait time, names no host, path or command, and names the owner without a mention, so the owner gets no second notice.
 export function threadLine(input: {
   agentName: string;
   ownerName: string | null;

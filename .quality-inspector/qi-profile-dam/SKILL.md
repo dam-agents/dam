@@ -77,6 +77,9 @@ Builds published before these accounts were added have only `qa-owner`; there an
   <agent> went on without it.*, *No answer came.
   <agent> went on without the step.* or *<owner> answered some steps.
   <agent> went on without the rest.*; after Stop it reads *The wait ended.*
+  When an editor answered in the web instead of the owner, the line names nobody: *The step was allowed.*, *The step was denied.
+  <agent> went on without it.* or *Some steps were answered.
+  <agent> went on without the rest.*
   A row of the turn card says who waits (*@person waits in the thread for your answer.*, or *A person waits in a thread for your answer.* when the card names several threads), and once nobody waits *<agent> went on without it.
   You can answer until …* or, after *Don't wait*, *@person chose not to wait.
   You can answer until …*.

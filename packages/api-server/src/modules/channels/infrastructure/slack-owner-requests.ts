@@ -8,7 +8,7 @@ import {
   closedCard,
   deletedAgentCard,
   heldAtGateway,
-  isRuleKind,
+  hostRowKey,
   keyButtons,
   lateAllowReply,
   lineOutcomeOf,
@@ -205,10 +205,7 @@ export function createSlackOwnerRequests(deps: {
   const { cards } = deps.ports;
   let sweeping = false;
   const locks = new Map<string, Promise<unknown>>();
-  const linedTurns = new Map<
-    string,
-    { cardId: string; lineTs: string | null }
-  >();
+  const linedTurns = new Map<string, { cardId: string; lineTs: string }>();
 
   function withOwnerLock<T>(ownerSub: string, run: () => Promise<T>) {
     const prev = locks.get(ownerSub) ?? Promise.resolve();
@@ -399,8 +396,9 @@ export function createSlackOwnerRequests(deps: {
         deciderName: null,
       };
       const at = Date.parse(view.createdAt);
-      if (isRuleKind(row.view) && view.host !== null) {
-        const key = `${view.cardAgentId} ${view.host}`;
+      const hostKey = hostRowKey(view);
+      if (hostKey !== null) {
+        const key = `${view.cardAgentId} ${hostKey}`;
         const known = hostRows.get(key);
         if (known) {
           known.push(row);
@@ -689,6 +687,29 @@ export function createSlackOwnerRequests(deps: {
     }
   }
 
+  async function postCardLink(
+    turn: AddressedTurnThread,
+    card: OwnerCard,
+    ownerSub: string,
+  ): Promise<void> {
+    if (
+      turn.startedBy &&
+      card.dmChannel &&
+      card.messageTs &&
+      (await deps.ownerSentBy(turn.startedBy, ownerSub).catch(() => false))
+    )
+      await deps
+        .ephemeral(
+          turn.channelId,
+          turn.startedBy,
+          turn.threadTs,
+          `Your card for this request: https://slack.com/app_redirect?channel=${card.dmChannel}&message_ts=${card.messageTs}`,
+          turn.teamId,
+        )
+        .catch(() => {});
+  }
+
+  // UNIT_BOUNDARY_DESCRIPTION: posts the line of each open addressed turn of the card's agent in the card's workspace that has none yet, and records it only once it is posted, so a failed post is tried again at the next placement; the owner's lock orders placements, so a line is never posted twice. A posted line whose thread the card does not name yet joins the card's threads, so later drawings find it. A turn whose line an earlier, sealed turn card posted gives that line to this card. A thread that was released and is addressed again, because its person wrote again, waits again, so its line asks again. The person who started the turn, when that is the owner, gets a private link to the card with a posted or taken-over line.
   async function postLines(card: OwnerCard, ownerSub: string) {
     const gw = await deps.gateway();
     if (!gw) return;
@@ -696,33 +717,30 @@ export function createSlackOwnerRequests(deps: {
     const ownerName = await deps.ownerName(card.agentId, card.teamId);
     const turns = deps.addressedTurns(card.agentId);
     let changed = false;
-    let tookOver = false;
+    let redraw = false;
     for (const turn of turns) {
       if (turn.teamId !== card.teamId) continue;
       if (turn.channelId === card.dmChannel) continue;
       const thread = card.threads.find((t) => sameThread(t, turn));
       const lined = linedTurns.get(turn.turnKey);
       if (lined) {
-        if (
-          lined.cardId !== card.id &&
-          lined.lineTs !== null &&
-          thread &&
-          !thread.lineTs
-        ) {
-          await takeOverLine(card, thread, {
-            cardId: lined.cardId,
-            lineTs: lined.lineTs,
-          });
+        if (thread?.releasedAt && thread.lineTs) {
+          thread.releasedAt = null;
+          changed = true;
+          redraw = true;
+        }
+        if (lined.cardId !== card.id && thread && !thread.lineTs) {
+          await takeOverLine(card, thread, lined);
           linedTurns.set(turn.turnKey, {
             cardId: card.id,
             lineTs: lined.lineTs,
           });
           changed = true;
-          tookOver = true;
+          redraw = true;
+          await postCardLink(turn, card, ownerSub);
         }
         continue;
       }
-      linedTurns.set(turn.turnKey, { cardId: card.id, lineTs: null });
       const release = {
         teamId: turn.teamId,
         channelId: turn.channelId,
@@ -742,11 +760,25 @@ export function createSlackOwnerRequests(deps: {
           metadata: cardMetadata(card.id),
           teamId: turn.teamId,
         });
-        if (posted && thread) {
-          thread.lineTs = posted.ts;
-          thread.releasedAt = null;
+        if (posted) {
+          if (thread) {
+            thread.lineTs = posted.ts;
+            thread.releasedAt = null;
+          } else
+            card.threads.push({
+              channelId: turn.channelId,
+              threadTs: turn.threadTs,
+              teamId: turn.teamId,
+              startedBy: turn.startedBy,
+              startedByName: null,
+              askers: turn.askers,
+              lineTs: posted.ts,
+              releasedAt: null,
+              wentOnAt: null,
+            });
           linedTurns.set(turn.turnKey, { cardId: card.id, lineTs: posted.ts });
           changed = true;
+          await postCardLink(turn, card, ownerSub);
         }
       } catch (err) {
         getLogger().warn(
@@ -754,24 +786,9 @@ export function createSlackOwnerRequests(deps: {
           "owner_request.line_post_failed",
         );
       }
-      if (
-        turn.startedBy &&
-        card.dmChannel &&
-        card.messageTs &&
-        (await deps.ownerSentBy(turn.startedBy, ownerSub).catch(() => false))
-      )
-        await deps
-          .ephemeral(
-            turn.channelId,
-            turn.startedBy,
-            turn.threadTs,
-            `Your card for this request: https://slack.com/app_redirect?channel=${card.dmChannel}&message_ts=${card.messageTs}`,
-            turn.teamId,
-          )
-          .catch(() => {});
     }
     if (changed) await cards.setThreads(card.id, card.threads);
-    if (tookOver) await refreshLines(card);
+    if (redraw) await refreshLines(card);
   }
 
   async function refreshLines(card: OwnerCard) {
@@ -821,6 +838,33 @@ export function createSlackOwnerRequests(deps: {
       }
     }
     if (changed) await cards.setThreads(card.id, card.threads);
+  }
+
+  async function redrawLines(
+    which: (thread: OwnerCardThread) => boolean,
+  ): Promise<void> {
+    for (const card of await cards.openCards(500)) {
+      if (
+        card.kind !== "turn" ||
+        !card.threads.some((thread) => thread.lineTs && which(thread))
+      )
+        continue;
+      await withOwnerLock(card.ownerSub, async () => {
+        const fresh = (
+          await cards.findOpenCards({
+            ownerSub: card.ownerSub,
+            agentId: card.agentId,
+            kind: "turn",
+          })
+        ).find((open) => open.id === card.id);
+        if (fresh) await refreshLines(fresh);
+      }).catch((err: unknown) =>
+        getLogger().warn(
+          { card: card.id, error: formatError(err) },
+          "owner_request.line_redraw_failed",
+        ),
+      );
+    }
   }
 
   const FINAL_STATES: ReadonlySet<string> = new Set([
@@ -1058,22 +1102,40 @@ export function createSlackOwnerRequests(deps: {
 
   async function hostWaits(
     card: OwnerCard,
-    host: string,
-    exceptId: string,
+    view: Omit<OwnerRequestView, "agentName">,
   ): Promise<boolean> {
+    const key = hostRowKey(view);
+    if (key === null) return false;
     for (const item of await cards.items(card.id)) {
-      if (item.host !== host || item.requestId === exceptId) continue;
+      if (item.host !== view.host || item.requestId === view.id) continue;
       const other = await deps.ports.view(item.requestId);
-      if (other?.status === "pending" && other.refusedIn === null) return true;
+      if (
+        other?.status === "pending" &&
+        other.refusedIn === null &&
+        hostRowKey(other) === key
+      )
+        return true;
     }
     return false;
   }
 
+  // UNIT_BOUNDARY_DESCRIPTION: places one request on its card in one workspace, under the owner's lock. It reads the request again inside the lock, because a settle or a raise may have run since the placement began: a request that settled gets no card and no ping, and a `background` or call placement of a request that a raise moved to the `turn` route, or that a turn card already holds, is skipped.
   async function placeOn(
-    view: Omit<OwnerRequestView, "agentName">,
+    id: string,
     kind: OwnerCardKind,
     link: { userId: string; teamId: SlackWorkspace },
-  ): Promise<{ card: OwnerCard; shown: Shown }> {
+  ): Promise<{ card: OwnerCard | null; shown: Shown | "skipped" }> {
+    const view = await deps.ports.view(id);
+    if (!view || view.status !== "pending")
+      return { card: null, shown: "skipped" };
+    if (
+      kind !== "turn" &&
+      (view.route === "turn" ||
+        (await cards.cardsOfRequest(view.id)).some(
+          (held) => held.kind === "turn",
+        ))
+    )
+      return { card: null, shown: "skipped" };
     if (kind === "turn")
       for (const held of await cards.cardsOfRequest(view.id)) {
         if (
@@ -1104,9 +1166,7 @@ export function createSlackOwnerRequests(deps: {
             kind,
           });
     const hostWaited =
-      kind === "background" && view.host !== null
-        ? await hostWaits(card, view.host, view.id)
-        : false;
+      kind === "background" ? await hostWaits(card, view) : false;
     const isNewRow = await cards.addItem(card.id, {
       requestKind: "approval",
       requestId: view.id,
@@ -1158,11 +1218,11 @@ export function createSlackOwnerRequests(deps: {
       }).catch(() => false);
       return 0;
     }
-    const outcomes: { card: OwnerCard | null; shown: Shown }[] = [];
+    const outcomes: { card: OwnerCard | null; shown: Shown | "skipped" }[] = [];
     for (const link of links)
       outcomes.push(
         await withOwnerLock(view.ownerSub, () =>
-          placeOn(view, kind, link),
+          placeOn(view.id, kind, link),
         ).catch((err: unknown) => {
           getLogger().warn(
             { approvalId: view.id, error: formatError(err) },
@@ -1707,6 +1767,20 @@ export function createSlackOwnerRequests(deps: {
           await refreshLines(card);
         }
       });
+    },
+
+    // UNIT_BOUNDARY_DESCRIPTION: draws the thread lines of every open turn card again, once, when this process starts to serve Slack as the channels leader. It runs no turn yet, so each line moves to its closed state: that the agent went on without the step while a request is pending, or how the requests ended.
+    async leaderStarted(): Promise<void> {
+      await redrawLines(() => true);
+    },
+
+    // UNIT_BOUNDARY_DESCRIPTION: draws the line of one thread again after a "Don't wait" press that found no running turn there, as after the turn ended or another process took over Slack, so the line no longer offers the button.
+    async threadIdle(thread: {
+      teamId: string;
+      channelId: string;
+      threadTs: string;
+    }): Promise<void> {
+      await redrawLines((held) => sameThread(held, thread));
     },
 
     // UNIT_BOUNDARY_DESCRIPTION: draws the lines of the agent's open turn cards that hold a thread again once an addressed turn in that thread ended, so its line stops saying that the agent asked as soon as the turn is over, not at the card's next change.

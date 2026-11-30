@@ -45,6 +45,7 @@ It gives each request a verdict (hold or refuse) and a **route**, which says how
 
 A channel turn with nobody attached refuses because nobody there can answer: the owner may be absent, and the conversation's other members are not the owner.
 A refused request still files its approval for the owner, and records where it was refused, a kind of conversation or a scheduled run; retries join that one approval, and no in-session prompt goes out, because the clients that would read it are absent.
+A request that the decision holds and that joins such an approval drops the refusal in the same update as any raise, so the approval waits again and its row is no rule row any more.
 The attendance reads cover every api-server replica and fail toward attended, so losing them degrades to an ordinary hold rather than a silent denial.
 An agent whose rules allow everything never reaches the decision, because nothing it requests is unmatched.
 The gate cannot tell which session sent a network or MCP request, so while an addressed Slack turn runs, a schedule's request of the same agent also gets the `turn` route.
@@ -72,6 +73,8 @@ When the count leaves zero, or returns to zero without a verdict, an event says 
 ## Don't wait
 
 A release is a message on the agent's release channel with the time its turn began and the turn's sessions.
+The release is also kept in Redis for a hold window, and each wait reads the kept releases once it subscribed and at each 15-second poll, so a wait that subscribed late or lost the message ends too.
+A kept release counts only for a wait whose hold was decided before the release was kept, so it never ends a later wait, such as one of another thread or of a person who wrote again.
 It ends every `turn` wait of the agent that began after the turn did; a web search that names a session is released only when the turn ran on it.
 Network and MCP requests carry no session, so a press in one thread also ends the current waits of another addressed thread of the same agent.
 It can also end a waiting network or MCP request of another run of the agent, such as a schedule's, that started after the turn; that request stays open for the owner, and a retry joins it.
@@ -98,15 +101,18 @@ A turn card goes only to the workspace of the agent's open addressed turn, so wh
 Background, call and question cards go to every workspace where the owner can get cards.
 Each agent has at most one open **turn card** for its `turn` requests and one open **background card** for the rest, per workspace; a raise moves a request from its background card or call card in the turn's workspace to the turn card, and a call card that it empties closes.
 A request of a scoped sub-agent goes on the cards of the agent it surfaces on, whose addressed turns gave it its route, so during that agent's addressed Slack turn it is a row of that agent's turn card.
-A turn card names each thread it holds requests from and who started it, because it cannot tell which thread or run sent which request: a schedule or another chat of the agent can send one too.
+A turn card names the threads it holds requests from, grouped by the person who started them, because it cannot tell which thread or run sent which request: a schedule or another chat of the agent can send one too.
+Its title says that the agent waits in Slack while a row waits, and that the agent asked in Slack once none does.
 Rows that still wait come first, at most ten, then a count with "Open in app"; a row of a gateway hold that nobody waits for any more says that the answer counts for the next try.
 On a turn card, a row says who waits instead of its expiry: the person who started the card's one thread, or a person in one of its threads.
 Once nobody waits, it says that the agent went on without the step, or, in a card's one thread where the person pressed "Don't wait", that the person chose not to wait, and until when an answer counts for the next try.
 A harness prompt row there keeps its deadline and says who waits too.
 Any other request waits as long as it is pending.
-Agent-written text never reaches Slack as markup, and host, Connection and agent names come from the platform's own records.
+Agent-written text never reaches Slack as markup, its bidirectional and zero-width characters show as their code points, and host, Connection and agent names come from the platform's own records.
+When a cut hides part of a path, a query or a reach, the row says once that part of the request is cut and that the app shows all of it.
 
 Placing runs on the channels leader, one owner at a time, so requests that arrive together join one card.
+It reads the request again under the owner's lock, so a request that settled meanwhile gets no card, and a `background` placement of a request that a raise moved to a turn card is dropped.
 The card is recorded before it is posted, so a post that failed can be posted later.
 A join from a thread the turn card does not name yet, or a background row that starts to wait, posts the card again when the old post is more than five minutes old, so Slack notifies the owner once more; any other join edits the card silently.
 A turn request whose owner has no sign-in link in the turn's workspace, and that no open card holds yet, is denied at once, and no thread line goes out.
@@ -138,7 +144,8 @@ A pick answers with that option, and "Other" or no pick with the text written; w
 The answer goes through the same delegation control as an answer in the Driver's chat, run as the owner, so each answer reaches its own sub-agent and the first answer counts; the Driver still has no way to answer.
 When the question closes, by the owner here or in the chat, by its default at the deadline, or by a stop, the card says how and closes.
 
-A network rule a Driver set at a one-off sub-agent's launch, which holds the sub-agent's task until the owner answers, is a row of the Driver's background card under the same timing: the rule in the platform's words, whether it is wider than the Driver's own rules, until when the sub-agent waits, and the web's verdicts for it.
+A network rule a Driver set at a one-off sub-agent's launch, which holds the sub-agent's task until the owner answers, is a row of the Driver's background card under the same timing: what the rule reaches on a line of its own, the rule in the platform's words, whether it is wider than the Driver's own rules, until when the sub-agent waits, and the web's verdicts for it.
+The reach has its own line because the rule's words carry the sub-agent's name, which can be long enough to cut the host away.
 Letting the Driver widen every later launch on its own stays in the app.
 An agent's own rule proposal gets no row, because it holds nothing.
 
@@ -171,11 +178,16 @@ It gives no time, and names no host, path or command.
 When nobody waits on the agent's `turn` requests any more and one is still pending, the line says that the agent went on without the step and until when the owner can still approve it; a request that waits again turns it back.
 Each thread's line follows its own turn: once the turn ended or its person pressed "Don't wait", the line never says that the agent asked, but that the agent went on without the step while a request of the card is pending, and it changes as soon as the turn ends or the person presses.
 Once every request of the card has settled, the line says how they ended: that the owner allowed the step, that the owner denied it and the agent went on without it, that no answer came (the requests expired, "Don't wait" ended them, or the platform refused them), or that the owner answered some steps and the agent went on without the rest.
+It names the owner only when the owner gave every answer; when an editor answered in the web, it says that the step was allowed or denied, or that some steps were answered.
 A stopped turn and a deleted agent keep "The wait ended.".
 When a sealed turn card makes the turn's next request open a new card, the new card takes over the turn's line, so the line asks again while the new request waits.
-An owner who sent the turn also gets a private note with a link to the card; in the owner's own direct message with the app, no line goes out.
+An owner who sent the turn also gets a private note with a link to the card, and again with a link to the new card after a take-over; in the owner's own direct message with the app, no line goes out.
+A turn keeps one line for its whole life: a message written after "Don't wait" joins the same turn, and its line asks again while its request waits.
+A line is recorded only once it is posted, so a post that failed is tried again at the next placement.
+When an api-server becomes the channels leader, it draws the lines of every open turn card again; it runs no turn yet, so each line moves to its closed state.
 
 Only the person who started the turn, a person whose message joined it, or the agent's owner may press "Don't wait", as with Stop; anyone else gets a private note.
+A press where no turn runs any more, as after the turn ended or another api-server took over Slack, gets a private note that the turn is no longer running, and the thread's line is drawn again.
 A press first takes the turn out of the addressed count, so its later requests are refused at once, then sends the release.
 
 ## Answering in Slack
@@ -205,7 +217,8 @@ On a turn card, each held network request or web search is a row of its own: the
 While it waits, the row offers the web's verdicts in Slack's words: Allow once, Deny, "Always allow this path" when it has a real path, "Allow whole host" and "Always deny…"; a web search offers Allow once, Deny, "Always allow web search" and "Always deny web search…".
 A turn card that names one thread and shows at least two waiting network or web-search rows also offers "Allow all once" and "Deny all", which answer those rows only; an MCP call keeps waiting for its own click.
 
-On a background card, every network request to one host shares one row, and every web search shares another: "Blocked on <host>", its paths with their query strings while they wait, the waiting ones first (up to five, then how many more), how many times the agent was blocked there today, and the expiry of the newest waiting request.
+On a background card, every network request to one host from one source shares one row, and every web search of one source shares another; a source is the agent itself, one sub-agent or one Environment, because a row names one source and its rule buttons write rules for all of its requests.
+A row shows "Blocked on <host>", its paths with their query strings while they wait, each line cut at about 500 characters, the waiting ones first (up to five, then how many more), how many times the agent was blocked there today, and the expiry of the newest waiting request.
 Allow once and Deny answer the waiting requests whose paths the row lists; a waiting request past them keeps waiting and moves up when the row is drawn again.
 
 A row whose request expired, or that the gate refused at once, is a **rule row**: it offers only the rule buttons, because nobody waits on it, and a refused row says where it was refused, such as "Refused at once in a Slack channel" or "Refused at once in a scheduled run".
@@ -251,7 +264,7 @@ Cards are a push, and not every request gets one, so `/dam approvals` is the pul
 The list works for every owner with a link that a sign-in made, whether or not they have the feature on, and an editor sees only the agents they own.
 It shows what each request sends, so a caller whose link came from an email pairing gets no list and is told to run the login command once and then the list again; a caller without a link is told to log in first.
 An owner who has the feature off while its mode is `user` sees how to turn cards on at the end of the list.
-The list groups the requests by agent, newest first; a network host or the web searches of one agent are one entry, as on the background card.
+The list groups the requests by agent, newest first; a network host or the web searches of one source of an agent are one entry, as on the background card.
 A network, web-search, MCP tool-call, launch-rule, harness-prompt or question entry carries the buttons or the form of its card, with the arguments and the question cut shorter; any other type shows its summary and "Open in app".
 The fields of each question carry its run in their ids, so the fields of one question are read apart from another's.
 The list stops before Slack's limit of 50 blocks and ends with how many more requests wait in the app.

@@ -17,7 +17,8 @@ import type { ApprovalsRepository } from "../infrastructure/approvals-repository
 import type { PendingApprovalRow } from "../domain/types.js";
 import { emit, EventType } from "../../../events.js";
 import { securityLog } from "../../../core/security-log.js";
-import type { HoldWaiters } from "./held-verdict.js";
+import type { HoldWaiters, TurnRelease } from "./held-verdict.js";
+import { reachOf } from "./child-egress-requests.js";
 
 export interface OwnerRequestViewData {
   id: string;
@@ -57,6 +58,7 @@ export interface OwnerRequestViewData {
   cardAgentId: string;
   launch: {
     reason: string;
+    reach: string;
     driverName: string | null;
     wider: boolean;
     allowLabel: string;
@@ -164,7 +166,7 @@ function startOfDay(now: Date): Date {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the approvals module gives the Slack cards of owner requests: a view of one routed request in the platform's own words, with the agent whose cards hold it, which for a sub-agent's request is the agent it surfaces on, the refusal of a `turn` request whose card cannot reach its owner (denied as the system, so the thread does not wait for a card that never comes), whether any held request still waits for an answer, the routed requests that still wait, bounded by age, of the owners who can get cards and not yet on a card, for the sweep, and every pending request of one owner, newest first, as the web's approvals list has them.
+// UNIT_BOUNDARY_DESCRIPTION: what the approvals module gives the Slack cards of owner requests: a view of one routed request in the platform's own words, with the agent whose cards hold it, which for a sub-agent's request is the agent it surfaces on, the refusal of a `turn` request whose card cannot reach its owner (denied as the system, so the thread does not wait for a card that never comes), the "Don't wait" release of a Slack turn's waits, whether any held request still waits for an answer, the routed requests that still wait, bounded by age, of the owners who can get cards and not yet on a card, for the sweep, and every pending request of one owner, newest first, as the web's approvals list has them.
 export function createOwnerRequestPorts(deps: {
   repo: Pick<
     ApprovalsRepository,
@@ -175,6 +177,7 @@ export function createOwnerRequestPorts(deps: {
     | "listPendingForOwner"
   >;
   waiters: HoldWaiters;
+  releaseTurnWaits: (agentId: string, release: TurnRelease) => Promise<void>;
   promotionRulesOf: (
     agentId: string,
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
@@ -216,6 +219,15 @@ export function createOwnerRequestPorts(deps: {
       : null;
     return {
       reason: payload.reason,
+      reach: reachOf(
+        {
+          host: payload.host,
+          ...(payload.port !== undefined ? { port: payload.port } : {}),
+          method: payload.method,
+          pathPattern: payload.path,
+        },
+        wider ? "wider" : "wildcard",
+      ),
       driverName: payload.forAgentName ?? null,
       wider,
       allowLabel: wider
@@ -340,6 +352,10 @@ export function createOwnerRequestPorts(deps: {
         reason: "owner-unreachable",
       });
       return true;
+    },
+
+    releaseTurnWaits(agentId: string, release: TurnRelease): Promise<void> {
+      return deps.releaseTurnWaits(agentId, release);
     },
 
     async anyoneWaits(id: string): Promise<boolean> {

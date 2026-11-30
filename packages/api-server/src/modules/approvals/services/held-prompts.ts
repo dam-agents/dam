@@ -12,7 +12,7 @@ import type {
   ApprovalsRelayService,
   SlackTurnOfPrompt,
 } from "./approvals-relay-service.js";
-import { waitForVerdict } from "./held-verdict.js";
+import { type TurnReleases, waitForVerdict } from "./held-verdict.js";
 
 export type HeldPromptOutcome =
   | { end: "answered"; optionId: string | null }
@@ -28,6 +28,7 @@ export interface HeldPromptRequest {
   slackTurn: SlackTurnOfPrompt;
   signal?: AbortSignal;
   stop?: AbortSignal;
+  decidedAt?: number;
 }
 
 export interface HeldPrompts {
@@ -51,7 +52,9 @@ const END_REASONS: Record<"expired" | HeldPromptEnd, string> = {
  * The wait ends when the owner
  * answers, which gives the option of the verdict; when the hold window ends,
  * which expires the approval; when the turn is stopped (`stop`); when the
- * person who asked presses "Don't wait" for this turn's Session; or when the
+ * person who asked presses "Don't wait" for this turn's Session, also a press
+ * that came after the caller decided to hold (`decidedAt`) but before the
+ * wait began; or when the
  * prompt's request ends on the connection (`signal`) while the turn was not
  * stopped. A stop and "Don't wait" expire the approval with that reason,
  * because the harness takes one answer, so a later answer could no longer
@@ -64,6 +67,7 @@ export function createHeldPrompts(deps: {
   relay: Pick<ApprovalsRelayService, "recordAcpNativePending">;
   repo: Pick<ApprovalsRepository, "getPending" | "expirePending">;
   bus: RedisBus;
+  releases: TurnReleases;
   holdSeconds: number;
 }): HeldPrompts {
   function log(
@@ -144,7 +148,13 @@ export function createHeldPrompts(deps: {
       const settled = await waitForVerdict(deps, rowId, {
         ...(ends.length > 0 && { signal: AbortSignal.any(ends) }),
         expiresAt,
-        release: { agentId: request.agentId, sessionId: request.sessionId },
+        release: {
+          agentId: request.agentId,
+          sessionId: request.sessionId,
+          ...(request.decidedAt !== undefined && {
+            decidedAt: request.decidedAt,
+          }),
+        },
       });
       if (settled.reason === "hold-resolved") {
         const outcome = await answered(rowId);
