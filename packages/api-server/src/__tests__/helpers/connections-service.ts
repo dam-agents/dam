@@ -71,7 +71,7 @@ export interface ConnectionsStore {
   rows: Map<string, Connection>;
   grants: Set<string>;
   grantAccess: Map<string, GrantToolAccess | null>;
-  grantScopes: Map<string, { scope: GrantScope; derivedKey: string }>;
+  grantScopes: Map<string, { scope: GrantScope | null; derivedKey: string }>;
   secrets: Map<string, StoredSecret>;
 }
 
@@ -220,8 +220,7 @@ export function serviceHarness(opts: {
       },
       setGrantScope: async (c, a, scope, derivedKey) => {
         if (!grants.has(grantKey(c, a))) return false;
-        if (scope === null || derivedKey === null)
-          grantScopes.delete(grantKey(c, a));
+        if (derivedKey === null) grantScopes.delete(grantKey(c, a));
         else grantScopes.set(grantKey(c, a), { scope, derivedKey });
         return true;
       },
@@ -252,6 +251,13 @@ export function serviceHarness(opts: {
               grantScopes.get(grantKey(connectionId, agentId))?.derivedKey ??
               null,
           })),
+      listGrantKeys: async (c) => [
+        ...new Set(
+          [...grantScopes]
+            .filter(([k]) => k.startsWith(`${c}|`))
+            .map(([, v]) => v.derivedKey),
+        ),
+      ],
       listAgentsForConnection: async (id) =>
         rows.has(id) ? ["agent-1", ...agentsOf(id)] : [],
       listConnectionsForAgent: async (agentId) =>

@@ -21,6 +21,7 @@ import type { SecretStore } from "../../secret-store/index.js";
 import { scopeGitHubUserToken, type OAuthClient } from "./github-user-token.js";
 import {
   rederiveGitHubChildren,
+  rederiveGitHubGrantTokens,
   type ChildTokenDeps,
 } from "./github-children.js";
 
@@ -192,7 +193,7 @@ export async function refreshOAuthAccessToken(opts: {
   if (next.refreshToken) fields.refresh_token = next.refreshToken;
   if (conn.isParent) {
     await secretStore.putFields(auth.accessTokenRef, fields);
-    const expiresAt = await rederiveGitHubChildren(
+    const childrenExpireAt = await rederiveGitHubChildren(
       {
         repo: opts.children,
         secretStore,
@@ -202,7 +203,13 @@ export async function refreshOAuthAccessToken(opts: {
       next,
       client,
     );
-    return { expiresAt };
+    const grantsExpireAt = await rederiveGitHubGrantTokens(
+      { secretStore, githubAppEngine: opts.githubAppEngine },
+      conn,
+      next,
+      client,
+    );
+    return { expiresAt: earliestExpiry(childrenExpireAt, grantsExpireAt) };
   }
   if (!scope) {
     await secretStore.putFields(auth.accessTokenRef, {

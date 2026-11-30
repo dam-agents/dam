@@ -100,6 +100,7 @@ import {
   childAuthOf,
   childScopeOf,
   hasAppScope,
+  isGitHubSignIn,
   isGrantable,
   splitsIntoParent,
   withScope,
@@ -171,6 +172,8 @@ import { scopeGitHubUserToken } from "./github-user-token.js";
 import {
   childUserToken,
   describedUserTokenScope,
+  githubGrantKey,
+  grantUserToken,
   writeChildToken,
 } from "./github-children.js";
 import { connectionRefreshLockKey } from "./oauth-refresh.js";
@@ -1722,7 +1725,13 @@ export function createConnectionsService(deps: {
       if (conn && isDamConnection(conn.templateId))
         scopes.set(id, PLATFORM_OWN_SCOPE);
     }
-    const issued = await issueScopedKeys(agentId, desired, ownedById, scopes);
+    const issued = await issueScopedKeys(
+      agentId,
+      desired,
+      before,
+      ownedById,
+      scopes,
+    );
     const touched = new Set(issued.keys());
     const starting = await initialAccessFor(owned, agentId);
     const restamped = new Set<string>();
@@ -1788,7 +1797,7 @@ export function createConnectionsService(deps: {
             id,
             agentId,
             starting.get(id) ?? null,
-            scope && derivedKey ? { scope, derivedKey } : undefined,
+            derivedKey ? { scope: scope ?? null, derivedKey } : undefined,
           );
         }
         grantedNew = toGrant;
@@ -1838,10 +1847,11 @@ export function createConnectionsService(deps: {
         await restampBeforeLimiting(id);
     }
     await releaseUnnamed(agentId, touched);
+    await reissueSharedTokens(agentId, issued, ownedById, opts.scopes);
     await mirrorToChildren(agentId, applied);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: after a set of grants is written, or fails, the derived credential of each Connection it touched goes unless the Agent's grant of that Connection names one. It reads the grants as they are, so it holds whichever step the set reached. */
+  /* UNIT_BOUNDARY_DESCRIPTION: after a set of grants is written, or fails, the derived credential of each Connection it touched goes unless a grant names it: the Agent's own key unless its grant of that Connection names one, and every token of a GitHub sign-in that no grant names. It reads the grants as they are, so it holds whichever step the set reached. */
   async function releaseUnnamed(
     agentId: string,
     connectionIds: ReadonlySet<string>,
@@ -1852,24 +1862,31 @@ export function createConnectionsService(deps: {
         .filter((g) => g.derivedKey !== null)
         .map((g) => g.connectionId),
     );
-    for (const id of connectionIds)
-      if (!named.has(id)) await removeAgentDerived(id, agentId);
+    for (const id of connectionIds) {
+      const conn = await deps.repo.get(id, deps.ownerId);
+      if (conn && isGitHubSignIn(conn)) await collectGitHubGrantTokens(id);
+      else if (!named.has(id)) await removeAgentDerived(id, agentId);
+    }
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential each scoped grant of a set will name, issued before the Agent's grants are written, so a grant is never written without the credential its scope needs. Only a Connection the set holds and the owner owns gets one; an unowned one is refused with the rest of the set, under the lock. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential each grant of a set will name, issued before the Agent's grants are written, so a grant is never written without the credential it needs: a scoped grant's, and every new grant of a GitHub sign-in's, which always names a token for its scope. Only a Connection the set holds and the owner owns gets one; an unowned one is refused with the rest of the set, under the lock. */
   async function issueScopedKeys(
     agentId: string,
     desired: ReadonlySet<string>,
+    before: ReadonlySet<string>,
     ownedById: ReadonlyMap<string, Connection>,
     scopes: ReadonlyMap<string, GrantScope> | undefined,
   ): Promise<Map<string, string>> {
     const issued = new Map<string, string>();
-    if (!scopes) return issued;
-    for (const id of scopes.keys()) {
+    for (const id of desired) {
       const conn = ownedById.get(id);
-      if (!conn || !desired.has(id)) continue;
-      assertScopable(conn);
-      issued.set(id, await ensureAgentDerived(id, agentId));
+      if (!conn) continue;
+      const scope = scopes?.get(id) ?? null;
+      const needed =
+        scope !== null || (isGitHubSignIn(conn) && !before.has(id));
+      if (!needed) continue;
+      assertScopable(conn, scope);
+      issued.set(id, await ensureDerivedFor(conn, agentId, scope));
     }
     return issued;
   }
@@ -2211,7 +2228,11 @@ export function createConnectionsService(deps: {
       ? await deps.repo.get(conn.parentId, deps.ownerId)
       : null;
     const secretPaths = new Set(
-      removed.flatMap((c) => connectionSecretPath(c.auth) ?? []),
+      removed.flatMap((c) =>
+        [connectionSecretPath(c.auth), ...derivedSecretPathsOf(c.auth)].filter(
+          (path): path is string => path !== undefined && path !== null,
+        ),
+      ),
     );
     if (
       parent &&
@@ -2423,6 +2444,19 @@ export function createConnectionsService(deps: {
     scope: GrantScope | null,
     owned: ReadonlySet<string>,
   ): Promise<void> {
+    if (isGitHubSignIn(conn)) {
+      const key = await ensureDerivedFor(conn, agentId, scope);
+      await deps.repo.setGrantScope(conn.id, agentId, scope, key);
+      await ensureDerivedFor(conn, agentId, scope);
+      await fanOutToAgents(
+        conn.id,
+        [agentId],
+        owned,
+        "connection.grant_scope_fanout_failed",
+      );
+      await collectGitHubGrantTokens(conn.id);
+      return;
+    }
     if (scope !== null) {
       const key = await ensureAgentDerived(conn.id, agentId);
       await deps.repo.setGrantScope(conn.id, agentId, scope, key);
@@ -2467,12 +2501,169 @@ export function createConnectionsService(deps: {
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: refuses a scope on a Connection that has none to give one Agent: only the platform's own Connection has one so far. */
-  function assertScopable(conn: Connection): void {
-    if (isDamConnection(conn.templateId) && conn.parentId === undefined) return;
+  function assertScopable(conn: Connection, scope?: GrantScope | null): void {
+    const kind =
+      isDamConnection(conn.templateId) && conn.parentId === undefined
+        ? "platform"
+        : isGitHubSignIn(conn)
+          ? "github-sign-in"
+          : null;
+    if (kind !== null && (scope == null || scope.kind === kind)) return;
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `The connection "${conn.name}" has no scope to set for one agent: only ${deps.brandName}'s own connection has one so far.`,
+      message:
+        kind === null
+          ? `The connection "${conn.name}" has no scope to set for one agent: only ${deps.brandName}'s own connection and a GitHub sign-in have one so far.`
+          : `That scope does not fit the connection "${conn.name}".`,
     });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential a grant of a Connection with this scope names, issued when it is missing: the Agent's own API key for the platform Connection, the token for the scope for a GitHub sign-in, which grants with the same scope share. */
+  async function ensureDerivedFor(
+    conn: Connection,
+    agentId: string,
+    scope: GrantScope | null,
+  ): Promise<string> {
+    if (isGitHubSignIn(conn))
+      return ensureGitHubGrantToken(
+        conn.id,
+        scope?.kind === "github-sign-in" ? scope.scope : null,
+      );
+    return ensureAgentDerived(conn.id, agentId);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential an Agent's grant of a Connection no longer needs goes: for the platform Connection the Agent's own key, for a GitHub sign-in every token no grant names any more. */
+  async function releaseDerivedFor(
+    connectionId: string,
+    agentId: string,
+  ): Promise<void> {
+    const conn = await deps.repo.get(connectionId, deps.ownerId);
+    if (conn && isGitHubSignIn(conn)) return collectGitHubGrantTokens(conn.id);
+    await removeAgentDerived(connectionId, agentId);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the token for one scope of a GitHub sign-in, issued once and shared by every grant with that scope. It is made from the sign-in's user token under the sign-in's refresh lock, written to a derived Secret with the sign-in's injection, and recorded with the sign-in; a failure before the record writes nothing that stays. */
+  async function ensureGitHubGrantToken(
+    connectionId: string,
+    scope: GitHubUserTokenScope | null,
+  ): Promise<string> {
+    const key = githubGrantKey(scope);
+    return deps.connectionLock(
+      connectionRefreshLockKey(connectionId),
+      async () => {
+        const fresh = await deps.repo.get(connectionId, deps.ownerId);
+        if (!fresh || fresh.auth.kind !== "oauth")
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "connection not found",
+          });
+        const auth = fresh.auth;
+        if ((auth.derived ?? []).some((d) => d.key === key)) return key;
+        if (deriveStatus(fresh) === "pending")
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "This GitHub sign-in has not finished. Sign in first, then give it to an agent.",
+          });
+        const userToken = await readGitHubUserToken(auth);
+        const minted = await rejectIfInvalid(async () =>
+          grantUserToken(
+            deps,
+            fresh,
+            auth,
+            scope,
+            { accessToken: userToken, expiresAt: auth.expiresAt },
+            await resolveOAuthClient({
+              conn: fresh,
+              auth,
+              templates: deps.templates,
+              secretStore: deps.secretStore,
+            }),
+          ),
+        );
+        const ref = deps.secretStore.mintRef({
+          owner: deps.ownerId,
+          purpose: `connection:${fresh.templateId}`,
+        });
+        try {
+          await putConnectionSecret(
+            fresh,
+            ref.path,
+            {
+              value: minted.accessToken,
+              ...buildConnectionSdsFields(
+                fresh.contributions,
+                minted.accessToken,
+              ),
+            },
+            fresh.contributions,
+            key,
+          );
+          await deps.repo.updateAuth(fresh.id, {
+            ...auth,
+            derived: [
+              ...(auth.derived ?? []),
+              {
+                key,
+                valueRef: { ...ref, field: "value" },
+                inputs: {
+                  scope: scope === null ? "full" : JSON.stringify(scope),
+                },
+              },
+            ],
+          });
+        } catch (err) {
+          await deps.secretStore.delete({ path: ref.path }).catch(() => {});
+          throw err;
+        }
+        securityLog("info", "connection.grant_token_issue", {
+          category: "credential",
+          actor: deps.ownerId,
+          actorKind: "user",
+          target: fresh.id,
+          result: "success",
+          detail: { key },
+        });
+        return key;
+      },
+    );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a shared token a grant was just written with is issued again if another grant's removal collected it between its issue and the grant's write, since that removal could not see the new grant yet. Issuing a token that is there does nothing. */
+  async function reissueSharedTokens(
+    agentId: string,
+    issued: ReadonlyMap<string, string>,
+    ownedById: ReadonlyMap<string, Connection>,
+    scopes: ReadonlyMap<string, GrantScope> | undefined,
+  ): Promise<void> {
+    for (const id of issued.keys()) {
+      const conn = ownedById.get(id);
+      if (conn && isGitHubSignIn(conn))
+        await ensureDerivedFor(conn, agentId, scopes?.get(id) ?? null);
+    }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: removes every token of a GitHub sign-in that no grant names any more: the record first, so no grant finds it again, then its Secret. */
+  async function collectGitHubGrantTokens(connectionId: string): Promise<void> {
+    await deps.connectionLock(
+      connectionRefreshLockKey(connectionId),
+      async () => {
+        const fresh = await deps.repo.get(connectionId, deps.ownerId);
+        if (!fresh || fresh.auth.kind !== "oauth") return;
+        const named = new Set(await deps.repo.listGrantKeys(connectionId));
+        const all = fresh.auth.derived ?? [];
+        const unused = all.filter((d) => !named.has(d.key));
+        if (unused.length === 0) return;
+        await deps.repo.updateAuth(fresh.id, {
+          ...fresh.auth,
+          derived: all.filter((d) => named.has(d.key)),
+        });
+        for (const entry of unused)
+          await deps.secretStore
+            .delete({ path: entry.valueRef.path })
+            .catch(() => {});
+      },
+    );
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: deletes the platform Connection and every key it holds. Its own key goes first, and a failure there stops the deletion with nothing changed. The Agents' keys come after, each through the key ledger, so one that cannot be revoked is left to the sweep instead of stopping a deletion that has already revoked the Connection's own key. */
@@ -3828,7 +4019,7 @@ export function createConnectionsService(deps: {
           message: "connection not found",
         });
       }
-      assertScopable(conn);
+      assertScopable(conn, input.scope);
       const held = (await deps.repo.listAgentGrants(input.agentId)).find(
         (g) => g.connectionId === conn.id,
       );
@@ -4129,9 +4320,16 @@ export function createConnectionsService(deps: {
     },
 
     async forgetAgentDerived(agentId, connectionIds) {
-      for (const id of connectionIds) await removeAgentDerived(id, agentId);
+      for (const id of connectionIds) await releaseDerivedFor(id, agentId);
     },
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Secrets of the derived credentials recorded with a Connection, which go with it. */
+function derivedSecretPathsOf(auth: Connection["auth"]): string[] {
+  return "derived" in auth && auth.derived
+    ? auth.derived.map((d) => d.valueRef.path)
+    : [];
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the scopes a set of grants holds, by Connection; a grant with no scope of its own is absent. */
