@@ -2627,8 +2627,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           accumulateRunText(sessionId, text);
         const update = sessionUpdateKind(frame);
         const promptTurn = promptScheduler.activeTurnId(sessionId);
-        if (text !== null && promptTurn !== null)
-          chatFormChecks.text(promptTurn, text);
+        if (promptTurn !== null) {
+          if (text !== null)
+            chatFormChecks.text(promptTurn, text, agentMessageIdOf(frame));
+          else if (breaksTextPart(frame)) chatFormChecks.breakText(promptTurn);
+        }
         transcript.append(
           sessionId,
           logged,
@@ -3534,6 +3537,38 @@ function extractAgentTextChunk(frame: unknown): string | null {
   const content = update.content;
   if (!isNonNullObject(content) || content.type !== "text") return null;
   return typeof content.text === "string" ? content.text : null;
+}
+
+function agentMessageIdOf(frame: unknown): string | undefined {
+  const messageId = sessionUpdateOf(frame)?.messageId;
+  return typeof messageId === "string" && messageId !== ""
+    ? messageId
+    : undefined;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: an update the chat shows between two texts of a
+ * reply — a tool call, a thought, an image — ends the text part before it, and
+ * the chat renders each text part on its own.
+ */
+function breaksTextPart(frame: unknown): boolean {
+  const update = sessionUpdateOf(frame);
+  const content = isNonNullObject(update?.content) ? update.content : null;
+  switch (update?.sessionUpdate) {
+    case "tool_call":
+      return true;
+    case "agent_thought_chunk":
+      return (
+        content?.type === "image" ||
+        (content?.type === "text" &&
+          typeof content.text === "string" &&
+          content.text !== "")
+      );
+    case "agent_message_chunk":
+      return content?.type === "image";
+    default:
+      return false;
+  }
 }
 
 function extractParamsSessionId(frame: unknown): string | null {

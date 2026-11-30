@@ -128,12 +128,32 @@ function regexProblems(surface: SurfaceState): RendererError[] {
   return problems;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: validates a reply the way the web chat replays it, except that a surface the reply updates without creating is taken to come from an earlier reply, and agent function calls are checked but not run, though each literal regex pattern is compiled the way the chat's renderer compiles it, and a block in the v1.0 draft the chat still replays is reported; with the user's preferences it also reports the forms they asked the agent not to send.
+function splitBlockProblems(parts: readonly string[]): RendererError[] {
+  const problems: RendererError[] = [];
+  let index = 0;
+  parts.forEach((part, partIndex) => {
+    if (!hasA2uiBlock(part)) return;
+    for (const segment of splitA2uiBlocks(part)) {
+      if (segment.kind !== "a2ui") continue;
+      if (!segment.closed && partIndex < parts.length - 1)
+        problems.push({
+          code: "VALIDATION_FAILED",
+          message: `Block ${index} is cut in two by a tool call or other output before its closing </a2ui-json> tag, and the chat shows each piece as text. Write every <a2ui-json> block whole between two tool calls.`,
+        });
+      index += 1;
+    }
+  });
+  return problems;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: validates a reply the way the web chat replays it — given as its text parts, which the chat shows each on its own, a block that one part opens and a later one closes is reported — except that a surface the reply updates without creating is taken to come from an earlier reply, and agent function calls are checked but not run, though each literal regex pattern is compiled the way the chat's renderer compiles it, and a block in the v1.0 draft the chat still replays is reported; with the user's preferences it also reports the forms they asked the agent not to send.
 export function checkChatForm(
-  reply: string,
+  reply: string | readonly string[],
   preferences?: ChatFormPreferences,
 ): ChatFormCheck {
-  const { sources, problems } = blockSources(reply);
+  const parts = typeof reply === "string" ? [reply] : reply;
+  const { sources, problems } = blockSources(parts.join(""));
+  problems.push(...splitBlockProblems(parts));
   const { surfaces, blocks } = buildConversation(
     sources.map((source, index) => ({
       key: String(index),
