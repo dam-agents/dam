@@ -12,6 +12,7 @@ import { ConnectionAudienceNotice } from "../../connections/components/connectio
 import { ConnectionAudienceSentence } from "../../connections/components/connection-audience-sentence.js";
 import { ConnectionCatalogModal } from "../../connections/components/connection-catalog-modal.js";
 import { useCatalogGroups } from "../../connections/hooks/use-catalog-groups.js";
+import { useGrantRowScope } from "../../connections/hooks/use-grant-row-scope.js";
 import {
   damAudienceSentence,
   grantActsAsOwner,
@@ -55,6 +56,7 @@ export function ConnectionsSection({
   const access = agent?.access;
   const setPreferred = useSetPreferredConnection();
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const catalogScope = useGrantRowScope(grants);
   const openAgentSettings = useStore((st) => st.openAgentSettings);
   const satellites = useAgentSatellites(agentId);
 
@@ -147,6 +149,7 @@ export function ConnectionsSection({
             grantedIds,
             onToggleGrant: toggleGrant,
             onRevoke: revokeGrants,
+            ...(catalogScope ? { grantScope: catalogScope } : {}),
           }}
           sharing={shareConfirm}
           satelliteGrant={satellites.grantControls}

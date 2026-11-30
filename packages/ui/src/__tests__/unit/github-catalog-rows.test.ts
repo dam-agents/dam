@@ -9,6 +9,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { RowToolAccess } from "../../modules/connections/components/catalog-connection-row.js";
 import type { ConnectionHolder } from "../../modules/connections/hooks/use-connection-holders.js";
 
 const fake = vi.hoisted(() => ({
@@ -146,10 +147,12 @@ function render(
     maintenance = () => ({ onReauthenticate: () => {}, onEditScope: () => {} }),
     holders,
     onNewChild = () => {},
+    grantScope,
   }: {
     maintenance?: (connection: ConnectionView) => Maintenance;
     holders?: Map<string, ConnectionHolder[]>;
     onNewChild?: (parent: ConnectionView) => void;
+    grantScope?: (connection: ConnectionView) => RowToolAccess | undefined;
   } = {},
 ) {
   act(() =>
@@ -168,6 +171,7 @@ function render(
                 grantedIds: new Set<string>(),
                 onToggleGrant: () => {},
                 onRevoke: () => {},
+                ...(grantScope ? { grantScope } : {}),
               },
             }),
         onNew: () => {},
@@ -249,6 +253,24 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
     );
     expect(empty.querySelector("button")).toBeNull();
     expect(byTestId(`connection-choose-reach-${SIGN_IN.id}`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: where an Agent's Connections are chosen, a row of a Connection the Agent holds says what this Agent's own grant reaches, the same line the Agent's own list shows, and not what the Connection reaches for everyone.
+  it("reads a row the Agent holds by the Agent's own grant", () => {
+    render([TOKEN], {
+      grantScope: (c) =>
+        c.id === TOKEN.id
+          ? {
+              summary: {
+                text: "only what this agent may reach",
+                tone: "quiet",
+              },
+            }
+          : undefined,
+    });
+    expect(byTestId(`connection-scope-${TOKEN.id}`)!.textContent).toBe(
+      "only what this agent may reach",
+    );
   });
 
   // TEST_SCENARIO: a token is held by an agent directly, so it is a card of one row and no header, and keeps the row text it had.

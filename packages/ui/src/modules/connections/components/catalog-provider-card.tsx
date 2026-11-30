@@ -13,7 +13,10 @@ import {
   canGrantConnection,
   damConnectionOffered,
 } from "../lib/dam-connection.js";
-import type { RowMaintenanceActions } from "./catalog-connection-row.js";
+import type {
+  RowMaintenanceActions,
+  RowToolAccess,
+} from "./catalog-connection-row.js";
 import { ConnectionIcon } from "./connection-icon.js";
 import { ConnectionRows } from "./connection-rows.js";
 
@@ -21,6 +24,8 @@ export interface SandboxGrantControls {
   grantedIds: ReadonlySet<string>;
   onToggleGrant: (id: string, on: boolean) => void;
   onRevoke: (ids: readonly string[]) => void;
+  /* UNIT_BOUNDARY_DESCRIPTION: what a row says about the scope of this Agent's own grant of the Connection, so the catalog reads a Connection the Agent holds the way the Agent's own list does. */
+  grantScope?: (connection: ConnectionView) => RowToolAccess | undefined;
 }
 
 interface Props {
@@ -112,6 +117,7 @@ export function CatalogProviderCard({
             onDelete={onDelete}
             deletingId={deletingId}
             maintenance={maintenance}
+            toolAccess={sandbox?.grantScope}
             onNewChild={onNewChild}
             holders={holders}
           />
