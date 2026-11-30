@@ -100,7 +100,7 @@ The user agent flow:
 1. Browser authenticates against Keycloak and obtains a JWT with audience `platform-api`.
 2. UI sends the JWT to the api-server on every tRPC and ACP call.
    The api-server validates it against Keycloak's JWKS.
-3. The api-server's `sub` claim becomes `agent-platform.ai/owner=<sub>` on every resource the user creates (Agent CR, K8s credential Secret, etc.).
+3. The api-server's `sub` claim becomes the owner of every record and resource the user creates.
 
 The realm holds a **dedicated public client** for the artifact share host ([artifact-library](artifact-library.md#the-share-host--trust-boundary)): PKCE-only, redirect pinned to that host's sign-in callback, and no `platform-api` audience, so its tokens are rejected by the api-server.
 An install with a [backchannel](environments.md#an-install-inside-an-environment) has two address sets: there the share client also allows the backchannel share host's callback, Keycloak names each token after the address its sign-in started on, and the api-server accepts tokens from both Keycloak addresses.
@@ -159,11 +159,11 @@ The event knobs, log format, and realm import live in the Keycloak Helm values u
 
 ## Resource ownership
 
-Multi-tenancy is **soft** — a single Kubernetes namespace, with a `agent-platform.ai/owner` label on every owned resource carrying the authenticated user's `sub`.
-The api-server is the sole writer of resource spec and stamps the label on create; every list and get filters by it.
+Multi-tenancy is **soft** — one Kubernetes namespace, with an `agent-platform.ai/owner` label on every owned resource carrying the user's `sub`.
+The api-server is the sole writer of the Agent's definition, which carries the owner, and it stamps the same label on the Secrets and rendered objects it creates; every list and get filters by it.
 There is no namespace-per-user.
 An owner can name [Agent Editors](agent-editors.md), matched by verified email, who may see an Agent they do not own, change its set-up and use its sessions through named Agent Permissions.
-An editor's change runs in a context made for the owner and bound to that one Agent, so an action an editor approves runs with the owner's connections; the owner's connections, credential injection switch, Channel Bindings, terminals and SSH stay owner-only.
+An editor's change runs in a context made for the owner and bound to that one Agent, so an approved action runs with the owner's connections; the owner's connections, credential injection switch, Channel Bindings, terminals and SSH stay owner-only.
 
 The controller picks credentials per-Agent by listing K8s Secrets labelled `agent-platform.ai/owner=<sub>,agent-platform.ai/managed-by=api-server` in the agent namespace, then mounting the matching set into the paired gateway pod.
 Cross- owner leakage is structurally prevented by the label selector — a missing `agent-platform.ai/owner` label is treated as no owner and never mounted.
