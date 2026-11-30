@@ -309,6 +309,7 @@ export function ChatView() {
   const goBack = useStore((s) => s.goBack);
   const sidePanelTab = useStore((s) => s.sidePanelTab);
   const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const rememberAgentDock = useStore((s) => s.rememberAgentDock);
   const hasPendingPermission = useHasPendingPermission();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
   const terminalPaused = useStore((s) => s.terminalPaused);
@@ -780,18 +781,18 @@ export function ChatView() {
           : dock.kind === "process-output" && !processesEnabled
             ? null
             : dock;
+  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
   const docked: DockedItems = {
     file: shownDock?.kind === "file",
     artifact: shownDock?.kind === "artifact",
     processOutput:
       shownDock?.kind === "process-output" && selectedAgent !== null,
-    changes: shownDock?.kind === "changes",
+    changes: shownDock?.kind === "changes" && changesAvailable,
     processes: shownDock?.kind === "processes",
     browser: shownDock?.kind === "browser" && canOpenBrowser,
     delegation: shownDock?.kind === "delegation",
   };
   const appTabs = useAppSidePanelTabs();
-  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
   const hiddenTabs = hiddenSidePanelTabs({
     agent: true,
     artifacts: true,
@@ -1518,6 +1519,7 @@ export function ChatView() {
         }
         onClosePanel={() => {
           setPhoneHiddenDock(dockedItem);
+          if (selectedAgent) rememberAgentDock(selectedAgent, undefined);
           setSidePanelTab(null);
           setMobileScreen("chat");
         }}

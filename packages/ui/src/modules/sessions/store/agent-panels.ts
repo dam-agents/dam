@@ -33,26 +33,30 @@ export const createAgentPanelsSlice: StateCreator<
   [],
   AgentPanelsSlice
 > = (set, get) => {
-  const update = (next: AgentPanelsMap) => {
-    if (next === get().agentPanels) return;
+  /* UNIT_BOUNDARY_DESCRIPTION: each change starts from what the browser holds now, not from this tab's copy, so a choice another tab stored meanwhile is kept. */
+  const update = (change: (map: AgentPanelsMap) => AgentPanelsMap) => {
+    const stored = readAgentPanels();
+    const next = change(stored);
+    if (next === stored) return;
     writeAgentPanels(next);
     set({ agentPanels: next });
   };
   return {
     agentPanels: initialAgentPanels(),
     setAgentSection: (agentId, id, open) =>
-      update(withAgentPanels(get().agentPanels, agentId, { [id]: open })),
-    forgetAgentPanels: (agentId) =>
-      update(withoutAgent(get().agentPanels, agentId)),
-    rememberAgentDock: (agentId, dock) => {
-      if (get().agentPanels[agentId]?.dock === dock) return;
-      update(withAgentPanels(get().agentPanels, agentId, { dock }));
-    },
+      update((map) => withAgentPanels(map, agentId, { [id]: open })),
+    forgetAgentPanels: (agentId) => update((map) => withoutAgent(map, agentId)),
+    rememberAgentDock: (agentId, dock) =>
+      update((map) =>
+        map[agentId]?.dock === dock
+          ? map
+          : withAgentPanels(map, agentId, { dock }),
+      ),
     /* UNIT_BOUNDARY_DESCRIPTION: entering an Agent's chat puts back the panel the person left docked there. It sets the slot directly, so it records nothing and never asks to discard a draft; an occupied slot is left as it is. */
     restoreAgentDock: () => {
-      const { view, selectedAgent, dock, agentPanels } = get();
+      const { view, selectedAgent, dock } = get();
       if (view !== "chat" || selectedAgent === null || dock !== null) return;
-      const restored = restoredDock(agentPanels, selectedAgent);
+      const restored = restoredDock(readAgentPanels(), selectedAgent);
       if (restored)
         set({ dock: restored, sidePanelTab: dockTab[restored.kind] });
     },

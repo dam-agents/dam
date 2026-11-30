@@ -108,7 +108,10 @@ export function withAgentPanels(
   agentId: string,
   patch: AgentPanels,
 ): AgentPanelsMap {
-  const next: AgentPanels = { ...map[agentId], ...patch };
+  const current = map[agentId];
+  const keys = Object.keys(patch) as (keyof AgentPanels)[];
+  if (keys.every((key) => current?.[key] === patch[key])) return map;
+  const next: AgentPanels = { ...current, ...patch };
   for (const key of Object.keys(next) as (keyof AgentPanels)[]) {
     if (next[key] === undefined) delete next[key];
   }

@@ -24,7 +24,6 @@ import { ApprovalsDrawer } from "../../home/components/approvals-panel.js";
 import { MobileMenuButton } from "../../platform/components/sidebar/mobile-menu-button.js";
 import { ProcessesPanel } from "../../processes/components/processes-panel.js";
 import { useAgentSection } from "../hooks/use-agent-section.js";
-import { useChatSections } from "../hooks/use-chat-sections.js";
 import {
   type SidebarPanelStack,
   useSidebarPanels,
@@ -143,7 +142,6 @@ export function ClassicChatLayout({
   const mobileScreen = useStore((s) => s.mobileScreen);
   const desktop = useIsDesktop();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
-  const chatSections = useChatSections(agentId);
   const filesSection = useAgentSection(agentId, "files");
   const artifactsSection = useAgentSection(agentId, "artifacts");
   const processesSection = useAgentSection(agentId, "processesSection");
@@ -167,10 +165,10 @@ export function ClassicChatLayout({
     return () => ro.disconnect();
   }, [columnsEl]);
   const panelRef = useRef<HTMLDivElement>(null);
-  const sections: SidebarPanel[] = chatSections.map(({ id, open }) => ({
-    id,
-    open,
-  }));
+  const sections: SidebarPanel[] = [
+    { id: "files", open: filesSection.open },
+    { id: "artifacts", open: artifactsSection.open },
+  ];
   const phoneProcesses = !desktop && processesEnabled;
   const panelStack = useSidebarPanels([
     ...sections,
