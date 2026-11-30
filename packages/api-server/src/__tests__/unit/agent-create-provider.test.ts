@@ -94,7 +94,6 @@ function setup(
   const connections = createConnectionsService({
     parentOf: noConnectionsParent,
     damConnectionOffered: async () => opts.damOffered ?? true,
-    toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,

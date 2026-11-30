@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the tool mode and the tool list of an MCP Connection. A Slack Account is read only unless the create names another mode, and its owner switches it with one verb. The Templates that make an MCP Connection list the modes they offer, so a client shows the picker only there. Every MCP Connection with a Secret offers all three modes, and its Secret tells the gateway to send request bodies on its MCP host to the check; one with no auth offers allow all alone. The api-server reads the server's tool list with the Connection's own credential, at create, when a new credential replaces the old one, and on refresh, and stores which tools read: the server's `readOnlyHint`, or the Template's own read list where it declares one. A list that fails never fails the create. When a call of a Slack Account that writes a message is held, the api-server names where the message goes with the Connection's own token: the channel, or the person of a direct message; any other call, or a Slack answer that is not ok, gets no name. The listing shows the mode on MCP Connections only, and needs approval is open only to an owner with the feature on. Setting the mode clears the tool access of every grant of the Connection, so every Agent follows the mode again.
+// TEST_OVERVIEW: the tool mode and the tool list of an MCP Connection. A Slack Account is read only unless the create names another mode, and its owner switches it with one verb. The Templates that make an MCP Connection list the modes they offer, so a client shows the picker only there. Every MCP Connection with a Secret offers all three modes, and its Secret tells the gateway to send request bodies on its MCP host to the check; one with no auth offers allow all alone. The api-server reads the server's tool list with the Connection's own credential, at create, when a new credential replaces the old one, and on refresh, and stores which tools read: the server's `readOnlyHint`, or the Template's own read list where it declares one. A list that fails never fails the create. When a call of a Slack Account that writes a message is held, the api-server names where the message goes with the Connection's own token: the channel, or the person of a direct message; any other call, or a Slack answer that is not ok, gets no name. The listing shows the mode on MCP Connections only, and an owner sets needs approval at create or later. Setting the mode clears the tool access of every grant of the Connection, so every Agent follows the mode again.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Connection, ToolMode } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -21,13 +21,10 @@ const templates = createConnectionTemplateRegistry(
 
 const HOSTS_ANNOTATION = "agent-platform.ai/injection-hosts";
 
-function harness(
-  opts: { toolApproval?: boolean; lister?: FakeMcpToolLister } = {},
-) {
+function harness(opts: { lister?: FakeMcpToolLister } = {}) {
   return serviceHarness({
     templates,
     brandName: "Platform",
-    toolApprovalOffered: async () => opts.toolApproval ?? true,
     mcpToolLister: opts.lister ?? fakeMcpToolLister(),
   });
 }
@@ -127,22 +124,9 @@ describe("the tool mode of a Slack Account Connection", () => {
     expect(h.rows.get(created.id)).toEqual(created);
   });
 
-  // TEST_SCENARIO: needs approval belongs to an internal feature. With the feature off for the owner it is refused, at create and later, and the mode stays; with it on it is stored.
-  it("sets needs approval only with the feature on", async () => {
-    const off = harness({ toolApproval: false });
-    await expect(connectSlack(off, "needs-approval")).rejects.toThrow(
-      /internal feature/,
-    );
-    expect(off.rows.size).toBe(0);
-    const refused = await connectSlack(off);
-    await expect(
-      off.svc.setToolMode({ id: refused.id, mode: "needs-approval" }),
-    ).rejects.toThrow(/internal feature/);
-    expect(off.rows.get(refused.id)!.toolAccess?.mode).toBe("read-only");
-    await off.svc.setToolMode({ id: refused.id, mode: "allow-all" });
-    expect(off.rows.get(refused.id)!.toolAccess?.mode).toBe("allow-all");
-
-    const on = harness({ toolApproval: true });
+  // TEST_SCENARIO: the owner sets needs approval at create, and the stored mode and the view both say it.
+  it("sets needs approval at create", async () => {
+    const on = harness();
     const created = await connectSlack(on, "needs-approval");
     expect(on.rows.get(created.id)!.toolAccess?.mode).toBe("needs-approval");
     const view = await on.svc.getConnection(created.id);

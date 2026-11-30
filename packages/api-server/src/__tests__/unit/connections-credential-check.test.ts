@@ -50,7 +50,6 @@ function makeService(initial: CredentialProbeOutcome) {
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,
     damConnectionOffered: async () => true,
-    toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,

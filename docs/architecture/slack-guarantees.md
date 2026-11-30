@@ -1,6 +1,6 @@
 # Slack: what is guaranteed, what is the agent's call, what depends on setup
 
-Last verified: 2026-11-27
+Last verified: 2026-11-30
 
 Companion to [channels](channels.md), [channel-turns](channel-turns.md), [slack-threads](slack-threads.md), [slack-channel-history](slack-channel-history.md) and [slack-edits](slack-edits.md).
 Those pages own the mechanics; this one states, for each thing an agent does in Slack, whether the outcome is guaranteed, the agent's judgement, or dependent on setup.
@@ -31,8 +31,6 @@ The platform never asks who is typing.
 
 The owner's **Slack Account Connection** is a separate thing: it gives the Agent the owner's personal Slack access as an MCP server.
 Each Agent that holds it has its own tool access on it, which starts read only, or as its Driver's for a sub-agent: the owner can let one Agent post, make each of its posts wait until someone approves it, or give one tool its own rule ([connections](connections.md#connection)).
-While the `mcp-tool-approval` feature is off, the owner makes one choice for every Agent that holds it instead: read only or "Can post as me".
-That choice resets every Agent's own access, and while the feature is off no screen shows an access set before it was turned off, though the gateway still holds the Agent to it.
 The gateway refuses a blocked tool on every harness and in every session, and holds a tool that asks until someone approves the call.
 On a bound Agent, channel members get that access too unless the harness refuses the calls (§3 safety gates).
 

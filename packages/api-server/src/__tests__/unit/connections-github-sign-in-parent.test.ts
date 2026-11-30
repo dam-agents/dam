@@ -292,7 +292,6 @@ function makeService(initial: Connection[] = [signIn()]) {
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,
     damConnectionOffered: async () => true,
-    toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,

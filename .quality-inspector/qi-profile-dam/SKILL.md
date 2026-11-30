@@ -67,7 +67,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from an agent's Connections page once the internal feature `damConnection` is on for it.
   Turning that switch off leaves every connection and grant working and only stops new ones being offered.
 - **Home** — what changed since the user last looked; agents, usage, spend.
-- **Tool-call approval** — an agent's call of an MCP connection's tool whose rule for that agent is *Ask* (internal feature `mcp-tool-approval`; the rules are set per agent in the *Tool access* dialog, see the Slack Account below).
+- **Tool-call approval** — an agent's call of an MCP connection's tool whose rule for that agent is *Ask* (the rules are set per agent in the *Tool access* dialog, see the Slack Account below).
   A tool set to *Allow* passes at once, with no card; a tool set to *Block* is refused at once, and the agent's reply says the tool is blocked for this agent on that connection.
   It waits in the approvals bell and on Home as a card, in a toast headed *Wants to <action>* (such as *Wants to send a Slack message*) or *Wants to use <tool> on <connection>*, and, with `chat-network-approvals` on, as the same card in every open conversation of the agent.
   The card's title says who wants to do what where: *<Agent> wants to post in <#channel>*, *… reply in a thread in …*, *… schedule a post in …*, *… save a draft in …*, *… send a direct message to <name>*, and for any other tool *<Agent> wants to use <tool>*.
@@ -140,10 +140,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
     A task that should post in Slack gets a thread of its own the same way: the root, then its link (`threadLink(root)`) in the task's prompt, then `botReplies(root)` for the agent's post — a post at the channel's top level would share one count with every other run's posts there and could be dropped.
     A Mock agent answers a Slack mention in the thread with its scripted reply, without a model.
   - **The Slack Account connection** is not a channel: it gives an agent its owner's own Slack, through Slack's sign-in (Settings → Connections → Slack Account).
-    With the internal feature `mcp-tool-approval` off, its form asks what agents can do with it: **Read only**, the default, or **Can post as me**.
-    Every row of the connection, also under an agent's **Connections**, says which in the line under its name (*Read only: …* or *Searches, reads and posts as you*), and one that can post also carries the red mark *Can post as me*; *Change access* in the row's menu switches between them for every agent that holds it.
-    With *Read only* the platform refuses every Slack tool that posts or changes something, and the agent says so in its reply.
-    With `mcp-tool-approval` on, access belongs to each agent instead, on every MCP connection with a credential (the Slack Account, a custom MCP server with OAuth or a header), and the connect forms ask nothing about it.
+    Access belongs to each agent, on every MCP connection with a credential (the Slack Account, a custom MCP server with OAuth or a header), and the connect forms ask nothing about it.
     A new grant starts *Read only* on a Slack Account and *Asks before writing* on any other such connection, or stricter where the connection's own mode is stricter; a sub-agent that takes its connections from its parent starts with the parent's access.
     The owner changes one agent's access in the **Tool access** dialog (subtitle *<connection> · for <agent>*), opened from the *Tool access* button on the agent's **Connections** row, or on that agent's line inside the connection's row on the Connections page; the row's menu has no access item.
     The dialog has two groups, *Tools that read* and *Tools that post or change*, each with a count and an *Allow* / *Ask* / *Block* control; a group opens to its tools, a tool set apart from its group shows an *exception* badge and *Reset*, and a closed group names its exceptions.
@@ -154,8 +151,6 @@ Builds published before these accounts were added have only `qa-owner`; there an
     On the Connections page the row shows no access of its own: *Used by N agents* opens a list inside the row, one line per agent with its name, its summary and *Tool access*, riskiest first, six at first and then *Show N more* / *Show fewer*; the row carries *N agents write without asking* where that applies.
     A change for one agent never changes another agent's line.
     A custom MCP server with no auth has no tool access, so it shows none.
-    A connection left in *Needs approval* when the feature is turned off keeps its amber mark and its dialog (*Change access*), where *Needs approval* is the current card and the owner can only switch away from it.
-    An agent's access set while the feature was on stays in force with the feature off, but no screen shows it; the connection-wide choice clears it.
     A test never drives Slack's own sign-in pages, so a criterion that needs the connection signed in is `blocked — Slack sign-in`, never failed; one that checks only the form, the marks or the dialog stays testable.
   - **Testability limit — Slack account linking.**
     A user links their Slack account only inside Slack: `/dam login` (then a DAM sign-in page), or `/dam bind` typed in the channel itself.

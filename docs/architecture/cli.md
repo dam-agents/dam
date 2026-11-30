@@ -1,6 +1,6 @@
 # CLI
 
-Last verified: 2026-11-24
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -205,7 +205,6 @@ Since the agent cannot check that secret itself, the outcome carries the server'
 The CLI warns when a checked token expires within a day, and `dam connection list` shows each checked credential's expiry.
 A GitHub App connection's check names the bot it acts as and the repositories it reaches, and `dam connection scope` reports the check of the new scope.
 An MCP connection's tool access is per agent ([connections](connections.md#connection)): `scope --agent` shows and changes one agent's access, and `scope --mode` puts every agent holding the connection back on its tool mode.
-With the `mcp-tool-approval` feature off, the server refuses and hides per-agent access and needs approval.
 A GitHub sign-in or App installation is a parent no agent holds ([github-connections](github-connections.md)), and the CLI follows the UI there: `connect` ends in a connection made from it only with a scope or an explicit full access, and otherwise keeps the parent alone and shows what it reaches; `connect --from` adds another connection beside those it has; `list` shows each parent with its connections underneath and marks full access; and removing a parent first names its connections and the agents that lose them.
 A name a parent shares with its first connection means the connection, so the agent's usual references keep naming what it holds.
 An agent that holds several GitHub accounts on one host, or several Object Storage connections, acts as its [default account](connections.md#addressing-a-connection) among them, as the web app's Connections panel shows: `dam connection list <agent>` marks it in a DEFAULT column and in `--json`, and `dam connection default` makes another granted account the default.

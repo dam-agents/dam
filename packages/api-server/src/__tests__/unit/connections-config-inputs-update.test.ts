@@ -38,7 +38,6 @@ function makeService() {
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,
     damConnectionOffered: async () => true,
-    toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     ownerId: "owner",

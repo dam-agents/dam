@@ -362,7 +362,6 @@ export function composeConnectionsForOwner(opts: {
   maxSharedKbConnections?: number;
   damKey: DamKeyPort;
   damConnectionOffered: () => Promise<boolean>;
-  toolApprovalOffered: () => Promise<boolean>;
   mcpToolLister: McpToolLister;
   curveBenderDeploymentKey: string | null;
   harnesses: Pick<HarnessCatalog, "default" | "harnesses">;
@@ -427,7 +426,6 @@ export function composeConnectionsForOwner(opts: {
     brandName: opts.brandName,
     damKey: opts.damKey,
     damConnectionOffered: opts.damConnectionOffered,
-    toolApprovalOffered: opts.toolApprovalOffered,
     mcpToolLister: opts.mcpToolLister,
     connectionLock,
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),

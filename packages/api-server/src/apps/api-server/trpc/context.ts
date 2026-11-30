@@ -292,7 +292,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         config.brand.name,
       ),
       damConnectionOffered,
-      toolApprovalOffered: featureOn("mcp-tool-approval"),
       mcpToolLister: connectionsBoot.mcpToolLister,
       newAgentProvider: async () => {
         const chosen = await newAgentDefault();
