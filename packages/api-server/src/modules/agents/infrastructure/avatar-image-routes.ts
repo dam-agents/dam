@@ -109,6 +109,7 @@ export async function storeAvatarImage(
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The uploaded images the login page's testimonials
  * use, which is all this store serves since custom agent avatars were removed.
+ * Only an operator uploads, because only an operator edits the testimonials.
  * `POST /api/avatars` takes a JPG or PNG of at most 2 MB, crops it to a 512 px
  * square PNG, and stores it in Postgres under the SHA-256 of that PNG; the
  * answer is that id, which a testimonial names. `GET /api/public/avatars/:id`
@@ -125,7 +126,7 @@ export function createAvatarImageRoutes(images: AvatarImages) {
       onError: (c) => c.json({ error: "image is larger than 2 MB" }, 413),
     }),
     async (c) => {
-      if (!c.get("user").scopes.includes("agents:manage"))
+      if (c.get("user").isOperator !== true)
         return c.json({ error: "forbidden" }, 403);
       const stored = await storeAvatarImage(
         images,

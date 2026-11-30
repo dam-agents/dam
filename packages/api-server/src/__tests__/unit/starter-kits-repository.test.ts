@@ -109,13 +109,6 @@ function memorySource(
       reads.push(relPath);
       return files[relPath]?.toString() ?? null;
     },
-    async readBytes(relPath, maxBytes) {
-      reads.push(relPath);
-      const file = files[relPath];
-      if (file === undefined) return null;
-      if (file.length > maxBytes) throw new Error(`${relPath} is too large`);
-      return Buffer.from(file);
-    },
   };
 }
 
@@ -172,9 +165,6 @@ kits:
       source: {
         locator: "/broken",
         readText: () => {
-          throw new Error("network down");
-        },
-        readBytes: () => {
           throw new Error("network down");
         },
       },

@@ -106,7 +106,7 @@ describe("an agent's chosen avatar", () => {
     expect(toAgentView(created).avatar).toBe("lens");
   });
 
-  // TEST_SCENARIO: an agent created without a choice has no field, so the UI and Slack fall back to the character picked from its owner and name.
+  // TEST_SCENARIO: an agent created without a choice has no field, so the UI and Slack fall back to the character picked from its owner and name; a spec that still carries a removed `emoji:` or `image:` value reads the same way in the view, on every install and store.
   it("is absent when none is chosen", async () => {
     const { agents, persist } = setup();
     const created = await agents.create(create);
@@ -135,6 +135,18 @@ describe("an agent's chosen avatar", () => {
     });
   });
 
+  // TEST_SCENARIO: a spec that still carries a removed `emoji:` or `image:` value shows the picked character, so a rename stores that character over the value and the face stays as it was.
+  it("is kept as shown when an agent with a leftover custom value is renamed", async () => {
+    for (const leftover of ["emoji:🦊", `image:${"a".repeat(64)}`]) {
+      const { agents, patchSpec } = setup({ avatar: leftover });
+      await agents.update({ id: "agent-1", name: "renamed" });
+      expect(patchSpec.mock.calls[0]![2]).toEqual({
+        name: "renamed",
+        avatar: avatarCharacter(undefined, "owner-1", "test-agent"),
+      });
+    }
+  });
+
   // TEST_SCENARIO: `dam agent update --avatar-default` sends null; the merge patch then drops the field, so the agent shows the character picked from its owner and name again.
   it("is cleared by an update that sends null", async () => {
     const { agents, patchSpec } = setup({ avatar: "lens" });
@@ -161,6 +173,15 @@ describe("avatarCharacter", () => {
     expect(avatarCharacter(`image:${"a".repeat(64)}`, "owner-1", "a")).toBe(
       avatarCharacter(undefined, "owner-1", "a"),
     );
+  });
+
+  // TEST_SCENARIO: a client never sees a stored value that no character names: the view reports no choice, so the UI, the CLI and Slack all draw the picked character instead of a raw `image:<64 hex>`.
+  it("reports no choice for a leftover custom value", async () => {
+    for (const leftover of ["emoji:🦊", `image:${"a".repeat(64)}`]) {
+      const { agents } = setup({ avatar: leftover });
+      const agent = await agents.get("agent-1");
+      expect(toAgentView(agent!).avatar).toBeNull();
+    }
   });
 
   // TEST_SCENARIO: a create or an update that still carries a custom avatar value is refused rather than stored, so no new one is written; the value an Agent already carries stays on its spec untouched, and only shows as the picked character.

@@ -27,8 +27,6 @@ function source(files: Record<string, string>): CatalogSource {
   return {
     locator: "memory",
     readText: async (relPath) => files[relPath] ?? null,
-    readBytes: async (relPath) =>
-      files[relPath] === undefined ? null : Buffer.from(files[relPath]),
   };
 }
 

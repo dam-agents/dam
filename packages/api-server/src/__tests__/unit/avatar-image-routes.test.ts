@@ -9,7 +9,7 @@ import {
   sweepAvatarImages,
 } from "../../modules/agents/infrastructure/avatar-image-routes.js";
 
-function world(scopes = ["agents:manage"]) {
+function world(isOperator = true) {
   const saved = new Map<string, Buffer>();
   const images: AvatarImages = {
     save: async (id, png) => void saved.set(id, png),
@@ -19,7 +19,11 @@ function world(scopes = ["agents:manage"]) {
   const routes = createAvatarImageRoutes(images);
   const app = new Hono<{ Variables: ApiVariables }>();
   app.use("*", async (c, next) => {
-    c.set("user", { sub: "u1", scopes } as never);
+    c.set("user", {
+      sub: "u1",
+      scopes: ["agents:manage"],
+      isOperator,
+    } as never);
     await next();
   });
   app.route("/api/public/avatars", routes.serve);
@@ -71,9 +75,9 @@ describe("avatar image routes", () => {
     expect(saved.size).toBe(0);
   });
 
-  // TEST_SCENARIO: a token without agents:manage cannot store an image, and an unknown id reads as not found.
-  it("needs agents:manage and answers 404 for unknown ids", async () => {
-    const { app, upload } = world(["agents:read"]);
+  // TEST_SCENARIO: only an operator may store an image, because only an operator edits the testimonials that name one; an unknown id reads as not found.
+  it("needs the operator role and answers 404 for unknown ids", async () => {
+    const { app, upload } = world(false);
     expect((await upload(await jpeg(10, 10))).status).toBe(403);
     const read = await app.request(`/api/public/avatars/${"0".repeat(64)}`);
     expect(read.status).toBe(404);
