@@ -26,17 +26,6 @@ import {
   folderUpdateInputSchema,
 } from "./schemas.js";
 
-/* UNIT_BOUNDARY_DESCRIPTION: a read of the library that a key bound to one Agent makes within that Agent's artifacts, which the library's scope holds it to. A key bound to several Agents has no one Agent to read as, so it is refused. */
-const artifactReadProcedure = readBoundAgentProcedure.use(({ ctx, next }) => {
-  if (ctx.user.agentIds !== "*" && ctx.user.agentIds.length !== 1)
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "a key bound to several agents reads no artifacts; use a key bound to one agent",
-    });
-  return next();
-});
-
 export const artifactLibraryRouter = t.router({
   touches: readBoundAgentProcedure
     .input(artifactTouchListInputSchema)
@@ -44,11 +33,11 @@ export const artifactLibraryRouter = t.router({
       checkAgentBinding(ctx, input.agentId);
       return ctx.artifactLibrary.listTouches(input);
     }),
-  list: artifactReadProcedure
+  list: readBoundAgentProcedure
     .input(artifactListInputSchema.optional())
     .query(({ ctx, input }) => ctx.artifactLibrary.list(input)),
 
-  get: artifactReadProcedure
+  get: readBoundAgentProcedure
     .input(artifactIdInputSchema)
     .query(async ({ ctx, input }) => {
       const artifact = await ctx.artifactLibrary.get(input.id);
@@ -56,7 +45,7 @@ export const artifactLibraryRouter = t.router({
       return artifact;
     }),
 
-  getContent: artifactReadProcedure
+  getContent: readBoundAgentProcedure
     .input(artifactContentInputSchema)
     .query(async ({ ctx, input }) => {
       const content = await ctx.artifactLibrary.getContent(
@@ -67,13 +56,13 @@ export const artifactLibraryRouter = t.router({
       return content;
     }),
 
-  preview: artifactReadProcedure
+  preview: readBoundAgentProcedure
     .input(artifactContentInputSchema)
     .query(({ ctx, input }) =>
       ctx.artifactLibrary.getPreviewHtml(input.id, input.version),
     ),
 
-  listVersions: artifactReadProcedure
+  listVersions: readBoundAgentProcedure
     .input(artifactIdInputSchema)
     .query(({ ctx, input }) => ctx.artifactLibrary.listVersions(input.id)),
 
