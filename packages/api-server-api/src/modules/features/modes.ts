@@ -24,7 +24,6 @@ import { featureRegistrySchema } from "./schemas.js";
 export const FEATURES = featureRegistrySchema.parse({
   "advanced-connections": { level: "internal", issue: 6909, since: "v0.3.3" },
   processes: { level: "internal", issue: 6910, since: "v0.3.3" },
-  "custom-avatars": { level: "experimental", issue: 6907, since: "v0.3.3" },
   environments: { level: "internal", issue: 6911, since: "v0.3.3" },
   hermes: { level: "internal", issue: 6912, since: "v0.3.3" },
   "github-enterprise-hosts": {
@@ -32,8 +31,6 @@ export const FEATURES = featureRegistrySchema.parse({
     issue: 6913,
     since: "v0.3.3",
   },
-  dambledore: { level: "experimental", issue: 6908, since: "v0.3.3" },
-  damConnection: { level: "internal", issue: 6914, since: "v0.3.3" },
   "chat-network-approvals": { level: "internal", issue: 6915, since: "v0.3.3" },
   "one-time-tasks": { level: "internal", issue: 6916, since: "v0.3.3" },
   "security-check": { level: "internal", issue: 6917, since: "v0.3.3" },
@@ -50,16 +47,6 @@ export function featuresOfLevel(level: FeatureLevel): FeatureId[] {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the features a person has on until they turn one
- * off, as against the ones they turn on. The assistant is given to everyone
- * (§ rollout, 2026-11-10): its switch still turns it off, so it keeps the
- * `user` mode and is read as on where nothing is stored.
- */
-export const FEATURES_ON_BY_DEFAULT: ReadonlySet<FeatureId> = new Set([
-  "dambledore",
-]);
-
-/**
  * UNIT_BOUNDARY_DESCRIPTION: the harnesses an owner's flags keep out of every
  * list a picker reads: the Hermes harness while its flag is off
  * (docs/architecture/features.md). Only what is offered is gated — a change or
@@ -73,8 +60,7 @@ export function hiddenHarnessesFor(
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: whether one person has a feature on: the install's
- * mode decides, except in `user`, where the person's own switch does —
- * and, where nothing is stored, whether the feature is on by default. Nothing is
+ * mode decides, except in `user`, where the person's own switch does. Nothing is
  * on for anyone while the mode is `off`, and everything is on while it is `on`,
  * whatever a stored switch says.
  */

@@ -131,7 +131,6 @@ export function serviceHarness(opts: {
   brandName: string;
   curveBenderDeploymentKey?: string | null;
   damKey?: DamKeyPort;
-  damConnectionOffered?: () => Promise<boolean>;
   mcpToolLister?: McpToolLister;
   insert?: (row: Connection) => Promise<void>;
   adoptDamKey?: (input: {
@@ -257,7 +256,6 @@ export function serviceHarness(opts: {
     resolveKbShare: unused(),
     curveBenderDeploymentKey: opts.curveBenderDeploymentKey ?? null,
     ...(opts.damKey ? { damKey: opts.damKey } : {}),
-    damConnectionOffered: opts.damConnectionOffered ?? (async () => true),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
       : {}),

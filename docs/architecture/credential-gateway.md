@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-11-24
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -31,15 +31,15 @@ Whatever chain forwards it, the gateway pod's own egress NetworkPolicy bounds wh
 
 **L7 promotion.** An egress rule that narrows a host by path, method, or a port other than 443 is invisible to the L4 catch-all (it sees only SNI), so the rule's host must be *promoted* onto a TLS-terminating chain to be enforceable over HTTPS.
 A rule that names port 443 and nothing else narrows nothing the catch-all cannot check — it dials 443, and its Check reads the request as TLS on 443 — so its host stays on passthrough, exactly as with no port.
-The promotion signal is the Agent resource's `l7Hosts` spec list — per-agent intent, exactly like connection grants: promoting a host on one agent rolls only that agent's gateway, never a sibling's; an [Environment](environments.md#network-access) is the one exception, and carries its Owning Agent's list.
+The promotion signal is the Agent's L7 host list — per-agent intent, exactly like connection grants: promoting a host on one agent rolls only that agent's gateway, never a sibling's; an [Environment](environments.md#network-access) is the one exception, and carries its Owning Agent's list.
 Promoted hosts get an uncredentialed L7 chain (gate sees method/path; nothing is injected) and extend the leaf certificate's SAN list.
 
-`l7Hosts` is a pure projection of the agent's active rules: the api-server recomputes it from the rule set after every create, edit, and revoke and writes it wholesale, so a host is demoted (dropped from interception) as soon as its last narrowing rule is gone.
+That list is a pure projection of the agent's active rules: the api-server recomputes it from the rule set after every create, edit, and revoke and writes it wholesale, so a host is demoted (dropped from interception) as soon as its last narrowing rule is gone.
 An Environment's list is projected from its Owning Agent's rules by the five-minute reconcile only, so a new Environment, or a rule its Owning Agent just narrowed, is inspected there within five minutes.
 A roll follows any change to that set and nothing else, so the projection ships in the contract package: clients predict an interruption with the server's own rule, not the rule's shape.
 Connection-derived rules are excluded — their host is already TLS-terminated by the connection's own credential chain.
-Because each entry is interpolated into the gateway's Envoy bootstrap and cert SANs, the CRD constrains list items to DNS hostnames, so a rule host cannot inject config into the owner's gateway.
-That projection is a second write to the Agent CR that cannot share a transaction with the rule write, so a per-agent periodic reconcile re-derives it from the rules — converging a host whose patch failed, or whose api-server died between the rule commit and the patch, without operator action.
+Because each entry is interpolated into the gateway's Envoy bootstrap and cert SANs, the store's schema constrains each host to a DNS name, so a rule host cannot inject config into the owner's gateway.
+That projection is a second write, in its own table, that does not share the rule's transaction — and cannot, on an install still on the custom resources — so a per-agent periodic reconcile re-derives it from the rules — converging a host whose write failed, or whose api-server died between the rule commit and the projection, without operator action.
 
 A chain whose host is the telemetry collector's is dropped, logged as a warning — the collector's own stamping chain claims that server name, and two claiming one is a fatal Envoy config.
 That host keeps neither credential injection nor L7 gating (see [observability](observability.md)).

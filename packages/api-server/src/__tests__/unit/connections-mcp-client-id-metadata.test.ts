@@ -583,7 +583,6 @@ describe("discoverMcp", () => {
   function service(callbackUrl = CALLBACK) {
     return createConnectionsService({
       parentOf: noConnectionsParent,
-      damConnectionOffered: async () => true,
       mcpToolLister: fakeMcpToolLister(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",

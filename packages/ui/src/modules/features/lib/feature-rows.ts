@@ -1,7 +1,5 @@
 import type { Brand, FeatureId } from "api-server-api";
 
-import { assistantFeatureRow } from "./assistant-feature-row.js";
-import { damConnectionFeatureRow } from "./dam-connection-feature-row.js";
 import { securityCheckFeatureRow } from "./security-check-feature-row.js";
 
 export interface FeatureRow {
@@ -21,11 +19,6 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       label: "Processes panel",
       description:
         "See what runs in your agent, what keeps it awake, and what finished while you were away.",
-    },
-    "custom-avatars": {
-      label: "Custom avatars",
-      description:
-        "Give an agent an emoji or an uploaded JPG or PNG as its avatar, in the UI and in Slack.",
     },
     environments: {
       label: "Environments and kept sub-agents",
@@ -52,8 +45,6 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Create a schedule that runs once, at a set time or right away, in a session of its own, and edit one before it runs.",
     },
-    damConnection: damConnectionFeatureRow(brand),
-    dambledore: assistantFeatureRow(brand),
     "security-check": securityCheckFeatureRow(brand),
   };
 }

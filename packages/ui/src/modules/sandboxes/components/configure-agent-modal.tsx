@@ -71,10 +71,7 @@ function BannerAvatar({ agent }: { agent: AgentView }) {
   const change = useUpdateAgent();
   const avatar =
     (change.isPending ? change.variables.avatar : undefined) ?? agent.avatar;
-  const current =
-    avatar?.startsWith("emoji:") || avatar?.startsWith("image:")
-      ? avatar
-      : resolveCharacter(agent.name, avatar);
+  const current = resolveCharacter(agent.name, avatar);
   return (
     <AvatarPicker
       value={current}

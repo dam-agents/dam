@@ -89,11 +89,9 @@ function oauthAuth(
 function setup(
   rows: Connection[] = [provider],
   templates: Record<string, Partial<TemplateSpec>> = {},
-  opts: { damOffered?: boolean } = {},
 ) {
   const connections = createConnectionsService({
     parentOf: noConnectionsParent,
-    damConnectionOffered: async () => opts.damOffered ?? true,
     mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
@@ -1010,49 +1008,10 @@ describe("attachProviderToBareAgents", () => {
   });
 });
 
-describe("the flag that offers the install's own connection", () => {
-  // TEST_SCENARIO: an Agent that already holds it spawns a child naming it while the owner's flag is off, so the child's create is refused before anything is written — no Agent, no registry Secret, no grant — as the person's own create would be.
-  it("refuses a spawn that names it while the flag is off", async () => {
-    const { caller, persist, writeRegistry } = setup(
-      [provider, dam],
-      {},
-      { damOffered: false },
-    );
-    await expect(
-      caller.agents.create({ ...input, connectionIds: [dam.id] }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(persist).not.toHaveBeenCalled();
-    expect(writeRegistry).not.toHaveBeenCalled();
-  });
-
-  // TEST_SCENARIO: the platform's mark is not expressible over the API: `platformGrants` in a raw create payload is stripped by the schema, so the same request is still refused.
-  it("refuses a payload that claims the platform's mark", async () => {
-    const { caller, persist } = setup(
-      [provider, dam],
-      {},
-      { damOffered: false },
-    );
-    await expect(
-      caller.agents.create({
-        ...input,
-        connectionIds: [dam.id],
-        platformGrants: true,
-      } as never),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(persist).not.toHaveBeenCalled();
-  });
-
-  // TEST_SCENARIO: the same is true where a person can make the Connection themselves: `createDam` takes no input, so a payload naming the platform's path buys nothing and the create is refused while the flag is off.
-  it("refuses a createDam payload that names the platform's path", async () => {
-    const { caller } = setup([provider, dam], {}, { damOffered: false });
-    await expect(
-      caller.connections.createDam({ platform: true } as never),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-  });
-
-  // TEST_SCENARIO: with the flag on, the same create goes through and the Agent names the grant.
-  it("allows the same create while the flag is on", async () => {
-    const { caller } = setup([provider, dam], {}, { damOffered: true });
+describe("an Agent created holding the install's own connection", () => {
+  // TEST_SCENARIO: an Agent that already holds it spawns a child naming it, and the child is created holding it too, beside the provider its create names.
+  it("grants it to a new Agent", async () => {
+    const { caller } = setup([provider, dam]);
     const result = await caller.agents.create({
       ...input,
       connectionIds: [dam.id],

@@ -1,6 +1,6 @@
 import { getUser } from "../../../auth.js";
 import { getBrand } from "../../../brand.js";
-import { useAssistantOn, useAssistantState } from "../api/assistant-state.js";
+import { useAssistantState } from "../api/assistant-state.js";
 import {
   type GreetingCopy,
   greetingCopy,
@@ -24,10 +24,8 @@ const LOADING: AssistantGreetingState = { kind: "loading" };
  * chat is idle.
  */
 export function useAssistantChat(selectedAgent: string | null): boolean {
-  const assistantOn = useAssistantOn();
   const listed = useAssistantState().data;
   return isAssistantChat({
-    assistantOn,
     assistantId: listed?.agentId ?? null,
     selectedAgent,
   });
@@ -46,11 +44,9 @@ export function useAssistantChat(selectedAgent: string | null): boolean {
 export function useAssistantGreeting(
   agentId: string | null,
 ): AssistantGreetingState {
-  const assistantOn = useAssistantOn();
   const state = useAssistantState();
   const listed = state.data;
   const shown = greetingShown({
-    assistantOn,
     assistantId: listed?.agentId ?? null,
     selectedAgent: agentId,
     used: listed?.used,
@@ -67,6 +63,6 @@ export function useAssistantGreeting(
       }),
     };
   }
-  const waiting = assistantOn && agentId !== null && state.isPending;
+  const waiting = agentId !== null && state.isPending;
   return waiting ? LOADING : NONE;
 }
