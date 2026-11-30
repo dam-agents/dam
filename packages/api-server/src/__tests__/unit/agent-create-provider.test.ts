@@ -221,6 +221,7 @@ function setup(
       defaultProviders,
       applyAfterCreate: applyGrants,
       inheritedScopes: async () => new Map(),
+      accounts: async () => [],
       providerHarnesses,
     },
     newAgentDefault,

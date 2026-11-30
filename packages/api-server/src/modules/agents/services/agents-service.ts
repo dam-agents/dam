@@ -700,6 +700,8 @@ export function createAgentsService(deps: {
       parentAgentId: string,
       connectionIds: readonly string[],
     ): Promise<Map<string, GrantScope>>;
+    /* UNIT_BOUNDARY_DESCRIPTION: which of these Connections are GitHub sign-ins or installations: an Agent's grant of one always names a token made for that grant, never the account's own credential. */
+    accounts(connectionIds: readonly string[]): Promise<string[]>;
     /* UNIT_BOUNDARY_DESCRIPTION: the harnesses of the catalog each of the given model-provider Connections runs, in catalog order; a Connection that is no provider is absent. */
     providerHarnesses(
       connectionIds: readonly string[],
@@ -1671,18 +1673,29 @@ export function createAgentsService(deps: {
         });
       }
       const hasInitialGrants = grantSel.connectionIds.length > 0;
-      /* UNIT_BOUNDARY_DESCRIPTION: a child holds a Connection its launcher holds with a scope of its own with the same scope, under a credential of the child's own. That credential can only be issued once the child exists, so the Agent is created without those grants and they are written after, with their scope: the child is never granted the Connection's own, wider credential, not even for a moment. */
-      const scopes =
-        launcher !== undefined && deps.grantProvisioner && hasInitialGrants
-          ? await deps.grantProvisioner.inheritedScopes(
-              launcher,
-              grantSel.connectionIds,
-            )
-          : new Map<string, GrantScope>();
+      /* UNIT_BOUNDARY_DESCRIPTION: the grants a new Agent starts with that name a credential of their own: one with a scope, whether its launcher holds the Connection with it or the create names it, and every grant of a GitHub sign-in or installation. That credential can only be issued once the Agent exists, so the Agent is created without those grants and they are written after, each with its credential: the Agent is never granted a Connection's own, wider credential, not even for a moment. A launcher's scope wins over one the create names, so a child never gets more than its launcher. */
+      const scopes = new Map<string, GrantScope>();
+      const deferred = new Set<string>();
       if (deps.grantProvisioner && hasInitialGrants) {
+        const granted = new Set(grantSel.connectionIds);
+        for (const [id, scope] of Object.entries(input.connectionScopes ?? {}))
+          if (granted.has(id)) scopes.set(id, scope);
+        if (launcher !== undefined)
+          for (const [id, scope] of await deps.grantProvisioner.inheritedScopes(
+            launcher,
+            grantSel.connectionIds,
+          ))
+            scopes.set(id, scope);
+        for (const id of scopes.keys()) deferred.add(id);
+        for (const id of await deps.grantProvisioner.accounts(
+          grantSel.connectionIds,
+        ))
+          deferred.add(id);
         const g = await deps.grantProvisioner.resolveSpecGrants(grantSel);
-        const unscoped = g.grantedConnectionIds.filter((id) => !scopes.has(id));
-        if (unscoped.length) spec.grantedConnectionIds = unscoped;
+        const atCreate = g.grantedConnectionIds.filter(
+          (id) => !deferred.has(id),
+        );
+        if (atCreate.length) spec.grantedConnectionIds = atCreate;
       }
       const startHarness =
         typeof spec.harness === "string" ? spec.harness : null;

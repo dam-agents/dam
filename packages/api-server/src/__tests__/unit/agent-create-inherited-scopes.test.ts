@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: a child an Agent launches (a sub-agent, an Environment) holds the Connections it takes from its launcher with the launcher's scopes. A Connection the launcher holds with a scope of its own is left out of the child's first spec and granted after the child exists, with that scope, so the child never holds the Connection's own, wider credential; a Connection the launcher holds with no scope is granted as before.
+// TEST_OVERVIEW: the grants a new Agent starts with that name a credential of their own are written after the Agent exists, never in its first spec, so it never holds a Connection's own, wider credential. That holds for a Connection a child's launcher holds with a scope, for a scope the create itself names, and for every GitHub sign-in or installation, whose own credential no Agent gets. A launcher's scope wins over one the create names; any other Connection is granted as before.
 import type { GrantScope } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,7 +6,10 @@ import { stubAgentsService } from "../helpers/agents-service-stub.js";
 
 const OWN: GrantScope = { kind: "platform", reach: "own" };
 
-function launcherHolding(scopes: Map<string, GrantScope>) {
+function launcherHolding(
+  scopes: Map<string, GrantScope>,
+  accounts: string[] = [],
+) {
   const applied = vi.fn(async (_agentId: string, _sel: object) => {});
   const asked = vi.fn(async (_parent: string, ids: readonly string[]) => {
     const found = new Map<string, GrantScope>();
@@ -24,6 +27,7 @@ function launcherHolding(scopes: Map<string, GrantScope>) {
       defaultProviders: async () => ({ ids: [], source: "harness" as const }),
       applyAfterCreate: applied,
       inheritedScopes: asked,
+      accounts: async (ids) => ids.filter((id) => accounts.includes(id)),
       providerHarnesses: async () => new Map(),
     },
   });
@@ -76,5 +80,60 @@ describe("a child of an Agent with a scoped grant", () => {
       "conn-slack",
     ]);
     expect(applied.mock.calls[0]![1]).not.toHaveProperty("scopes");
+  });
+
+  // TEST_SCENARIO: a create names a GitHub sign-in among the new Agent's Connections, with no scope. The sign-in is left out of the first spec, where the gateway would mount the sign-in's own Secret, and is granted once the Agent exists, when its grant names a token of its own.
+  it("leaves a GitHub account out of the first spec of any new agent", async () => {
+    const { agents, persist, applied } = launcherHolding(new Map(), [
+      "conn-signin",
+    ]);
+    await agents.create({
+      name: "coder",
+      image: "example.com/agent:latest",
+      connectionIds: ["conn-signin", "conn-slack"],
+    });
+    expect(persist.mock.calls[0]![0].grantedConnectionIds).toEqual([
+      "conn-slack",
+    ]);
+    expect(applied).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ connectionIds: ["conn-signin", "conn-slack"] }),
+    );
+  });
+
+  // TEST_SCENARIO: a create names the scope the new Agent holds a Connection with, as a starter kit's setup does. The grant is written after the Agent exists, with that scope. For a child, a scope its launcher holds the Connection with wins over the one the create names, so the child gets no more than its launcher.
+  it("grants a connection with the scope a create names, unless the launcher's says less", async () => {
+    const REPO: GrantScope = {
+      kind: "github-sign-in",
+      scope: { targetId: 42, repositoryIds: [7] },
+    };
+    const fresh = launcherHolding(new Map());
+    await fresh.agents.create({
+      name: "coder",
+      image: "example.com/agent:latest",
+      connectionIds: ["conn-signin"],
+      connectionScopes: { "conn-signin": REPO, "conn-other": OWN },
+    });
+    expect(
+      fresh.persist.mock.calls[0]![0].grantedConnectionIds,
+    ).toBeUndefined();
+    expect(fresh.applied.mock.calls[0]![1]).toMatchObject({
+      scopes: new Map([["conn-signin", REPO]]),
+    });
+
+    const under = launcherHolding(new Map([["conn-platform", OWN]]));
+    await under.agents.create({
+      ...child,
+      connectionScopes: {
+        "conn-platform": { kind: "platform", reach: "own" },
+        "conn-slack": REPO,
+      },
+    });
+    expect(under.applied.mock.calls[0]![1]).toMatchObject({
+      scopes: new Map<string, GrantScope>([
+        ["conn-slack", REPO],
+        ["conn-platform", OWN],
+      ]),
+    });
   });
 });
