@@ -3359,11 +3359,7 @@ export function createConnectionsService(deps: {
       return scopes;
     },
 
-    async updateAgentConnections(
-      agentId: string,
-      change: { grant: string[]; revoke: string[] },
-      opts?: { platform?: boolean },
-    ): Promise<void> {
+    async updateAgentConnections(agentId, change, opts): Promise<void> {
       const revoked = new Set(change.revoke);
       await applyGrants(
         agentId,

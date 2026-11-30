@@ -1,5 +1,6 @@
 import { startupItemDeclarationSchema } from "agent-runtime-api";
 import { z } from "zod";
+import { grantScope } from "../connections/types.js";
 import { agentNameSchema, avatarSchema } from "../agents/schemas.js";
 import { AVATAR_CHARACTERS, AVATAR_EMOJI_RE } from "../agents/avatar/svg.js";
 import { agentSetupResourcesSchema, agentSetupShape } from "../agents/setup.js";
@@ -247,6 +248,8 @@ const kitApplyFields = {
   kitId: starterKitIdSchema,
   link: starterKitLinkSchema.optional(),
   connectionIds: z.array(z.string().min(1)).default([]),
+  // UNIT_BOUNDARY_DESCRIPTION: the scope the Agent holds each of these Connections with, by Connection id: what the owner chose for a GitHub sign-in or installation while setting the kit up. A Connection it does not name is granted as it is.
+  connectionScopes: z.record(z.string(), grantScope).optional(),
   slackChannelIds: z.array(z.string().min(1)).optional(),
   skipSchedules: z.array(z.string().min(1)).default([]),
   scheduleOverrides: z.array(starterKitScheduleOverrideSchema).default([]),
