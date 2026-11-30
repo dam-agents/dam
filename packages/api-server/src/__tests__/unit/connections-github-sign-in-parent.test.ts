@@ -494,6 +494,35 @@ describe("GitHub sign-in — given to an agent", () => {
     expect(derivedOf(rows).map((d) => d.key)).toEqual(["github-full"]);
   });
 
+  // TEST_SCENARIO: a token GitHub derives for a scope lasts a shorter time than the sign-in's user token. Issuing one moves the sign-in's renewal date up to it, so the renewal comes before the grant's token runs out.
+  it("moves the sign-in's renewal up to a grant token that expires earlier", async () => {
+    const { svc, rows } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    expect(oauthAuthOf(rows.get("conn-signin")).expiresAt).toBe(
+      NOW_SEC + 28_000,
+    );
+    await svc.setGrantScope({
+      agentId: "agent-a",
+      connectionId: "conn-signin",
+      scope: SCOPE,
+    });
+    expect(oauthAuthOf(rows.get("conn-signin")).expiresAt).toBe(NOW_SEC + 1800);
+  });
+
+  // TEST_SCENARIO: an agent that holds the sign-in gets a scope through a set of grants, the way a child takes its parent's scope. Its grant names the token for the scope, and the token it named before, which no grant names now, is removed with its Secret.
+  it("removes a held grant's old token when a set gives it a scope", async () => {
+    const { svc, rows, own, stored } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    const full = derivedOf(rows)[0]!;
+    await svc.setAgentConnections("agent-a", ["conn-signin"], {
+      scopes: new Map([["conn-signin", SCOPE]]),
+    });
+    const key = own.get("conn-signin|agent-a")!.derivedKey;
+    expect(key).not.toBe("github-full");
+    expect(derivedOf(rows).map((d) => d.key)).toEqual([key]);
+    expect(stored.has(full.valueRef.path)).toBe(false);
+  });
+
   // TEST_SCENARIO: a scope that names another kind of connection's scope is refused on a sign-in.
   it("refuses a scope that does not fit a sign-in", async () => {
     const { svc } = makeService();

@@ -586,6 +586,29 @@ export function listConnectionsDerivedForAgent(db: Db) {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the GitHub parents an Agent holds a grant of, with their owners: the Connections whose shared tokens may lose their last grant when the Agent goes. */
+export function listGitHubParentsGrantedTo(db: Db) {
+  return async (
+    agentId: string,
+  ): Promise<{ connectionId: string; owner: string }[]> =>
+    db
+      .select({
+        connectionId: connectionsTable.id,
+        owner: connectionsTable.owner,
+      })
+      .from(connectionsTable)
+      .innerJoin(
+        connectionGrantsTable,
+        eq(connectionGrantsTable.connectionId, connectionsTable.id),
+      )
+      .where(
+        and(
+          eq(connectionGrantsTable.agentId, agentId),
+          eq(connectionsTable.isParent, true),
+        ),
+      );
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: every Agent a derived credential of any Connection was made for, for the orphan sweep of Agent cleanup. */
 export function listAgentIdsWithDerivedCredentials(db: Db) {
   return async (): Promise<string[]> => {
