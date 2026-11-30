@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { slackWorkerHarness } from "../helpers/slack-worker.js";
 import { createMemorySlackUntaggedReplyNotes } from "../../modules/channels/infrastructure/slack-untagged-reply-notes-repository.js";
-import type { UntaggedNoteLearner } from "../../modules/channels/domain/untagged-reply-note.js";
+import type { NewUserLesson } from "../../modules/channels/domain/untagged-reply-note.js";
 import type { SlackMessage } from "../../modules/channels/infrastructure/slack-gateway.js";
 
 /**
@@ -20,7 +20,7 @@ const NEW_USER = "U-NEW";
 const OLD_USER = "U-OLD";
 
 function setup(
-  opts: { learners?: Map<string, UntaggedNoteLearner>; start?: Date } = {},
+  opts: { learners?: Map<string, NewUserLesson>; start?: Date } = {},
 ) {
   const clock = { now: opts.start ?? new Date("2026-11-11T10:00:00Z") };
   const notes = createMemorySlackUntaggedReplyNotes({
@@ -73,7 +73,7 @@ function setup(
   return { h, notesTo, advance, agentAnswersIn, untaggedReply };
 }
 
-const longTimeUser = (): UntaggedNoteLearner => ({
+const longTimeUser = (): NewUserLesson => ({
   firstUsedAt: new Date("2026-09-01T10:00:00Z"),
   lastNotedAt: null,
   graduatedAt: null,

@@ -205,10 +205,12 @@ export const slackLoopGuardDrops = pgTable("slack_loop_guard_drops", {
 });
 
 /* UNIT_BOUNDARY_DESCRIPTION: what decides whether a person in Slack still gets
- * the note that an untagged reply did not reach the Agent: when they first
- * used the platform in Slack, when they last got the note, and when they
- * stopped needing it. A person is keyed by the same keyed hash of their Slack
- * user id that the activity log uses, so no raw Slack id is stored here. */
+ * the two lessons for new users: the note that an untagged reply did not
+ * reach the Agent, and the menu tip that names the slash command. It holds
+ * when they first used the platform in Slack, and for each lesson when they
+ * last got it and when they stopped needing it. A person is keyed by the same
+ * keyed hash of their Slack user id that the activity log uses, so no raw
+ * Slack id is stored here. */
 export const slackUntaggedReplyNotes = pgTable("slack_untagged_reply_notes", {
   actorHash: text("actor_hash").primaryKey(),
   firstUsedAt: timestamp("first_used_at", { withTimezone: true })
@@ -216,6 +218,8 @@ export const slackUntaggedReplyNotes = pgTable("slack_untagged_reply_notes", {
     .notNull(),
   lastNotedAt: timestamp("last_noted_at", { withTimezone: true }),
   graduatedAt: timestamp("graduated_at", { withTimezone: true }),
+  menuTipNotedAt: timestamp("menu_tip_noted_at", { withTimezone: true }),
+  commandUsedAt: timestamp("command_used_at", { withTimezone: true }),
 });
 
 /* UNIT_BOUNDARY_DESCRIPTION: a Slack thread an Agent's Session started with

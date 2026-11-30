@@ -1,6 +1,6 @@
 # Slack commands
 
-Last verified: 2026-11-27
+Last verified: 2026-11-30
 
 How a person runs the in-chat Slack commands without typing them: the menu the bare slash command opens.
 What each command does and who may run it lives on [channels](channels.md), and which outcomes are guaranteed on [slack-guarantees](slack-guarantees.md).
@@ -24,10 +24,11 @@ Ignoring an app and deleting a post take a message link, so they stay typed comm
 
 ## How people find the menu
 
-Slack itself offers the command only once someone starts to type it, so people learn about the menu from the Agents' own posts.
-In a channel or a group DM, the [Agent Footer](channel-turns.md#the-agent-footer) of every Agent post ends with a hint that names the command, after the link.
-The hint promises only what any member can do: see the Agents in the conversation, and whisper to an Agent whose owner allows whispers.
-It names the slash command because a person must type it, and it credits nothing, so the footer's label stays without a brand.
-It is text in the footer's own element, so the footer's URL parses as before.
-It does not get a block of its own: the text an Agent reads of a post leaves the footer out, and a block of its own would reach every Agent's history.
-A 1:1 DM and a private answer to a whisper get no hint, because their one reader already reached the Agent.
+Slack itself offers the command only once someone starts to type it, so people learn about the menu from a **menu tip**: a message only they can see, after an Agent answered them.
+It reads "Run `/platform` to see every agent here or whisper to one", which promises only what any member can do: see the Agents in the conversation, and whisper to an Agent whose owner allows whispers.
+The tip goes out when a channel turn ends, to the person who started the turn, in the turn's thread, so it lands under the Agent's answer.
+It goes only after a turn in which the Agent posted a message, in a channel or a group DM, and not after a whisper: in a 1:1 DM the command does not run, and a whisperer has already used it.
+It is a lesson for new users, with the same limits as the note about an untagged reply: only a person who first used the platform in Slack less than three weeks ago, at most once a week, and never again once they ran the command, typed or from the menu.
+Slack can drop a message only one person sees, after a reload or on another device, so the tip comes back a week later until the person has run the command.
+A person who only reads and never talks to an Agent gets no tip: Slack does not tell an app who read a post, and a person needs the menu only once they talk to Agents.
+The [Agent Footer](channel-turns.md#the-agent-footer) carries no hint, because a fixed line on every post and every thread reply repeats what most readers already know.

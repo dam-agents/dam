@@ -211,7 +211,6 @@ import {
   agentContextBlock,
   agentFooterLabel,
   catchUpLegend,
-  commandMenuHint,
   historyLegend,
   historyPreamble,
   labelHistoryMessage,
@@ -1923,6 +1922,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     whisper?: SlackTurnWhisper;
     steered?: boolean;
     speaker?: string;
+    menuTipOffered?: boolean;
   };
 
   type AddressedMessage = {
@@ -2289,6 +2289,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     removeFrom(inFlightTurns, instanceName, ref);
     ref.releaseAttendance?.();
     ref.releaseAttendance = undefined;
+    void offerMenuTip(ref);
     if (opts?.harnessMayStillRun) {
       let lingering = lingeringTurns.get(instanceName);
       if (!lingering) {
@@ -2950,23 +2951,16 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   async function agentFooter(
     instanceName: string,
-    post: {
-      conversationId: string;
-      privateAnswer?: boolean;
-      sessionId?: string | undefined;
-      ambientRound?: boolean | undefined;
-    },
+    sessionId?: string,
+    ambientRound?: boolean,
   ): Promise<AgentFooter> {
     const resolved = await resolveAgentName(instanceName);
-    const seenByOthers =
-      !post.privateAnswer && !isDirectMessageId(post.conversationId);
     return {
       uiBaseUrl,
       agentId: instanceName,
       label: agentFooterLabel(resolved === instanceName ? undefined : resolved),
-      ...(post.sessionId ? { sessionId: post.sessionId } : {}),
-      ...(post.ambientRound ? { ambientRound: post.ambientRound } : {}),
-      ...(seenByOthers ? { hint: commandMenuHint(brandShort) } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(ambientRound ? { ambientRound } : {}),
     };
   }
 
@@ -3588,11 +3582,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     );
     if ("error" in linked) return linked;
     const [base, { persona, sign, emoji }] = await Promise.all([
-      agentFooter(instanceName, {
-        conversationId: turn.channel,
-        privateAnswer: true,
-        sessionId: turn.sessionId,
-      }),
+      agentFooter(instanceName, turn.sessionId),
       agentPersona(gw, instanceName, {
         id: turn.channel,
         teamId: turn.teamId,
@@ -4948,6 +4938,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     respond: SlackRespond,
   ) {
     const reply = { ack, respond, receivedAt: Date.now() };
+    void untaggedReplyNotes
+      .usedCommand(command.userId)
+      .catch((err: unknown) => {
+        getLogger().warn(
+          { error: formatError(err) },
+          "slack.menu_tip.record_failed",
+        );
+      });
     const subcommand = command.text.trim().toLowerCase();
     const [verb = ""] = subcommand.split(/\s+/).filter(Boolean);
     const rest = command.text
@@ -8579,6 +8577,31 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     });
   }
 
+  async function offerMenuTip(ref: TurnRef): Promise<void> {
+    const gw = gateway;
+    const user = ref.slackUserId;
+    if (!gw || !user || !ref.messaged || ref.whisper || ref.menuTipOffered)
+      return;
+    if (isDirectMessageId(ref.channel)) return;
+    ref.menuTipOffered = true;
+    try {
+      if (!(await untaggedReplyNotes.claimMenuTip(user))) return;
+      await gw.postEphemeral({
+        channel: ref.channel,
+        user,
+        threadTs: ref.threadTs,
+        text: `Run \`/${brandShort}\` to see every agent here or whisper to one. Only you can see this tip.`,
+        teamId: ref.teamId,
+      });
+      getLogger().info({ channelId: ref.channel }, "slack.menu_tip.sent");
+    } catch (err) {
+      getLogger().warn(
+        { channelId: ref.channel, error: formatError(err) },
+        "slack.menu_tip.failed",
+      );
+    }
+  }
+
   function waitQuietMinute(): Promise<boolean> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -9250,7 +9273,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in linked) return linked;
 
       const [base, { persona, sign, emoji }] = await Promise.all([
-        agentFooter(instanceName, { conversationId: target.id }),
+        agentFooter(instanceName),
         agentPersona(gw, instanceName, target),
       ]);
       const footer = { ...base, emoji };
@@ -9614,11 +9637,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in linked) return linked;
 
       const [base, { persona, sign, emoji }] = await Promise.all([
-        agentFooter(instanceName, {
-          conversationId: target.id,
-          sessionId: turn?.sessionId,
-          ambientRound: turn?.ambient,
-        }),
+        agentFooter(instanceName, turn?.sessionId, turn?.ambient),
         agentPersona(gw, instanceName, target),
       ]);
       const footer = { ...base, emoji };
@@ -9756,11 +9775,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in linked) return linked;
 
       const [base, { sign, emoji }] = await Promise.all([
-        agentFooter(instanceName, {
-          conversationId: target.id,
-          sessionId: footerSessionId(written) ?? undefined,
-          ambientRound: footerMarksAmbientRound(written),
-        }),
+        agentFooter(
+          instanceName,
+          footerSessionId(written) ?? undefined,
+          footerMarksAmbientRound(written),
+        ),
         agentPersona(gw, instanceName, target),
       ]);
       const footer = { ...base, emoji };
