@@ -86,6 +86,7 @@ export function installBrowserHistory(): () => void {
             }
           : {}),
       });
+      useStore.getState().restoreAgentDock();
       return;
     }
 

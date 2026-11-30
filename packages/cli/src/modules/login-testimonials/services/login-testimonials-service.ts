@@ -17,7 +17,7 @@ export interface LoginTestimonialsService {
   downloadPhoto(photoId: string): Promise<Uint8Array>;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the CLI's hold on the login page's testimonials: the operator-only list and save over tRPC, and their photos over plain HTTP, uploaded through the avatar upload and read back from its public URL. A photo call that fails throws with the server's own message.
+// UNIT_BOUNDARY_DESCRIPTION: the CLI's hold on the login page's testimonials: the operator-only list and save over tRPC, and their photos over plain HTTP, uploaded through the photo upload and read back from its public URL. A photo call that fails throws with the server's own message.
 export function createLoginTestimonialsService(deps: {
   host: string;
   trpc: TrpcClient;
@@ -39,12 +39,12 @@ export function createLoginTestimonialsService(deps: {
         body: image,
       });
       const body = (await res.json().catch(() => ({}))) as {
-        avatar?: string;
+        id?: string;
         error?: string;
       };
-      if (!res.ok || !body.avatar?.startsWith("image:"))
+      if (!res.ok || !body.id)
         throw new Error(body.error ?? `HTTP ${res.status}`);
-      return body.avatar.slice("image:".length);
+      return body.id;
     },
     async downloadPhoto(photoId) {
       const res = await fetch(`${deps.host}/api/public/avatars/${photoId}`);

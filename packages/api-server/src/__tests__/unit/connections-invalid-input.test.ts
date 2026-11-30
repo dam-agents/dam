@@ -36,7 +36,6 @@ describe("connection create with an invalid input", () => {
   it("refuses a bad bucket name as BAD_REQUEST", async () => {
     const svc = createConnectionsService({
       parentOf: noConnectionsParent,
-      damConnectionOffered: async () => true,
       toolApprovalOffered: async () => true,
       mcpToolLister: fakeMcpToolLister(),
       harnesses: { default: "claude-code", harnesses: [] },

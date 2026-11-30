@@ -65,7 +65,6 @@ function setup(connections: ConnectionView[] = [provider]) {
       restart: vi.fn(),
       updateIdentity: vi.fn(),
       unlockedCharacters: vi.fn(),
-      customAvatarsEnabled: vi.fn(),
       runtimeFleet: vi.fn(),
       kept: vi.fn(),
     }),
@@ -76,7 +75,6 @@ function setup(connections: ConnectionView[] = [provider]) {
       }),
     }),
     createTrpcClient: () => trpc,
-    createAvatarUploader: () => ({ upload: vi.fn() }),
     createKitService: () => {
       throw new Error("no kit in a plain create");
     },

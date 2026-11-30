@@ -3,6 +3,7 @@ import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import {
   absentAbsorbedResources,
   attestedDigestMatches,
+  describeRollback,
   restoreBody,
   rePointAction,
   rollbackVerdict,
@@ -20,7 +21,8 @@ import { exportCrds, sha256Of } from "../../modules/agent-store/exporter.js";
 // TEST_OVERVIEW: the rollback's decisions and the objects it writes. A rerun, a
 // TEST_OVERVIEW: wrong database and an empty store must never turn into deleting every
 // TEST_OVERVIEW: custom resource; the restore must write what the rows hold, including the
-// TEST_OVERVIEW: fields cleared after the switch; and the freeze must be read from the cluster.
+// TEST_OVERVIEW: fields cleared after the switch; the freeze must be read from the cluster;
+// TEST_OVERVIEW: and a rollback's message must name every value the operator then changes.
 
 const DEFAULTS = { cpuLimit: "1", memoryLimit: "2Gi" };
 const AT = "2026-10-24T12:00:00.000Z";
@@ -315,6 +317,26 @@ describe("the freeze a rollback observes", () => {
       })[0],
     ).toMatch(/Lease is still held/);
     expect(frozenRefusals({ ...frozen, deployments: [] })).toHaveLength(2);
+  });
+});
+
+describe("the message after a rollback", () => {
+  // TEST_SCENARIO: The last step is a render, and that render refuses `authority: crd` while the switch's acknowledgement is still set: it leaves the frozen switch running and the outage goes on. A message that named only the freeze left the operator there.
+  it("names every value the operator then changes", () => {
+    const message = describeRollback({ dryRun: false, resources: 3 });
+    expect(message).toContain("agentStore.authority=crd");
+    expect(message).toContain("agentStore.frozen");
+    expect(message).toContain("agentStore.cutover.acknowledged");
+  });
+
+  // TEST_SCENARIO: A dry run writes nothing and leaves the marker saying postgres, so the pinned release would refuse the custom resources; it must not hand out the real rollback's last step.
+  it("gives no last step to a run that restored nothing", () => {
+    const message = describeRollback({ dryRun: true, resources: 3 });
+    expect(message).toContain(
+      "rollback checked: 3 resource(s) would be restored",
+    );
+    expect(message).not.toContain("agentStore.authority=crd");
+    expect(message).not.toContain("agentStore.frozen");
   });
 });
 

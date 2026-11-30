@@ -5,7 +5,7 @@ import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
 import { useAgentsList } from "../../agents/api/queries.js";
 import { isOwnAgent } from "../../agents/lib/agent-editors.js";
-import { useAssistantGate, useAssistantState } from "../api/assistant-state.js";
+import { useAssistantState } from "../api/assistant-state.js";
 import { canAskAssistant } from "../lib/ask-prefill.js";
 
 export interface AskAssistant {
@@ -22,7 +22,6 @@ export interface AskAssistant {
  * model call until the person sends it.
  */
 export function useAskAssistant(): AskAssistant {
-  const gate = useAssistantGate();
   const state = useAssistantState();
   const agents = useAgentsList();
   const appendNewSessionDraft = useStore((s) => s.appendNewSessionDraft);
@@ -32,19 +31,17 @@ export function useAskAssistant(): AskAssistant {
   /* UNIT_BOUNDARY_DESCRIPTION: the record can outlive the Agent, so the assistant is only the one the person still has in their list; a deleted assistant offers no link and opens no chat. */
   const recorded = state.data?.agentId ?? null;
   const assistantId = agents.some((a) => a.id === recorded) ? recorded : null;
-  const assistantOn = gate.on;
-  const assistantKnown = gate.known && state.data?.ready === true;
+  const assistantKnown = state.data?.ready === true;
 
   const offered = useCallback(
     (agent: AgentView | null) =>
       canAskAssistant({
-        assistantOn,
         assistantKnown,
         assistantId,
         agentId: agent?.id,
         isOwner: agent !== null && isOwnAgent(agent),
       }),
-    [assistantOn, assistantKnown, assistantId],
+    [assistantKnown, assistantId],
   );
 
   const ask = useCallback(

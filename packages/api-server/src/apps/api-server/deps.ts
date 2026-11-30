@@ -82,6 +82,7 @@ import type { AddressSets } from "../../core/address-sets.js";
 import type {
   LoginTestimonialsForOperator,
   PublicTestimonials,
+  TestimonialPhotos,
 } from "../../modules/login-testimonials/index.js";
 import type { GettingStartedModule } from "../../modules/getting-started/index.js";
 import type { SidebarOrderModule } from "../../modules/sidebar-order/index.js";
@@ -120,6 +121,7 @@ export interface ApiServerDeps {
   loginTestimonials: {
     forOperator: LoginTestimonialsForOperator;
     readPublic: PublicTestimonials;
+    photos: TestimonialPhotos;
   };
   providerStatus: ProviderStatusService;
   outageAlerts: OutageAlertNotices;

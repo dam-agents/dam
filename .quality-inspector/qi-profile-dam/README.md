@@ -58,7 +58,7 @@ Contract: quality-inspector `docs/profile-contract.md`; engine configuration: `e
   - *sandbox / sandboxes* only in the phrases the rename to agent (#3397) replaced: `your sandbox(es)`, `Delete`, `Stop`, `Update` and `Configure sandbox`, `Sandbox actions`, `temporary sandbox`.
     The machine sense stays right: the Environments section ("Sandboxes this agent creates"), the skills ("sandbox image"), the browser panel.
   - *image* is left out.
-    Its picture sense (an avatar's "Upload image", a "pasted image") and its machine sense ("sandbox image", "runs a newer image") are both right on today's screens, and no phrase isolates the retired one, picking what to run.
+    Its picture sense ("pasted image") and its machine sense ("sandbox image", "runs a newer image") are both right on today's screens, and no phrase isolates the retired one, picking what to run.
   - *shell* is left out.
     "Bob Shell" is a provider's name and a schedule's precheck is "a shell command"; no screen ever called an agent a shell in a phrase a list could catch.
 - `scenarios/` — the smoke regression suite: the journeys the inspector replays nightly, listed under [Smoke regression suite](#smoke-regression-suite).

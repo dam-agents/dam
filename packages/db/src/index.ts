@@ -72,7 +72,7 @@ export {
   satelliteJobs,
   resourceAlerts,
   outageAlerts,
-  avatarImages,
+  loginTestimonialPhotos,
   loginTestimonials,
   spendCalls,
   spendAgentNames,

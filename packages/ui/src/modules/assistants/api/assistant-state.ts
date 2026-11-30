@@ -1,50 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  type AssistantState,
-  type FeatureMode,
-  featureOnForUser,
-} from "api-server-api";
+import type { AssistantState } from "api-server-api";
 
 import { queryClient } from "../../../query-client.js";
 import { trpc } from "../../../trpc.js";
-import {
-  useFeatures,
-  useInstallCapabilities,
-} from "../../features/api/queries.js";
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: whether this person has an assistant to hear about:
- * the install's mode decides — `on` for everyone, `off` for nobody, whether or
- * not the settings tab still shows a switch — except in `user`, where
- * their own switch does. `known` says whether both answers are in, so a caller
- * that must not decide on a guess can wait. Nothing is asked of the server for
- * anyone it is off for.
- */
-export function assistantGate(
-  mode: FeatureMode | undefined,
-  stored: boolean | undefined,
-): { on: boolean; known: boolean } {
-  if (mode === undefined) return { on: false, known: false };
-  if (mode !== "user") return { on: mode === "on", known: true };
-  if (stored === undefined) return { on: false, known: false };
-  return { on: featureOnForUser(mode, stored), known: true };
-}
-
-export function useAssistantGate(): { on: boolean; known: boolean } {
-  const install = useInstallCapabilities();
-  const mode = install.data?.features.dambledore;
-  const flags = useFeatures();
-  if (!install.isSuccess) return { on: false, known: false };
-  return assistantGate(
-    mode,
-    flags.isSuccess ? (flags.data.dambledore ?? false) : undefined,
-  );
-}
-
-/** UNIT_BOUNDARY_DESCRIPTION: whether the person has the assistant, as far as the client knows; the landing asks `useAssistantGate` when it must also know that the answer is in. */
-export function useAssistantOn(): boolean {
-  return useAssistantGate().on;
-}
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the Sessions this tab has seen start, which the
@@ -90,27 +48,13 @@ export function forgetAssistantUsed(): void {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: drops what this tab was told about the assistant, so
- * the answer is read again from nothing rather than from a record that is being
- * written right now: switching the assistant on makes one at that moment, and
- * nothing may decide on the answer from before.
- */
-export function forgetAssistantState(): void {
-  void queryClient.resetQueries({
-    queryKey: trpc.assistants.state.queryKey(),
-  });
-}
-
-/**
  * UNIT_BOUNDARY_DESCRIPTION: What the server knows about the owner's assistant
  * without waking it — which Agent it is, whether it has ever been used as the
  * local marks above leave it, and when their onboarding was last reset.
- * Nothing is asked of the server for anyone the feature is off for.
  */
 export function useAssistantState() {
   return useQuery({
     ...trpc.assistants.state.queryOptions(),
-    enabled: useAssistantOn(),
     select: assistantStateFor,
   });
 }

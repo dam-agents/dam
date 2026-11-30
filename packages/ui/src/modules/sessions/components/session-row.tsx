@@ -443,14 +443,7 @@ function SessionIndicators({
           <Pen size={16} />
         </span>
       ) : unread ? (
-        <IndicatorBox>
-          <span
-            data-testid="session-unread-dot"
-            role="img"
-            aria-label="Unread"
-            className="size-2 rounded-full bg-accent"
-          />
-        </IndicatorBox>
+        <span className="sr-only">(unread)</span>
       ) : null}
       {messenger && !working && (
         <ConnectionIcon

@@ -18,7 +18,6 @@ function setup(opts: { enableFails?: boolean; disableFails?: boolean } = {}) {
   const ctx = {
     features: { flags: async () => ({ ...stored }), setFlag },
     securityChecks: { enable, disable },
-    optInAssistant: vi.fn(),
     terms: { isAccepted: async () => true },
     user: { sub: "user-1", preferredUsername: "u", scopes: [], agentIds: "*" },
   } as unknown as ApiContext;

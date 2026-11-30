@@ -36,7 +36,6 @@ const agent = {
 const agentRow = (props: {
   viewing: boolean;
   selected: boolean;
-  actionCount?: 2 | 3;
   filtered?: boolean;
   unread?: boolean;
   stopped?: string | null;
@@ -55,7 +54,6 @@ const agentRow = (props: {
         onSelect: () => {},
         onOpenPeople: () => {},
         actions: null,
-        actionCount: 2,
         filtered: false,
         ...props,
       }),
@@ -88,7 +86,7 @@ describe("stopped marker", () => {
 });
 
 describe("unread markers", () => {
-  it("TEST_SCENARIO: an unread Session row shows a blue dot labelled Unread", () => {
+  it("TEST_SCENARIO: an unread Session row is marked by its bold title alone, with no blue dot, and says so to a screen reader", () => {
     const html = renderToStaticMarkup(
       createElement(SessionRow, {
         session: {
@@ -107,9 +105,9 @@ describe("unread markers", () => {
         onDelete: () => {},
       }),
     );
-    expect(html).toMatch(
-      /aria-label="Unread"[^>]*bg-accent|bg-accent[^>]*aria-label="Unread"/,
-    );
+    expect(html).toContain("font-semibold");
+    expect(html).not.toContain("bg-accent");
+    expect(html).toContain("(unread)");
   });
 
   it("TEST_SCENARIO: an Agent with an unread Session shows a blue dot and says so to a screen reader", () => {
@@ -138,25 +136,19 @@ describe("unread markers", () => {
     expect(agentRow({ viewing: true, selected: true })).toContain("pr-[60px]");
   });
 
-  it("TEST_SCENARIO: an Agent with a channel kebab reserves room for three controls", () => {
-    const html = agentRow({ viewing: true, selected: true, actionCount: 3 });
-    expect(html).toContain("pr-[86px]");
-    expect(html).not.toContain("pr-[60px]");
-  });
-
   const unreadDotClass = (html: string) =>
     /<span aria-hidden="true" class="([^"]*)"><span class="[^"]*bg-accent/.exec(
       html,
     )?.[1] ?? "";
-  it("TEST_SCENARIO: an unselected Agent whose actions show because it has focus or an open menu hides its blue dot and makes room for them, so the dot never sits on Configure agent", () => {
-    const html = agentRow({ viewing: false, selected: false, actionCount: 3 });
+  it("TEST_SCENARIO: an unselected Agent whose actions show because it has focus or an open menu hides its blue dot and makes room for them, so the dot never sits on the Agent actions menu", () => {
+    const html = agentRow({ viewing: false, selected: false });
     for (const reveal of [
       "group-hover/agent",
       "group-focus-within/agent",
       "group-has-[[data-state=open]]/agent",
     ]) {
       expect(unreadDotClass(html)).toContain(`${reveal}:hidden`);
-      expect(html).toContain(`${reveal}:pr-[86px]`);
+      expect(html).toContain(`${reveal}:pr-[60px]`);
     }
   });
 

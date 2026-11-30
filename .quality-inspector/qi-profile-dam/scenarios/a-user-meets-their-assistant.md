@@ -1,26 +1,22 @@
-# An opted-in user meets their assistant
+# A user meets their assistant
 
-## AC-1 — the switch offers the assistant by name
+## AC-1 — the first sign-in gives the account an assistant, with no switch to find
 
-Given a fresh platform and the owner signed in, with Settings → Experimental features open
-When they look at the rows
-Then the second-to-last row is labelled *DAM connection* and described as *Let your agents act as you on DAM through a connection.
-Turning this off leaves the connections you already made working.*
-And the last row is labelled *Dammy* and described as *An assistant that can control DAM for you.*
-When they switch the assistant's row on and open their agent list
+Given a fresh platform and the owner signed in for the first time
+When they look at their agent list
 Then Dammy is there as an ordinary agent, with its own avatar
 And it holds the *DAM connection*, which its Connections page lists as *Acts as you on DAM*
+And neither Settings → Experimental features nor Settings → Internal features offers a row for the assistant or for the DAM connection
 
-## AC-1b — the connection's own switch offers it to the account's agents
+## AC-1b — the DAM connection is offered to the account's agents in the catalog
 
-Given that account with Settings → Experimental features open
-When they switch *DAM connection* on and open an agent's Connections page
-Then *Add connection* offers *DAM connection*, whose pane has no field to fill and one button, *Create connection*
+Given that account with an agent's Connections page open
+When they choose *Add connection*
+Then *DAM connection* is offered, whose pane has no field to fill and one button, *Create connection*
 When they click it
 Then the agent's Connections page lists *DAM connection*, flagged *Acts as you on DAM*, and the API keys settings show a key named *DAM connection*
-When they switch *DAM connection* off again and reload that page
-Then the connection and its grant are still there, and *Remove from this agent* and *Rotate key* still work
-And a second grant offers the connection to no other agent: *Add connection* no longer offers *DAM connection*
+And its ⋯ menu still offers *Remove from this agent* and *Rotate key*
+And another agent's *Add connection* offers the same connection, for a second grant
 
 ## AC-2 — the assistant's first chat opens on its greeting
 
@@ -68,13 +64,13 @@ Then it shows three idea pills and *Show all 5*, and a pill fills the message bo
 Given Dammy in the owner's list
 When the owner opens its Manage section
 Then Restart and Delete are offered as they are on any other agent, and its name can be edited from its identity
-When they rename it and open Settings → Experimental features
-Then the *Onboarding progress* card at the bottom of the tab still offers its reset, and the tab offers no second one under the assistant's row
+When they rename it and open Settings → Internal features
+Then the *Onboarding progress* card at the bottom of the page still offers its reset, and neither Settings tab offers a switch for the assistant
 
 ## AC-6 — the Onboarding progress card takes the account back to a first open
 
-Given that account with the assistant used, and the Switch on
-When the owner clicks *Reset onboarding progress* on the *Onboarding progress* card at the bottom of the Internal features page (`/settings/internal`), not Experimental features
+Given that account with the assistant used
+When the owner clicks *Reset onboarding progress* on the *Onboarding progress* card at the bottom of the Internal features page (`/settings/internal`)
 Then one confirm asks first, saying that every avatar locks again, that agents keep theirs and that nothing in the account is deleted
 When they confirm
 Then the app goes to its entry route and lands them in Dammy's chat, which opens on the greeting again
@@ -97,42 +93,42 @@ Then no new agent is made, and the account lands in *Research helper*, which ope
 When instead they rename it away and make an agent of their own called *Dammy*, then confirm the card's reset
 Then no new agent is made either, and the account does not land in the one they made: it is theirs, not the assistant's
 
-## AC-9 — a new account meets Dammy without opting in
+## AC-9 — a new account meets Dammy without asking for one
 
-Given the same install, and an account that has never opened Experimental features
+Given the same install, and an account that has never opened a settings page
 When the owner signs in for the first time
 Then Dammy is already in their agent list and their first landing is its chat, which opens on the greeting
-And the celebration beside the composer plays before they have switched anything on
-And Experimental features shows the assistant's row already on
-And opting it out is the switch AC-10 describes
+And the celebration beside the composer plays before they have done anything
 
-## AC-10 — turning the switch off deletes nothing
+## AC-10 — deleting the assistant deletes it
 
-Given that account with the assistant switched on and used
-When they switch the assistant's row off
-Then no confirm appears, and Dammy is still in their agent list with its conversations
-And no greeting and no landing are shown until they switch it back on
-And the *Onboarding progress* card's reset still restarts the checklist, leaving Dammy and its use where they are
+Given that account with Dammy used
+When they delete Dammy and sign in again
+Then Dammy is not in their agent list, and no greeting and no landing are shown
+And no confirm is asked and nothing is made again
+And the *Onboarding progress* card's reset is what gives them a new one
 
-## AC-11 — the switch makes one only when the name is free, and keeps the one it made
+## AC-11 — the platform makes one only when the name is free, and keeps the one it made
 
-Given an account with no agent under the assistant's name, and Settings → Experimental features open
-When the owner switches the assistant's row on
+Given a fresh account
+When the owner signs in for the first time
 Then Dammy appears in their agent list
-When they switch it off, delete Dammy, and switch it on again
+When they delete it and sign in again
+Then no new Dammy appears: the record still names the one they deleted
+When they confirm the *Onboarding progress* reset
 Then a new Dammy appears, unused
-When instead they rename Dammy to *Research helper* and switch the row off and on again
+When instead they rename Dammy to *Research helper* before confirming the reset
 Then no new agent appears: *Research helper* is still the assistant
 And its chat greets them for as long as it has never been used
 And no agent is ever named *Dammy 2*
 
 ## AC-12 — an agent the owner made under the name is never the assistant
 
-Given an account that made an agent of their own called *Dammy* before turning the feature on
-When they switch the assistant's row on
+Given an account whose Dammy the owner deleted, and an agent of their own called *Dammy*
+When they sign in again
 Then no second agent appears for that name, and their own Dammy opens on the ordinary new-chat page with no greeting
 And their next sign-in lands on Home rather than in that chat
-When they delete or rename their own Dammy and switch the row off and on again
+When they rename their own Dammy away and confirm the reset
 Then the platform's Dammy appears, unused, and greets them
 
 ## AC-13 — the CurveBender notice shows in the assistant's chat like in any other

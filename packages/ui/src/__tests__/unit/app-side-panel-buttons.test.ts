@@ -20,7 +20,7 @@ vi.mock("../../store.js", () => ({
       view: fake.view,
       setView: fake.setView,
       setSidePanelTab: fake.setSidePanelTab,
-      setArtifactsSectionOpen: () => {},
+      setAgentSection: () => {},
       setMobileScreen: () => {},
       appendNewSessionDraft: fake.appendNewSessionDraft,
       selectAgent: fake.selectAgent,

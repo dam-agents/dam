@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import type { AgentConnections } from "api-server-api";
+import type { AvatarCharacter } from "api-server-api/avatar/svg";
 
 import { getErrorMessage } from "@/lib/errors";
 
@@ -37,7 +38,7 @@ export interface CreateAgentInput {
   templateId?: string;
   image?: string;
   description?: string;
-  avatar?: string;
+  avatar?: AvatarCharacter;
   env?: EnvVar[];
   appConnectionIds?: string[];
   egressPreset?: EgressPreset;
@@ -124,6 +125,7 @@ export function useDeleteAgent() {
     },
     onSuccess: (_data, variables) => {
       useStore.getState().clearAgentDrafts(variables.id);
+      useStore.getState().forgetAgentPanels(variables.id);
     },
     meta: {
       ...invalidatesAgentsAndBudget,
@@ -329,6 +331,9 @@ export function useLeaveAgent() {
       const left = await api.agents.leave.mutate({ id });
       useStore.getState().markAgentDeparted(id, `You left ${left.name}.`);
       return left;
+    },
+    onSuccess: (_data, { id }) => {
+      useStore.getState().forgetAgentPanels(id);
     },
     meta: {
       ...invalidatesAgentsList,

@@ -37,7 +37,6 @@ import { ConnectionCatalogModal } from "../../connections/components/connection-
 import { ConnectionIcon } from "../../connections/components/connection-icon.js";
 import { SignedInParentDialog } from "../../connections/components/signed-in-parent-dialog.js";
 import { isGrantable } from "../../connections/lib/connection-hierarchy.js";
-import { useFeatures } from "../../features/api/queries.js";
 import { useUnlockedAvatars } from "../../getting-started/hooks/use-unlocked-avatars.js";
 import { routeToPath } from "../../platform/lib/routes.js";
 import { useSetupForm } from "../../sandboxes/hooks/use-setup-form.js";
@@ -424,9 +423,7 @@ function KitDetail({
     isStarterKitSetupComplete(kit, form, owned, templateById);
 
   const unlocked = useUnlockedAvatars();
-  const customAvatars = useFeatures().data?.["custom-avatars"] ?? false;
-  const kitAvatar =
-    customAvatars || isAvatarCharacter(kit.avatar) ? kit.avatar : undefined;
+  const kitAvatar = isAvatarCharacter(kit.avatar) ? kit.avatar : undefined;
   const avatar = useMemo(
     () =>
       form.avatar ??

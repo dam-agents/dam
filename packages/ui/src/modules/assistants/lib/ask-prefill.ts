@@ -74,13 +74,11 @@ export function askAboutSchedule({
 }
 
 export function canAskAssistant({
-  assistantOn,
   assistantKnown,
   assistantId,
   agentId,
   isOwner,
 }: {
-  assistantOn: boolean;
   assistantKnown: boolean;
   assistantId: string | null | undefined;
   agentId: string | null | undefined;
@@ -88,7 +86,6 @@ export function canAskAssistant({
 }): boolean {
   return (
     assistantKnown &&
-    assistantOn &&
     assistantId !== null &&
     assistantId !== undefined &&
     agentId !== null &&

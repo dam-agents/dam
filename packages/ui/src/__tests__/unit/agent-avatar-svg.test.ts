@@ -4,9 +4,7 @@ import {
   AVATAR_CHARACTERS,
   avatarCharacter,
   avatarSvg,
-  emojiSvg,
   leastUsedCharacter,
-  parseAvatar,
 } from "api-server-api/avatar/svg";
 import { describe, expect, it } from "vitest";
 
@@ -25,20 +23,21 @@ describe("avatarCharacter", () => {
   });
 });
 
-describe("parseAvatar", () => {
-  // TEST_SCENARIO: an emoji or uploaded image stored on the spec is shown as itself; anything else, including markup posing as an emoji, falls back to a character, so only one RGI emoji ever reaches the SVG text.
-  it("reads emoji and image avatars and falls back to a character", () => {
-    const id = "f".repeat(64);
-    expect(parseAvatar("emoji:👩‍💻", "o", "n")).toEqual({
-      kind: "emoji",
-      emoji: "👩‍💻",
-    });
-    expect(parseAvatar(`image:${id}`, "o", "n")).toEqual({ kind: "image", id });
-    for (const bad of ["emoji:<script>", "emoji:🦊🦊", "image:xyz", undefined])
-      expect(parseAvatar(bad, "o", "n").kind).toBe("character");
-    for (const bad of ["emoji:<b>", "image:../x", "robot"])
-      expect(avatarSchema.safeParse(bad).success).toBe(false);
-    expect(emojiSvg("🦊")).toContain(">🦊</text>");
+describe("avatarCharacter with a stored value", () => {
+  // TEST_SCENARIO: a spec that still carries an `emoji:` or `image:` value from before custom avatars were removed shows the character picked from its owner and name, in the UI as in Slack, and no client can store such a value again.
+  it("falls back to the picked character and refuses to store a custom one", () => {
+    const picked = avatarCharacter(undefined, "o", "n");
+    for (const leftover of [
+      "emoji:👩‍💻",
+      "emoji:<script>",
+      `image:${"f".repeat(64)}`,
+      "image:xyz",
+      "robot",
+    ]) {
+      expect(avatarCharacter(leftover, "o", "n")).toBe(picked);
+      expect(avatarSchema.safeParse(leftover).success).toBe(false);
+    }
+    expect(avatarSchema.safeParse("lens").success).toBe(true);
   });
 });
 

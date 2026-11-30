@@ -55,7 +55,6 @@ function service(
       restart: vi.fn(),
       updateIdentity: vi.fn(),
       unlockedCharacters: vi.fn(),
-      customAvatarsEnabled: vi.fn(),
       runtimeFleet: vi.fn(),
       kept: vi.fn(),
     }),

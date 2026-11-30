@@ -1,8 +1,5 @@
 import { isAvatarCharacter } from "api-server-api/avatar/svg";
-import {
-  starterKitApplyInputSchema,
-  type StarterKitView,
-} from "api-server-api";
+import { starterKitApplyInputSchema } from "api-server-api";
 import {
   checkKitFlagsOrExit,
   kitErrorDescription,
@@ -24,7 +21,6 @@ import {
 } from "../domain/agent-view.js";
 import type { AgentService } from "../services/agent-service.js";
 import { fetchOrFallback } from "../services/fetch-or-fallback.js";
-import type { AvatarUploader } from "../infrastructure/avatar-upload-client.js";
 import { avatarFromFlagsOrExit, type AvatarOpts } from "./avatar-flags.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import {
@@ -48,7 +44,6 @@ export interface KitCreateOpts extends AvatarOpts {
 export interface KitCreateDeps {
   createAgentService: (host: string) => AgentService;
   createKitService: (host: string) => KitService;
-  createAvatarUploader: (host: string) => AvatarUploader;
 }
 
 /**
@@ -83,11 +78,8 @@ export async function runCreateFromKit(
 
   const agents = deps.createAgentService(host);
   const avatar =
-    (await avatarFromFlagsOrExit(opts, {
-      agentService: agents,
-      uploader: deps.createAvatarUploader(host),
-      host,
-    })) ?? (await kitAvatar(kit, agents));
+    (await avatarFromFlagsOrExit(opts, { agentService: agents, host })) ??
+    (isAvatarCharacter(kit.avatar) ? kit.avatar : undefined);
   const input = await parseOrExit(starterKitApplyInputSchema, {
     catalog: kit.catalog,
     kitId: kit.id,
@@ -186,14 +178,4 @@ export async function runCreateFromKit(
     );
   process.stdout.write(renderSteps(steps));
   return process.exit(EXIT_SUCCESS);
-}
-
-async function kitAvatar(
-  kit: Pick<StarterKitView, "avatar">,
-  agents: AgentService,
-): Promise<string | undefined> {
-  if (kit.avatar === undefined || isAvatarCharacter(kit.avatar))
-    return kit.avatar;
-  const custom = await agents.customAvatarsEnabled();
-  return custom.ok && custom.value ? kit.avatar : undefined;
 }
