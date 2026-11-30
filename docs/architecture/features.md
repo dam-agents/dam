@@ -10,7 +10,7 @@ Every feature has a **level**, set in the contract beside its id.
 An **experimental feature** is one any person may try.
 The test is whether it is fine for a normal user to turn it on today.
 Its switch is under Settings › Experimental features, a tab that hides while it has no switch to offer, and the install gives it a mode.
-No feature is experimental today, so that tab has nowhere to show until a later release adds one.
+The one experimental feature is owner requests in Slack (a card in the owner's Slack DM when an Agent needs the owner's answer, which an addressed Slack turn waits for; the person also switches it with `/platform approvals on` and `off`; see [owner requests in Slack](slack-owner-requests.md#rollout)).
 
 An **internal feature** is one the team is still trying out, and most of them will not stay as they are.
 Its switch is on the Internal features page, which no navigation lists: only its address, `/settings/internal`, opens it.
@@ -64,6 +64,9 @@ It controls where a feature *appears*:
 - **A create the platform makes for the person** — the security check's flag gives the person's assistant a Schedule ([assistant](assistant.md#the-security-check)).
   Switching it on gives the person's assistant its weekly check, and switching it off deletes that Schedule ([assistant](assistant.md#the-security-check)).
   How much a check does is not a flag: it is a level the person chooses in the assistant's own settings, so it stays when the feature stops being an experiment.
+
+- **How a request reaches the person** — owner requests in Slack decide, per owner, whether a request that needs the owner's answer reaches their Slack DM and whether an addressed Slack turn waits for it, and with them the Agent's text about such requests, the runtime's wait for a prompt nobody watches and how long an approve once lasts.
+  Off, every one of these is as it was before the feature; no access changes either way ([owner requests in Slack](slack-owner-requests.md#rollout)).
 
 - **A rollup inside a shared read** — where a feature adds one section to a response every caller already receives, the flag decides whether that section is computed.
   The gate is a cost decision, not an access one: the section rides in a procedure nobody can opt out of, so leaving it ungated would charge every user its backing queries to render nothing.

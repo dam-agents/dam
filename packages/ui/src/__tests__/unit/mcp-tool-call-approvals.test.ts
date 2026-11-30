@@ -2,6 +2,7 @@ import {
   type ApprovalView,
   MCP_TOOL_CALL_ARGUMENTS_MAX_BYTES,
   type McpToolCallPayload,
+  templateToolCallOf,
 } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -10,7 +11,6 @@ import {
   groupBy,
 } from "../../modules/approvals/lib/group-approvals.js";
 import { toolCallArgumentsOf } from "../../modules/approvals/lib/tool-call-arguments.js";
-import { templateToolCallOf } from "../../modules/approvals/lib/tool-call-renderers.js";
 import { egressApprovalsWaiting } from "../../modules/approvals/lib/waiting-egress.js";
 import {
   approvalDetail,
