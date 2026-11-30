@@ -110,12 +110,9 @@ flowchart LR
   The create stamps it on the Agent, and the [conversion](harness-config.md#conversion-of-an-old-default) saves it as the Agent's chat default when the granted provider lists it, so the kit's onboarding turn runs on it; a model that provider does not list leaves the conversion to the image's preset, and the owner changes the default afterwards like any other.
   A kit that names no model gets the conversion alone.
   The value is a model id — letters, digits and `.` `_` `-` `/` `:` `[` `]`, at most 128 characters — because a kit repository is outside the platform's trust boundary and the value is recorded on the Agent.
-- **Avatar** — optional: the avatar an Agent created from the kit starts with ([agent avatars](agent-avatars.md)).
-  `avatar` names a built-in character (`avatar: shield`), an emoji (`avatar: "emoji:🛡️"`), or an image file in the kit repository (`avatar: {path: avatar.png}`, relative to `kit.yaml`).
-  The refresh reads the file at the kit's resolved commit, takes it only as a JPG or PNG of at most 2 MB, as the upload does, and stores it as an uploaded avatar; the resolved kit then carries `image:<id>`, and the hourly sweep keeps every image a resolved kit names.
-  A built-in kit ships the file in the chart, which puts a PNG or JPG into the catalog ConfigMap as binary data, so it must stay small: a ConfigMap holds at most 1 MiB.
-  A file the refresh cannot use leaves the kit listed with no avatar, and a log line says why; a stored `image:<id>` in `kit.yaml` is refused, because it names a row of one install only.
-  The apply form starts from the kit's avatar; an emoji or image needs the `custom-avatars` feature, and without it the form starts from the generated character, as for any kit with no avatar.
+- **Avatar** — optional: the built-in character an Agent created from the kit starts with ([agent avatars](agent-avatars.md)).
+  `avatar` names one of the eight characters (`avatar: shield`); a kit that still declares a removed `emoji:` value or an image file keeps loading, with no avatar, so removing custom avatars never takes a kit out of a catalog.
+  The apply form starts from the kit's avatar, and the owner may pick another before applying.
   The avatar applies at create only: a Kit Update does not change the Agent's avatar.
 - **Own image** — optional.
   A kit for a workload baked into a custom image (the research frameworks) names the image itself — an OCI reference, the harness family inside it, and the providers it can run on — and its sessions have no harness choice.
@@ -263,7 +260,7 @@ No admin is involved and no catalog changes.
   The modal shows a linked kit's install command and environment values in full, never clamped, since they are what the user is asked to check.
 - **Kit Updates work as for a catalog kit**, because detection follows the Seed Stamp, not the catalog ([below](#kit-update)).
   With no catalog row to compare against, the update's briefing covers the definition only.
-  A kit's avatar image is not stored for a Linked Kit, since no row would keep it from the sweep; the kit keeps the default avatar, and an avatar character still applies.
+  A Linked Kit's avatar character applies as a catalog kit's does.
 
 ## Kit Update
 

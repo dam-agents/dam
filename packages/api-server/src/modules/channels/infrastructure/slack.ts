@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseAvatar, SLACK_EMOJI_INDEX } from "api-server-api/avatar/svg";
+import { avatarCharacter, SLACK_EMOJI_INDEX } from "api-server-api/avatar/svg";
 import type { TtlStore } from "../../../core/ttl-store.js";
 import { createTtlMap, type TtlMap } from "../../../core/ttl-map.js";
 import {
@@ -2915,18 +2915,13 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           return [];
         }),
     ]);
-    const parsed = owner ? parseAvatar(avatar, owner, username) : null;
+    const character = owner ? avatarCharacter(avatar, owner, username) : null;
     const custom =
-      parsed?.kind === "character" &&
+      character &&
       bound.find((c) => c.id === conversation.id)?.customEmoji?.[
-        SLACK_EMOJI_INDEX[parsed.character]
+        SLACK_EMOJI_INDEX[character]
       ];
-    const emoji =
-      parsed?.kind === "emoji"
-        ? parsed.emoji
-        : custom
-          ? `:${custom}:`
-          : ":robot_face:";
+    const emoji = custom ? `:${custom}:` : ":robot_face:";
     if (signs) {
       const name = username.replace(/[*<>&]/g, "");
       return {
@@ -2935,10 +2930,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         emoji,
       };
     }
-    const iconUrl = agentIcon && parsed ? await agentIcon(parsed) : null;
-    if (agentIcon && parsed && !iconUrl)
+    const iconUrl = agentIcon && character ? await agentIcon(character) : null;
+    if (agentIcon && character && !iconUrl)
       getLogger().warn(
-        { agentId: instanceName, avatar: parsed.kind },
+        { agentId: instanceName, avatar: character },
         "slack.agent_icon.missing",
       );
     return {

@@ -106,8 +106,6 @@ import {
   createIdleOverrideSweep,
   agentServiceIsIdle,
   createAvatarImagesRepository,
-  MAX_AVATAR_BYTES,
-  storeAvatarImage,
   sweepAvatarImages,
   startWaitOf,
 } from "./modules/agents/index.js";
@@ -827,11 +825,6 @@ export async function bootstrap() {
     sourceForEntry: kitSourceForEntry,
     appVersion: config.appVersion,
     scanSkills: scanKitSkills,
-    avatar: {
-      maxBytes: MAX_AVATAR_BYTES,
-      store: (bytes, ownerSub) =>
-        storeAvatarImage(createAvatarImagesRepository(db), bytes, ownerSub),
-    },
   });
   const userDirectory = createKeycloakUserDirectory({
     keycloakUrl: config.keycloakUrl,
@@ -980,13 +973,10 @@ export async function bootstrap() {
       },
     });
   await periodicJobs.register("avatar-images-sweep", 3_600_000, async () => {
-    const agents = await agentsRepo.list();
-    const kits = await resolvedCatalog.list();
-    const removed = await sweepAvatarImages(createAvatarImagesRepository(db), [
-      ...agents.map((a) => a.spec.avatar),
-      ...kits.map((k) => k.kit.avatar),
-      ...(await loginTestimonials.photoIds()).map((id) => `image:${id}`),
-    ]);
+    const removed = await sweepAvatarImages(
+      createAvatarImagesRepository(db),
+      await loginTestimonials.photoIds(),
+    );
     if (removed > 0) getLogger().info({ removed }, "avatar_images.swept");
   });
   const sessionPresence = createSessionPresence(liveAgentsRepo, sharedRedis);
@@ -2032,7 +2022,6 @@ export async function bootstrap() {
   const brandIcon = createBrandIconRoutes();
   const agentFavicon = createAgentFavicon({
     getAgent: (id, owner) => agentsRepo.get(id, owner),
-    loadImage: createAvatarImagesRepository(db).load,
   });
   const shareHostGate = createByLinkHostGate(
     shareSignIns.map((signIn) => ({
@@ -2079,7 +2068,6 @@ export async function bootstrap() {
       ? createImgbbAgentIcons({
           apiKey: config.imgbbApiKey,
           store: createPublicImageUrlsRepository(db),
-          loadImage: createAvatarImagesRepository(db).load,
         })
       : null;
   void agentIcons?.warm();

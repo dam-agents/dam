@@ -1,4 +1,4 @@
-import { avatarCharacter } from "api-server-api/avatar/svg";
+import { avatarCharacter, isAvatarCharacter } from "api-server-api/avatar/svg";
 import {
   DEFAULT_TEMPLATE_ID,
   RETIRED_TEMPLATE_HARNESS,
@@ -1900,7 +1900,10 @@ export function createAgentsService(deps: {
         if (input.name !== undefined && input.name !== current.name) {
           renamed = true;
           await assertNameFree(input.name, current.owner, input.id);
-          if (input.avatar === undefined && !current.spec.avatar)
+          if (
+            input.avatar === undefined &&
+            !isAvatarCharacter(current.spec.avatar)
+          )
             keptAvatar = avatarCharacter(
               undefined,
               current.owner ?? "",
