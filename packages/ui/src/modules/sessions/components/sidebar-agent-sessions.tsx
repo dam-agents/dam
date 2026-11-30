@@ -18,6 +18,7 @@ import {
   attentionItemOfSession,
   prefetchSessionHistory,
   provisionalSessionView,
+  useListedRepositories,
 } from "../api/queries.js";
 import { useSessionPinActions, useSessionPins } from "../api/session-pins.js";
 import { useAgentSessionList } from "../hooks/use-agent-session-list.js";
@@ -152,13 +153,24 @@ function AgentSessionList({
   const pinActions = useSessionPinActions();
   const agentPins = pins.filter((pin) => pin.agentId === agentId);
   const pinnedIds = new Set(agentPins.map((pin) => pin.sessionId));
+  const listedPin = (sessionId: string) =>
+    list.sessions.find((s) => s.sessionId === sessionId) ??
+    unfiltered.sessions.find((s) => s.sessionId === sessionId);
+  const repositoriesOf = useListedRepositories(
+    agentPins.filter((pin) => !listedPin(pin.sessionId)),
+    agent ? [agent] : [],
+  );
   const pinnedRows = newestFirst(
     agentPins.flatMap((pin) => {
-      const listed =
-        list.sessions.find((s) => s.sessionId === pin.sessionId) ??
-        unfiltered.sessions.find((s) => s.sessionId === pin.sessionId);
+      const repositories = repositoriesOf(pin);
       const session =
-        listed ?? (pin.item ? provisionalSessionView(pin.item) : null);
+        listedPin(pin.sessionId) ??
+        (pin.item
+          ? {
+              ...provisionalSessionView(pin.item),
+              ...(repositories && { repositories }),
+            }
+          : null);
       return session
         ? [
             {
