@@ -51,6 +51,7 @@ vi.mock("../../modules/sessions/api/queries.js", () => ({
   prefetchSessionHistory: () => {},
   provisionalSessionView: (s: unknown) => s,
   attentionItemOfSession: (s: unknown) => s,
+  useListedRepositories: () => () => undefined,
 }));
 vi.mock("../../modules/telemetry/api/download-export.js", () => ({
   downloadTelemetryExport: () => {},
