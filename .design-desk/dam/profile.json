@@ -254,7 +254,7 @@
   "skills": {
     "options": {
       "skill": "dam-prototyper",
-      "source": "dam-agents/dam-prototyper"
+      "source": "dam-agents/skills"
     }
   }
 }
