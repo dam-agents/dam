@@ -231,8 +231,8 @@ describe("starter kits: a kit from a link", () => {
     ]);
   });
 
-  // TEST_SCENARIO: a catalog kit's avatar image is stored and kept by the hourly sweep because a catalog row names it; a linked kit is never stored, so storing its image would leave an orphan on every preview. The kit keeps the default avatar instead, and an avatar character still comes through.
-  it("drops an avatar image but keeps an avatar character", async () => {
+  // TEST_SCENARIO: a well-known kit's avatar character comes through a link like anything else it declares; a kit that still declares a custom avatar image from before custom avatars were removed loads with no avatar, so no one loses a kit to the removal.
+  it("keeps an avatar character and drops a custom avatar", async () => {
     const image = linked({
       files: {
         "kit.yaml": KIT("shared", "avatar:\n  path: avatar.png\n"),
@@ -242,7 +242,7 @@ describe("starter kits: a kit from a link", () => {
     const withImage = await image.kits.read(
       "https://github.com/acme/shared-kit",
     );
-    expect(withImage.kit).not.toHaveProperty("avatar");
+    expect(withImage.kit.avatar).toBeUndefined();
 
     const character = linked({
       files: { "kit.yaml": KIT("shared", "avatar: shield\n") },

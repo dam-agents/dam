@@ -1,6 +1,6 @@
 // TEST_OVERVIEW: an owner picks one of the fixed avatar characters for an agent at create or later in its settings, or clears the choice. The choice travels on the Agent's spec, so the UI and Slack show the same character, and renaming the agent keeps it. An agent with no choice shows the character picked from its owner and name, and a rename stores that character so the avatar stays.
 import { avatarCharacter } from "api-server-api/avatar/svg";
-import { toAgentView } from "api-server-api";
+import { agentUpdateInputSchema, toAgentView } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentsService } from "../../modules/agents/services/agents-service.js";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
@@ -149,11 +149,31 @@ describe("an agent's chosen avatar", () => {
 });
 
 describe("avatarCharacter", () => {
-  // TEST_SCENARIO: a stored value that is not a known character, such as one written by hand on the Agent resource, falls back to the picked character instead of breaking the avatar.
+  // TEST_SCENARIO: a stored value that is not a known character, such as one written by hand on the Agent resource, falls back to the picked character instead of breaking the avatar. So does the `emoji:` or `image:` an Agent stored while custom avatars existed, on every install, with no data migration.
   it("falls back to the picked character for an unknown value", () => {
     expect(avatarCharacter("lens", "owner-1", "a")).toBe("lens");
     expect(avatarCharacter("dragon", "owner-1", "a")).toBe(
       avatarCharacter(undefined, "owner-1", "a"),
     );
+    expect(avatarCharacter("emoji:🦊", "owner-1", "a")).toBe(
+      avatarCharacter(undefined, "owner-1", "a"),
+    );
+    expect(avatarCharacter(`image:${"a".repeat(64)}`, "owner-1", "a")).toBe(
+      avatarCharacter(undefined, "owner-1", "a"),
+    );
+  });
+
+  // TEST_SCENARIO: a create or an update that still carries a custom avatar value is refused rather than stored, so no new one is written; the value an Agent already carries stays on its spec untouched, and only shows as the picked character.
+  it("refuses to store a custom avatar value", () => {
+    expect(
+      agentUpdateInputSchema.safeParse({
+        id: "agent-1",
+        avatar: "emoji:🦊",
+      }).success,
+    ).toBe(false);
+    expect(
+      agentUpdateInputSchema.safeParse({ id: "agent-1", avatar: "lens" })
+        .success,
+    ).toBe(true);
   });
 });

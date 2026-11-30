@@ -62,7 +62,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Artifact** — a work product an agent or user publishes, shareable by link.
 - **Settings** — API keys, providers, connections, appearance, usage, schedules, about.
 - **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
-  *Experimental features* is a Settings tab every account sees while the install leaves it a switch: *Custom avatars* and the assistant.
+  *Experimental features* is a Settings tab every account sees while the install leaves it a switch: the assistant.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
 - **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from an agent's Connections page once the internal feature `damConnection` is on for it.
   Turning that switch off leaves every connection and grant working and only stops new ones being offered.

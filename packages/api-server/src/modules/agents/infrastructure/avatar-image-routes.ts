@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { AVATAR_IMAGE_RE } from "api-server-api/avatar/svg";
 import sharp from "sharp";
 import {
   and,
@@ -65,25 +64,21 @@ export function createAvatarImagesRepository(db: Db): AvatarImages {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: An uploaded image no Agent spec names is removed,
- * with its Slack icon URL, which is stored under the same hash. Only images
- * older than a day go: an upload is saved before the spec that names it, so a
- * younger image may still be on its way onto a spec.
+ * UNIT_BOUNDARY_DESCRIPTION: An uploaded image no login testimonial names is
+ * removed, with its Slack icon URL, which is stored under the same hash. Only
+ * images older than a day go: an upload is saved before the list that names
+ * it, so a younger image may still be on its way onto a testimonial.
  */
 export async function sweepAvatarImages(
   images: AvatarImages,
-  specAvatars: readonly (string | undefined)[],
+  kept: readonly string[],
   now = Date.now(),
 ): Promise<number> {
-  const keep = specAvatars.flatMap((a) => {
-    const id = a?.match(AVATAR_IMAGE_RE)?.[1];
-    return id ? [id] : [];
-  });
-  return images.sweep(keep, new Date(now - 24 * 60 * 60_000));
+  return images.sweep(kept, new Date(now - 24 * 60 * 60_000));
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: Turns untrusted image bytes into a stored avatar:
+ * UNIT_BOUNDARY_DESCRIPTION: Turns untrusted image bytes into a stored image:
  * only a JPG or PNG within the decode limit is accepted, cropped to a 512 px
  * square PNG and saved under its SHA-256. The caller bounds the byte size
  * before it reads the bytes.
@@ -92,7 +87,7 @@ export async function storeAvatarImage(
   images: AvatarImages,
   input: Buffer,
   ownerSub: string,
-): Promise<{ avatar: `image:${string}` } | { error: string }> {
+): Promise<{ id: string } | { error: string }> {
   const format = await sharp(input)
     .metadata()
     .then((m) => m.format)
@@ -108,16 +103,18 @@ export async function storeAvatarImage(
   if (!png) return { error: "image could not be read" };
   const id = createHash("sha256").update(png).digest("hex");
   await images.save(id, png, ownerSub);
-  return { avatar: `image:${id}` };
+  return { id };
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: An uploaded agent avatar. `POST /api/avatars`
- * takes a JPG or PNG of at most 2 MB, crops it to a 512 px square PNG, and
- * stores it in Postgres under the SHA-256 of that PNG; the answer is the avatar
- * value to put on the Agent spec. `GET /api/public/avatars/:id` serves it with
- * no sign-in, because an `<img>` sends no bearer token. The id is the hash of
- * the image, so it cannot be guessed and the response never changes.
+ * UNIT_BOUNDARY_DESCRIPTION: The uploaded images the login page's testimonials
+ * use, which is all this store serves since custom agent avatars were removed.
+ * `POST /api/avatars` takes a JPG or PNG of at most 2 MB, crops it to a 512 px
+ * square PNG, and stores it in Postgres under the SHA-256 of that PNG; the
+ * answer is that id, which a testimonial names. `GET /api/public/avatars/:id`
+ * serves it with no sign-in, because an `<img>` sends no bearer token. The id
+ * is the hash of the image, so it cannot be guessed and the response never
+ * changes.
  */
 export function createAvatarImageRoutes(images: AvatarImages) {
   const upload = new Hono<{ Variables: ApiVariables }>();
