@@ -140,6 +140,7 @@ Clearing it, revoking the grant, deleting the Agent or deleting the Connection r
 A child takes a scoped grant with its scope: a child that mirrors its parent's connections, a spawn given `parent` or a named list, and an Environment each hold the Connection with the scope their launcher holds it with, and a derived credential of their own, never the launcher's.
 A create leaves such a grant out of the child's first spec and writes it once the child exists, with its scope and credential in the same row, so a child is never granted the Connection's own credential, not even for a moment.
 A child's grant keeps carrying its parent's scope: a change of it reaches every child that holds the Connection, kept in step or given a list, and their children, so no child keeps the owner's key its parent gave up.
+Narrowing reaches children and widening never does: when a parent's scope is cleared, or a parent with no scope changes its Connections, a child keeps the scope it has, and only the owner, signed in, gives one Agent its owner's access again.
 
 **Tool access** is what one Agent may do with the tools of one MCP Connection, and it lives on the grant, so a change for one Agent never reaches another.
 Each tool has one **tool rule**: allow sends the call, ask holds it as a tool-call approval (below), and block refuses it at once.
