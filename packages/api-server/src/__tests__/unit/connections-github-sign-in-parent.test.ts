@@ -534,6 +534,8 @@ describe("GitHub sign-in — given to an agent", () => {
     await svc.deleteConnection(child);
     expect(derivedOf(rows)).toHaveLength(1);
     expect(stored.has(entry!.valueRef.path)).toBe(true);
+  });
+
   // TEST_SCENARIO: the owner adds the sign-in to an agent with a scope in one step. The agent's grant is written with the token for that scope, and no token for all the sign-in reaches is ever made for it.
   it("gives an agent the sign-in with a scope in one step", async () => {
     const { svc, rows, own, stored } = makeService();
