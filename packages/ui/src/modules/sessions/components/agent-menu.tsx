@@ -3,7 +3,6 @@ import {
   Branch,
   Checkmark,
   ChevronDown,
-  DataCategorical,
   Edit,
   Folder,
   Globe,
@@ -23,6 +22,7 @@ import {
 import type { AgentView } from "../../../types.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import { RenameAgentDialog } from "../../agents/components/rename-agent-dialog.js";
+import { ArtifactIcon } from "../../artifacts/lib/artifact-icon.js";
 import type { SandboxSection } from "../../platform/lib/routes.js";
 
 /** UNIT_BOUNDARY_DESCRIPTION: an item of the agent menu that opens or closes something beside the conversation, with whether it shows now; absent when the Agent has nothing for it. */
@@ -101,7 +101,7 @@ export function AgentMenu({
           <DropdownMenuItem onSelect={() => setRenaming(true)}>
             <Edit size={13} /> Rename
           </DropdownMenuItem>
-          <ToggleItem icon={<DataCategorical size={13} />} toggle={artifacts}>
+          <ToggleItem icon={<ArtifactIcon size={13} />} toggle={artifacts}>
             Artifacts
           </ToggleItem>
           <ToggleItem icon={<Folder size={13} />} toggle={files}>
