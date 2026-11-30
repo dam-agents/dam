@@ -3756,7 +3756,7 @@ export function createConnectionsService(deps: {
     for (const provider of managedProviders)
       await reconcileManagedProvider(provider);
   }
-  /* UNIT_BOUNDARY_DESCRIPTION: a Connection keeps the injections it was made with, so a host its Template injects on since then, or no longer injects on, reaches it only here. Each Connection whose injections differ from its Template's (`syncedInjections`) is written under the lock its token writers hold: the mint lock of a GitHub App installation's Connection, the key lock of the install's own Connection, the refresh lock of any other, and for a Connection made from a sign-in or an installation its parent's lock of the same kind first. So the credential read here is never older than the one a renewal at the same time writes, and a renewal after it builds on the new hosts. A deployment-owned provider is left to its own reconcile, which keeps it on its Template already. Every Agent holding a changed Connection is delivered again, for the egress rules of the hosts. A Connection with nothing to change is not written. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a Connection keeps the injections it was made with, so a host its Template injects on since then, or no longer injects on, reaches it only here. Each Connection whose injections differ from its Template's (`syncedInjections`) is written under the lock its token writers hold: the mint lock of a GitHub App installation's Connection, the key lock of the install's own Connection, the refresh lock of any other, and for a Connection made from a sign-in or an installation its parent's lock of the same kind first. So the credential read here is never older than the one a renewal at the same time writes, and a renewal after it builds on the new hosts. A deployment-owned provider is left to its own reconcile, which keeps it on its Template already. Every Agent holding a changed Connection is delivered again, for the egress rules of the hosts. A Connection with nothing to change is not written, and one whose write fails is logged and does not stop the others. */
   async function syncTemplateHosts(
     droppedHosts: ReadonlyMap<string, readonly string[]>,
   ): Promise<void> {
@@ -3777,9 +3777,22 @@ export function createConnectionsService(deps: {
         deps.connectionLock(lockKey(conn.id), () =>
           syncConnectionHosts(conn.id, template, dropped),
         );
-      const changed = conn.parentId
-        ? await deps.connectionLock(lockKey(conn.parentId), sync)
-        : await sync();
+      let changed: Connection | null;
+      try {
+        changed = conn.parentId
+          ? await deps.connectionLock(lockKey(conn.parentId), sync)
+          : await sync();
+      } catch (err) {
+        securityLog("warn", "connection.template_hosts_sync_failed", {
+          category: "credential",
+          actor: "system:template-hosts",
+          actorKind: "system",
+          target: conn.id,
+          result: "failure",
+          reason: err instanceof Error ? err.message : "unknown",
+        });
+        continue;
+      }
       if (!changed || changed.isParent) continue;
       await fanOutToAgents(
         changed.id,
@@ -3843,7 +3856,6 @@ export function createConnectionsService(deps: {
       contributions,
     );
   }
-
 
   const refuseUserManaged = (templateId: string) =>
     new TRPCError({

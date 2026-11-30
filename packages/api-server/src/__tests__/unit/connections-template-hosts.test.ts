@@ -190,8 +190,9 @@ describe("which hosts a Connection should inject on", () => {
     expect(templateInjectionHosts(templates.get("github-pat")!)).toEqual(
       [...GITHUB_HOSTS].sort(),
     );
-    expect(templateInjectionHosts(templates.get("github-enterprise-pat")!))
-      .toEqual([]);
+    expect(
+      templateInjectionHosts(templates.get("github-enterprise-pat")!),
+    ).toEqual([]);
   });
 
   // TEST_SCENARIO: a GitHub Enterprise Connection injects on its own host, which its Template does not name; with the host even listed as dropped for another Template, nothing changes.
@@ -261,14 +262,19 @@ describe("a Connection brought to its Template's hosts", () => {
     const store = newConnectionsStore();
     const { id, path } = await oldPat(store);
     const later = catalogWith("github-pat", withoutInjectionOn(RAW));
-    const h = serviceHarness({ templates: later, brandName: "Platform", store });
+    const h = serviceHarness({
+      templates: later,
+      brandName: "Platform",
+      store,
+    });
 
     await h.svc.syncTemplateHosts(new Map([["github-pat", [RAW]]]));
 
     const kept = ["api.github.com", "github.com", UPLOADS];
     expect(injectedHosts(store.rows.get(id)!)).toEqual(kept);
-    expect(store.secrets.get(path)!.fields[sdsFileKeyForHost(RAW)])
-      .toBeUndefined();
+    expect(
+      store.secrets.get(path)!.fields[sdsFileKeyForHost(RAW)],
+    ).toBeUndefined();
     expect(annotatedHosts(store, path)).toEqual(kept);
   });
 
