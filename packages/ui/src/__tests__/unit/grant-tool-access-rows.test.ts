@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent, with the `mcp-tool-approval` feature on. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. With the feature off the Slack Account keeps its read only / "Can post as me" row and the names popover. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself, and offers the owner Access to change it, with the feature on or off.
+// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent, with the `mcp-tool-approval` feature on. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. With the feature off the Slack Account keeps its read only / "Can post as me" row and the names popover. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself, and offers the owner Change to change it, with the feature on or off.
 import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -423,7 +423,7 @@ describe("an Agent's platform connection", () => {
     const line = byTestId(`catalog-connection-account-${DAM.id}`)!;
     expect(line.textContent).toMatch(/^Acts as you on /);
     expect(line.className).toContain("text-warning-fg");
-    expect(byTestId(`grant-scope-${DAM.id}`)!.textContent).toBe("Access");
+    expect(byTestId(`grant-scope-${DAM.id}`)!.textContent).toBe("Change");
     expect(byTestId(`grant-tool-access-${DAM.id}`)).toBeNull();
   });
 
@@ -456,7 +456,7 @@ describe("an Agent's platform connection", () => {
     render(panel(false));
     act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain("platform · for Standup writer");
+    expect(dialog.textContent).toContain("How Standup writer acts on Platform");
     expect(byTestId("grant-scope-submit")!.hasAttribute("disabled")).toBe(true);
     act(() => byTestId("grant-scope-itself")!.click());
     await act(async () => byTestId("grant-scope-submit")!.click());
@@ -476,7 +476,7 @@ describe("an Agent's platform connection", () => {
     act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
     act(() => byTestId("grant-scope-owner")!.click());
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
-      "The agent's own key is revoked when you save.",
+      "Standup writer's own key is revoked when you save.",
     );
     await act(async () => byTestId("grant-scope-submit")!.click());
     expect(server.saved).toEqual([

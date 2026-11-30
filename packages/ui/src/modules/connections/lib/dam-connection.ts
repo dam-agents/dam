@@ -40,12 +40,12 @@ export function damActsAsItself(brand: string): string {
   return `Acts as itself on ${brand}`;
 }
 
-export function damActsAsItselfSentence(brand: string): string {
-  return `The agent reaches ${brand} with a key of its own: it can read itself and change nothing, and the security log names it.`;
+export function damActsAsItselfSentence(brand: string, agent: string): string {
+  return `Uses a key of its own. It can see its own settings, sessions and artifacts on ${brand}, but can't change anything. ${brand}'s activity log shows ${agent}, not you.`;
 }
 
-export function damActsAsYouSentence(brand: string): string {
-  return `The agent reaches ${brand} with your key: it can do whatever you can, and so can anyone who can drive it.`;
+export function damActsAsYouSentence(brand: string, agent: string): string {
+  return `Uses your key. It can do anything you can on ${brand}, and so can anyone who can chat with ${agent} or drive it.`;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's own scope for one Agent, the only one there is so far: the Agent reaches the platform with an API key of its own that reads only itself. */

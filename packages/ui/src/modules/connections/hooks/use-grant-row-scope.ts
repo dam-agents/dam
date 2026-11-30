@@ -17,7 +17,7 @@ export function useGrantRowScope(
       actsAsItself: grants.get(connection.id)?.scope !== undefined,
       ...(onEdit && {
         onEdit: () => onEdit(connection),
-        editLabel: "Access",
+        editLabel: "Change",
       }),
     };
   };
