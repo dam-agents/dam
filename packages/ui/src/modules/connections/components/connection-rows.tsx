@@ -9,7 +9,6 @@ import { ParentConnectionBlock } from "./parent-connection-block.js";
 
 interface Props extends ConnectionRowControls {
   connections: readonly ConnectionView[];
-  onNewChild?: (parent: ConnectionView) => void;
   cards?: boolean;
   held?: boolean;
 }
@@ -17,7 +16,6 @@ interface Props extends ConnectionRowControls {
 // UNIT_BOUNDARY_DESCRIPTION: one provider's connections, each GitHub sign-in or GitHub App installation as a card of the connections made from it. With cards, every other connection is a card of one row and no header, since an agent holds it directly; without, it is a row of the list it sits in. A connection whose sign-in or installation is not in the list is an ordinary connection. With held, the list is what one Agent holds, so each entry is a row of its own, a sign-in or installation included: the row says what the Agent reaches through it.
 export function ConnectionRows({
   connections,
-  onNewChild,
   cards = false,
   held = false,
   ...controls
@@ -36,7 +34,6 @@ export function ConnectionRows({
         parent={connection}
         title={titles.get(connection.id) ?? connection.name}
         childConnections={children}
-        onNewChild={onNewChild && (() => onNewChild(connection))}
         {...controls}
       />
     ) : cards ? (

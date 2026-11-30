@@ -271,4 +271,29 @@ describe("adding a GitHub sign-in to an Agent", () => {
     expect(onGrantFull).toHaveBeenCalledOnce();
     expect(server.saved).toEqual([]);
   });
+
+  // TEST_SCENARIO: a starter kit's setup chooses what an Agent that does not exist yet reaches. The dialog hands the choice to the setup and sends nothing to the server, since there is no Agent to grant to yet; the setup grants the account with that choice when it creates the Agent.
+  it("hands the choice to a setup whose agent does not exist yet", async () => {
+    const chosen: unknown[] = [];
+    const onGrantFull = vi.fn();
+    act(() =>
+      root.render(
+        createElement(GrantGithubScopeDialog, {
+          agent: { id: "", name: "the new agent" },
+          connection: SIGN_IN,
+          onGrantFull,
+          onChoose: (scope) => chosen.push(scope),
+          onClose: () => {},
+        }),
+      ),
+    );
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+      "What the new agent reaches on GitHub",
+    );
+    act(() => byTestId("grant-github-scope-full-access")!.click());
+    await act(async () => byTestId("grant-github-scope-submit")!.click());
+    expect(chosen).toEqual([null]);
+    expect(onGrantFull).not.toHaveBeenCalled();
+    expect(server.saved).toEqual([]);
+  });
 });

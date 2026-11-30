@@ -76,7 +76,7 @@ export function templateFormDefaults(
       nameRule?.taken ?? new Set(),
     ),
     overrideDefaults: false,
-    access: "narrowed",
+    access: "later",
     fields,
   };
 }
