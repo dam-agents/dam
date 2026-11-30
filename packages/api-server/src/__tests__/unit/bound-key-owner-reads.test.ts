@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: a key bound to some Agents, such as the key an Agent acts as itself with, reads only those Agents. A read across the owner's Agents or of the owner's own data refuses it before the service is reached, while the owner's own calls go through; the artifact library reads refuse a key bound to several Agents, which has no one Agent to read as.
+// TEST_OVERVIEW: a key bound to some Agents, such as the key an Agent acts as itself with, reads only those Agents. A read across the owner's Agents or of the owner's own data refuses it before the service is reached, while the owner's own calls go through; the artifact library reads go through to a library scoped to the key's Agents.
 import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
@@ -71,16 +71,12 @@ describe("a key bound to one agent", () => {
     expect(artifactLibrary.listFolders).toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the library's list answers a key bound to one agent (the library is scoped to that agent's artifacts when it is built), and refuses a key bound to several.
-  it("lists artifacts for one agent, and refuses a key bound to several", async () => {
-    const one = setup(boundTo(["agent-a"]));
-    await one.caller.artifactLibrary.list();
-    expect(one.artifactLibrary.list).toHaveBeenCalled();
-
-    const several = setup(boundTo(["agent-a", "agent-b"]));
-    await expect(several.caller.artifactLibrary.list()).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    expect(several.artifactLibrary.list).not.toHaveBeenCalled();
+  // TEST_SCENARIO: the library's reads answer a key bound to one agent or to several: the library is built scoped to the key's agents, so the router lets the read through and the scope decides what it returns.
+  it("lets the library's reads through to the scoped library", async () => {
+    for (const agentIds of [["agent-a"], ["agent-a", "agent-b"]]) {
+      const { caller, artifactLibrary } = setup(boundTo(agentIds));
+      await caller.artifactLibrary.list();
+      expect(artifactLibrary.list).toHaveBeenCalled();
+    }
   });
 });

@@ -15,6 +15,7 @@ import {
   connectionGrantProvisioner,
   inheritanceOf,
 } from "../../../modules/agents/index.js";
+import { artifactScopeOf } from "../../../modules/artifact-library/index.js";
 import { composeAssistantsForOwner } from "../../../modules/assistants/index.js";
 import { assistantProvisioningGuard } from "../../../modules/assistants/services/provisioning-guard-instance.js";
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
@@ -687,11 +688,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         contributionsProgress.progress(agentId).then((p) => p.settled),
       hiddenHarnesses: async () => hiddenHarnessesFor(await features.flags()),
     });
-    /* UNIT_BOUNDARY_DESCRIPTION: a key bound to one Agent reads the artifacts that Agent published and no other; the owner, and a key bound to every Agent, read the whole library. */
+    const scope = artifactScopeOf(user.agentIds);
     const artifactLibrary = artifactLibraryFor(user.sub, surface, {
-      ...(user.agentIds !== "*" && user.agentIds.length === 1
-        ? { scope: { kind: "agent" as const, agentId: user.agentIds[0]! } }
-        : {}),
+      ...(scope ? { scope } : {}),
       agentExists,
       validateChoice: (agentId, pair, references) =>
         harnessConfig.validateChoice(agentId, pair, references),
