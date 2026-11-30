@@ -362,13 +362,11 @@ When a run fails because the agent has no model provider that serves it, run `da
 dam agent avatars
 dam agent update my-agent --name "Release helper"
 dam agent update my-agent --avatar compass
-dam agent update my-agent --avatar-file ./logo.png
 dam agent update my-agent --avatar-default
 ```
 
 - `dam agent avatars` lists the built-in characters and which ones the user unlocked; a character unlocks when the user finishes a Getting Started task in the web app.
-  `--avatar` takes an unlocked character, or one emoji.
-- An emoji (`--avatar 🦊`) and an image (`--avatar-file`, a JPG or PNG of at most 2 MB) need custom avatars, which `dam agent avatars` shows as on or off; the user turns them on under Features in the web app's settings.
+  `--avatar` takes an unlocked character; the built-in characters are the only avatars there are.
 - `--avatar-default` goes back to the character picked from the user and the agent's name.
 - `dam agent create` takes the same avatar flags, and `dam agent get` shows the avatar.
 

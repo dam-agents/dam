@@ -1,6 +1,6 @@
 # Runtime delivery and the runtime channel
 
-Last verified: 2026-11-12
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -65,7 +65,7 @@ The events queued behind it wait too: a workspace mutation whose handler fails *
 The report is announced as an agent change the moment it lands — through the outcome-handler seam the schedules share, which isolates each kind's reactions so one that fails cannot silence the rest — so a watching UI shows the failure while the platform is still retrying, not only once it has given up.
 The agent view surfaces the newest failure per workspace kind: its error, its place in the attempt budget, whether the platform has given up.
 The chat names the reason and, while the retries last, the attempt it is on, so a step with minutes of budget left does not read as hung; past that it offers a retry that queues the same step again.
-A clean settle clears the error and is announced the same way, since no Agent resource changed behind it.
+A clean settle clears the error and is announced the same way, since no Agent's definition changed behind it.
 
 Because a pending workspace mutation blocks the agent, its delivery is bounded rather than open-ended: the cron sweep keeps re-enqueuing the agent while the per-event attempt budget lasts, and once it is exhausted the worker stamps the event dispatched with a recorded error.
 A workspace-mutating kind the agent's runtime does not advertise is stamped the same way at dispatch time — capability filtering would drop it from every payload, so it could never settle.
@@ -334,9 +334,9 @@ A scheduled job runs every minute and does two things:
 ### Reading agent running-state
 
 Both readers — the delivery worker before it dispatches, and the cron sweep before it re-enqueues — ask the agents subsystem whether the Agent is Ready.
-That answer comes from its watch-backed read cache, falling back to a live read of the Agent resource while the watch is unsynced ([agent-lifecycle](agent-lifecycle.md)).
+That answer comes from its cached view of the fleet, falling back to a live read while that cache is unsynced ([agent-lifecycle](agent-lifecycle.md)).
 So each read can still fail or hang on its own: the sweep bounds how many it has in flight at once, puts a deadline on each, and distinguishes a failed read from a negative one.
-While the watch is unsynced every read is a live one, and a tick scans every pending row, so the sweep stops asking once a full round of reads has failed with none succeeding in between, and calls the remaining rows unknown — the fallback costs one round of reads per tick rather than one per row.
+While the cache is unsynced every read is a live one, and a tick scans every pending row, so the sweep stops asking once a full round of reads has failed with none succeeding in between, and calls the remaining rows unknown — the fallback costs one round of reads per tick rather than one per row.
 
 ### Redis-down behavior
 

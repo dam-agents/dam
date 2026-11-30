@@ -84,7 +84,7 @@ export const connectionsRouter = t.router({
       );
     }),
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the person's own create of the Connection that drives this install, one per owner: the api-server mints its key, and the install's flag decides whether they are offered it at all. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the person's own create of the Connection that drives this install, one per owner: the api-server mints its key, and answers with the Connection they already hold if there is one. */
   createDam: manageCredentialsProcedure.mutation(({ ctx }) =>
     ctx.connections.ensureDamConnection().then((id) => ({ id })),
   ),

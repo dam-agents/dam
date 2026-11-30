@@ -106,8 +106,6 @@ import {
   createIdleOverrideSweep,
   agentServiceIsIdle,
   createAvatarImagesRepository,
-  MAX_AVATAR_BYTES,
-  storeAvatarImage,
   sweepAvatarImages,
   startWaitOf,
 } from "./modules/agents/index.js";
@@ -827,11 +825,6 @@ export async function bootstrap() {
     sourceForEntry: kitSourceForEntry,
     appVersion: config.appVersion,
     scanSkills: scanKitSkills,
-    avatar: {
-      maxBytes: MAX_AVATAR_BYTES,
-      store: (bytes, ownerSub) =>
-        storeAvatarImage(createAvatarImagesRepository(db), bytes, ownerSub),
-    },
   });
   const userDirectory = createKeycloakUserDirectory({
     keycloakUrl: config.keycloakUrl,
@@ -980,13 +973,10 @@ export async function bootstrap() {
       },
     });
   await periodicJobs.register("avatar-images-sweep", 3_600_000, async () => {
-    const agents = await agentsRepo.list();
-    const kits = await resolvedCatalog.list();
-    const removed = await sweepAvatarImages(createAvatarImagesRepository(db), [
-      ...agents.map((a) => a.spec.avatar),
-      ...kits.map((k) => k.kit.avatar),
-      ...(await loginTestimonials.photoIds()).map((id) => `image:${id}`),
-    ]);
+    const removed = await sweepAvatarImages(
+      createAvatarImagesRepository(db),
+      await loginTestimonials.photoIds(),
+    );
     if (removed > 0) getLogger().info({ removed }, "avatar_images.swept");
   });
   const sessionPresence = createSessionPresence(liveAgentsRepo, sharedRedis);
@@ -1311,15 +1301,7 @@ export async function bootstrap() {
     },
   });
   const featuresRepo = createFeaturesRepository(db);
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner is offered the Connection that drives this install, for every composition root that needs it — the per-request one in the tRPC context, and this one, which feeds the harness grant provisioner and so an Agent that spawns another: the install's mode decides, and in `user` the person's own switch. */
-  const damConnectionOfferedFor = async (ownerId: string): Promise<boolean> => {
-    const mode = config.featureModes.damConnection;
-    if (mode === "on") return true;
-    if (mode !== "user") return false;
-    const stored = await featuresRepo.listEnabled(ownerId);
-    return stored.damConnection === true;
-  };
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner may set a Connection to need approval for its tool calls, read the same way for this composition root. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner may set a Connection to need approval for its tool calls, read for this composition root, which feeds the harness grant provisioner and so an Agent that spawns another. */
   const toolApprovalOfferedFor = async (ownerId: string): Promise<boolean> => {
     const mode = config.featureModes["mcp-tool-approval"];
     if (mode === "on") return true;
@@ -1357,7 +1339,6 @@ export async function bootstrap() {
       harnesses: harnessCatalog,
       providerModelCatalog: connectionsBoot.providerModelCatalog,
       damKey: damKeyFor(ownerId),
-      damConnectionOffered: () => damConnectionOfferedFor(ownerId),
       toolApprovalOffered: () => toolApprovalOfferedFor(ownerId),
       mcpToolLister: connectionsBoot.mcpToolLister,
     });
@@ -1810,13 +1791,10 @@ export async function bootstrap() {
     (await invocationDriverResolution.resolveRoot(agentId)) ?? agentId;
 
   const assistantsRepo = createAssistantsRepository(db);
-  /* UNIT_BOUNDARY_DESCRIPTION: the assistant's "used" mark follows the install's mode, so an install that offers no assistants writes nothing for any session report. */
   const { sessionDirectory, retentionTick: sessionDirectoryRetentionTick } =
     composeSessionDirectory(
       db,
-      config.featureModes.dambledore === "off"
-        ? undefined
-        : createAssistantUsageMarker({ repo: assistantsRepo }),
+      createAssistantUsageMarker({ repo: assistantsRepo }),
     );
   const spend = composeSpendSystem({
     db,
@@ -2032,7 +2010,6 @@ export async function bootstrap() {
   const brandIcon = createBrandIconRoutes();
   const agentFavicon = createAgentFavicon({
     getAgent: (id, owner) => agentsRepo.get(id, owner),
-    loadImage: createAvatarImagesRepository(db).load,
   });
   const shareHostGate = createByLinkHostGate(
     shareSignIns.map((signIn) => ({
@@ -2079,7 +2056,6 @@ export async function bootstrap() {
       ? createImgbbAgentIcons({
           apiKey: config.imgbbApiKey,
           store: createPublicImageUrlsRepository(db),
-          loadImage: createAvatarImagesRepository(db).load,
         })
       : null;
   void agentIcons?.warm();

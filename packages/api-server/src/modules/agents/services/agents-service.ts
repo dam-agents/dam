@@ -1,4 +1,4 @@
-import { avatarCharacter } from "api-server-api/avatar/svg";
+import { avatarCharacter, isAvatarCharacter } from "api-server-api/avatar/svg";
 import {
   DEFAULT_TEMPLATE_ID,
   RETIRED_TEMPLATE_HARNESS,
@@ -673,7 +673,6 @@ export function createAgentsService(deps: {
     resolveSpecGrants(sel: {
       connectionIds: string[];
       providerConnectionId?: string;
-      platform?: boolean;
     }): Promise<{ grantedConnectionIds: string[] }>;
     defaultProviders(
       connectionIds: string[],
@@ -688,7 +687,7 @@ export function createAgentsService(deps: {
     }>;
     applyAfterCreate(
       agentId: string,
-      sel: { connectionIds: string[]; platform?: boolean },
+      sel: { connectionIds: string[] },
     ): Promise<void>;
     /* UNIT_BOUNDARY_DESCRIPTION: the harnesses of the catalog each of the given model-provider Connections runs, in catalog order; a Connection that is no provider is absent. */
     providerHarnesses(
@@ -1651,8 +1650,6 @@ export function createAgentsService(deps: {
           ]),
         ),
         providerConnectionId,
-        /* UNIT_BOUNDARY_DESCRIPTION: a create the platform makes for the person, not one they asked for, so a grant it carries is not held to the flag that offers that Connection to people. */
-        ...(input.platformGrants ? { platform: true as const } : {}),
       };
       if (input.providerConnectionId && !deps.grantProvisioner) {
         throw new TRPCError({
@@ -1900,7 +1897,10 @@ export function createAgentsService(deps: {
         if (input.name !== undefined && input.name !== current.name) {
           renamed = true;
           await assertNameFree(input.name, current.owner, input.id);
-          if (input.avatar === undefined && !current.spec.avatar)
+          if (
+            input.avatar === undefined &&
+            !isAvatarCharacter(current.spec.avatar)
+          )
             keptAvatar = avatarCharacter(
               undefined,
               current.owner ?? "",

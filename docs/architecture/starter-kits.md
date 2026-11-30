@@ -1,6 +1,6 @@
 # Starter Kits
 
-Last verified: 2026-11-23
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -109,13 +109,10 @@ flowchart LR
 - **Kit Default Model** — optional `defaultModel`: the model the kit's job needs the Agent itself to run on, named the way the model is known whatever provider serves it (`claude-opus-5` for IBM's `aws/claude-opus-5`).
   The create stamps it on the Agent, and the [conversion](harness-config.md#conversion-of-an-old-default) saves it as the Agent's chat default when the granted provider lists it, so the kit's onboarding turn runs on it; a model that provider does not list leaves the conversion to the image's preset, and the owner changes the default afterwards like any other.
   A kit that names no model gets the conversion alone.
-  The value is a model id — letters, digits and `.` `_` `-` `/` `:` `[` `]`, at most 128 characters — because a kit repository is outside the platform's trust boundary and the value becomes an annotation on the Agent.
-- **Avatar** — optional: the avatar an Agent created from the kit starts with ([agent avatars](agent-avatars.md)).
-  `avatar` names a built-in character (`avatar: shield`), an emoji (`avatar: "emoji:🛡️"`), or an image file in the kit repository (`avatar: {path: avatar.png}`, relative to `kit.yaml`).
-  The refresh reads the file at the kit's resolved commit, takes it only as a JPG or PNG of at most 2 MB, as the upload does, and stores it as an uploaded avatar; the resolved kit then carries `image:<id>`, and the hourly sweep keeps every image a resolved kit names.
-  A built-in kit ships the file in the chart, which puts a PNG or JPG into the catalog ConfigMap as binary data, so it must stay small: a ConfigMap holds at most 1 MiB.
-  A file the refresh cannot use leaves the kit listed with no avatar, and a log line says why; a stored `image:<id>` in `kit.yaml` is refused, because it names a row of one install only.
-  The apply form starts from the kit's avatar; an emoji or image needs the `custom-avatars` feature, and without it the form starts from the generated character, as for any kit with no avatar.
+  The value is a model id — letters, digits and `.` `_` `-` `/` `:` `[` `]`, at most 128 characters — because a kit repository is outside the platform's trust boundary and the value is recorded on the Agent.
+- **Avatar** — optional: the built-in character an Agent created from the kit starts with ([agent avatars](agent-avatars.md)).
+  `avatar` names one of the eight characters (`avatar: shield`); a kit that still declares a removed `emoji:` value or an image file keeps loading, with no avatar, so removing custom avatars never takes a kit out of a catalog.
+  The apply form starts from the kit's avatar, and the owner may pick another before applying.
   The avatar applies at create only: a Kit Update does not change the Agent's avatar.
 - **Own image** — optional.
   A kit for a workload baked into a custom image (the research frameworks) names the image itself — an OCI reference, the harness family inside it, and the providers it can run on — and its sessions have no harness choice.
@@ -147,7 +144,7 @@ flowchart LR
   The kit modal lists them under **Login items** with their command, and the catalog card counts them, so the owner sees what will run in the background before create.
 - **Knowledge Base Kit** — optional `knowledgeBase.shareRoots`: a kit may declare that what it creates publishes a [knowledge base](knowledge-bases.md), naming the workspace paths its shares expose.
   The apply stamps those roots on the Agent and nothing else changes: the toolkit is the kit's `seed`, the bootstrap its `install` run from that checkout, the first session its `onboarding`, so a knowledge base is a regular kit that declares one capability.
-  No Kind marker is stamped — an agent created this way is badged by its kit like any other, and the sharing surfaces read the roots off the agent instead of asking which template built it; an agent stamped before kits keeps the old kind and template annotations and the roots that template always had.
+  No Kind marker is stamped — an agent created this way is badged by its kit like any other, and the sharing surfaces read the roots off the agent instead of asking which template built it; an agent stamped before kits keeps the old kind and template markers and the roots that template always had.
   The two knowledge kits (LLM Wiki, Plain Wiki) live in the toolkit repositories they install and are reached through the curated catalog, and run on the default Template.
   A knowledge base is set up by asking its owner what it is for and what to read first, so such a kit ships an `ONBOARDING.md` and names no onboarding command: the briefing then opens on that file once `install` has run, and the intake is reported as a checklist.
   A bare command cannot do that job — it is stamped onboarded at create and has nothing to report with.
@@ -178,18 +175,18 @@ flowchart LR
   **What the session opens with is the kit's `onboarding` field**: absent, the platform-composed briefing (follow `ONBOARDING.md` when the kit has a seed, ask the user what to work on otherwise); `prompt`, that text in place of the default instruction; `command`, a harness command the kit names and the platform spells for the agent's harness (`/setup`, `/prompts:setup` on Codex) — a mechanical trigger, so a kit that needs its first turn to ask the user for something declares none and ships `ONBOARDING.md`; `false`, no event and no session — the agent starts idle the way a Template-created one did.
 - **Kit Onboarding State** — onboarding is a **gate composed on top of the initialization session**, not the session itself: the session is the mechanism every platform-created agent shares; the gate is the kit-only hold on schedules, the tools that report progress and completion, and the UI state that shows them.
   An Agent created from a kit is **not fully configured** until its onboarding turn says otherwise.
-  The onboarding prompt tells the agent to call the `mark_onboarding_complete` platform MCP tool once the configuration is genuinely in place, and the api-server stamps the completion time as an annotation on the Agent.
+  The onboarding prompt tells the agent to call the `mark_onboarding_complete` platform MCP tool once the configuration is genuinely in place, and the api-server records the completion time on the Agent.
   The stamp is announced on the owner's live channel as an agents hint — the one a create or a runtime hello raises — so an open UI drops the Onboarding tag at once rather than on its next incidental refresh.
-  **The tools are registered only while onboarding is pending** — the same null-gating the knowledge-base tools use — so they cost an agent nothing in context for the rest of its life, and the check is free because the agent resolution that authenticates every MCP session already reads the Agent's annotations.
+  **The tools are registered only while onboarding is pending** — the same null-gating the knowledge-base tools use — so they cost an agent nothing in context for the rest of its life, and the check is free because the agent resolution that authenticates every MCP session already reads the Agent's record.
   They disappear at the session's next roll-over after completion, bounded by the session TTL; the mark is idempotent, so a stale session calling it changes nothing.
   The state says **the agent has not yet reported itself set up**, and is not derived from what the apply happened to create: a kit that declares no schedules — both knowledge kits — still wears the tag and still gets the tools, because what the checklist reports is the conversation with the user, which such a kit has like any other.
   The hold is what *follows* from the state for an agent that has schedules, so the briefing's release paragraph says what is true for the agent in front of it — the schedules are held, or the tag stays until it is released.
   An Agent is **stamped onboarded at create** only when no briefing opens: a kit that opted out (`onboarding: false` — every built-in workload kit, whose brief is the user's first prompt rather than an intake), or one whose onboarding is a bare harness command.
   That last one is a mechanical trigger with nothing to read, so it can never be asked for the release; leaving it pending would hold its schedules for good.
   Such an agent never wears the tag and never sees the tools.
-  Re-running onboarding, when that surface exists, means clearing the annotation — which re-registers the tools on the next session.
+  Re-running onboarding, when that surface exists, means clearing the stamp — which re-registers the tools on the next session.
   Until then the scheduler **holds every recurring schedule on that agent** — a one-time schedule is not held, since skipping its only occurrence would lose it ([schedules](schedules.md#one-time-schedules)): the occurrence is skipped, the next one is computed and queued as normal, and the schedule records `held: onboarding not complete` as its last result — so a half-configured agent never does the wrong work on a cadence, and the cadence itself is not lost.
-  The state is an annotation rather than a status condition because the api-server writes it and the controller never reconciles on it — `status` documents the controller as its sole writer.
+  The state sits in the api-server's own record rather than among the controller's observations, because the controller never reconciles on it.
   **Progress is the agent's to report.** The briefing has it open with `set_onboarding_checklist` — what it needs *from the user*, one step per value only they can supply, decision only they can make or action only they can take; never the agent's own work — which it may call again to add, rename or drop steps as the conversation evolves, and tick each with `complete_onboarding_step` as the user supplies it.
   The checklist lives on the agent's row, written only through these tools; every write raises the same agent-change hint as the stamp.
   The platform verifies no step — only the completion stamp gates schedules — so the checklist has the standing of the agent's own word, the same standing `mark_onboarding_complete` has.
@@ -207,7 +204,7 @@ Apply — the `create` procedure of the starter-kits router, since tRPC reserves
 1. Resolve the kit at the catalog's pin.
    Use the kit's own image when it brings one, otherwise the Template the caller names, else the plain create's default Template.
 2. Check every required Connection Requirement against the templates of the connections the user granted; refuse before anything is created.
-3. Create the Agent through the plain create — from the kit's image, else the Template the input names or the default one — with the grants, the kit's fixed env and egress preset, the Kit Version stamped as a create-time annotation, the declared share roots when the kit declares a knowledge base, and the kit's `seed` as the workspace seed ([agent-lifecycle](agent-lifecycle.md#create)).
+3. Create the Agent through the plain create — from the kit's image, else the Template the input names or the default one — with the grants, the kit's fixed env and egress preset, the Kit Version stamped on the Agent at create, the declared share roots when the kit declares a knowledge base, and the kit's `seed` as the workspace seed ([agent-lifecycle](agent-lifecycle.md#create)).
    The seed is a fixed part of the kit: the kit modal shows it but offers no way to drop it, and apply takes no input that would, because the definition's instructions, scripts and `ONBOARDING.md` are what the kit exists to provide — an Agent created without them cannot run the kit's setup.
    The kit's egress rules are written next, then a kit with an `install` command queues it as a `workspace-command` event, ahead of everything below, and a kit with Startup Items queues them as a `startup-items` event behind it.
 4. Create the declared schedules, toggling suggested ones off; bind each Slack channel given, under the person's own [membership check](channels.md).
@@ -263,7 +260,7 @@ No admin is involved and no catalog changes.
   The modal shows a linked kit's install command and environment values in full, never clamped, since they are what the user is asked to check.
 - **Kit Updates work as for a catalog kit**, because detection follows the Seed Stamp, not the catalog ([below](#kit-update)).
   With no catalog row to compare against, the update's briefing covers the definition only.
-  A kit's avatar image is not stored for a Linked Kit, since no row would keep it from the sweep; the kit keeps the default avatar, and an avatar character still applies.
+  A Linked Kit's avatar character applies as a catalog kit's does.
 
 ## Kit Update
 

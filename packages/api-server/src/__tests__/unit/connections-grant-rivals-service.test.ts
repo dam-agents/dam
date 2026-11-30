@@ -98,7 +98,6 @@ function setup(
   const fanOut = vi.fn(async () => {});
   const service = createConnectionsService({
     parentOf: noConnectionsParent,
-    damConnectionOffered: async () => true,
     toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },

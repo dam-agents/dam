@@ -24,7 +24,6 @@ const PUBLIC_ONLY = createGitHosts();
 const NO_CATALOG_FILES: CatalogSource = {
   locator: LINKED_KIT_CATALOG,
   readText: async () => null,
-  readBytes: async () => null,
 };
 
 /**
@@ -35,12 +34,9 @@ const NO_CATALOG_FILES: CatalogSource = {
  * commit the link resolved to, and creating the agent reads that same commit
  * again rather than trusting what the browser sends back. Only public GitHub
  * is read, for the kit and its seed alike — the install's enterprise
- * credential is never spent on a URL a user typed. A kit's avatar image is not
- * stored, because nothing would ever sweep it.
+ * credential is never spent on a URL a user typed.
  */
-export function createLinkedKits(
-  deps: Omit<KitResolverDeps, "avatar">,
-): LinkedKits {
+export function createLinkedKits(deps: KitResolverDeps): LinkedKits {
   const resolver = createKitResolver(deps);
   return {
     async read(url, commit) {

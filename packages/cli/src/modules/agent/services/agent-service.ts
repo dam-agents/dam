@@ -46,9 +46,6 @@ export interface AgentService {
   unlockedCharacters(): Promise<
     Result<readonly string[], TransportError | AuthRequiredError>
   >;
-  customAvatarsEnabled(): Promise<
-    Result<boolean, TransportError | AuthRequiredError>
-  >;
 }
 
 export function createAgentService(deps: { trpc: TrpcClient }): AgentService {
@@ -110,11 +107,6 @@ export function createAgentService(deps: { trpc: TrpcClient }): AgentService {
         (await deps.trpc.gettingStarted.progress.query()).unlocks.map(
           (u) => u.character,
         ),
-      );
-    },
-    async customAvatarsEnabled() {
-      return trpcCall(
-        async () => (await deps.trpc.features.flags.query())["custom-avatars"],
       );
     },
   };
