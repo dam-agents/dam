@@ -125,6 +125,7 @@ export function useDeleteAgent() {
     },
     onSuccess: (_data, variables) => {
       useStore.getState().clearAgentDrafts(variables.id);
+      useStore.getState().forgetAgentPanels(variables.id);
     },
     meta: {
       ...invalidatesAgentsAndBudget,
@@ -330,6 +331,9 @@ export function useLeaveAgent() {
       const left = await api.agents.leave.mutate({ id });
       useStore.getState().markAgentDeparted(id, `You left ${left.name}.`);
       return left;
+    },
+    onSuccess: (_data, { id }) => {
+      useStore.getState().forgetAgentPanels(id);
     },
     meta: {
       ...invalidatesAgentsList,

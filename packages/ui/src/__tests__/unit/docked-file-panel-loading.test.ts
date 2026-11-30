@@ -23,7 +23,7 @@ vi.mock("../../store.js", () => ({
       setDock: state.setDock,
       setOpenFileEdit: vi.fn(),
       setSidePanelTab: vi.fn(),
-      setFilesSectionOpen: vi.fn(),
+      setAgentSection: vi.fn(),
       setMobileScreen: vi.fn(),
       confirmDockDiscard: async () => true,
       showConfirm: async () => true,

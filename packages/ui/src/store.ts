@@ -51,6 +51,10 @@ import {
 } from "./modules/sessions/lib/draft-snapshot.js";
 import { removeAllUndelivered } from "./modules/sessions/lib/undelivered-store.js";
 import {
+  type AgentPanelsSlice,
+  createAgentPanelsSlice,
+} from "./modules/sessions/store/agent-panels.js";
+import {
   createPermissionsSlice,
   type PermissionsSlice,
 } from "./modules/sessions/store/permissions.js";
@@ -78,6 +82,7 @@ export type PlatformStore = DialogSlice &
   GettingStartedSlice &
   ProcessesSlice &
   SidePanelSlice &
+  AgentPanelsSlice &
   SpendSlice &
   AgentSettingsSlice &
   OwnerQuestionsSlice;
@@ -97,6 +102,7 @@ export const useStore = create<PlatformStore>()((...a) => ({
   ...createGettingStartedSlice(...a),
   ...createProcessesSlice(...a),
   ...createSidePanelSlice(...a),
+  ...createAgentPanelsSlice(...a),
   ...createSpendSlice(...a),
   ...createAgentSettingsSlice(...a),
   ...createOwnerQuestionsSlice(...a),

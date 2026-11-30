@@ -14,6 +14,7 @@ import {
   sidePanelMinWidth,
   visibleSidePanelTab,
 } from "../../modules/sessions/lib/side-panel.js";
+import { createAgentPanelsSlice } from "../../modules/sessions/store/agent-panels.js";
 import { createSidePanelSlice } from "../../modules/sessions/store/side-panel.js";
 import type { PlatformStore } from "../../store.js";
 
@@ -55,6 +56,7 @@ function panelStore() {
         ...createArtifactsSlice(...a),
         ...createBrowserSlice(...a),
         ...createSidePanelSlice(...a),
+        ...createAgentPanelsSlice(...a),
       }) as PlatformStore,
   );
 }
