@@ -1711,11 +1711,7 @@ export function createConnectionsService(deps: {
       ownedById,
       opts.scopes,
     );
-    const heldScoped = new Set(
-      beforeGrants
-        .filter((g) => g.derivedKey !== null)
-        .map((g) => g.connectionId),
-    );
+    const touched = new Set(issued.keys());
     const starting = await initialAccessFor(owned, agentId);
     const restamped = new Set<string>();
     for (const id of desiredFrom([...before])) {
@@ -1725,8 +1721,6 @@ export function createConnectionsService(deps: {
       restamped.add(id);
     }
     let grantedNew: string[] = [];
-    const scopedRevoked: string[] = [];
-    const scopeCleared: string[] = [];
 
     let applied: string[] = [];
     try {
@@ -1786,23 +1780,21 @@ export function createConnectionsService(deps: {
           );
         }
         grantedNew = toGrant;
-        if (opts.scopes)
-          for (const held of current) {
-            if (!desiredIds.has(held.connectionId)) continue;
-            const scope = opts.scopes.get(held.connectionId) ?? null;
-            if (sameScope(scope, held.scope)) continue;
-            const derivedKey = issued.get(held.connectionId) ?? null;
-            await deps.repo.setGrantScope(
-              held.connectionId,
-              agentId,
-              scope && derivedKey ? scope : null,
-              scope ? derivedKey : null,
-            );
-            if (scope === null && held.derivedKey !== null)
-              scopeCleared.push(held.connectionId);
-          }
+        for (const held of current) {
+          const scope = opts.scopes?.get(held.connectionId);
+          const derivedKey = issued.get(held.connectionId);
+          if (!scope || !derivedKey || !desiredIds.has(held.connectionId))
+            continue;
+          if (sameScope(scope, held.scope)) continue;
+          await deps.repo.setGrantScope(
+            held.connectionId,
+            agentId,
+            scope,
+            derivedKey,
+          );
+        }
         for (const id of toRevoke) {
-          if (scopedGrants.has(id)) scopedRevoked.push(id);
+          if (scopedGrants.has(id)) touched.add(id);
           await deps.repo.revoke(id, agentId);
         }
 
@@ -1825,8 +1817,7 @@ export function createConnectionsService(deps: {
         });
       });
     } catch (err) {
-      for (const id of issued.keys())
-        if (!heldScoped.has(id)) await removeAgentDerived(id, agentId);
+      await releaseUnnamed(agentId, touched);
       throw err;
     }
     for (const id of grantedNew) {
@@ -1834,13 +1825,23 @@ export function createConnectionsService(deps: {
       if (!restamped.has(id) && access && limitsToolCalls(access))
         await restampBeforeLimiting(id);
     }
-    for (const id of [...scopedRevoked, ...scopeCleared])
-      await removeAgentDerived(id, agentId);
-    const appliedIds = new Set(applied);
-    for (const id of issued.keys())
-      if (!appliedIds.has(id) && !heldScoped.has(id))
-        await removeAgentDerived(id, agentId);
+    await releaseUnnamed(agentId, touched);
     await mirrorToChildren(agentId, applied);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: after a set of grants is written, or fails, the derived credential of each Connection it touched goes unless the Agent's grant of that Connection names one. It reads the grants as they are, so it holds whichever step the set reached. */
+  async function releaseUnnamed(
+    agentId: string,
+    connectionIds: ReadonlySet<string>,
+  ): Promise<void> {
+    if (connectionIds.size === 0) return;
+    const named = new Set(
+      (await deps.repo.listAgentGrants(agentId))
+        .filter((g) => g.derivedKey !== null)
+        .map((g) => g.connectionId),
+    );
+    for (const id of connectionIds)
+      if (!named.has(id)) await removeAgentDerived(id, agentId);
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the derived credential each scoped grant of a set will name, issued before the Agent's grants are written, so a grant is never written without the credential its scope needs. Only a Connection the set holds and the owner owns gets one; an unowned one is refused with the rest of the set, under the lock. */
@@ -1861,7 +1862,7 @@ export function createConnectionsService(deps: {
     return issued;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent, and a scope the parent clears is cleared on the child too. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent. A set never takes a scope away: a child with a scope keeps it when its parent has none, since giving an Agent its owner's access again is the owner's act on that Agent alone. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
   async function mirrorToChildren(
     agentId: string,
     set: readonly string[],
@@ -2429,7 +2430,7 @@ export function createConnectionsService(deps: {
     await removeAgentDerived(conn.id, agentId);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a child's grant of a Connection carries its parent's scope, so a change of the parent's scope reaches every child that took connections from it, kept in step or given a list, and through each its own children. A child that does not hold the Connection is skipped. A child that cannot take the change makes the call fail, so the owner sees that a child still holds what the parent no longer does. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a child's grant of a Connection carries its parent's scope, so a change of the parent's scope reaches every child that took connections from it, kept in step or given a list, and through each its own children. Clearing the parent's scope reaches no child: a child keeps the scope it has until the owner clears it on that child. A child that does not hold the Connection is skipped. A child that cannot take the change makes the call fail, so the owner sees that a child still holds what the parent no longer does. */
   async function scopeChildren(
     conn: Connection,
     agentId: string,
@@ -2437,7 +2438,7 @@ export function createConnectionsService(deps: {
     owned: ReadonlySet<string>,
     seen: Set<string>,
   ): Promise<void> {
-    if (!deps.connectionChildren) return;
+    if (!deps.connectionChildren || scope === null) return;
     for (const child of await deps.connectionChildren(agentId)) {
       if (seen.has(child)) continue;
       seen.add(child);

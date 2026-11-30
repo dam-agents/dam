@@ -927,10 +927,10 @@ describe("an agent's own scope on the platform connection", () => {
     expect(keys.revoked).toContain(keys.agentIssued[0]);
   });
 
-  // TEST_SCENARIO: a child that mirrors its parent's connections takes the parent's scope with them. While the parent acts as itself the child does too, with a key of its own, never the parent's and never the connection's own; when the parent's scope is cleared the child's is cleared, and its key is revoked.
+  // TEST_SCENARIO: a child that mirrors its parent's connections takes the parent's scope with them: while the parent acts as itself the child does too, with a key of its own, never the parent's and never the connection's own.
   it("passes a scoped grant on to a mirroring child with the same scope", async () => {
     const children: Record<string, string[]> = { "agent-1": ["child-1"] };
-    const { svc, store, keys, id } = await optedIn({
+    const { svc, store, id } = await optedIn({
       mirroredChildren: async (agentId) => children[agentId] ?? [],
       connectionChildren: async (agentId) => children[agentId] ?? [],
     });
@@ -948,16 +948,50 @@ describe("an agent's own scope on the platform connection", () => {
       "agent-1",
       "child-1",
     ]);
-    const childKey = keys.agentIssued[1];
+  });
 
+  // TEST_SCENARIO: widening never reaches a child. When the owner gives the parent its owner's access again, the child still acts as itself, with its key live, until the owner clears the child's own scope.
+  it("leaves a child acting as itself when its parent's scope is cleared", async () => {
+    const children: Record<string, string[]> = { "agent-1": ["child-1"] };
+    const { svc, store, keys, id } = await optedIn({
+      mirroredChildren: async (agentId) => children[agentId] ?? [],
+      connectionChildren: async (agentId) => children[agentId] ?? [],
+    });
+    await svc.setAgentConnections("child-1", [id]);
+    await svc.setGrantScope({
+      agentId: "agent-1",
+      connectionId: id,
+      scope: SCOPE,
+    });
+    const childKey = keys.agentIssued[1]!;
     await svc.setGrantScope({
       agentId: "agent-1",
       connectionId: id,
       scope: null,
     });
-    expect(store.grants.has(`${id}|child-1`)).toBe(true);
-    expect(store.grantScopes.has(`${id}|child-1`)).toBe(false);
-    expect(keys.revoked).toContain(childKey);
+
+    expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
+    expect(store.grantScopes.get(`${id}|child-1`)?.scope).toEqual(SCOPE);
+    expect(keys.live.has(childKey)).toBe(true);
+  });
+
+  // TEST_SCENARIO: the owner set a mirroring child to act as itself while its parent acts as the owner. A later change of the parent's connections reaches the child's set of connections but never takes the child's scope away, so the child does not get the owner's key back without the owner saying so.
+  it("keeps a child's own scope when its unscoped parent's connections change", async () => {
+    const children: Record<string, string[]> = { "agent-1": ["child-1"] };
+    const { svc, store, keys, id } = await optedIn({
+      mirroredChildren: async (agentId) => children[agentId] ?? [],
+    });
+    await svc.setAgentConnections("child-1", [id]);
+    await svc.setGrantScope({
+      agentId: "child-1",
+      connectionId: id,
+      scope: SCOPE,
+    });
+    await svc.setAgentConnections("agent-1", [id]);
+
+    expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
+    expect(store.grantScopes.get(`${id}|child-1`)?.scope).toEqual(SCOPE);
+    expect(keys.revoked).not.toContain(keys.agentIssued[0]);
   });
 
   // TEST_SCENARIO: a child given a list of its parent's connections, which does not keep in step with the parent's set, still carries the parent's scope: when the parent acts as itself, so does the child, and its grandchild too, so no child keeps the owner's key the parent gave up.

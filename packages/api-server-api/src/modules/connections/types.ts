@@ -525,7 +525,7 @@ export interface ConnectionsService {
   deleteConnection(id: string): Promise<void>;
 
   getAgentConnections(agentId: string): Promise<AgentConnections>;
-  /** UNIT_BOUNDARY_DESCRIPTION: sets the Connections an Agent holds. With `scopes`, the set also says each grant's scope: a Connection it names is held with that scope, and any other with none, so the grants match a parent's exactly. Without it, every grant keeps the scope it has. */
+  /** UNIT_BOUNDARY_DESCRIPTION: sets the Connections an Agent holds. With `scopes`, a Connection it names is held with that scope, new or held. A set never takes a scope away: a grant it does not name a scope for keeps the scope it has. */
   setAgentConnections(
     agentId: string,
     connectionIds: string[],
