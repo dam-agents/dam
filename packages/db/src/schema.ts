@@ -1748,10 +1748,28 @@ export const outageAlerts = pgTable(
   (table) => [primaryKey({ columns: [table.ownerSub, table.templateId] })],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: the login testimonials' photos' previous home,
+ * which stored agent avatar uploads until those were removed. The testimonial
+ * photos now live in `login_testimonial_photos`; this table is read and
+ * written beside it for the release that moves them, so an older api-server
+ * replica during a rollout, and a rollback to the previous release, still
+ * serve every photo. The release after this one drops it. */
 export const avatarImages = pgTable("avatar_images", {
   id: text("id").primaryKey(),
   png: bytea("png").notNull(),
   ownerSub: text("owner_sub").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: the photos the login page's testimonials show,
+ * one PNG per row under the SHA-256 of its bytes, so the id a testimonial
+ * names is the same in `avatar_images`, and a photo is stored once however
+ * many testimonials show it. */
+export const loginTestimonialPhotos = pgTable("login_testimonial_photos", {
+  id: text("id").primaryKey(),
+  png: bytea("png").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

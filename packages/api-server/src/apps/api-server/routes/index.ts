@@ -17,11 +17,8 @@ import {
 import { createBrandRoutes } from "./brand.js";
 import { createLoginTestimonialsRoutes } from "./login-testimonials.js";
 import { mountBrowserStreamPage } from "./browser-stream.js";
-import {
-  createAvatarImageRoutes,
-  createAvatarImagesRepository,
-  createPublicAgentRoutes,
-} from "../../../modules/agents/index.js";
+import { createTestimonialPhotoRoutes } from "../../../modules/login-testimonials/infrastructure/testimonial-photos.js";
+import { createPublicAgentRoutes } from "../../../modules/agents/index.js";
 
 type App = Hono<{ Variables: ApiVariables }>;
 
@@ -69,10 +66,10 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
       recommendedCliVersion: config.recommendedClientCliVersion,
     }),
   );
-  const avatarImages = createAvatarImageRoutes(
-    createAvatarImagesRepository(boot.db),
+  const testimonialPhotos = createTestimonialPhotoRoutes(
+    boot.loginTestimonials.photos,
   );
-  app.route("/api/public/avatars", avatarImages.serve);
+  app.route("/api/public/login-testimonials/photos", testimonialPhotos.serve);
   app.route(
     "/api/public/login-testimonials",
     createLoginTestimonialsRoutes({
@@ -80,7 +77,9 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
       addresses: boot.addresses,
     }),
   );
-  app.route("/api/avatars", avatarImages.upload);
+  app.route("/api/login-testimonials/photos", testimonialPhotos.upload);
+  app.route("/api/public/avatars", testimonialPhotos.serve);
+  app.route("/api/avatars", testimonialPhotos.upload);
   app.route(
     "/api/public",
     createPublicAgentRoutes({ service: boot.publicAgentPageService }),

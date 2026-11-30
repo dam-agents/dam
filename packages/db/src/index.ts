@@ -73,6 +73,7 @@ export {
   resourceAlerts,
   outageAlerts,
   avatarImages,
+  loginTestimonialPhotos,
   loginTestimonials,
   spendCalls,
   spendAgentNames,
