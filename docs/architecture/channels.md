@@ -1,6 +1,6 @@
 # Channels
 
-Last verified: 2026-11-27
+Last verified: 2026-11-30
 
 Which Slack outcomes are guaranteed, which are the agent's judgement, and which depend on setup is mapped on [slack-guarantees](slack-guarantees.md); a behavior change here updates that page in the same PR.
 
@@ -299,7 +299,7 @@ The differences are transport, identity model, and where the bot token comes fro
   Being private is also what makes a whisper an easy place to hide a prompt injection, so it carries **no more trust** than the same message sent openly by someone who is not the owner — the same gates, the same permission mode — and the prompt tells the Agent as much, and never to hide a whisper from its owner.
   Whispers are a **per-Agent switch**, on by default, because putting an Agent in a shared conversation already opens it to everyone there.
   It belongs to the Agent, not to a binding, because what a whisper puts at risk is the Agent itself: someone can ask it to change its instructions, memory or settings, nobody else in the conversation sees the request, and the change then holds everywhere the Agent is connected.
-  It is stored in the Agent's spec, and the controller does not act on it.
+  It is stored in the Agent's definition, and the controller does not act on it.
   Only the Agent's owner flips it: with `/platform whisper <agent> on|off` from any conversation (the command looks the name up among the invoker's own Agents), in the Agent's channel settings in the UI, or on the page an in-chat bind ends on.
   While whispers are on, the bind warning says so, before the bind.
   A connect that leaves it unset keeps the binding's current value.
@@ -408,4 +408,4 @@ Channels touch these stores; the substrate details live on [persistence](persist
 
 - **The Agent's workspace (its machine's disk).** A Slack attachment lands there for the agent to open, so a channel speaker writes to persistent state ([persistence](persistence.md)).
 
-Channels do **not** participate in the Agent ConfigMap spec/status split: channel routing metadata lives in Postgres, secrets in k8s Secrets, Agent ConfigMaps stay channel-free.
+Channels do **not** participate in the Agent record's writer split: channel routing metadata lives in Postgres, secrets in k8s Secrets, and no Agent record carries a channel.

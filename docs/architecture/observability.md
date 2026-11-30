@@ -1,6 +1,6 @@
 # Observability (agent telemetry)
 
-Last verified: 2026-11-09
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -305,7 +305,7 @@ A target that has reported is reaped a short moment later rather than in the sam
 
 ## Persistence
 
-The telemetry store is a **fourth durable substrate** beyond the three in [persistence](persistence.md) (Postgres, the Agent/Run custom resources, the machines' disks), and it sits outside that platform/agent split — neither the agent nor the controller touches it.
+The telemetry store is a **fourth durable substrate** beyond the three in [persistence](persistence.md) (Postgres, the object store, the machines' disks), and it sits outside that platform/agent split — neither the agent nor the controller touches it.
 Both the telemetry data and the UI's app-state persist on operator-managed volumes that survive pod restarts and a chart uninstall; losing those volumes loses telemetry history and nothing else depends on them for correctness.
 When the subsystem is disabled, none of it exists.
 
