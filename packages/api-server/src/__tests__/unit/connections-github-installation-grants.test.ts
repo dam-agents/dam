@@ -46,7 +46,7 @@ function setup() {
     purpose: "connection:github-app",
   });
   let minted = 0;
-  const mintInstallationToken = vi.fn(async () => ({
+  const mintInstallationToken = vi.fn(async (_input: object) => ({
     accessToken: `ghs_${++minted}`,
     expiresAt: 1_900_000_000 + minted,
   }));
