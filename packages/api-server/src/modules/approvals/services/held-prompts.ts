@@ -16,7 +16,7 @@ import { waitForVerdict } from "./held-verdict.js";
 
 export type HeldPromptOutcome =
   | { end: "answered"; optionId: string | null }
-  | { end: "expired" | HeldPromptEnd };
+  | { end: "expired" | "disconnected" | HeldPromptEnd };
 
 export interface HeldPromptRequest {
   agentId: string;
@@ -27,6 +27,7 @@ export interface HeldPromptRequest {
   options: unknown;
   slackTurn: SlackTurnOfPrompt;
   signal?: AbortSignal;
+  stop?: AbortSignal;
 }
 
 export interface HeldPrompts {
@@ -46,11 +47,15 @@ const END_REASONS: Record<"expired" | HeldPromptEnd, string> = {
  * card shows it and the runtime's own report of the end settles the same
  * record; it expires after the hold window. The wait ends when the owner
  * answers, which gives the option of the verdict; when the hold window ends,
- * which expires the approval; when the turn is stopped; or when the person
- * who asked presses "Don't wait" for this turn's Session. The last two expire
- * the approval with that reason, because the harness takes one answer, so a
- * later answer could no longer reach it. Null when the prompt could not be
- * recorded, so the caller refuses it as before.
+ * which expires the approval; when the turn is stopped (`stop`); when the
+ * person who asked presses "Don't wait" for this turn's Session; or when the
+ * prompt's request ends on the connection (`signal`) while the turn was not
+ * stopped. A stop and "Don't wait" expire the approval with that reason,
+ * because the harness takes one answer, so a later answer could no longer
+ * reach it. A closed connection leaves the approval pending: the runtime
+ * keeps the prompt and waits for it itself, so the owner's answer still
+ * reaches the harness. Null when the prompt could not be recorded, so the
+ * caller refuses it as before.
  */
 export function createHeldPrompts(deps: {
   relay: Pick<ApprovalsRelayService, "recordAcpNativePending">;
@@ -130,8 +135,11 @@ export function createHeldPrompts(deps: {
       const current = await deps.repo.getPending(rowId).catch(() => null);
       if (current?.status === "expired") return { end: "expired" };
       log(request, rowId, toolName, "hold");
+      const ends = [request.signal, request.stop].filter(
+        (signal): signal is AbortSignal => signal !== undefined,
+      );
       const settled = await waitForVerdict(deps, rowId, {
-        ...(request.signal && { signal: request.signal }),
+        ...(ends.length > 0 && { signal: AbortSignal.any(ends) }),
         expiresAt,
         release: { agentId: request.agentId, sessionId: request.sessionId },
       });
@@ -139,6 +147,8 @@ export function createHeldPrompts(deps: {
         const outcome = await answered(rowId);
         if (outcome) return outcome;
       }
+      if (settled.reason === "hold-abandoned" && !request.stop?.aborted)
+        return (await answered(rowId)) ?? { end: "disconnected" };
       if (
         settled.reason === "hold-abandoned" ||
         settled.reason === "hold-released"

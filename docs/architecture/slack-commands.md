@@ -1,6 +1,6 @@
 # Slack commands
 
-Last verified: 2026-11-27
+Last verified: 2026-11-30
 
 How a person runs the in-chat Slack commands without typing them: the menu the bare slash command opens.
 What each command does and who may run it lives on [channels](channels.md), and which outcomes are guaranteed on [slack-guarantees](slack-guarantees.md).
@@ -36,5 +36,6 @@ A 1:1 DM and a private answer to a whisper get no hint, because their one reader
 ## Approvals
 
 `/platform approvals` lists, privately and in any conversation, every request that waits for the caller as an owner, with the buttons or the form of each request's card.
+A caller whose link came from an email pairing gets no list, and is told to run `/platform login` once first.
 `/platform approvals on` and `/platform approvals off` write the caller's own switch of the experimental feature that gives them request cards, the same switch as in the settings tab; the list works either way.
 What the list holds, what the switch changes and what the command says when the install pins the feature live on [owner requests](slack-owner-requests.md#rollout).

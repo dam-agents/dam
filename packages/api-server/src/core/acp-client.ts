@@ -391,11 +391,12 @@ export function toPromptUpdate(update: unknown): PromptUpdate | null {
 
 /** UNIT_BOUNDARY_DESCRIPTION: how a held permission prompt ended: the owner's
  *  answer, with the option it gives the harness (none: the prompt is
- *  cancelled), the end of the hold window, a stop of the turn, or a "Don't
- *  wait" of the person who asked. */
+ *  cancelled), the end of the hold window, a stop of the turn, a "Don't
+ *  wait" of the person who asked, or the end of the connection, after which
+ *  no answer reaches the harness on it. */
 export type PermissionHold =
   | { end: "answered"; optionId: string | null }
-  | { end: "expired" | "stopped" | "released" };
+  | { end: "expired" | "stopped" | "released" | "disconnected" };
 
 /** UNIT_BOUNDARY_DESCRIPTION: holds a permission prompt for an answer from
  *  elsewhere, or returns null to leave the prompt to the relay's refusal. The
@@ -563,7 +564,7 @@ async function withAcpConnection<T>(
       if (held) {
         const heldOptionId = match(held)
           .with({ end: "answered" }, (answered) => answered.optionId)
-          .with({ end: "stopped" }, () => null)
+          .with({ end: "stopped" }, { end: "disconnected" }, () => null)
           .with({ end: "expired" }, { end: "released" }, () =>
             rejectOptionId(params.options ?? []),
           )

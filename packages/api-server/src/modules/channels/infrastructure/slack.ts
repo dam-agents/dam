@@ -1657,6 +1657,7 @@ export type OwnerPromptHold = (request: {
     startedBy: string | null;
   };
   signal: AbortSignal;
+  stop: AbortSignal;
 }) => Promise<PermissionHold | null>;
 
 export type SlackWorkerDeps = {
@@ -4292,7 +4293,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
      * waits for the agent's owner in Slack while the turn is still addressed,
      * so not after "Don't wait", and while the owner can get cards in this
      * workspace; any other prompt keeps the relay's refusal. Stop ends the
-     * wait, and so does "Don't wait" for this turn's Session. */
+     * wait, and so does "Don't wait" for this turn's Session; a closed
+     * connection ends it too, but leaves the prompt to the runtime's own
+     * wait, so the owner can still answer it. */
     const holdOwnerPrompt = deps.holdOwnerPrompt;
     const holdPermission: PermissionHolder | undefined = holdOwnerPrompt
       ? async ({ params, rpcId, signal }) => {
@@ -4320,7 +4323,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               threadTs: replyThreadTs,
               startedBy: asked.slackUserId ?? null,
             },
-            signal: AbortSignal.any([signal, stopper.signal]),
+            signal,
+            stop: stopper.signal,
           });
         }
       : undefined;
@@ -5459,25 +5463,30 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   async function approvalsListFor(
     slackUserId: string,
   ): Promise<SlackMessageReplacement> {
-    const ownerSub = await identityLinks.resolve("slack", slackUserId);
-    if (!ownerSub || !ownerRequestCards)
+    const link = await identityLinks.resolveLink("slack", slackUserId);
+    if (!link || !ownerRequestCards)
       return commandMenuResult(
         `Link your account first: run \`/${brandShort} login\`.`,
       );
-    return ownerRequestCards.list(ownerSub);
+    if (link.source !== "oauth") return commandMenuResult(signInForList());
+    return ownerRequestCards.list(link.keycloakSub);
+  }
+
+  function signInForList(): string {
+    return `Run \`/${brandShort} login\` once. Then run \`/${brandShort} approvals\` again.`;
   }
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: `approvals` answers the caller alone, in any
    * conversation: a list of every request that waits for them as the owner,
    * the same set the web's approvals list shows, with each request's buttons
-   * or form where its type has a card; the list works for every linked
-   * account. `approvals on` and `approvals off` write the caller's own switch
-   * of the experimental feature that gives them request cards, unless the
-   * install pins the feature on or off, which the reply then says. A caller
-   * whose link here came from an email pairing is told to sign in once, since
-   * only a signed-in link gets cards and answers. A caller with no linked
-   * account is told how to link one.
+   * or form where its type has a card. `approvals on` and `approvals off`
+   * write the caller's own switch of the experimental feature that gives them
+   * request cards, unless the install pins the feature on or off, which the
+   * reply then says. A caller whose link here came from an email pairing is
+   * told to sign in once: the list then shows nothing, since it carries what
+   * the requests send, and only a signed-in link gets cards and answers. A
+   * caller with no linked account is told how to link one.
    */
   async function handleApprovalsCommand(
     rest: string,
@@ -5498,12 +5507,18 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
       return;
     }
+    if (action === "" && link.source !== "oauth") {
+      await reply.ack({ text: signInForList() });
+      return;
+    }
     const ownerSub = link.keycloakSub;
     const optIn = deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF;
     const signIn =
       link.source === "oauth"
         ? ""
-        : ` Run \`/${brandShort} login\` once first. Your Slack account here was linked by email, so until you sign in, no card comes to you here and your answers here do not count.`;
+        : ` Run \`/${brandShort} login\` once first. Your Slack account here was linked by email, so until you sign in, no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
+    const afterSignIn =
+      link.source === "oauth" ? "" : ` once you run \`/${brandShort} login\``;
     await reply.ack();
     try {
       if (action === "") {
@@ -5513,7 +5528,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       }
       if (optIn.mode === "off") {
         await reply.respond(
-          `Owner requests in Slack are off on this install. No card comes to your DM. Requests wait for you in the app, and \`/${brandShort} approvals\` lists them.`,
+          `Owner requests in Slack are off on this install. No card comes to your DM. Requests wait for you in the app, and \`/${brandShort} approvals\` lists them${afterSignIn}.`,
         );
         return;
       }
@@ -5528,7 +5543,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if (action === "off") {
         await ownerRequestCards.cardsOff(ownerSub);
         await reply.respond(
-          `Cards are off. Requests wait for you in the app, and \`/${brandShort} approvals\` still lists them. A card whose request still waits stays until the request ends. Run \`/${brandShort} approvals on\` to turn cards back on.`,
+          `Cards are off. Requests wait for you in the app, and \`/${brandShort} approvals\` ${afterSignIn ? `lists them${afterSignIn}` : "still lists them"}. A card whose request still waits stays until the request ends. Run \`/${brandShort} approvals on\` to turn cards back on.`,
         );
         return;
       }
