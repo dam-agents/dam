@@ -1188,6 +1188,22 @@ describe("an agent's own scope on the platform connection", () => {
     });
   });
 
+  // TEST_SCENARIO: an agent is given the connection with a scope while a child of it already holds the connection with none. The child is narrowed with it, so the child does not keep the owner's key while its parent has only its own.
+  it("narrows a child that already holds the connection when its parent is granted it with a scope", async () => {
+    const children: Record<string, string[]> = { "agent-2": ["child-2"] };
+    const { svc, store, id } = await optedIn({
+      connectionChildren: async (agentId) => children[agentId] ?? [],
+    });
+    await svc.setAgentConnections("child-2", [id]);
+    await svc.setGrantScope({
+      agentId: "agent-2",
+      connectionId: id,
+      scope: SCOPE,
+    });
+    expect(store.grantScopes.get(`${id}|agent-2`)?.scope).toEqual(SCOPE);
+    expect(store.grantScopes.get(`${id}|child-2`)?.scope).toEqual(SCOPE);
+  });
+
   // TEST_SCENARIO: an agent that is not the owner's gets no key: the issuer refuses, nothing is recorded and the grant keeps no scope.
   it("records nothing when the key cannot be issued", async () => {
     const { svc, store, id } = await optedIn();
