@@ -186,6 +186,7 @@ import {
 } from "../hooks/use-session-url-sync.js";
 import { useSessionWatch } from "../hooks/use-session-watch.js";
 import { useTakeBack } from "../hooks/use-take-back.js";
+import { rememberedDock } from "../lib/agent-panels.js";
 import {
   classicAppTab,
   classicDockToggle,
@@ -763,7 +764,8 @@ export function ChatView() {
     agentView === null ||
     holds(agentView.access, "terminal") ||
     holds(agentView.access, "channels");
-  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here.
+  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
+  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here, and neither does a Git Changes panel while the agent has no repository.
   const shownDock =
     dock === null
       ? null
@@ -771,7 +773,8 @@ export function ChatView() {
           dock.kind === "changes" ||
           dock.kind === "processes"
         ? dock.agentId === selectedAgent &&
-          (dock.kind !== "processes" || processesEnabled)
+          (dock.kind !== "processes" || processesEnabled) &&
+          (dock.kind !== "changes" || changesAvailable)
           ? dock
           : null
         : dock.kind === "delegation"
@@ -781,13 +784,12 @@ export function ChatView() {
           : dock.kind === "process-output" && !processesEnabled
             ? null
             : dock;
-  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
   const docked: DockedItems = {
     file: shownDock?.kind === "file",
     artifact: shownDock?.kind === "artifact",
     processOutput:
       shownDock?.kind === "process-output" && selectedAgent !== null,
-    changes: shownDock?.kind === "changes" && changesAvailable,
+    changes: shownDock?.kind === "changes",
     processes: shownDock?.kind === "processes",
     browser: shownDock?.kind === "browser" && canOpenBrowser,
     delegation: shownDock?.kind === "delegation",
@@ -809,6 +811,8 @@ export function ChatView() {
     phoneHiddenDock !== null && phoneHiddenDock === dockedItem;
   const revealDock = () => {
     setPhoneHiddenDock(null);
+    if (selectedAgent)
+      rememberAgentDock(selectedAgent, rememberedDock(shownDock));
     if (classicTab !== null) setSidePanelTab(null);
   };
   const classicToggle = (item: "browser" | "changes" | "processes") =>

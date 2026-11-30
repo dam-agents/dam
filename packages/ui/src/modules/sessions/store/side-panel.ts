@@ -33,7 +33,11 @@ export const createSidePanelSlice: StateCreator<
   /* UNIT_BOUNDARY_DESCRIPTION: what the docked slot shows is what the Agent's chat remembers for next time: an Agent's own panel, opened by the person or by a fresh browser link, or nothing once an item or an empty slot takes its place. Leaving a chat empties the slot without this setter, so it forgets nothing. */
   setDock: (dock, opts) => {
     const agentId =
-      dock && "agentId" in dock ? dock.agentId : get().selectedAgent;
+      dock && "agentId" in dock
+        ? dock.agentId
+        : get().view === "chat"
+          ? get().selectedAgent
+          : null;
     if (agentId) get().rememberAgentDock(agentId, rememberedDock(dock));
     set((state) => ({
       dock,
