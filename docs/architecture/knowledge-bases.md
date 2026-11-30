@@ -1,6 +1,6 @@
 # Knowledge Bases
 
-Last verified: 2026-10-23
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -10,7 +10,7 @@ The behavior lives in the agent, and the platform provides only the structural s
 
 Two pieces make an Agent a Knowledge Base:
 
-- **The Agent Kind marker.** A create-time annotation on the Agent (`knowledge-base`), immutable afterwards, surfaced on the Agent view.
+- **The Agent Kind marker.** A create-time marker on the Agent (`knowledge-base`), immutable afterwards, surfaced on the Agent view.
   A knowledge base *is* an agent, so it lists on Home beside every other one rather than on a destination of its own, badged by the kit that made it, and what the owner pays to run it is accounted for in the compute and spend figures there.
   Nothing about a knowledge base is routed or rendered separately any more: the destination, its create form and the paths they lived at are gone, and a marked agent opens, configures and deletes exactly as any other does.
   Everything else about the agent — lifecycle, sessions, connections, schedules, budgets — is a plain Agent.
@@ -20,15 +20,15 @@ Two pieces make an Agent a Knowledge Base:
   How a template's tooling reaches the chosen harness is the template's concern: every bootstrap is harness-aware, and the platform's whole contribution is the `PLATFORM_HARNESS` its harness images carry ([topology](platform-topology.md#agent-runtime)), naming the **harness family** the sandbox runs — the installer reads it, lands its manual, commands, and any skill where that harness reads them, and detects the harness itself when the variable is absent (a custom image).
   The first session stays template-agnostic for the same reason: it opens on the briefing the platform composes, which ends at the `ONBOARDING.md` the seed brought in, so the platform names no procedure of its own.
   The platform ships neither pointer nor tooling: the kit names the toolkit repository as its `seed`, the catalog refresh pins it to a commit, the seed brings that commit into the workspace, and the install runs what is already there — no network at install, and the toolkit version is the one the catalog resolved.
-  The share roots the kit declares ride a create-time annotation stamp and are surfaced on the Agent view, so the sharing surfaces know what an agent publishes without asking which template built it.
-  A knowledge base created before kits carries the old kind and template annotations instead, and keeps the roots that template always had, so nothing about it has to be migrated.
+  The share roots the kit declares are stamped on the Agent at create and surfaced on the Agent view, so the sharing surfaces know what an agent publishes without asking which template built it.
+  A knowledge base created before kits carries the old kind and template markers instead, and keeps the roots that template always had, so nothing about it has to be migrated.
 
 ## Create flow
 
 A knowledge base is a **regular starter kit that declares one capability**: the two KB templates are the kits `llm-wiki` and `plain-wiki`, each living in the toolkit repository it installs and reached through the curated catalog, each declaring `knowledgeBase.shareRoots` — the paths its share publishes — and its bootstrap as `install`, and shipping the `ONBOARDING.md` its first session is briefed to follow ([starter kits](starter-kits.md#concepts)).
 Creation is the kit apply, whoever starts it:
 
-1. **Agent create** with the declared share roots stamped as a create-time annotation, the toolkit repository as the workspace seed (cloned at the commit the catalog resolved, ahead of everything below), passing the create choices through (image and catalog connections) on the trusted egress preset.
+1. **Agent create** with the declared share roots stamped on the Agent, the toolkit repository as the workspace seed (cloned at the commit the catalog resolved, ahead of everything below), passing the create choices through (image and catalog connections) on the trusted egress preset.
    On the default image each session picks its harness and provider, as for any agent — not pinned to Claude Code.
    Each harness template may declare its **harness family** — which agent CLI runs inside the image, a closed vocabulary owned by the templates contract ([`packages/api-server-api/src/modules/templates/`](../../packages/api-server-api/src/modules/templates/)) and validated when templates load, so a misdeclared family rejects the template rather than degrading silently.
 2. **Install Command delivery** over the `workspace-command` rail — a one-shot runtime-channel event alongside `workspace-seed`, on the same durable outbox schedules use ([runtime delivery](runtime-delivery.md#event-lifecycle), [schedules](schedules.md#fire)).

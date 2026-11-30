@@ -1,7 +1,7 @@
 import { startupItemDeclarationSchema } from "agent-runtime-api";
 import { z } from "zod";
 import { agentNameSchema, avatarSchema } from "../agents/schemas.js";
-import { AVATAR_CHARACTERS, AVATAR_EMOJI_RE } from "../agents/avatar/svg.js";
+import { AVATAR_CHARACTERS } from "../agents/avatar/svg.js";
 import { agentSetupResourcesSchema, agentSetupShape } from "../agents/setup.js";
 import {
   isProviderPresetType,
@@ -100,14 +100,17 @@ export const starterKitResourcesSchema = agentSetupResourcesSchema.extend({
   note: z.string().min(1).optional(),
 });
 
-export const starterKitAvatarSchema = z.union([
-  z.enum(AVATAR_CHARACTERS),
-  z
-    .string()
-    .regex(AVATAR_EMOJI_RE)
-    .meta({ pattern: "^emoji:.+$", description: "`emoji:` and one RGI emoji" }),
-  z.object({ path: z.string().min(1) }),
-]);
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the avatar an Agent created from the kit starts
+ * with: a built-in character, never a custom one. A kit.yaml that still
+ * declares a custom avatar (`emoji:…` or a `{path}` image) keeps loading,
+ * with no avatar, so removing the feature never takes a kit out of an
+ * install's catalog.
+ */
+export const starterKitAvatarSchema = z
+  .enum(AVATAR_CHARACTERS)
+  .optional()
+  .catch(undefined);
 
 export const starterKitStartupItemsSchema = z
   .array(startupItemDeclarationSchema)
@@ -130,7 +133,7 @@ export const starterKitSchema = z.object({
   tagline: z.string().min(1).optional(),
   category: starterKitCategorySchema,
   icon: z.string().min(1).optional(),
-  avatar: starterKitAvatarSchema.optional(),
+  avatar: starterKitAvatarSchema,
   video: z.url().optional(),
   docsUrl: z.url().optional(),
   image: starterKitImageSchema.optional(),

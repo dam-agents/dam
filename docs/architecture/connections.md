@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-11-27
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -64,7 +64,7 @@ They can change later without re-entering the credential, unless one also decide
 
 Some templates (Spotify, YouTube, Google services, and the custom client-credentials shape) are hidden from regular users client-side, affecting only what's offered (wherever the catalog is browsed), not Connections already created.
 Testers reveal the full catalog by enabling the *advanced connections* per-user internal feature flag — see [features](features.md).
-The install's own [DAM Connection](connection-presets.md#platform-preset-this-install-itself) is offered only to a person whose own flag says so, because only the platform mints its credential: with the flag off the catalog hides it and no grant of it is accepted, while a Connection already made keeps working.
+The install's own [DAM Connection](connection-presets.md#platform-preset-this-install-itself) is offered to everyone, because only the platform mints its credential: the catalog offers it, the owner fills in no field, and a grant of it is accepted like any other.
 The GitHub App templates are offered to everyone, grouped with the other GitHub auth methods.
 
 ### Connection
@@ -257,7 +257,7 @@ Connections that scope themselves to different parts of one service — one per 
 Where the scopes do overlap, an unaddressed request fails closed at the gateway, because the alternative, serving it from whichever credential sorted first, is the silent wrong-account failure this addressing exists to end — unless the Agent requires naming (below), where it carries no credential of the Agent's at all.
 
 An Agent can make naming *required* for every one of its Connections; a new one does unless its create or starter kit says otherwise.
-The Agent's spec says so, and agent settings change it later.
+The Agent's definition says so, and agent settings change it later.
 Its gateway then injects a Connection's credential only into a request that names it, and sends any other request upstream with the credential it already carries, rather than replacing it.
 That holds on contested scopes too: a request naming none of two rival Connections goes upstream unchanged, so a public download from a host where the Agent holds two accounts answers as it does to anyone, and nothing is ambiguous, since no credential is chosen.
 It serves an agent whose tools — Docker containers, nested agents, a browser its user drives — call the same hosts with their own credentials or none: their requests name none of the agent's Connections, so the gateway leaves them alone.

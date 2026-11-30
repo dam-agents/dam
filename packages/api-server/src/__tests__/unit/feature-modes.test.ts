@@ -7,9 +7,10 @@ import { createFeaturesService } from "../../modules/features/services/features-
 
 /**
  * TEST_OVERVIEW: The chart's per-feature mode decides a flag for every user when it is on or off, and leaves the user's stored choice in force when it is `user`, where a person who stored nothing has the feature off.
+ * Every feature is internal today, so every one of them reads as each person's own switch whatever the chart says.
  */
 describe("feature modes", () => {
-  // TEST_SCENARIO: a user has opted into two features and out of none; the install pins one of them off and an untouched one on.
+  // TEST_SCENARIO: a user has opted into one feature and out of none; every feature is internal, so each one is left to the person's own switch.
   it("pins on and off over the stored choice, and leaves the user mode to the user", async () => {
     const service = createFeaturesService({
       repo: {
@@ -21,7 +22,6 @@ describe("feature modes", () => {
       modes: {
         processes: "user",
         "advanced-connections": "user",
-        "custom-avatars": "on",
         environments: "user",
         hermes: "user",
         "github-enterprise-hosts": "user",
@@ -33,7 +33,6 @@ describe("feature modes", () => {
     });
     expect(await service.flags()).toMatchObject({
       processes: true,
-      "custom-avatars": true,
       "advanced-connections": false,
     });
   });
@@ -50,7 +49,6 @@ describe("feature modes", () => {
       modes: {
         processes: "user",
         "advanced-connections": "user",
-        "custom-avatars": "user",
         "github-enterprise-hosts": "user",
         environments: "user",
         hermes: "user",

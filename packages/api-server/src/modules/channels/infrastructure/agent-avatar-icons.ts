@@ -2,11 +2,10 @@ import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   AVATAR_CHARACTERS,
-  type Avatar,
+  type AvatarCharacter,
   avatarSvg,
 } from "api-server-api/avatar/svg";
 import sharp from "sharp";
-import { match } from "ts-pattern";
 import { formatError } from "../../../core/format-error.js";
 import { getLogger } from "../../../core/logger.js";
 import type { PublicImageUrls } from "./public-image-urls-repository.js";
@@ -16,21 +15,8 @@ const UPLOAD_TIMEOUT_MS = 10_000;
 const ICON_WAIT_MS = 2_000;
 const RETRY_AFTER_MS = 60_000;
 const IMGBB_UPLOAD_URL = "https://api.imgbb.com/1/upload";
-const TWEMOJI_BASE =
-  "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.3/assets/72x72";
 
-export type AgentIconUrl = (avatar: Avatar) => Promise<string | null>;
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: Twemoji names a file by the emoji's code points,
- * and drops U+FE0F unless the emoji is a ZWJ sequence. An emoji newer than the
- * pinned Twemoji release has no file, and Slack then shows the app's icon.
- */
-export function twemojiUrl(emoji: string): string {
-  const chars = emoji.includes("\u200d") ? emoji : emoji.replace(/\ufe0f/g, "");
-  const name = [...chars].map((c) => c.codePointAt(0)!.toString(16)).join("-");
-  return `${TWEMOJI_BASE}/${name}.png`;
-}
+export type AgentIconUrl = (avatar: AvatarCharacter) => Promise<string | null>;
 
 export interface AgentIcons {
   iconUrl: AgentIconUrl;
@@ -48,20 +34,16 @@ export interface AgentIcons {
  * image host. A Slack post waits at most ICON_WAIT_MS for the URL: past that it
  * goes out with the bot's own icon while the upload finishes for later posts. A
  * failed upload is not tried again for RETRY_AFTER_MS, so a broken image host
- * costs one attempt per avatar per minute, not one per post. An uploaded image
- * is read from Postgres and goes the same way. An emoji avatar needs no upload:
- * it links the public Twemoji PNG.
+ * costs one attempt per avatar per minute, not one per post.
  */
 export function createImgbbAgentIcons({
   apiKey,
   store,
-  loadImage,
   fetchImpl = fetch,
   waitMs = ICON_WAIT_MS,
 }: {
   apiKey: string;
   store: PublicImageUrls;
-  loadImage: (id: string) => Promise<Uint8Array | null>;
   fetchImpl?: typeof fetch;
   waitMs?: number;
 }): AgentIcons {
@@ -110,44 +92,35 @@ export function createImgbbAgentIcons({
     return url;
   };
 
-  const avatarUrl = async (
-    avatar: Exclude<Avatar, { kind: "emoji" }>,
+  const characterUrl = async (
+    character: AvatarCharacter,
   ): Promise<string | null> => {
-    const png = await match(avatar)
-      .with({ kind: "character" }, async ({ character }) =>
-        sharp(Buffer.from(avatarSvg(character)))
-          .resize(ICON_PX, ICON_PX, {
-            fit: "contain",
-            background: { r: 0, g: 0, b: 0, alpha: 0 },
-          })
-          .png()
-          .toBuffer(),
-      )
-      .with({ kind: "image" }, ({ id }) => loadImage(id))
-      .exhaustive();
-    return png ? publicUrl(png) : null;
+    const png = await sharp(Buffer.from(avatarSvg(character)))
+      .resize(ICON_PX, ICON_PX, {
+        fit: "contain",
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      })
+      .png()
+      .toBuffer();
+    return publicUrl(png);
   };
 
-  const resolve = (avatar: Avatar): Promise<string | null> => {
-    if (avatar.kind === "emoji")
-      return Promise.resolve(twemojiUrl(avatar.emoji));
-    const key =
-      avatar.kind === "character" ? avatar.character : `image:${avatar.id}`;
-    const failed = failedAt.get(key);
+  const resolve = (character: AvatarCharacter): Promise<string | null> => {
+    const failed = failedAt.get(character);
     if (failed !== undefined && Date.now() - failed < RETRY_AFTER_MS)
       return Promise.resolve(null);
-    let url = urls.get(key);
+    let url = urls.get(character);
     if (!url) {
-      url = avatarUrl(avatar).catch((err: unknown) => {
-        urls.delete(key);
-        failedAt.set(key, Date.now());
+      url = characterUrl(character).catch((err: unknown) => {
+        urls.delete(character);
+        failedAt.set(character, Date.now());
         getLogger().warn(
           { error: formatError(err) },
           "slack.agent_icon.upload_failed",
         );
         return null;
       });
-      urls.set(key, url);
+      urls.set(character, url);
     }
     return url;
   };
@@ -156,8 +129,7 @@ export function createImgbbAgentIcons({
     iconUrl: (key) =>
       Promise.race([resolve(key), sleep(waitMs, null, { ref: false })]),
     async warm() {
-      for (const character of AVATAR_CHARACTERS)
-        await resolve({ kind: "character", character });
+      for (const character of AVATAR_CHARACTERS) await resolve(character);
     },
   };
 }

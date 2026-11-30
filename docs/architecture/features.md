@@ -9,8 +9,8 @@ Every feature has a **level**, set in the contract beside its id.
 
 An **experimental feature** is one any person may try.
 The test is whether it is fine for a normal user to turn it on today.
-Its switch is under Settings › Experimental features, a tab everyone sees, and the install gives it a mode.
-The experimental feature is custom avatars (an emoji or an uploaded image as an Agent's avatar; see [agent-avatars](agent-avatars.md#custom-avatars)).
+Its switch is under Settings › Experimental features, a tab that hides while it has no switch to offer, and the install gives it a mode.
+No feature is experimental today, so that tab has nowhere to show until a later release adds one.
 
 An **internal feature** is one the team is still trying out, and most of them will not stay as they are.
 Its switch is on the Internal features page, which no navigation lists: only its address, `/settings/internal`, opens it.

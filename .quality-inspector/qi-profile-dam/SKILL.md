@@ -33,12 +33,13 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **The navigation rail** — expanded by default, with labels; its header carries the install's brand mark, which opens Home, and a *Collapse navigation* chevron beside it.
   Collapsed, the header carries only an *Expand navigation* chevron, always drawn rather than swapped in on hover, and no brand mark or brand text.
   This change opens the rail expanded once in every browser, whatever the person had collapsed before, and their next collapse sticks for that browser.
-  In the chat's header the agent's avatar, name and state dot open the agent menu: *Rename* (a dialog), *Artifacts* and *File tree*, which open those sections beside the conversation, stacked when both are open, and show a check while open, *Browser* and *Processes* for an agent that has them, *Git Changes* once the agent has a repository, *Add editors* and *Agent settings*.
+  In the chat's header the agent's avatar, name and state dot open the agent menu: *Rename* (a dialog), a divider, *Artifacts* and *File tree*, which open those sections beside the conversation, stacked when both are open, and show a check while open, *Browser* and *Processes* for an agent that has them, *Git Changes* once the agent has a repository, *Add editors* and *Agent settings*; *Rename* and *Add editors* show only to a viewer who may use them.
+  An agent's row in the sidebar and an agent card on Home have an **Agent actions** ⋮ menu: *Rename*, *Add to Slack channel* and *Add to Telegram chat* where the installation has them, *Add editors*, *Agent settings*, then *Delete*, or *Leave* for an agent editor; an item the viewer may not use is hidden.
   Files and Artifacts start closed for an account that never opened them, and each stays as the account last left it; the processes and the running count (*N running*) open in a panel beside the conversation.
   The notifications bell sits in a thin strip across the top of the chat.
   A new chat's empty message box shows example prompts one after another, with a *Tab* hint; Tab puts the one showing in the box, and the box's placeholder (its accessible name) is still *Message…*.
   The settings dialog's banner shows the agent's avatar, which opens the avatar picker, and its name; its General section starts with the agent's rename and avatar picker.
-  The agent menu's *Agent settings*, and every wrench, *Agent settings* — an agent's row in the sidebar, an agent card on Home — open the same dialog over whatever is on screen, with no chat needed behind it.
+  The agent menu's *Agent settings*, and *Agent settings* in the **Agent actions** ⋮ menu of an agent's row in the sidebar and of an agent card on Home, open the same dialog over whatever is on screen, with no chat needed behind it.
   The agent's name above a reply, the empty chat's avatar, the assistant greeting's name and the model picker's *Manage providers* open the same dialog; there is no agent settings page, and the dialog has no link to one.
   An old agent link, `/sandboxes/<agent id>/<section>` as in a Slack message, opens the agent's chat with the dialog on that section.
   The dialog lists every section as a title with its summary under it; a section that needs attention has a small orange dot.
@@ -62,7 +63,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Artifact** — a work product an agent or user publishes, shareable by link.
 - **Settings** — API keys, providers, connections, appearance, usage, schedules, about.
 - **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
-  *Experimental features* is a Settings tab every account sees while the install leaves it a switch: *Custom avatars*.
+  *Experimental features* is a Settings tab that hides while it has no switch to offer: no feature is experimental today.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
 - **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from the Connections page, where it is offered like any other connection and its pane has no field to fill.
@@ -97,8 +98,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A knowledge base finishes no checklist item, because the checklist has none for one; the result is recorded all the same.
   The Internal features page (`/settings/internal`, which no menu lists) ends with one **Onboarding progress** card — *Restarts your onboarding.
   Nothing in your account is deleted.* — and one button, the only onboarding reset there is: it asks first, locks every avatar again and starts the Get started checklist over, the assistant's own create task counting as done once its celebration has been dismissed — wait for it and click *Nice* before asserting the checklist, since until then the task is unlocked but unseen.
-  For an account the assistant is on for it also gives them a first open in it: the greeting comes back, a Dammy the platform made is reused with its use forgotten, one that is gone is made again when the name is free, and the account is taken to the entry route.
-  For an account it is off for the card does the checklist alone and leaves the account where it is.
+  The reset also gives the account a first open in its assistant: the greeting comes back, a Dammy the platform made is reused with its use forgotten, one that is gone is made again when the name is free, and the account is taken to the entry route.
   The assistant can also run a weekly **security check** of the account's whole setup: the internal feature `security-check`, off by default, whose row on the Internal features page (`/settings/internal`) is labelled *Security advisory* and says that the assistant looks for security problems once a week, and that the person chooses how much it checks in the assistant's settings.
   Switching it on adds an ordinary schedule named *Security advisory* to the assistant's schedules, and switching it off removes that schedule; an account with no assistant gets an error and the switch stays off.
   With the feature on, the General section of the assistant's settings, and of no other agent's, shows a *Security advisory* choice: *Off*, *Standard* and *Deep*, each with one short line; it starts at *Standard*, whose line says that the other agents do not run, *Off* removes the schedule, and only *Deep* lets the check run the other agents, which its line says costs what a run of each usually costs.

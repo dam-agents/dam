@@ -20,11 +20,6 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "See what runs in your agent, what keeps it awake, and what finished while you were away.",
     },
-    "custom-avatars": {
-      label: "Custom avatars",
-      description:
-        "Give an agent an emoji or an uploaded JPG or PNG as its avatar, in the UI and in Slack.",
-    },
     environments: {
       label: "Environments and kept sub-agents",
       description:

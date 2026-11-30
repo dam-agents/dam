@@ -29,7 +29,7 @@ No batch job provisions dormant accounts: an install of any age gives each perso
 A tiny per-owner **record** is what makes that request-time create happen once: it names the Agent the platform made, and it is what says the person was already given one, so a request never undoes a delete.
 Its cost is deliberate: every authenticated request pays one primary-key read of the record, for a person who deleted their assistant as much as for one who never had it.
 The ceiling is that read per request; the upgrade path is a per-replica cache of the settled answer, dropped on the owner's own writes.
-The record is written *before* the Agent exists, settled by its primary key, and its compare-and-set on the Agent it names settles a later create — so concurrent callers of any of the three doors make one Agent between them, and a caller that loses the claim waits for the winner's Agent rather than making a second.
+The record is written *before* the Agent exists, settled by its primary key, and its compare-and-set on the Agent it names settles a later create — so concurrent callers of either door make one Agent between them, and a caller that loses the claim waits for the winner's Agent rather than making a second.
 Once the Agent is there, the record is marked ready, and a write that names a different Agent also starts the onboarding over on it.
 A claim nobody finished is a create that died: the next request finishes it, asking the store for the same Agent, and a reset waits a bounded while for one that is still alive before finishing it.
 
@@ -109,7 +109,7 @@ The report and every onboarding reset run in one per-owner transaction, so nothi
 The record's epoch is a number, not a timestamp, so two clocks' microseconds never decide whether a report still applies.
 The report also announces itself as one domain event, `assistant.first_result_recorded` with the owner, the kind, the reference and the epoch it completed in, which is the seam for carrying the news somewhere else; the app's open tabs refresh the checklist and the record from it.
 At most once: the event leaves after the transaction commits, and only from the call that marked the result done, so a crash in between loses it and nothing ever repeats it — the seam has no consumer yet, and the epoch is what a later one would dedupe on.
-[Starting over](#starting-it-over) forgets it along with the rest, so a person who starts again reaches their first result again — and that holds for a person the assistant is off for too, since the first result is the checklist's own state rather than the assistant's.
+[Starting over](#starting-it-over) forgets it along with the rest, so a person who starts again reaches their first result again.
 
 ## Sending results to Slack DMs
 

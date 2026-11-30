@@ -18,7 +18,7 @@ export interface AgentSpecCR {
    */
   agentHome?: string;
   /**
-   * Avatar is the agent's chosen avatar: a character name, "emoji:<emoji>" or "image:<sha256>"; unset means a character picked from its owner and name.
+   * Avatar is the agent's chosen avatar, one of the built-in characters. Unset, or a value no character names, means a character picked from its owner and name.
    */
   avatar?: string;
   /**
