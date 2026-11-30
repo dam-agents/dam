@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: gh's `--attach` uploads to `uploads.github.com`, so every github.com Connection injects its token there, as on `api.github.com`. A Connection made before that keeps the injections it was made with; the boot sweep adds the hosts its Template injects on now and it lacks, to its row and to its Secret, with no reconnect, and delivers to every Agent that holds it. The Secret's new field copies the one of an injection with the same header format, so it carries the same token. Writes go under the Connection's refresh lock and, for a Connection made from a sign-in, under the sign-in's lock first, which its token writers hold. A parent gets the hosts in its row alone, and a Connection of another family is not touched.
+// TEST_OVERVIEW: gh's `--attach` uploads to `uploads.github.com`, so every github.com Connection injects its token there, as on `api.github.com`. A Connection made before that keeps the injections it was made with; the boot sweep adds the hosts its Template injects on now and it lacks, to its row and to its Secret, with no reconnect, and delivers to every Agent that holds it. The Secret's new field copies the one of an injection with the same header format, so it carries the same token. Writes go under the lock the Connection's token writers hold, the mint lock for a GitHub App installation's Connection and the refresh lock for any other, and, for a Connection made from a sign-in or an installation, under its parent's lock of the same kind first. A parent gets the hosts in its row alone, and a Connection of another family is not touched.
 import { describe, expect, it } from "vitest";
 import type { Connection, SecretRef } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -143,6 +143,57 @@ function signInWithChild(store: ConnectionsStore): void {
   });
 }
 
+function installationWithChild(store: ConnectionsStore): void {
+  const base = templates
+    .get("github-app")!
+    .contributions.filter(
+      (c) => !(c.kind === "egress-inject" && c.host === UPLOADS),
+    );
+  const app = (path: string) => ({
+    kind: "github-app" as const,
+    appId: "123456",
+    installationId: "987654",
+    privateKeyRef: ref("secret-installation", "private_key"),
+    accessTokenRef: ref(path, "access_token"),
+    apiBaseUrl: "https://api.github.com",
+    host: "github.com",
+  });
+  store.rows.set("conn-installation", {
+    id: "conn-installation",
+    ownerId: "owner",
+    templateId: "github-app",
+    name: "github-app",
+    inputs: {},
+    isParent: true,
+    auth: app("secret-installation"),
+    contributions: base,
+  });
+  store.rows.set("conn-app-child", {
+    id: "conn-app-child",
+    ownerId: "owner",
+    templateId: "github-app",
+    name: "github-app-docs",
+    inputs: {},
+    parentId: "conn-installation",
+    auth: app("secret-app-child"),
+    contributions: base,
+  });
+  store.secrets.set("secret-installation", {
+    fields: { private_key: "pem" },
+    annotations: {},
+    purpose: "connection:github-app",
+  });
+  store.secrets.set("secret-app-child", {
+    fields: {
+      access_token: "ghs_minted",
+      [API_SDS]: "api-field-of-ghs_minted",
+      [GIT_SDS]: "git-field-of-ghs_minted",
+    },
+    annotations: connectionSecretAnnotations(base, []),
+    purpose: "connection:github-app",
+  });
+}
+
 describe("GitHub hosts a Connection lacks", () => {
   // TEST_SCENARIO: a token Connection made before `uploads.github.com` was injected. The sweep adds the injection to its row, gives its Secret the host's field with the same Bearer value `api.github.com` gets, not the Basic one of `github.com`, names the host in the gateway's annotation, keeps every other field, and delivers to the Agents holding it.
   it("adds uploads.github.com to a token Connection and its Secret", async () => {
@@ -204,6 +255,29 @@ describe("GitHub hosts a Connection lacks", () => {
       "connection:refresh:conn-signin",
       "connection:refresh:conn-child",
     ]);
+    expect(h.fannedOut).toEqual(["agent-1"]);
+  });
+
+  // TEST_SCENARIO: an installation and a Connection made from it. Its token is minted under the GitHub App mint lock, not the refresh lock, so the Connection gets the host while the installation's mint lock and then its own are held; a refresh lock would let a mint running at the same time write its token over the new Secret, or the sweep write an older token back.
+  it("adds the host to an installation's Connection under both mint locks", async () => {
+    const store = newConnectionsStore();
+    installationWithChild(store);
+    const parentSecret = store.secrets.get("secret-installation");
+    const { lock, entered } = recordingLock();
+    const h = serviceHarness({ templates, brandName: "Platform", store, lock });
+
+    await h.svc.addMissingGitHubHosts();
+
+    expect(injectedHosts(h.rows.get("conn-installation")!)).toContain(UPLOADS);
+    expect(h.secrets.get("secret-installation")).toBe(parentSecret);
+    expect(h.secrets.get("secret-app-child")!.fields[UPLOADS_SDS]).toBe(
+      "api-field-of-ghs_minted",
+    );
+    expect(entered).toContainEqual([
+      "github-app-mint:conn-installation",
+      "github-app-mint:conn-app-child",
+    ]);
+    expect(entered.flat()).not.toContain("connection:refresh:conn-app-child");
     expect(h.fannedOut).toEqual(["agent-1"]);
   });
 

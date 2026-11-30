@@ -817,7 +817,7 @@ export function createConnectionsService(deps: {
     );
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a github.com Connection made before its Template injected on a host, such as `uploads.github.com` where gh's `--attach` uploads, takes the injections it lacks, so it works there with no reconnect. Each one is written under its refresh lock and, for a Connection made from a sign-in or an installation, its parent's too, which every writer of its token holds, so the Secret read here is never older than the one written back. A parent gets the injections in its row alone, for the Connections made from it later; its Secret, which a Connection that predates the split shares, stays as it is. Every Agent holding a changed Connection is delivered again, for the egress rule of the new host. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a github.com Connection made before its Template injected on a host, such as `uploads.github.com` where gh's `--attach` uploads, takes the injections it lacks, so it works there with no reconnect. Each one is written under the lock its token writers hold, the mint lock of a GitHub App installation's Connection and the refresh lock of any other, and, for a Connection made from a sign-in or an installation, under its parent's lock of the same kind first, so the Secret read here is never older than the one written back. A parent gets the injections in its row alone, for the Connections made from it later; its Secret, which a Connection that predates the split shares, stays as it is. Every Agent holding a changed Connection is delivered again, for the egress rule of the new host. */
   async function addMissingGitHubHosts(): Promise<void> {
     const owned = await deps.repo.listByOwner(deps.ownerId);
     const ownedIds = new Set(owned.map((c) => c.id));
@@ -829,15 +829,16 @@ export function createConnectionsService(deps: {
         0
       )
         continue;
+      const lockKey =
+        conn.auth.kind === "github-app"
+          ? gitHubAppMintLockKey
+          : connectionRefreshLockKey;
       const add = () =>
-        deps.connectionLock(connectionRefreshLockKey(conn.id), () =>
+        deps.connectionLock(lockKey(conn.id), () =>
           addInjections(conn.id, template.contributions),
         );
       const changed = conn.parentId
-        ? await deps.connectionLock(
-            connectionRefreshLockKey(conn.parentId),
-            add,
-          )
+        ? await deps.connectionLock(lockKey(conn.parentId), add)
         : await add();
       if (!changed || changed.isParent) continue;
       await fanOutToAgents(
