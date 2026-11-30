@@ -3344,15 +3344,16 @@ export function createConnectionsService(deps: {
       return scopes;
     },
 
-    async updateAgentConnections(
-      agentId: string,
-      change: { grant: string[]; revoke: string[] },
-    ): Promise<void> {
+    async updateAgentConnections(agentId, change, opts): Promise<void> {
       const revoked = new Set(change.revoke);
-      await applyGrants(agentId, (current) => [
-        ...current.filter((id) => !revoked.has(id)),
-        ...change.grant,
-      ]);
+      await applyGrants(
+        agentId,
+        (current) => [
+          ...current.filter((id) => !revoked.has(id)),
+          ...change.grant,
+        ],
+        opts ?? {},
+      );
     },
 
     async setPreferredConnection(

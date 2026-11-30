@@ -580,6 +580,7 @@ export interface ConnectionsService {
   updateAgentConnections(
     agentId: string,
     change: { grant: string[]; revoke: string[] },
+    opts?: { scopes?: ReadonlyMap<string, GrantScope> },
   ): Promise<void>;
   setPreferredConnection(agentId: string, connectionId: string): Promise<void>;
 }
