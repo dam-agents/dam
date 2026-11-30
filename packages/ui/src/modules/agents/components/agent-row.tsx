@@ -1,8 +1,7 @@
-import { Chemistry, Gift, Tools } from "@carbon/icons-react";
+import { Chemistry, Gift } from "@carbon/icons-react";
 import { isStartRefusal } from "api-server-api";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +15,7 @@ import { statusTone } from "../lib/status-tone.js";
 import { agentKindBadge, starterKitBadge } from "../utils/agent-kind.js";
 import type { AgentDisplay } from "../utils/agent-resolver.js";
 import type { AgentUsage } from "../utils/sandbox-subtitle.js";
+import { AgentActionsMenu } from "./agent-actions-menu.js";
 import { AgentAvatar } from "./avatar/agent-avatar.js";
 import {
   agentFailures,
@@ -39,8 +39,6 @@ interface Props {
   updateBusy: boolean;
   onSelect: () => void;
   onUpdate: () => void;
-  onConfigure: () => void;
-  configureLabel: string;
 }
 
 export function AgentRow({
@@ -53,8 +51,6 @@ export function AgentRow({
   updateBusy,
   onSelect,
   onUpdate,
-  onConfigure,
-  configureLabel,
 }: Props) {
   const kindBadge = agentKindBadge(agent);
   const kitBadge = starterKitBadge(agent);
@@ -149,19 +145,7 @@ export function AgentRow({
           busy={updateBusy}
           onUpdate={onUpdate}
         />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={configureLabel}
-          tooltip={configureLabel}
-          className="shrink-0 text-muted-foreground"
-          onClick={(e) => {
-            e.stopPropagation();
-            onConfigure();
-          }}
-        >
-          <Tools size={16} />
-        </Button>
+        <AgentActionsMenu agent={agent} />
       </div>
     </Card>
   );
