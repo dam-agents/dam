@@ -14,18 +14,17 @@ import {
   REFRESH_BACKOFF_MAX_MS,
   REFRESH_SKEW_SECONDS,
   tokenRejectionOf,
+  withoutRefreshFailureMarker,
 } from "../domain/refresh-failure-marker.js";
 import { securityLog } from "../../../core/security-log.js";
 import type { SecretStore } from "../../secret-store/index.js";
 import { mintClientCredentialsToken } from "./client-credentials.js";
 import { refreshOAuthAccessToken } from "./oauth-token.js";
 import {
-  appAuthForScope,
-  appGrantScopeOf,
   gitHubAppMintLockKey,
+  mintAppGrantTokens,
   mintGitHubAppToken,
 } from "./github-app.js";
-import { buildConnectionSdsFields } from "../domain/connection-sds.js";
 import { createXactLock, type XactLock } from "../../../core/xact-lock.js";
 import { createConnectionsRepository } from "../infrastructure/connections-repository.js";
 import { withoutParentScope } from "../domain/github-parent.js";
@@ -323,7 +322,7 @@ export async function remintOne(
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: an App installation's grant tokens renew together, minted again with the App's key under the installation's mint lock, and the installation's renewal date moves to the earliest new expiry. A token GitHub fails to give is logged and tried again in a few minutes; it never marks the installation failed, since that would stop the renewal of every other grant's token. */
+/* UNIT_BOUNDARY_DESCRIPTION: an App installation's grant tokens renew together, minted again with the App's key under the installation's mint lock, and the installation's renewal date moves to when it is next due. A token GitHub fails to give never marks the installation failed, since that would stop the renewal of every other grant's token. */
 export async function remintGitHubAppGrantTokens(
   conn: Connection,
   auth: Extract<ConnectionAuthConfig, { kind: "github-app" }>,
@@ -346,48 +345,23 @@ export async function remintGitHubAppGrantTokens(
         throw new Error(
           `private key missing at ${freshAuth.privateKeyRef.path}`,
         );
-      let earliest: number | undefined;
-      for (const entry of freshAuth.derived ?? []) {
-        try {
-          const next = await mintGitHubAppToken(deps.githubAppEngine, {
-            connectionRef: `connection:${fresh.id}:${fresh.templateId}`,
-            auth: appAuthForScope(freshAuth, appGrantScopeOf(entry)),
-            privateKeyPem,
-          });
-          await deps.secretStore.putFields(entry.valueRef, {
-            [entry.valueRef.field]: next.accessToken,
-            ...buildConnectionSdsFields(fresh.contributions, next.accessToken),
-          });
-          earliest =
-            earliest === undefined
-              ? next.expiresAt
-              : Math.min(earliest, next.expiresAt);
-        } catch (err) {
-          securityLog("warn", "connection.grant_token_failed", {
-            category: "credential",
-            actor: "system:oauth-refresh",
-            actorKind: "system",
-            target: fresh.id,
-            result: "failure",
-            detail: {
-              key: entry.key,
-              error: err instanceof Error ? err.message : String(err),
-            },
-          });
-          const retryAt = Math.floor(Date.now() / 1000) + GRANT_TOKEN_RETRY_SEC;
-          earliest =
-            earliest === undefined ? retryAt : Math.min(earliest, retryAt);
-        }
-      }
+      const due = await mintAppGrantTokens(
+        deps,
+        fresh,
+        freshAuth,
+        privateKeyPem,
+        {
+          actor: "system:oauth-refresh",
+          actorKind: "system",
+        },
+      );
       return {
-        ...freshAuth,
-        ...(earliest !== undefined ? { expiresAt: earliest } : {}),
+        ...withoutRefreshFailureMarker(freshAuth),
+        ...(due !== undefined ? { expiresAt: due } : {}),
       };
     },
   );
 }
-
-const GRANT_TOKEN_RETRY_SEC = 300;
 
 export async function remintGitHubAppOne(
   conn: Connection,

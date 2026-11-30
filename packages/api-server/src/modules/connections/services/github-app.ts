@@ -1,7 +1,17 @@
 import { createHash } from "node:crypto";
-import type { ConnectionAuthConfig, DerivedCredential } from "api-server-api";
+import type {
+  Connection,
+  ConnectionAuthConfig,
+  DerivedCredential,
+} from "api-server-api";
 import type { CredentialProbeOutcome } from "../domain/credential-check.js";
-import { tokenRejectionOf } from "../domain/refresh-failure-marker.js";
+import {
+  REFRESH_SKEW_SECONDS,
+  tokenRejectionOf,
+} from "../domain/refresh-failure-marker.js";
+import { buildConnectionSdsFields } from "../domain/connection-sds.js";
+import type { SecretStore } from "../../secret-store/index.js";
+import { securityLog } from "../../../core/security-log.js";
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
 import { stripControlChars } from "../infrastructure/github-identity.js";
 
@@ -154,6 +164,12 @@ export function appAuthForScope(
   delete next.permissions;
   delete next.fullAccess;
   if (scope === null) return next;
+  if (
+    !scope.repositories?.length &&
+    !scope.repositoryIds?.length &&
+    Object.keys(scope.permissions ?? {}).length === 0
+  )
+    throw new Error("a scope names at least one repository or permission");
   return {
     ...next,
     ...(scope.repositories?.length
@@ -164,4 +180,51 @@ export function appAuthForScope(
       : {}),
     ...(scope.permissions ? { permissions: scope.permissions } : {}),
   };
+}
+
+const GRANT_TOKEN_RETRY_SEC = 300;
+
+/* UNIT_BOUNDARY_DESCRIPTION: mints every grant token of an App installation again with the given key, each for its own scope, and writes it to its derived Secret. It answers when the installation is next due: the earliest new expiry, or a few minutes past the renewal's own lead time when GitHub failed to give a token, so that token is tried again then and not on the very next tick. A failure is logged and never thrown: one grant's token must not stop the others'. */
+export async function mintAppGrantTokens(
+  deps: { githubAppEngine: GitHubAppEngine; secretStore: SecretStore },
+  conn: Pick<Connection, "id" | "templateId" | "contributions">,
+  auth: GitHubAppAuth,
+  privateKeyPem: string,
+  actor: { actor: string; actorKind: "system" | "user" },
+): Promise<number | undefined> {
+  let due: number | undefined;
+  const sooner = (at: number) => {
+    due = due === undefined ? at : Math.min(due, at);
+  };
+  for (const entry of auth.derived ?? []) {
+    try {
+      const next = await mintGitHubAppToken(deps.githubAppEngine, {
+        connectionRef: `connection:${conn.id}:${conn.templateId}`,
+        auth: appAuthForScope(auth, appGrantScopeOf(entry)),
+        privateKeyPem,
+      });
+      await deps.secretStore.putFields(entry.valueRef, {
+        [entry.valueRef.field]: next.accessToken,
+        ...buildConnectionSdsFields(conn.contributions, next.accessToken),
+      });
+      sooner(next.expiresAt);
+    } catch (err) {
+      securityLog("warn", "connection.grant_token_failed", {
+        category: "credential",
+        ...actor,
+        target: conn.id,
+        result: "failure",
+        detail: {
+          key: entry.key,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+      sooner(
+        Math.floor(Date.now() / 1000) +
+          REFRESH_SKEW_SECONDS +
+          GRANT_TOKEN_RETRY_SEC,
+      );
+    }
+  }
+  return due;
 }

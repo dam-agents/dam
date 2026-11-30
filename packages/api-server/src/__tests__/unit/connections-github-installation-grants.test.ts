@@ -1,4 +1,6 @@
 // TEST_OVERVIEW: a GitHub App installation given to an agent. The grant carries the agent's scope, repositories and permissions, or none for the whole installation, and names an installation token minted for it with the App's key, in a derived Secret of the installation's. Grants with the same scope share the token, a token no grant names goes, and the installation's renewal date moves up to the earliest token, so the renewal keeps them fresh. The App's key never reaches an agent.
+import crypto from "node:crypto";
+
 import type { Connection } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
@@ -10,6 +12,11 @@ import {
 } from "../helpers/connections-service.js";
 
 const KEY_PATH = "install-secret";
+const { privateKey: NEW_KEY_PEM } = crypto.generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs1", format: "pem" },
+});
 
 function installation(): Connection {
   return {
@@ -54,7 +61,11 @@ function setup() {
     templates: createConnectionTemplateRegistry(buildCatalog()),
     brandName: "Test",
     store,
-    githubAppEngine: { mintInstallationToken },
+    githubAppEngine: {
+      mintInstallationToken,
+      describeInstallationToken: async () => ({}),
+      revokeInstallationToken: async () => {},
+    } as Parameters<typeof serviceHarness>[0]["githubAppEngine"],
   });
   const auth = () => {
     const a = store.rows.get("conn-install")!.auth;
@@ -127,5 +138,38 @@ describe("a GitHub App installation given to an agent", () => {
     expect(auth().derived).toEqual([]);
     expect(auth().expiresAt).toBeUndefined();
     expect(store.secrets.has(entry.valueRef.path)).toBe(false);
+  });
+
+  // TEST_SCENARIO: a scope with nothing in it is refused and mints nothing: it would otherwise ask GitHub for a token with no narrowing, the whole installation, under a key that says it is narrowed.
+  it("refuses a scope that names no repository and no permission", async () => {
+    const { svc, auth, mintInstallationToken } = setup();
+    await expect(
+      svc.setGrantScope({
+        agentId: "agent-a",
+        connectionId: "conn-install",
+        scope: { kind: "github-installation", scope: {} },
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mintInstallationToken).not.toHaveBeenCalled();
+    expect(auth().derived ?? []).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the owner replaces the App's key. Every grant token is minted again with the new key at once, each for its own scope, so no grant waits for the next renewal on a token of the old key.
+  it("mints every grant token again when the App's key is replaced", async () => {
+    const { svc, store, auth, mintInstallationToken } = setup();
+    await svc.setAgentConnections("agent-a", ["conn-install"]);
+    const entry = auth().derived![0]!;
+    expect(store.secrets.get(entry.valueRef.path)!.fields.value).toBe("ghs_1");
+    mintInstallationToken.mockClear();
+
+    await svc.update("conn-install", { value: NEW_KEY_PEM });
+
+    const withNewKey = mintInstallationToken.mock.calls.filter(
+      ([input]) => (input as { privateKeyPem: string }).privateKeyPem !== "PEM",
+    );
+    expect(withNewKey.length).toBeGreaterThanOrEqual(2);
+    expect(store.secrets.get(entry.valueRef.path)!.fields.value).not.toBe(
+      "ghs_1",
+    );
   });
 });

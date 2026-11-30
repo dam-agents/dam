@@ -426,4 +426,20 @@ describe("an installation's grant tokens", () => {
       expiresAt: Math.floor(Date.parse("2027-01-15T13:00:00Z") / 1000),
     });
   });
+
+  // TEST_SCENARIO: GitHub fails to give a grant token. The installation is not marked failed, and it is due again a few minutes past the renewal's lead time, not on the very next tick.
+  it("tries a failed grant token again later, not on the next tick", async () => {
+    const deps = makeDeps({
+      privateKey: PRIVATE_KEY_PEM,
+      reReadAuth: PARENT_AUTH,
+      tokenStatus: 500,
+    });
+    const before = Math.floor(Date.now() / 1000);
+    await remintGitHubAppGrantTokens(PARENT, PARENT_AUTH, deps);
+
+    const written = deps.dbUpdates[0]!.auth as { expiresAt: number };
+    expect(written.expiresAt).toBeGreaterThan(before + 5 * 60);
+    expect(written).not.toHaveProperty("refreshFailedAt");
+    expect(deps.putCalls).toEqual([]);
+  });
 });

@@ -165,6 +165,7 @@ import {
   describeGitHubAppToken,
   githubAppGrantKey,
   gitHubAppMintLockKey,
+  mintAppGrantTokens,
   mintGitHubAppToken,
 } from "./github-app.js";
 import type { XactLock } from "../../../core/xact-lock.js";
@@ -1052,6 +1053,24 @@ export function createConnectionsService(deps: {
     await deps.repo.mergeInputs(conn.id, {
       [CREDENTIAL_CHECK_INPUT_KEY]: check,
     });
+    await mintUnderLock(
+      conn,
+      auth,
+      {
+        ...writerDeps(gitHubAppMintLockKey(conn.id)),
+        standDownOnKindChangeOnly: true,
+      },
+      async (fresh, freshAuth) => {
+        const due = await mintAppGrantTokens(
+          deps,
+          fresh,
+          freshAuth,
+          privateKeyPem,
+          { actor: deps.ownerId, actorKind: "user" },
+        );
+        return due === undefined ? freshAuth : { ...freshAuth, expiresAt: due };
+      },
+    );
     for (const child of await deps.repo.listChildren(conn.id)) {
       if (child.auth.kind !== "github-app") continue;
       try {
@@ -2529,6 +2548,17 @@ export function createConnectionsService(deps: {
           : isGitHubInstallation(conn)
             ? "github-installation"
             : null;
+    if (
+      scope?.kind === "github-installation" &&
+      !scope.scope.repositories?.length &&
+      !scope.scope.repositoryIds?.length &&
+      Object.keys(scope.scope.permissions ?? {}).length === 0
+    )
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "A scope names at least one repository or permission. To give the agent the whole installation, choose full access.",
+      });
     if (kind !== null && (scope == null || scope.kind === kind)) return;
     throw new TRPCError({
       code: "BAD_REQUEST",
