@@ -15,9 +15,7 @@ import { getBrand } from "../../../brand.js";
 import { useSetGrantScope } from "../api/mutations.js";
 import {
   ACTS_AS_ITSELF_SCOPE,
-  damActsAsItself,
   damActsAsItselfSentence,
-  damActsAsYou,
   damActsAsYouSentence,
 } from "../lib/dam-connection.js";
 import { mutationMessage } from "../lib/mutation-message.js";
@@ -62,8 +60,8 @@ export function GrantScopeDialog({
   return (
     <Modal onClose={save.isPending ? undefined : onClose} size="md">
       <DialogHeader
-        title="Access"
-        subtitle={`${connection.name} · for ${agent.name}`}
+        title={`How ${agent.name} acts on ${brand}`}
+        subtitle={connection.name}
         onClose={onClose}
         closeDisabled={save.isPending}
         closeTestId="grant-scope-close"
@@ -79,21 +77,21 @@ export function GrantScopeDialog({
         >
           <RadioGroupCard
             value="itself"
-            label={damActsAsItself(brand)}
-            description={damActsAsItselfSentence(brand)}
+            label="As itself"
+            description={damActsAsItselfSentence(brand, agent.name)}
             testId="grant-scope-itself"
           />
           <RadioGroupCard
             value="owner"
             tone="danger"
-            label={damActsAsYou(brand)}
-            description={damActsAsYouSentence(brand)}
+            label="As you"
+            description={damActsAsYouSentence(brand, agent.name)}
             testId="grant-scope-owner"
           >
             {choice === "owner" && saved === "itself" ? (
               <p className="flex gap-2 text-sm text-danger">
                 <WarningAlt size={16} className="mt-0.5 shrink-0" aria-hidden />
-                The agent's own key is revoked when you save.
+                {agent.name}'s own key is revoked when you save.
               </p>
             ) : null}
           </RadioGroupCard>
