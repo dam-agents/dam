@@ -100,6 +100,7 @@ export interface AgentRows {
   conditions: ConditionRecord[];
   hosts: string[];
   grants: string[];
+  derived: { connectionId: string; key: string }[];
 }
 
 export interface AgentStoreDefaults {
@@ -595,8 +596,20 @@ export function rowsFromResource(
             (grant): grant is string => typeof grant === "string",
           )
         : [],
+      derived: derivedOfSpec(spec.derivedCredentials),
     },
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the derived credentials a resource's spec names, as rows hold them: an entry without a Connection or a key is not one. */
+function derivedOfSpec(value: unknown): AgentRows["derived"] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown) => {
+    const { connectionId, key } = (entry ?? {}) as Record<string, unknown>;
+    return typeof connectionId === "string" && typeof key === "string"
+      ? [{ connectionId, key }]
+      : [];
+  });
 }
 
 /**
@@ -614,7 +627,8 @@ export function resourceFromRows(
   options: { complete?: boolean } = {},
 ): KubeObject {
   const complete = options.complete === true;
-  const { agent, signals, kit, status, conditions, hosts, grants } = rows;
+  const { agent, signals, kit, status, conditions, hosts, grants, derived } =
+    rows;
   const annotations: Record<string, string> = {};
   const put = (key: string, value: string | undefined) => {
     if (value !== undefined && value !== "") annotations[key] = value;
@@ -710,6 +724,7 @@ export function resourceFromRows(
   putSpec("storageSize", agent.diskSize);
   if (hosts.length > 0 || complete) spec.l7Hosts = hosts;
   if (grants.length > 0 || complete) spec.grantedConnectionIds = grants;
+  if (derived.length > 0 || complete) spec.derivedCredentials = derived;
 
   const labels: Record<string, string> = { [LABEL_OWNER]: agent.ownerSub };
   if (agent.templateId !== null) labels[LABEL_TEMPLATE_REF] = agent.templateId;

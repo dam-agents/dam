@@ -66,7 +66,9 @@ export const DAM_KEY_SCOPES: readonly Scope[] = [
 export interface DamKeyPort {
   mint(): Promise<{ id: string; plaintext: string }>;
   /* UNIT_BOUNDARY_DESCRIPTION: issues an API key that belongs to one Agent of the owner: the derived credential of that Agent's scoped grant of this Connection. Refused for an Agent the owner does not own. */
-  mintForAgent(agentId: string): Promise<{ id: string; plaintext: string }>;
+  mintForAgent(
+    agentId: string,
+  ): Promise<{ id: string; plaintext: string } | null>;
   revoke(id: string): Promise<void>;
   active(ids: readonly string[]): Promise<ReadonlySet<string>>;
   ledger: DamKeyLedger;
@@ -95,12 +97,7 @@ export function damKeyPortFor(
   agentKeys: AgentKeyMint,
 ): DamKeyPort {
   return {
-    async mintForAgent(agentId) {
-      const issued = await agentKeys.issue(agentId);
-      if (issued === null)
-        throw new Error(`agent ${agentId} is not one of the owner's agents`);
-      return issued;
-    },
+    mintForAgent: (agentId) => agentKeys.issue(agentId),
     async mint() {
       const created = await keys.create({
         name: damKeyName(brandName),
