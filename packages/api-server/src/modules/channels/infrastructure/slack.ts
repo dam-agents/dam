@@ -5398,7 +5398,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         await handleUnignoreCommand(rest, command, ack);
       })
       .with("approvals", async () => {
-        await handleApprovalsCommand(rest, command, reply);
+        if (ownerRequestsMode() === "off") await ack({ text: usageText() });
+        else await handleApprovalsCommand(rest, command, reply);
       })
       .with("delete", async () => {
         await handleDeleteCommand(command, ack);
@@ -5421,8 +5422,20 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .exhaustive();
   }
 
+  function ownerRequestsMode(): OwnerRequestsOptIn["mode"] {
+    return (deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF).mode;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the `/platform` usage line. It names
+   * `approvals` only while the install leaves owner requests in Slack to
+   * each person or turns them on, so with the feature's mode `off` the
+   * command reads as it did before the feature. */
   function usageText(): string {
-    return `Usage: \`/${brandShort} who\`, \`/${brandShort} bind\`, \`/${brandShort} unbind [agent]\`, \`/${brandShort} default [agent]\`, \`/${brandShort} ambient [agent] on|off\`, \`/${brandShort} history [agent] on|off\`, \`/${brandShort} ignore [message link]\`, \`/${brandShort} unignore <app>\`, \`/${brandShort} whisper [agent] ["message"]\`, \`/${brandShort} whisper [agent] on|off\`, \`/${brandShort} approvals [off|on]\`, or \`/${brandShort} delete <message link> [reason]\`. The agent name is needed only where more than one is connected here.`;
+    const approvals =
+      ownerRequestsMode() === "off"
+        ? ""
+        : ` \`/${brandShort} approvals [off|on]\`,`;
+    return `Usage: \`/${brandShort} who\`, \`/${brandShort} bind\`, \`/${brandShort} unbind [agent]\`, \`/${brandShort} default [agent]\`, \`/${brandShort} ambient [agent] on|off\`, \`/${brandShort} history [agent] on|off\`, \`/${brandShort} ignore [message link]\`, \`/${brandShort} unignore <app>\`, \`/${brandShort} whisper [agent] ["message"]\`, \`/${brandShort} whisper [agent] on|off\`,${approvals} or \`/${brandShort} delete <message link> [reason]\`. The agent name is needed only where more than one is connected here.`;
   }
 
   async function commandMenuState(
@@ -5542,11 +5555,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
    * the same set the web's approvals list shows, with each request's buttons
    * or form where its type has a card. `approvals on` and `approvals off`
    * write the caller's own switch of the experimental feature that gives them
-   * request cards, unless the install pins the feature on or off, which the
-   * reply then says. A caller whose link here came from an email pairing is
-   * told to sign in once: the list then shows nothing, since it carries what
-   * the requests send, and only a signed-in link gets cards and answers. A
-   * caller with no linked account is told how to link one.
+   * request cards, unless the install turns the feature on for everyone,
+   * which the reply then says; with the feature's mode `off` the command is
+   * not there, as before the feature. A caller whose link here came from an
+   * email pairing is told to sign in once: the list then shows nothing, since
+   * it carries what the requests send, and only a signed-in link gets cards
+   * and answers. A caller with no linked account is told how to link one.
    */
   async function handleApprovalsCommand(
     rest: string,
@@ -5584,12 +5598,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if (action === "") {
         const list = await ownerRequestCards.list(ownerSub);
         await reply.respond(list.text, list.blocks);
-        return;
-      }
-      if (optIn.mode === "off") {
-        await reply.respond(
-          `Owner requests in Slack are off on this install. No card comes to your DM. Requests wait for you in the app, and \`/${brandShort} approvals\` lists them${afterSignIn}.`,
-        );
         return;
       }
       if (optIn.mode === "on") {

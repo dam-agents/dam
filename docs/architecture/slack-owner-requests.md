@@ -11,16 +11,17 @@ Owner requests in Slack are an [experimental feature](features.md), off by defau
 An owner turns them on with `/dam approvals on` or with the switch under Settings › Experimental features, and off with `/dam approvals off`; both write the owner's own switch.
 The chart's mode for the feature decides as for every feature:
 
-| Mode   | Owner's switch   | Result                                                                                                                     |
-| ------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `off`  | any              | the behavior from before the feature for everyone; no sweep; `/dam approvals on` says that the install has the feature off |
-| `user` | on               | the feature as this page describes it                                                                                      |
-| `user` | off or never set | the behavior from before the feature for this owner                                                                        |
-| `on`   | any              | the feature for every owner; the switch is hidden, and `/dam approvals off` says that the operator turned it on            |
+| Mode   | Owner's switch   | Result                                                                                                             |
+| ------ | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `off`  | any              | the behavior from before the feature for everyone; no sweep; `/dam approvals` is no command, as before the feature |
+| `user` | on               | the feature as this page describes it                                                                              |
+| `user` | off or never set | the behavior from before the feature for this owner                                                                |
+| `on`   | any              | the feature for every owner; the switch is hidden, and `/dam approvals off` says that the operator turned it on    |
 
 The behavior from before the feature is all of it: no card, no hold on a Slack turn, the agent's text that does not mention Slack, the runtime's own ten-minute wait for a prompt nobody watches, and the earlier rule for an approve once.
 The general release adds the feature to the set that is on by default, so an owner who never set the switch has it on and can still turn it off; the mode `on` would take the switch away, so it is not the way to release the feature.
-A change of the switch reaches the gates and the cards at the next request, and a running agent's prompt wait at its next hello ([runtime delivery](runtime-delivery.md)).
+A change of the switch reaches the gates and the cards at the next request.
+A running agent keeps its prompt wait until it next starts or wakes, because the runtime reads the wait only then ([runtime delivery](runtime-delivery.md)).
 
 ## Addressed Slack turns
 
@@ -38,7 +39,7 @@ It gives each request a verdict (hold or refuse) and a **route**, which says how
 
 1. a web search of a scheduled session → refuse, route `background`, as before this feature, also while a Slack turn of the agent is open, because the search names its own session;
 2. an addressed Slack turn is open and the owner can get cards → hold, route `turn`;
-3. a released Slack turn is open → refuse, route `background`, also while someone has the agent open, so a retry after "Don't wait" does not wait again;
+3. a released Slack turn is open and the owner can get cards → refuse, route `background`, also while someone has the agent open, so a retry after "Don't wait" does not wait again; for any other owner a press changes nothing;
 4. a channel turn is open and nobody is attached → refuse, route `background`;
 5. otherwise → hold, route `background`.
 
@@ -266,4 +267,4 @@ To such an account, `off` says that the list shows the requests once it runs the
 With the switch off, the owner's reach reads as off, which the [shared decision](#the-shared-decision) treats like no link: a new Slack-turn request is refused at once, and no new card or row goes out.
 A card whose request still waits stays until the request ends, so a held turn keeps its card; every other open card closes with "You turned cards off: answer in the app", and the sweep closes the rest once nothing on them waits.
 Each writes one log line, `owner_request.cards_off` or `owner_request.cards_on`, which gives the share of owners who turn cards off.
-In the modes `off` and `on`, the command changes nothing and says which mode the install has.
+In the mode `on`, the command changes nothing and says so; in the mode `off`, `/dam approvals` gets the usage line, which does not name it, as before the feature.

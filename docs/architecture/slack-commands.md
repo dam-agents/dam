@@ -38,4 +38,5 @@ A 1:1 DM and a private answer to a whisper get no hint, because their one reader
 `/platform approvals` lists, privately and in any conversation, every request that waits for the caller as an owner, with the buttons or the form of each request's card.
 A caller whose link came from an email pairing gets no list, and is told to run `/platform login` once first.
 `/platform approvals on` and `/platform approvals off` write the caller's own switch of the experimental feature that gives them request cards, the same switch as in the settings tab; the list works either way.
+Where the install sets that feature's mode to `off`, `approvals` is no command and the usage line does not name it, as before the feature.
 What the list holds, what the switch changes and what the command says when the install pins the feature live on [owner requests](slack-owner-requests.md#rollout).
