@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Db } from "db";
 import type {
   AgentChangeSubscription,
@@ -20,7 +21,10 @@ const OBSERVE_TIMEOUT_MS = 2_000;
  * It holds the same shape the watch-backed cache held — one Agent as the rest of
  * the api-server reads it — so nothing downstream changes when the store does.
  * A snapshot is a whole-fleet read through the feed's buffer, and a wakeable
- * waiter is released by the change that names its Agent.
+ * waiter is released by the change that names its Agent. What it announces is
+ * the Agents it found changed: a relist of an unchanged fleet costs no reader a
+ * refetch, and one that finds a change whose notification was missed still
+ * announces it.
  *
  * The version a caller waits to observe is the definition's generation, which is
  * what the custom resource's resourceVersion meant at every call site that
@@ -63,8 +67,11 @@ export function createControlAgentStateCache(deps: {
     if (deps.observe) {
       for (const [id, obj] of cached)
         if (!next.has(id)) deps.observe("delete", obj);
-      for (const [id, obj] of next)
-        deps.observe(cached.has(id) ? "update" : "add", obj);
+      for (const [id, obj] of next) {
+        const before = cached.get(id);
+        if (!before) deps.observe("add", obj);
+        else if (!isDeepStrictEqual(before, obj)) deps.observe("update", obj);
+      }
     }
     cached = next;
     listed = true;
@@ -81,9 +88,11 @@ export function createControlAgentStateCache(deps: {
       if (resource === null) cached.delete(id);
       else cached.set(id, resource);
       stale.delete(id);
-      if (deps.observe && resource !== null)
-        deps.observe(before ? "update" : "add", resource);
-      else if (deps.observe && before) deps.observe("delete", before);
+      if (deps.observe && resource !== null) {
+        if (!before) deps.observe("add", resource);
+        else if (!isDeepStrictEqual(before, resource))
+          deps.observe("update", resource);
+      } else if (deps.observe && before) deps.observe("delete", before);
     }
     return resource;
   };
