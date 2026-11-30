@@ -51,7 +51,6 @@ export function SidebarSharedAgents({
           key={agent.id}
           agent={agent}
           current={current}
-          canStart={false}
           onSelect={navigate(() => openAgentSettings(agent.id))}
           actions={
             <SidebarAgentActions agent={agent} onNavigate={onNavigate} />
@@ -63,7 +62,6 @@ export function SidebarSharedAgents({
         key={agent.id}
         agent={agent}
         current={current}
-        canStart
         selected={agent.id === sidebarAgent}
         filtered={agentFilters.has(agent.id)}
         onSelect={navigate(() => {
@@ -122,7 +120,6 @@ function SharedAgentRow({
   current,
   selected = false,
   filtered = false,
-  canStart,
   onSelect,
   actions,
 }: {
@@ -130,11 +127,11 @@ function SharedAgentRow({
   current: boolean;
   selected?: boolean;
   filtered?: boolean;
-  canStart: boolean;
   onSelect: () => void;
   actions: ReactNode;
 }) {
   useAutoWakeOnSidebarOpen(agent, selected);
+  const canStart = holds(agent.access, "sessions");
   return (
     <li data-testid="sidebar-shared-agent" data-agent-id={agent.id}>
       <div

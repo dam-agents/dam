@@ -5,7 +5,13 @@ import {
   TrashCan,
   UserFollow,
 } from "@carbon/icons-react";
-import { Fragment, type ReactNode, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  type SyntheticEvent,
+  useRef,
+  useState,
+} from "react";
 
 import {
   DropdownMenuItem,
@@ -25,6 +31,17 @@ import { RenameAgentDialog } from "./rename-agent-dialog.js";
 
 type Dialog = { kind: "rename" } | { kind: "bind"; messenger: BindMessenger };
 
+const stop = (e: SyntheticEvent) => e.stopPropagation();
+
+// UNIT_BOUNDARY_DESCRIPTION: every event the menu or a dialog it opens could hand to the row or card behind it: a click opens the Agent, a key or a drag reorders a sidebar row.
+const ISOLATE = {
+  onClick: stop,
+  onKeyDown: stop,
+  onPointerDown: stop,
+  onMouseDown: stop,
+  onDragStart: stop,
+} as const;
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The Agent actions ⋮ of an Agent wherever a list
  * shows it, a sidebar row or a Home card: Rename and Add to Slack channel or
@@ -43,6 +60,12 @@ export function AgentActionsMenu({
   onNavigate?: () => void;
 }) {
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  /* UNIT_BOUNDARY_DESCRIPTION: set while an item opens a dialog or a confirmation, so the closing menu does not hand focus back to its button and take it from that dialog. */
+  const opening = useRef(false);
+  const open = (next: Dialog) => {
+    opening.current = true;
+    setDialog(next);
+  };
   const available = useAgents().data?.availableChannels ?? {};
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const management = useAgentManagement();
@@ -58,7 +81,7 @@ export function AgentActionsMenu({
       holds(access, "settings") && (
         <DropdownMenuItem
           key="rename"
-          onSelect={() => setDialog({ kind: "rename" })}
+          onSelect={() => open({ kind: "rename" })}
         >
           <Edit size={13} /> Rename
         </DropdownMenuItem>
@@ -66,7 +89,7 @@ export function AgentActionsMenu({
       channels && available.slack && (
         <DropdownMenuItem
           key="slack"
-          onSelect={() => setDialog({ kind: "bind", messenger: "slack" })}
+          onSelect={() => open({ kind: "bind", messenger: "slack" })}
         >
           <ConnectionIcon iconSlug="slack" alt="" size={13} />
           Add to Slack channel
@@ -75,7 +98,7 @@ export function AgentActionsMenu({
       channels && available.telegram && (
         <DropdownMenuItem
           key="telegram"
-          onSelect={() => setDialog({ kind: "bind", messenger: "telegram" })}
+          onSelect={() => open({ kind: "bind", messenger: "telegram" })}
         >
           <ConnectionIcon iconSlug="telegram" alt="" size={13} />
           Add to Telegram chat
@@ -98,7 +121,10 @@ export function AgentActionsMenu({
           key="delete"
           tone="danger"
           disabled={management.deleting}
-          onSelect={() => void management.remove(agent)}
+          onSelect={() => {
+            opening.current = true;
+            void management.remove(agent);
+          }}
         >
           <TrashCan size={13} /> Delete
         </DropdownMenuItem>
@@ -108,7 +134,10 @@ export function AgentActionsMenu({
           key="leave"
           tone="danger"
           disabled={management.leaving}
-          onSelect={() => void management.leave(agent)}
+          onSelect={() => {
+            opening.current = true;
+            void management.leave(agent);
+          }}
         >
           <Exit size={13} /> Leave
         </DropdownMenuItem>
@@ -123,7 +152,13 @@ export function AgentActionsMenu({
         testId="agent-actions-menu"
         dense={dense}
         stopPropagation
-        contentProps={{ onClick: (e) => e.stopPropagation() }}
+        contentProps={{
+          ...ISOLATE,
+          onCloseAutoFocus: (e) => {
+            if (opening.current) e.preventDefault();
+            opening.current = false;
+          },
+        }}
       >
         {groups
           .filter((group) => group.length > 0)
@@ -135,7 +170,7 @@ export function AgentActionsMenu({
           ))}
       </RowActionsMenu>
       {dialog && (
-        <div className="contents" onClick={(e) => e.stopPropagation()}>
+        <div className="contents" {...ISOLATE}>
           {dialog.kind === "rename" ? (
             <RenameAgentDialog agent={agent} onClose={() => setDialog(null)} />
           ) : (

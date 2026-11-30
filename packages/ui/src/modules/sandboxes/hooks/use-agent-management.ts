@@ -9,9 +9,10 @@ import { useRestartAgent } from "../../agents/hooks/use-restart-agent.js";
  * UNIT_BOUNDARY_DESCRIPTION: the management tasks of an Agent, each behind
  * the confirmation it has wherever it is offered: restart, delete, and leave
  * for an Agent Editor. The agent's General and People sections, the command
- * palette and the Agent actions menu run the same tasks. Once a delete or a
- * leave is confirmed, the Agent's settings modal closes and its chat gives
- * way to Home; anywhere else the person stays where they are.
+ * palette and the Agent actions menu run the same tasks. Once a delete is
+ * confirmed, or a leave has gone through, the Agent's settings modal closes
+ * and its chat gives way to Home; anywhere else the person stays where they
+ * are.
  */
 export function useAgentManagement() {
   const showConfirm = useStore((s) => s.showConfirm);
@@ -55,8 +56,10 @@ export function useAgentManagement() {
           { kind: "destructive", confirmLabel: "Leave" },
         )
       ) {
-        leaveAgent.mutate({ id: agent.id });
-        leaveIfShown(agent.id);
+        leaveAgent.mutate(
+          { id: agent.id },
+          { onSuccess: () => leaveIfShown(agent.id) },
+        );
       }
     },
   };
