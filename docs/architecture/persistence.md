@@ -108,7 +108,7 @@ Postgres carries application state the api-server owns end-to-end — anything t
   Owned by [security-and-credentials](security-and-credentials.md).
   `login_testimonials` holds the quotes the login page shows, in order, each naming an optional photo in `login_testimonial_photos`; only an operator changes them ([security-and-credentials](security-and-credentials.md#identity)).
   `login_testimonial_photos` holds each of those photos as a PNG, keyed by the hash of its bytes, so the same photo shown by two testimonials is one row.
-  `avatar_images` is where they were stored while they belonged to the agent avatars' image store: the release that moves them writes it beside the new table, so a replica of the previous release during a rollout, and a rollback to it, still serve every photo, and the release after that one drops it.
+  It was `avatar_images`, the image store of the agent avatars, renamed rather than copied, so every `photo_id` still names the same row; `avatar_images` is now a view over it, which is what a replica of the previous release reads, writes and sweeps that name through while it rolls, and after a rollback.
 - **skills catalog** — connected sources, per-Agent install records, publish history, and the per-user named skill selections a user carries between agents.
   Owned by [skills](skills.md).
 - **activity log + agent mirror** — append-only event log (`activity_events`), per-sub role flags (`actor_roles`), and the pseudonymized agent ownership mirror (`agents`).

@@ -17,7 +17,7 @@ export interface LoginTestimonialsService {
   downloadPhoto(photoId: string): Promise<Uint8Array>;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the CLI's hold on the login page's testimonials: the operator-only list and save over tRPC, and their photos over plain HTTP, uploaded through the testimonial photo upload and read back from its public URL. A photo call that fails throws with the server's own message.
+// UNIT_BOUNDARY_DESCRIPTION: the CLI's hold on the login page's testimonials: the operator-only list and save over tRPC, and their photos over plain HTTP, uploaded through the photo upload and read back from its public URL. A photo call that fails throws with the server's own message.
 export function createLoginTestimonialsService(deps: {
   host: string;
   trpc: TrpcClient;
@@ -30,7 +30,7 @@ export function createLoginTestimonialsService(deps: {
     async uploadPhoto(image) {
       const token = await deps.tokenProvider.getValidAccessToken(deps.host);
       if (!token.ok) throw new Error(`not logged in to ${deps.host}`);
-      const res = await fetch(`${deps.host}/api/login-testimonials/photos`, {
+      const res = await fetch(`${deps.host}/api/avatars`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token.value}`,
@@ -47,9 +47,7 @@ export function createLoginTestimonialsService(deps: {
       return body.id;
     },
     async downloadPhoto(photoId) {
-      const res = await fetch(
-        `${deps.host}/api/public/login-testimonials/photos/${photoId}`,
-      );
+      const res = await fetch(`${deps.host}/api/public/avatars/${photoId}`);
       if (!res.ok) throw new Error(`photo ${photoId}: HTTP ${res.status}`);
       return new Uint8Array(await res.arrayBuffer());
     },

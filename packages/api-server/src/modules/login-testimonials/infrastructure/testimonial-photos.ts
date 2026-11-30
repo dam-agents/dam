@@ -4,7 +4,6 @@ import { bodyLimit } from "hono/body-limit";
 import sharp from "sharp";
 import {
   and,
-  avatarImages,
   type Db,
   eq,
   inArray,
@@ -19,15 +18,13 @@ const PHOTO_PX = 512;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the stored photos of the login page's
- * testimonials: the new table, and `avatar_images`, which held them while they
- * belonged to the avatar store. Both are written, and both are read when an id
- * is missing from the new one, for the release that moves them: an older
- * api-server replica during a rollout writes only the old table, and serves
- * only the old one. The sweep deletes from the new table only, so the old one
- * keeps every photo until the release after this one drops it.
+ * testimonials, one PNG per row under the SHA-256 of its bytes, so the id a
+ * testimonial names is the same one the previous release reads and writes
+ * through its own name for the table, and a photo is stored once however many
+ * testimonials show it.
  */
 export interface TestimonialPhotos {
-  save: (id: string, png: Buffer, uploadedBy: string) => Promise<void>;
+  save: (id: string, png: Buffer) => Promise<void>;
   load: (id: string) => Promise<Buffer | null>;
   stored: (ids: readonly string[]) => Promise<Set<string>>;
   sweep: (keep: readonly string[], createdBefore: Date) => Promise<number>;
@@ -35,17 +32,11 @@ export interface TestimonialPhotos {
 
 export function createTestimonialPhotosRepository(db: Db): TestimonialPhotos {
   return {
-    async save(id, png, uploadedBy) {
-      await db.transaction(async (tx) => {
-        await tx
-          .insert(loginTestimonialPhotos)
-          .values({ id, png })
-          .onConflictDoNothing();
-        await tx
-          .insert(avatarImages)
-          .values({ id, png, ownerSub: uploadedBy })
-          .onConflictDoNothing();
-      });
+    async save(id, png) {
+      await db
+        .insert(loginTestimonialPhotos)
+        .values({ id, png })
+        .onConflictDoNothing();
     },
     async load(id) {
       const [row] = await db
@@ -53,25 +44,15 @@ export function createTestimonialPhotosRepository(db: Db): TestimonialPhotos {
         .from(loginTestimonialPhotos)
         .where(eq(loginTestimonialPhotos.id, id))
         .limit(1);
-      if (row) return row.png;
-      const [previous] = await db
-        .select({ png: avatarImages.png })
-        .from(avatarImages)
-        .where(eq(avatarImages.id, id))
-        .limit(1);
-      return previous?.png ?? null;
+      return row?.png ?? null;
     },
     async stored(ids) {
-      const known = new Set<string>();
-      if (ids.length === 0) return known;
-      for (const table of [loginTestimonialPhotos, avatarImages]) {
-        const rows = await db
-          .select({ id: table.id })
-          .from(table)
-          .where(inArray(table.id, [...ids]));
-        for (const row of rows) known.add(row.id);
-      }
-      return known;
+      if (ids.length === 0) return new Set();
+      const rows = await db
+        .select({ id: loginTestimonialPhotos.id })
+        .from(loginTestimonialPhotos)
+        .where(inArray(loginTestimonialPhotos.id, [...ids]));
+      return new Set(rows.map((row) => row.id));
     },
     async sweep(keep, createdBefore) {
       const removed = await db
@@ -114,7 +95,6 @@ export async function sweepTestimonialPhotos(
 export async function storeTestimonialPhoto(
   photos: TestimonialPhotos,
   input: Buffer,
-  uploadedBy: string,
 ): Promise<{ id: string } | { error: string }> {
   const format = await sharp(input)
     .metadata()
@@ -130,22 +110,35 @@ export async function storeTestimonialPhoto(
     .catch(() => null);
   if (!png) return { error: "image could not be read" };
   const id = createHash("sha256").update(png).digest("hex");
-  await photos.save(id, png, uploadedBy);
+  await photos.save(id, png);
   return { id };
 }
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: the paths the testimonials' photos answer on, the
+ * one named for them and the one they answered on while they belonged to the
+ * agents module's image store. Every emitter and client still asks for the old
+ * one: a cached UI bundle, an older CLI and an older api-server replica do not
+ * know the new paths, and a login page that learned one could ask a replica
+ * that does not answer it. The emitters switch in the release after this one,
+ * when every replica answers both, and the old paths go one release after that.
+ */
+export const TESTIMONIAL_PHOTO_PATHS = {
+  upload: ["/api/login-testimonials/photos", "/api/avatars"] as const,
+  serve: [
+    "/api/public/login-testimonials/photos",
+    "/api/public/avatars",
+  ] as const,
+};
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: A login testimonial's photo, uploaded by an
- * operator and served to the login page. `POST /api/login-testimonials/photos`
- * takes a JPG or PNG of at most 2 MB and answers the id of the stored PNG,
- * which a testimonial names; only an operator uploads, because only an operator
- * edits the testimonials. `GET /api/public/login-testimonials/photos/:id`
- * serves it with no sign-in, because an `<img>` sends no bearer token. The id
- * is the hash of the image, so it cannot be guessed and the response never
- * changes. The same two handlers also answer `/api/avatars` and
- * `/api/public/avatars/:id`, where the photos lived while they belonged to the
- * agents module's image store: a cached UI bundle, an older CLI and an older
- * replica still ask for them there, until the release after this one.
+ * operator and served to the login page. The upload takes a JPG or PNG of at
+ * most 2 MB and answers the id of the stored PNG, which a testimonial names;
+ * only an operator uploads, because only an operator edits the testimonials.
+ * The public route serves it with no sign-in, because an `<img>` sends no
+ * bearer token. The id is the hash of the image, so it cannot be guessed and
+ * the response never changes.
  */
 export function createTestimonialPhotoRoutes(photos: TestimonialPhotos) {
   const upload = new Hono<{ Variables: ApiVariables }>();
@@ -161,7 +154,6 @@ export function createTestimonialPhotoRoutes(photos: TestimonialPhotos) {
       const stored = await storeTestimonialPhoto(
         photos,
         Buffer.from(await c.req.arrayBuffer()),
-        c.get("user").sub,
       );
       return "error" in stored ? c.json(stored, 400) : c.json(stored);
     },

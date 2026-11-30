@@ -1,5 +1,5 @@
 {
-  "id": "b583c553-3e02-47fe-96fa-a853dc5b8302",
+  "id": "22933db1-ab10-4060-ba2c-fdb1e22563f8",
   "prevId": "8b988972-ef3e-409d-87e7-eec4ee418661",
   "version": "7",
   "dialect": "postgresql",
@@ -2032,44 +2032,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.avatar_images": {
-      "name": "avatar_images",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "png": {
-          "name": "png",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "owner_sub": {
-          "name": "owner_sub",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -4515,6 +4477,12 @@
         "png": {
           "name": "png",
           "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "owner_sub": {
+          "name": "owner_sub",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },

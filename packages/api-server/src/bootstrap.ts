@@ -849,8 +849,7 @@ export async function bootstrap() {
   );
   const loginTestimonials = composeLoginTestimonialsModule({
     db,
-    photoUrl: (id) =>
-      `${addresses.public.uiBaseUrl}/api/public/login-testimonials/photos/${id}`,
+    photoUrl: (id) => `${addresses.public.uiBaseUrl}/api/public/avatars/${id}`,
   });
   const auth = createAuth(
     {

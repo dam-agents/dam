@@ -15,7 +15,7 @@ export function moved<T>(list: readonly T[], from: number, by: -1 | 1): T[] {
 }
 
 export function photoSrc(photoId: string): string {
-  return `/api/public/login-testimonials/photos/${photoId}`;
+  return `/api/public/avatars/${photoId}`;
 }
 
 export function initialsOf(name: string): string {
