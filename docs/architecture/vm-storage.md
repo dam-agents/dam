@@ -108,7 +108,7 @@ It reports each refusal as `MachineStorageFull` with how full the storage is and
 An out-of-space error the runner meets anywhere on the claim is reported the same way, and so is a boot that fails while the claim is that full, since a guest whose writes fail fails its boot with nothing typed in the error.
 A storage refusal parks the Agent when its start was what was refused: the gateway goes to zero with the machine it would proxy, the start is retried at the parked tick while the Agent should run, and it starts once space frees.
 A machine that is up is not parked for it, since parking halts a running machine and nothing a guest keeps in memory frees disk: the refusal is then only reported.
-Nor is an Agent that should be asleep: a machine that is absent while it sleeps is still shaped by a create the runner refuses on a critical claim, and parking would flip its status out of hibernated on every pass.
+Nor is an Agent that should be asleep: a machine that is absent while it sleeps is still shaped by a create the runner refuses on a critical claim, and parking would flip its observations out of hibernated on every pass.
 The api-server says the same before an Agent is written: it reads the owner's runner through its read-only usage capability, and refuses a new Agent — a create, a kit applied, a spawn — once the claim is 90% used, with the figures and the same three ways out.
 Usage it cannot read refuses nothing, since the runner refuses the machine anyway.
 The same read names each machine's disk, so a user whose storage is short is shown what fills it ([budgets](budgets.md)).

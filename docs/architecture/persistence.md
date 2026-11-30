@@ -1,14 +1,15 @@
 # Persistence
 
-Last verified: 2026-11-24
+Last verified: 2026-11-30
 
 ## Overview
 
-Platform persists state on four durable substrates, split cleanly between the platform and the agent:
+Platform persists state on three durable substrates, split cleanly between the platform and the agent:
 
 **Platform-owned** (the agent never touches these):
 
-- **Postgres** — the platform's own state, and from the release that moves them, its record of each Agent and each user budget as well.
+- **Postgres** — the platform's own state, the record of each Agent and each user budget included: the Agent Store, a `control` schema of its own described below.
+  The two kinds the platform kept in the Kubernetes API, `Agent` and `UserBudget`, are rows there; an install that has not switched its authority yet still runs from the resources, and from the switch they are a frozen copy that only a rollback reads.
   The api-server owns the schema and writes definitions, lifecycle signals and budgets; the controller reaches only what it reconciles, through its own login and grants that name each column, and writes nothing else.
   Holds anything that has to be queryable when no agent is running (channel bindings, identity links, allow-listed users, schedules), the per-Agent record the controller renders from, plus any other api-server-only domain resource.
   Session metadata is *not* here — it is agent-owned, save for the one dimension the spend read path cannot lose to hibernation or agent deletion (see the session directory below).
@@ -19,14 +20,11 @@ Platform persists state on four durable substrates, split cleanly between the pl
   The api-server is its sole standing authority: it holds the only credentials and mints short-lived, single-object links that let an agent upload or download (through its paired gateway) or a browser download directly, after ownership checks — each link signed for the authority its audience dials, since it is only valid on that one — an agent has no access to the store beyond a link the platform issued.
   The chart bundles a single-node SeaweedFS by default so dev and local clusters work without an external account; operators point production installs at their own S3-compatible endpoint instead.
   An install with no object store cannot store artifact content — the feature fails closed.
-- **Custom resources** — on their way out.
-  The two kinds the platform kept there, `Agent` and `UserBudget`, become rows in Postgres; until that switch the resources remain the authority and the tables stay empty, and from it they are a frozen copy kept only for the rollback window.
-  `Runs`, named here until the container backend went, are gone.
 
 **Agent-owned**:
 
 - **Machine disks** — each Agent's one disk on its owner's runner claim, holding its workspace and `$HOME`, which [vm storage](vm-storage.md) owns.
-  The agent process reads and writes here freely; it has no direct access to Postgres or to the custom resources that describe it.
+  The agent process reads and writes here freely; it has no direct access to Postgres or to the record that describes it.
   Persists across hibernation; reclaimed when the Agent is deleted.
 
 Alongside the durable substrates, the platform runs a **Redis** the api-server cannot boot without — a bundled single-replica instance by default, or an external endpoint chosen at deploy time.
@@ -35,17 +33,17 @@ Losing this state signs restricted viewers out, interrupts pending sign-ins and 
 No artifact content or viewer allowlist is lost; Postgres stays the source of truth for anything durable, and the scheduled sweeps re-assert their registrations so a dataset loss cannot silently stop them ([platform-topology](platform-topology.md)).
 
 **Choosing between Postgres and the K8s API.** Platform state belongs in Postgres.
-The Kubernetes API holds what is rendered from it — the machines, their Services, credentials and policies, and one anchor ConfigMap per Agent whose reference owns those children so a deletion still cascades — and what the cluster itself owns: Events, Leases, and the infrastructure an operator installs.
-The anchor also keeps a deletion's record: it is removed last, after the machine, the PVCs and the release-namespace objects, so a failure leaves something for the delete queue to retry.
+The Kubernetes API holds what is rendered from it — the machines, their Services, credentials and policies, plus, on a switched install, one anchor ConfigMap per Agent whose reference owns those children so a deletion still cascades — and what the cluster itself owns: Events, Leases, and the infrastructure an operator installs.
+On such an install the anchor also keeps a deletion's record: it is removed last, after the machine, the PVCs and the release-namespace objects, so a failure leaves something for the delete queue to retry.
 One rule replaced the earlier "a resource belongs on a CRD iff the controller reconciles it", which was right while the state lived there: a resource the controller reconciles is now a database row the controller observes, and putting platform state in the API server is using a shared, cluster-scoped object as a general store — the CRD is one kind for every install in the cluster, so nothing in it separates one install's records from another's.
 It is the same reasoning that keeps api-server-only state off the Kubernetes API, carried the rest of the way.
-This is why schedules live in Postgres, templates never became a CRD, and Agents and budgets are moving there too.
+This is why schedules live in Postgres, templates never became a CRD, and Agents and budgets live there too.
 
 The split between writers is per column and table, not per subresource: definitions, lifecycle signals and budgets are the api-server's, observations are the controller's, and one shared row is split by grant.
 What makes it structural on the controller's side is its database login, which is granted nothing else; on the api-server's side it is the schema's ownership plus a check that its code never writes an observation table.
 The agent's only durable surface is its machine disk; everything the platform knows *about* the agent is written to Postgres by the api-server or the controller, not by the agent itself.
 
-The optional agent-telemetry backend adds a fifth durable substrate, outside this split — see [observability](observability.md).
+The optional agent-telemetry backend adds a fourth durable substrate, outside this split — see [observability](observability.md).
 It is operator-managed and self-contained: neither the agent nor the controller touches it, and it exists only when that subsystem is enabled.
 
 ## Diagram
@@ -78,7 +76,7 @@ flowchart LR
   agent-runtime -->|read/write| disk
 ```
 
-Until the move's switch, the two custom resources sit where the diagram has Postgres: the api-server writes their specs and the controller their status, and the `control` tables stay empty.
+On an install that has not switched its authority, the two custom resources sit where the diagram has Postgres: the api-server writes their specs and the controller their status, and the `control` tables stay empty.
 
 ## Substrates
 
@@ -112,7 +110,7 @@ Postgres carries application state the api-server owns end-to-end — anything t
   `login_testimonials` holds the quotes the login page shows, in order, each naming an optional photo in `avatar_images`; only an operator changes them ([security-and-credentials](security-and-credentials.md#identity)).
 - **skills catalog** — connected sources, per-Agent install records, publish history, and the per-user named skill selections a user carries between agents.
   Owned by [skills](skills.md).
-- **activity log + agent mirror** — append-only event log (`activity_events`), per-sub role flags (`actor_roles`), and the K8s↔Postgres agent ownership mirror (`agents`).
+- **activity log + agent mirror** — append-only event log (`activity_events`), per-sub role flags (`actor_roles`), and the pseudonymized agent ownership mirror (`agents`).
   Pseudonymized `actor_sub` and `owner_sub` columns at the write boundary.
   Owned by [usage-tracking](usage-tracking.md).
 - **session directory** — the kind of each Session, reported by its agent.
@@ -130,7 +128,7 @@ Postgres carries application state the api-server owns end-to-end — anything t
   Owned by [starter-kits](starter-kits.md).
 - **public agent profiles** — a projection of each channel-bound Agent's name and owner (`agent_public_profiles`), serving the one unauthenticated read surface.
   It satisfies the rule above on every count: the controller does not reconcile it, only the api-server reads and writes it, and it must answer with no agent running.
-  What is unusual is *why* it duplicates state the Agent custom resource already holds — that copy is authoritative but unreachable here, because serving an anonymous request from the K8s API would let unauthenticated traffic drive control-plane reads.
+  What is unusual is *why* it duplicates state the Agent's definition already holds — that copy is authoritative but the wrong thing to read per anonymous request, since it would let unauthenticated traffic drive reads of the fleet's own record at whatever rate it likes.
   Owned by [public-agent-page](public-agent-page.md).
 - **attention record** — the per-owner account of which sessions have asked for a user's attention, plus that user's own dismissal watermarks.
   A snapshot of agent-owned state, written by a lease-elected watcher so Home, and a sleeping Agent's session list, can answer for it; it never decides which sessions exist, and unlike the session directory it may be discarded — a fresh capture refills it.
@@ -157,7 +155,7 @@ The api-server is the sole writer for all of it, and for the per-Agent record be
 
 - **the Agent store** — one schema of its own (`control`), separate from the rest because its writers are separate and because the pseudonymized usage mirror in this one must keep its name and its readers.
   A definition row per Agent carries what the controller renders: image, harness, the install default's resource limits, the idle timeout, the nested-virtualization and connection-address flags, the L7 hosts, and the compatibility values a machine still falls back on.
-  A signals row carries what changes without a spec write: last activity with the token that changes with it, the pins that keep a machine awake, a stop request, the restart revision, and the reclaim mark the controller writes.
+  A signals row carries what changes without a definition write: last activity with the token that changes with it, the pins that keep a machine awake, a stop request, the restart revision, and the reclaim mark the controller writes.
   Observation tables carry what the controller sees — conditions with their original transition times, machine restarts and the OOM attribution that goes with them — and it is their only writer.
   A budget row per owner subject overrides the chart's pool field by field; a budget with no override does not exist, and a row written outside the platform carries no invented audit time.
   A store row records where an install is in the move, and the snapshot table holds the archive the rollback window depends on.
@@ -209,9 +207,9 @@ An install with no object store fails closed: bulk-blob features are unavailable
 
 ### Custom resources
 
-The two kinds the platform keeps in the Kubernetes API, `Agent` and `UserBudget` under `agent-platform.ai/v1`, are being replaced by rows in the Agent store above.
-Until the move's switch they carry the whole record: the api-server writes a `spec` the API server validates at admission and the controller writes a `status` through the subresource, with conditions as the source of truth (`Ready`, `AgentPodReady`, `GatewayPodReady`, `Reconciled`) and `Ready` as the api-server's routing signal.
-Out-of-band signals ride annotations there: the last-activity stamp, the session and invocation pins, a stop request, the reclaim mark, the restart revision, and the starter-kit and image-update bookkeeping — each of which becomes a column when the rows take over.
+The two kinds the platform keeps in the Kubernetes API, `Agent` and `UserBudget` under `agent-platform.ai/v1`, are the legacy store: an install that has not switched its authority runs its whole fleet from them, and the design is the rows in the Agent store above.
+Before that switch they carry the whole record: the api-server writes a `spec` the API server validates at admission and the controller writes a `status` through the subresource, with conditions as the source of truth (`Ready`, `AgentPodReady`, `GatewayPodReady`, `Reconciled`) and `Ready` as the api-server's routing signal.
+Out-of-band signals ride annotations there: the last-activity stamp, the session and invocation pins, a stop request, the reclaim mark, the restart revision, and the starter-kit and image-update bookkeeping — each of which is a column on the rows.
 From the switch they are frozen: nothing writes them, and they hold what they held at the switch.
 A rollback inside its window restores them from the rows — the rows are the state it reads, and a frozen resource is where it writes that state back — so a change made after the switch survives the rollback.
 An install may delete its own resources with `delete-crs`, an optional cleanup that refuses without a real-clock contract gate and orphans the children through their anchors.
@@ -225,7 +223,7 @@ Two domain resources are deliberately not custom resources:
 ### The machine disk
 
 Each Agent's machine keeps its workspace and `$HOME` on one disk on its owner's runner claim; [vm storage](vm-storage.md) owns the disk, what survives a stop and the claim under it.
-The machine's boot seeds `HOME` once from what the image ships there, so image content lands exactly once and files the user later edits are never overwritten by a restarted or upgraded image; the Agent CR's `spec.init` field (and a Template's `init`) is retained but no longer read.
+The machine's boot seeds `HOME` once from what the image ships there, so image content lands exactly once and files the user later edits are never overwritten by a restarted or upgraded image; the definition's `init` field (and a Template's `init`) is retained but no longer read.
 Image-shipped skills are the one carve-out from this once-per-disk rule: they are seeded, updated, and retired per skill by [image-skill reconciliation](agent-skills.md#image-skill-lifecycle), so a skill added to an image reaches existing disks too, while everything else in the workspace keeps the one-shot semantics.
 
 The home holds:
@@ -258,25 +256,25 @@ A machine may reach only its gateway, so its image is fetched for it and unpacke
 
 ## Lifetime
 
-| Event                     | Postgres                                        | Object store                                                                                                                                                         | Agent CR (spec/status) | Machine disk          |
-| ------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | --------------------- |
-| Machine restart           | survives                                        | survives                                                                                                                                                             | survives               | survives              |
-| Hibernate (machine stops) | survives                                        | survives                                                                                                                                                             | survives               | survives              |
-| Wake (machine starts)     | survives                                        | survives                                                                                                                                                             | survives               | survives              |
-| api-server restart        | survives                                        | survives                                                                                                                                                             | survives               | survives              |
-| Controller restart        | survives                                        | survives                                                                                                                                                             | survives               | survives              |
-| Agent delete              | Agent-scoped rows removed or closed out (below) | artifacts survive (owned by the library, not the Agent); the Agent's knowledge-base share snapshots and, for a root driver, its script sub-agents' output are purged | CR removed             | removed by controller |
-| Schedule delete           | schedule row removed                            | n/a                                                                                                                                                                  | n/a                    | n/a                   |
-| Satellite delete          | satellite row, grants and jobs removed          | n/a                                                                                                                                                                  | n/a                    | n/a                   |
+| Event                     | Postgres                                                                                             | Object store                                                                                                                                                         | Machine disk          |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Machine restart           | survives                                                                                             | survives                                                                                                                                                             | survives              |
+| Hibernate (machine stops) | survives                                                                                             | survives                                                                                                                                                             | survives              |
+| Wake (machine starts)     | survives                                                                                             | survives                                                                                                                                                             | survives              |
+| api-server restart        | survives                                                                                             | survives                                                                                                                                                             | survives              |
+| Controller restart        | survives                                                                                             | survives                                                                                                                                                             | survives              |
+| Agent delete              | definition row and everything that cascades from it; agent-scoped rows removed or closed out (below) | artifacts survive (owned by the library, not the Agent); the Agent's knowledge-base share snapshots and, for a root driver, its script sub-agents' output are purged | removed by controller |
+| Schedule delete           | schedule row removed                                                                                 | n/a                                                                                                                                                                  | n/a                   |
+| Satellite delete          | satellite row, grants and jobs removed                                                               | n/a                                                                                                                                                                  | n/a                   |
 
 **Agent-scoped rows follow the Agent.** Most Postgres tables hold an Agent's id without a foreign key, because they outlive it or predate the store: the api-server owns that cleanup, one list of record kinds, and a periodic sweep that reaps a kind whose Agent no longer exists.
 The Agent store's own tables are the exception — they cascade from the definition row, so deleting an Agent deletes its signals, observations and bookkeeping with it.
 An API delete runs one cleanup per agent-scoped record kind, from a single list declared in the code; most delete the rows.
 Some do more: they cancel queued schedule fires, revoke knowledge-base shares and purge their snapshots, purge the script output a root driver's sub-agents left, mark the usage mirror deleted, retire the public profile, and fail running Invocations the Agent drove.
-A periodic orphan sweep backstops that list: it diffs every kind's agent ids against the live custom resources and re-runs every cleanup for each id that no longer resolves.
+A periodic orphan sweep backstops that list: it diffs every kind's agent ids against the live fleet — the definition rows, or the custom resources on an install that has not switched — and re-runs every cleanup for each id that no longer resolves.
 The deletion event carries no cleanup; both paths emit it only to notify runtime reactions — the UI hint and the Slack worker registration.
-The sweep names the owner on it only when a surviving channel, schedule or share row still records one; the UI hint is the one consumer that needs it, and the agent watch already delivers that hint when the custom resource disappears.
-It re-reads the candidate's CR right before reaping, so a row written after its Agent existed is never reaped from a live one.
+The sweep names the owner on it only when a surviving channel, schedule or share row still records one; the UI hint is the one consumer that needs it, and the Agent's own change already delivers that hint when it disappears.
+It re-reads the candidate's own record right before reaping, so a row written after its Agent existed is never reaped from a live one.
 The sweep is what makes a deletion done directly in the cluster, or one the api-server crashed halfway through, end in the same state as an API delete.
 The attention record is trimmed on age as well as on delete: a periodic job removes rows past 90 days, so feed cost tracks recent activity rather than an Agent's whole history.
 Kept on purpose: the usage row (soft-deleted, its runtime and config snapshots cleared so a later Agent under the same name starts clean), library artifacts, the activity log, the session directory (kept so spend stays attributable), and the spend ledger.

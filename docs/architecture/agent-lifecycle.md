@@ -1,17 +1,17 @@
 # Agent lifecycle
 
-Last verified: 2026-11-20
+Last verified: 2026-11-30
 
 ## Overview
 
 An **Agent** is the durable, owned, runnable resource.
-It is a definition the api-server owns and a set of observations the controller writes; until the store's switch it is a custom resource, and after it those are `control` tables ([persistence](persistence.md#postgres)).
+It is a definition the api-server owns and a set of observations the controller writes, both in the Agent Store ([persistence](persistence.md#postgres)); on an install that has not switched its authority, the same record is an `Agent` custom resource.
 Its machine runs on its owner's [VM runner](vm-runner.md) while the Agent is awake, and stops when it hibernates.
 **Sessions** live inside a running machine: each ACP session is a short-lived conversation that the machine's persistent agent process serves.
 The lifecycle is driven by three actors:
 
 - **Users** drive both management and sessions, but along different paths.
-  The **UI** is the only management surface a user has — creating, configuring and deleting Agents all flow through tRPC on the api-server's public port, which is the sole writer of the Agent spec.
+  The **UI** is the only management surface a user has — creating, configuring and deleting Agents all flow through tRPC on the api-server's public port, which is the sole writer of the Agent's definition.
   Sessions can be driven from the UI **or** from a connected channel (Slack, Telegram).
   Channels never hit management endpoints; they dial the api-server's ACP relay only, with identity scoped to the individual messenger user driving the session.
   Channel internals live on [channels](channels.md).
@@ -26,6 +26,7 @@ sequenceDiagram
   participant U as User
   participant API as api-server
   participant C as controller
+  participant S as Agent Store
   participant K as K8s API
   participant R as vm-runner
   participant M as machine<br/>(agent-runtime + harness)
@@ -33,12 +34,13 @@ sequenceDiagram
   Note over U,K: Create — UI only
   U->>API: create agent
   API->>K: write pull Secret<br/>(if registry credential)
-  API->>K: write Agent definition<br/>(a CR until the switch)
+  API->>S: write Agent definition
   C->>K: reconcile<br/>Secret + Service + NetworkPolicy<br/>+ gateway StatefulSet(replicas=0)
+  Note over S: an install that has not switched<br/>keeps the custom resources instead
 
   Note over U,M: Connect-driven wake — UI tab attach OR channel inbound message
   U->>API: ACP frame for session
-  API->>K: poke activity\n(a CR annotation, a row after)
+  API->>S: poke activity
   C->>K: scale gateway StatefulSet → 1
   C->>R: ensure power on
   R-->>M: guest boots, agent-runtime answers
@@ -46,7 +48,7 @@ sequenceDiagram
 
   Note over API,M: Schedule fire — RRULE match, not in quiet hours
   API->>API: insert trigger event into runtime outbox
-  API->>K: poke activity<br/>(a CR annotation, a row after)<br/>— the reconciler starts a hibernated Agent
+  API->>S: poke activity<br/>— the reconciler starts a hibernated Agent
   API->>M: applyState — delivered only once Ready
   Note over M: a fire with a Precheck settles on acceptance<br/>and decides afterwards; one without settles<br/>once the prompt is submitted
   M->>API: report the Precheck verdict, whichever it was
@@ -60,7 +62,7 @@ sequenceDiagram
 
   Note over U,K: Delete — UI only
   U->>API: delete agent
-  API->>K: delete Agent definition
+  API->>S: delete Agent definition
   C->>K: tear down owned resources
   C->>R: delete machine and disk
 ```
@@ -84,10 +86,10 @@ A create from a [starter kit](starter-kits.md) that lists its providers gets one
 Only a template create gets default providers; a bare image and a [sub-agent](invocations.md) hold only what they name.
 A first agent is often created before its owner has any provider, so connecting a provider gives it to each of the owner's agents that holds none, when it is the owner's first provider that agent's harness runs on.
 An agent that holds none while an older such provider exists was detached on purpose, and stays so.
-A create may also name a repository to seed into the work directory before the first session; it rides the runtime channel rather than the Agent's spec ([runtime delivery](runtime-delivery.md#event)).
+A create may also name a repository to seed into the work directory before the first session; it rides the runtime channel rather than the Agent's definition ([runtime delivery](runtime-delivery.md#event)).
 See [knowledge-bases](knowledge-bases.md) for what a knowledge base adds on top of what follows.
 
-The api-server writes a new Agent whose definition carries the Agent's image / mount declarations (copied from a Template at create time, if any), env, and secret refs — a custom resource before the switch, a definition row after it.
+The api-server writes a new Agent whose definition carries its image, harness, limits, disk, secret refs and grants — a `control` definition row, or a custom resource on an install that has not switched, whose mounts and env have no column.
 There is no stored desired state — running-vs-hibernated is observed status the controller derives from activity.
 The controller reconciles a paired set of owned resources: the gateway's StatefulSet, the Agent's Service and the `<agent>-gateway` proxy Service, the gateway-ingress NetworkPolicies, and a per-Agent Envoy bootstrap ConfigMap + leaf TLS Certificate.
 The Agent's Service selects its owner's runner and maps the agent port onto the one the machine publishes there, so the api-server dials an Agent as it would any pod ([vm-runner](vm-runner.md)).
@@ -109,7 +111,7 @@ A machine's env at start is composed by the controller from platform wiring only
 1. **platform envs** — proxy + auth wiring rendered by the controller (`HTTPS_PROXY`, harness URL, ext-authz routing, etc.).
 2. **chart-level platform defaults** — any `env` the install declares as defaults.
 
-Everything tied to an Agent's *configuration* rides the runtime channel as contributions instead, never the spec: connection-derived env (credential placeholders the gateway swaps on the wire; a provider Connection's in a layer of its own), user-typed env (the Environment editor), template env, and file contributions.
+Everything tied to an Agent's *configuration* rides the runtime channel as contributions instead, never the definition: connection-derived env (credential placeholders the gateway swaps on the wire; a provider Connection's in a layer of its own), user-typed env (the Environment editor), template env, and file contributions.
 The api-server stores user-typed and template env in Postgres and delivers all configuration at the next idle turn with no restart, ordering user env ahead of connection/secret env so it wins on a name collision.
 Template env is seeded at create time only, so editing a Template never re-flows into a running Agent.
 See [connections](connections.md) and [runtime delivery](runtime-delivery.md).
@@ -129,7 +131,7 @@ A runtime advertising kinds its predecessor did not is re-delivered the Contribu
 ### Wake
 
 Every caller that sends work to an Agent — the api-server's ACP relay, channel adapters, skills management — routes through a single reachability primitive in the api-server.
-The primitive's contract: **the controller-published `Ready` condition is the authoritative answer to "can I call this Agent?"** The primitive pokes activity by bumping the Agent's activity — the `agent-platform.ai/last-activity` annotation before the switch, the `last_activity_at` signals row with the token that changes with it after it — and the controller is woken by the store's change feed, or by the informer on the custom resources, so the reconciler starts any Agent with recent activity.
+The primitive's contract: **the controller-published `Ready` condition is the authoritative answer to "can I call this Agent?"** The primitive pokes activity by bumping the Agent's activity — the `last_activity_at` signals row with the token that changes with it, the `agent-platform.ai/last-activity` annotation on an install that has not switched — and the controller is woken by the store's change feed, or by the informer on the custom resources, so the reconciler starts any Agent with recent activity.
 It single-flights concurrent waits per Agent, and bumps the same signal on every successful call, so any caller implicitly keeps the Agent warm.
 The web UI shows hibernation as no state of its own: a hibernated Agent reads as *Idle*, like a running one with nothing to do, and nobody wakes it by hand.
 Its chat, and each configuration panel that needs the running Agent (model settings, skills, a schedule's past runs), wakes it whenever the page is shown and finds it asleep, a stopped Agent included but not one held over its budget, and shows the ordinary start wait meanwhile.
@@ -215,7 +217,7 @@ A sweepable Agent parked for room is never hibernated either: it is an [Invocati
 The wait is read from Ready and from the machine's own condition, since a boot the runner admitted and the node has not yet granted memory for keeps running and reads Ready as plain `PodsNotReady`; a target booted with its run not yet started is held by the [Invocation Pin](invocations.md#the-invocation-pin) instead.
 For the rest it hibernates only when *both* checks below agree it is quiet:
 
-1. **Activity annotations** — the same `shouldRun` gate the reconciler uses to bring it up, so bringing it up and taking it down can never disagree.
+1. **Activity signals** — the same `shouldRun` gate the reconciler uses to bring it up, so bringing it up and taking it down can never disagree.
    The Agent stays awake while `active-session` is set, or while `last-activity` falls within the idle timeout.
    The gate fails open — a missing or unparseable stamp keeps it running — so it never hibernates an Agent on absent data.
 2. **agent-runtime's live `idle` flag** — before taking it down, the checker probes the machine.
@@ -227,25 +229,25 @@ For the rest it hibernates only when *both* checks below agree it is quiet:
    The sweeps that spare such a machine are logged once the silence has lasted, and the way out of the ceiling is a durable running-turn signal in the store, which the sweep could read instead of asking the guest.
 
 **What counts as activity.** Those two checks rest on four signals, each catching something the others miss.
-The names below are the annotation forms the controller reads on a custom resource; after the switch the same signals are columns on the Agent's signals row (`session_pinned`, `last_activity_at` with its token, `invocation_pinned`), and the store's change feed is what tells the controller they moved.
+The names below are the signals' own; the controller reads each from the Agent's signals row in the store (`session_pinned`, `last_activity_at` with its token, `invocation_pinned`), the store's change feed telling it they moved, and from the matching annotation on an install that has not switched.
 
 - **agent-runtime (`idle` flag).** Busy while a prompt turn is in flight, while the harness works on in an [Autonomous Turn](sessions.md#session-inside-the-machine) after it answered one, while prompts queue behind it, while a session setting change (mode or model) waits to be sent or answered, while an agent-initiated request (e.g. a permission prompt) awaits the client, while kept background work runs — a reported Harness Task or a marked Detached Process ([agent-processes](agent-processes.md#keeping-work)), while a script sub-agent's script runs ([invocations](invocations.md#script-runs)), while an [Environment Link](environments.md#the-environment-link) is open, on either machine, or while a terminal (PTY) is live.
   A terminal is live while a viewer is attached, inside its detach grace, or while it printed within the idle window its reap uses ([sessions](sessions.md)).
   A detached, quiet terminal held open only for its background work counts only while that work is kept, as a chat session does: unkept work holds the terminal open and dies at hibernation.
   A chat is the exception to "open connection = busy": an attached chat with no turn running reads as `idle` here, since the flag tracks work, not watchers — such a chat stays awake via `active-session` below, not this probe.
   What the probe uniquely catches is in-flight work that no connection holds and `last-activity` no longer covers: a scheduled run outlasting the idle timeout, or a turn still running after its tab closed.
-- **api-server (`active-session` annotation).** A refcount of open chat, terminal, SSH and browser connections — set on the first, cleared on the last.
+- **api-server (`active-session`).** A refcount of open chat, terminal, SSH and browser connections — set on the first, cleared on the last.
   So a chat merely open in the UI keeps the Agent awake, as an open terminal does.
-  Since the probe is blind to SSH, an SSH session leans on this annotation, which alone suffices while the connection is open.
+  Since the probe is blind to SSH, an SSH session leans on this signal, which alone suffices while the connection is open.
   A half-dead chat, terminal, SSH or browser connection is reclaimed within a minute: the api-server pings each such client every 30 seconds and cuts one that left the previous ping unanswered.
   Pins orphaned by a dead replica are swept by a periodic reconcile over per-replica Redis presence keys (the keys expire by TTL when their replica stops refreshing them).
-- **api-server (`last-activity` annotation).** The one traffic-driven signal, and the clock the idle timeout measures against.
+- **api-server (`last-activity`).** The one traffic-driven signal, and the clock the idle timeout measures against.
   Bumped, debounced, by any relay or proxied call as bytes flow, by an explicit wake, and by the scheduler on a fire.
   One path also *lowers* it: a fire whose Precheck declines puts the pre-fire value back ([schedules](schedules.md#precheck)), so a frequent check cannot hold an Agent awake on the strength of occurrences that did no work.
-- **api-server (`invocations-active` annotation).** The [Invocation Pin](invocations.md#the-invocation-pin): the Agent drives a running Invocation, or its own run as a target waits to start.
+- **api-server (`invocations-active`).** The [Invocation Pin](invocations.md#the-invocation-pin): the Agent drives a running Invocation, or its own run as a target waits to start.
 
 None of this depends on *who* opened the session: the UI, a connected channel, and the CLI all dial the same relays, so a session's signals follow its **kind** — chat, terminal, SSH, browser — not its caller.
-A CLI terminal is covered by both checks like a UI terminal; a CLI SSH session is seen only by the annotations, never the probe — like any other SSH.
+A CLI terminal is covered by both checks like a UI terminal; a CLI SSH session is seen only by the signals, never the probe — like any other SSH.
 
 **The blind spot — unkept work.** The signals above see sessions, connections, and [kept](agent-processes.md#keeping-work) background work: Harness Tasks a session reports, and Detached Processes the agent marked with `platform-keep` or the user chose to keep.
 What none of them hold for is unkept work: a job detached with a plain `nohup`, anything a non-reporting harness leaves running.
@@ -292,13 +294,12 @@ It is otherwise an ordinary hibernated Agent: the mark self-clears when a delibe
 
 ### Delete
 
-The api-server deletes the Agent's definition — the custom resource before the switch, the row after it — and the rows that belong to it go with it.
+The api-server deletes the Agent's definition — the row in the store, the custom resource on an install that has not switched — and the rows that belong to it go with it.
 The controller's reconciler tears down the owned gateway StatefulSet, Services, NetworkPolicies and Secret, and asks the VM runner to delete the machine and its disk, from a retrying queue; the [orphan sweep](vm-runner.md#runner-lifecycle) collects what a down runner leaves.
-The anchor is what owns those children once the switch has run, so the delete protocol is the only thing that removes them.
-After the switch the per-Agent children are owned by an anchor ConfigMap (`<agent>-anchor`) instead of by the definition, and the deletion protocol is what keeps the record: the machine, the PVCs and the release-namespace objects go first, the anchor last.
+On a switched install the anchor owns those children rather than the definition, so the delete protocol is the only thing that removes them: the per-Agent children are owned by an anchor ConfigMap (`<agent>-anchor`), and the protocol is what keeps the record — the machine, the PVCs and the release-namespace objects go first, the anchor last; an install still on the custom resources has no anchors, and the resource owns its children directly.
 A failure anywhere in between leaves the anchor, so the delete queue retries it, and the anchor sweep — after its own grace — finds a deletion the controller never saw.
 Sessions are agent-owned files on the machine's disk and disappear with it; an Invocation target's conversation is first copied, best effort and only if the root driver is up, to that root's volume.
-In-flight Runs are gone; nothing else that outlives the Agent is owned by it.
+Nothing else that outlives the Agent is owned by it.
 The api-server owns none of this: it never touches the machine's disk, and only deletes the Secrets it wrote — the per-channel credential Secrets and, via a cleanup hook, the agent-scoped image-pull Secret (a label-scoped orphan sweep backstops a missed delete).
 
 Agent-scoped Postgres rows go with it on any deletion path ([persistence](persistence.md#lifetime)).

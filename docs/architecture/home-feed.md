@@ -29,7 +29,7 @@ Both use the same row id, so a client that engages later joins the row and it ke
 The runtime reports the end of every permission request it held, watched or not: an answer settles the row on the verdict the harness actually got — the runtime accepts one answer, so it, not the path that wrote the row, decides what the record says — and a request it dropped unanswered — its ten-minute wait ran out, or the session was reset ([sessions](sessions.md)) — expires it.
 The end can arrive before the row: the relay forwards a prompt before it records it, so a session that resets in between leaves an end with nothing to settle.
 Such an end settles the request's row all the same, which keeps a late write from turning a request that is over into a decision Home still offers.
-**Live agent state** says which Agents are awake right now, and comes from the same Agent watch that feeds every other surface.
+**Live agent state** says which Agents are awake right now, and comes from the same view of the fleet that feeds every other surface.
 **Sessions** come from the attention record — a per-owner, server-side account of the sessions that have asked for attention.
 
 The record exists because the Agent cannot answer for itself.

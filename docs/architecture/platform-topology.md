@@ -1,12 +1,12 @@
 # Platform topology
 
-Last verified: 2026-11-20
+Last verified: 2026-11-30
 
 ## Overview
 
-Platform runs as four long-lived subsystems on Kubernetes: a Go **controller** that reconciles the Agent custom resource, a TypeScript **api-server** that brokers user requests, relays agent traffic and serves the React **ui**'s static files, per-owner **VM runner** pods whose microVM machines host each agent's **agent-runtime**, and a per-agent **gateway** pod as its egress proxy.
+Platform runs as four long-lived subsystems on Kubernetes: a Go **controller** that reconciles the fleet from the Agent Store, a TypeScript **api-server** that brokers user requests, relays agent traffic and serves the React **ui**'s static files, per-owner **VM runner** pods whose microVM machines host each agent's **agent-runtime**, and a per-agent **gateway** pod as its egress proxy.
 A machine keeps its durable state on its own disk on the owner's claim, which is what makes the hibernate/wake cycle (stop the machine and scale its gateway to zero, start both back up) safe.
-The controller and api-server never talk to each other directly — they coordinate through the K8s API, using the `spec` / `status` subresource split on each custom resource so that writes never contend.
+The controller and api-server never talk to each other directly — they coordinate through the Agent Store, splitting its columns by writer so that writes never contend ([persistence](persistence.md#postgres)).
 
 ## Diagram
 
@@ -20,6 +20,7 @@ flowchart LR
   end
   gateway[gateway pod]
   k8s-api[(K8s API)]
+  store[(Agent Store)]
 
   browser -->|HTTP + WS: tRPC, ACP| api-server
   api-server -->|ACP relay / WS| agent-runtime
@@ -27,8 +28,10 @@ flowchart LR
   agent-runtime -->|hello / MCP| api-server
   agent-runtime -->|HTTPS_PROXY| gateway
   gateway -->|ext_authz Check| api-server
-  api-server -->|REST + watch| k8s-api
-  controller -->|watch + status writes| k8s-api
+  api-server -->|write definitions, budgets| store
+  api-server -->|REST| k8s-api
+  controller -->|rows + change feed| store
+  controller -->|render| k8s-api
   controller -->|machine API| runner
 ```
 
@@ -37,11 +40,11 @@ flowchart LR
 ### controller
 
 A stateless Go reconciler built on client-go.
-It is change-driven — it watches the `Agent` custom resource (`agent-platform.ai/v1`) plus agent-labelled pods, backed by periodic re-checks; after the store's switch it reads the Agent rows and is woken by the store's change feed instead ([persistence](persistence.md#postgres)).
+It is change-driven — it reads the Agent rows and is woken by the store's change feed, alongside the agent-labelled pods it renders, backed by periodic re-checks; an install that has not switched its authority watches the `Agent` custom resources instead ([persistence](persistence.md#postgres)).
 Each of its eight workers reconciles the agents of the owners hashed to it, one at a time, and takes what a person waits on first, so one owner's hung VM runner delays only the owners on its worker, except while a runner roll holds its install-wide lock ([budgets](budgets.md#enforcement), [#4939](https://github.com/dam-agents/dam/issues/4939)).
-It reconciles each agent's machine on its owner's [VM runner](#vm-runner), its gateway StatefulSet, Services, NetworkPolicies and per-agent Secret, computes agent readiness from the machine and the gateway onto the Agent status, hibernates idle agents by stopping the machine and scaling the gateway to zero, and deletes gateway pods stranded NotReady on a configuration it has already superseded (the one case where it evicts a pod outside hibernation — see [security-and-credentials](security-and-credentials.md) and [agent-lifecycle](agent-lifecycle.md)).
+It reconciles each agent's machine on its owner's [VM runner](#vm-runner), its gateway StatefulSet, Services, NetworkPolicies and per-agent Secret, computes agent readiness from the machine and the gateway into the Agent's observations, hibernates idle agents by stopping the machine and scaling the gateway to zero, and deletes gateway pods stranded NotReady on a configuration it has already superseded (the one case where it evicts a pod outside hibernation — see [security-and-credentials](security-and-credentials.md) and [agent-lifecycle](agent-lifecycle.md)).
 The schedule loop lives in the api-server, not here (see [schedules](schedules.md)).
-The controller writes only the `status` subresource on the resources it owns; it never writes `spec`, and once the rows own the definition it writes only the tables it observes plus the store row's two progress columns ([persistence](persistence.md#postgres)).
+The controller writes only observations, and never a definition: it writes the tables it observes, the signals row's reclaim mark and the store row's two progress columns ([persistence](persistence.md#postgres)).
 It opens its store before it campaigns for the Lease and exits when it cannot, so no leader holds the election with an unread fleet behind it.
 Its readiness probe says the replica leads and has listed its fleet, and its liveness probe restarts a leader whose store has not answered for two minutes — a leader that is wedged on a database is replaced rather than left renewing the Lease in silence.
 See [`packages/controller/`](../../packages/controller/).
@@ -97,11 +100,11 @@ State the platform cannot observe from a write site or the cluster API — the s
 A client-scoped watch exists only while a subscriber is attached: a tab viewing one agent watches that agent.
 Session lists are watched by one lease-elected watcher across every awake agent, which records what it reads for [home-feed](home-feed.md); browsers hold no session subscription of their own.
 An idle watch still emits nothing, and a client-scoped watch with no subscriber anywhere does not exist at all; watches coalesce under load, and how an agent detects change is private to it.
-Agent lifecycle hints come from a K8s watch on the Agent resources rather than from write sites — the watch also sees controller- and agent-driven transitions — and fingerprints each resource's meaningful content so reconcile bookkeeping doesn't fan out to browsers.
-A burst of changes to one Agent is hinted at its start and once more when a short window closes, except a change of its Ready condition, which is hinted at once because it is what a reader waiting on a wake is waiting for; like the channel workers, it runs on a single lease-elected replica so each transition is projected once, not once per replica.
-The one exception is deletion, which the deleting replica also hints from its write site, so the tab that asked for it sees the row go without waiting on the leader's watch.
-A reconnecting watch replays the full list, and a sweep a few seconds later hints and forgets every agent that replay did not mention, so a deletion that happened while the watch was down still reaches the tabs instead of leaving a row that never goes away.
-A second Agent watch is deliberately unleased: every replica keeps one to serve its own Agent reads from cache, which projects nothing and so needs no election — watch count there tracks replica count.
+Agent lifecycle hints come from the fleet's own record rather than from write sites: after the switch each replica's read cache is fed by the store's change feed and hints from what that read observes, so every replica hints, it also sees controller- and agent-driven transitions, and no election is involved; an install that has not switched takes them from a lease-elected K8s watch on the Agent resources instead.
+On the watch, and only there, a burst of changes to one Agent is hinted at its start and once more when a short window closes, except a change of its Ready condition, which is hinted once because it is what a reader waiting on a wake is waiting for; its one holder fingerprints each resource's meaningful content so reconcile bookkeeping doesn't fan out to browsers.
+The one exception on either path is deletion, which the deleting replica also hints from its write site, so the tab that asked for it sees the row go without waiting on the feed.
+A reconnecting watch replays the full list, and a sweep a few seconds later hints and forgets every agent that replay did not mention, so a deletion that happened while the watch was down still reaches the tabs; the row-mode cache needs neither, since it relists the fleet every 30 seconds and hints what that read finds.
+That read cache is a second, deliberately unleased subscription to the fleet: on the watch path it projects nothing, and its count tracks replica count; on the rows it is the subscription that hints.
 Anything crossing the process boundary is schema-parsed on receipt and dropped on mismatch, so replicas on different versions cannot poison each other's streams.
 
 A session's mode is agent-owned metadata: the client switching modes persists it over ACP (`session/resume` carrying `_meta.platform.mode`), and other clients follow it live — the write lands in the agent's metadata store, whose session-watch notice makes them re-read.
@@ -245,26 +248,30 @@ An Agent's chat also reaches the Agent's settings and its skills, schedules and 
 | agent-runtime → object store (via paired gateway)                                           | HTTPS (presigned PUT)              | Knowledge-base snapshot uploads. The agent holds no object-store credential: it can only write the specific keys the api-server signed for it, and only until those links expire                                                                                                                                                                                                                                |
 | gateway → api-server (`<rel>-extauthz-<id>`)                                                | gRPC                               | HITL ext_authz Check; the per-agent Service names the Agent, admitted from the agent namespace                                                                                                                                                                                                                                                                                                                  |
 | gateway → api-server (`<rel>-extauthz-<id>`)                                                | gRPC (access log stream)           | The spend meter's record of each model call, on the same per-agent Service ([spend-limits](spend-limits.md))                                                                                                                                                                                                                                                                                                    |
-| controller → K8s API                                                                        | watch / list / write               | Resource reconciliation and status writes                                                                                                                                                                                                                                                                                                                                                                       |
-| api-server → K8s API                                                                        | REST + watch                       | Resource CRUD, spec writes, agent wake; a watch per replica keeps the Agent read cache current ([agent-lifecycle](agent-lifecycle.md))                                                                                                                                                                                                                                                                          |
+| controller → Agent Store                                                                    | SQL over the change feed           | Reads the rows it renders and the budgets; writes its own observations and the store row's two progress columns                                                                                                                                                                                                                                                                                                 |
+| api-server → Agent Store                                                                    | SQL                                | Definition, signal and budget writes, the agent wake; the change feed keeps a read cache current per replica                                                                                                                                                                                                                                                                                                    |
+| controller → K8s API                                                                        | render / list / write              | Renders and reconciles the resources an Agent owns                                                                                                                                                                                                                                                                                                                                                              |
+| api-server → K8s API                                                                        | REST                               | What it renders outside the controller's reach: the owners' credential and connection Secrets, an image-pull Secret, the store's marker and its own Leases                                                                                                                                                                                                                                                      |
 | api-server → agent-runtime                                                                  | HTTP (tRPC)                        | Runtime-channel `applyState` delivery from the outbox worker; knowledge-base share config sync (roots, limits, flush nudge)                                                                                                                                                                                                                                                                                     |
 
 ACP frames are JSON-RPC 2.0, one logical message per WebSocket frame.
 
-## K8s resource model
+## Resource model
 
-The controller-reconciled domain resources are CRDs under the `agent-platform.ai/v1` API group, each with a status subresource:
+The platform's record of the fleet is the Agent Store ([persistence](persistence.md#postgres)).
+The Kubernetes API holds what is rendered from it — each owner's runner pod and the machines it runs, each Agent's Services, the NetworkPolicies, the gateway StatefulSet, the leaf Certificate and Envoy bootstrap, and, on a switched install, one anchor ConfigMap per Agent that owns those children — plus what the cluster itself owns: Events, Leases and the infrastructure an operator installs.
+The record splits by writer, per column and table:
 
-- `spec` — user intent.
-  Owned exclusively by the api-server; validated by the K8s API server at admission.
+- **definition and signals** — user intent and the changes that need no definition write: image, harness, limits, disk, secret refs, grants and L7 hosts; activity with its token, the pins, a stop request and the restart revision.
+  Owned by the api-server, but for the signals row's reclaim mark, which is the controller's.
 
-- `status` — observed state.
-  Owned exclusively by the controller, written through the status subresource.
+- **observations** — observed state.
+  Owned exclusively by the controller.
   Conditions (`Ready`, `AgentPodReady`, `GatewayPodReady`, `Reconciled`) are the source of truth; the api-server routes on `Ready` and **never inspects pods itself**; the one shortcut is an agent relay waiting out a wake from hibernation, which also opens once the agent answers its health check through its Service while `GatewayPodReady` holds ([agent-lifecycle](agent-lifecycle.md#wake)).
   The user-facing state projection additionally reads the machine and gateway conditions so a gateway-only roll (a credential or L7-chain change) is not presented as an agent restart.
 
   That invariant is load-bearing rather than incidental — the api-server holds no pod read permission at all — so anything a consumer needs to know about an Agent's machine and gateway is the controller's job to observe and publish.
-  Beyond readiness, status therefore carries the machine's **observed restart count** and the classified cause behind it.
+  Beyond readiness, the observations therefore carry the machine's **observed restart count** and the classified cause behind it.
   Restarts are published because they are otherwise unrecoverable after the fact: a guest that stops answering and is revived reports ready again, leaving a consumer unable to distinguish it from one that never faltered.
   A one-shot workload cannot survive that — its trigger has already fired and is recorded as delivered in the runtime's persisted state, so the turn never resumes — which is what lets the Invocation liveness sweep end such a target promptly instead of waiting out its deadline.
   It is also how a user with the UI open learns of a crash they did not watch happen: a refresh rarely lands in the short window where the termination cause is visible, so the UI announces a *rise* in the count between two refreshes, once, naming memory when that was the cause; a crash from before the page loaded is not announced.
@@ -274,11 +281,8 @@ The controller-reconciled domain resources are CRDs under the `agent-platform.ai
   A guest that answers is ready even while the runtime's start call runs on, and a guest that has answered stays ready through one missed probe — a probe is bounded to two seconds, which a guest under nested virtualization or on a busy node can take, and a readiness that flapped on each such miss would fail the deliveries riding on it — reading unready on the second consecutive miss, and revived only once quiet far longer than that.
   An Agent's restart verb and template-driven env and image changes reach the machine as a restart.
 
-| Kind    | Purpose                                                                                                                                                                                                                                                         |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Agent` | Agent definition and runtime state: image, mounts, env, secret refs, granted secret and connection IDs. The sole resource per Agent — there is no separate instance resource and no `desiredState` — running-vs-hibernated is derived from activity annotations |
-
-Two domain resources are deliberately not CRDs: **Templates** are chart-rendered ConfigMaps loaded by the api-server at boot (read-only, never reconciled), and **Schedules** are Postgres rows owned by the api-server — see [persistence](persistence.md).
+Two kinds of domain resource stay outside the store: **Templates** are chart-rendered ConfigMaps loaded by the api-server at boot (read-only, never reconciled), and **Schedules** are rows in the platform's own schema owned by the api-server — see [persistence](persistence.md).
+An install that has not switched its authority keeps its `Agent` and `UserBudget` records as custom resources under the `agent-platform.ai/v1` API group instead.
 
 An Agent's backend is no longer a choice: the container backend and the runtime migration that carried an Agent's home off it are gone, so every Agent an install reconciles is a machine whatever its definition still names.
 An install that upgraded with an Agent still on the container backend would boot it as a machine on a home its data is not on — the volume the home sits on would never be mounted again, and nothing after that release could move it.
@@ -288,14 +292,14 @@ The chart reads those Agents under every authority whose custom resources still 
 An Agent that names no backend is one of them, since that is how a release before this one left a container Agent; a definition read from the rows carries no backend at all and is a machine like every other.
 The move is the previous release's to make, with its own migration, so each refusal names the Agents to move first.
 
-For each `Agent`, the controller reconciles a **machine** on its owner's [VM runner](#vm-runner) (stopped when hibernated), a **gateway StatefulSet** (at replicas 0 when hibernated and 1 when running), **two per-agent Services** (the agent's, which selects the runner and maps the agent port onto the one its machine publishes there, and the gateway's `<agent>-gateway` proxy DNS), a **per-agent ServiceAccount** (in the agent ns), a **per-agent ext-authz Service** (`<release>-extauthz-<id>`, in the release ns), **two per-agent Istio AuthorizationPolicies** (harness path-prefix at the waypoint, and an ext-authz one on a Service no waypoint serves, so it is not enforced), the gateway's ingress and egress NetworkPolicies, and a per-agent Envoy bootstrap ConfigMap + leaf-TLS Certificate; with the owner gateway on, the owner's one gateway Deployment takes the gateway StatefulSet's place ([credential-gateway](credential-gateway.md#owner-gateway)).
-Installing the CRDs requires cluster-admin at install time — moving to CRDs deliberately gave up the namespace-scoped install the earlier ConfigMap model allowed; the controller also needs write access to ServiceAccounts and Istio AuthorizationPolicies.
+For each Agent's row, the controller reconciles a **machine** on its owner's [VM runner](#vm-runner) (stopped when hibernated), a **gateway StatefulSet** (at replicas 0 when hibernated and 1 when running), **two per-agent Services** (the agent's, which selects the runner and maps the agent port onto the one its machine publishes there, and the gateway's `<agent>-gateway` proxy DNS), a **per-agent ServiceAccount** (in the agent ns), a **per-agent ext-authz Service** (`<release>-extauthz-<id>`, in the release ns), **two per-agent Istio AuthorizationPolicies** (harness path-prefix at the waypoint, and an ext-authz one on a Service no waypoint serves, so it is not enforced), the gateway's ingress and egress NetworkPolicies, and a per-agent Envoy bootstrap ConfigMap + leaf-TLS Certificate; with the owner gateway on, the owner's one gateway Deployment takes the gateway StatefulSet's place ([credential-gateway](credential-gateway.md#owner-gateway)).
+The `Agent` and `UserBudget` kinds still ship for the installs whose authority has not switched, and installing them requires cluster-admin; the controller also needs write access to ServiceAccounts and Istio AuthorizationPolicies.
 See [`helm/`](../../helm/) for the install layout.
 
 ## Invariants
 
-- **Spec/status ownership.** Controller never writes `spec`; api-server never writes `status`.
-  The status subresource makes the split structural — write contention between the two is impossible.
+- **Writer ownership.** The controller never writes a definition; the api-server never writes an observation.
+  The controller's own login makes its half structural, granted only the tables and columns it renders and observes; the api-server's half is the schema's ownership plus a test that fails when its code writes an observation table.
 - **Relay-only ACP.** All ACP traffic is proxied through the api-server.
   Agents do not accept ACP connections from outside the cluster and the UI never dials an agent directly.
 - **Two-port api-server.** The public port is user-authenticated; the harness port is cluster-internal and has no user authentication.

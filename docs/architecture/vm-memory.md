@@ -1,6 +1,6 @@
 # VM memory
 
-Last verified: 2026-11-12
+Last verified: 2026-11-30
 
 An owner's machines share the memory of their [runner](vm-runner.md), and it is counted by what they use rather than by their sizes.
 That memory is the owner's whole pool for their agents, which have no size of their own.
@@ -16,7 +16,7 @@ While a pool is unread the controller creates no claim and no Deployment for tha
 A claim and a runner that already exist are left as they are, and an agent that should stop still stops: neither needs a size from the pool.
 No reclaim is decided from an unread pool either: it is the pool that says how much memory an owner's machines may hold.
 
-**Every machine may grow to half the pool.** A machine's size is half of what its runner hands out — the runner's memory limit less its reserve — whatever its Agent's spec names, so one agent can use most of the pool while a runaway guest meets its own OOM killer before the machine's growth has the kernel kill a machine of the pool.
+**Every machine may grow to half the pool.** A machine's size is half of what its runner hands out — the runner's memory limit less its reserve — whatever the Agent's definition declares, so one agent can use most of the pool while a runaway guest meets its own OOM killer before the machine's growth has the kernel kill a machine of the pool.
 Every machine gets the install's vCPUs (`virtualization.runner.machineCPUs`); they are threads of the runner, so an idle machine costs nothing.
 The controller keeps the runner pod's CPU limit, resized in place, at the vCPUs of the machines that should be running plus one machine's worth for the runner itself and the VMMs' own threads, never above the owner's CPU pool: their UserBudget's `cpu`, else a CPU limit the install sets.
 A pod is created with the owner's whole CPU pool as its limit and an explicit zero CPU request behind it: it is bounded from its first second, and a cluster that never applies a resize leaves it at that pool rather than at the install's limit alone.
@@ -76,7 +76,7 @@ So the CPU limit and the pass that judges pressure count it at nothing.
 Were it counted beside the machines the runner did admit, it would push the owner past the 90% threshold, and the pass would hibernate those to make room for the one the runner refused.
 Only the refused start's own reclaim and the figures its refusal quotes still count it, since the room it lacks is what its count is for.
 The memory a refusal quotes as in use is what its owner's machines hold, the same that Home shows.
-The controller records the runner's answer where it gives it, under the owner's lock, so the count is current before the Agent's status carries it, and the pass keeps each status it reads under that same lock, so a reading taken before a refusal cannot outlast it.
+The controller records the runner's answer where it gives it, under the owner's lock, so the count is current before the Agent's observations carry it, and the pass keeps each status it reads under that same lock, so a reading taken before a refusal cannot outlast it.
 
 **Admission is against use, so an owner may run more machines than their sizes add up to.** A machine starts while every machine's count, the start's own count and the runner's reserve fit under the runner's limit; otherwise the runner refuses it with the shortfall named, and the Agent is parked as [budgets](budgets.md) describes.
 A machine whose own state cannot be read counts as a running one only when something says a VMM may hold it: this runner measured it, or a VMM process holds its directory.
@@ -226,7 +226,7 @@ The stop is stamped where the runner answers the halt, not on the agent's next c
 A wake after a sleep begins a new episode, so a kill the machine slept through is not named on it.
 An agent asleep before the kill, or one whose start was already refused, was holding nothing when it landed, so it carries nothing.
 An agent carrying no start stamp is one the platform marked no episode of, and it counts as a victim unless the agent was created in the kill's second or after it, or its machine was seen stopped before it, since its record is incomplete rather than its machine absent.
-The agent records the kill it was decided on in an annotation, so a kill is decided once: a repeated reconcile, a controller restart and a runner pod whose history has moved on all read the same answer, and the same kill is never announced twice.
+The agent's own record keeps the kill it was decided on, so a kill is decided once: a repeated reconcile, a controller restart and a runner pod whose history has moved on all read the same answer, and the same kill is never announced twice.
 A kill the platform first reads after its ten minutes, or one whose machine was not on the runner, is recorded without being named, so it does not surface later as a new kill; one that took nothing from a machine still wearing an earlier kill waits until that kill is over, so a second kill does not silence the first.
 That reason goes on `AgentPodReady`, the condition the notice, the alert and the history read, while `Ready` keeps the consequence the agent wears now: a parked agent still reads `OverBudget`, which the budget surfaces and the parked retry read, and an agent a reclaim put to sleep still reads `Hibernated`.
 A reason the runner gives for one machine alone — `MachineOOMKilled`, `MachineSeccompKilled`, a boot that failed, a full disk — is finer than the pod's kill and outranks it, since the pod says the whole runner died at once and is no account of what that machine did afterwards.

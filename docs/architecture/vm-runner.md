@@ -1,6 +1,6 @@
 # VM runner
 
-Last verified: 2026-11-18
+Last verified: 2026-11-30
 
 The pods every Agent runs on: **one runner per owner**, each a single-replica Deployment in the agent namespace running smolvm and the platform's **vm-runner** agent.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
@@ -185,13 +185,13 @@ What the check cannot see is said as a **warning**, logged only and never on an 
 
 **One lock per owner.** An agent's reconcile builds its owner's runner and ensures its machine under the owner's lock, and the orphan sweep takes the same lock before it looks at that runner, so the two never interleave.
 The sweep removes a machine only when a fresh List of the owner's Agents and the controller's cache both fail to name it, and only while the controller's Agent store answers: a store that has not answered lately is no basis for collecting a machine, and the next sweep that reads the fleet decides again.
-After the switch that cache and the live List are the store's rows and its change feed, and the per-Agent anchor ConfigMap is the durable record of a deletion the controller did not see.
-A sweep that finds it so only records the time: it goes once no sweep has seen an Agent for it in half an hour, since on a cluster that shares its CRDs the List can read empty for a while, and an Agent's workspace has no backup.
+That cache and the live List are the store's rows and its change feed, or the custom resources on an install that has not switched; on a switched install the per-Agent anchor ConfigMap is the durable record of a deletion the controller did not see.
+A sweep that finds it so only records the time: it goes once no sweep has seen an Agent for it in half an hour, since a fleet read can come back empty for a while, and an Agent's workspace has no backup.
 It removes the runner itself — its claim, and so every disk on it, with it — only when a fresh List of the owner's Agents and the controller's cache both show no Agent and the runner lists no machine.
 The Deployment is deleted only if it is still the one the sweep checked, by UID and version, and a refusal keeps everything else for the next sweep.
 A reconcile that finds any of the runner's objects still terminating from such a removal waits, and says so on the Agent, rather than building a runner on a claim that is going away.
 A runner that cannot be reached is kept while its owner has any Agent at all; once the owner has none for half an hour it is removed, but not its claim, which nobody could see into.
-The claim is marked as kept instead: a live read of the fleet can come back empty for a while — on a cluster that shares its CRDs, a CRD event does it, and after the switch a store that has not answered does too — so an owner who seems to have left is no proof that the disks are unused.
+The claim is marked as kept instead: a live read of the fleet can come back empty for a while — an install still on the custom resources shares the kinds with every other install on the cluster, and a store that has not answered reads empty too — so an owner who seems to have left is no proof that the disks are unused.
 The owner's next Agent builds its runner on that same claim, which drops the mark; a claim whose owner never comes back is left for an operator to find by the mark.
 
 **Node loss and the claim.** A runner is one pod on a claim only one node may attach, so when the node it sits on goes, or has not reported ready for longer than the kubelet's eviction toleration, the pod left behind keeps the claim and its replacement waits on Multi-Attach for as long as that holds: every agent of that owner is down, and none of them is booting.
@@ -204,11 +204,11 @@ Meanwhile each affected agent carries the reason, the Warning Events on it name 
 **Credentials in place.** The runner re-reads its token file every few seconds and keeps the token it holds while the file is empty or unreadable, and the controller, refused, reads the token Secret once and tries again; a refusal that stands is reported as one, apart from an unreachable runner.
 Neither side rotates the token on its own, but one that changes — a Secret deleted and minted again — is honoured without restarting the pod.
 
-**Deletes and waits.** Removing a deleted Agent's machine runs from a queue that retries with backoff, off the informer's event path, so a runner that is restarting delays the cleanup and holds up nothing else; what is still left after the retries is the sweep's.
+**Deletes and waits.** Removing a deleted Agent's machine runs from a queue that retries with backoff, off the event path of the agent's own change, so a runner that is restarting delays the cleanup and holds up nothing else; what is still left after the retries is the sweep's.
 An agent whose runner is not ready is looked at again with a backoff up to a minute, and the controller watches the runner Deployments, so a runner's pod becoming ready requeues its owner's Agents at once.
 A reconcile reads the runner's Deployment and pods, the agent's StatefulSets, and which nodes are ready, from those watches and its own writes, not from the API server — node readiness included, since an agent whose runner is not ready asks for it on every retry, and on a lost node those retries add up across the owner's agents; a write or a resize sent from a copy that is behind fails on its resourceVersion and is decided again from a live read.
 A pod is force-rolled only after a live read, and the gateway that decides whether a machine the agent no longer runs stays up is read live.
-What an agent waits for is on its status: a certificate cert-manager has not issued, with cert-manager's own account; a runner pod the scheduler cannot place, under a reason of its own that the api-server reads as a failed start ([agent-lifecycle](agent-lifecycle.md#wake)), except a new pod whose state claim is still being bound, which reads as still starting for its first three minutes; a runner pod on a node the cluster has lost, under a reason of its own, read as a failed start because no wait outgrows it; a runner the kernel OOM-killed, on every agent whose machine was holding memory on it at the kill, for the ten minutes after the kill, as still starting with that reason ([vm-memory](vm-memory.md)), unless that machine gives a reason of its own; a runner that cannot be reached, described without its in-cluster address.
+What an agent waits for is on its observations: a certificate cert-manager has not issued, with cert-manager's own account; a runner pod the scheduler cannot place, under a reason of its own that the api-server reads as a failed start ([agent-lifecycle](agent-lifecycle.md#wake)), except a new pod whose state claim is still being bound, which reads as still starting for its first three minutes; a runner pod on a node the cluster has lost, under a reason of its own, read as a failed start because no wait outgrows it; a runner the kernel OOM-killed, on every agent whose machine was holding memory on it at the kill, for the ten minutes after the kill, as still starting with that reason ([vm-memory](vm-memory.md)), unless that machine gives a reason of its own; a runner that cannot be reached, described without its in-cluster address.
 A reconcile that could not ensure the machine takes the Agent's readiness down with it.
 Hibernation does not wait for an unreachable runner: the gateway goes down anyway, readiness goes down, and the machine is stopped by the Agent's next reconcile.
 The Agent is published hibernated only once the runner reports the machine stopped, because a wake from hibernation trusts the first health check answer ([agent-lifecycle](agent-lifecycle.md#wake)).

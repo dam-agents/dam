@@ -1,6 +1,6 @@
 # Case studies
 
-Last verified: 2026-11-04
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -53,7 +53,7 @@ Releasing **freezes** the resolved text and a stamp of which copy won into the r
 An artifact that cannot stand in for the draft (deleted, another owner's, binary, oversized, or outside the content bounds) falls back to the submitted text rather than failing the owner's read: a missing artifact is not a reason to refuse someone their own consent.
 The skill looks that copy up among the artifacts it published itself, the only ones its artifact tools see — every agent an owner runs titles its weekly copy the same way, so one agent never publishes over another's.
 
-Attribution is server-stamped and unforgeable: the agent id comes from the mesh-bound MCP session, never tool input; the harness image is read from the Agent CR at submit time so it survives agent deletion.
+Attribution is server-stamped and unforgeable: the agent id comes from the mesh-bound MCP session, never tool input; the harness image is read from the Agent's definition at submit time so it survives agent deletion.
 Owner resolution rides the `agents` mirror ([usage-tracking](usage-tracking.md)) — editions carry no owner column.
 Content is the sanitized markdown itself, size-capped, in a Postgres text column: small, bounded, queryable, and retention or withdrawal is a row delete with no blob side to orphan.
 
@@ -93,6 +93,6 @@ Rows survive agent deletion deliberately — attribution metadata stays valid, a
 ## Invariants
 
 - **A pending edition never leaves the owner's boundary.** Inspector routes, inspector MCP tools, and the future processing path all read through one service whose filter is `released` — there is no second query path to widen.
-- **Submission identity is server-stamped.** Agent id from the mesh-verified MCP session, week start from the server clock, harness image from the Agent CR; the agent declares only content, window, and its own artifact reference.
+- **Submission identity is server-stamped.** Agent id from the mesh-verified MCP session, week start from the server clock, harness image from the Agent's definition; the agent declares only content, window, and its own artifact reference.
 - **Release is the consent event.** Content changes (resubmission) always fall back to `pending`; nothing an agent does can make content externally visible.
 - **The skill is invoked, never discovered.** Staying off the skill paths is what makes "the skill cannot self-trigger" a filesystem property rather than a prompting hope.
