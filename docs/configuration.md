@@ -106,7 +106,8 @@ That read is one `get` of the marker ConfigMap in the agent namespace, so the id
 
 Do not edit these values by hand outside a cutover: the switch is an acknowledged short outage, and the contract release refuses to start until the rollback window has closed and the install's archive is attested.
 The procedure is in [the cutover page](notes/agent-store-cutover.md); `docs/architecture/persistence.md` describes what the components do.
-A new install starts with `authority: postgres` and an empty namespace: it absorbs nothing and serves the rows.
+A new install starts on the rows when its values take the switch's (`authority: postgres` with `cutover.acknowledged`): with an empty namespace it absorbs nothing and serves.
+The chart's default is still `crd`, which serves an install that has not switched.
 An install that never had a custom resource can skip the switch and take `authority: contract` with `contract.emptyArchive: true`.
 The CRDs stay on the cluster and are not touched: another install in another namespace may still read them.
 
@@ -308,12 +309,12 @@ With a running systemd (or OpenRC) it runs the Lima provision scripts on the hos
 On a node kernel without IPv6 the mesh dataplane is installed IPv4-only.
 Claude Code on the web needs that wrapper and more: see the [`ccweb`](../.agents/skills/ccweb/SKILL.md) skill.
 Every agent runs as a microVM, so the sandbox must be able to open `/dev/kvm`: `cluster:install` fails in one that cannot.
-Such an agent can open `/dev/kvm` only when its Agent asks for nesting with `spec.backend.vm.nestedVirtualization: true`, or the install asks for every agent with `controller.agent.harnessTemplateDefaults.nestedVirtualization=true`, on an install with `virtualization.runner.nestedVirtualization=true`: then that machine alone gets the node's virtualization extensions, where the node's KVM allows nesting, and its `NestedVirtualization` condition says whether it got them.
+Such an agent can open `/dev/kvm` only when its Agent asks for nesting with `nestedVirtualization: true` on it, or the install asks for every agent with `controller.agent.harnessTemplateDefaults.nestedVirtualization=true`, on an install with `virtualization.runner.nestedVirtualization=true`: then that machine alone gets the node's virtualization extensions, where the node's KVM allows nesting, and its `NestedVirtualization` condition says whether it got them.
 Changing the ask restarts that agent's machine and no other; changing the template default restarts every agent's machine that does not ask itself, and while it is on no Agent can opt out.
 Nesting is the kernel default (`kvm_intel` and `kvm_amd` `nested=1`), and turning it off on a node takes a module reload, so the chart value is the switch.
 Both values are on by default, so every agent and every Environment opens `/dev/kvm` wherever the node's KVM allows nesting: an agent can run a platform install of its own, in its sandbox or in an Environment.
 A nesting guest reaches the host kernel's nested-virtualization code, which has had guest-to-host escapes: an install that does not accept that sets `virtualization.runner.nestedVirtualization=false`, which no Agent can override, or `controller.agent.harnessTemplateDefaults.nestedVirtualization=false` to leave nesting to the Agents that ask for it.
-The api-server offers no way to ask, so with the template default off only someone who can edit Agent resources can turn it on for one agent.
+The api-server offers no way to ask, so with the template default off only someone who can write the Agent itself can turn it on for one: an operator on the api-server's database login or the bootstrap superuser, or, on an install that has not switched, whoever may edit the custom resource.
 
 ### Agents (VM runner)
 

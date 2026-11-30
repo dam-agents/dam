@@ -15,7 +15,7 @@ export function buildAvatarsCommand(deps: {
 }): Command {
   return new Command("avatars")
     .description(
-      "List the built-in avatar characters, which of them you unlocked, and whether custom avatars are on",
+      "List the built-in avatar characters and which of them you unlocked",
     )
     .option(
       "--server <url>",
@@ -25,33 +25,27 @@ export function buildAvatarsCommand(deps: {
     .addHelpText(
       "after",
       "\nA character unlocks when you finish a Getting Started task in the web app.\n" +
-        "An emoji or an uploaded image needs the custom avatars feature, under Features in the web app's settings.\n" +
         "\nExamples:\n  dam agent avatars\n  dam agent update my-agent --avatar compass\n",
     )
     .action(async (opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
       const svc = deps.createAgentService(host);
-      const [unlocked, custom] = await Promise.all([
-        svc.unlockedCharacters(),
-        svc.customAvatarsEnabled(),
-      ]);
+      const unlocked = await svc.unlockedCharacters();
       exitOnServiceError(unlocked, host);
-      exitOnServiceError(custom, host);
       const characters = AVATAR_CHARACTERS.map((name) => ({
         name,
         unlocked: unlocked.value.includes(name),
       }));
       if (opts.json)
         return writeStdoutAndExit(
-          `${JSON.stringify({ characters, custom: custom.value })}\n`,
+          `${JSON.stringify({ characters })}\n`,
           EXIT_SUCCESS,
         );
       return writeStdoutAndExit(
         renderTable([
           ["CHARACTER", "UNLOCKED"],
           ...characters.map((c) => [c.name, c.unlocked ? "yes" : "no"]),
-        ]) +
-          `\nCustom avatars (an emoji or an uploaded image): ${custom.value ? "on" : "off"}\n`,
+        ]),
         EXIT_SUCCESS,
       );
     });

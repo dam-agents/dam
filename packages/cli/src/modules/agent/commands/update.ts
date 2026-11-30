@@ -27,7 +27,6 @@ import {
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import type { AvatarUploader } from "../infrastructure/avatar-upload-client.js";
 import { renderAvatar } from "../domain/agent-avatar.js";
 import type { AgentView } from "../domain/agent-view.js";
 import { resolveAgentOrExit } from "./errors.js";
@@ -103,7 +102,6 @@ export function buildUpdateCommand(deps: {
   configService: ConfigService;
   createAgentService: (host: string) => AgentService;
   createAgentModelsService: (host: string) => AgentModelsService;
-  createAvatarUploader: (host: string) => AvatarUploader;
 }): Command {
   const cmd = new Command("update")
     .description(
@@ -176,7 +174,6 @@ export function buildUpdateCommand(deps: {
       "after",
       "\nExamples:\n" +
         '  dam agent update my-agent --name "Release helper" --avatar compass\n' +
-        "  dam agent update my-agent --avatar-file ./logo.png\n" +
         "  dam agent update my-agent --model ibm/gpt-5.5\n" +
         "  dam agent update my-agent --harness codex --model openai/gpt-5.5 --setting effort=high\n" +
         '  dam agent update my-agent --provider "My provider" --remove-provider conn-123\n' +
@@ -207,7 +204,6 @@ export function buildUpdateCommand(deps: {
       const identityGiven =
         opts.name !== undefined ||
         opts.avatar !== undefined ||
-        opts.avatarFile !== undefined ||
         opts.avatarDefault === true;
       if (opts.sameAsChat && opts.kind === "chat")
         invalid("--same-as-chat needs --kind channel or --kind scheduled");
@@ -226,7 +222,7 @@ export function buildUpdateCommand(deps: {
         opts.toolApproval === undefined
       )
         invalid(
-          "nothing to change: pass --name, --avatar, --avatar-file, --avatar-default, --provider, --remove-provider, --profile, --harness, --model, --setting, --same-as-chat or --tool-approval",
+          "nothing to change: pass --name, --avatar, --avatar-default, --provider, --remove-provider, --profile, --harness, --model, --setting, --same-as-chat or --tool-approval",
         );
 
       const host = await resolveActiveHost(deps, opts.server);
@@ -237,7 +233,6 @@ export function buildUpdateCommand(deps: {
       if (identityGiven)
         agent = await updateIdentityOrExit(agent, opts, {
           agentService,
-          uploader: deps.createAvatarUploader(host),
           host,
         });
 
@@ -389,7 +384,7 @@ function renderMove(
 async function updateIdentityOrExit(
   agent: AgentView,
   opts: UpdateOpts,
-  deps: { agentService: AgentService; uploader: AvatarUploader; host: string },
+  deps: { agentService: AgentService; host: string },
 ): Promise<AgentView> {
   const avatar = await avatarFromFlagsOrExit(opts, {
     ...deps,

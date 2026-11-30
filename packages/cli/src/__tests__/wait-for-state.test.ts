@@ -14,7 +14,6 @@ function serviceReturning(states: AgentView["state"][]): AgentService {
     restart: vi.fn(),
     updateIdentity: vi.fn(),
     unlockedCharacters: vi.fn(),
-    customAvatarsEnabled: vi.fn(),
     get: vi.fn(async () => {
       const state = states[Math.min(i++, states.length - 1)]!;
       return {

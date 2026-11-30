@@ -46,7 +46,7 @@ const ALPHA = {
   id: "agent-a",
   name: "Alpha",
   avatar: null,
-  access: { role: "owner", editors: [], permissions: [] },
+  access: { role: "owner", editors: [], permissions: ["settings", "editors"] },
 } as unknown as AgentView;
 
 let host: HTMLDivElement;

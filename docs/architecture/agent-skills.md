@@ -1,6 +1,6 @@
 # Agent Skills
 
-Last verified: 2026-11-11
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -126,11 +126,12 @@ The paired gateway pod performs the swap:
 1. A machine reaches its gateway under `<agent>-gateway`: a harness honours `HTTPS_PROXY`, and a client that keeps no proxy setting sends its TLS to the same address, because every name the machine resolves is answered with it.
    The machine's egress allowlist admits no other address, so credential injection is enforced by the guest's own network and the runner's policy, not by the agent honoring an env var.
    `SSL_CERT_FILE` points at the cluster-issued MITM CA so TLS termination on the gateway succeeds ([security-and-credentials](security-and-credentials.md)).
-2. Envoy renders **three** host-specific filter chains for one GitHub OAuth Secret ([issue #219](https://github.com/dam-agents/dam/issues/219)).
-   One Secret, three chains, three auth shapes; the Secret carries a per-host SDS file (`host-<sha8>.sds.yaml`) for each chain to read:
+2. Envoy renders **four** host-specific filter chains for one GitHub OAuth Secret ([issue #219](https://github.com/dam-agents/dam/issues/219)).
+   One Secret, four chains, two auth shapes; the Secret carries a per-host SDS file (`host-<sha8>.sds.yaml`) for each chain to read:
    - `api.github.com` — `Authorization: Bearer <token>` (REST/GraphQL API).
    - `github.com` — `Authorization: Basic base64("x-access-token:<token>")` (the HTTP Basic shape `git` over HTTPS expects, so private `git clone` / `git fetch` / `git push` work with no credential helper).
    - `raw.githubusercontent.com` — `Authorization: Bearer <token>` (private raw-file fetches).
+   - `uploads.github.com` — `Authorization: Bearer <token>` (the images and videos `gh --attach` uploads into an issue, a pull request or a comment).
 3. agent-runtime sends the token placeholder the agent holds — `GH_TOKEN`, or the active account in gh's hosts file when several GitHub accounts are granted — and Envoy swaps in the credential of the Connection it names.
 
 If the user has not connected GitHub, no Secret exists and the request leaves authenticated only when the agent has supplied its own token.

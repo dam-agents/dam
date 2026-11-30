@@ -22,6 +22,7 @@ import {
 import type { AgentView } from "../../../types.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import { RenameAgentDialog } from "../../agents/components/rename-agent-dialog.js";
+import { holds } from "../../agents/lib/agent-permissions.js";
 import { ArtifactIcon } from "../../artifacts/lib/artifact-icon.js";
 import type { SandboxSection } from "../../platform/lib/routes.js";
 
@@ -34,10 +35,12 @@ export interface AgentMenuToggle {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The agent's avatar, name and state dot at the
  * start of the chat's header, as one button that opens the agent menu, as the
- * design's chat refresh draws it: Rename, Artifacts and File tree (checked
- * while open), Git Changes, Add editors and Agent settings. The design has no
- * other way to open the browser or the processes, so they are items of the
- * same menu, checked the same way, for an Agent that has them.
+ * design's chat refresh draws it: Rename, set apart by a divider, then
+ * Artifacts and File tree (checked while open), Git Changes, Add editors and
+ * Agent settings. The design has no other way to open the browser or the
+ * processes, so they are items of the same menu, checked the same way, for an
+ * Agent that has them. Rename and Add editors show only to a viewer whose
+ * Agent Permissions allow them, with no divider left over.
  */
 export function AgentMenu({
   agent,
@@ -57,6 +60,8 @@ export function AgentMenu({
   onOpenSettings: (section: SandboxSection) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const mayRename = holds(agent.access, "settings");
+  const mayAddEditors = holds(agent.access, "editors");
   /* UNIT_BOUNDARY_DESCRIPTION: a menu closed with the keyboard hands focus back to its button, so the next key goes on from there; one closed with the pointer does not, so the button shows no focus ring after a click. */
   const byPointer = useRef(false);
   return (
@@ -98,9 +103,14 @@ export function AgentMenu({
             byPointer.current = false;
           }}
         >
-          <DropdownMenuItem onSelect={() => setRenaming(true)}>
-            <Edit size={13} /> Rename
-          </DropdownMenuItem>
+          {mayRename && (
+            <>
+              <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                <Edit size={13} /> Rename
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <ToggleItem icon={<ArtifactIcon size={13} />} toggle={artifacts}>
             Artifacts
           </ToggleItem>
@@ -123,10 +133,14 @@ export function AgentMenu({
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => onOpenSettings("people")}>
-            <UserFollow size={13} /> Add editors
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
+          {mayAddEditors && (
+            <>
+              <DropdownMenuItem onSelect={() => onOpenSettings("people")}>
+                <UserFollow size={13} /> Add editors
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem onSelect={() => onOpenSettings("setup")}>
             <Settings size={13} /> Agent settings
           </DropdownMenuItem>
