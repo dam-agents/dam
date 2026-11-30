@@ -163,14 +163,22 @@ export const githubSignInGrantScope = z.strictObject({
   scope: githubUserTokenScope,
 });
 
-// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on its grant of a GitHub App installation: the repositories and permissions its token reaches, the same scope a connection made from the installation holds. A grant with no scope reaches the whole installation. Either way the grant's token is an installation token minted for that scope with the App's key, shared by every grant with the same scope; the key never reaches an Agent.
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on its grant of a GitHub App installation: the repositories and permissions its token reaches, the same scope a connection made from the installation holds. A grant with no scope reaches the whole installation, and a scope names at least one repository or permission, so an empty one never stands for the whole installation. Either way the grant's token is an installation token minted for that scope with the App's key, shared by every grant with the same scope; the key never reaches an Agent.
 export const githubInstallationGrantScope = z.strictObject({
   kind: z.literal("github-installation"),
-  scope: z.strictObject({
-    repositories: z.array(z.string().min(1)).nonempty().optional(),
-    repositoryIds: z.array(z.number().int()).nonempty().optional(),
-    permissions: z.record(z.string(), z.string()).optional(),
-  }),
+  scope: z
+    .strictObject({
+      repositories: z.array(z.string().min(1)).nonempty().optional(),
+      repositoryIds: z.array(z.number().int()).nonempty().optional(),
+      permissions: z.record(z.string(), z.string()).optional(),
+    })
+    .refine(
+      (scope) =>
+        scope.repositories !== undefined ||
+        scope.repositoryIds !== undefined ||
+        Object.keys(scope.permissions ?? {}).length > 0,
+      "a scope names at least one repository or permission; a grant with no scope reaches the whole installation",
+    ),
 });
 
 export const grantScope = z.discriminatedUnion("kind", [

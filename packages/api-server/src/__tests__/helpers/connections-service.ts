@@ -147,7 +147,7 @@ export function serviceHarness(opts: {
     previousKeyId: string | null;
   }) => Promise<void>;
   providerModelCatalog?: ProviderModelCatalog;
-  githubAppEngine?: Pick<GitHubAppEngine, "mintInstallationToken">;
+  githubAppEngine?: Partial<GitHubAppEngine>;
 }) {
   const store = opts.store ?? newConnectionsStore();
   const { rows, grants, grantAccess, grantScopes, secrets } = store;
@@ -178,6 +178,7 @@ export function serviceHarness(opts: {
         const row = rows.get(id);
         return row?.ownerId === ownerId ? row : null;
       },
+      getById: async (id) => rows.get(id) ?? null,
       listByOwner: async () => [...rows.values()],
       listChildren: async (parentId) =>
         [...rows.values()].filter((c) => c.parentId === parentId),

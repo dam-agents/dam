@@ -42,7 +42,8 @@ Either way the grant names a **grant token**: a token GitHub derives from the si
 Grants with the same scope share one grant token, so GitHub is asked once per scope; a grant token no grant names any more is removed with its Secret, and the sign-in's renewal gives every grant token one from the new user token.
 A sign-in that has not finished cannot be given to an Agent, since there is no user token to give a token from.
 **An installation given to an Agent.** A grant of an App installation carries repositories and permissions, or none for the whole installation, and names an installation token minted for that scope with the App's key, shared by grants with the same scope and kept in a derived Secret of the installation's.
-Installation tokens last an hour, so issuing one moves the installation's renewal date up to its expiry, and the renewal mints every grant token of a due installation again; a token GitHub fails to give is tried again in a few minutes without marking the installation failed.
+Installation tokens last an hour, so issuing one moves the installation's renewal date up to its expiry, and the renewal mints every grant token of a due installation again; a token GitHub fails to give is tried again in a few minutes without marking the installation failed, and a new App key mints every grant token again at once.
+A scope names at least one repository or permission, so an empty one never stands for the whole installation.
 The App's key stays in the installation's own Secret, which no gateway gets.
 An Agent holds a Connection made from it, with its own scope and its own per-Connection Secret holding only its own token, so one sign-in backs a read-only Agent and a read-write Agent side by side, and each grant says what it reaches.
 Names are unique among a user's parents and among their other Connections, so a parent may share its name with its first Connection.

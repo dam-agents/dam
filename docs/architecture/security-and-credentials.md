@@ -197,7 +197,7 @@ Each connected service produces one K8s Secret per `(owner, connection)`:
   An installation is an organization-wide grant, and narrowing is how one broadly-installed app backs many least-privilege Connections without a second app per task.
   GitHub is the arbiter: it refuses any request exceeding the installation, so the narrowing can only ever reduce authority, never claim it.
   The chosen subset is **part of the credential's stored identity, not a one-time argument** — every renewal and every key rotation re-mints against the same subset, so a Connection cannot silently widen back to the whole installation between renewals.
-  The installation's full authority is a choice named on purpose: a Connection that names neither a subset nor full access is refused, and the installation itself is never granted to an agent.
+  The installation's full authority is a choice named on purpose: a Connection that names neither a subset nor full access is refused, and no agent ever gets the installation's key.
   Once a subset stops being covered — the organization drops a repository from the installation, or revokes a permission — renewal is *rejected* rather than merely failing, so the Connection reads expired and waits for someone to widen the installation or narrow the Connection, instead of retrying a request that cannot succeed.
 
   The subset is chosen against **what the installation actually grants, read back from GitHub** before the Connection is created, so narrowing is a selection rather than a guess — and a permission can be taken at a *lower* level than the installation holds it, which is what the read-only agent on a read-write installation needs.
