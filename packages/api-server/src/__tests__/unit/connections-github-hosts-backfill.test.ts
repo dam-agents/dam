@@ -93,9 +93,11 @@ async function connectPat(h: ReturnType<typeof serviceHarness>) {
 }
 
 function signInWithChild(store: ConnectionsStore): void {
-  const base = templates.get("github")!.contributions.filter(
-    (c) => !(c.kind === "egress-inject" && c.host === UPLOADS),
-  );
+  const base = templates
+    .get("github")!
+    .contributions.filter(
+      (c) => !(c.kind === "egress-inject" && c.host === UPLOADS),
+    );
   const oauth = (path: string) => ({
     kind: "oauth" as const,
     clientId: "Iv1.client",

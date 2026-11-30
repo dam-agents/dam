@@ -824,7 +824,10 @@ export function createConnectionsService(deps: {
     for (const conn of owned) {
       const template = deps.templates.get(conn.templateId);
       if (template?.family?.id !== GITHUB_FAMILY.id) continue;
-      if (missingInjections(conn.contributions, template.contributions).length === 0)
+      if (
+        missingInjections(conn.contributions, template.contributions).length ===
+        0
+      )
         continue;
       const add = () =>
         deps.connectionLock(connectionRefreshLockKey(conn.id), () =>
@@ -879,7 +882,9 @@ export function createConnectionsService(deps: {
       result: "success",
       detail: {
         owner: deps.ownerId,
-        hosts: added.flatMap((c) => (c.kind === "egress-inject" ? [c.host] : [])),
+        hosts: added.flatMap((c) =>
+          c.kind === "egress-inject" ? [c.host] : [],
+        ),
       },
     });
     return { ...fresh, contributions };
