@@ -122,8 +122,10 @@ import {
   buildConnectionSdsFields,
   connectionSecretAnnotations,
   CONNECTION_TOKEN_PLACEHOLDER,
+  renderedConnectionSecretFields,
   UPSTREAM_CA_SECRET_FIELD,
 } from "../domain/connection-sds.js";
+import { syncedInjections } from "../domain/template-hosts.js";
 import {
   awsCredentialsFile,
   parseS3Endpoint,
@@ -283,6 +285,13 @@ export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
 }
 
+export interface TemplateHostsSync {
+  /* UNIT_BOUNDARY_DESCRIPTION: brings every Connection of the owner to the hosts its Template injects on today; `droppedHosts` names, by Template id, the hosts a Template injected on before and no longer does. */
+  syncTemplateHosts(
+    droppedHosts: ReadonlyMap<string, readonly string[]>,
+  ): Promise<void>;
+}
+
 export function createConnectionsService(deps: {
   ownerId: string;
   templates: ConnectionTemplateRegistry;
@@ -329,7 +338,7 @@ export function createConnectionsService(deps: {
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
-}): ConnectionsService & ManagedProviderConnections {
+}): ConnectionsService & ManagedProviderConnections & TemplateHostsSync {
   let catalog: ProviderModelCatalog | undefined;
   const providerModelCatalog = () =>
     (catalog ??=
@@ -2515,7 +2524,15 @@ export function createConnectionsService(deps: {
               await storedUpstreamCa(conn, conn.auth),
             );
             holdUnlessPassed(credentialCheck, policy);
-            await rotateHeaderValue(conn, conn.auth, value);
+            /* UNIT_BOUNDARY_DESCRIPTION: under the refresh lock, with the row read again, so a sync of the Template's hosts at the same time neither writes the old value back nor leaves a host's SDS file on it. */
+            await deps.connectionLock(
+              connectionRefreshLockKey(conn.id),
+              async () => {
+                const fresh = await deps.repo.get(conn.id, deps.ownerId);
+                if (fresh?.auth.kind !== "header") return;
+                await rotateHeaderValue(fresh, fresh.auth, value);
+              },
+            );
             credentialWritten = true;
             await deps.repo.mergeInputs(conn.id, {
               [KEY_CHECK_INPUT_KEY]: check,
@@ -3739,6 +3756,94 @@ export function createConnectionsService(deps: {
     for (const provider of managedProviders)
       await reconcileManagedProvider(provider);
   }
+  /* UNIT_BOUNDARY_DESCRIPTION: a Connection keeps the injections it was made with, so a host its Template injects on since then, or no longer injects on, reaches it only here. Each Connection whose injections differ from its Template's (`syncedInjections`) is written under the lock its token writers hold: the mint lock of a GitHub App installation's Connection, the key lock of the install's own Connection, the refresh lock of any other, and for a Connection made from a sign-in or an installation its parent's lock of the same kind first. So the credential read here is never older than the one a renewal at the same time writes, and a renewal after it builds on the new hosts. A deployment-owned provider is left to its own reconcile, which keeps it on its Template already. Every Agent holding a changed Connection is delivered again, for the egress rules of the hosts. A Connection with nothing to change is not written. */
+  async function syncTemplateHosts(
+    droppedHosts: ReadonlyMap<string, readonly string[]>,
+  ): Promise<void> {
+    const owned = await deps.repo.listByOwner(deps.ownerId);
+    const ownedIds = new Set(owned.map((c) => c.id));
+    for (const conn of owned) {
+      const template = deps.templates.get(conn.templateId);
+      if (!template || isManaged(conn)) continue;
+      const dropped = droppedHosts.get(template.id) ?? [];
+      if (!syncedInjections(conn.contributions, template, dropped)) continue;
+      const lockKey = (id: string) =>
+        conn.auth.kind === "github-app"
+          ? gitHubAppMintLockKey(id)
+          : isDamConnection(conn.templateId)
+            ? `dam-key:${id}`
+            : connectionRefreshLockKey(id);
+      const sync = () =>
+        deps.connectionLock(lockKey(conn.id), () =>
+          syncConnectionHosts(conn.id, template, dropped),
+        );
+      const changed = conn.parentId
+        ? await deps.connectionLock(lockKey(conn.parentId), sync)
+        : await sync();
+      if (!changed || changed.isParent) continue;
+      await fanOutToAgents(
+        changed.id,
+        await deps.repo.listAgentsForConnection(changed.id),
+        ownedIds,
+        "connection.template_hosts_fanout_failed",
+      );
+    }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: one Connection brought to its Template's hosts, under its locks: the row read again, its Secret written again whole from the credential it holds and the new contributions, then the row. A parent's Secret injects nothing, so a parent gets its row alone, for the Connections made from it later. The credential stays in the api-server; the log names the hosts alone. */
+  async function syncConnectionHosts(
+    id: string,
+    template: ConnectionTemplate,
+    dropped: readonly string[],
+  ): Promise<Connection | null> {
+    const fresh = await deps.repo.get(id, deps.ownerId);
+    if (!fresh) return null;
+    const synced = syncedInjections(fresh.contributions, template, dropped);
+    if (!synced) return null;
+    if (!fresh.isParent) {
+      await rewriteConnectionSecret(fresh, synced.contributions);
+    }
+    await deps.repo.updateContributions(id, synced.contributions);
+    securityLog("info", "connection.template_hosts_synced", {
+      category: "credential",
+      actor: "system:template-hosts",
+      actorKind: "system",
+      target: id,
+      result: "success",
+      detail: {
+        owner: deps.ownerId,
+        templateId: fresh.templateId,
+        added: synced.added,
+        removed: synced.removed,
+      },
+    });
+    return { ...fresh, contributions: synced.contributions };
+  }
+
+  async function rewriteConnectionSecret(
+    conn: Connection,
+    contributions: Contribution[],
+  ): Promise<void> {
+    const path = connectionSecretPath(conn.auth);
+    const field = credentialFieldOf(conn.auth);
+    if (!path || !field) return;
+    const fields = await deps.secretStore.get({
+      storeId: deps.secretStore.storeId,
+      path,
+    });
+    if (!fields) return;
+    await putConnectionSecret(
+      conn,
+      path,
+      renderedConnectionSecretFields(
+        fields,
+        contributions,
+        fields[field] || CONNECTION_TOKEN_PLACEHOLDER,
+      ),
+      contributions,
+    );
+  }
+
 
   const refuseUserManaged = (templateId: string) =>
     new TRPCError({
@@ -3788,6 +3893,7 @@ export function createConnectionsService(deps: {
       return service.update(id, credential, policy);
     },
     reconcileManagedConnections,
+    syncTemplateHosts,
   };
 }
 
@@ -3935,6 +4041,21 @@ function isExpiredAuth(auth: {
     auth.expiresAt !== undefined &&
     auth.expiresAt < Math.floor(Date.now() / 1000)
   );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the field of a Connection's Secret that holds the credential its injections carry; none for a key pair, which signs, and for a Connection with no Secret. */
+function credentialFieldOf(auth: Connection["auth"]): string | null {
+  switch (auth.kind) {
+    case "oauth":
+    case "client-credentials":
+    case "github-app":
+      return auth.accessTokenRef.field;
+    case "header":
+      return auth.valueRef.field;
+    case "sigv4":
+    case "none":
+      return null;
+  }
 }
 
 function connectionSecretPath(auth: Connection["auth"]): string | null {

@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-11-27
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -312,14 +312,30 @@ The rail choice is a property of the kind, not of the Connection.
 A single grant of GitHub Enterprise produces Contributions on both rails: `egress-allow` (egress_rules → Envoy live), and `env` + `file` (runtime channel push).
 They flow independently.
 
+## Template hosts sync
+
+A Connection keeps the injections it was made with, in its row and in its Secret, whose annotations the gateway builds each host's chain from.
+A Template's hosts change only with a release or with the install's settings, and both start the api-server again, so at every start the api-server brings each Connection to the hosts its Template injects on today, with no script and no reconnect:
+
+- A host the Template injects on and the Connection has no injection on is added, with the Template's injection.
+- A host the Template injected on before and dropped is taken out.
+  Postgres `connection_template_hosts` records, per Template, the hosts it injected on at the last start and every host it dropped since; a Template seen for the first time drops nothing.
+- Every other contribution stays as it is, so a host a Connection has from its own settings, such as a GitHub Enterprise host or a custom Connection's host, is kept.
+
+A changed Connection's Secret is written again whole, from the credential it holds and its new contributions, with the builder a token renewal uses; its row follows, and every Agent that holds it is delivered again for the egress rules.
+Each write holds the lock the Connection's token writers hold, its parent's first, so a renewal at the same time is never lost; the credential stays in the api-server, and the log names the Connection, the Template and the hosts added or removed.
+A parent gets its row alone, and a deployment-owned provider is left to its own reconcile.
+The whole sync holds one lock, so replicas that start together do it once, and a start with nothing to change writes nothing.
+
 ## Persistence touchpoints
 
-| Substrate                    | What lives there                                                                 | Notes                                                                                                                                                                       |
-| ---------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Postgres `connections`       | Connection records                                                               | The unified model's own table.                                                                                                                                              |
-| Postgres `connection_grants` | Grants, each with its tool access                                                | The tool access step reads it on every request.                                                                                                                             |
-| Postgres `egress_rules`      | `egress-allow`, `egress-inject` and `egress-sign` Contributions joined per grant | Existing table; same as today. All three kinds produce the same allow row; `egress-inject`'s credential and `egress-sign`'s signing step ride a separate gateway-side rail. |
-| K8s Secret per Connection    | Auth credentials (refresh tokens, api-keys, HMAC key pairs)                      | Owner-label-scoped; mounted into the paired gateway pod, never into the machine. A parent's holds its credential; a Connection made from it holds only its own token.       |
+| Substrate                            | What lives there                                                                  | Notes                                                                                                                                                                       |
+| ------------------------------------ | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Postgres `connections`               | Connection records                                                                | The unified model's own table.                                                                                                                                              |
+| Postgres `connection_grants`         | Grants, each with its tool access                                                 | The tool access step reads it on every request.                                                                                                                             |
+| Postgres `connection_template_hosts` | Each Template's injection hosts at the last start, and the hosts it dropped since | Read and written by the [template hosts sync](#template-hosts-sync) alone.                                                                                                  |
+| Postgres `egress_rules`              | `egress-allow`, `egress-inject` and `egress-sign` Contributions joined per grant  | Existing table; same as today. All three kinds produce the same allow row; `egress-inject`'s credential and `egress-sign`'s signing step ride a separate gateway-side rail. |
+| K8s Secret per Connection            | Auth credentials (refresh tokens, api-keys, HMAC key pairs)                       | Owner-label-scoped; mounted into the paired gateway pod, never into the machine. A parent's holds its credential; a Connection made from it holds only its own token.       |
 
 ## Invariants
 

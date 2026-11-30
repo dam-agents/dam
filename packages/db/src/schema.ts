@@ -981,6 +981,16 @@ export const connections = pgTable(
   ],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: what the api-server last saw of each Connection Template's injections: `hosts`, the hosts it injected on, and `dropped_hosts`, every host it injected on before and no longer does. A Connection keeps the injections it was made with, so at each start the api-server compares every Connection with its Template and this record: it adds the hosts the Template injects on now and takes out the dropped ones, while a host a Connection has from its own settings is in neither list and stays. */
+export const connectionTemplateHosts = pgTable("connection_template_hosts", {
+  templateId: text("template_id").primaryKey(),
+  hosts: jsonb("hosts").$type<string[]>().notNull(),
+  droppedHosts: jsonb("dropped_hosts").$type<string[]>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
 /* UNIT_BOUNDARY_DESCRIPTION: what a child Agent (a sub-agent or an Environment) takes from the Agent that launched it, chosen once at launch: its connections (`parent`, the parent's grants mirrored live, revokes included; `subset`, the ones named, copied once; `none`) and its egress (`parent`, the root's rules, live). A child without a row is one launched before the choice existed, whose grants are its own. */
 export const agentInheritance = pgTable(
   "agent_inheritance",

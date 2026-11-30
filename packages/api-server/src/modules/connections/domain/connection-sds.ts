@@ -57,6 +57,20 @@ export function buildConnectionSdsFields(
   return out;
 }
 
+const SDS_FILE_KEY = /^host-[A-Za-z0-9_-]+\.sds\.yaml$/;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the fields of a Connection's Secret written again whole from its credential, the way a token renewal writes them: every field that is not an injection's SDS file stays as it is, and the SDS file of each injection it has now is built from the credential. The file of a host it no longer injects on is gone. */
+export function renderedConnectionSecretFields(
+  fields: Readonly<Record<string, string>>,
+  contributions: Contribution[],
+  credential: string,
+): Record<string, string> {
+  const kept = Object.fromEntries(
+    Object.entries(fields).filter(([key]) => !SDS_FILE_KEY.test(key)),
+  );
+  return { ...kept, ...buildConnectionSdsFields(contributions, credential) };
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the annotations of a per-Connection Secret, which tell the gateway how to build each host's chain. An entry of a host in `checkBodyHosts` carries `checkBody`, so the gateway sends every request's whole body to that host with its ext_authz check, where a read-only Connection's tool calls are refused.
 export function connectionSecretAnnotations(
   contributions: Contribution[],

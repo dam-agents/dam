@@ -50,6 +50,7 @@ import {
   createConnectionsService,
   REMOVED_PROVIDER_TEMPLATE_IDS,
   type ManagedProviderConnections,
+  type TemplateHostsSync,
 } from "./services/connections-service.js";
 import {
   createProviderModelCatalog,
@@ -201,6 +202,18 @@ export async function listManagedConnectionOwners(db: Db): Promise<string[]> {
     ),
   );
   return [...new Set(owners.flat())];
+}
+
+export function listOwnersOfTemplates(
+  db: Db,
+): (templateIds: string[]) => Promise<string[]> {
+  const repo = createConnectionsRepository(db);
+  return async (templateIds) => {
+    const owners = await Promise.all(
+      templateIds.map((templateId) => repo.listOwnersOfTemplate(templateId)),
+    );
+    return [...new Set(owners.flat())];
+  };
 }
 
 export function listConnectionTemplateIds(db: Db): () => Promise<string[]> {
@@ -373,7 +386,7 @@ export function composeConnectionsForOwner(opts: {
   } | null>;
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   parentOf: (agentId: string) => Promise<string | null>;
-}): ConnectionsService & ManagedProviderConnections {
+}): ConnectionsService & ManagedProviderConnections & TemplateHostsSync {
   const repo = createConnectionsRepository(opts.db);
   const connectionLock = createXactLock(opts.db);
 

@@ -419,12 +419,15 @@ import {
   listConnectionGrantAgentIds,
   listConnectionTemplateIds,
   listManagedConnectionOwners,
+  listOwnersOfTemplates,
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
 import { damKeyPortFor } from "./modules/connections/domain/dam-connection.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
+import { syncTemplateHosts } from "./modules/connections/sagas/template-hosts.js";
+import { createTemplateHostsRepository } from "./modules/connections/infrastructure/template-hosts-repository.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
 import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
 import {
@@ -1462,6 +1465,18 @@ export async function bootstrap() {
     getLogger().error(
       { reason: formatError(err) },
       "connections.managed_provider_sweep_failed",
+    ),
+  );
+  syncTemplateHosts({
+    templates: connectionsBoot.templates,
+    records: createTemplateHostsRepository(db),
+    ownersOfTemplates: listOwnersOfTemplates(db),
+    syncFor: connectionsServiceFor,
+    lock: createXactLock(db),
+  }).catch((err: unknown) =>
+    getLogger().error(
+      { reason: formatError(err) },
+      "connections.template_hosts_sync_failed",
     ),
   );
   const publicAgentPageService = publicAgentPage.service;

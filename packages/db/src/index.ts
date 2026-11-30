@@ -18,6 +18,7 @@ export {
   agentHiddenSkillSources,
   agentEnv,
   agentInheritance,
+  connectionTemplateHosts,
   environments,
   environmentAccessLists,
   agentEnvironmentMembers,

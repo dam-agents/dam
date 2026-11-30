@@ -1170,6 +1170,13 @@
       "when": 1795712850529,
       "tag": "0166_graduate_chat_forms",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1796039509138,
+      "tag": "0167_connection_template_hosts",
+      "breakpoints": true
     }
   ]
 }
