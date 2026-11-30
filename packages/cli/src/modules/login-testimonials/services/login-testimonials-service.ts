@@ -17,7 +17,7 @@ export interface LoginTestimonialsService {
   downloadPhoto(photoId: string): Promise<Uint8Array>;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the CLI's hold on the login page's testimonials: the operator-only list and save over tRPC, and their photos over plain HTTP, uploaded through the image upload and read back from its public URL. A photo call that fails throws with the server's own message.
+// UNIT_BOUNDARY_DESCRIPTION: the CLI's hold on the login page's testimonials: the operator-only list and save over tRPC, and their photos over plain HTTP, uploaded through the photo upload and read back from its public URL. A photo call that fails throws with the server's own message.
 export function createLoginTestimonialsService(deps: {
   host: string;
   trpc: TrpcClient;
