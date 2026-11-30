@@ -27,6 +27,14 @@ export const githubUserTokenScope = z.object({
 });
 export type GitHubUserTokenScope = z.infer<typeof githubUserTokenScope>;
 
+// UNIT_BOUNDARY_DESCRIPTION: a credential a Connection made from its own for a scope its grants hold, recorded with the Connection: the platform's for one Agent, a GitHub sign-in's or installation's for every grant with the same scope. `key` is what a scoped grant names, `valueRef` the Secret holding the value, `inputs` what it holds, such as the API key's id and the Agent it belongs to. It belongs to its Connection and is never a Connection of its own.
+export const derivedCredential = z.object({
+  key: z.string().min(1),
+  valueRef: secretRef,
+  inputs: z.record(z.string(), z.string()),
+});
+export type DerivedCredential = z.infer<typeof derivedCredential>;
+
 export const oauthAuth = z.object({
   kind: z.literal("oauth"),
   clientId: z.string(),
@@ -48,6 +56,7 @@ export const oauthAuth = z.object({
   appSlug: z.string().min(1).optional(),
   githubUserTokenScope: githubUserTokenScope.optional(),
   fullAccess: z.literal(true).optional(),
+  derived: z.array(derivedCredential).optional(),
 });
 
 export const clientCredentialsAuth = z.object({
@@ -83,15 +92,8 @@ export const githubAppAuth = z.object({
   permissions: z.record(z.string(), z.string()).optional(),
   repositoryIds: z.array(z.number().int()).nonempty().optional(),
   fullAccess: z.literal(true).optional(),
+  derived: z.array(derivedCredential).optional(),
 });
-
-// UNIT_BOUNDARY_DESCRIPTION: a credential a Connection made from its own for one Agent's scope, recorded with the Connection. `key` is what a scoped grant names, `valueRef` the Secret holding the value, `inputs` what it holds, such as the API key's id and the Agent it belongs to. It belongs to its Connection and is never a Connection of its own.
-export const derivedCredential = z.object({
-  key: z.string().min(1),
-  valueRef: secretRef,
-  inputs: z.record(z.string(), z.string()),
-});
-export type DerivedCredential = z.infer<typeof derivedCredential>;
 
 export const headerAuth = z.object({
   kind: z.literal("header"),
