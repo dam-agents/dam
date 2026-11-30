@@ -1,6 +1,6 @@
 # Features
 
-Last verified: 2026-11-27
+Last verified: 2026-11-30
 
 ## Overview
 

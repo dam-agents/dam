@@ -1,6 +1,6 @@
 # Web search control
 
-Last verified: 2026-11-26
+Last verified: 2026-11-30
 
 ## Overview
 

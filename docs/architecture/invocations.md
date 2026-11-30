@@ -1,6 +1,6 @@
 # Invocations
 
-Last verified: 2026-11-24
+Last verified: 2026-11-30
 
 ## Overview
 
