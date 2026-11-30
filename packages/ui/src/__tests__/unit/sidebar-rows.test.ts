@@ -88,7 +88,7 @@ describe("stopped marker", () => {
 });
 
 describe("unread markers", () => {
-  it("TEST_SCENARIO: an unread Session row shows a blue dot labelled Unread", () => {
+  it("TEST_SCENARIO: an unread Session row is marked by its bold title alone, with no blue dot, and says so to a screen reader", () => {
     const html = renderToStaticMarkup(
       createElement(SessionRow, {
         session: {
@@ -107,9 +107,9 @@ describe("unread markers", () => {
         onDelete: () => {},
       }),
     );
-    expect(html).toMatch(
-      /aria-label="Unread"[^>]*bg-accent|bg-accent[^>]*aria-label="Unread"/,
-    );
+    expect(html).toContain("font-semibold");
+    expect(html).not.toContain("bg-accent");
+    expect(html).toContain("(unread)");
   });
 
   it("TEST_SCENARIO: an Agent with an unread Session shows a blue dot and says so to a screen reader", () => {
