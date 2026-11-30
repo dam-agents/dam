@@ -56,6 +56,10 @@ import type { ConnectionService } from "../services/connection-service.js";
 import { readBackFailure, readBackWarning } from "./connect-from.js";
 import { scopeGrantToolAccess } from "./grant-tool-access.js";
 import { scopeGrantPlatformAccess } from "./grant-platform-access.js";
+import {
+  grantScopeKindOf,
+  scopeGrantGithubAccess,
+} from "./grant-github-access.js";
 
 const collect = (v: string, acc: string[]): string[] => [...acc, v];
 
@@ -122,7 +126,7 @@ export function buildScopeCommand(deps: {
     )
     .option(
       "--agent <agent>",
-      "show or set the tool access of this agent alone on an MCP connection (Agent Ref: name or 'agent-…' ID)",
+      "show or set what this agent alone gets: its tool access on an MCP connection, or what it reaches through a GitHub sign-in or installation (Agent Ref: name or 'agent-…' ID)",
     )
     .option(
       "--read <rule>",
@@ -182,6 +186,8 @@ export function buildScopeCommand(deps: {
         "  dam connection scope slack --agent standup --write ask \\\n" +
         "      --tool slack_add_reaction=allow              # writes wait, reactions pass\n" +
         "  dam connection scope dam --agent helper --as-itself # it calls the platform as itself\n" +
+        "  dam connection scope github --agent coder --account acme \\\n" +
+        "      --repositories api --permissions contents:read   # what one agent reaches\n" +
         "\nA flag you leave out keeps that part of the current scope; on a connection\n" +
         "with full access, it leaves every one of that part.\n" +
         "A connection made from a GitHub sign-in reaches one account once it is limited;\n" +
@@ -307,6 +313,27 @@ export function buildScopeCommand(deps: {
           connection: match,
           agentRef: opts.agent,
           change: platformChange,
+          json,
+        });
+      }
+      const accountKind = grantScopeKindOf(match);
+      if (opts.agent !== undefined && accountKind !== undefined) {
+        if (hasToolAccessFlags(accessFlags)) {
+          process.stderr.write(
+            `error: ${match.name} is a GitHub account: an agent's grant of it has a scope, not tool access; ` +
+              "pass --account, --repositories, --permissions or --full-access with --agent\n",
+          );
+          process.exit(EXIT_INVALID_INPUT);
+        }
+        return scopeGrantGithubAccess({
+          createAgentService: deps.createAgentService,
+          svc,
+          host,
+          connection: match,
+          kind: accountKind,
+          agentRef: opts.agent,
+          flags: opts,
+          fullAccess: opts.fullAccess === true,
           json,
         });
       }
