@@ -61,10 +61,10 @@ Architecture pages: [chat-view](../../architecture/chat-view.md) (sections, agen
 
 ## Sub-issues
 
-| #   | Title                                                        | Scope                                                                                                                                                                     | Depends on |
-| --- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| 01  | Files, Artifacts and the phone's Processes section per agent | Agent-panels map and storage module, delete the old keys, per-agent section state and setters, callers act on the selected agent, prune on delete or leave, chat-view doc | —          |
-| 02  | Browser, Git Changes and Processes docks per agent           | Record the agent-level dock in the map, restore it on each way into a chat, other items clear the record, docs                                                            | 01         |
+| #     | Title                                                        | Scope                                                                                                                                                                     | Depends on |
+| ----- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| 01 ✅ | Files, Artifacts and the phone's Processes section per agent | Agent-panels map and storage module, delete the old keys, per-agent section state and setters, callers act on the selected agent, prune on delete or leave, chat-view doc | —          |
+| 02    | Browser, Git Changes and Processes docks per agent           | Record the agent-level dock in the map, restore it on each way into a chat, other items clear the record, docs                                                            | 01         |
 
 ## Conventions & glossary
 

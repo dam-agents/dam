@@ -23,6 +23,7 @@ import { FilesPanel } from "../../files/components/files-panel.js";
 import { ApprovalsDrawer } from "../../home/components/approvals-panel.js";
 import { MobileMenuButton } from "../../platform/components/sidebar/mobile-menu-button.js";
 import { ProcessesPanel } from "../../processes/components/processes-panel.js";
+import { useAgentSection } from "../hooks/use-agent-section.js";
 import { useChatSections } from "../hooks/use-chat-sections.js";
 import {
   type SidebarPanelStack,
@@ -142,12 +143,10 @@ export function ClassicChatLayout({
   const mobileScreen = useStore((s) => s.mobileScreen);
   const desktop = useIsDesktop();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
-  const filesSectionOpen = useStore((s) => s.filesSectionOpen);
-  const setFilesSectionOpen = useStore((s) => s.setFilesSectionOpen);
-  const artifactsSectionOpen = useStore((s) => s.artifactsSectionOpen);
-  const setArtifactsSectionOpen = useStore((s) => s.setArtifactsSectionOpen);
-  const processesSectionOpen = useStore((s) => s.processesSectionOpen);
-  const setProcessesSectionOpen = useStore((s) => s.setProcessesSectionOpen);
+  const chatSections = useChatSections(agentId);
+  const filesSection = useAgentSection(agentId, "files");
+  const artifactsSection = useAgentSection(agentId, "artifacts");
+  const processesSection = useAgentSection(agentId, "processesSection");
   const sidePanelMaximized = useStore((s) => s.sidePanelMaximized);
   const setSidePanelMaximized = useStore((s) => s.setSidePanelMaximized);
   const sidePanelTab = useStore((s) => s.sidePanelTab);
@@ -168,7 +167,7 @@ export function ClassicChatLayout({
     return () => ro.disconnect();
   }, [columnsEl]);
   const panelRef = useRef<HTMLDivElement>(null);
-  const sections: SidebarPanel[] = useChatSections().map(({ id, open }) => ({
+  const sections: SidebarPanel[] = chatSections.map(({ id, open }) => ({
     id,
     open,
   }));
@@ -176,7 +175,7 @@ export function ClassicChatLayout({
   const panelStack = useSidebarPanels([
     ...sections,
     ...(phoneProcesses
-      ? [{ id: "processes" as const, open: processesSectionOpen }]
+      ? [{ id: "processes" as const, open: processesSection.open }]
       : []),
   ]);
   const column = sectionsColumn(sections, desktop);
@@ -236,8 +235,8 @@ export function ClassicChatLayout({
           <SidePanelCloseScope value={false}>
             {shows("files") && (
               <FilesPanel
-                open={filesSectionOpen}
-                {...sectionControls(filesSectionOpen, setFilesSectionOpen)}
+                open={filesSection.open}
+                {...sectionControls(filesSection.open, filesSection.setOpen)}
                 {...panelStack.panelProps("files")}
                 onOpenFile={onOpenFile}
               />
@@ -248,10 +247,10 @@ export function ClassicChatLayout({
                 <ChatArtifactsPanel
                   key={agentId}
                   agentId={agentId}
-                  open={artifactsSectionOpen}
+                  open={artifactsSection.open}
                   {...sectionControls(
-                    artifactsSectionOpen,
-                    setArtifactsSectionOpen,
+                    artifactsSection.open,
+                    artifactsSection.setOpen,
                   )}
                   {...panelStack.panelProps("artifacts")}
                 />
@@ -262,9 +261,9 @@ export function ClassicChatLayout({
                 <PanelDivider stack={panelStack} below="processes" />
                 <ProcessesPanel
                   agentId={agentId}
-                  open={processesSectionOpen}
+                  open={processesSection.open}
                   onToggle={() =>
-                    setProcessesSectionOpen(!processesSectionOpen)
+                    processesSection.setOpen(!processesSection.open)
                   }
                   {...panelStack.panelProps("processes")}
                 />

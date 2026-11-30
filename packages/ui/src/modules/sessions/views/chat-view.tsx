@@ -297,7 +297,7 @@ export function ChatView() {
   const dock = useStore((s) => s.dock);
   const openBrowser = useOpenBrowser();
   const closeBrowser = useStore((s) => s.setOpenBrowser);
-  const chatSections = useChatSections();
+  const chatSections = useChatSections(selectedAgent);
   const filesSectionOpen =
     chatSections.find((x) => x.id === "files")?.open ?? false;
   const artifactsSectionOpen =
