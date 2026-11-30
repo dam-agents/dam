@@ -1893,7 +1893,10 @@ agentStore:
   # replicas, so nothing writes rows while the reverse exporter restores the
   # custom resources. Set it with `authority=postgres` and the acknowledgement,
   # wait for the rollout (Flux applies it on its interval, ten minutes by
-  # default), run the exporter, then pin the previous release and clear it.
+  # default), run the exporter, then pin the previous release with
+  # `authority: crd` and clear both this key and `cutover.acknowledged`: the
+  # render refuses the acknowledgement with `crd`, because it times a cutover
+  # that release does not perform.
   frozen: false
   # -- Log, at api-server startup, what an absorb would write: which records
   # would become rows, which would be refused and why, what the move would drop,
