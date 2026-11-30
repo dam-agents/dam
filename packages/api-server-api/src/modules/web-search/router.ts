@@ -4,7 +4,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
   webSearchSetRuleInputSchema,
@@ -12,7 +12,7 @@ import {
 } from "./schemas.js";
 
 export const webSearchRouter = t.router({
-  state: readAgentProcedure
+  state: readBoundAgentProcedure
     .input(webSearchStateInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {

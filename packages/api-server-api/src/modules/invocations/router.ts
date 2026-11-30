@@ -2,7 +2,8 @@ import { t } from "../../trpc.js";
 import {
   checkAgentBinding,
   operateAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
 } from "../../auth-procedures.js";
 import {
   invocationAnswerInputSchema,
@@ -15,31 +16,31 @@ import {
 } from "./schemas.js";
 
 export const invocationsRouter = t.router({
-  tree: readAgentProcedure
+  tree: readOwnerProcedure
     .input(invocationsTreeInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.driverAgentId);
       return ctx.invocationsQuery.tree(input);
     }),
-  kept: readAgentProcedure
+  kept: readBoundAgentProcedure
     .input(invocationsKeptInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.driverAgentId);
       return ctx.invocationsQuery.kept(input);
     }),
-  running: readAgentProcedure
+  running: readBoundAgentProcedure
     .input(invocationsRunningInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.driverAgentId);
       return ctx.invocationsQuery.running(input);
     }),
-  transcript: readAgentProcedure
+  transcript: readOwnerProcedure
     .input(invocationTranscriptInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.driverAgentId);
       return ctx.invocationsQuery.transcript(input);
     }),
-  questions: readAgentProcedure
+  questions: readBoundAgentProcedure
     .input(invocationsQuestionsInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.driverAgentId);

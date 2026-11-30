@@ -5,7 +5,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
   scheduleCreateCronInputSchema,
@@ -91,7 +91,7 @@ function scheduleTarget(scheduleIds: readonly string[]): AgentTarget {
 }
 
 export const schedulesRouter = t.router({
-  list: readAgentProcedure
+  list: readBoundAgentProcedure
     .input(scheduleListInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(async ({ ctx, input }) => {
@@ -100,14 +100,14 @@ export const schedulesRouter = t.router({
       return schedules.map(toView);
     }),
 
-  listForOwner: readAgentProcedure
+  listForOwner: readBoundAgentProcedure
     .input(scheduleListForOwnerInputSchema)
     .query(async ({ ctx, input }) => {
       const schedules = await ctx.schedules.listForOwner(input?.limit);
       return schedules.map(toView);
     }),
 
-  get: readAgentProcedure
+  get: readBoundAgentProcedure
     .input(scheduleGetInputSchema)
     .use(agentPermission("view", (input) => scheduleTarget([input.id])))
     .query(async ({ ctx, input }) => {

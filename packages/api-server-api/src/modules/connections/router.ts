@@ -8,7 +8,7 @@ import {
   checkAgentBinding,
   manageAgentsProcedure,
   manageCredentialsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
   readCredentialsProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
@@ -72,7 +72,7 @@ export const connectionsRouter = t.router({
     }),
 
   /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. Only an unrestricted principal sees the unattached ones; an Agent Editor's and a bound key's context is bound to the agent, so they see its grants alone. */
-  agentCatalog: readAgentProcedure
+  agentCatalog: readBoundAgentProcedure
     .input(connectionAgentCatalogInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -218,7 +218,7 @@ export const connectionsRouter = t.router({
     .input(secretRequestIdInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.cancel(input.requestId)),
 
-  getAgentConnections: readAgentProcedure
+  getAgentConnections: readBoundAgentProcedure
     .input(connectionGetAgentConnectionsInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {

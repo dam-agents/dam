@@ -1,13 +1,13 @@
 import { t } from "../../trpc.js";
 import {
   browserOnlyProcedure,
-  readAgentProcedure,
+  readOwnerProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
 import { sessionPinKeySchema } from "./schemas.js";
 
 export const sessionPinsRouter = t.router({
-  list: readAgentProcedure
+  list: readOwnerProcedure
     .use(requireWildcardBinding)
     .query(({ ctx }) => ctx.sessionPins.list()),
 

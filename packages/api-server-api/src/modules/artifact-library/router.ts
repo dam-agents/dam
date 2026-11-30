@@ -4,7 +4,8 @@ import {
   checkAgentBinding,
   manageAgentsProcedure,
   operateAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
 } from "../../auth-procedures.js";
 import { editorEmailOf } from "../agents/editor-email.js";
 import {
@@ -25,18 +26,29 @@ import {
   folderUpdateInputSchema,
 } from "./schemas.js";
 
+/* UNIT_BOUNDARY_DESCRIPTION: a read of the library that a key bound to one Agent makes within that Agent's artifacts, which the library's scope holds it to. A key bound to several Agents has no one Agent to read as, so it is refused. */
+const artifactReadProcedure = readBoundAgentProcedure.use(({ ctx, next }) => {
+  if (ctx.user.agentIds !== "*" && ctx.user.agentIds.length !== 1)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "a key bound to several agents reads no artifacts; use a key bound to one agent",
+    });
+  return next();
+});
+
 export const artifactLibraryRouter = t.router({
-  touches: readAgentProcedure
+  touches: readBoundAgentProcedure
     .input(artifactTouchListInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.agentId);
       return ctx.artifactLibrary.listTouches(input);
     }),
-  list: readAgentProcedure
+  list: artifactReadProcedure
     .input(artifactListInputSchema.optional())
     .query(({ ctx, input }) => ctx.artifactLibrary.list(input)),
 
-  get: readAgentProcedure
+  get: artifactReadProcedure
     .input(artifactIdInputSchema)
     .query(async ({ ctx, input }) => {
       const artifact = await ctx.artifactLibrary.get(input.id);
@@ -44,7 +56,7 @@ export const artifactLibraryRouter = t.router({
       return artifact;
     }),
 
-  getContent: readAgentProcedure
+  getContent: artifactReadProcedure
     .input(artifactContentInputSchema)
     .query(async ({ ctx, input }) => {
       const content = await ctx.artifactLibrary.getContent(
@@ -55,13 +67,13 @@ export const artifactLibraryRouter = t.router({
       return content;
     }),
 
-  preview: readAgentProcedure
+  preview: artifactReadProcedure
     .input(artifactContentInputSchema)
     .query(({ ctx, input }) =>
       ctx.artifactLibrary.getPreviewHtml(input.id, input.version),
     ),
 
-  listVersions: readAgentProcedure
+  listVersions: artifactReadProcedure
     .input(artifactIdInputSchema)
     .query(({ ctx, input }) => ctx.artifactLibrary.listVersions(input.id)),
 
@@ -96,7 +108,7 @@ export const artifactLibraryRouter = t.router({
       ctx.artifactLibrary.createUploadUrl(input.fileName),
     ),
 
-  listFolders: readAgentProcedure.query(({ ctx }) =>
+  listFolders: readOwnerProcedure.query(({ ctx }) =>
     ctx.artifactLibrary.listFolders(),
   ),
 
@@ -114,7 +126,7 @@ export const artifactLibraryRouter = t.router({
     .input(folderIdInputSchema)
     .mutation(({ ctx, input }) => ctx.artifactLibrary.deleteFolder(input.id)),
 
-  folderShareUrl: readAgentProcedure
+  folderShareUrl: readOwnerProcedure
     .input(folderIdInputSchema)
     .query(({ ctx, input }) => ctx.artifactLibrary.folderShareUrl(input.id)),
 
@@ -133,7 +145,7 @@ export const artifactLibraryRouter = t.router({
       ctx.artifactLibrary.sendPrompt(input, { agentIds: ctx.user.agentIds }),
     ),
 
-  promptChoice: readAgentProcedure
+  promptChoice: readBoundAgentProcedure
     .input(artifactIdInputSchema)
     .query(({ ctx, input }) =>
       ctx.artifactLibrary.promptChoice(input.id, {
@@ -141,7 +153,7 @@ export const artifactLibraryRouter = t.router({
       }),
     ),
 
-  agentPromptChoices: readAgentProcedure
+  agentPromptChoices: readBoundAgentProcedure
     .input(artifactAgentInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.agentId);
