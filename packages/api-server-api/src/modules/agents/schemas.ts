@@ -1,11 +1,7 @@
 import { sessionSettingsSchema } from "agent-runtime-api";
 import { harnessFamilySchema } from "../templates/schemas.js";
 import { z } from "zod";
-import {
-  AVATAR_CHARACTERS,
-  AVATAR_EMOJI_RE,
-  AVATAR_IMAGE_RE,
-} from "./avatar/svg.js";
+import { AVATAR_CHARACTERS } from "./avatar/svg.js";
 import { egressPresetSchema } from "../egress-rules/schemas.js";
 import { envVarSchema } from "../shared.js";
 import {
@@ -56,11 +52,7 @@ export const agentDisconnectSlackInputSchema = idSchema.extend({
   slackChannelId: z.string().min(1).optional(),
 });
 
-export const avatarSchema = z.union([
-  z.enum(AVATAR_CHARACTERS),
-  z.string().regex(AVATAR_EMOJI_RE),
-  z.string().regex(AVATAR_IMAGE_RE),
-]);
+export const avatarSchema = z.enum(AVATAR_CHARACTERS);
 
 export const agentKindSchema = z.enum(["knowledge-base"]);
 

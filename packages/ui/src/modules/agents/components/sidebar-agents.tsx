@@ -1,5 +1,5 @@
 import { ArrowLeft } from "@carbon/icons-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { FOCUS_RING } from "@/components/ui/focus-ring";
 import { SectionLabel } from "@/components/ui/section-label";
@@ -8,8 +8,6 @@ import { cn } from "@/lib/utils";
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
 import { useActivitySessions } from "../../home/hooks/use-activity-sessions.js";
-import { MessengerBindDialog } from "../../sandboxes/components/channels/messenger-bind-dialog.js";
-import type { BindMessenger } from "../../sandboxes/components/channels/messenger-instructions.js";
 import { useAgentsWithUnreadListedSessions } from "../../sessions/api/queries.js";
 import { useStartSession } from "../../sessions/hooks/use-start-session.js";
 import { useAgentSessionFilters } from "../../sessions/lib/agent-session-filters.js";
@@ -19,10 +17,7 @@ import { findAgent, useAgents } from "../api/queries.js";
 import { useSidebarAgents } from "../hooks/use-sidebar-agents.js";
 import { useSidebarOrderActions } from "../hooks/use-sidebar-order-actions.js";
 import { CreateAgentMenu } from "./create-agent-menu.js";
-import {
-  hasChannelActions,
-  SidebarAgentActions,
-} from "./sidebar-agent-actions.js";
+import { SidebarAgentActions } from "./sidebar-agent-actions.js";
 import { SidebarAgentRow } from "./sidebar-agent-row.js";
 
 /**
@@ -44,7 +39,6 @@ export function SidebarAgents({
   const orderActions = useSidebarOrderActions();
   const activity = useActivitySessions();
   const agentsData = useAgents().data;
-  const available = agentsData?.availableChannels ?? {};
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const setSidebarAgent = useStore((s) => s.setSidebarAgent);
   const setSidebarBackFrom = useStore((s) => s.setSidebarBackFrom);
@@ -53,7 +47,6 @@ export function SidebarAgents({
   const listedUnread = useAgentsWithUnreadListedSessions(
     useStore(shownSessionId),
   );
-  const [binding, setBinding] = useState<BindMessenger | null>(null);
   const agentFilters = useAgentSessionFilters();
   const stopped = useStoppedAgents();
 
@@ -94,13 +87,11 @@ export function SidebarAgents({
         startSession(agent.id);
       })}
       onOpenPeople={navigate(() => openAgentSettings(agent.id, "people"))}
-      actionCount={hasChannelActions(available) ? 3 : 2}
       actions={
         <SidebarAgentActions
-          channels={available}
+          agent={agent}
           onNewSession={navigate(() => startSession(agent.id))}
-          onConfigure={navigate(() => openAgentSettings(agent.id))}
-          onBind={setBinding}
+          onNavigate={onNavigate}
         />
       }
     />
@@ -133,12 +124,6 @@ export function SidebarAgents({
         </p>
       )}
       <ul className="flex flex-col gap-px">{shownAgents.map(row)}</ul>
-      {binding && (
-        <MessengerBindDialog
-          messenger={binding}
-          onClose={() => setBinding(null)}
-        />
-      )}
     </section>
   );
 }

@@ -53,7 +53,6 @@ const row = (editors: string[]) =>
         onSelect: () => {},
         onOpenPeople: () => {},
         actions: null,
-        actionCount: 2,
         filtered: false,
       }),
     ),

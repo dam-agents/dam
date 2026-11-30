@@ -31,7 +31,6 @@ import {
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import { runCreateFromKit } from "./create-from-kit.js";
 import { KIT_REF_HELP, type KitService } from "../../kit/index.js";
-import type { AvatarUploader } from "../infrastructure/avatar-upload-client.js";
 import {
   addAvatarOptions,
   avatarFromFlagsOrExit,
@@ -70,7 +69,6 @@ export function buildCreateCommand(deps: {
   createAgentService: (host: string) => AgentService;
   createTemplateService: (host: string) => TemplateService;
   createTrpcClient: (host: string) => TrpcClient;
-  createAvatarUploader: (host: string) => AvatarUploader;
   createKitService: (host: string) => KitService;
 }): Command {
   const collect = (val: string, prev: string[]) => [...prev, val];
@@ -323,7 +321,6 @@ async function runCreate(
   }
   const avatar = await avatarFromFlagsOrExit(opts, {
     agentService: deps.createAgentService(host),
-    uploader: deps.createAvatarUploader(host),
     host,
   });
   const createInput = await parseOrExit(agentCreateInputSchema, {

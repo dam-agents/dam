@@ -1,4 +1,5 @@
 import { Checkmark, Edit } from "@carbon/icons-react";
+import type { AvatarCharacter } from "api-server-api/avatar/svg";
 import { useId, useRef, useState } from "react";
 
 import { Tooltip } from "@/components/ui/tooltip";
@@ -77,17 +78,14 @@ export function EditableIdentity({
   name: string;
   avatar: string | null | undefined;
   onRename: (name: string) => Promise<void> | void;
-  onAvatarChange: (avatar: string) => void;
+  onAvatarChange: (avatar: AvatarCharacter) => void;
 } & IdentityDisplay) {
   const hasNewAvatar = useFreshAvatars().length > 0;
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const editEnded = useRef(false);
   const errorId = useId();
-  const current =
-    avatar?.startsWith("emoji:") || avatar?.startsWith("image:")
-      ? avatar
-      : resolveCharacter(name, avatar);
+  const current = resolveCharacter(name, avatar);
 
   const startEdit = () => {
     editEnded.current = false;

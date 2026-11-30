@@ -28,20 +28,12 @@ interface Props {
   onSelect: () => void;
   onOpenPeople: () => void;
   actions: ReactNode;
-  actionCount: 2 | 3;
 }
 
 const ACTIONS_PADDING = {
-  2: {
-    shown: "pr-[60px]",
-    revealed:
-      "group-hover/agent:pr-[60px] group-focus-within/agent:pr-[60px] group-has-[[data-state=open]]/agent:pr-[60px]",
-  },
-  3: {
-    shown: "pr-[86px]",
-    revealed:
-      "group-hover/agent:pr-[86px] group-focus-within/agent:pr-[86px] group-has-[[data-state=open]]/agent:pr-[86px]",
-  },
+  shown: "pr-[60px]",
+  revealed:
+    "group-hover/agent:pr-[60px] group-focus-within/agent:pr-[60px] group-has-[[data-state=open]]/agent:pr-[60px]",
 } as const;
 
 const HOVER_REVEAL =
@@ -65,10 +57,8 @@ export function SidebarAgentRow({
   onSelect,
   onOpenPeople,
   actions,
-  actionCount,
 }: Props) {
   useAutoWakeOnSidebarOpen(agent, viewing);
-  const padding = ACTIONS_PADDING[actionCount];
   const drag = useOrderDrag({
     scope: "agents",
     id: agent.id,
@@ -95,7 +85,7 @@ export function SidebarAgentRow({
           data-agent-id={agent.id}
           className={cn(
             "flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg pr-2 pl-3 text-left select-none",
-            selected ? padding.shown : padding.revealed,
+            selected ? ACTIONS_PADDING.shown : ACTIONS_PADDING.revealed,
             selected
               ? "text-foreground"
               : "text-foreground/90 hover:text-foreground",

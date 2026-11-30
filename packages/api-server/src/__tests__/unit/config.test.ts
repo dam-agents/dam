@@ -196,24 +196,22 @@ describe("agentsInstallSettings — what every agents module is built with", () 
 
   // TEST_SCENARIO: an operator sets the install's default mode off and pins one feature on. Every feature the chart does not name takes the default; without a default each unnamed feature is left to each user.
   it("reads every feature the chart does not name as the default mode", () => {
-    expect(loadConfig().featureModes["custom-avatars"]).toBe("user");
+    expect(loadConfig().featureModes.dambledore).toBe("user");
     process.env.FEATURE_DEFAULT_MODE = "off";
-    process.env.FEATURE_MODES = JSON.stringify({ "custom-avatars": "on" });
-    expect(loadConfig().featureModes).toMatchObject({
-      "custom-avatars": "on",
-      dambledore: "off",
-    });
+    expect(loadConfig().featureModes.dambledore).toBe("off");
+    process.env.FEATURE_MODES = JSON.stringify({ dambledore: "on" });
+    expect(loadConfig().featureModes.dambledore).toBe("on");
   });
 
   // TEST_SCENARIO: an install's values still pin chat forms, which graduated: the api-server starts, ignores the id and keeps the other modes it names.
   it("ignores a feature the chart names after it graduated", () => {
     process.env.FEATURE_MODES = JSON.stringify({
       "chat-forms": "off",
-      "custom-avatars": "on",
+      dambledore: "on",
     });
     const modes = loadConfig().featureModes;
     expect(modes).not.toHaveProperty("chat-forms");
-    expect(modes["custom-avatars"]).toBe("on");
+    expect(modes.dambledore).toBe("on");
   });
 
   // TEST_SCENARIO: an internal feature is each person's own to switch, whatever the install says. The install's default mode does not reach it, and values that name one are refused, so an operator does not believe in a pin that does nothing.
@@ -221,7 +219,7 @@ describe("agentsInstallSettings — what every agents module is built with", () 
     process.env.FEATURE_DEFAULT_MODE = "off";
     expect(loadConfig().featureModes).toMatchObject({
       environments: "user",
-      "custom-avatars": "off",
+      dambledore: "off",
     });
     process.env.FEATURE_MODES = JSON.stringify({ environments: "off" });
     expect(() => loadConfig()).toThrow(/environments is an internal feature/);
@@ -231,12 +229,9 @@ describe("agentsInstallSettings — what every agents module is built with", () 
   it("reads the old name of the per-user mode", () => {
     process.env.FEATURE_DEFAULT_MODE = "experimental";
     process.env.FEATURE_MODES = JSON.stringify({
-      "custom-avatars": "experimental",
+      dambledore: "experimental",
     });
-    expect(loadConfig().featureModes).toMatchObject({
-      dambledore: "user",
-      "custom-avatars": "user",
-    });
+    expect(loadConfig().featureModes.dambledore).toBe("user");
   });
 
   // TEST_SCENARIO: the deployment's CurveBender is offered only where the install sets its key; without one the install configures no shared CurveBender rather than failing the boot.

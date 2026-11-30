@@ -73,7 +73,11 @@ One click asks for at most five pages, while the button says it is looking; then
 The sidebar lists Agents in one **manual order** the user changes, in All agents, by drag and drop or with Alt+Up and Alt+Down, oldest created first until they do.
 An Agent the order does not name yet, a new Agent, joins the foot of the list, and neither a click nor activity moves an Agent.
 Every Agent is listed, awake or asleep; nothing folds away.
-An Agent's row shows a blue dot when one of its Sessions is unread in the record or in its own list already loaded, and a filter mark while its session filter is on; its hover actions are **New session**, **Agent settings**, which opens the Agent's settings in a modal over the current view, and a ⋮ menu with Add to Slack channel or Telegram chat only where the installation has them.
+An Agent's row shows a blue dot when one of its Sessions is unread in the record or in its own list already loaded, and a filter mark while its session filter is on; its hover actions are **New session** and the **Agent actions** ⋮ menu.
+The menu holds Rename, Add to Slack channel and Add to Telegram chat where the installation has them, then Add editors and **Agent settings**, which opens the Agent's settings in a modal over the current view, then Delete, or Leave for an Agent Editor.
+An item the viewer's Agent Permissions do not allow is hidden; Agent settings always shows.
+A Shared with me row has the same menu, and New session only for a viewer who may start one.
+A Delete or a Leave closes the Agent's settings modal and moves its chat to Home; any other view stays as it is.
 A move stores the whole list as the user sees it, so the Agents the user did not touch keep their places too.
 The api-server keeps the order per user, so it follows the user to every browser, and drops an Agent's entry when the Agent is deleted.
 The order is only a list of ids: it never decides that an Agent exists, and an id that names nothing shows nothing.
@@ -83,7 +87,7 @@ A Shared Agent the editor may use sessions on opens the same agent view as an ow
 The record files no rows for an editor, so a Shared Agent's Sessions show only in its agent view, and when the editor's All agents list is empty it says so.
 
 The Sessions are listed by **last activity, newest first**, and the user does not reorder them: a new Session, or a turn in an old one, puts that Session at the top.
-A Session row shows a blue dot while it is unread, and an approval dot in its place while an approval waits on the user.
+A Session row shows its title in bold while it is unread, with no dot, and an approval dot while an approval waits on the user.
 In All agents each row shows its Agent's avatar and name and its time, and after the time the email of whoever started the Session when that is not the viewer; in an agent view the Agent is not repeated.
 Every row, in both views, has the same ⋯ menu, also on a right click: Pin session (Unpin session on a pinned row), Rename session, Export telemetry where the installation has telemetry, and Delete session; on a row the record lists, Rename and Delete wake the Agent first, as on a provisional row.
 
