@@ -1061,14 +1061,18 @@ export function createConnectionsService(deps: {
         standDownOnKindChangeOnly: true,
       },
       async (fresh, freshAuth) => {
-        const due = await mintAppGrantTokens(
+        const { due, derived } = await mintAppGrantTokens(
           deps,
           fresh,
           freshAuth,
           privateKeyPem,
           { actor: deps.ownerId, actorKind: "user" },
         );
-        return due === undefined ? freshAuth : { ...freshAuth, expiresAt: due };
+        return {
+          ...freshAuth,
+          derived,
+          ...(due !== undefined ? { expiresAt: due } : {}),
+        };
       },
     );
     for (const child of await deps.repo.listChildren(conn.id)) {
@@ -3281,6 +3285,9 @@ export function createConnectionsService(deps: {
             preferred: g.preferred,
             ...(toolAccess ? { toolAccess } : {}),
             ...(g.scope ? { scope: g.scope } : {}),
+            ...(conn && tokenRefused(conn, g.derivedKey)
+              ? { tokenRefused: true as const }
+              : {}),
             ...(view ? { connection: view } : {}),
           };
         }),
@@ -4540,6 +4547,14 @@ export function createConnectionsService(deps: {
       for (const id of connectionIds) await releaseDerivedFor(id, agentId);
     },
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether GitHub refused to renew the derived credential a grant names, read from the mark on its record. */
+function tokenRefused(conn: Connection, derivedKey: string | null): boolean {
+  if (derivedKey === null || !("derived" in conn.auth)) return false;
+  return (conn.auth.derived ?? []).some(
+    (d) => d.key === derivedKey && d.inputs.refusedAt !== undefined,
+  );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the Secrets of the derived credentials recorded with a Connection, which go with it. */

@@ -242,16 +242,32 @@ export function grantUserToken(
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: after a sign-in's user token changes, every grant token recorded with the sign-in gets a token from the new one, under the sign-in's refresh lock. A token GitHub fails to give is logged and the others are still renewed; the grant keeps its old token until the next renewal. */
+/* UNIT_BOUNDARY_DESCRIPTION: a derived credential's record with the mark that GitHub refused to renew it, or with that mark gone once it renews. The mark is what the owner is shown; the scope that was refused stays, so a repaired account renews it again. */
+export function refusalMarked(
+  entry: DerivedCredential,
+  refusedAt: number | null,
+): DerivedCredential {
+  const inputs = { ...entry.inputs };
+  delete inputs.refusedAt;
+  return {
+    ...entry,
+    inputs:
+      refusedAt === null ? inputs : { ...inputs, refusedAt: String(refusedAt) },
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: after a sign-in's user token changes, every grant token recorded with the sign-in gets a token from the new one, under the sign-in's refresh lock. A token GitHub fails to give is logged and the others are still renewed; one GitHub refuses is marked on its record, for the owner to see, and one that failed for another reason keeps its record as it was. It answers the earliest expiry and the records to write back. */
 export async function rederiveGitHubGrantTokens(
   deps: Pick<ChildTokenDeps, "secretStore" | "githubAppEngine">,
   parent: Connection,
   userToken: UserToken,
   client: OAuthClient,
-): Promise<number | undefined> {
-  if (parent.auth.kind !== "oauth") return userToken.expiresAt;
+): Promise<{ expiresAt: number | undefined; derived?: DerivedCredential[] }> {
+  if (parent.auth.kind !== "oauth" || !parent.auth.derived?.length)
+    return { expiresAt: userToken.expiresAt };
   const auth = parent.auth;
   let earliest = userToken.expiresAt;
+  const derived: DerivedCredential[] = [];
   for (const entry of auth.derived ?? []) {
     try {
       const next = await grantUserToken(
@@ -267,13 +283,19 @@ export async function rederiveGitHubGrantTokens(
         ...buildConnectionSdsFields(parent.contributions, next.accessToken),
       });
       earliest = earliestExpiry(earliest, next.expiresAt);
+      derived.push(refusalMarked(entry, null));
     } catch (err) {
+      const refused = isRefusal(err, parent);
+      derived.push(
+        refused ? refusalMarked(entry, Math.floor(Date.now() / 1000)) : entry,
+      );
       securityLog("warn", "connection.grant_token_failed", {
         category: "credential",
         actor: "system:oauth-refresh",
         actorKind: "system",
         target: parent.id,
         result: "failure",
+        ...(refused ? { decision: "expired" } : {}),
         detail: {
           key: entry.key,
           error: err instanceof Error ? err.message : String(err),
@@ -281,5 +303,5 @@ export async function rederiveGitHubGrantTokens(
       });
     }
   }
-  return earliest;
+  return { expiresAt: earliest, derived };
 }

@@ -17,6 +17,7 @@ export interface GrantDetails {
   preferred: boolean;
   toolAccess?: GrantToolAccess;
   scope?: GrantScope;
+  tokenRefused?: true;
 }
 
 interface Wording {

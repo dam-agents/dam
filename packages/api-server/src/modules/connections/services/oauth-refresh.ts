@@ -283,7 +283,10 @@ async function refreshOne(
         secretStore: deps.secretStore,
         children: createConnectionsRepository(deps.db),
       });
-      return renewedAuth(withoutParentScope(fresh, freshAuth), next.expiresAt);
+      return {
+        ...renewedAuth(withoutParentScope(fresh, freshAuth), next.expiresAt),
+        ...(next.derived ? { derived: next.derived } : {}),
+      };
     },
   );
 }
@@ -345,7 +348,7 @@ export async function remintGitHubAppGrantTokens(
         throw new Error(
           `private key missing at ${freshAuth.privateKeyRef.path}`,
         );
-      const due = await mintAppGrantTokens(
+      const { due, derived } = await mintAppGrantTokens(
         deps,
         fresh,
         freshAuth,
@@ -357,6 +360,7 @@ export async function remintGitHubAppGrantTokens(
       );
       return {
         ...withoutRefreshFailureMarker(freshAuth),
+        derived,
         ...(due !== undefined ? { expiresAt: due } : {}),
       };
     },

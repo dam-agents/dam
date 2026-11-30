@@ -442,4 +442,39 @@ describe("an installation's grant tokens", () => {
     expect(written).not.toHaveProperty("refreshFailedAt");
     expect(deps.putCalls).toEqual([]);
   });
+
+  // TEST_SCENARIO: GitHub refuses a grant token. A refused scope (422) marks only the token that has a scope, since the token for the whole installation asks for none; a refused key (401) marks every token. The mark is what the owner is shown on the agent's row, and it goes when the token renews again.
+  it.each([
+    [401, [true, true]],
+    [422, [false, true]],
+  ])(
+    "marks the grant tokens GitHub refuses with %i, and clears the mark when they renew",
+    async (tokenStatus, refused) => {
+      const refusing = makeDeps({
+        privateKey: PRIVATE_KEY_PEM,
+        reReadAuth: PARENT_AUTH,
+        tokenStatus,
+      });
+      await remintGitHubAppGrantTokens(PARENT, PARENT_AUTH, refusing);
+      const marked = (refusing.dbUpdates[0]!.auth as typeof PARENT_AUTH)
+        .derived!;
+      expect(marked.map((d) => d.inputs.refusedAt !== undefined)).toEqual(
+        refused,
+      );
+
+      const markedAuth = { ...PARENT_AUTH, derived: marked };
+      const renewing = makeDeps({
+        privateKey: PRIVATE_KEY_PEM,
+        reReadAuth: markedAuth,
+      });
+      await remintGitHubAppGrantTokens(
+        { ...PARENT, auth: markedAuth },
+        markedAuth,
+        renewing,
+      );
+      const cleared = (renewing.dbUpdates[0]!.auth as typeof PARENT_AUTH)
+        .derived!;
+      expect(cleared.every((d) => d.inputs.refusedAt === undefined)).toBe(true);
+    },
+  );
 });
