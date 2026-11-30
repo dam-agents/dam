@@ -6,9 +6,11 @@ import type {
 } from "api-server-api";
 import type { CredentialProbeOutcome } from "../domain/credential-check.js";
 import {
+  isPermanentTokenRejection,
   REFRESH_SKEW_SECONDS,
   tokenRejectionOf,
 } from "../domain/refresh-failure-marker.js";
+import { refusalMarked } from "./github-children.js";
 import { buildConnectionSdsFields } from "../domain/connection-sds.js";
 import type { SecretStore } from "../../secret-store/index.js";
 import { securityLog } from "../../../core/security-log.js";
@@ -184,18 +186,19 @@ export function appAuthForScope(
 
 const GRANT_TOKEN_RETRY_SEC = 300;
 
-/* UNIT_BOUNDARY_DESCRIPTION: mints every grant token of an App installation again with the given key, each for its own scope, and writes it to its derived Secret. It answers when the installation is next due: the earliest new expiry, or a few minutes past the renewal's own lead time when GitHub failed to give a token, so that token is tried again then and not on the very next tick. A failure is logged and never thrown: one grant's token must not stop the others'. */
+/* UNIT_BOUNDARY_DESCRIPTION: mints every grant token of an App installation again with the given key, each for its own scope, and writes it to its derived Secret. It answers when the installation is next due and the records to write back. The installation is due at the earliest new expiry, or a few minutes past the renewal's own lead time when GitHub failed to give a token, so that token is tried again then and not on the very next tick. A token GitHub refuses is marked on its record, for the owner to see, and is tried again with the others. A failure is logged and never thrown: one grant's token must not stop the others'. */
 export async function mintAppGrantTokens(
   deps: { githubAppEngine: GitHubAppEngine; secretStore: SecretStore },
   conn: Pick<Connection, "id" | "templateId" | "contributions">,
   auth: GitHubAppAuth,
   privateKeyPem: string,
   actor: { actor: string; actorKind: "system" | "user" },
-): Promise<number | undefined> {
+): Promise<{ due: number | undefined; derived: DerivedCredential[] }> {
   let due: number | undefined;
   const sooner = (at: number) => {
     due = due === undefined ? at : Math.min(due, at);
   };
+  const derived: DerivedCredential[] = [];
   for (const entry of auth.derived ?? []) {
     try {
       const next = await mintGitHubAppToken(deps.githubAppEngine, {
@@ -208,23 +211,27 @@ export async function mintAppGrantTokens(
         ...buildConnectionSdsFields(conn.contributions, next.accessToken),
       });
       sooner(next.expiresAt);
+      derived.push(refusalMarked(entry, null));
     } catch (err) {
+      const rejection = tokenRejectionOf(err);
+      const refused =
+        rejection !== null &&
+        isPermanentTokenRejection({ ...rejection, ownsClientSecret: true });
+      const now = Math.floor(Date.now() / 1000);
+      derived.push(refused ? refusalMarked(entry, now) : entry);
       securityLog("warn", "connection.grant_token_failed", {
         category: "credential",
         ...actor,
         target: conn.id,
         result: "failure",
+        ...(refused ? { decision: "expired" } : {}),
         detail: {
           key: entry.key,
           error: err instanceof Error ? err.message : String(err),
         },
       });
-      sooner(
-        Math.floor(Date.now() / 1000) +
-          REFRESH_SKEW_SECONDS +
-          GRANT_TOKEN_RETRY_SEC,
-      );
+      sooner(now + REFRESH_SKEW_SECONDS + GRANT_TOKEN_RETRY_SEC);
     }
   }
-  return due;
+  return { due, derived };
 }

@@ -190,18 +190,16 @@ export function createOAuthFlowService(deps: {
             tokens,
             client,
           );
-          const expiresAt = earliestExpiry(
-            childrenExpireAt,
-            await rederiveGitHubGrantTokens(
-              {
-                secretStore: deps.secretStore,
-                githubAppEngine: deps.githubAppEngine,
-              },
-              fresh,
-              tokens,
-              client,
-            ),
+          const grants = await rederiveGitHubGrantTokens(
+            {
+              secretStore: deps.secretStore,
+              githubAppEngine: deps.githubAppEngine,
+            },
+            fresh,
+            tokens,
+            client,
           );
+          const expiresAt = earliestExpiry(childrenExpireAt, grants.expiresAt);
           await deps.repo.updateAuth(conn.id, {
             ...withoutParentScope(
               fresh,
@@ -211,6 +209,7 @@ export function createOAuthFlowService(deps: {
             scopes:
               tokens.scopes ?? pending.provider.scopes ?? fresh.auth.scopes,
             ...(expiresAt !== undefined ? { expiresAt } : {}),
+            ...(grants.derived ? { derived: grants.derived } : {}),
           });
           return;
         }

@@ -373,6 +373,8 @@ export const agentConnections = z.object({
       preferred: z.boolean(),
       toolAccess: grantToolAccess.optional(),
       scope: grantScope.optional(),
+      /* UNIT_BOUNDARY_DESCRIPTION: GitHub refused to renew the token this grant names for its scope, so the Agent's access through it has run out or soon will; the owner changes the scope or repairs the account. Absent while the token renews. */
+      tokenRefused: z.literal(true).optional(),
       connection: connectionView.optional(),
     }),
   ),

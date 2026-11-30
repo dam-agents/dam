@@ -34,6 +34,8 @@ export interface RowToolAccess {
   onEdit?: () => void;
   editLabel?: string;
   actsAsItself?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: what is wrong with this Agent's own grant, shown as a warning beside the name: GitHub refused the access the grant asks for. */
+  refused?: string;
 }
 
 export interface RowMaintenanceActions {
@@ -138,6 +140,12 @@ export function CatalogConnectionRow({
               <CardStatusMarks connection={connection} paused={!!paused} />
             ) : (
               <StatusBadges connection={connection} />
+            )}
+            {toolAccess?.refused && (
+              <WarningMark
+                label={toolAccess.refused}
+                testId={`grant-refused-${connection.id}`}
+              />
             )}
             <WritesWithoutAskingMarks
               connectionId={connection.id}

@@ -789,6 +789,47 @@ describe("GitHub sign-in — renewal", () => {
     expect(scoped[API_SDS]).toContain("ghu_scoped_2");
   });
 
+  // TEST_SCENARIO: GitHub refuses the scope of one grant's token at a renewal. That token's record is marked refused and the agent that holds it is shown so; the other agent's token renews and shows nothing. When GitHub gives the token again, the mark goes.
+  it("shows the owner which agent's grant GitHub refused, until it renews", async () => {
+    const { svc, repo, rows, store, github } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    await svc.setGrantScope({
+      agentId: "agent-b",
+      connectionId: "conn-signin",
+      scope: {
+        kind: "github-sign-in",
+        scope: { targetId: 42, repositoryIds: [7] },
+      },
+    });
+    const renew = async () => {
+      const parent = rows.get("conn-signin")!;
+      const out = await refreshOAuthAccessToken({
+        conn: parent,
+        auth: oauthAuthOf(parent),
+        engine: refreshingEngine(),
+        githubAppEngine: github.engine,
+        templates,
+        secretStore: store,
+        children: repo,
+      });
+      await repo.updateAuth("conn-signin", {
+        ...oauthAuthOf(rows.get("conn-signin")),
+        ...(out.derived ? { derived: out.derived } : {}),
+      });
+    };
+    const refusedFor = async (agentId: string) =>
+      (await svc.getAgentConnections(agentId)).connections[0]!.tokenRefused;
+
+    github.state.refuseScoped = true;
+    await renew();
+    expect(await refusedFor("agent-b")).toBe(true);
+    expect(await refusedFor("agent-a")).toBeUndefined();
+
+    github.state.refuseScoped = false;
+    await renew();
+    expect(await refusedFor("agent-b")).toBeUndefined();
+  });
+
   // TEST_SCENARIO: when GitHub refuses one connection's scope, that connection reads expired while its sibling is still renewed, so one narrowing never costs the others their access.
   it("parks a refused connection without costing its sibling", async () => {
     const { svc, repo, rows, stored, store, github } = makeService();

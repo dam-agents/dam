@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: a GitHub sign-in or App installation that one Agent holds. On the Agent's Connections it is a row of its own that says what the Agent reaches through it, the account, repositories and permissions of the grant's scope or full access, and the owner changes that in a dialog that saves the scope on this Agent's grant. Adding one to an Agent goes through the same dialog, so the Agent gets it with the scope chosen, or with full access named on purpose.
+// TEST_OVERVIEW: a GitHub sign-in or App installation that one Agent holds. On the Agent's Connections it is a row of its own that says what the Agent reaches through it, the account, repositories and permissions of the grant's scope or full access, and the owner changes that in a dialog that saves the scope on this Agent's grant. When GitHub refused to renew the token for that scope, the row warns so. Adding one to an Agent goes through the same dialog, so the Agent gets it with the scope chosen, or with full access named on purpose.
 import type { ConnectionView, GrantScope } from "api-server-api";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -122,7 +122,11 @@ afterEach(() => {
 const byTestId = (id: string) =>
   document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
-function panel(scope: GrantScope | undefined, owner = true) {
+function panel(
+  scope: GrantScope | undefined,
+  owner = true,
+  tokenRefused = false,
+) {
   const grants = new Map<string, GrantDetails>([
     [
       SIGN_IN.id,
@@ -130,6 +134,7 @@ function panel(scope: GrantScope | undefined, owner = true) {
         grantedAt: "2026-11-30T00:00:00Z",
         preferred: false,
         ...(scope ? { scope } : {}),
+        ...(tokenRefused ? { tokenRefused: true as const } : {}),
       },
     ],
   ]);
@@ -211,6 +216,18 @@ describe("a GitHub sign-in on an Agent's Connections", () => {
       "Full access",
     );
     expect(byTestId(`grant-scope-${SIGN_IN.id}`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: GitHub refused to renew the token for this Agent's scope. The row says so beside the name and keeps Change, where the owner picks what GitHub still allows; a grant whose token renews shows no warning.
+  it("warns when GitHub refused the Agent's access, and keeps Change", () => {
+    act(() => root.render(panel(SCOPE, true, true)));
+    expect(byTestId(`grant-refused-${SIGN_IN.id}`)!.textContent).toBe(
+      "GitHub refused this access",
+    );
+    expect(byTestId(`grant-scope-${SIGN_IN.id}`)!.textContent).toBe("Change");
+
+    act(() => root.render(panel(SCOPE)));
+    expect(byTestId(`grant-refused-${SIGN_IN.id}`)).toBeNull();
   });
 
   // TEST_SCENARIO: the owner opens Change on a narrowed grant and picks full access; Save sends this Agent's grant with no scope.
