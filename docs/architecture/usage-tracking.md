@@ -1,6 +1,6 @@
 # Usage tracking
 
-Last verified: 2026-11-12
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -38,8 +38,8 @@ flowchart LR
   user-link[user links a Slack / Telegram identity]
   user-ui[web UI reports views, clicks, friction]
 
-  agent-create[agent CM created]
-  agent-status[controller rewrites Agent status]
+  agent-create[agent created]
+  agent-status[controller rewrites the observations]
 
   subgraph api-server[api-server]
     bus((event bus))
@@ -92,7 +92,7 @@ flowchart LR
 
   inspector -->|HTML / JSON / bearer token| routes
   routes -->|SELECT ... FROM usage_*| postgres
-  routes -.live Agents, in-memory replica.-> agentres[(Agent resources)]
+  routes -.live Agents, the api-server's cache.-> agentres[(the fleet)]
   analytics -->|usage_readers member, SELECT usage_src_*| postgres
 ```
 
@@ -109,9 +109,9 @@ The subsystem owns:
 - **`external_actor_links`** — maps a pseudonymized Slack or Telegram user to the pseudonymized platform user they linked to.
   Both sides are hashed.
   See [attribution of messenger turns](#usage-analytics).
-- **`agents`** — Postgres mirror of agent ConfigMaps.
+- **`public.agents`** — the Agent Mirror: a Postgres projection of which Agents exist and who owns each, written by an event saga as an Agent is created and as it takes a Starter Kit, declares its onboarding complete or spawns a child, with a startup pass over the fleet behind it.
   Columns: `id`, `owner_sub` (HMACed), `created_at`, `deleted_at`, the Agent that spawned it when it is a sub-agent, and for an Agent created from a Starter Kit, the kit and when it first declared its onboarding complete.
-  Lets SQL views resolve agent ownership without a K8s API round-trip, and keeps those facts past the activity log's retention, the invocation's reaping and the Agent's deletion.
+  Lets SQL views resolve agent ownership without reading the fleet's own record, and keeps those facts past the activity log's retention, the invocation's reaping and the Agent's deletion.
 - **`ui_events`** — the UI telemetry log, kept apart from the activity log: see [UI telemetry](#ui-telemetry).
 - **`usage_*` SQL views** — the read API, in two surfaces: aggregate views backing the inspector report, and `usage_src_*` passthroughs forming the external-analytics surface (see [source passthrough views](#source-passthrough-views)).
   View names form the public surface; the underlying tables are internal.
@@ -119,7 +119,7 @@ The subsystem owns:
 The subsystem reads from but does not own:
 
 - **Other Postgres tables** (`pending_approvals`, `agent_skills`, `skill_sources`, `egress_rules`, `identity_links`, `connections`) — selected views project read-only summaries over them; the identity links seed the messenger map, and the dashboard reads which Connections are shared knowledge bases.
-- **The live Agents** — the dashboard's current-state panels (never-hibernate, disk, connections) read the api-server's in-memory replica of the Agent resources rather than Postgres, since those settings exist only there.
+- **The live Agents** — the dashboard's current-state panels (never-hibernate, disk, connections) read the api-server's own cache of the fleet — the Agent rows, or the resources on an install that has not switched — rather than a query of this subsystem's tables, since those settings live only there.
   Schema changes there can require view rewrites; view rewrites never require changes to the source tables.
   (Session-derived views were retired when sessions became agent-owned.)
 
@@ -162,8 +162,8 @@ Nine properties of that stream are load-bearing for anyone reading the numbers:
 
 - **A Slack binding names its owner.** Binding an Agent to a Slack channel — directly or through a Starter Kit — is recorded against the Agent's owner, because "when did this user first set Slack up" is the question it answers, and a binding row disappears on unbind.
 
-- **An out-of-memory restart is observed, not reported.** Nothing raises an event when an agent runs out of memory: the controller only rewrites the restart count and reason on the Agent's status, and resets the count on hibernation.
-  The api-server watches that status and emits an event when the count changes with an out-of-memory reason, carrying the cpu and memory limits the Agent had at that moment, so the report groups the restart by the size it ran out at, whatever the Agent's spec says later.
+- **An out-of-memory restart is observed, not reported.** Nothing raises an event when an agent runs out of memory: the controller only rewrites the restart count and reason on its observations, and resets the count on hibernation.
+  The api-server watches those observations and emits an event when the count changes with an out-of-memory reason, carrying the cpu and memory limits the Agent had at that moment, so the report groups the restart by the size it ran out at, whatever the Agent's definition says later.
   An Agent first seen when the watch starts sets a baseline and emits nothing, so a restarted api-server does not report old restarts again; a restart that happens while no replica is watching is missed.
   Every replica runs its own watch, so the log keeps one row per Agent, restart count and UTC day, deduplicated by a partial unique index: each restart the watch sees is a row, and replicas collapse to one.
 
@@ -186,7 +186,7 @@ Four sagas subscribe to the bus:
 - **persist-agents** — writes one `agents` row per `AgentCreated`.
   The row is marked deleted by the agent cleanup contract on every deletion path, clearing the runtime and config snapshots it carried, not by this saga.
   It also records the Starter Kit an Agent was applied from, the first completion of its onboarding, and the Driver that spawned it.
-  A startup bootstrap separately backfills the table from the K8s API for agents that pre-dated the saga, including the kit and completion stamps the live Agents carry; a completion stamp is copied only when it is minutes later than the Agent's creation, since a kit without onboarding is stamped in the request that creates the Agent and a real completion needs a conversation first.
+  A startup bootstrap separately backfills the table from the fleet's record — the rows, or the custom resources on an install that has not switched — including the kit and completion stamps the live Agents carry; a completion stamp is copied only when it is minutes later than the Agent's creation, since a kit without onboarding is stamped in the request that creates the Agent and a real completion needs a conversation first.
 
 Where an interaction already leaves durable, timestamped state, the event is not redundant with it: **the state tables hold raw Keycloak subs and the activity log holds pseudonymized ones**.
 A table keyed by raw subs cannot be filtered against the pseudonymized core-team set, and cannot be shown to an inspector without exposing an identifier.

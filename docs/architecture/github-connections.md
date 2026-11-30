@@ -1,6 +1,6 @@
 # GitHub Connections
 
-Last verified: 2026-11-26
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -8,6 +8,9 @@ GitHub reaches an Agent through three kinds of [Connection](connections.md): a p
 A token is an ordinary Connection.
 A sign-in and an installation hold a credential that reaches far more than one Agent should get, so each is a *parent* that no Agent holds, and an Agent holds a Connection made from it instead, with its own scope.
 This page owns those two parents, the Connections made from them, and how an Agent that holds several GitHub accounts uses them; the credential mechanics are in [security-and-credentials](security-and-credentials.md).
+
+Every github.com Connection injects its token on `api.github.com`, `github.com`, `raw.githubusercontent.com` and `uploads.github.com`, the host where `gh` uploads what `--attach` puts in an issue, a pull request or a comment; the chains are in [agent-skills](agent-skills.md#credential-injection-on-the-wire).
+A Connection keeps the injections it was made with, in its row and its Secret, so a host the Templates add later reaches the Connections made before only through a one-off backfill an operator runs once on each install ([github-hosts-backfill](../notes/github-hosts-backfill.md)).
 
 ```mermaid
 flowchart LR

@@ -1,6 +1,6 @@
 # Home feed
 
-Last verified: 2026-11-25
+Last verified: 2026-11-30
 
 Home answers one question: what has happened since you last looked, and what still needs you.
 It is the first surface a user sees, and the only one that spans every Agent they own — including the ones that are asleep.
@@ -29,7 +29,7 @@ Both use the same row id, so a client that engages later joins the row and it ke
 The runtime reports the end of every permission request it held, watched or not: an answer settles the row on the verdict the harness actually got — the runtime accepts one answer, so it, not the path that wrote the row, decides what the record says — and a request it dropped unanswered — its ten-minute wait ran out, or the session was reset ([sessions](sessions.md)) — expires it.
 The end can arrive before the row: the relay forwards a prompt before it records it, so a session that resets in between leaves an end with nothing to settle.
 Such an end settles the request's row all the same, which keeps a late write from turning a request that is over into a decision Home still offers.
-**Live agent state** says which Agents are awake right now, and comes from the same Agent watch that feeds every other surface.
+**Live agent state** says which Agents are awake right now, and comes from the same view of the fleet that feeds every other surface.
 **Sessions** come from the attention record — a per-owner, server-side account of the sessions that have asked for attention.
 
 The record exists because the Agent cannot answer for itself.
@@ -237,6 +237,8 @@ In the sidebar, pinned Sessions show in a **Pinned** section above the Sessions 
 All agents shows every pin the record holds a row for; an agent view shows that Agent's pins, from its own list when the record holds none, as on a Shared Agent.
 Pinned is ordered by last activity, newest first, as Sessions is; the filter never hides a pin, there is no View more, and the section is hidden while it has no row.
 A pinned row looks and acts like any other Session row; its menu offers Unpin session where others offer Pin session, and a pin or an unpin shows at once.
+In All agents, a row's pull request badges come from its Agent's own list, and only while that Agent is awake: the Agent is asked for its first page, and once more for each row that page does not hold.
+A sleeping Agent is never asked, so its rows show no badges until it wakes.
 
 ## Lifetime
 

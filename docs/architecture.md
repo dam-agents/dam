@@ -1,6 +1,6 @@
 # Architecture
 
-Last verified: 2026-11-20
+Last verified: 2026-11-30
 
 ## System context
 
@@ -42,7 +42,8 @@ flowchart LR
   api-server -->|metadata| postgres
   api-server -->|BullMQ jobs / pub-sub| redis
 
-  controller -->|watch + status| k8s-api
+  controller -->|render| k8s-api
+  controller -->|rows| postgres
   controller -->|machine API| machine
 
   agent-runtime -->|HTTPS_PROXY| envoy
@@ -61,11 +62,11 @@ The machine has no service-account credentials and no upstream tokens of its own
 
 Each page is the authoritative, self-contained description of its subsystem.
 
-- [platform-topology](architecture/platform-topology.md) — the long-lived components, the protocols between them, and the K8s resource model; the [images](architecture/agent-images.md) agents run in.
+- [platform-topology](architecture/platform-topology.md) — the long-lived components, their protocols, and the resources the controller renders; the [images](architecture/agent-images.md) agents run in.
 - [vm-runner](architecture/vm-runner.md) — the per-owner pods every agent's machine runs on; [Mac](architecture/vm-host-runner.md), [image cache](architecture/vm-image-cache.md), [upgrades](architecture/vm-runner-upgrades.md).
 - [agent-lifecycle](architecture/agent-lifecycle.md) — create → wake → trigger → hibernate → delete; the [processes](architecture/agent-processes.md) inside; [sessions](architecture/sessions.md); the [changes](architecture/agent-changes.md) in its repositories.
 - [schedules](architecture/schedules.md) — recurring and one-time work on an Agent: arming and firing occurrences, the Precheck that declines a fire before any model wakes, and the Session each fire opens.
-- [budgets](architecture/budgets.md) — per-user pool of memory, CPU and storage on the owner's VM runner, enforced when a machine starts; UserBudget CRs for privileged users.
+- [budgets](architecture/budgets.md) — per-user pool of memory, CPU and storage on the owner's VM runner, enforced when a machine starts; the per-owner rows an operator sets.
 - [persistence](architecture/persistence.md) — the storage substrates (Postgres, the owner's runner claim); [vm storage](architecture/vm-storage.md) — a machine's one disk and the owner's claim under it; what survives each lifecycle event.
 - [security-and-credentials](architecture/security-and-credentials.md) — identity, Secret storage, HITL, boundaries; [credential-gateway](architecture/credential-gateway.md).
 - [channels](architecture/channels.md) — Slack and Telegram adapters inside the api-server, bindings, ambient mode, identity linking.

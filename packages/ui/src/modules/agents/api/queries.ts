@@ -1,4 +1,6 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { api } from "../../../api.js";
 import { queryClient } from "../../../query-client.js";
@@ -138,6 +140,19 @@ export function useAgentReach(agentId: string | null): AgentReach {
 
 export function useIsAgentOperable(agentId: string | null): boolean {
   return useAgentReach(agentId) === "operable";
+}
+
+export function useOperableAgentIds(
+  agents: readonly AgentView[],
+): ReadonlySet<string> {
+  const ids = useStore(
+    useShallow((s) =>
+      agents
+        .filter((a) => reachIn(s, a.id, a.state) === "operable")
+        .map((a) => a.id),
+    ),
+  );
+  return useMemo(() => new Set(ids), [ids]);
 }
 
 export function useIsAgentAnswerableSoon(agentId: string | null): boolean {

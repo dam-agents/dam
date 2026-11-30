@@ -1,6 +1,6 @@
 # Agent store cutover and rollback
 
-Last verified: 2026-11-18
+Last verified: 2026-11-30
 
 This is the operator's procedure for moving Agents and user budgets out of the Kubernetes API and into Postgres, and for rolling one install back inside its window.
 [persistence](../architecture/persistence.md) describes what the components do; this page is what a person does.
@@ -169,7 +169,7 @@ subjects: [{ kind: ServiceAccount, name: agent-store-rollback, namespace: <relea
 
 Remove the ServiceAccount, the two Roles and the two RoleBindings after the window closes.
 
-3. Pin the previous (expand) release and clear `agentStore.frozen`.
+3. Pin the previous (expand) release with `agentStore.authority: crd`, and clear both `agentStore.frozen` and `agentStore.cutover.acknowledged`: the render refuses the acknowledgement with `crd`, because it times a cutover that release does not perform.
    Its fence accepts the custom resources again because the marker is gone.
    Do not roll back below the expand release: a build older than the fence cannot recognise a switched store, which is what the fence exists to prevent.
 4. Re-run the grant fan-out repair if the connections module changed anything in the database during the outage.
