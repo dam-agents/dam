@@ -26,7 +26,8 @@ Ignoring an app and deleting a post take a message link, so they stay typed comm
 
 Slack itself offers the command only once someone starts to type it, so people learn about the menu from a **menu tip**: a message only they can see, after an Agent answered them.
 It reads "Run `/platform` to see every agent here or whisper to one", which promises only what any member can do: see the Agents in the conversation, and whisper to an Agent whose owner allows whispers.
-The tip goes out when a channel turn ends, to the person who started the turn, in the turn's thread, so it lands under the Agent's answer.
+The tip goes out when a channel turn ends, to the person who started the turn, in the turn's thread, so it arrives right after the Agent's answer.
+In a thread opened later, Slack can show the tip above the answer.
 It goes only after a turn in which the Agent posted a message, in a channel or a group DM, and not after a whisper: in a 1:1 DM the command does not run, and a whisperer has already used it.
 It is a lesson for new users, with the same limits as the note about an untagged reply: only a person who first used the platform in Slack less than three weeks ago, at most once a week, and never again once they ran the command, typed or from the menu.
 Slack can drop a message only one person sees, after a reload or on another device, so the tip comes back a week later until the person has run the command.

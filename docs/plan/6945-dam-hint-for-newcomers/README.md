@@ -30,7 +30,7 @@ The change has three parts.
 
 `endTurn()` is the one place that every channel turn passes through: addressed, owned-thread, ambient, steered and the undelivered-turn nudge.
 Each `TurnRef` already carries what the tip needs: `slackUserId` (empty for an Agent or app sender), `messaged` (the Agent posted a message, not only a reaction), `whisper`, `channel`, `threadTs` and `teamId`.
-At that moment the Agent's answer is already in the thread, so the tip lands under it.
+At that moment the Agent's answer is already in the thread, so the tip arrives right after it.
 
 ### Storage
 
