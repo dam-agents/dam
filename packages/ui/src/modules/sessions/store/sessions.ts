@@ -206,7 +206,10 @@ export const createSessionsSlice: StateCreator<
   };
 
   const forgetSession = async (agentId: string, sessionId: string) => {
-    if (get().sessionId === sessionId) get().resetChatContext();
+    if (get().sessionId === sessionId) {
+      get().resetChatContext();
+      get().restoreAgentDock();
+    }
     await queryClient.cancelQueries({
       queryKey: acpSessionsKeys.agent(agentId),
     });
@@ -456,6 +459,7 @@ export const createSessionsSlice: StateCreator<
       const leave = () => {
         get().resetChatContext();
         navigate();
+        get().restoreAgentDock();
       };
       const { openArtifactDirty, openFileDirty } = get();
       if (!openArtifactDirty && !openFileDirty) return leave();

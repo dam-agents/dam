@@ -11,7 +11,8 @@ None of it adds a rule of its own: every switch it shows is the call the Agent's
 ## Room for the conversation
 
 An Agent's chat gives the conversation the room by default.
-Its Files and Artifacts sections start closed, and the browser keeps each choice as a preference of the person, not of the Agent.
+Its Files and Artifacts sections start closed, and the browser keeps each choice per Agent, for this person: every Agent's chat opens its sections as the person left them there, and an Agent they never opened one for starts closed.
+Whichever of the Agent's browser, Git Changes and Processes is left docked beside the conversation is kept per Agent the same way and comes back whenever its chat is opened again, after a reload too; an open file, artifact, process output or delegation is not kept, as it may be gone by then, and once one takes the docked panel's place, nothing comes back.
 The Agent's avatar and name, with a down chevron that says it opens a menu, are one button, the **agent menu**, as the design's chat refresh draws it and its design review settled: *Rename* (a dialog), set apart by a divider, then *Artifacts* and *File tree* (checked while open, opening their section in a 320 px column beside the conversation, stacked when both are open), *Git Changes* once the Agent has answered that it has a repository, *Add editors* (the settings' People) and *Agent settings*.
 Rename and Add editors show only to a viewer whose Agent Permissions allow them; the menu has no messenger items, Delete or Leave, which are in the **Agent actions** menu of the Agent's sidebar row and Home card ([home feed](home-feed.md)).
 The design has no other way to open the browser or the processes, so *Browser* and *Processes* are items of the same menu, checked the same way, for an Agent that has them.

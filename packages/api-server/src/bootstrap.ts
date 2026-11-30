@@ -1,6 +1,7 @@
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
 import { composeLoginTestimonialsModule } from "./modules/login-testimonials/index.js";
+import { sweepTestimonialPhotos } from "./modules/login-testimonials/infrastructure/testimonial-photos.js";
 import {
   controlAgents,
   createDb,
@@ -105,8 +106,6 @@ import {
   createImageUpdate,
   createIdleOverrideSweep,
   agentServiceIsIdle,
-  createAvatarImagesRepository,
-  sweepAvatarImages,
   startWaitOf,
 } from "./modules/agents/index.js";
 import {
@@ -971,13 +970,18 @@ export async function bootstrap() {
         return found ? { agentId: found.agentId } : null;
       },
     });
-  await periodicJobs.register("avatar-images-sweep", 3_600_000, async () => {
-    const removed = await sweepAvatarImages(
-      createAvatarImagesRepository(db),
-      await loginTestimonials.photoIds(),
-    );
-    if (removed > 0) getLogger().info({ removed }, "avatar_images.swept");
-  });
+  await periodicJobs.register(
+    "login-testimonial-photos-sweep",
+    3_600_000,
+    async () => {
+      const removed = await sweepTestimonialPhotos(
+        loginTestimonials.photos,
+        await loginTestimonials.photoIds(),
+      );
+      if (removed > 0)
+        getLogger().info({ removed }, "login_testimonial_photos.swept");
+    },
+  );
   const sessionPresence = createSessionPresence(liveAgentsRepo, sharedRedis);
   await periodicJobs.register("session-presence-reconcile", 60_000, () =>
     sessionPresence.reconcile(),

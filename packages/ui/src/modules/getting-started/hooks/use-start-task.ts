@@ -31,7 +31,8 @@ export function useStartTask(): (task: GettingStartedTask) => Promise<void> {
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const setKitBrowserOpen = useStore((s) => s.setKitBrowserOpen);
   const setSidePanelTab = useStore((s) => s.setSidePanelTab);
-  const setArtifactsSectionOpen = useStore((s) => s.setArtifactsSectionOpen);
+  const setAgentSection = useStore((s) => s.setAgentSection);
+  const selectedAgent = useStore((s) => s.selectedAgent);
   const inChat = useStore((s) => s.view === "chat");
 
   return useCallback(
@@ -53,7 +54,7 @@ export function useStartTask(): (task: GettingStartedTask) => Promise<void> {
         .with("create-artifact", async () => {
           if (!inChat) return openChat(ARTIFACT_PREFILL);
           setSidePanelTab("artifacts");
-          setArtifactsSectionOpen(true);
+          if (selectedAgent) setAgentSection(selectedAgent, "artifacts", true);
           setMobileScreen("files");
         })
         .with("connect-slack", () => openAgentSection("channels"))
@@ -68,7 +69,8 @@ export function useStartTask(): (task: GettingStartedTask) => Promise<void> {
       openAgentSettings,
       setKitBrowserOpen,
       setSidePanelTab,
-      setArtifactsSectionOpen,
+      setAgentSection,
+      selectedAgent,
       inChat,
     ],
   );

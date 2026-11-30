@@ -1748,10 +1748,17 @@ export const outageAlerts = pgTable(
   (table) => [primaryKey({ columns: [table.ownerSub, table.templateId] })],
 );
 
-export const avatarImages = pgTable("avatar_images", {
+/* UNIT_BOUNDARY_DESCRIPTION: the photos the login page's testimonials show,
+ * one PNG per row under the SHA-256 of its bytes, so a photo is stored once
+ * however many testimonials show it. The table was `avatar_images` and is
+ * renamed, not copied: every `login_testimonials.photo_id` keeps naming the same
+ * row, and a replica of the previous release reads and writes the same rows
+ * through the view of that name. `owner_sub` is what that replica writes there;
+ * nothing reads it, and it goes with the view. */
+export const loginTestimonialPhotos = pgTable("login_testimonial_photos", {
   id: text("id").primaryKey(),
   png: bytea("png").notNull(),
-  ownerSub: text("owner_sub").notNull(),
+  ownerSub: text("owner_sub"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
