@@ -14,7 +14,7 @@ import { useAutoWakeOnSidebarOpen } from "../hooks/use-auto-wake-on-sidebar-open
 import { useSidebarSharedAgents } from "../hooks/use-sidebar-agents.js";
 import { holds } from "../lib/agent-permissions.js";
 import { AgentAvatar } from "./avatar/agent-avatar.js";
-import { SidebarSessionActions } from "./sidebar-agent-actions.js";
+import { SidebarAgentActions } from "./sidebar-agent-actions.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the sidebar's Shared with me section: the
@@ -45,14 +45,17 @@ export function SidebarSharedAgents({
 
   const row = (agent: AgentView) => {
     const current = agent.id === openAgentId && !sessionOpen;
-    const configure = navigate(() => openAgentSettings(agent.id));
     if (!holds(agent.access, "sessions"))
       return (
         <SharedAgentRow
           key={agent.id}
           agent={agent}
           current={current}
-          onSelect={configure}
+          canStart={false}
+          onSelect={navigate(() => openAgentSettings(agent.id))}
+          actions={
+            <SidebarAgentActions agent={agent} onNavigate={onNavigate} />
+          }
         />
       );
     return (
@@ -60,6 +63,7 @@ export function SidebarSharedAgents({
         key={agent.id}
         agent={agent}
         current={current}
+        canStart
         selected={agent.id === sidebarAgent}
         filtered={agentFilters.has(agent.id)}
         onSelect={navigate(() => {
@@ -67,9 +71,10 @@ export function SidebarSharedAgents({
           startSession(agent.id);
         })}
         actions={
-          <SidebarSessionActions
+          <SidebarAgentActions
+            agent={agent}
             onNewSession={navigate(() => startSession(agent.id))}
-            onConfigure={configure}
+            onNavigate={onNavigate}
           />
         }
       />
@@ -105,11 +110,19 @@ export function SidebarSharedAgents({
   );
 }
 
+const ACTIONS_PADDING = {
+  withStart:
+    "group-hover/agent:pr-[60px] group-focus-within/agent:pr-[60px] group-has-[[data-state=open]]/agent:pr-[60px]",
+  menuOnly:
+    "group-hover/agent:pr-[34px] group-focus-within/agent:pr-[34px] group-has-[[data-state=open]]/agent:pr-[34px]",
+} as const;
+
 function SharedAgentRow({
   agent,
   current,
   selected = false,
   filtered = false,
+  canStart,
   onSelect,
   actions,
 }: {
@@ -117,8 +130,9 @@ function SharedAgentRow({
   current: boolean;
   selected?: boolean;
   filtered?: boolean;
+  canStart: boolean;
   onSelect: () => void;
-  actions?: ReactNode;
+  actions: ReactNode;
 }) {
   useAutoWakeOnSidebarOpen(agent, selected);
   return (
@@ -135,7 +149,7 @@ function SharedAgentRow({
           data-testid="sidebar-shared-agent-row"
           className={cn(
             "flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg pr-2 pl-3 text-left select-none",
-            actions && "group-hover/agent:pr-15",
+            canStart ? ACTIONS_PADDING.withStart : ACTIONS_PADDING.menuOnly,
             selected
               ? "text-foreground"
               : "text-foreground/90 hover:text-foreground",
@@ -160,7 +174,7 @@ function SharedAgentRow({
               className={cn(
                 "flex size-4 shrink-0 items-center justify-center text-primary",
                 !selected &&
-                  "group-hover/agent:hidden group-focus-within/agent:hidden",
+                  "group-hover/agent:hidden group-focus-within/agent:hidden group-has-[[data-state=open]]/agent:hidden",
               )}
             >
               <Filter size={12} aria-hidden />
@@ -168,11 +182,9 @@ function SharedAgentRow({
             </span>
           )}
         </div>
-        {actions && (
-          <div className="pointer-events-none absolute right-1 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/agent:pointer-events-auto group-focus-within/agent:opacity-100 group-hover/agent:pointer-events-auto group-hover/agent:opacity-100">
-            {actions}
-          </div>
-        )}
+        <div className="pointer-events-none absolute right-1 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/agent:pointer-events-auto group-focus-within/agent:opacity-100 group-hover/agent:pointer-events-auto group-hover/agent:opacity-100 group-has-[[data-state=open]]/agent:pointer-events-auto group-has-[[data-state=open]]/agent:opacity-100">
+          {actions}
+        </div>
       </div>
     </li>
   );

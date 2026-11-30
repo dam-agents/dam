@@ -8,11 +8,12 @@ import { useRestartAgent } from "../../agents/hooks/use-restart-agent.js";
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the management tasks of an Agent, each behind
  * the confirmation it has wherever it is offered: restart, delete, and leave
- * for an Agent Editor. The agent's General and People sections and
- * the command palette run the same tasks.
+ * for an Agent Editor. The agent's General and People sections, the command
+ * palette and the Agent actions menu run the same tasks. Once a delete or a
+ * leave is confirmed, the Agent's settings modal closes and its chat gives
+ * way to Home; anywhere else the person stays where they are.
  */
 export function useAgentManagement() {
-  const setView = useStore((s) => s.setView);
   const showConfirm = useStore((s) => s.showConfirm);
   const confirmDelete = useConfirmDeleteAgent();
   const deleteAgent = useDeleteAgent();
@@ -44,7 +45,7 @@ export function useAgentManagement() {
             }),
         },
       );
-      setView("home");
+      leaveIfShown(agent.id);
     },
     leave: async (agent: AgentView) => {
       if (
@@ -53,8 +54,18 @@ export function useAgentManagement() {
           `Leave “${agent.name}”?`,
           { kind: "destructive", confirmLabel: "Leave" },
         )
-      )
+      ) {
         leaveAgent.mutate({ id: agent.id });
+        leaveIfShown(agent.id);
+      }
     },
   };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: moves the person off an Agent that is going away: its settings modal closes over whatever is under it, and its chat gives way to Home; a view of anything else is left as it is.
+function leaveIfShown(agentId: string): void {
+  const { view, selectedAgent, agentSettings, closeAgentSettings, setView } =
+    useStore.getState();
+  if (agentSettings?.agentId === agentId) closeAgentSettings();
+  if (view === "chat" && selectedAgent === agentId) setView("home");
 }

@@ -33,6 +33,14 @@ vi.mock("../../modules/agents/hooks/use-resolved-agent-display.js", () => ({
   useResolvedAgentDisplay: () => ({ state: "running" }),
 }));
 const known = vi.hoisted(() => ({ agents: [] as AgentView[] }));
+vi.mock("../../modules/sandboxes/hooks/use-agent-management.js", () => ({
+  useAgentManagement: () => ({
+    deleting: false,
+    leaving: false,
+    remove: () => {},
+    leave: () => {},
+  }),
+}));
 vi.mock("../../modules/agents/components/agent-row.js", () => ({
   AgentRow: (props: { onConfigure: () => void; configureLabel: string }) =>
     createElement(
@@ -48,6 +56,7 @@ vi.mock("../../modules/agents/components/agent-row.js", () => ({
 }));
 vi.mock("../../modules/agents/api/queries.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  useAgents: () => ({ data: { availableChannels: {} } }),
   useAgent: (id: string | null) =>
     known.agents.find((a) => a.id === id) ?? null,
 }));
@@ -260,52 +269,57 @@ describe("the settings modal", () => {
   });
 });
 
-describe("the wrenches outside the chat", () => {
-  // TEST_SCENARIO: a sidebar row's wrench is named Agent settings and, wired as the sidebar wires it, opens the app's settings modal for that Agent with no chat on screen.
-  it("opens the modal from a sidebar row", () => {
+async function chooseFromRowMenu(label: string) {
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="agent-actions-menu"]')!
+      .dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  act(() =>
+    [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((el) => el.textContent?.trim() === label)!
+      .click(),
+  );
+}
+
+describe("the ways into settings outside the chat", () => {
+  // TEST_SCENARIO: a sidebar row's Agent actions menu offers Agent settings, which opens the app's settings modal for that Agent with no chat on screen.
+  it("opens the modal from a sidebar row", async () => {
     history.replaceState(null, "", "/");
     render(
       createElement(
         "div",
         null,
         createElement(SidebarAgentActions, {
-          channels: {},
+          agent: ALPHA,
           onNewSession: () => {},
-          onConfigure: () => useStore.getState().openAgentSettings(ALPHA.id),
-          onBind: () => {},
         }),
         createElement(AgentSettingsHost),
       ),
     );
-    const wrench = host.querySelector<HTMLButtonElement>(
-      '[aria-label="Agent settings"]',
-    )!;
-    act(() => wrench.click());
+    await chooseFromRowMenu("Agent settings");
     expect(bannerName()).toBe("Alpha settings");
     expect(configuration()!.dataset.section).toBe("setup");
     expect(location.pathname).toBe("/");
   });
 
-  // TEST_SCENARIO: a sidebar row's wrench for another Agent, clicked while one Agent's chat is open, opens the modal for the row's Agent and the chat does not close it.
-  it("opens the modal for another Agent over a chat", () => {
+  // TEST_SCENARIO: Agent settings in another Agent's row menu, chosen while one Agent's chat is open, opens the modal for the row's Agent and the chat does not close it.
+  it("opens the modal for another Agent over a chat", async () => {
     render(
       createElement(
         "div",
         null,
         createElement(Harness, { agent: ALPHA }),
         createElement(SidebarAgentActions, {
-          channels: {},
+          agent: BETA,
           onNewSession: () => {},
-          onConfigure: () => useStore.getState().openAgentSettings(BETA.id),
-          onBind: () => {},
         }),
       ),
     );
-    act(() =>
-      host
-        .querySelector<HTMLButtonElement>('[aria-label="Agent settings"]')!
-        .click(),
-    );
+    await chooseFromRowMenu("Agent settings");
     expect(bannerName()).toBe("Beta settings");
     expect(configuration()!.dataset.agent).toBe("agent-b");
   });
