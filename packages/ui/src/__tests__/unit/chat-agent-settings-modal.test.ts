@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Agent's settings open in one modal over whatever is on screen: from the chat's agent menu, a sidebar row's wrench or a Home card. Its banner shows the Agent's avatar, the avatar picker, and name, with no link to a page beside it; it switches sections in place, closes from its X or when one of the Agent's sessions opens from it, and belongs to the Agent it was opened for, so a chat that comes to show another Agent drops it.
+// TEST_OVERVIEW: The Agent's settings open in one modal over whatever is on screen: from the chat's agent menu, or the Agent actions menu of a sidebar row or a Home card. Its banner shows the Agent's avatar, the avatar picker, and name, with no link to a page beside it; it switches sections in place, closes from its X or when one of the Agent's sessions opens from it, and belongs to the Agent it was opened for, so a chat that comes to show another Agent drops it.
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,19 +41,14 @@ vi.mock("../../modules/sandboxes/hooks/use-agent-management.js", () => ({
     leave: () => {},
   }),
 }));
-vi.mock("../../modules/agents/components/agent-row.js", () => ({
-  AgentRow: (props: { onConfigure: () => void; configureLabel: string }) =>
-    createElement(
-      "button",
-      {
-        type: "button",
-        "aria-label": props.configureLabel,
-        "data-testid": "home-card-wrench",
-        onClick: props.onConfigure,
-      },
-      "wrench",
-    ),
-}));
+vi.mock("../../modules/agents/components/agent-row.js", async () => {
+  const { AgentActionsMenu } =
+    await import("../../modules/agents/components/agent-actions-menu.js");
+  return {
+    AgentRow: (props: { agent: AgentView }) =>
+      createElement(AgentActionsMenu, { agent: props.agent }),
+  };
+});
 vi.mock("../../modules/agents/api/queries.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useAgents: () => ({ data: { availableChannels: {} } }),
@@ -324,8 +319,8 @@ describe("the ways into settings outside the chat", () => {
     expect(configuration()!.dataset.agent).toBe("agent-b");
   });
 
-  // TEST_SCENARIO: a Home agent card's wrench, named Agent settings, opens the same modal over Home and stays on Home.
-  it("opens the modal from a Home card", () => {
+  // TEST_SCENARIO: Agent settings in a Home agent card's Agent actions menu opens the same modal over Home and stays on Home.
+  it("opens the modal from a Home card", async () => {
     history.replaceState(null, "", "/");
     render(
       createElement(
@@ -334,16 +329,12 @@ describe("the ways into settings outside the chat", () => {
         createElement(SandboxList, {
           agents: [ALPHA],
           temporaryCountByDriver: new Map(),
-          rowProps: () => ({}),
+          rowProps: (agent: AgentView) => ({ agent }),
         } as never),
         createElement(AgentSettingsHost),
       ),
     );
-    const wrench = host.querySelector<HTMLButtonElement>(
-      '[data-testid="home-card-wrench"]',
-    )!;
-    expect(wrench.getAttribute("aria-label")).toBe("Agent settings");
-    act(() => wrench.click());
+    await chooseFromRowMenu("Agent settings");
     expect(bannerName()).toBe("Alpha settings");
     expect(location.pathname).toBe("/");
   });

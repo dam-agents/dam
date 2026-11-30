@@ -55,10 +55,10 @@ The sidebar already drops an agent view whose agent is gone (`viewGone` in `side
 
 ## Sub-issues
 
-| #   | Title                                 | Scope                                                                                                                                  | Depends on |
-| --- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| 01  | ✅ Agent actions menu in the left nav | `AgentActionsMenu`; own and Shared with me rows show new chat + ⋮; wrench gone; Delete/Leave landing rule; `home-feed.md`              | —          |
-| 02  | Home card menu and chat menu tidy-up  | ⋮ on the Home card in place of the wrench; divider below Rename and permission checks in the chat menu; e2e `03-agent`; `chat-view.md` | 01         |
+| #   | Title                                   | Scope                                                                                                                                  | Depends on |
+| --- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| 01  | ✅ Agent actions menu in the left nav   | `AgentActionsMenu`; own and Shared with me rows show new chat + ⋮; wrench gone; Delete/Leave landing rule; `home-feed.md`              | —          |
+| 02  | ✅ Home card menu and chat menu tidy-up | ⋮ on the Home card in place of the wrench; divider below Rename and permission checks in the chat menu; e2e `03-agent`; `chat-view.md` | 01         |
 
 ## Conventions & glossary
 
