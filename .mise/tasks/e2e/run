@@ -77,6 +77,31 @@ cleanup() {
           kubectl exec -n "$ns" "$name" -- sh -c 'for f in $(find /var/lib/platform -name agent-startup-error.log 2>/dev/null); do echo "### $f"; grep -v "muxer\|connection" "$f" | grep -viE "relay failed|guest TCP SYN|balloon stats" | tail -n 40; done' </dev/null 2>&1 || true
         done
     echo ""
+    echo "--- Each agent that is not Ready and not asleep: its runtime's log from inside the guest, and the api-server's lines about it ---"
+    # A machine whose runtime never reported in leaves its console at the hand-off to the entrypoint; what the runtime did next is only in the guest's boot log (/var/log/platform), read through its owner's runner. A guest that does not answer the exec is given 30 s.
+    kubectl exec -n "${E2E_RELEASE_NS:-default}" platform-postgres-0 -- \
+      psql -U platform -d platform -tAc \
+      "select agent_id from control.agent_conditions where type = 'Ready' and status <> 'True' and coalesce(reason, '') <> 'Hibernated' order by agent_id" \
+      2>/dev/null | head -n 10 \
+      | while read -r agent; do
+          [ -n "$agent" ] || continue
+          owner=$(kubectl get configmaps -n platform-agents -l "agent-platform.ai/agent=$agent" -o jsonpath='{.items[0].metadata.labels.agent-platform\.ai/owner}' 2>/dev/null || true)
+          runner=$(kubectl get pods -n platform-agents -l "app.kubernetes.io/component=vm-runner,agent-platform.ai/owner=$owner" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+          echo "### $agent (runner: ${runner:-none}) ###"
+          if [ -n "$runner" ]; then
+            timeout 30 kubectl exec -n platform-agents "$runner" -c vm-runner -- \
+              /usr/local/libexec/vm-runner/vm-runner exec "$agent" -- \
+              sh -c 'ls -l /var/log/platform; for f in /var/log/platform/*; do echo "## $f"; tail -n 80 "$f"; done' </dev/null 2>&1 \
+              | grep -viE 'token|secret|password|authorization|api[_-]?key' || true
+          fi
+          echo "## api-server lines naming $agent"
+          for pod in $(kubectl get pods -n default -l app.kubernetes.io/component=apiserver -o name 2>/dev/null); do
+            kubectl logs -n default "$pod" -c apiserver 2>&1 \
+              | grep -F "$agent" | grep -vE '"msg":"(relay\.attach|egress\.decision)"' | tail -n 60 || true
+          done
+          echo ""
+        done
+    echo ""
     echo "--- VM runner VMM processes (threads, smolvm-tcp-* relay threads, CPU seconds) and runner metrics ---"
     # A VMM is a `smolvm _boot-vm` process (the bracket keeps this script's own text from matching); a spinning relay shows as many smolvm-tcp-* threads and climbing CPU.
     vmm_procs='port=$1 tck=$(getconf CLK_TCK) n=0
