@@ -76,7 +76,7 @@ export interface ConnectionsRepository {
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess | null,
-    own?: { scope: GrantScope; derivedKey: string },
+    own?: { scope: GrantScope | null; derivedKey: string },
   ): Promise<void>;
   revoke(connectionId: string, agentId: string): Promise<void>;
   listAgentGrants(agentId: string): Promise<
@@ -113,6 +113,8 @@ export interface ConnectionsRepository {
   ): Promise<void>;
   listConnectionsForAgent(agentId: string): Promise<Connection[]>;
   listAgentsForConnection(connectionId: string): Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credentials the grants of a Connection name, each once; a derived credential none of them names is no longer used. */
+  listGrantKeys(connectionId: string): Promise<string[]>;
   revokeAllForAgent(agentId: string): Promise<void>;
   listDistinctGrantAgentIds(): Promise<string[]>;
   listOwnersOfTemplate(templateId: string): Promise<string[]>;
@@ -503,6 +505,14 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
           ),
         )) as ConnectionRow[];
       return connectionsOf(rows);
+    },
+
+    async listGrantKeys(connectionId) {
+      const rows = await db
+        .selectDistinct({ key: connectionGrantsTable.derivedKey })
+        .from(connectionGrantsTable)
+        .where(eq(connectionGrantsTable.connectionId, connectionId));
+      return rows.flatMap((r) => (r.key === null ? [] : [r.key]));
     },
 
     async listAgentsForConnection(connectionId): Promise<string[]> {

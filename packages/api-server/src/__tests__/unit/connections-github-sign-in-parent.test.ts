@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  GrantScope,
   Connection,
   ConnectionAuthConfig,
   SecretRef,
@@ -188,6 +189,10 @@ function makeSecretStore() {
 function makeRepo(initial: Connection[]) {
   const rows = new Map(initial.map((c) => [c.id, c]));
   const grants = new Set<string>();
+  const own = new Map<
+    string,
+    { scope: GrantScope | null; derivedKey: string }
+  >();
   const agentsOf = (id: string) =>
     [...grants].flatMap((g) => {
       const [c, a] = g.split("|");
@@ -240,8 +245,15 @@ function makeRepo(initial: Connection[]) {
         for (const g of grants) if (g.startsWith(`${r}|`)) grants.delete(g);
       }
     },
-    grant: async (c, a) => void grants.add(`${c}|${a}`),
-    revoke: async (c, a) => void grants.delete(`${c}|${a}`),
+    grant: async (c, a, _access, held) => {
+      if (grants.has(`${c}|${a}`)) return;
+      grants.add(`${c}|${a}`);
+      if (held) own.set(`${c}|${a}`, held);
+    },
+    revoke: async (c, a) => {
+      grants.delete(`${c}|${a}`);
+      own.delete(`${c}|${a}`);
+    },
     setPreferred: async () => {},
     listAgentGrants: async (agentId) =>
       [...grants].flatMap((g) => {
@@ -253,8 +265,8 @@ function makeRepo(initial: Connection[]) {
                 grantedAt: new Date(0),
                 preferred: false,
                 toolAccess: null,
-                scope: null,
-                derivedKey: null,
+                scope: own.get(g)?.scope ?? null,
+                derivedKey: own.get(g)?.derivedKey ?? null,
               },
             ]
           : [];
@@ -262,16 +274,28 @@ function makeRepo(initial: Connection[]) {
     listConnectionsForAgent: async (agentId) =>
       [...rows.values()].filter((c) => grants.has(`${c.id}|${agentId}`)),
     setGrantToolAccess: async () => false,
-    setGrantScope: async () => false,
+    setGrantScope: async (c, a, scope, derivedKey) => {
+      if (!grants.has(`${c}|${a}`)) return false;
+      if (derivedKey === null) own.delete(`${c}|${a}`);
+      else own.set(`${c}|${a}`, { scope, derivedKey });
+      return true;
+    },
     clearGrantToolAccess: async () => {},
     listGrantedConnections: async () => [],
     listAgentsForConnection: async (id) => agentsOf(id),
+    listGrantKeys: async (c) => [
+      ...new Set(
+        [...own]
+          .filter(([k]) => k.startsWith(`${c}|`))
+          .map(([, v]) => v.derivedKey),
+      ),
+    ],
     revokeAllForAgent: async () => {},
     listDistinctGrantAgentIds: async () => [],
     updateName: async () => {},
     listOwnersOfTemplate: async () => [],
   };
-  return { repo, rows, grants };
+  return { repo, rows, grants, own };
 }
 
 const templates = createConnectionTemplateRegistry(
@@ -288,7 +312,7 @@ const unusedOAuthFlow: OAuthFlowService = {
 };
 
 function makeService(initial: Connection[] = [signIn()]) {
-  const { repo, rows, grants } = makeRepo(initial);
+  const { repo, rows, grants, own } = makeRepo(initial);
   const secrets = makeSecretStore();
   const github = makeGitHub();
   const fannedOut: string[] = [];
@@ -329,7 +353,7 @@ function makeService(initial: Connection[] = [signIn()]) {
     connectionLock: <T>(_key: string, fn: () => Promise<T>): Promise<T> => fn(),
     resolveKbShare: async () => null,
   });
-  return { svc, repo, rows, grants, fannedOut, ...secrets, github };
+  return { svc, repo, rows, grants, own, fannedOut, ...secrets, github };
 }
 
 function oauthAuthOf(conn: Connection | undefined): OAuthAuth {
@@ -357,8 +381,8 @@ afterEach(() => {
 });
 
 describe("GitHub sign-in — the sign-in itself", () => {
-  // TEST_SCENARIO: signing in gives no agent anything yet: the sign-in is a parent, its Secret names no host to inject on, and a grant of it is refused, so full access is never what a user gets by not choosing.
-  it("is a parent that no agent can be given", async () => {
+  // TEST_SCENARIO: signing in gives no agent anything yet: the sign-in is a parent and its Secret names no host to inject on. A grant of a sign-in that has not finished is refused, since there is no user token to give an agent a token from.
+  it("is a parent that no agent holds before the sign-in finishes", async () => {
     const { svc, rows, annotations } = makeService([]);
     const id = await svc.createFromTemplate({
       templateId: "github",
@@ -373,10 +397,114 @@ describe("GitHub sign-in — the sign-in itself", () => {
 
     await expect(
       svc.setAgentConnections("agent-a", [id]),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: /GitHub sign-in/ });
-    await expect(svc.validateGrantSet([id])).rejects.toMatchObject({
-      code: "BAD_REQUEST",
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: /has not finished/,
     });
+  });
+});
+
+describe("GitHub sign-in — given to an agent", () => {
+  const SCOPE = {
+    kind: "github-sign-in" as const,
+    scope: {
+      targetId: 42,
+      repositoryIds: [7],
+      permissions: { contents: "read" },
+    },
+  };
+  const derivedOf = (rows: Map<string, Connection>) =>
+    oauthAuthOf(rows.get("conn-signin")).derived ?? [];
+
+  // TEST_SCENARIO: a grant of a sign-in with no scope reaches all the sign-in does. The grant names a token of its own, in a derived Secret with the sign-in's injection; the sign-in's own Secret, which holds the refresh token, is never named.
+  it("gives an agent a token for all the sign-in reaches when it names no scope", async () => {
+    const { svc, rows, own, stored } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+
+    expect(own.get("conn-signin|agent-a")).toEqual({
+      scope: null,
+      derivedKey: "github-full",
+    });
+    const [entry] = derivedOf(rows);
+    expect(entry).toMatchObject({
+      key: "github-full",
+      inputs: { scope: "full" },
+    });
+    expect(entry!.valueRef.path).not.toBe(PARENT_SECRET);
+    const secret = stored.get(entry!.valueRef.path)!;
+    expect(secret.value).toBe("ghu_user");
+    expect(secret[API_SDS]).toContain("Bearer ghu_user");
+    expect(JSON.stringify(secret)).not.toContain("ghr_1");
+  });
+
+  // TEST_SCENARIO: a scope on the grant gives the agent the token GitHub derives for it. A second agent with the same scope shares that token, so GitHub is asked once; the token for all the sign-in reaches, which no grant names any more, is removed with its Secret.
+  it("shares the token for a scope between agents, and removes one no grant names", async () => {
+    const { svc, rows, own, stored, github } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    await svc.setAgentConnections("agent-b", ["conn-signin"]);
+    const full = derivedOf(rows)[0]!;
+
+    await svc.setGrantScope({
+      agentId: "agent-a",
+      connectionId: "conn-signin",
+      scope: SCOPE,
+    });
+    await svc.setGrantScope({
+      agentId: "agent-b",
+      connectionId: "conn-signin",
+      scope: SCOPE,
+    });
+
+    const keyA = own.get("conn-signin|agent-a")!.derivedKey;
+    expect(keyA).toMatch(/^github-[0-9a-f]{16}$/);
+    expect(own.get("conn-signin|agent-b")!.derivedKey).toBe(keyA);
+    expect(github.calls.filter((c) => c.url.endsWith("/scoped"))).toHaveLength(
+      1,
+    );
+    expect(derivedOf(rows).map((d) => d.key)).toEqual([keyA]);
+    expect(stored.get(derivedOf(rows)[0]!.valueRef.path)!.value).toBe(
+      "ghu_scoped_1",
+    );
+    expect(stored.has(full.valueRef.path)).toBe(false);
+  });
+
+  // TEST_SCENARIO: taking the sign-in away from the last agent that holds a token removes that token and its Secret.
+  it("removes the token when its last grant goes", async () => {
+    const { svc, rows, stored } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    const [entry] = derivedOf(rows);
+    await svc.setAgentConnections("agent-a", []);
+    expect(derivedOf(rows)).toEqual([]);
+    expect(stored.has(entry!.valueRef.path)).toBe(false);
+  });
+
+  // TEST_SCENARIO: another grant's removal collects the shared token between its issue and the new grant's write, as a removal that runs at the same moment can. The new grant still ends with its token, issued again, so the agent does not lose GitHub.
+  it("issues a shared token again when a removal collected it meanwhile", async () => {
+    const { svc, repo, rows } = makeService();
+    const write = repo.grant;
+    repo.grant = async (...args) => {
+      const parent = rows.get("conn-signin")!;
+      rows.set("conn-signin", {
+        ...parent,
+        auth: { ...oauthAuthOf(parent), derived: [] },
+      });
+      return write(...args);
+    };
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    expect(derivedOf(rows).map((d) => d.key)).toEqual(["github-full"]);
+  });
+
+  // TEST_SCENARIO: a scope that names another kind of connection's scope is refused on a sign-in.
+  it("refuses a scope that does not fit a sign-in", async () => {
+    const { svc } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    await expect(
+      svc.setGrantScope({
+        agentId: "agent-a",
+        connectionId: "conn-signin",
+        scope: { kind: "platform", reach: "own" },
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
 
@@ -536,6 +664,43 @@ describe("GitHub sign-in — renewal", () => {
       github.calls.filter((c) => c.url.endsWith("/scoped")).at(-1)?.body,
     ).toMatchObject({ access_token: "ghu_user2" });
     expect(out.expiresAt).toBe(NOW_SEC + 1800);
+  });
+
+  // TEST_SCENARIO: a grant's token renews with the sign-in like a connection made from it: the token for all the sign-in reaches is the new user token, and a scoped one is derived again from it.
+  it("gives every grant's token one from the new user token", async () => {
+    const { svc, repo, rows, stored, store, github } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    await svc.setAgentConnections("agent-b", ["conn-signin"]);
+    await svc.setGrantScope({
+      agentId: "agent-b",
+      connectionId: "conn-signin",
+      scope: {
+        kind: "github-sign-in",
+        scope: { targetId: 42, repositoryIds: [7] },
+      },
+    });
+    const parent = rows.get("conn-signin")!;
+
+    await refreshOAuthAccessToken({
+      conn: parent,
+      auth: oauthAuthOf(parent),
+      engine: refreshingEngine(),
+      githubAppEngine: github.engine,
+      templates,
+      secretStore: store,
+      children: repo,
+    });
+
+    const byKey = new Map(
+      (oauthAuthOf(rows.get("conn-signin")).derived ?? []).map((d) => [
+        d.key,
+        stored.get(d.valueRef.path)!,
+      ]),
+    );
+    expect(byKey.get("github-full")!.value).toBe("ghu_user2");
+    const scoped = [...byKey].find(([k]) => k !== "github-full")![1];
+    expect(scoped.value).toBe("ghu_scoped_2");
+    expect(scoped[API_SDS]).toContain("ghu_scoped_2");
   });
 
   // TEST_SCENARIO: when GitHub refuses one connection's scope, that connection reads expired while its sibling is still renewed, so one narrowing never costs the others their access.

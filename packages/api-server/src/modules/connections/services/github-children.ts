@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import type {
   Connection,
   ConnectionAuthConfig,
+  DerivedCredential,
   GitHubUserTokenScope,
 } from "api-server-api";
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
@@ -190,4 +192,94 @@ function isRefusal(err: unknown, parent: Connection): boolean {
     ownsClientSecret:
       parent.auth.kind === "oauth" && parent.auth.clientSecretRef !== undefined,
   });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the key a GitHub sign-in records the token for a grant's scope under. Grants with the same scope share it, so the same scope always gives the same key; a grant with no scope reaches all the sign-in does and shares the key for that. */
+export function githubGrantKey(scope: GitHubUserTokenScope | null): string {
+  if (scope === null) return "github-full";
+  const canonical = JSON.stringify({
+    targetId: scope.targetId,
+    repositoryIds: [...(scope.repositoryIds ?? [])].sort((a, b) => a - b),
+    permissions: Object.fromEntries(
+      Object.entries(scope.permissions ?? {}).sort(([a], [b]) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      ),
+    ),
+  });
+  return `github-${createHash("sha256").update(canonical).digest("hex").slice(0, 16)}`;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scope a grant token of a sign-in was made for, read back from its record: null for the token that reaches all the sign-in does. */
+export function grantTokenScopeOf(
+  entry: DerivedCredential,
+): GitHubUserTokenScope | null {
+  const raw = entry.inputs.scope;
+  return raw === undefined || raw === "full"
+    ? null
+    : (JSON.parse(raw) as GitHubUserTokenScope);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a token for one grant scope of a sign-in, from the sign-in's user token: the user token itself for a grant with no scope, otherwise the token GitHub derives for the scope, as for a connection made from the sign-in. */
+export function grantUserToken(
+  deps: Pick<ChildTokenDeps, "githubAppEngine">,
+  parent: Pick<Connection, "id" | "templateId">,
+  auth: OAuthAuth,
+  scope: GitHubUserTokenScope | null,
+  userToken: UserToken,
+  client: OAuthClient,
+): Promise<{ accessToken: string; expiresAt?: number; accountLogin?: string }> {
+  const asChild: OAuthAuth = { ...auth };
+  delete asChild.githubUserTokenScope;
+  delete asChild.fullAccess;
+  return childUserToken(
+    deps,
+    parent,
+    scope === null
+      ? { ...asChild, fullAccess: true }
+      : { ...asChild, githubUserTokenScope: scope },
+    userToken,
+    client,
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: after a sign-in's user token changes, every grant token recorded with the sign-in gets a token from the new one, under the sign-in's refresh lock. A token GitHub fails to give is logged and the others are still renewed; the grant keeps its old token until the next renewal. */
+export async function rederiveGitHubGrantTokens(
+  deps: Pick<ChildTokenDeps, "secretStore" | "githubAppEngine">,
+  parent: Connection,
+  userToken: UserToken,
+  client: OAuthClient,
+): Promise<number | undefined> {
+  if (parent.auth.kind !== "oauth") return userToken.expiresAt;
+  const auth = parent.auth;
+  let earliest = userToken.expiresAt;
+  for (const entry of auth.derived ?? []) {
+    try {
+      const next = await grantUserToken(
+        deps,
+        parent,
+        auth,
+        grantTokenScopeOf(entry),
+        userToken,
+        client,
+      );
+      await deps.secretStore.putFields(entry.valueRef, {
+        [entry.valueRef.field]: next.accessToken,
+        ...buildConnectionSdsFields(parent.contributions, next.accessToken),
+      });
+      earliest = earliestExpiry(earliest, next.expiresAt);
+    } catch (err) {
+      securityLog("warn", "connection.grant_token_failed", {
+        category: "credential",
+        actor: "system:oauth-refresh",
+        actorKind: "system",
+        target: parent.id,
+        result: "failure",
+        detail: {
+          key: entry.key,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+    }
+  }
+  return earliest;
 }

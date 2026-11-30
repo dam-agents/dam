@@ -125,7 +125,7 @@ The issuer URL is optional — when omitted it is discovered from the API host's
 The same background loop that refreshes OAuth tokens re-mints it before expiry using the stored client secret.
 One per-Connection Secret holds the client secret, the current access token, and the SDS files baked from it; only the minted access token is ever injected on the wire.
 
-A **GitHub App** installation and a **GitHub sign-in** made through a GitHub App are *parents*: they hold the credential and no Agent holds them; an Agent holds a Connection made from one, with its own scope, or full access named on purpose, and its own token ([github-connections](github-connections.md)).
+A **GitHub App** installation and a **GitHub sign-in** made through a GitHub App are *parents*: they hold the credential, which no Agent gets; an Agent holds a sign-in through a grant with its own scope, and an installation through a Connection made from it, with its own scope or full access named on purpose, each with its own token ([github-connections](github-connections.md)).
 
 A grant of a GitHub or platform Connection can carry the Agent's own **scope**: the repositories and permissions, or the platform's reach.
 A grant with no scope uses the Connection's own credential, as every grant did before.

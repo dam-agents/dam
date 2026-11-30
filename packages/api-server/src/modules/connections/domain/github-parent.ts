@@ -22,8 +22,18 @@ export function splitsIntoParent(
   );
 }
 
-export function isGrantable(conn: Pick<Connection, "isParent">): boolean {
-  return conn.isParent !== true;
+/* UNIT_BOUNDARY_DESCRIPTION: whether an Agent may hold a Connection itself. A GitHub sign-in may be held: its grant carries the Agent's scope and names a token GitHub derives for it, never the sign-in's own tokens. A GitHub App installation is held through a connection made from it, until its grants carry a scope too. */
+export function isGrantable(
+  conn: Pick<Connection, "isParent"> & { auth: { kind: string } },
+): boolean {
+  return conn.isParent !== true || isGitHubSignIn(conn);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a GitHub sign-in: the parent an OAuth sign-in through a GitHub App makes, whose user token every grant's token and every connection made from it come from. */
+export function isGitHubSignIn(
+  conn: Pick<Connection, "isParent"> & { auth: { kind: string } },
+): boolean {
+  return conn.isParent === true && conn.auth.kind === "oauth";
 }
 
 export function hasAppScope(scope: GitHubAppScope): boolean {

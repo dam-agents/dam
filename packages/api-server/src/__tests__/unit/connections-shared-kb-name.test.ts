@@ -102,6 +102,7 @@ function makeRepoFake() {
     clearGrantToolAccess: async () => {},
     listGrantedConnections: async () => [],
     listAgentsForConnection: async () => [],
+    listGrantKeys: async () => [],
     revokeAllForAgent: async () => {},
     listDistinctGrantAgentIds: async () => [],
     updateName: async () => {},

@@ -157,7 +157,16 @@ export const platformGrantScope = z.strictObject({
 });
 
 // UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on a Connection, kept on its grant, in the shape of the Connection's kind. A grant with none uses the Connection's own credential. MCP tool access is the scope of an MCP grant and keeps its own field.
-export const grantScope = z.discriminatedUnion("kind", [platformGrantScope]);
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on its grant of a GitHub sign-in: the account, repositories and permissions its token reaches, the same scope a connection made from the sign-in holds. A grant of the sign-in with no scope reaches all the sign-in does. Either way the grant's token is one GitHub derives for that scope, shared by every grant with the same scope; the sign-in's own tokens never reach an Agent.
+export const githubSignInGrantScope = z.strictObject({
+  kind: z.literal("github-sign-in"),
+  scope: githubUserTokenScope,
+});
+
+export const grantScope = z.discriminatedUnion("kind", [
+  platformGrantScope,
+  githubSignInGrantScope,
+]);
 export type GrantScope = z.infer<typeof grantScope>;
 
 // UNIT_BOUNDARY_DESCRIPTION: the tool mode an MCP Connection stores, with the tools the api-server last read from its server. `tools` is null until the first read succeeded, and `listError` says why the last read failed.
