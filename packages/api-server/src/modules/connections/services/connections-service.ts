@@ -4258,6 +4258,13 @@ export function createConnectionsService(deps: {
         await applyGrants(input.agentId, (current) => [...current, conn.id], {
           scopes: new Map([[conn.id, scope]]),
         });
+        await scopeChildren(
+          conn,
+          input.agentId,
+          scope,
+          new Set((await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id)),
+          new Set([input.agentId]),
+        );
         securityLog("info", "connection.grant_scope_update", {
           category: "authz-list",
           actor: deps.ownerId,

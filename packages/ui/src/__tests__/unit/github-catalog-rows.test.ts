@@ -148,11 +148,15 @@ function render(
     holders,
     onNewChild = () => {},
     grantScope,
+    scopeFor,
+    grantedIds = [],
   }: {
     maintenance?: (connection: ConnectionView) => Maintenance;
     holders?: Map<string, ConnectionHolder[]>;
     onNewChild?: (parent: ConnectionView) => void;
     grantScope?: (connection: ConnectionView) => RowToolAccess | undefined;
+    scopeFor?: { id: string; name: string };
+    grantedIds?: string[];
   } = {},
 ) {
   act(() =>
@@ -168,10 +172,11 @@ function render(
           ? { holders }
           : {
               sandbox: {
-                grantedIds: new Set<string>(),
+                grantedIds: new Set<string>(grantedIds),
                 onToggleGrant: () => {},
                 onRevoke: () => {},
                 ...(grantScope ? { grantScope } : {}),
+                ...(scopeFor ? { scopeFor } : {}),
               },
             }),
         onNew: () => {},
@@ -282,6 +287,23 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
       "1 agent",
     );
     expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: where the viewer may set the scope of the Agent's grants, a sign-in's card offers Add to agent on its header, and says In this agent once the Agent holds it; where the viewer may not, such as while a new Agent is still being set up, the sign-in itself is not offered.
+  it("offers a sign-in to an agent only where its scope can be chosen", () => {
+    const scopeFor = { id: "agent-1", name: "coder" };
+    render([SIGN_IN], { scopeFor });
+    expect(byTestId(`catalog-add-${SIGN_IN.id}`)!.textContent).toContain(
+      "Add to agent",
+    );
+
+    render([SIGN_IN], { scopeFor, grantedIds: [SIGN_IN.id] });
+    expect(byTestId(`connection-parent-${SIGN_IN.id}`)!.textContent).toContain(
+      "In this agent",
+    );
+
+    render([SIGN_IN]);
+    expect(byTestId(`catalog-add-${SIGN_IN.id}`)).toBeNull();
   });
 
   // TEST_SCENARIO: a token is held by an agent directly, so it is a card of one row and no header, and keeps the row text it had.

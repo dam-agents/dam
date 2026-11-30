@@ -137,6 +137,7 @@ export function ParentConnectionBlock({
         <div className="flex h-8 shrink-0 items-center">
           <ConnectionRowMenu
             connection={parent}
+            grant={parentGrant}
             maintenance={parentMaintenance}
             onDelete={onDelete && (() => onDelete(parent.id, parent.name))}
             deleting={deletingId === parent.id}
