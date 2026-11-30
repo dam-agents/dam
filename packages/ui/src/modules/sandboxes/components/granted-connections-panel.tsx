@@ -10,6 +10,7 @@ import {
   DefaultAccountsCallout,
   type GrantDetails,
 } from "../../connections/components/default-accounts-callout.js";
+import { GrantGithubScopeDialog } from "../../connections/components/grant-github-scope-dialog.js";
 import { GrantRivalryCallout } from "../../connections/components/grant-rivalry-callout.js";
 import { GrantScopeDialog } from "../../connections/components/grant-scope-dialog.js";
 import {
@@ -145,11 +146,20 @@ export function GrantedConnectionsPanel({
           onClose={() => setEditingAccess(null)}
         />
       )}
-      {toolAccessFor && editingScope && (
+      {toolAccessFor && editingScope && !editingScope.isParent && (
         <GrantScopeDialog
           agent={toolAccessFor}
           connection={editingScope}
           actsAsItself={grants?.get(editingScope.id)?.scope !== undefined}
+          onClose={() => setEditingScope(null)}
+        />
+      )}
+      {toolAccessFor && editingScope?.isParent && (
+        <GrantGithubScopeDialog
+          agent={toolAccessFor}
+          connection={editingScope}
+          held={{ scope: grants?.get(editingScope.id)?.scope }}
+          onGrantFull={() => {}}
           onClose={() => setEditingScope(null)}
         />
       )}

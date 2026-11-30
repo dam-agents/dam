@@ -243,13 +243,13 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
     );
   });
 
-  // TEST_SCENARIO: a sign-in with no connection yet says in one grey row what to do; New connection on the header is the one button, so the row has none.
+  // TEST_SCENARIO: a sign-in no agent uses yet says in one grey row what to do: add it to an agent and choose there what that agent reaches. The row has no button of its own.
   it("says what an empty sign-in needs, with no second button", () => {
     render([SIGN_IN]);
     const empty = byTestId(`connection-parent-empty-${SIGN_IN.id}`)!;
 
     expect(empty.textContent).toBe(
-      "No agent can use this sign-in yet. Make a connection from it and choose what it reaches.",
+      "No agent uses this sign-in yet. Add it to an agent, and choose there what that agent reaches.",
     );
     expect(empty.querySelector("button")).toBeNull();
     expect(byTestId(`connection-choose-reach-${SIGN_IN.id}`)).toBeNull();
@@ -271,6 +271,17 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
     expect(byTestId(`connection-scope-${TOKEN.id}`)!.textContent).toBe(
       "only what this agent may reach",
     );
+  });
+
+  // TEST_SCENARIO: on the Connections page a sign-in that agents hold says so on its header, with their names on a click, and has no grey row telling the user to add it.
+  it("says on the header which agents hold the sign-in itself", () => {
+    render([SIGN_IN], {
+      holders: new Map([[SIGN_IN.id, [{ id: "agent-1", name: "coder" }]]]),
+    });
+    expect(byTestId(`connection-used-by-${SIGN_IN.id}`)!.textContent).toContain(
+      "1 agent",
+    );
+    expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)).toBeNull();
   });
 
   // TEST_SCENARIO: a token is held by an agent directly, so it is a card of one row and no header, and keeps the row text it had.
@@ -382,12 +393,12 @@ describe("a broken GitHub card", RENDER_TIMEOUT, () => {
     expect(byTestId(`catalog-fix-${SIGN_IN.id}`)!.textContent).toBe("Sign in");
   });
 
-  // TEST_SCENARIO: a broken sign-in with no connection cannot make one until it is fixed, so its grey row does not tell the user to make one.
-  it("does not ask for a connection from a broken empty sign-in", () => {
+  // TEST_SCENARIO: a broken sign-in cannot be added to an agent until it is fixed, so its grey row does not tell the user to add it.
+  it("does not ask to add a broken sign-in no agent uses", () => {
     render([{ ...SIGN_IN, status: "expired" as const }]);
 
     expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)!.textContent).toBe(
-      "No agent can use this sign-in yet.",
+      "No agent uses this sign-in yet.",
     );
   });
 
