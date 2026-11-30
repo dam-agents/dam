@@ -147,12 +147,11 @@ Builds published before these accounts were added have only `qa-owner`; there an
     With OAuth the install's GitHub OAuth App is the sandbox's, so the form needs no client ID; the browser leaves DAM for GitHub's sign-in.
     Right after the step that sends it there, call `githubSignIn({ screen, browser })` from `suite/lib/sandbox.ts`: it signs in as the test user (password and a fresh authenticator code), gives the App's consent when GitHub asks, and returns once the browser is back on DAM.
     Never drive GitHub's pages yourself, never type a GitHub value in a test, and never open another GitHub page: only the sign-in's own pages are reachable.
-    Back on DAM, the sign-in is not yet a connection an agent can hold: DAM asks what the connection reaches.
+    Back on DAM, on an agent's own page, DAM asks at once what that agent reaches through the sign-in: the dialog *What <agent> reaches on GitHub*, whose button *Add to agent* stays off until a choice is made.
     Choose **Full access**: an OAuth App's sign-in cannot be narrowed to repositories, and the test user reaches only the sandbox organization.
-    A sign-in can also be given to an agent itself, with no connection made from it: on the agent's **Connections**, *Add connection*, then *Add to agent* on the sign-in's card opens the dialog *What <agent> reaches on GitHub*, whose button is *Add to agent* and stays off until a choice is made.
-    Choose **Full access** there too; the agent's row for the sign-in then reads *Full access — everything the app can reach on every account*, and *Change* on that row opens the same dialog, with *Save*.
-    On Settings → Connections the sign-in's card then says *Used by 1 agent* on its header.
-    When GitHub refuses to renew the token for what an agent reaches, that agent's row shows the warning *GitHub refused this access* beside the name and keeps *Change*; a test cannot make GitHub refuse, so a criterion that needs the warning is `blocked — GitHub refusal`.
+    The agent's row for the sign-in then reads *Full access — everything the app can reach on every account*, and *Change* on that row opens the same dialog, with *Save*.
+    Back on Settings → Connections, with no agent in view, DAM only says the sign-in is there; give it to an agent on the agent's **Connections**: *Add connection*, then *Add to agent* on the sign-in's card.
+    No connection is made from a sign-in any more: the card has no *New connection*, and on Settings → Connections its header says *Used by 1 agent* once an agent holds it.
     The connection then shows the test user's login (`sandbox.githubLogin()`) as its account; `sandbox.githubUser()` says whether this instance has the test user.
     A **second test user** (`github2`), a member of the same organization who may write the same repository, signs in through the same App: `githubSignIn({ screen, browser, who: 'second' })`, its login `sandbox.githubLogin('second')`, its token `E2E_SANDBOX_GITHUB2_TOKEN`, `sandbox.githubUser('second')` whether this instance has it.
     GitHub stays signed in, so each test user signs in from a session of its own: the second from another DAM account's session (say `outsider`) than the first, never after the first in the same one.
