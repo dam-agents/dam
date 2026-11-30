@@ -316,9 +316,7 @@ export function connectionGrantProvisioner(
     async resolveSpecGrants(sel) {
       if (sel.providerConnectionId)
         await connections.validateProviderConnection(sel.providerConnectionId);
-      await connections.validateGrantSet(sel.connectionIds, {
-        ...(sel.platform ? { platform: true } : {}),
-      });
+      await connections.validateGrantSet(sel.connectionIds);
       return {
         grantedConnectionIds: Array.from(new Set(sel.connectionIds)),
       };
@@ -334,9 +332,7 @@ export function connectionGrantProvisioner(
     },
     async applyAfterCreate(agentId, sel) {
       if (sel.connectionIds.length)
-        await connections.setAgentConnections(agentId, sel.connectionIds, {
-          ...(sel.platform ? { platform: true } : {}),
-        });
+        await connections.setAgentConnections(agentId, sel.connectionIds);
     },
     async providerHarnesses(connectionIds) {
       const wanted = new Set(connectionIds);

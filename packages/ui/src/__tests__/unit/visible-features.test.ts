@@ -31,7 +31,6 @@ describe("the features Settings offers", () => {
     const install = {
       features: {
         "custom-avatars": "off",
-        dambledore: "off",
         environments: "user",
         hermes: "user",
       },

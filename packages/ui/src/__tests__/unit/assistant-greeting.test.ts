@@ -26,7 +26,6 @@ import { trpc } from "../../trpc.js";
 
 const ASSISTANT = "agent-00000000000000a1";
 const ON = {
-  assistantOn: true,
   assistantId: ASSISTANT,
   selectedAgent: ASSISTANT,
   used: false,
@@ -39,14 +38,13 @@ const copy = greetingCopy({
 });
 
 describe("when the greeting is shown", () => {
-  // TEST_SCENARIO: the owner's own assistant, never used, with the feature on for them: the chat opens with the greeting.
-  it("is shown to an unused assistant of the owner, with the feature on", () => {
+  // TEST_SCENARIO: the owner's own assistant, never used: the chat opens with the greeting.
+  it("is shown to an unused assistant of the owner", () => {
     expect(greetingShown(ON)).toBe(true);
   });
 
-  // TEST_SCENARIO: the feature off for the person, another agent, a record that names no assistant, and an assistant that has been used each leave the chat as it was.
+  // TEST_SCENARIO: another agent, a record that names no assistant, and an assistant that has been used each leave the chat as it was.
   it("is shown for nothing else", () => {
-    expect(greetingShown({ ...ON, assistantOn: false })).toBe(false);
     expect(greetingShown({ ...ON, selectedAgent: "agent-2" })).toBe(false);
     expect(greetingShown({ ...ON, assistantId: null })).toBe(false);
     expect(greetingShown({ ...ON, selectedAgent: null })).toBe(false);
@@ -63,13 +61,12 @@ describe("when the greeting is shown", () => {
 });
 
 describe("which chat the celebration belongs to", () => {
-  // TEST_SCENARIO: the assistant's chat stays the assistant's chat after its first message and while a turn runs, so the unlock the platform made keeps playing there while the greeting is gone; any other Agent, and a person the feature is off for, get neither.
+  // TEST_SCENARIO: the assistant's chat stays the assistant's chat after its first message and while a turn runs, so the unlock the platform made keeps playing there while the greeting is gone; any other Agent gets neither.
   it("stays the assistant's chat after the greeting is gone", () => {
     expect(isAssistantChat(ON)).toBe(true);
     expect(greetingShown({ ...ON, used: true })).toBe(false);
     expect(isAssistantChat(ON)).toBe(true);
     expect(isAssistantChat({ ...ON, selectedAgent: "agent-2" })).toBe(false);
-    expect(isAssistantChat({ ...ON, assistantOn: false })).toBe(false);
     expect(isAssistantChat({ ...ON, assistantId: null })).toBe(false);
   });
 });

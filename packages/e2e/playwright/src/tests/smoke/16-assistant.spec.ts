@@ -1,10 +1,10 @@
-// TEST_OVERVIEW: The assistant is on for everyone by default, and landing in its
+// TEST_OVERVIEW: Every account gets an assistant, and landing in its
 // TEST_OVERVIEW: chat is the first open: an account whose only Agent is the
 // TEST_OVERVIEW: assistant meets it in a chat that greets it and offers five
 // TEST_OVERVIEW: labelled ideas, while an account that already owns an Agent keeps
 // TEST_OVERVIEW: the landing it had and meets the assistant in the list instead.
-// TEST_OVERVIEW: The spec signs in as two accounts of its own, which store no
-// TEST_OVERVIEW: switch, since the suite's shared account declines the assistant.
+// TEST_OVERVIEW: The spec signs in as two accounts of its own, since the suite's
+// TEST_OVERVIEW: shared account holds no assistant.
 import { expect, type Page, test } from "@playwright/test";
 
 import {

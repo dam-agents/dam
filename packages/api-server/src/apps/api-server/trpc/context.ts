@@ -253,13 +253,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       if (mode !== "user") return false;
       return featureOnForUser(mode, (await features.flags())[feature]);
     };
-    /* UNIT_BOUNDARY_DESCRIPTION: whether this person is offered the Connection that drives the install — the install's mode, and in `user` their own switch. It gates their own create and grants of it, never the platform's provisioning: Dambledore is made holding it whatever this says. */
-    const damConnectionOffered = async (): Promise<boolean> => {
-      const mode = config.featureModes.damConnection;
-      if (mode === "on") return true;
-      if (mode !== "user") return false;
-      return featureOnForUser(mode, (await features.flags()).damConnection);
-    };
     const connections = composeConnectionsForOwner({
       ownerId: user.sub,
       mirroredChildren: childrenMirroringConnections(db),
@@ -291,7 +284,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
         config.brand.name,
       ),
-      damConnectionOffered,
       toolApprovalOffered: featureOn("mcp-tool-approval"),
       mcpToolLister: connectionsBoot.mcpToolLister,
       newAgentProvider: async () => {
@@ -499,23 +491,17 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
     });
     const provisioning = assistantProvisioningGuard();
-    const assistantOn = featureOn("dambledore");
-    const {
-      assistants,
-      ensure: ensureAssistant,
-      optIn: assistantOptIn,
-    } = composeAssistantsForOwner({
+    const { assistants, ensure: ensureAssistant } = composeAssistantsForOwner({
       db,
       owner: user.sub,
       assistantName: config.brand.assistantName,
       brandName: config.brand.name,
-      enabled: assistantOn,
       admitted: () => isTermsAccepted(user.sub),
       agentOf: (agentId) => agentsRepo.getLive(agentId, user.sub),
       agents,
       gettingStarted,
       firstResultLock: assistantFirstResultLock,
-      damConnection: () => connections.ensureDamConnection({ platform: true }),
+      damConnection: () => connections.ensureDamConnection(),
     });
     const securityCheckOn = featureOn("security-check");
     /* UNIT_BOUNDARY_DESCRIPTION: whether a person is asking for themselves. Only then does a switch give or take away a Schedule: an API key, a key bound to some agents and an editor acting on an owner's Agent may write the flag, and nothing follows from it. */
@@ -802,9 +788,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       }
     };
 
-    /* UNIT_BOUNDARY_DESCRIPTION: the assistant is on for everyone who has not turned it off, so a person's first request gives them one — once, and never again after they delete theirs. It runs behind the replica's guard and is never awaited: a create takes as long as it takes, the person's page is answered without it, and the UI picks the Agent up from the agents live hint. An install pinned off pays nothing at all, and one that offers it reads the person's record first, which is one indexed read for anyone who already has it. A request from an API key or from an Agent's own credentials is not a person arriving, so it gives nothing. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the assistant is on for everyone, so a person's first request gives them one — once, and never again after they delete theirs. It runs behind the replica's guard and is never awaited: a create takes as long as it takes, the person's page is answered without it, and the UI picks the Agent up from the agents live hint. It reads the person's record first, which is one indexed read for anyone who already has it. A request from an API key or from an Agent's own credentials is not a person arriving, so it gives nothing. */
     const provisionAssistant = (): void => {
-      if (config.featureModes.dambledore === "off") return;
       if (
         user.keyId !== undefined ||
         user.agentIds !== "*" ||
@@ -819,7 +804,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       });
     };
 
-    /* UNIT_BOUNDARY_DESCRIPTION: the security check follows the assistant. When the platform makes a person's assistant again, by the switch or by the onboarding reset, the check they have on moves to the new Agent, since its Schedule went with the old one. A failure is logged, not raised: the assistant itself was made. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the security check follows the assistant. When the onboarding reset makes a person's assistant again, the check they have on moves to the new Agent, since its Schedule went with the old one. A failure is logged, not raised: the assistant itself was made. */
     const securityCheckFollowsAssistant = async (): Promise<void> => {
       try {
         if (await securityCheckOn()) await securityChecks.ensure();
@@ -828,18 +813,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           `[security-check] ${user.sub}: could not follow the assistant: ${(err as Error).message}\n`,
         );
       }
-    };
-
-    /* UNIT_BOUNDARY_DESCRIPTION: the switch itself is the ask, so this makes the assistant whenever the person has none under that name. */
-    const optInToAssistant = async () => {
-      if (
-        user.keyId !== undefined ||
-        user.agentIds !== "*" ||
-        user.actingEditor !== undefined
-      )
-        return;
-      await assistantOptIn();
-      await securityCheckFollowsAssistant();
     };
 
     const ctx: ApiContext = {
@@ -980,7 +953,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
       },
       provisionAssistant,
-      optInAssistant: optInToAssistant,
       e2eEnabled: config.e2eEnabled,
       featureModes: config.featureModes,
       telemetryBackend: telemetryReader !== null,

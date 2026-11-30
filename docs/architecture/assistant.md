@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-11-25
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -15,22 +15,19 @@ An Agent they made under the name is never adopted as the assistant either — i
 
 ## Provisioning
 
-The install decides whether people get one at all through the `dambledore` [feature](features.md), which follows the chart's `featureDefault` like every other feature and is named only when an install wants another answer: `off` gives nobody one, `user` leaves the person's switch, and `on` gives one to everyone.
-It is the one feature **on by default** (rollout, 2026-11-10): in `user` a person who has stored no choice gets one, and their switch in Settings › Experimental features turns it off.
-So an existing account gets one at its next request, as a new one does — the switch is the way to decline, not to ask.
-Until a person has it on, nothing of theirs exists: no record, no Agent, no provisioning.
-Turning the mode or the flag off later deletes nothing — the Agent stays in their list, theirs to use and to delete — and only hides the greeting, the landing and the reset ([where it appears](#where-it-appears)).
+Every person gets one: the assistant is not a [feature](features.md), and no install mode and no switch decide it.
+An existing account gets one at its next request, as a new one does.
+Deleting the Agent deletes it — it is theirs, to keep, rename or delete — and nothing makes another until they reset their onboarding ([where it appears](#where-it-appears)).
 
-Where the switch is the ask, **the switch is the trigger**: turning the feature on makes Dammy for a person who has none, and a create that fails is reported to them with the switch left off, because the switch is the one place a failure has a person to tell.
-Deleting the platform's Agent and turning the feature off and on again gives them a new one; renaming it does not, since the record still names it and it is still theirs.
-An install that pins the feature `on` has no switch to offer, so it gives each person theirs at their first authenticated request the install admits — the same moment the [Getting Started](getting-started.md) checklist first meets them — and again after they accept the Terms of Use, since neither makes a new request context.
+**The first admitted request is the trigger**: it makes Dammy for a person who has none, at the first authenticated request the install admits — the same moment the [Getting Started](getting-started.md) checklist first meets them — and again after they accept the Terms of Use, since neither makes a new request context.
+Deleting the platform's Agent and resetting their onboarding gives them a new one; renaming it does not, since the record still names it and it is still theirs.
 A person who has not accepted the Terms of Use, or whose acceptance a closed sign-up refuses, gets nothing.
 A request made with an API key or with an Agent's own credentials is not a person arriving, so it creates nothing.
 
 No batch job provisions dormant accounts: an install of any age gives each person theirs the next time they sign in.
 
-A tiny per-owner **record** is what makes that request-time create happen once: it names the Agent the platform made, and it is what says the person was already given one, so an install that pins the feature on never undoes a delete on the next page load.
-Its cost is deliberate: an install pinned `off` reads nothing at all, and one that offers the feature pays the flags and one primary-key read of the record on every authenticated request, for a person who never wanted an assistant as much as for one who did.
+A tiny per-owner **record** is what makes that request-time create happen once: it names the Agent the platform made, and it is what says the person was already given one, so a request never undoes a delete.
+Its cost is deliberate: every authenticated request pays one primary-key read of the record, for a person who deleted their assistant as much as for one who never had it.
 The ceiling is that read per request; the upgrade path is a per-replica cache of the settled answer, dropped on the owner's own writes.
 The record is written *before* the Agent exists, settled by its primary key, and its compare-and-set on the Agent it names settles a later create — so concurrent callers of any of the three doors make one Agent between them, and a caller that loses the claim waits for the winner's Agent rather than making a second.
 Once the Agent is there, the record is marked ready, and a write that names a different Agent also starts the onboarding over on it.
@@ -49,17 +46,16 @@ An owner whose avatars are all seen has no avatar left to unlock, so nothing cel
 
 Everything.
 The assistant carries no reserved Permissions, no blocked operations and no special standing for Agent Editors: it is the owner's Agent, and [Agent Editors](agent-editors.md), Agent Permissions and the UI's controls are the ones any Agent has.
-The platform never acts on it alone either: an install never deletes a person's assistant, and turning the feature off leaves the Agent where it is.
+The platform never acts on it alone either: an install never deletes a person's assistant.
 
 ## Where it appears
 
 The record is the only thing that identifies it: the UI learns which Agent it is from the api-server and treats it as the assistant by that identity, so an Agent renamed, asleep or copied keeps being recognised.
 A person whose assistant has never been used lands in its chat rather than on Home; once it has been used, Home is where they land again.
-That answer is the record's own mark, set by the first Session that began after the person's last onboarding reset — and only while the install offers assistants — so an asleep assistant is decided without waking it, and an install that offers none writes nothing.
+That answer is the record's own mark, set by the first Session that began after the person's last onboarding reset, so an asleep assistant is decided without waking it.
 A Session that began before the reset does not count however late it is reported: a runtime that boots re-reports the Sessions it already had, and those are no use of a first-timer's assistant.
 Setting the mark is announced to the owner's open tabs, since a Session started in another tab, or a turn from a Slack or Telegram conversation, marks the assistant used without this tab having sent anything.
 A tab also keeps its own mark for a Session it just started, before the report lands, and that mark belongs to one onboarding: the reset's moment is part of the record, so a reset — the person's own, or another tab's — takes the mark away with it rather than leaving a tab that never greets them again.
-Nothing is asked of the server for a person the feature is off for.
 The [CurveBender notice](connection-presets.md#deployment-preset-curvebender) shows in the assistant's own chat as in any other Agent's: a chat is a chat, and the greeting no longer names the provider.
 
 ## Asking from where an error shows
@@ -68,7 +64,7 @@ Four surfaces where a failure meets a person offer the install's assistant as th
 The link is named for the assistant, *Ask <assistant name>*, and choosing it opens a new chat with that assistant in the same tab, with the failure already written in the composer: the Agent, the session or the schedule, the time, and the error's first line, then one sentence asking what happened and what the person can do about it.
 Nothing is sent, so asking about a failure costs no turn and no model call until the person sends the text themselves.
 It is offered to the owner of the Agent that failed and to nobody else: an Agent Editor has an assistant of their own, not this one, and the assistant's own chat never offers to ask itself.
-The link also waits for the record: a person the feature is off for, or whose record is not settled, sees the failure alone.
+The link also waits for the record: a person whose record is not settled sees the failure alone.
 The provider-failure card is left as it is — it names the provider and the outage, which is the answer already.
 A crash notice is a toast that would go away under the pointer; the one carrying the link does not time out, so the link can be reached and used with the keyboard before the notice is closed.
 
@@ -83,10 +79,10 @@ Under the message it offers five **ideas**, each labelled with the kind of work 
 A click puts the task's text in the composer and sends nothing: no turn, no model call, no token is spent until the person acts.
 The ideas outlive the greeting: once it is gone, every chat of the assistant's own has a collapsed **Try something new** row above the composer, without the idea the chat started from (the one whose text is in its first message), since the greeting's words are said once but a person starts a task on many days.
 
-Everything here is behind the `dambledore` feature and the record's own mark: the greeting is shown while the record says the assistant is unused, and it is that mark alone — not the count of Sessions the Agent holds — that decides, so an empty chat shows it again after a reset even though older Sessions exist.
+Everything here rests on the record's own mark: the greeting is shown while the record says the assistant is unused, and it is that mark alone — not the count of Sessions the Agent holds — that decides, so an empty chat shows it again after a reset even though older Sessions exist.
 The session report lags the Session that just started, so the chat needs the Agent's own answer too, and a Session appearing there sets the cached mark at once, which is why a New chat after the first message does not bring the greeting back.
 Until both answers are in, the chat shows neither the greeting nor the ordinary new-chat page — a blank rather than a page that would be taken back a moment later.
-A person the feature is off for, and any other Agent, open on the ordinary new-chat page, whose empty composer shows example prompts, one after another, in place of its placeholder ([chat-view](chat-view.md)); the greeting's first tasks and its placeholder replace those examples while it is shown.
+Any other Agent opens on the ordinary new-chat page, whose empty composer shows example prompts, one after another, in place of its placeholder ([chat-view](chat-view.md)); the greeting's first tasks and its placeholder replace those examples while it is shown.
 
 **What the agent receives.** The platform opened the conversation, so the assistant is told what it said: its `~/AGENTS.md` carries the greeting it opens with, the ideas it offers, and what to do about them — learn how the person works one task at a time, say what it could do for them, and remember what they tell it.
 It also carries the **onboarding rules** that take a picked idea to a first result: one small sample of the person's own work, at most three questions before the result, a default it names rather than a question, nothing to connect, what it learned shown before it is saved, and once saved an offer to do the task now.
@@ -128,8 +124,8 @@ It never offers to read the person's Slack: it reads only what the person sends 
 
 ## Starting it over
 
-The hidden Internal features page ([features](features.md)) ends with one **Onboarding progress** card, one button and one confirm: it restarts the person's [Getting Started](getting-started.md) checklist and, for a person the feature is on for, gives them a first open in their assistant too.
-There is no second button, and the reset is not refused for anyone: a person the feature is off for gets the checklist alone, and the assistant, its record and its use are left as they were.
+The hidden Internal features page ([features](features.md)) ends with one **Onboarding progress** card, one button and one confirm: it restarts the person's [Getting Started](getting-started.md) checklist and gives them a first open in their assistant too.
+There is no second button, and the reset is not refused for anyone.
 It is the person's own reset, scoped to the caller.
 Nothing is deleted — not the assistant, its sessions or its files.
 The Agent the record names is **reused**, its use forgotten, whether or not it was renamed since.
@@ -140,7 +136,7 @@ The checklist it starts over is a first-timer's from the first moment: the reset
 That task's character stays unlocked, as a first-timer's own is, so "every avatar locks again" holds for every avatar but the assistant's own.
 
 What it restores is the first open: the record says the assistant has never been used, so the greeting returns to an empty chat and the first landing routes the person into it again.
-The UI does not build that route itself — it fetches the record, the feature flags and the checklist again, releases the one-shot landing, and goes to the app's entry route, so the same landing logic decides, on fresh answers rather than the ones the cache held before the reset.
+The UI does not build that route itself — it fetches the record and the checklist again, releases the one-shot landing, and goes to the app's entry route, so the same landing logic decides, on fresh answers rather than the ones the cache held before the reset.
 The greeting rests on that mark alone, not on how many sessions the assistant holds, so an empty chat shows it even when older sessions exist; sending a message marks the assistant used and takes it away again.
 
 ## The security check
@@ -173,7 +169,7 @@ Turning the switch on again makes a Schedule only when the one the record names 
 Turning it off deletes that Schedule and the record, and the alert goes with them.
 An install that pins the feature on has no switch, so it gives each person the Schedule once, after their assistant exists; one they delete stays deleted, and a flag written off takes nothing away.
 An install that turns the feature off gives nobody one, whatever flag is written.
-The check follows the assistant: when the platform makes a person's assistant again, by its switch or by the onboarding reset, a check they have on is given to the new Agent.
+The check follows the assistant: when the platform makes a person's assistant again, by the onboarding reset, a check they have on is given to the new Agent.
 Giving and taking away run one at a time per person, so two requests never make two Schedules.
 
 **The platform checks nothing itself.**
@@ -239,6 +235,6 @@ The prefilled link is given only in the web app's chat, because chat platforms f
 ## Boundaries
 
 It holds no special standing: it knows what any Agent knows, with the access any Agent has.
-The one grant provisioning gives it is the install's own [Connection](connection-presets.md#platform-preset-this-install-itself), so it can drive the platform as its owner — a grant the platform makes whatever the flag that offers that Connection to people says; without that Connection it has only the access any Agent has.
+The one grant provisioning gives it is the install's own [Connection](connection-presets.md#platform-preset-this-install-itself), so it can drive the platform as its owner; without that Connection it has only the access any Agent has.
 It is proactive only through what its owner set up with it: a schedule it created runs on time, a Slack DM Bridge delivers there, and the [security check](#the-security-check) runs once its owner turned it on.
 Anything else it should know later, such as a team knowledge base, arrives as a grant or a capability, without changing provisioning or this page's guarantees.

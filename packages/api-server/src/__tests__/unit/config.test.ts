@@ -201,7 +201,6 @@ describe("agentsInstallSettings — what every agents module is built with", () 
     process.env.FEATURE_MODES = JSON.stringify({ "custom-avatars": "on" });
     expect(loadConfig().featureModes).toMatchObject({
       "custom-avatars": "on",
-      dambledore: "off",
     });
   });
 
@@ -234,7 +233,6 @@ describe("agentsInstallSettings — what every agents module is built with", () 
       "custom-avatars": "experimental",
     });
     expect(loadConfig().featureModes).toMatchObject({
-      dambledore: "user",
       "custom-avatars": "user",
     });
   });

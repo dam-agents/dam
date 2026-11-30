@@ -1,7 +1,5 @@
 import type { Brand, FeatureId } from "api-server-api";
 
-import { assistantFeatureRow } from "./assistant-feature-row.js";
-import { damConnectionFeatureRow } from "./dam-connection-feature-row.js";
 import { securityCheckFeatureRow } from "./security-check-feature-row.js";
 
 export interface FeatureRow {
@@ -57,8 +55,6 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Choose for each agent what it may do with the tools of an MCP connection: call a tool at once, call it only after someone approves the call, or not at all.",
     },
-    damConnection: damConnectionFeatureRow(brand),
-    dambledore: assistantFeatureRow(brand),
     "security-check": securityCheckFeatureRow(brand),
   };
 }
