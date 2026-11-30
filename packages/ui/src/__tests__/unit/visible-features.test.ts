@@ -11,26 +11,25 @@ import {
 describe("the features Settings offers", () => {
   // TEST_SCENARIO: nothing is offered until the install has answered.
   test("offers nothing before the install answers", () => {
-    expect(isFeatureOffered("custom-avatars", undefined)).toBe(false);
+    expect(isFeatureOffered("dambledore", undefined)).toBe(false);
     expect(offeredFeatures("experimental", undefined)).toEqual([]);
   });
 
   // TEST_SCENARIO: a feature the install pins on or off is hidden; one left to each user, or omitted, is offered.
   test("hides a feature the install pins", () => {
     const install = (mode?: "off" | "user" | "on") => ({
-      features: mode ? { "custom-avatars": mode } : {},
+      features: mode ? { dambledore: mode } : {},
     });
-    expect(isFeatureOffered("custom-avatars", install())).toBe(true);
-    expect(isFeatureOffered("custom-avatars", install("user"))).toBe(true);
-    expect(isFeatureOffered("custom-avatars", install("on"))).toBe(false);
-    expect(isFeatureOffered("custom-avatars", install("off"))).toBe(false);
+    expect(isFeatureOffered("dambledore", install())).toBe(true);
+    expect(isFeatureOffered("dambledore", install("user"))).toBe(true);
+    expect(isFeatureOffered("dambledore", install("on"))).toBe(false);
+    expect(isFeatureOffered("dambledore", install("off"))).toBe(false);
   });
 
   // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch.
   test("splits the switches by level", () => {
     const install = {
       features: {
-        "custom-avatars": "off",
         dambledore: "off",
         "slack-owner-requests": "off",
         environments: "user",
@@ -39,13 +38,11 @@ describe("the features Settings offers", () => {
     } as const;
     expect(offeredFeatures("experimental", install)).toEqual([]);
     expect(offeredFeatures("internal", install)).toContain("environments");
-    expect(offeredFeatures("internal", install)).not.toContain(
-      "custom-avatars",
-    );
+    expect(offeredFeatures("internal", install)).not.toContain("dambledore");
     expect(
       offeredFeatures("experimental", {
-        features: { "custom-avatars": "user" },
+        features: { dambledore: "user" },
       }),
-    ).toContain("custom-avatars");
+    ).toContain("dambledore");
   });
 });

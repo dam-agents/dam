@@ -24,7 +24,6 @@ import { featureRegistrySchema } from "./schemas.js";
 export const FEATURES = featureRegistrySchema.parse({
   "advanced-connections": { level: "internal", issue: 6909, since: "v0.3.3" },
   processes: { level: "internal", issue: 6910, since: "v0.3.3" },
-  "custom-avatars": { level: "experimental", issue: 6907, since: "v0.3.3" },
   environments: { level: "internal", issue: 6911, since: "v0.3.3" },
   hermes: { level: "internal", issue: 6912, since: "v0.3.3" },
   "github-enterprise-hosts": {

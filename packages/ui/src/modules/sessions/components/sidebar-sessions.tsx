@@ -23,7 +23,10 @@ import {
   activitySessionKey,
   filterActivitySessions,
 } from "../../home/lib/activity-sessions.js";
-import { provisionalSessionView } from "../api/queries.js";
+import {
+  provisionalSessionView,
+  useListedRepositories,
+} from "../api/queries.js";
 import { useSessionPinActions, useSessionPins } from "../api/session-pins.js";
 import { useOpenSession } from "../hooks/use-open-session.js";
 import { useReturnToAllAgents } from "../hooks/use-return-to-all-agents.js";
@@ -32,6 +35,7 @@ import {
   setAgentSessionFilter,
   useAgentSessionFilter,
 } from "../lib/agent-session-filters.js";
+import type { ListedRepositories } from "../lib/listed-repositories.js";
 import { SIDEBAR_SESSION_ROW_CLASS } from "../lib/sidebar-session-row.js";
 import { RenameSessionDialog } from "./rename-session-dialog.js";
 import { SessionRow } from "./session-row.js";
@@ -153,6 +157,10 @@ function AllAgentsSessions({
     (item) => !pinnedKeys.has(item.id),
   );
   const visible = matching.slice(0, shown);
+  const repositoriesOf = useListedRepositories(
+    [...pinned, ...visible].map((item) => item.session),
+    agents,
+  );
   const row = (item: AgentActivitySession, isPinned: boolean) => (
     <AllAgentsSessionRow
       key={item.id}
@@ -168,6 +176,7 @@ function AllAgentsSessions({
       }}
       active={item.id === openSessionKey}
       conversation={conversationOf(item.session)}
+      repositories={repositoriesOf(item.session)}
       onRename={(session) =>
         setRenaming({ agentId: item.session.agentId, session })
       }
@@ -261,6 +270,7 @@ function AllAgentsSessionRow({
   onTogglePin,
   active,
   conversation,
+  repositories,
   onRename,
   onOpen,
 }: {
@@ -269,11 +279,15 @@ function AllAgentsSessionRow({
   onTogglePin: () => void;
   active: boolean;
   conversation: string | undefined;
+  repositories: ListedRepositories;
   onRename: (session: SessionView) => void;
   onOpen: () => void;
 }) {
   const actions = useSessionRowActions(item.session.agentId, onRename);
-  const session = provisionalSessionView(item.session);
+  const session = {
+    ...provisionalSessionView(item.session),
+    ...(repositories && { repositories }),
+  };
   return (
     <SessionRow
       session={session}

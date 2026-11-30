@@ -1,6 +1,6 @@
 # Agent changes
 
-Last verified: 2026-10-29
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -73,6 +73,7 @@ Its state is not frozen with it: while someone watches the sessions list, the ru
 A merged pull request is not read again: nothing changes it any more.
 
 The sessions list carries this record as badges of the repositories a Session has a pull request in, each with its number, wherever the clone is — `/tmp` included.
+The sidebar's All agents rows carry the same badges while their Agent is awake, read from its own list; a sleeping Agent's rows carry none (see [home feed](home-feed.md#pinned-sessions)).
 A repository the Session only committed in shows no badge: the tools an agent runs commit in repositories of their own too, so a badge without a pull request tells the user nothing.
 Each pull request shows once, as `<repository> #<number>`: two clones a Session pushed one branch from link the same one, and its badge stands for the clone the Session edited last; the clone means nothing to the user, so a badge never names it.
 A badge's color follows its pull request's state, the way Claude Code colors its pull request indicator: gray for a draft, yellow while review is pending, green once approved, red for changes requested, purple once merged.

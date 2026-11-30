@@ -22,10 +22,6 @@ import {
   createAgentService,
   type AgentService,
 } from "./services/agent-service.js";
-import {
-  createAvatarUploader,
-  type AvatarUploader,
-} from "./infrastructure/avatar-upload-client.js";
 
 export interface AgentModuleOptions {
   buildTrpc: (host: string) => TrpcClient;
@@ -48,15 +44,6 @@ export function composeAgentModule(opts: AgentModuleOptions): AgentModule {
   const createModelsService = (host: string): AgentModelsService =>
     createAgentModelsService({ trpc: opts.buildTrpc(host) });
 
-  const createUploader = (host: string): AvatarUploader =>
-    createAvatarUploader({
-      host,
-      getToken: async () => {
-        const token = await opts.tokenProvider.getValidAccessToken(host);
-        return token.ok ? token.value : null;
-      },
-    });
-
   const shared = {
     compatService: opts.compatService,
     configService: opts.configService,
@@ -66,7 +53,7 @@ export function composeAgentModule(opts: AgentModuleOptions): AgentModule {
     ...shared,
     createAgentModelsService: createModelsService,
   };
-  const withIdentity = { ...withModels, createAvatarUploader: createUploader };
+  const withIdentity = withModels;
 
   const parent = new Command("agent").description(
     "Address Agents by name or ID",
@@ -80,7 +67,6 @@ export function composeAgentModule(opts: AgentModuleOptions): AgentModule {
     ...shared,
     createTemplateService: opts.templateService,
     createTrpcClient: opts.buildTrpc,
-    createAvatarUploader: createUploader,
     createKitService: opts.kitService,
   };
   parent.addCommand(buildCreateCommand(createDeps));

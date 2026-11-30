@@ -1,6 +1,6 @@
 # Per-user resource budgets
 
-Last verified: 2026-11-13
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -11,7 +11,7 @@ No owner's demand touches another owner's agents.
 A Budget limits compute and storage only; model spend has its own per-user Spend Ceiling ([spend-limits](spend-limits.md#spend-ceiling)).
 
 Enforcement lives in the **controller and the owner's runner, at the start of a machine**.
-The reconciler is the single actuator that brings an agent's machine up, so every wake path — UI, ACP/terminal/SSH relays, channels, the scheduler, or a bare annotation stamp — converges on one admission that no api-server code path can bypass.
+The reconciler is the single actuator that brings an agent's machine up, so every wake path — UI, ACP/terminal/SSH relays, channels, the scheduler, or a bare activity stamp — converges on one admission that no api-server code path can bypass.
 The api-server's role is legibility: it translates the controller's refusal into a typed, immediate error and serves the visibility surface.
 (Kubernetes offers no native per-user primitive here: `ResourceQuota` is namespace-scoped and all agents share one namespace.)
 
@@ -30,7 +30,7 @@ Each pool carries a level, warning from 75% and critical from 90%, defined once 
 ## The pool
 
 Install-wide defaults live in `virtualization.runner`.
-A **UserBudget** row overrides them for one user (a custom resource before the store's switch):
+A **UserBudget** row overrides them for one user (a custom resource on an install that has not switched its authority):
 
 ```yaml
 # control.user_budgets — one row per owner subject
@@ -45,11 +45,11 @@ Every field but `owner_sub` is optional, and each falls back on its own: `memory
 The key makes one-budget-per-user structural (a second row is a primary-key collision), and the schema validates quantities, so a malformed pool is rejected rather than silently parsed to zero.
 A budget with no override does not exist; a row written outside the platform carries no invented audit time.
 UserBudgets are operator-managed; there is no self-service path.
-A platform operator ([security-and-credentials](security-and-credentials.md#identity)) lists, sets, changes and removes them in the Operator tab of Settings or with `dam budget`, with no cluster access; `kubectl` and GitOps still work.
-The api-server writes the budget row for them, and the controller reads it from the store it reconciles from — the `control.user_budgets` row after the switch, the custom resource before it — so the controller enforces the one record the api-server owns.
+A platform operator ([security-and-credentials](security-and-credentials.md#identity)) lists, sets, changes and removes them in the Operator tab of Settings or with `dam budget`, with no cluster access; on an install that has not switched, `kubectl` and GitOps reach the custom resource instead.
+The api-server writes the budget row for them, and the controller reads it from the store it reconciles from — the `control.user_budgets` row, or the custom resource on an install that has not switched — so the controller enforces the one record the api-server owns.
 A new budget names its user by email, which the api-server looks up in Keycloak; an existing one can also be named by the user's id, so a typo never creates a budget for nobody.
-A change sets only the fields it names, a field taken back to the default is dropped from the spec, and a budget left with no field is deleted.
-Each write records the operator and the time on the UserBudget's annotations (`agent-platform.ai/budget-set-by`, `agent-platform.ai/budget-updated-at`), and the api-server logs it with the sizes before and after (`budgets.user_budget_changed`); a budget written with `kubectl` has no such record and shows as set outside the platform.
+A change sets only the fields it names, a field taken back to the default is cleared from the row, and a budget left with no field is deleted.
+Each write records the operator and the time in the row's own columns (`set_by_sub`, `operator_updated_at`), and the api-server logs it with the sizes before and after (`budgets.user_budget_changed`); a row written outside the platform has no such record and shows as set outside the platform.
 The list is found, sorted and paged by the api-server, so the screen asks for one page at a time and the identity directory is asked for that page's emails alone; a search by part of an email asks Keycloak which users match.
 Role-based budgets and approval flows are out of scope — when they arrive, richer policy in the api-server will *materialize* its results as UserBudget rows, and the controller's contract stays a dumb numeric invariant.
 
@@ -62,7 +62,7 @@ Different owners' agents reconcile in parallel, so a VM runner that hangs holds 
 The exception is a runner roll: its install-wide lock is held across runner calls while it decides, so during a release that rolls runners a hung runner can hold every worker that reaches the roll ([#4939](https://github.com/dam-agents/dam/issues/4939) narrows it).
 A name the agent cache does not hold yet is not queued at all, so no agent is ever on two workers at once; the cache's own add for it queues it once it lands.
 The owner label is set at create and never changes, which keeps an agent on one worker for its whole life.
-Each worker orders its queue: a change a person is waiting on — a wake bumping last-activity, a new Agent, a spec or annotation edit, a pod or machine moving — goes ahead of background re-checks (the startup list after a controller restart, the drift sweep, the retry and memory ticks, the controller's own status writes echoing back), so a wake waits behind at most the reconcile its worker is already running, never behind the whole fleet.
+Each worker orders its queue: a change a person is waiting on — a wake bumping last-activity, a new Agent, a definition or signal write, a pod or machine moving — goes ahead of background re-checks (the startup list after a controller restart, the drift sweep, the retry and memory ticks, the controller's own status writes echoing back), so a wake waits behind at most the reconcile its worker is already running, never behind the whole fleet.
 What the workers share across owners is serialized where it is decided: the runner roll's place count takes one install-wide lock, and every worker draws on the one Kubernetes client rate limiter, so more workers add no API throughput.
 
 A machine the runner refuses for the owner's memory (`MachineOutOfCapacity`) is **parked**: its gateway is scaled to zero and the Agent reads `Ready=False, reason=OverBudget`, carrying the controller's own sentence — how much of the owner's memory is in use and how much more this start needs.
@@ -153,7 +153,7 @@ A scheduled fire on an over-budget agent records a failed fire; the trigger even
 The fail-fast is a **heuristic**, not a raw condition read: a parked agent keeps its `OverBudget` condition standing, and the condition doesn't say which wake attempt it applies to — so a fresh wake's first poll would otherwise see the *previous* attempt's denial and fail a start that room now permits.
 The wake therefore treats `OverBudget` as its own denial only when it *observed the condition appear* during its own poll (the controller ruled on this attempt), or once a short grace window (~10s, comfortably above the informer-driven reconcile latency) passes with the refusal still standing.
 A stale denial inside the grace rides through to the reconcile of the wake's activity bump, which admits or re-denies well within the window.
-Deliberately local to the api-server: the alternative — echoing the denied activity value through the Agent status — buys exactness at the price of a CRD schema field and a cross-component contract, which this failure mode doesn't warrant.
+Deliberately local to the api-server: the alternative — echoing the denied activity value through the Agent's observations — buys exactness at the price of a store column and a cross-component contract, which this failure mode doesn't warrant.
 
 ## Freeing room
 

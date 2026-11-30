@@ -1,6 +1,6 @@
 # Schedules
 
-Last verified: 2026-11-27
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -42,7 +42,7 @@ When a fire is due:
 
 1. The api-server inserts a `trigger` event into the Agent's runtime outbox in the same transaction that bumps the Agent's version, then signals the delivery worker.
    The fire is durable from this point; a recurring schedule re-arms once the commit succeeds; a failed commit is retried by the queue, then by the reconcile.
-2. The api-server pokes the Agent's activity annotation so the reconciler scales a hibernated Agent up.
+2. The api-server pokes the Agent's activity so the reconciler scales a hibernated Agent up.
    The poke never waits on readiness; a poke that errors is recorded as a failed fire on the schedule's status (a [one-time schedule](#one-time-schedules) excepted), but the committed event still delivers if the Agent comes `Ready` within its TTL.
 3. The delivery worker pushes the event over the runtime channel's `applyState` — only once the Agent is `Ready`.
    A waking Agent picks pending events up on its boot-time `hello` catch-up.
@@ -53,7 +53,7 @@ When a fire is due:
    **A fire carrying a Precheck settles earlier — the moment the handler accepts it** — and decides afterwards: the handler runs inside the delivery call, and a check may run for minutes ([runtime delivery](runtime-delivery.md#event-lifecycle)).
 
 A fire on an Agent created from a [starter kit](starter-kits.md#concepts) whose onboarding is still pending is **held** before step 1: no event is inserted, the next occurrence is computed and armed as usual, and the schedule's last result reads `held: onboarding not complete`, which the schedules page shows as held rather than failed.
-The hold reads the Agent's onboarding annotation and lifts the moment the mark lands.
+The hold reads the Agent's onboarding record and lifts the moment the mark lands.
 A fire whose payer is at a [spend limit or the Spend Ceiling](spend-limits.md#unattended-work) is held the same way, reading `held: spend limit reached for today` or `held: spend ceiling reached for today`.
 That check runs once the fire's provider Connection is chosen, so a limit on that Connection counts as well.
 

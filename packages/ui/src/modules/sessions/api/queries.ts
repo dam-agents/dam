@@ -2,6 +2,7 @@ import {
   type InfiniteData,
   skipToken,
   useInfiniteQuery,
+  useQueries,
   useQuery,
 } from "@tanstack/react-query";
 import type { SessionListCursor, SessionListQuery } from "agent-runtime-api";
@@ -19,13 +20,22 @@ import { useMemo, useSyncExternalStore } from "react";
 import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
 import { trpc } from "../../../trpc.js";
+import type { AgentView } from "../../../types.js";
 import {
   untilAgentOperable,
   useAgentLacksLiveUpdates,
+  useOperableAgentIds,
 } from "../../agents/api/queries.js";
 import { askAgainWhenReady } from "../../agents/lib/agent-start.js";
 import { markAssistantUsed } from "../../assistants/api/assistant-state.js";
 import { isUnreadSession } from "../../home/lib/unread.js";
+import {
+  type ListedRepositories,
+  planRepositoryLookups,
+  repositoriesOf,
+  type SessionRef,
+  sessionRefKey,
+} from "../lib/listed-repositories.js";
 import { nextSessionCursor } from "../lib/sidebar-session-window.js";
 import {
   findAgentSession,
@@ -421,4 +431,47 @@ export function useProvisionalSessions(
         : undefined,
     [data, isError, enabled],
   );
+}
+
+const FIRST_PAGE: SessionListQuery = { limit: SESSION_PAGE_SIZE };
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the pull requests of the sidebar's All agents
+ * rows, read from each awake Agent's own Session list, so a row shows the
+ * badges its agent view shows. A sleeping Agent's rows read as none, and it
+ * is never asked.
+ */
+export function useListedRepositories(
+  rows: readonly SessionRef[],
+  agents: readonly AgentView[],
+): (row: SessionRef) => ListedRepositories {
+  const awake = useOperableAgentIds(agents);
+  const askFirst = planRepositoryLookups(rows, awake, new Map()).agents;
+  const firstPages = useQueries({
+    queries: askFirst.map((agentId) => ({
+      queryKey: acpSessionsKeys.query(agentId, FIRST_PAGE),
+      queryFn: async () =>
+        (await listAgentSessionPage(agentId, FIRST_PAGE)).sessions,
+      staleTime: 5_000,
+      retry: false,
+    })),
+    combine: (results) =>
+      new Map(askFirst.map((id, i) => [id, results[i]?.data] as const)),
+  });
+  const askEach = planRepositoryLookups(rows, awake, firstPages).sessions;
+  const lookedUp = useQueries({
+    queries: askEach.map((row) => ({
+      queryKey: acpSessionsKeys.session(row.agentId, row.sessionId),
+      queryFn: () => findAgentSession(row.agentId, row.sessionId),
+      staleTime: 5_000,
+      retry: false,
+    })),
+    combine: (results) =>
+      new Map(
+        askEach.map(
+          (row, i) => [sessionRefKey(row), results[i]?.data] as const,
+        ),
+      ),
+  });
+  return (row) => repositoriesOf(row, awake, firstPages, lookedUp);
 }

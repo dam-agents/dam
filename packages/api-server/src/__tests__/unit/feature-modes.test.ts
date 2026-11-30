@@ -25,7 +25,6 @@ describe("feature modes", () => {
       modes: {
         processes: "user",
         "advanced-connections": "user",
-        "custom-avatars": "on",
         environments: "user",
         hermes: "user",
         "github-enterprise-hosts": "user",
@@ -41,7 +40,6 @@ describe("feature modes", () => {
     expect(await service.flags()).toMatchObject({
       processes: true,
       dambledore: false,
-      "custom-avatars": true,
       "advanced-connections": false,
     });
   });
@@ -59,7 +57,6 @@ describe("feature modes", () => {
         modes: {
           processes: "user",
           "advanced-connections": "user",
-          "custom-avatars": "user",
           "github-enterprise-hosts": "user",
           environments: "user",
           hermes: "user",

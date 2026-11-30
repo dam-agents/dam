@@ -1,6 +1,6 @@
 # Home feed
 
-Last verified: 2026-11-25
+Last verified: 2026-11-30
 
 Home answers one question: what has happened since you last looked, and what still needs you.
 It is the first surface a user sees, and the only one that spans every Agent they own — including the ones that are asleep.
@@ -29,7 +29,7 @@ Both use the same row id, so a client that engages later joins the row and it ke
 The runtime reports the end of every permission request it held, watched or not: an answer settles the row on the verdict the harness actually got — the runtime accepts one answer, so it, not the path that wrote the row, decides what the record says — and a request it dropped unanswered — its ten-minute wait ran out, or the session was reset ([sessions](sessions.md)) — expires it.
 The end can arrive before the row: the relay forwards a prompt before it records it, so a session that resets in between leaves an end with nothing to settle.
 Such an end settles the request's row all the same, which keeps a late write from turning a request that is over into a decision Home still offers.
-**Live agent state** says which Agents are awake right now, and comes from the same Agent watch that feeds every other surface.
+**Live agent state** says which Agents are awake right now, and comes from the same view of the fleet that feeds every other surface.
 **Sessions** come from the attention record — a per-owner, server-side account of the sessions that have asked for attention.
 
 The record exists because the Agent cannot answer for itself.
@@ -73,7 +73,11 @@ One click asks for at most five pages, while the button says it is looking; then
 The sidebar lists Agents in one **manual order** the user changes, in All agents, by drag and drop or with Alt+Up and Alt+Down, oldest created first until they do.
 An Agent the order does not name yet, a new Agent, joins the foot of the list, and neither a click nor activity moves an Agent.
 Every Agent is listed, awake or asleep; nothing folds away.
-An Agent's row shows a blue dot when one of its Sessions is unread in the record or in its own list already loaded, and a filter mark while its session filter is on; its hover actions are **New session**, **Agent settings**, which opens the Agent's settings in a modal over the current view, and a ⋮ menu with Add to Slack channel or Telegram chat only where the installation has them.
+An Agent's row shows a blue dot when one of its Sessions is unread in the record or in its own list already loaded, and a filter mark while its session filter is on; its hover actions are **New session** and the **Agent actions** ⋮ menu.
+The menu holds Rename, Add to Slack channel and Add to Telegram chat where the installation has them, then Add editors and **Agent settings**, which opens the Agent's settings in a modal over the current view, then Delete, or Leave for an Agent Editor.
+An item the viewer's Agent Permissions do not allow is hidden; Agent settings always shows.
+A Shared with me row has the same menu, and New session only for a viewer who may start one.
+A Delete or a Leave closes the Agent's settings modal and moves its chat to Home; any other view stays as it is.
 A move stores the whole list as the user sees it, so the Agents the user did not touch keep their places too.
 The api-server keeps the order per user, so it follows the user to every browser, and drops an Agent's entry when the Agent is deleted.
 The order is only a list of ids: it never decides that an Agent exists, and an id that names nothing shows nothing.
@@ -238,6 +242,8 @@ In the sidebar, pinned Sessions show in a **Pinned** section above the Sessions 
 All agents shows every pin the record holds a row for; an agent view shows that Agent's pins, from its own list when the record holds none, as on a Shared Agent.
 Pinned is ordered by last activity, newest first, as Sessions is; the filter never hides a pin, there is no View more, and the section is hidden while it has no row.
 A pinned row looks and acts like any other Session row; its menu offers Unpin session where others offer Pin session, and a pin or an unpin shows at once.
+In All agents, a row's pull request badges come from its Agent's own list, and only while that Agent is awake: the Agent is asked for its first page, and once more for each row that page does not hold.
+A sleeping Agent is never asked, so its rows show no badges until it wakes.
 
 ## Lifetime
 

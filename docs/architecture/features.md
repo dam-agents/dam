@@ -10,7 +10,7 @@ Every feature has a **level**, set in the contract beside its id.
 An **experimental feature** is one any person may try.
 The test is whether it is fine for a normal user to turn it on today.
 Its switch is under Settings › Experimental features, a tab everyone sees, and the install gives it a mode.
-The experimental features are custom avatars (an emoji or an uploaded image as an Agent's avatar; see [agent-avatars](agent-avatars.md#custom-avatars)), owner requests in Slack (a card in the owner's Slack DM when an Agent needs the owner's answer, which an addressed Slack turn waits for; the person also switches it with `/platform approvals on` and `off`; see [owner requests in Slack](slack-owner-requests.md#rollout)) and the assistant (the ordinary Agent the platform makes for a person under its brand's assistant name; see [assistant](assistant.md)).
+The experimental features are owner requests in Slack (a card in the owner's Slack DM when an Agent needs the owner's answer, which an addressed Slack turn waits for; the person also switches it with `/platform approvals on` and `off`; see [owner requests in Slack](slack-owner-requests.md#rollout)) and the assistant (the ordinary Agent the platform makes for a person under its brand's assistant name; see [assistant](assistant.md)).
 
 An **internal feature** is one the team is still trying out, and most of them will not stay as they are.
 Its switch is on the Internal features page, which no navigation lists: only its address, `/settings/internal`, opens it.

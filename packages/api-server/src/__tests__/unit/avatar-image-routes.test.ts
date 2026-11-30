@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An owner uploads a JPG or PNG as an agent's avatar. The api-server crops it to a 512 px square PNG, stores it under the hash of that PNG, and answers the avatar value for the Agent spec. Anyone can read it back by that id, since an <img> sends no token. Other formats and files over 2 MB are refused. An image no Agent names is swept once it is a day old.
+// TEST_OVERVIEW: An operator uploads a JPG or PNG as a login page testimonial's photo. The api-server crops it to a 512 px square PNG, stores it under the hash of that PNG, and answers that id for the testimonial to name. Anyone can read it back by that id, since an <img> sends no token. Other formats and files over 2 MB are refused. An image no testimonial names is swept once it is a day old.
 import { Hono } from "hono";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import {
   sweepAvatarImages,
 } from "../../modules/agents/infrastructure/avatar-image-routes.js";
 
-function world(scopes = ["agents:manage"]) {
+function world(isOperator = true) {
   const saved = new Map<string, Buffer>();
   const images: AvatarImages = {
     save: async (id, png) => void saved.set(id, png),
@@ -19,7 +19,11 @@ function world(scopes = ["agents:manage"]) {
   const routes = createAvatarImageRoutes(images);
   const app = new Hono<{ Variables: ApiVariables }>();
   app.use("*", async (c, next) => {
-    c.set("user", { sub: "u1", scopes } as never);
+    c.set("user", {
+      sub: "u1",
+      scopes: ["agents:manage"],
+      isOperator,
+    } as never);
     await next();
   });
   app.route("/api/public/avatars", routes.serve);
@@ -44,10 +48,10 @@ describe("avatar image routes", () => {
     const { app, upload } = world();
     const res = await upload(await jpeg(900, 300));
     expect(res.status).toBe(200);
-    const { avatar } = (await res.json()) as { avatar: string };
-    expect(avatar).toMatch(/^image:[0-9a-f]{64}$/);
+    const { id } = (await res.json()) as { id: string };
+    expect(id).toMatch(/^[0-9a-f]{64}$/);
 
-    const read = await app.request(`/api/public/avatars/${avatar.slice(6)}`);
+    const read = await app.request(`/api/public/avatars/${id}`);
     expect(read.headers.get("content-type")).toBe("image/png");
     const meta = await sharp(Buffer.from(await read.arrayBuffer())).metadata();
     expect(meta).toMatchObject({ format: "png", width: 512, height: 512 });
@@ -71,9 +75,9 @@ describe("avatar image routes", () => {
     expect(saved.size).toBe(0);
   });
 
-  // TEST_SCENARIO: a token without agents:manage cannot store an image, and an unknown id reads as not found.
-  it("needs agents:manage and answers 404 for unknown ids", async () => {
-    const { app, upload } = world(["agents:read"]);
+  // TEST_SCENARIO: only an operator may store an image, because only an operator edits the testimonials that name one; an unknown id reads as not found.
+  it("needs the operator role and answers 404 for unknown ids", async () => {
+    const { app, upload } = world(false);
     expect((await upload(await jpeg(10, 10))).status).toBe(403);
     const read = await app.request(`/api/public/avatars/${"0".repeat(64)}`);
     expect(read.status).toBe(404);
@@ -81,8 +85,8 @@ describe("avatar image routes", () => {
 });
 
 describe("sweepAvatarImages", () => {
-  // TEST_SCENARIO: only the image ids that Agent specs name are kept, characters and emoji are ignored, and only images older than a day are eligible, so an upload not yet saved onto a spec survives.
-  it("keeps the images agents name and sweeps day-old others", async () => {
+  // TEST_SCENARIO: only the image ids the saved testimonials name are kept, and only images older than a day are eligible, so an upload not yet saved onto a testimonial survives.
+  it("keeps the images testimonials name and sweeps day-old others", async () => {
     const id = "a".repeat(64);
     const calls: [readonly string[], Date][] = [];
     const now = Date.parse("2026-10-14T12:00:00Z");
@@ -92,7 +96,7 @@ describe("sweepAvatarImages", () => {
         load: async () => null,
         sweep: async (keep, before) => (calls.push([keep, before]), 0),
       },
-      [`image:${id}`, "lens", "emoji:🦊", undefined],
+      [id],
       now,
     );
     expect(calls).toEqual([[[id], new Date("2026-10-13T12:00:00Z")]]);
