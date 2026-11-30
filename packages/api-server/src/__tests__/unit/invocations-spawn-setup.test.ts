@@ -639,8 +639,8 @@ describe("the spawn endpoint", () => {
     { id: "codex", spec: { harness: "codex", providers: ["openai"] } },
   ];
 
-  // TEST_SCENARIO: the driver holds the platform connection with a scope of its own, so its gateway sends its own key. A target that took that grant would get the connection's own key, the owner's full access, so it is not among the grants the driver may pass on: "parent" leaves it out, and a named list that asks for it names a grant the spawn's attenuation check finds the driver does not pass, and refuses.
-  test("a grant the driver holds with a scope of its own is not passed on", async () => {
+  // TEST_SCENARIO: the driver holds the platform connection with a scope of its own. It may pass that grant on like any other, by "parent" or by name: the target is created with the driver's scope and a key of its own, so it never holds the connection's own key.
+  test("a grant the driver holds with a scope of its own is passed on like any other", async () => {
     const { app, spawned } = makeApp(catalog);
 
     const all = await app.request(
@@ -649,7 +649,7 @@ describe("the spawn endpoint", () => {
     );
     expect(all.status).toBe(201);
     expect(spawned[0]).toMatchObject({
-      driverGrantIds: ["conn-litellm", "conn-ghe"],
+      driverGrantIds: ["conn-litellm", "conn-ghe", "conn-dam"],
     });
 
     await app.request(
@@ -658,7 +658,7 @@ describe("the spawn endpoint", () => {
     );
     expect(spawned[1]).toMatchObject({
       connections: ["conn-dam"],
-      driverGrantIds: ["conn-litellm", "conn-ghe"],
+      driverGrantIds: ["conn-litellm", "conn-ghe", "conn-dam"],
     });
   });
 

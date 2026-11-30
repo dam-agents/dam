@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-11-28
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -137,7 +137,9 @@ MCP tool access is the scope of an MCP grant and keeps its own field, below.
 Only a person signed in as the owner sets or clears it (`dam connection scope <connection> --agent <agent> --as-itself` or `--as-owner`); a key, and so an Agent holding the Connection's own key, is refused.
 Setting it issues the key, writes its Secret and records it with the Connection under the lock the Connection's key rotation takes, then names it on the grant; the key is queued in the key ledger until it is recorded, so a failure in between costs a key the sweep revokes.
 Clearing it, revoking the grant, deleting the Agent or deleting the Connection removes the record first, then the Secret, then the key.
-A grant with a scope is its Agent's alone: a child that mirrors its parent's connections, a spawn given `parent` or a named list, and an Environment do not take it, since in its place they would get the Connection's own key.
+A child takes a scoped grant with its scope: a child that mirrors its parent's connections, a spawn given `parent` or a named list, and an Environment each hold the Connection with the scope their launcher holds it with, and a derived credential of their own, never the launcher's.
+A create leaves such a grant out of the child's first spec and writes it once the child exists, with its scope and credential in the same row, so a child is never granted the Connection's own credential, not even for a moment.
+A child's grant keeps carrying its parent's scope: a change of it reaches every child that holds the Connection, kept in step or given a list, and their children, so no child keeps the owner's key its parent gave up.
 
 **Tool access** is what one Agent may do with the tools of one MCP Connection, and it lives on the grant, so a change for one Agent never reaches another.
 Each tool has one **tool rule**: allow sends the call, ask holds it as a tool-call approval (below), and block refuses it at once.

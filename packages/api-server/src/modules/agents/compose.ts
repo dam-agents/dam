@@ -250,6 +250,7 @@ type ProvisionerConnections = Pick<
   | "validateProviderConnection"
   | "validateGrantSet"
   | "setAgentConnections"
+  | "grantScopesOf"
   | "defaultProviderConnections"
   | "listConnections"
 >;
@@ -336,8 +337,11 @@ export function connectionGrantProvisioner(
       if (sel.connectionIds.length)
         await connections.setAgentConnections(agentId, sel.connectionIds, {
           ...(sel.platform ? { platform: true } : {}),
+          ...(sel.scopes ? { scopes: sel.scopes } : {}),
         });
     },
+    inheritedScopes: (parentAgentId, connectionIds) =>
+      connections.grantScopesOf(parentAgentId, connectionIds),
     async providerHarnesses(connectionIds) {
       const wanted = new Set(connectionIds);
       return new Map(
@@ -450,6 +454,14 @@ export function childrenMirroringConnections(
 ): (parentAgentId: string) => Promise<string[]> {
   const repo = createInheritanceRepository(db);
   return (parentAgentId) => repo.childrenMirroringConnections(parentAgentId);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every child that took connections from an Agent, by `parent` or `subset`, for the connections module to carry a change of the Agent's scope on a Connection to the child's grant of it.
+export function childrenTakingConnections(
+  db: Db,
+): (parentAgentId: string) => Promise<string[]> {
+  const repo = createInheritanceRepository(db);
+  return (parentAgentId) => repo.childrenTakingConnections(parentAgentId);
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or null for an Agent that took none from a parent, for the connections module to copy that parent's tool access onto the child's new grants.

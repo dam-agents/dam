@@ -9,6 +9,7 @@ import {
 import {
   childEgressGrants,
   childrenMirroringConnections,
+  childrenTakingConnections,
   connectionsParentOf,
   composeAgentsModule,
   composeEditorStanding,
@@ -264,6 +265,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const connections = composeConnectionsForOwner({
       ownerId: user.sub,
       mirroredChildren: childrenMirroringConnections(db),
+      connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,

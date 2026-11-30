@@ -37,6 +37,7 @@ import {
   type ConnectionProviderView,
   type ConnectionToolAccess,
   type ConnectionToolAccessRecord,
+  type GrantScope,
   type GrantToolAccess,
   type HarnessCatalog,
   type ProviderPresetType,
@@ -332,6 +333,8 @@ export function createConnectionsService(deps: {
   } | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the children whose connections follow an Agent's (launched with connections from their parent), which take the Agent's whole set each time it changes. */
   mirroredChildren?: (agentId: string) => Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: every child that took connections from an Agent, kept in step or given a list; a change of the Agent's scope on a Connection reaches each one's grant of it. */
+  connectionChildren?: (agentId: string) => Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
 }): ConnectionsService & ManagedProviderConnections {
@@ -1709,7 +1712,10 @@ export function createConnectionsService(deps: {
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
-    opts: { platform?: boolean } = {},
+    opts: {
+      platform?: boolean;
+      scopes?: ReadonlyMap<string, GrantScope>;
+    } = {},
   ): Promise<void> {
     if (!(await deps.isOwnedAgent(agentId))) {
       securityLog("warn", "authz.owner_mismatch", {
@@ -1726,8 +1732,18 @@ export function createConnectionsService(deps: {
     const owned = await deps.repo.listByOwner(deps.ownerId);
     const ownedById = new Map(owned.map((c) => [c.id, c]));
 
-    const before = new Set(
-      (await deps.repo.listAgentGrants(agentId)).map((g) => g.connectionId),
+    const beforeGrants = await deps.repo.listAgentGrants(agentId);
+    const before = new Set(beforeGrants.map((g) => g.connectionId));
+    const issued = await issueScopedKeys(
+      agentId,
+      new Set(desiredFrom([...before])),
+      ownedById,
+      opts.scopes,
+    );
+    const heldScoped = new Set(
+      beforeGrants
+        .filter((g) => g.derivedKey !== null)
+        .map((g) => g.connectionId),
     );
     const starting = await initialAccessFor(owned, agentId);
     const restamped = new Set<string>();
@@ -1739,106 +1755,156 @@ export function createConnectionsService(deps: {
     }
     let grantedNew: string[] = [];
     const scopedRevoked: string[] = [];
+    const scopeCleared: string[] = [];
 
     let applied: string[] = [];
-    await deps.connectionLock(`agent:connections:${agentId}`, async () => {
-      const current = await deps.repo.listAgentGrants(agentId);
-      const scopedGrants = new Set(
-        current.filter((g) => g.derivedKey !== null).map((g) => g.connectionId),
-      );
-      const deduped = Array.from(
-        new Set(desiredFrom(current.map((c) => c.connectionId))),
-      );
-      applied = deduped;
-      for (const id of deduped) {
-        if (!ownedById.has(id)) {
-          securityLog("warn", "authz.owner_mismatch", {
-            category: "authz",
+    try {
+      await deps.connectionLock(`agent:connections:${agentId}`, async () => {
+        const current = await deps.repo.listAgentGrants(agentId);
+        const scopedGrants = new Set(
+          current
+            .filter((g) => g.derivedKey !== null)
+            .map((g) => g.connectionId),
+        );
+        const deduped = Array.from(
+          new Set(desiredFrom(current.map((c) => c.connectionId))),
+        );
+        applied = deduped;
+        for (const id of deduped) {
+          if (!ownedById.has(id)) {
+            securityLog("warn", "authz.owner_mismatch", {
+              category: "authz",
+              actor: deps.ownerId,
+              actorKind: "user",
+              agentId,
+              decision: "deny",
+              reason: "connection-not-owned",
+              target: id,
+              detail: { surface: "connection.grants_set" },
+            });
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "connection not owned by caller",
+            });
+          }
+        }
+        const currentIds = new Set(current.map((c) => c.connectionId));
+        const desiredIds = new Set(deduped);
+        const toGrant = deduped.filter((id) => !currentIds.has(id));
+        for (const id of toGrant) assertGrantable(ownedById.get(id)!);
+        if (
+          !opts.platform &&
+          toGrant.some((id) => isDamConnection(ownedById.get(id)!.templateId))
+        )
+          await assertDamConnectionOffered("be granted to an agent");
+        const toRevoke = current
+          .map((c) => c.connectionId)
+          .filter((id) => !desiredIds.has(id));
+
+        const grantedConnections = deduped
+          .map((id) => ownedById.get(id))
+          .filter((c): c is Connection => c !== undefined);
+        assertNoUnaddressableRival(
+          grantedConnections.filter((c) => !currentIds.has(c.id)),
+          grantedConnections,
+        );
+
+        for (const id of toGrant) {
+          const scope = opts.scopes?.get(id);
+          const derivedKey = issued.get(id);
+          await deps.repo.grant(
+            id,
+            agentId,
+            starting.get(id) ?? null,
+            scope && derivedKey ? { scope, derivedKey } : undefined,
+          );
+        }
+        grantedNew = toGrant;
+        if (opts.scopes)
+          for (const held of current) {
+            if (!desiredIds.has(held.connectionId)) continue;
+            const scope = opts.scopes.get(held.connectionId) ?? null;
+            if (sameScope(scope, held.scope)) continue;
+            const derivedKey = issued.get(held.connectionId) ?? null;
+            await deps.repo.setGrantScope(
+              held.connectionId,
+              agentId,
+              scope && derivedKey ? scope : null,
+              scope ? derivedKey : null,
+            );
+            if (scope === null && held.derivedKey !== null)
+              scopeCleared.push(held.connectionId);
+          }
+        for (const id of toRevoke) {
+          if (scopedGrants.has(id)) scopedRevoked.push(id);
+          await deps.repo.revoke(id, agentId);
+        }
+
+        if (toGrant.length > 0 || toRevoke.length > 0) {
+          securityLog("info", "connection.grants_set", {
+            category: "authz-list",
             actor: deps.ownerId,
             actorKind: "user",
             agentId,
-            decision: "deny",
-            reason: "connection-not-owned",
-            target: id,
-            detail: { surface: "connection.grants_set" },
-          });
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "connection not owned by caller",
+            result: "success",
+            detail: { granted: toGrant, revoked: toRevoke },
           });
         }
-      }
-      const currentIds = new Set(current.map((c) => c.connectionId));
-      const desiredIds = new Set(deduped);
-      const toGrant = deduped.filter((id) => !currentIds.has(id));
-      for (const id of toGrant) assertGrantable(ownedById.get(id)!);
-      if (
-        !opts.platform &&
-        toGrant.some((id) => isDamConnection(ownedById.get(id)!.templateId))
-      )
-        await assertDamConnectionOffered("be granted to an agent");
-      const toRevoke = current
-        .map((c) => c.connectionId)
-        .filter((id) => !desiredIds.has(id));
 
-      const grantedConnections = deduped
-        .map((id) => ownedById.get(id))
-        .filter((c): c is Connection => c !== undefined);
-      assertNoUnaddressableRival(
-        grantedConnections.filter((c) => !currentIds.has(c.id)),
-        grantedConnections,
-      );
-
-      for (const id of toGrant)
-        await deps.repo.grant(id, agentId, starting.get(id) ?? null);
-      grantedNew = toGrant;
-      for (const id of toRevoke) {
-        if (scopedGrants.has(id)) scopedRevoked.push(id);
-        await deps.repo.revoke(id, agentId);
-      }
-
-      if (toGrant.length > 0 || toRevoke.length > 0) {
-        securityLog("info", "connection.grants_set", {
-          category: "authz-list",
-          actor: deps.ownerId,
-          actorKind: "user",
+        await deps.fanOut.apply({
           agentId,
-          result: "success",
-          detail: { granted: toGrant, revoked: toRevoke },
+          ownerId: deps.ownerId,
+          grantedConnections,
+          allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
         });
-      }
-
-      await deps.fanOut.apply({
-        agentId,
-        ownerId: deps.ownerId,
-        grantedConnections,
-        allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
       });
-    });
+    } catch (err) {
+      for (const id of issued.keys())
+        if (!heldScoped.has(id)) await removeAgentDerived(id, agentId);
+      throw err;
+    }
     for (const id of grantedNew) {
       const access = starting.get(id);
       if (!restamped.has(id) && access && limitsToolCalls(access))
         await restampBeforeLimiting(id);
     }
-    for (const id of scopedRevoked) await removeAgentDerived(id, agentId);
+    for (const id of [...scopedRevoked, ...scopeCleared])
+      await removeAgentDerived(id, agentId);
+    const appliedIds = new Set(applied);
+    for (const id of issued.keys())
+      if (!appliedIds.has(id) && !heldScoped.has(id))
+        await removeAgentDerived(id, agentId);
     await mirrorToChildren(agentId, applied);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own is the parent's alone and is not passed on: the child would get the Connection's own, wider credential in its place. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential each scoped grant of a set will name, issued before the Agent's grants are written, so a grant is never written without the credential its scope needs. Only a Connection the set holds and the owner owns gets one; an unowned one is refused with the rest of the set, under the lock. */
+  async function issueScopedKeys(
+    agentId: string,
+    desired: ReadonlySet<string>,
+    ownedById: ReadonlyMap<string, Connection>,
+    scopes: ReadonlyMap<string, GrantScope> | undefined,
+  ): Promise<Map<string, string>> {
+    const issued = new Map<string, string>();
+    if (!scopes) return issued;
+    for (const id of scopes.keys()) {
+      const conn = ownedById.get(id);
+      if (!conn || !desired.has(id)) continue;
+      assertScopable(conn);
+      issued.set(id, await ensureAgentDerived(id, agentId));
+    }
+    return issued;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent, and a scope the parent clears is cleared on the child too. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
   async function mirrorToChildren(
     agentId: string,
     set: readonly string[],
   ): Promise<void> {
     if (!deps.mirroredChildren) return;
-    const own = new Set(
-      (await deps.repo.listAgentGrants(agentId))
-        .filter((g) => g.derivedKey !== null)
-        .map((g) => g.connectionId),
-    );
-    const passed = set.filter((id) => !own.has(id));
+    const scopes = scopesOfGrants(await deps.repo.listAgentGrants(agentId));
     for (const child of await deps.mirroredChildren(agentId)) {
       try {
-        await applyGrants(child, () => [...passed]);
+        await applyGrants(child, () => [...set], { scopes });
       } catch (err) {
         getLogger().warn(
           { err, agentId: child, parentAgentId: agentId },
@@ -2369,6 +2435,66 @@ export function createConnectionsService(deps: {
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: sets one Agent's scope on its grant of a Connection. A scope issues the Agent's derived credential before the grant names it; clearing it clears the grant before the credential goes, so the gateway never names a credential that is gone. */
+  async function scopeGrant(
+    conn: Connection,
+    agentId: string,
+    scope: GrantScope | null,
+    owned: ReadonlySet<string>,
+  ): Promise<void> {
+    if (scope !== null) {
+      const key = await ensureAgentDerived(conn.id, agentId);
+      await deps.repo.setGrantScope(conn.id, agentId, scope, key);
+      await fanOutToAgents(
+        conn.id,
+        [agentId],
+        owned,
+        "connection.grant_scope_fanout_failed",
+      );
+      return;
+    }
+    await assertDamConnectionOffered("give an agent its owner's access again");
+    await deps.repo.setGrantScope(conn.id, agentId, null, null);
+    await fanOutToAgents(
+      conn.id,
+      [agentId],
+      owned,
+      "connection.grant_scope_fanout_failed",
+    );
+    await removeAgentDerived(conn.id, agentId);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a child's grant of a Connection carries its parent's scope, so a change of the parent's scope reaches every child that took connections from it, kept in step or given a list, and through each its own children. A child that does not hold the Connection is skipped. A child that cannot take the change makes the call fail, so the owner sees that a child still holds what the parent no longer does. */
+  async function scopeChildren(
+    conn: Connection,
+    agentId: string,
+    scope: GrantScope | null,
+    owned: ReadonlySet<string>,
+    seen: Set<string>,
+  ): Promise<void> {
+    if (!deps.connectionChildren) return;
+    for (const child of await deps.connectionChildren(agentId)) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      const held = (await deps.repo.listAgentGrants(child)).find(
+        (g) => g.connectionId === conn.id,
+      );
+      if (!held) continue;
+      if (!sameScope(held.scope, scope))
+        await scopeGrant(conn, child, scope, owned);
+      await scopeChildren(conn, child, scope, owned, seen);
+    }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses a scope on a Connection that has none to give one Agent: only the platform's own Connection has one so far. */
+  function assertScopable(conn: Connection): void {
+    if (isDamConnection(conn.templateId) && conn.parentId === undefined) return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `The connection "${conn.name}" has no scope to set for one agent: only ${deps.brandName}'s own connection has one so far.`,
+    });
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: deletes the platform Connection and every key it holds. Its own key goes first, and a failure there stops the deletion with nothing changed. The Agents' keys come after, each through the key ledger, so one that cannot be revoked is left to the sweep instead of stopping a deletion that has already revoked the Connection's own key. */
   async function deleteDamConnection(id: string): Promise<void> {
     const conn = await deps.repo.get(id, deps.ownerId);
@@ -2802,12 +2928,15 @@ export function createConnectionsService(deps: {
       };
     },
 
-    async setAgentConnections(
-      agentId: string,
-      connectionIds: string[],
-      opts?: { platform?: boolean },
-    ): Promise<void> {
+    async setAgentConnections(agentId, connectionIds, opts): Promise<void> {
       await applyGrants(agentId, () => connectionIds, opts ?? {});
+    },
+
+    async grantScopesOf(agentId, connectionIds) {
+      const asked = new Set(connectionIds);
+      const scopes = scopesOfGrants(await deps.repo.listAgentGrants(agentId));
+      for (const id of scopes.keys()) if (!asked.has(id)) scopes.delete(id);
+      return scopes;
     },
 
     async updateAgentConnections(
@@ -3733,12 +3862,7 @@ export function createConnectionsService(deps: {
           message: "connection not found",
         });
       }
-      if (!isDamConnection(conn.templateId) || conn.parentId !== undefined) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `The connection "${conn.name}" has no scope to set for one agent: only ${deps.brandName}'s own connection has one so far.`,
-        });
-      }
+      assertScopable(conn);
       const held = (await deps.repo.listAgentGrants(input.agentId)).find(
         (g) => g.connectionId === conn.id,
       );
@@ -3751,33 +3875,13 @@ export function createConnectionsService(deps: {
       const owned = new Set(
         (await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id),
       );
-      if (input.scope !== null) {
-        const key = await ensureAgentDerived(conn.id, input.agentId);
-        await deps.repo.setGrantScope(conn.id, input.agentId, input.scope, key);
-        await fanOutToAgents(
-          conn.id,
-          [input.agentId],
-          owned,
-          "connection.grant_scope_fanout_failed",
-        );
-      } else {
-        await assertDamConnectionOffered(
-          "give an agent its owner's access again",
-        );
-        await deps.repo.setGrantScope(conn.id, input.agentId, null, null);
-        await fanOutToAgents(
-          conn.id,
-          [input.agentId],
-          owned,
-          "connection.grant_scope_fanout_failed",
-        );
-        await removeAgentDerived(conn.id, input.agentId);
-      }
-      await mirrorToChildren(
+      await scopeGrant(conn, input.agentId, input.scope, owned);
+      await scopeChildren(
+        conn,
         input.agentId,
-        (await deps.repo.listAgentGrants(input.agentId)).map(
-          (g) => g.connectionId,
-        ),
+        input.scope,
+        owned,
+        new Set([input.agentId]),
       );
       securityLog("info", "connection.grant_scope_update", {
         category: "authz-list",
@@ -4034,6 +4138,21 @@ export function createConnectionsService(deps: {
       for (const id of connectionIds) await removeAgentDerived(id, agentId);
     },
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scopes a set of grants holds, by Connection; a grant with no scope of its own is absent. */
+function scopesOfGrants(
+  grants: readonly { connectionId: string; scope: GrantScope | null }[],
+): Map<string, GrantScope> {
+  return new Map(
+    grants.flatMap((g) =>
+      g.scope ? [[g.connectionId, g.scope] as const] : [],
+    ),
+  );
+}
+
+function sameScope(a: GrantScope | null, b: GrantScope | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: an error a failed mint or create is reported with, with the plaintext key taken out of it. Nothing on these paths should carry it, and the one that did would otherwise print it into the log the caller reports. */

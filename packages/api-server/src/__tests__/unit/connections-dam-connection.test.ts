@@ -185,6 +185,7 @@ function harness(
       previousKeyId: string | null;
     }) => Promise<void>;
     mirroredChildren?: (agentId: string) => Promise<string[]>;
+    connectionChildren?: (agentId: string) => Promise<string[]>;
   } = {},
 ) {
   const store = newConnectionsStore();
@@ -192,6 +193,9 @@ function harness(
   const { svc, fannedOut } = serviceHarness({
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
+      : {}),
+    ...(opts.connectionChildren
+      ? { connectionChildren: opts.connectionChildren }
       : {}),
     templates: templatesFor(baseUrl),
     store,
@@ -1013,11 +1017,12 @@ describe("an agent's own scope on the platform connection", () => {
     expect(keys.revoked).toContain(keys.agentIssued[0]);
   });
 
-  // TEST_SCENARIO: a child that mirrors its parent's connections would get the connection's own key in place of the parent's own scope, which is the owner's full access. So a scoped grant is not passed on: the child loses the platform connection while its parent has a scope, and gets it back when the parent's scope is cleared.
-  it("does not pass a scoped grant on to a mirroring child", async () => {
+  // TEST_SCENARIO: a child that mirrors its parent's connections takes the parent's scope with them. While the parent acts as itself the child does too, with a key of its own, never the parent's and never the connection's own; when the parent's scope is cleared the child's is cleared, and its key is revoked.
+  it("passes a scoped grant on to a mirroring child with the same scope", async () => {
     const children: Record<string, string[]> = { "agent-1": ["child-1"] };
-    const { svc, store, id } = await optedIn({
+    const { svc, store, keys, id } = await optedIn({
       mirroredChildren: async (agentId) => children[agentId] ?? [],
+      connectionChildren: async (agentId) => children[agentId] ?? [],
     });
     await svc.setAgentConnections("child-1", [id]);
     await svc.setGrantScope({
@@ -1025,7 +1030,15 @@ describe("an agent's own scope on the platform connection", () => {
       connectionId: id,
       scope: SCOPE,
     });
-    expect(store.grants.has(`${id}|child-1`)).toBe(false);
+    expect(store.grantScopes.get(`${id}|child-1`)).toEqual({
+      scope: SCOPE,
+      derivedKey: "agent-child-1",
+    });
+    expect(derivedOf(store, id).map((d) => d.inputs.agentId)).toEqual([
+      "agent-1",
+      "child-1",
+    ]);
+    const childKey = keys.agentIssued[1];
 
     await svc.setGrantScope({
       agentId: "agent-1",
@@ -1034,6 +1047,40 @@ describe("an agent's own scope on the platform connection", () => {
     });
     expect(store.grants.has(`${id}|child-1`)).toBe(true);
     expect(store.grantScopes.has(`${id}|child-1`)).toBe(false);
+    expect(keys.revoked).toContain(childKey);
+  });
+
+  // TEST_SCENARIO: a child given a list of its parent's connections, which does not keep in step with the parent's set, still carries the parent's scope: when the parent acts as itself, so does the child, and its grandchild too, so no child keeps the owner's key the parent gave up.
+  it("narrows a child given a list, and its own child, with its parent", async () => {
+    const children: Record<string, string[]> = {
+      "agent-1": ["child-1"],
+      "child-1": ["grandchild-1"],
+    };
+    const { svc, store, id } = await optedIn({
+      connectionChildren: async (agentId) => children[agentId] ?? [],
+    });
+    await svc.setAgentConnections("child-1", [id]);
+    await svc.setAgentConnections("grandchild-1", [id]);
+    await svc.setGrantScope({
+      agentId: "agent-1",
+      connectionId: id,
+      scope: SCOPE,
+    });
+    expect(store.grantScopes.get(`${id}|child-1`)?.scope).toEqual(SCOPE);
+    expect(store.grantScopes.get(`${id}|grandchild-1`)?.scope).toEqual(SCOPE);
+  });
+
+  // TEST_SCENARIO: a set of grants written with scopes puts each scope on its grant as the grant is made, so the Agent is never granted the connection's own credential first.
+  it("writes a new grant with its scope in one step", async () => {
+    const { svc, store, id } = await optedIn();
+    await svc.setAgentConnections("agent-2", [id], {
+      scopes: new Map([[id, SCOPE]]),
+    });
+    expect(store.grants.has(`${id}|agent-2`)).toBe(true);
+    expect(store.grantScopes.get(`${id}|agent-2`)).toEqual({
+      scope: SCOPE,
+      derivedKey: "agent-agent-2",
+    });
   });
 
   // TEST_SCENARIO: the scope exists for the platform's own connection only so far; any other connection, and an agent that does not hold the connection, are refused with nothing issued.
