@@ -30,7 +30,7 @@ const fake = vi.hoisted(() => ({
 
 vi.mock("../../brand.js", () => ({ getBrand: () => ({ name: "Acme" }) }));
 vi.mock("../../modules/features/api/queries.js", () => ({
-  useFeatures: () => ({ data: { damConnection: true } }),
+  useFeatures: () => ({ data: {} }),
 }));
 vi.mock("../../modules/connections/api/queries.js", () => ({
   useGitHubAppInstallations: (connectionId: string, enabled: boolean) => {

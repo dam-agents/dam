@@ -361,7 +361,6 @@ export function composeConnectionsForOwner(opts: {
   brandName: string;
   maxSharedKbConnections?: number;
   damKey: DamKeyPort;
-  damConnectionOffered: () => Promise<boolean>;
   toolApprovalOffered: () => Promise<boolean>;
   mcpToolLister: McpToolLister;
   curveBenderDeploymentKey: string | null;
@@ -426,7 +425,6 @@ export function composeConnectionsForOwner(opts: {
     oauthCallbackUrl: opts.oauthCallbackUrl,
     brandName: opts.brandName,
     damKey: opts.damKey,
-    damConnectionOffered: opts.damConnectionOffered,
     toolApprovalOffered: opts.toolApprovalOffered,
     mcpToolLister: opts.mcpToolLister,
     connectionLock,

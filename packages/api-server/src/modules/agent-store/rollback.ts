@@ -192,3 +192,21 @@ export function rePointAction(input: {
   if (input.liveUid !== null) return { action: "repoint", uid: input.liveUid };
   return input.dryRun ? { action: "skip" } : { action: "throw" };
 }
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what the operator does once the rollback has run,
+ * said in one place because the render is what enforces it: pinning the release
+ * before the switch means `authority: crd`, and that release fails to render
+ * while the acknowledgement the switch was given is still set. Clearing only the
+ * freeze leaves an install that cannot deploy, discovered at the next render. A
+ * dry run restores nothing and leaves the marker in place, so it says what it
+ * would write and gives no last step: an operator who pinned the release after
+ * it would crash-loop both components against a marker still saying postgres.
+ */
+export const describeRollback = (input: {
+  dryRun: boolean;
+  resources: number;
+}): string =>
+  input.dryRun
+    ? `rollback checked: ${input.resources} resource(s) would be restored, and nothing is written; run it again without --dry-run`
+    : `rollback complete: ${input.resources} resource(s) restored; pin the release before the switch with agentStore.authority=crd, and clear agentStore.frozen and agentStore.cutover.acknowledged when you deploy it; expect the composition to create no anchors in CR mode`;

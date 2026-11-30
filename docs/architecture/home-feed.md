@@ -87,7 +87,7 @@ A Shared Agent the editor may use sessions on opens the same agent view as an ow
 The record files no rows for an editor, so a Shared Agent's Sessions show only in its agent view, and when the editor's All agents list is empty it says so.
 
 The Sessions are listed by **last activity, newest first**, and the user does not reorder them: a new Session, or a turn in an old one, puts that Session at the top.
-A Session row shows a blue dot while it is unread, and an approval dot in its place while an approval waits on the user.
+A Session row shows its title in bold while it is unread, with no dot, and an approval dot while an approval waits on the user.
 In All agents each row shows its Agent's avatar and name and its time, and after the time the email of whoever started the Session when that is not the viewer; in an agent view the Agent is not repeated.
 Every row, in both views, has the same ⋯ menu, also on a right click: Pin session (Unpin session on a pinned row), Rename session, Export telemetry where the installation has telemetry, and Delete session; on a row the record lists, Rename and Delete wake the Agent first, as on a provisional row.
 
