@@ -35,6 +35,7 @@ import {
   type TemplateUpdate,
   type UpgradeAgentError,
   type SessionChoiceSlots,
+  type GrantScope,
   ChannelType,
   isSlackDirectMessageId,
 } from "api-server-api";
@@ -800,8 +801,16 @@ export function createAgentsService(deps: {
     }>;
     applyAfterCreate(
       agentId: string,
-      sel: { connectionIds: string[] },
+      sel: {
+        connectionIds: string[];
+        scopes?: ReadonlyMap<string, GrantScope>;
+      },
     ): Promise<void>;
+    /* UNIT_BOUNDARY_DESCRIPTION: the scopes the launching Agent holds its grants of these Connections with; a child carries them on its own grants. */
+    inheritedScopes(
+      parentAgentId: string,
+      connectionIds: readonly string[],
+    ): Promise<Map<string, GrantScope>>;
     /* UNIT_BOUNDARY_DESCRIPTION: the harnesses of the catalog each of the given model-provider Connections runs, in catalog order; a Connection that is no provider is absent. */
     providerHarnesses(
       connectionIds: readonly string[],
@@ -1819,10 +1828,18 @@ export function createAgentsService(deps: {
         });
       }
       const hasInitialGrants = grantSel.connectionIds.length > 0;
+      /* UNIT_BOUNDARY_DESCRIPTION: a child holds a Connection its launcher holds with a scope of its own with the same scope, under a credential of the child's own. That credential can only be issued once the child exists, so the Agent is created without those grants and they are written after, with their scope: the child is never granted the Connection's own, wider credential, not even for a moment. */
+      const scopes =
+        launcher !== undefined && deps.grantProvisioner && hasInitialGrants
+          ? await deps.grantProvisioner.inheritedScopes(
+              launcher,
+              grantSel.connectionIds,
+            )
+          : new Map<string, GrantScope>();
       if (deps.grantProvisioner && hasInitialGrants) {
         const g = await deps.grantProvisioner.resolveSpecGrants(grantSel);
-        if (g.grantedConnectionIds.length)
-          spec.grantedConnectionIds = g.grantedConnectionIds;
+        const unscoped = g.grantedConnectionIds.filter((id) => !scopes.has(id));
+        if (unscoped.length) spec.grantedConnectionIds = unscoped;
       }
       const startHarness =
         typeof spec.harness === "string" ? spec.harness : null;
@@ -1948,7 +1965,10 @@ export function createAgentsService(deps: {
       if (input.inheritance)
         await deps.inheritance?.record(infra.id, input.inheritance);
       if (deps.grantProvisioner && hasInitialGrants) {
-        await deps.grantProvisioner.applyAfterCreate(infra.id, grantSel);
+        await deps.grantProvisioner.applyAfterCreate(infra.id, {
+          ...grantSel,
+          ...(scopes.size > 0 ? { scopes } : {}),
+        });
       }
 
       let startModel: string | null = startsOnDefault?.model ?? null;

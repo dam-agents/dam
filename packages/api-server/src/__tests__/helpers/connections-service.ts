@@ -129,6 +129,7 @@ export function serviceHarness(opts: {
   templates: ConnectionTemplateRegistry;
   ownerId?: string;
   mirroredChildren?: (agentId: string) => Promise<string[]>;
+  connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
   store?: ConnectionsStore;
   lock?: XactLock;
@@ -201,10 +202,11 @@ export function serviceHarness(opts: {
         rows.delete(id);
         for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
       },
-      grant: async (c, a, toolAccess) => {
+      grant: async (c, a, toolAccess, own) => {
         if (grants.has(grantKey(c, a))) return;
         grants.add(grantKey(c, a));
         grantAccess.set(grantKey(c, a), toolAccess);
+        if (own) grantScopes.set(grantKey(c, a), own);
       },
       revoke: async (c, a) => {
         grants.delete(grantKey(c, a));
@@ -275,6 +277,9 @@ export function serviceHarness(opts: {
     ...(opts.damKey ? { damKey: opts.damKey } : {}),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
+      : {}),
+    ...(opts.connectionChildren
+      ? { connectionChildren: opts.connectionChildren }
       : {}),
     mcpToolLister: opts.mcpToolLister ?? fakeMcpToolLister(),
   });

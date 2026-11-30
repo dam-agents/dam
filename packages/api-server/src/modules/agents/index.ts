@@ -6,6 +6,7 @@ export {
   attachProviderToBareAgents,
   connectionGrantProvisioner,
   childrenMirroringConnections,
+  childrenTakingConnections,
   connectionsParentOf,
   inheritanceCleanup,
   nearestOwnEgress,

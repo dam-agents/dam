@@ -525,7 +525,19 @@ export interface ConnectionsService {
   deleteConnection(id: string): Promise<void>;
 
   getAgentConnections(agentId: string): Promise<AgentConnections>;
-  setAgentConnections(agentId: string, connectionIds: string[]): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: sets the Connections an Agent holds. With `scopes`, the set also says each grant's scope: a Connection it names is held with that scope, and any other with none, so the grants match a parent's exactly. Without it, every grant keeps the scope it has. */
+  setAgentConnections(
+    agentId: string,
+    connectionIds: string[],
+    opts?: {
+      scopes?: ReadonlyMap<string, GrantScope>;
+    },
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the scopes an Agent holds its grants with, by Connection, for the Connections asked about; a grant with no scope of its own is absent. A child created from the Agent carries these on its grants of the same Connections, so it is never granted more than the Agent holds. */
+  grantScopesOf(
+    agentId: string,
+    connectionIds: readonly string[],
+  ): Promise<Map<string, GrantScope>>;
 
   updateAgentConnections(
     agentId: string,

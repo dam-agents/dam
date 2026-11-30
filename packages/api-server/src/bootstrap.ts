@@ -82,6 +82,7 @@ import {
 } from "./modules/agents/infrastructure/labels.js";
 import {
   childrenMirroringConnections,
+  childrenTakingConnections,
   connectionsParentOf,
   inheritanceCleanup,
   nearestOwnEgress,
@@ -1373,6 +1374,7 @@ export async function bootstrap() {
       ownerId,
       db,
       mirroredChildren: childrenMirroringConnections(db),
+      connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       templates: connectionsBoot.templates,
       oauthEngine: connectionsBoot.oauthEngine,

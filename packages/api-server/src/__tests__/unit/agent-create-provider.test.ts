@@ -217,6 +217,7 @@ function setup(
       }).resolveSpecGrants,
       defaultProviders,
       applyAfterCreate: applyGrants,
+      inheritedScopes: async () => new Map(),
       providerHarnesses,
     },
     newAgentDefault,
