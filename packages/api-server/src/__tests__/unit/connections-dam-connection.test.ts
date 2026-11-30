@@ -92,6 +92,7 @@ function fakeKeys() {
   const live = new Set<string>();
   let minted = 0;
   let refuseRevoke: Error | null = null;
+  let refuseRevokeOf: (id: string) => boolean = () => true;
   const keys: ApiKeysService = {
     list: async () => [],
     create: async (input) => {
@@ -116,7 +117,7 @@ function fakeKeys() {
       };
     },
     revoke: async (id) => {
-      if (refuseRevoke !== null) throw refuseRevoke;
+      if (refuseRevoke !== null && refuseRevokeOf(id)) throw refuseRevoke;
       if (!live.delete(id))
         throw new TRPCError({ code: "NOT_FOUND", message: "no such key" });
       revoked.push(id);
@@ -160,8 +161,12 @@ function fakeKeys() {
     revoked,
     live,
     queued,
-    refuseRevokeWith(err: Error | null) {
+    refuseRevokeWith(
+      err: Error | null,
+      only: (id: string) => boolean = () => true,
+    ) {
       refuseRevoke = err;
+      refuseRevokeOf = only;
     },
     refuseQueueWrites(refuse = true) {
       refuseQueue = refuse;
@@ -970,5 +975,53 @@ describe("an agent's own scope on the platform connection", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(derivedOf(store, id)).toEqual([]);
     expect(store.grantScopes.has(`${id}|agent-not-owned`)).toBe(false);
+  });
+
+  // TEST_SCENARIO: the agent's key is issued, but its Secret cannot be written and the key cannot be revoked either. The key stays in the ledger, so the sweep revokes it later, and nothing records it or names it on the grant.
+  it("leaves a key it could neither store nor revoke to the sweep", async () => {
+    const { svc, store, keys, id } = await optedIn();
+    keys.refuseRevokeWith(new Error("directory down"));
+    store.secrets.set = () => {
+      throw new Error("secret store down");
+    };
+    await expect(
+      svc.setGrantScope({ agentId: "agent-1", connectionId: id, scope: SCOPE }),
+    ).rejects.toThrow(/secret store down/);
+    expect([...keys.queued.keys()]).toContain(keys.agentIssued[0]);
+    expect(derivedOf(store, id)).toEqual([]);
+    expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
+  });
+
+  // TEST_SCENARIO: deleting the platform connection stops when its own key cannot be revoked, and then every agent keeps its key, its Secret and its record, as the error says.
+  it("keeps every agent's key when the connection's own key cannot be revoked", async () => {
+    const { svc, store, keys, id } = await optedIn();
+    await svc.setGrantScope({
+      agentId: "agent-1",
+      connectionId: id,
+      scope: SCOPE,
+    });
+    const [entry] = derivedOf(store, id);
+    keys.refuseRevokeWith(new Error("directory down"));
+    await expect(svc.deleteConnection(id)).rejects.toThrow(
+      /nothing was removed/,
+    );
+    expect(derivedOf(store, id)).toHaveLength(1);
+    expect(store.secrets.has(entry!.valueRef.path)).toBe(true);
+    expect(keys.live.has(keys.agentIssued[0]!)).toBe(true);
+  });
+
+  // TEST_SCENARIO: deleting the platform connection goes on when an agent's key cannot be revoked once the connection's own key is gone. That key stays in the ledger, so the sweep revokes it.
+  it("leaves an agent key it cannot revoke at deletion to the sweep", async () => {
+    const { svc, store, keys, id } = await optedIn();
+    await svc.setGrantScope({
+      agentId: "agent-1",
+      connectionId: id,
+      scope: SCOPE,
+    });
+    const agentKey = keys.agentIssued[0]!;
+    keys.refuseRevokeWith(new Error("directory down"), (k) => k === agentKey);
+    await svc.deleteConnection(id);
+    expect(damRows(store.rows)).toHaveLength(0);
+    expect([...keys.queued.keys()]).toContain(agentKey);
   });
 });

@@ -2210,22 +2210,23 @@ export function createConnectionsService(deps: {
           message: "connection not found",
         });
       if ((conn.auth.derived ?? []).some((d) => d.key === key)) return key;
-      let issued: { id: string; plaintext: string };
-      try {
-        issued = await damKey.mintForAgent(agentId);
-      } catch {
+      const issued = await damKey.mintForAgent(agentId);
+      if (issued === null)
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
             "That agent is not one of yours, so it cannot have a key of its own.",
         });
-      }
+      if (!(await queueDamKey(issued.id, conn.id)))
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: `The agent's key could not be recorded, so nothing was changed: try again in a moment.`,
+        });
       const ref = deps.secretStore.mintRef({
         owner: deps.ownerId,
         purpose: `connection:${conn.templateId}`,
       });
       try {
-        await damKey.ledger.queue(issued.id, conn.id);
         await putConnectionSecret(
           conn,
           ref.path,
@@ -2250,9 +2251,8 @@ export function createConnectionsService(deps: {
         await damKey.ledger.settle(issued.id).catch(() => {});
       } catch (err) {
         await deps.secretStore.delete({ path: ref.path }).catch(() => {});
-        await damKey.revoke(issued.id).catch(() => {});
-        await damKey.ledger.settle(issued.id).catch(() => {});
-        throw err;
+        await settleQueuedDamKey(issued.id);
+        throw withoutKeyMaterial(err, issued.plaintext);
       }
       securityLog("info", "connection.derived_issue", {
         category: "credential",
@@ -2267,7 +2267,7 @@ export function createConnectionsService(deps: {
     });
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: removes the derived credential of the platform Connection made for one Agent: the record first, so no grant can find it again, then its Secret and its key. A failure to revoke the key is logged and leaves it to the owner's list of keys, since the record and the Secret that could send it are gone. */
+  /* UNIT_BOUNDARY_DESCRIPTION: removes the derived credential of the platform Connection made for one Agent: the record first, so no grant can find it again, then its Secret and its key. A key that cannot be revoked now stays in the key ledger, and the sweep revokes it, since no Connection names it any more. */
   async function removeAgentDerived(
     connectionId: string,
     agentId: string,
@@ -2286,6 +2286,32 @@ export function createConnectionsService(deps: {
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: revokes the key an Agent's derived credential held, recorded in the key ledger first: a revoke that fails leaves the entry, and the sweep revokes it once no Connection names it. A ledger that cannot take the entry means the key is revoked at once, and a failure of that too is logged as a key left live. */
+  async function retireAgentKey(
+    keyId: string,
+    connectionId: string,
+    agentId: string,
+  ): Promise<void> {
+    const damKey = deps.damKey;
+    if (!damKey) return;
+    const recorded = await damKey.ledger.queue(keyId, connectionId).then(
+      () => true,
+      () => false,
+    );
+    if (recorded) return settleQueuedDamKey(keyId);
+    await damKey.revoke(keyId).catch((err: unknown) => {
+      securityLog("warn", "connection.dam_key_orphaned", {
+        category: "credential",
+        actor: deps.ownerId,
+        actorKind: "user",
+        agentId,
+        target: keyId,
+        result: "failure",
+        reason: err instanceof Error ? err.message : "unknown",
+      });
+    });
+  }
+
   async function removeDerivedMaterial(
     connectionId: string,
     agentId: string,
@@ -2299,21 +2325,7 @@ export function createConnectionsService(deps: {
       .delete({ path: entry.valueRef.path })
       .catch(() => {});
     const apiKeyId = entry.inputs.apiKeyId;
-    if (apiKeyId && deps.damKey) {
-      try {
-        await deps.damKey.revoke(apiKeyId);
-      } catch (err) {
-        securityLog("warn", "connection.derived_revoke_failed", {
-          category: "credential",
-          actor: deps.ownerId,
-          actorKind: "user",
-          agentId,
-          target: connectionId,
-          result: "failure",
-          reason: err instanceof Error ? err.message : "unknown",
-        });
-      }
-    }
+    if (apiKeyId) await retireAgentKey(apiKeyId, connectionId, agentId);
     securityLog("info", "connection.derived_remove", {
       category: "credential",
       actor: deps.ownerId,
@@ -2325,12 +2337,10 @@ export function createConnectionsService(deps: {
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: deletes the platform Connection and every key it holds. Its own key goes first, and a failure there stops the deletion with nothing changed. The Agents' keys come after, each through the key ledger, so one that cannot be revoked is left to the sweep instead of stopping a deletion that has already revoked the Connection's own key. */
   async function deleteDamConnection(id: string): Promise<void> {
     const conn = await deps.repo.get(id, deps.ownerId);
     if (!conn) return;
-    if (conn.auth.kind === "header")
-      for (const entry of conn.auth.derived ?? [])
-        await removeDerivedMaterial(conn.id, entry.inputs.agentId ?? "", entry);
     const damKey = deps.damKey;
     if (damKey) {
       const keys = new Set(
@@ -2358,6 +2368,9 @@ export function createConnectionsService(deps: {
         await damKey.ledger.settle(keyId).catch(() => {});
       }
     }
+    if (conn.auth.kind === "header")
+      for (const entry of conn.auth.derived ?? [])
+        await removeDerivedMaterial(conn.id, entry.inputs.agentId ?? "", entry);
     await removeConnection(conn);
   }
 
