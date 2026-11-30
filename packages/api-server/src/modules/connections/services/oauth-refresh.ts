@@ -19,7 +19,13 @@ import { securityLog } from "../../../core/security-log.js";
 import type { SecretStore } from "../../secret-store/index.js";
 import { mintClientCredentialsToken } from "./client-credentials.js";
 import { refreshOAuthAccessToken } from "./oauth-token.js";
-import { gitHubAppMintLockKey, mintGitHubAppToken } from "./github-app.js";
+import {
+  appAuthForScope,
+  appGrantScopeOf,
+  gitHubAppMintLockKey,
+  mintGitHubAppToken,
+} from "./github-app.js";
+import { buildConnectionSdsFields } from "../domain/connection-sds.js";
 import { createXactLock, type XactLock } from "../../../core/xact-lock.js";
 import { createConnectionsRepository } from "../infrastructure/connections-repository.js";
 import { withoutParentScope } from "../domain/github-parent.js";
@@ -72,7 +78,12 @@ export function createOAuthRefreshLoop(deps: RefreshDeps): OAuthRefreshLoop {
       const due = await createConnectionsRepository(deps.db).listDue(skewSec);
       for (const conn of due) {
         if (conn.auth.kind === "oauth" && !conn.auth.refreshTokenRef) continue;
-        if (conn.auth.kind === "github-app" && conn.isParent) continue;
+        if (
+          conn.auth.kind === "github-app" &&
+          conn.isParent &&
+          !conn.auth.derived?.length
+        )
+          continue;
         const state =
           "refreshBackoff" in conn.auth ? conn.auth.refreshBackoff : undefined;
         if (state && startedAt < state.nextAttempt * 1000) {
@@ -84,6 +95,8 @@ export function createOAuthRefreshLoop(deps: RefreshDeps): OAuthRefreshLoop {
             await refreshOne(conn, conn.auth, deps);
           } else if (conn.auth.kind === "client-credentials") {
             await remintOne(conn, conn.auth, deps);
+          } else if (conn.auth.kind === "github-app" && conn.isParent) {
+            await remintGitHubAppGrantTokens(conn, conn.auth, deps);
           } else if (conn.auth.kind === "github-app") {
             await remintGitHubAppOne(conn, conn.auth, deps);
           } else {
@@ -309,6 +322,72 @@ export async function remintOne(
     },
   );
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: an App installation's grant tokens renew together, minted again with the App's key under the installation's mint lock, and the installation's renewal date moves to the earliest new expiry. A token GitHub fails to give is logged and tried again in a few minutes; it never marks the installation failed, since that would stop the renewal of every other grant's token. */
+export async function remintGitHubAppGrantTokens(
+  conn: Connection,
+  auth: Extract<ConnectionAuthConfig, { kind: "github-app" }>,
+  deps: {
+    githubAppEngine: GitHubAppEngine;
+    secretStore: SecretStore;
+    db: Db;
+    connectionLock?: XactLock;
+  },
+): Promise<void> {
+  await mintUnderLock(
+    conn,
+    auth,
+    writerDeps(deps, gitHubAppMintLockKey(conn.id)),
+    async (fresh, freshAuth) => {
+      const privateKeyPem = await deps.secretStore.getField(
+        freshAuth.privateKeyRef,
+      );
+      if (!privateKeyPem)
+        throw new Error(
+          `private key missing at ${freshAuth.privateKeyRef.path}`,
+        );
+      let earliest: number | undefined;
+      for (const entry of freshAuth.derived ?? []) {
+        try {
+          const next = await mintGitHubAppToken(deps.githubAppEngine, {
+            connectionRef: `connection:${fresh.id}:${fresh.templateId}`,
+            auth: appAuthForScope(freshAuth, appGrantScopeOf(entry)),
+            privateKeyPem,
+          });
+          await deps.secretStore.putFields(entry.valueRef, {
+            [entry.valueRef.field]: next.accessToken,
+            ...buildConnectionSdsFields(fresh.contributions, next.accessToken),
+          });
+          earliest =
+            earliest === undefined
+              ? next.expiresAt
+              : Math.min(earliest, next.expiresAt);
+        } catch (err) {
+          securityLog("warn", "connection.grant_token_failed", {
+            category: "credential",
+            actor: "system:oauth-refresh",
+            actorKind: "system",
+            target: fresh.id,
+            result: "failure",
+            detail: {
+              key: entry.key,
+              error: err instanceof Error ? err.message : String(err),
+            },
+          });
+          const retryAt = Math.floor(Date.now() / 1000) + GRANT_TOKEN_RETRY_SEC;
+          earliest =
+            earliest === undefined ? retryAt : Math.min(earliest, retryAt);
+        }
+      }
+      return {
+        ...freshAuth,
+        ...(earliest !== undefined ? { expiresAt: earliest } : {}),
+      };
+    },
+  );
+}
+
+const GRANT_TOKEN_RETRY_SEC = 300;
 
 export async function remintGitHubAppOne(
   conn: Connection,

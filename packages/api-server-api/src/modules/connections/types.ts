@@ -163,9 +163,20 @@ export const githubSignInGrantScope = z.strictObject({
   scope: githubUserTokenScope,
 });
 
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on its grant of a GitHub App installation: the repositories and permissions its token reaches, the same scope a connection made from the installation holds. A grant with no scope reaches the whole installation. Either way the grant's token is an installation token minted for that scope with the App's key, shared by every grant with the same scope; the key never reaches an Agent.
+export const githubInstallationGrantScope = z.strictObject({
+  kind: z.literal("github-installation"),
+  scope: z.strictObject({
+    repositories: z.array(z.string().min(1)).nonempty().optional(),
+    repositoryIds: z.array(z.number().int()).nonempty().optional(),
+    permissions: z.record(z.string(), z.string()).optional(),
+  }),
+});
+
 export const grantScope = z.discriminatedUnion("kind", [
   platformGrantScope,
   githubSignInGrantScope,
+  githubInstallationGrantScope,
 ]);
 export type GrantScope = z.infer<typeof grantScope>;
 

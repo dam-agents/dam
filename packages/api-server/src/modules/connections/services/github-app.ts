@@ -1,4 +1,5 @@
-import type { ConnectionAuthConfig } from "api-server-api";
+import { createHash } from "node:crypto";
+import type { ConnectionAuthConfig, DerivedCredential } from "api-server-api";
 import type { CredentialProbeOutcome } from "../domain/credential-check.js";
 import { tokenRejectionOf } from "../domain/refresh-failure-marker.js";
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
@@ -109,4 +110,58 @@ export async function checkGitHubApp(
       accessToken,
     });
   }
+}
+
+export interface GitHubAppGrantScope {
+  repositories?: string[];
+  repositoryIds?: number[];
+  permissions?: Record<string, string>;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the key an App installation records the token for a grant's scope under. Grants with the same scope share it; a grant with no scope reaches the whole installation and shares the key for that. */
+export function githubAppGrantKey(scope: GitHubAppGrantScope | null): string {
+  if (scope === null) return "github-app-full";
+  const canonical = JSON.stringify({
+    repositories: [...(scope.repositories ?? [])].sort(),
+    repositoryIds: [...(scope.repositoryIds ?? [])].sort((a, b) => a - b),
+    permissions: Object.fromEntries(
+      Object.entries(scope.permissions ?? {}).sort(([a], [b]) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      ),
+    ),
+  });
+  return `github-app-${createHash("sha256").update(canonical).digest("hex").slice(0, 16)}`;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scope a grant token of an installation was made for, read back from its record: null for the token for the whole installation. */
+export function appGrantScopeOf(
+  entry: DerivedCredential,
+): GitHubAppGrantScope | null {
+  const raw = entry.inputs.scope;
+  return raw === undefined || raw === "full"
+    ? null
+    : (JSON.parse(raw) as GitHubAppGrantScope);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: an installation's auth narrowed to one grant scope, for minting that scope's token: the installation's own repositories and permissions give way to the scope's, and no scope mints for the whole installation. */
+export function appAuthForScope(
+  auth: GitHubAppAuth,
+  scope: GitHubAppGrantScope | null,
+): GitHubAppAuth {
+  const next: GitHubAppAuth = { ...auth };
+  delete next.repositories;
+  delete next.repositoryIds;
+  delete next.permissions;
+  delete next.fullAccess;
+  if (scope === null) return next;
+  return {
+    ...next,
+    ...(scope.repositories?.length
+      ? { repositories: scope.repositories as [string, ...string[]] }
+      : {}),
+    ...(scope.repositoryIds?.length
+      ? { repositoryIds: scope.repositoryIds as [number, ...number[]] }
+      : {}),
+    ...(scope.permissions ? { permissions: scope.permissions } : {}),
+  };
 }
