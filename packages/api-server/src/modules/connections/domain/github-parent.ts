@@ -125,6 +125,7 @@ export function childAuthOf(
   delete base.expiresAt;
   delete base.refreshFailedAt;
   delete base.refreshBackoff;
+  delete base.derived;
   if (base.kind === "oauth") delete base.refreshTokenRef;
   return withScope({ ...base, connectedAt }, scope);
 }
