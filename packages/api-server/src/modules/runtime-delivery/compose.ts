@@ -136,6 +136,8 @@ export interface ComposeRuntimeDeliveryOpts {
   /* UNIT_BOUNDARY_DESCRIPTION: the `dam` skill the api-server image carries, so the skill the DAM Connection writes is the one this install ships now. */
   damSkill: readonly DamSkillFile[];
   mcpToolTimeoutSeconds: number;
+  /* UNIT_BOUNDARY_DESCRIPTION: how long a runtime keeps a permission prompt that nobody watches, told in its hello, by the agent's owner: the hold window for an owner who has owner requests in Slack on, so the owner can answer from Slack or the app while the platform holds requests for them. For any other owner, or without it, the hello names no wait, and the runtime keeps its own ten minutes, as before owner requests in Slack. A change reaches a running agent at its next hello. */
+  permissionWaitMs?: (ownerSub: string) => Promise<number | undefined>;
 }
 
 export function composeRuntimeDelivery(
@@ -222,6 +224,9 @@ export function composeRuntimeDelivery(
     uow: createUnitOfWork(opts.db),
     resolveOwner: opts.resolveOwner,
     eventOutcomeHandler: eventOutcomes.dispatch,
+    ...(opts.permissionWaitMs !== undefined
+      ? { permissionWaitMs: opts.permissionWaitMs }
+      : {}),
     log,
   });
 

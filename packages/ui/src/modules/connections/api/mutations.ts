@@ -215,19 +215,6 @@ export function useRefreshConnectionTools() {
   });
 }
 
-export function useSetConnectionToolMode() {
-  return useMutation({
-    ...trpc.connections.setToolMode.mutationOptions(),
-    meta: {
-      invalidates: [
-        trpc.connections.list.queryKey(),
-        trpc.connections.getAgentConnections.queryKey(),
-      ],
-      suppressErrorToast: true,
-    },
-  });
-}
-
 export function useSetGrantToolAccess() {
   return useMutation({
     ...trpc.connections.setGrantToolAccess.mutationOptions(),

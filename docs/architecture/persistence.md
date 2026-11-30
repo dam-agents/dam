@@ -95,7 +95,6 @@ Postgres carries application state the api-server owns end-to-end — anything t
   `slack_untagged_reply_notes` holds, per person, what decides the two lessons for new Slack users: when they first used the platform in Slack; for the note about an untagged reply in an Agent's thread, when they last got it and when they tagged the bot after one; for the [menu tip](slack-commands.md#how-people-find-the-menu), when they last got it and when they first ran the slash command; the person is keyed by the activity log's keyed hash of their Slack user id.
   `slack_loop_guard_drops` holds, per conversation, the bot and app posts the loop guard dropped: a count, the last drop's time and the newest five.
   `public_image_urls` holds the public URL of each image uploaded to the image host for Slack agent icons, keyed by a hash of the image.
-  `avatar_images` holds each uploaded image as a PNG, keyed by its hash; the login page's testimonial photos are what it serves since custom avatars were removed.
   `telegram_conversations` records the chat→Agent binding for Telegram, one row per chat, plus its ambient flag and its owner's sub: different shapes by design, since Slack has a workspace and Telegram does not.
   `identity_links` maps a messenger user to a Keycloak sub, keyed by provider, so it serves any future workspace channel; a second workspace leaves it untouched, since inside one enterprise organization a user id already identifies one person and re-keying it would make anyone who linked in one workspace link again in the next.
   It carries the `source` of the link — `oauth` for a Keycloak sign-in, `email` for the DM Bridge's mailbox pairing — which decides what may happen to the row: a pairing inserts only and never moves an owner or a workspace, a sign-in promotes an `email` row to `oauth`, and a revoke deletes only an `email` one ([slack-dm-bridge](slack-dm-bridge.md)).
@@ -107,7 +106,9 @@ Postgres carries application state the api-server owns end-to-end — anything t
   That Secret is platform-owned rather than per-Agent: the api-server reads it, and no agent gateway is ever handed it, so it sits outside the per-`(owner, connection)` credential classes on [security-and-credentials](security-and-credentials.md).
 - **identity and auth** — links between channel-side identities and platform users, the auth allow-list, and API keys for headless CLI use.
   Owned by [security-and-credentials](security-and-credentials.md).
-  `login_testimonials` holds the quotes the login page shows, in order, each naming an optional photo in `avatar_images`; only an operator changes them ([security-and-credentials](security-and-credentials.md#identity)).
+  `login_testimonials` holds the quotes the login page shows, in order, each naming an optional photo in `login_testimonial_photos`; only an operator changes them ([security-and-credentials](security-and-credentials.md#identity)).
+  `login_testimonial_photos` holds each of those photos as a PNG, keyed by the hash of its bytes, so the same photo shown by two testimonials is one row.
+  It was `avatar_images`, the image store of the agent avatars, renamed rather than copied, so every `photo_id` still names the same row; `avatar_images` is now a view over it, which is what a replica of the previous release reads, writes and sweeps that name through while it rolls, and after a rollback.
 - **skills catalog** — connected sources, per-Agent install records, publish history, and the per-user named skill selections a user carries between agents.
   Owned by [skills](skills.md).
 - **activity log + agent mirror** — append-only event log (`activity_events`), per-sub role flags (`actor_roles`), and the pseudonymized agent ownership mirror (`agents`).

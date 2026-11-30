@@ -1,15 +1,12 @@
-import type { ToolMode } from "api-server-api";
 import { useMemo } from "react";
 import { match } from "ts-pattern";
 
 import type { AgentView } from "../../../types.js";
 import { useAppConnections } from "../../connections/api/queries.js";
-import { useToolApprovalOffered } from "../../connections/hooks/use-tool-approval-offered.js";
 import {
   accessSummary,
   type AccessTone,
 } from "../../connections/lib/grant-tool-access.js";
-import { shownToolMode } from "../../connections/lib/tool-mode.js";
 import { excludeProviderConnections } from "../../sandboxes/lib/provider-connections.js";
 import { useSatellites } from "../../satellites/api/queries.js";
 import { useAgentConnections } from "../api/queries.js";
@@ -21,14 +18,6 @@ export interface SharedToolAccess {
   reach: ToolReach;
 }
 
-function reachOfMode(mode: ToolMode): ToolReach {
-  return match(mode)
-    .with("read-only", () => "reads" as const)
-    .with("needs-approval", () => "asks" as const)
-    .with("allow-all", () => "writes" as const)
-    .exhaustive();
-}
-
 function reachOfTone(tone: AccessTone): ToolReach {
   return match(tone)
     .with("quiet", () => "reads" as const)
@@ -37,34 +26,23 @@ function reachOfTone(tone: AccessTone): ToolReach {
     .exhaustive();
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent's MCP connections that say what their tools let it do, with how far each reaches, so a sharing warning can say what the people it is shared with can do through them. While the `mcp-tool-approval` feature is off it reads each connection's mode, as a Slack Account names it; with the feature on it reads this Agent's own grant of each connection. Null while the connections load.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent's MCP connections that say what their tools let it do, with how far each reaches, so a sharing warning can say what the people it is shared with can do through them. It reads this Agent's own grant of each connection. Null while the connections or the grants load.
 export function useAgentToolAccess(
   agent: AgentView | null,
 ): readonly SharedToolAccess[] | null {
   const connections = useAppConnections({ enabled: agent !== null }).data;
-  const toolApproval = useToolApprovalOffered();
-  const grants = useAgentConnections(
-    toolApproval && agent ? agent.id : null,
-  ).data;
+  const grants = useAgentConnections(agent ? agent.id : null).data;
   return useMemo(() => {
-    if (!agent || !connections) return null;
-    if (toolApproval) {
-      if (!grants) return null;
-      const byId = new Map(connections.map((c) => [c.id, c]));
-      return grants.connections.flatMap(({ connectionId, toolAccess }) => {
-        const connection = byId.get(connectionId);
-        if (!connection || !toolAccess) return [];
-        const tools = connection.toolAccess?.tools ?? null;
-        const { tone } = accessSummary(toolAccess, tools);
-        return [{ name: connection.name, reach: reachOfTone(tone) }];
-      });
-    }
-    const granted = new Set(agent.grantedConnectionIds);
-    return connections.flatMap((c) => {
-      const mode = granted.has(c.id) ? shownToolMode(c, false) : null;
-      return mode ? [{ name: c.name, reach: reachOfMode(mode) }] : [];
+    if (!agent || !connections || !grants) return null;
+    const byId = new Map(connections.map((c) => [c.id, c]));
+    return grants.connections.flatMap(({ connectionId, toolAccess }) => {
+      const connection = byId.get(connectionId);
+      if (!connection || !toolAccess) return [];
+      const tools = connection.toolAccess?.tools ?? null;
+      const { tone } = accessSummary(toolAccess, tools);
+      return [{ name: connection.name, reach: reachOfTone(tone) }];
     });
-  }, [agent, connections, grants, toolApproval]);
+  }, [agent, connections, grants]);
 }
 
 export function useAgentSharedAccess(

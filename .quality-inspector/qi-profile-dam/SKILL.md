@@ -63,14 +63,39 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Artifact** — a work product an agent or user publishes, shareable by link.
 - **Settings** — API keys, providers, connections, appearance, usage, schedules, about.
 - **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
-  *Experimental features* is a Settings tab that hides while it has no switch to offer: no feature is experimental today.
+  *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack* while the install leaves that a switch.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
 - **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from the Connections page, where it is offered like any other connection and its pane has no field to fill.
 - **Home** — what changed since the user last looked; agents, usage, spend.
-- **Tool-call approval** — an agent's call of an MCP connection's tool whose rule for that agent is *Ask* (internal feature `mcp-tool-approval`; the rules are set per agent in the *Tool access* dialog, see the Slack Account below).
+- **Tool-call approval** — an agent's call of an MCP connection's tool whose rule for that agent is *Ask* (the rules are set per agent in the *Tool access* dialog, see the Slack Account below).
   A tool set to *Allow* passes at once, with no card; a tool set to *Block* is refused at once, and the agent's reply says the tool is blocked for this agent on that connection.
   It waits in the approvals bell and on Home as a card, in a toast headed *Wants to <action>* (such as *Wants to send a Slack message*) or *Wants to use <tool> on <connection>*, and, with `chat-network-approvals` on, as the same card in every open conversation of the agent.
+- **Owner request in Slack** — the experimental feature `slack-owner-requests`, off by default: the owner turns it on with `/dam approvals on` (or the *Owner requests in Slack* switch in Experimental features) and needs a Slack link made with `/dam login`; a link from the DM Bridge's email pairing gets no card and no `/dam approvals` list, and its clicks answer nothing; `/dam approvals` and `/dam approvals on` from it say to run `/dam login` once.
+  Without the feature, everything is as before: a Slack-turn request is refused at once and waits in the app, and no card goes out.
+  With it, when a person's Slack mention or DM makes an agent need its owner's approval, the request waits instead of being refused: the owner gets a card in their DM with the app, in the workspace of that thread only, and the thread shows a line that the agent asked its owner, with *Don't wait*; the line changes when the agent's tool gives up, and at once after *Don't wait*.
+  Once every request on the card settled, the line names the outcome: *<owner> allowed the step.*, *<owner> denied the step.
+  <agent> went on without it.*, *No answer came.
+  <agent> went on without the step.* or *<owner> answered some steps.
+  <agent> went on without the rest.*; after Stop it reads *The wait ended.*
+  When an editor answered in the web instead of the owner, the line names nobody: *The step was allowed.*, *The step was denied.
+  <agent> went on without it.* or *Some steps were answered.
+  <agent> went on without the rest.*
+  A row of the turn card says who waits (*@person waits in the thread for your answer.*, or *A person waits in a thread for your answer.* when the card names several threads), and once nobody waits *<agent> went on without it.
+  You can answer until …* or, after *Don't wait*, *@person chose not to wait.
+  You can answer until …*.
+  An owner with no `/dam login` link in the thread's workspace has the request refused at once, and the agent says to run `/dam login` there.
+  A held MCP tool call reaches a linked owner as a row or a card with *Allow once* and *Deny*; a Slack post shows the web's title (*<Agent> wants to post in #channel*) and the message as a code block above the arguments.
+  A held network request or web search reaches a linked owner as a row of the turn card or of the background card, where one row holds every request to one host and its *Allow once* and *Deny* answer only the waiting paths the row lists; *Always deny…* and a path rule that restarts the agent's network access ask to confirm.
+  A note after a click on a card (*Already answered.*, *That didn't work.
+  Try again.*, a rule that says the opposite, *Pick an option or write an answer.*) shows as a line in the card until the card is drawn again; in the `/dam approvals` list it stays private.
+  A request answered anywhere else shows its outcome on the card within seconds (*… in the app by <name>*); after the agent went on without the step, an allow posts a reply in the thread that mentions who asked and says when to ask again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
+  A request of a run nobody watches (a schedule fire) reaches the owner in Slack about a minute later, and not while the owner uses the web UI, which tells the server every minute while its tab is visible and used; a Slack-turn request still arrives at once.
+  A sub-agent's `ask_owner` question reaches the owner the same way, as a card with the options as a radio list, *Other*, a text field and *Send answer*; a Driver's network rule for a one-off sub-agent's launch is a row of the Driver's background card.
+  A harness's permission prompt in a run nobody watches (Bob asks before a write into `~/.bob`, also on Auto) is a row of the agent's background card after a minute, with the call's input, *Answer by …* and a button for each option the harness offered (*Allow once*, *Always allow*, *Deny*, *Always deny*).
+  On a person's Slack mention or DM, with the feature on, such a prompt is a row of the turn card at once, with the same buttons, and the thread shows the line: no answer within the hold window reads *Expired: the call was refused*, Stop reads *The turn was stopped*, and *Don't wait* refuses the call at once and reads *The person who asked went on without it*; *Allow all once* never covers it.
+  On any other Slack turn, or without the feature, the prompt is refused at once, and a prompt about the platform's own tools is still allowed with no row.
+  `/dam approvals` lists, privately, every request that waits for the caller as an owner, with each card's buttons or form (*Nothing waits for you.* when none does; the command menu offers it as *Your approvals* only with the feature on), and works with the feature off too; `/dam approvals off` turns the feature off, so a Slack-turn request is refused at once, and `/dam approvals on` turns it back on.
   The card's title says who wants to do what where: *<Agent> wants to post in <#channel>*, *… reply in a thread in …*, *… schedule a post in …*, *… save a draft in …*, *… send a direct message to <name>*, and for any other tool *<Agent> wants to use <tool>*.
   Under the title is *As you, <account>* or *On <connection>, as you*, and beside it a *Refused in m:ss* countdown.
   A Slack message shows stamps (*Goes out now*, *Goes out <time>*, *Saved as a draft, not sent*, *In a thread*, *Also sent to the conversation*) and the text with Slack's formatting under the sender's name; HTML in a message shows as text.
@@ -138,10 +163,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
     A task that should post in Slack gets a thread of its own the same way: the root, then its link (`threadLink(root)`) in the task's prompt, then `botReplies(root)` for the agent's post — a post at the channel's top level would share one count with every other run's posts there and could be dropped.
     A Mock agent answers a Slack mention in the thread with its scripted reply, without a model.
   - **The Slack Account connection** is not a channel: it gives an agent its owner's own Slack, through Slack's sign-in (Settings → Connections → Slack Account).
-    With the internal feature `mcp-tool-approval` off, its form asks what agents can do with it: **Read only**, the default, or **Can post as me**.
-    Every row of the connection, also under an agent's **Connections**, says which in the line under its name (*Read only: …* or *Searches, reads and posts as you*), and one that can post also carries the red mark *Can post as me*; *Change access* in the row's menu switches between them for every agent that holds it.
-    With *Read only* the platform refuses every Slack tool that posts or changes something, and the agent says so in its reply.
-    With `mcp-tool-approval` on, access belongs to each agent instead, on every MCP connection with a credential (the Slack Account, a custom MCP server with OAuth or a header), and the connect forms ask nothing about it.
+    Access belongs to each agent, on every MCP connection with a credential (the Slack Account, a custom MCP server with OAuth or a header), and the connect forms ask nothing about it.
     A new grant starts *Read only* on a Slack Account and *Asks before writing* on any other such connection, or stricter where the connection's own mode is stricter; a sub-agent that takes its connections from its parent starts with the parent's access.
     The owner changes one agent's access in the **Tool access** dialog (subtitle *<connection> · for <agent>*), opened from the *Tool access* button on the agent's **Connections** row, or on that agent's line inside the connection's row on the Connections page; the row's menu has no access item.
     The dialog has two groups, *Tools that read* and *Tools that post or change*, each with a count and an *Allow* / *Ask* / *Block* control; a group opens to its tools, a tool set apart from its group shows an *exception* badge and *Reset*, and a closed group names its exceptions.
@@ -152,8 +174,6 @@ Builds published before these accounts were added have only `qa-owner`; there an
     On the Connections page the row shows no access of its own: *Used by N agents* opens a list inside the row, one line per agent with its name, its summary and *Tool access*, riskiest first, six at first and then *Show N more* / *Show fewer*; the row carries *N agents write without asking* where that applies.
     A change for one agent never changes another agent's line.
     A custom MCP server with no auth has no tool access, so it shows none.
-    A connection left in *Needs approval* when the feature is turned off keeps its amber mark and its dialog (*Change access*), where *Needs approval* is the current card and the owner can only switch away from it.
-    An agent's access set while the feature was on stays in force with the feature off, but no screen shows it; the connection-wide choice clears it.
     A test never drives Slack's own sign-in pages, so a criterion that needs the connection signed in is `blocked — Slack sign-in`, never failed; one that checks only the form, the marks or the dialog stays testable.
   - **Testability limit — Slack account linking.**
     A user links their Slack account only inside Slack: `/dam login` (then a DAM sign-in page), or `/dam bind` typed in the channel itself.

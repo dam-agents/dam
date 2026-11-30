@@ -10,15 +10,15 @@ export function useFileTree(selectedAgent: string | null) {
   const setDock = useStore((s) => s.setDock);
   const setOpenFileEdit = useStore((s) => s.setOpenFileEdit);
   const setSidePanelTab = useStore((s) => s.setSidePanelTab);
-  const setFilesSectionOpen = useStore((s) => s.setFilesSectionOpen);
+  const setAgentSection = useStore((s) => s.setAgentSection);
   const setMobileScreen = useStore((s) => s.setMobileScreen);
   const confirmDiscard = useDockDraftGuard();
 
   const revealFiles = useCallback(() => {
     setSidePanelTab("files");
-    setFilesSectionOpen(true);
+    if (selectedAgent) setAgentSection(selectedAgent, "files", true);
     setMobileScreen("files");
-  }, [setSidePanelTab, setFilesSectionOpen, setMobileScreen]);
+  }, [selectedAgent, setSidePanelTab, setAgentSection, setMobileScreen]);
 
   const openFileHandler = useCallback(
     async (path: string, opts?: { edit?: boolean }) => {

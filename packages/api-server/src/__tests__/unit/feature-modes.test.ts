@@ -28,7 +28,7 @@ describe("feature modes", () => {
         "chat-network-approvals": "user",
         "one-time-tasks": "user",
         "security-check": "user",
-        "mcp-tool-approval": "user",
+        "slack-owner-requests": "user",
       },
     });
     expect(await service.flags()).toMatchObject({
@@ -55,7 +55,7 @@ describe("feature modes", () => {
         "chat-network-approvals": "user",
         "one-time-tasks": "user",
         "security-check": "user",
-        "mcp-tool-approval": "user",
+        "slack-owner-requests": "user",
       },
     });
     expect(await service.flags()).toMatchObject({

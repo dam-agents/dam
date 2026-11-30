@@ -186,6 +186,7 @@ import {
 } from "../hooks/use-session-url-sync.js";
 import { useSessionWatch } from "../hooks/use-session-watch.js";
 import { useTakeBack } from "../hooks/use-take-back.js";
+import { rememberedDock } from "../lib/agent-panels.js";
 import {
   classicAppTab,
   classicDockToggle,
@@ -297,7 +298,7 @@ export function ChatView() {
   const dock = useStore((s) => s.dock);
   const openBrowser = useOpenBrowser();
   const closeBrowser = useStore((s) => s.setOpenBrowser);
-  const chatSections = useChatSections();
+  const chatSections = useChatSections(selectedAgent);
   const filesSectionOpen =
     chatSections.find((x) => x.id === "files")?.open ?? false;
   const artifactsSectionOpen =
@@ -309,6 +310,7 @@ export function ChatView() {
   const goBack = useStore((s) => s.goBack);
   const sidePanelTab = useStore((s) => s.sidePanelTab);
   const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const rememberAgentDock = useStore((s) => s.rememberAgentDock);
   const hasPendingPermission = useHasPendingPermission();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
   const terminalPaused = useStore((s) => s.terminalPaused);
@@ -762,7 +764,8 @@ export function ChatView() {
     agentView === null ||
     holds(agentView.access, "terminal") ||
     holds(agentView.access, "channels");
-  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here.
+  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
+  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here, and neither does a Git Changes panel while the agent has no repository.
   const shownDock =
     dock === null
       ? null
@@ -770,7 +773,8 @@ export function ChatView() {
           dock.kind === "changes" ||
           dock.kind === "processes"
         ? dock.agentId === selectedAgent &&
-          (dock.kind !== "processes" || processesEnabled)
+          (dock.kind !== "processes" || processesEnabled) &&
+          (dock.kind !== "changes" || changesAvailable)
           ? dock
           : null
         : dock.kind === "delegation"
@@ -791,7 +795,6 @@ export function ChatView() {
     delegation: shownDock?.kind === "delegation",
   };
   const appTabs = useAppSidePanelTabs();
-  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
   const hiddenTabs = hiddenSidePanelTabs({
     agent: true,
     artifacts: true,
@@ -808,6 +811,8 @@ export function ChatView() {
     phoneHiddenDock !== null && phoneHiddenDock === dockedItem;
   const revealDock = () => {
     setPhoneHiddenDock(null);
+    if (selectedAgent)
+      rememberAgentDock(selectedAgent, rememberedDock(shownDock));
     if (classicTab !== null) setSidePanelTab(null);
   };
   const classicToggle = (item: "browser" | "changes" | "processes") =>
@@ -1518,6 +1523,7 @@ export function ChatView() {
         }
         onClosePanel={() => {
           setPhoneHiddenDock(dockedItem);
+          if (selectedAgent) rememberAgentDock(selectedAgent, undefined);
           setSidePanelTab(null);
           setMobileScreen("chat");
         }}

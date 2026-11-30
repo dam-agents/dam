@@ -10,10 +10,11 @@ What each command does and who may run it lives on [channels](channels.md), and 
 `/platform` with no text answers with an ephemeral message, so the person stays in the conversation and nobody else sees it.
 It lists the conversation's Agents, the default first, each with the mention that reaches it, its owner and its role.
 Under each Agent sit Whisper, which opens the private thread, Make default where it is not the default, and a "more" control with ambient, channel history, whispers, deleting a post and disconnect.
-The last row adds an Agent, closes the menu, and holds the ignored apps, all commands and log in or out under its own "more" control.
+The last row adds an Agent, closes the menu, and holds the person's approvals when they are linked and have owner requests in Slack on, the ignored apps, all commands and log in or out under its own "more" control.
 A control carries the text of the command it stands for and runs through the same handler as the typed command, so both do the same thing under the same authorization.
 The command's reply then takes the menu's place, so the menu is gone once an action is done.
 Disconnect first swaps the menu for a confirmation, and the ignored apps for their own list, each with a way back.
+"Your approvals" swaps the menu for the list `/platform approvals` answers with ([owner requests](slack-owner-requests.md#the-approvals-list)), and a click in that list draws it again in place.
 The one-message whisper has no control, as it needs a text field; it stays `/platform whisper <agent> "message"`.
 Slack has no disabled control, so an action the person may not take is left out; the command still checks again when a control runs.
 The command is acknowledged at once and the menu follows through the command's response URL, so slow lookups never run into the three seconds Slack gives a slash command.
@@ -33,3 +34,11 @@ It is a lesson for new users, with the same limits as the note about an untagged
 Slack can drop a message only one person sees, after a reload or on another device, so the tip comes back a week later until the person has run the command.
 A person who only reads and never talks to an Agent gets no tip: Slack does not tell an app who read a post, and a person needs the menu only once they talk to Agents.
 The [Agent Footer](channel-turns.md#the-agent-footer) carries no hint, because a fixed line on every post and every thread reply repeats what most readers already know.
+
+## Approvals
+
+`/platform approvals` lists, privately and in any conversation, every request that waits for the caller as an owner, with the buttons or the form of each request's card.
+A caller whose link came from an email pairing gets no list, and is told to run `/platform login` once first.
+`/platform approvals on` and `/platform approvals off` write the caller's own switch of the experimental feature that gives them request cards, the same switch as in the settings tab; the list works either way.
+Where the install sets that feature's mode to `off`, `approvals` is no command and the usage line does not name it, as before the feature.
+What the list holds, what the switch changes and what the command says when the install pins the feature live on [owner requests](slack-owner-requests.md#rollout).
