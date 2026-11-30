@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-11-16
+Last verified: 2026-11-30
 
 ## Overview
 
@@ -278,7 +278,9 @@ flowchart LR
   An artifact also has an address of its own, `/artifacts/<id>`, which opens that page with the artifact docked, the state a click on its row leaves; an id that is gone or not the owner's leaves the library and says in the dock that there is no such artifact.
   Pages outside an Agent's chat leave the side panel's **Artifacts tab** out, so the library is never open twice.
   In an Agent's chat the list is an **Artifacts section** in the column beside the conversation, under Files; it starts closed, and the agent menu's *Artifacts* opens it.
-  In an Agent's chat the list starts on that Agent's artifacts and switches to the whole library, uploads included; anywhere else it is the whole library, and there each row names the Agent that published it, or the user for an upload.
+  In an Agent's chat the list holds that Agent's artifacts alone, with no way to switch to the whole library, because the library is one click away on its own page and an artifact is going to need explicit sharing before another Agent may use it.
+  An upload from an Agent's chat is attributed to that Agent, so it shows in that list.
+  Anywhere else the list is the whole library, and there each row names the Agent that published it, or the user for an upload.
   While the library holds no artifact and no folder, the page shows an introduction instead of the list, with Create agent and Upload artifact; a list that fails to load still shows the list's retry.
   The tab offers search by title and file name, upload, folder management (rename, delete, copy the folder's public link), sharing controls and a separate delete-after (retention) control.
   Folders are listed first and unfiled artifacts after them at the top level.
