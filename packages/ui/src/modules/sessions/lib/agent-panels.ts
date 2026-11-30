@@ -5,6 +5,7 @@ import {
   safeRemoveItem,
   safeSetItem,
 } from "../../../lib/safe-storage.js";
+import type { Dock } from "./dock.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: what one Agent's chat had open, as this person
@@ -122,4 +123,31 @@ export function withoutAgent(
   const next = { ...map };
   delete next[agentId];
   return next;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what the docked slot leaves to remember for the
+ * Agent: the kind of an Agent's own panel (browser, changes, processes), or
+ * nothing for an empty slot or a single item (a file, an artifact, a
+ * process's output, a delegation), which may be gone when the person comes
+ * back.
+ */
+export function rememberedDock(dock: Dock | null): AgentDockKind | undefined {
+  if (dock === null) return undefined;
+  switch (dock.kind) {
+    case "browser":
+    case "changes":
+    case "processes":
+      return dock.kind;
+    default:
+      return undefined;
+  }
+}
+
+export function restoredDock(
+  map: AgentPanelsMap,
+  agentId: string,
+): Dock | null {
+  const kind = map[agentId]?.dock;
+  return kind ? { kind, agentId } : null;
 }
