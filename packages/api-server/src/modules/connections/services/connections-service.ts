@@ -122,8 +122,10 @@ import {
   buildConnectionSdsFields,
   connectionSecretAnnotations,
   CONNECTION_TOKEN_PLACEHOLDER,
+  sdsFieldsForAddedInjections,
   UPSTREAM_CA_SECRET_FIELD,
 } from "../domain/connection-sds.js";
+import { GITHUB_FAMILY } from "../domain/families.js";
 import {
   awsCredentialsFile,
   parseS3Endpoint,
@@ -283,6 +285,10 @@ export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
 }
 
+export interface GitHubHostBackfill {
+  addMissingGitHubHosts(): Promise<void>;
+}
+
 export function createConnectionsService(deps: {
   ownerId: string;
   templates: ConnectionTemplateRegistry;
@@ -329,7 +335,7 @@ export function createConnectionsService(deps: {
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
-}): ConnectionsService & ManagedProviderConnections {
+}): ConnectionsService & ManagedProviderConnections & GitHubHostBackfill {
   let catalog: ProviderModelCatalog | undefined;
   const providerModelCatalog = () =>
     (catalog ??=
@@ -809,6 +815,74 @@ export function createConnectionsService(deps: {
       fields,
       conn.isParent ? [] : conn.contributions,
     );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a github.com Connection made before its Template injected on a host, such as `uploads.github.com` where gh's `--attach` uploads, takes the injections it lacks, so it works there with no reconnect. Each one is written under its refresh lock and, for a Connection made from a sign-in or an installation, its parent's too, which every writer of its token holds, so the Secret read here is never older than the one written back. A parent gets the injections in its row alone, for the Connections made from it later; its Secret, which a Connection that predates the split shares, stays as it is. Every Agent holding a changed Connection is delivered again, for the egress rule of the new host. */
+  async function addMissingGitHubHosts(): Promise<void> {
+    const owned = await deps.repo.listByOwner(deps.ownerId);
+    const ownedIds = new Set(owned.map((c) => c.id));
+    for (const conn of owned) {
+      const template = deps.templates.get(conn.templateId);
+      if (template?.family?.id !== GITHUB_FAMILY.id) continue;
+      if (missingInjections(conn.contributions, template.contributions).length === 0)
+        continue;
+      const add = () =>
+        deps.connectionLock(connectionRefreshLockKey(conn.id), () =>
+          addInjections(conn.id, template.contributions),
+        );
+      const changed = conn.parentId
+        ? await deps.connectionLock(
+            connectionRefreshLockKey(conn.parentId),
+            add,
+          )
+        : await add();
+      if (!changed || changed.isParent) continue;
+      await fanOutToAgents(
+        changed.id,
+        await deps.repo.listAgentsForConnection(changed.id),
+        ownedIds,
+        "connection.github_hosts_fanout_failed",
+      );
+    }
+  }
+
+  async function addInjections(
+    id: string,
+    templateContributions: readonly Contribution[],
+  ): Promise<Connection | null> {
+    const fresh = await deps.repo.get(id, deps.ownerId);
+    if (!fresh) return null;
+    const added = missingInjections(fresh.contributions, templateContributions);
+    if (added.length === 0) return null;
+    const contributions = [...fresh.contributions, ...added];
+    const path = fresh.isParent ? null : connectionSecretPath(fresh.auth);
+    const fields = path
+      ? await deps.secretStore.get({ storeId: deps.secretStore.storeId, path })
+      : null;
+    if (path && fields) {
+      await putConnectionSecret(
+        fresh,
+        path,
+        {
+          ...fields,
+          ...sdsFieldsForAddedInjections(fresh.contributions, added, fields),
+        },
+        contributions,
+      );
+    }
+    await deps.repo.updateContributions(id, contributions);
+    securityLog("info", "connection.github_hosts_added", {
+      category: "credential",
+      actor: "system:github-hosts",
+      actorKind: "system",
+      target: id,
+      result: "success",
+      detail: {
+        owner: deps.ownerId,
+        hosts: added.flatMap((c) => (c.kind === "egress-inject" ? [c.host] : [])),
+      },
+    });
+    return { ...fresh, contributions };
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: revokes a key the platform no longer wants, or — when the key store cannot be reached — records it for the sweep, so a failed create or rotation never leaves a live key nobody names. */
@@ -3788,7 +3862,20 @@ export function createConnectionsService(deps: {
       return service.update(id, credential, policy);
     },
     reconcileManagedConnections,
+    addMissingGitHubHosts,
   };
+}
+
+function missingInjections(
+  have: readonly Contribution[],
+  template: readonly Contribution[],
+): Contribution[] {
+  const hosts = new Set(
+    have.filter((c) => c.kind === "egress-inject").map((c) => c.host),
+  );
+  return template.filter(
+    (c) => c.kind === "egress-inject" && !hosts.has(c.host),
+  );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: an error a failed mint or create is reported with, with the plaintext key taken out of it. Nothing on these paths should carry it, and the one that did would otherwise print it into the log the caller reports. */

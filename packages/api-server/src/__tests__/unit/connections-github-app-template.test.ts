@@ -77,7 +77,7 @@ describe("github-app template build", () => {
     });
   });
 
-  it("contributes GH_TOKEN plus the three GitHub host injections", async () => {
+  it("contributes GH_TOKEN plus the four GitHub host injections", async () => {
     const built = await build();
     const env = built.contributions.find((c) => c.kind === "env");
     expect(env).toMatchObject({ name: "GH_TOKEN" });
@@ -85,6 +85,7 @@ describe("github-app template build", () => {
       "api.github.com",
       "github.com",
       "raw.githubusercontent.com",
+      "uploads.github.com",
     ]);
     const git = built.contributions.find(
       (c) => c.kind === "egress-inject" && c.host === "github.com",
@@ -128,6 +129,7 @@ describe("github-app template build", () => {
       "api.github.com",
       "github.com",
       "raw.githubusercontent.com",
+      "uploads.github.com",
     ]);
   });
 

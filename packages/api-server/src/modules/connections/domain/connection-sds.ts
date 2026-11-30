@@ -57,6 +57,29 @@ export function buildConnectionSdsFields(
   return out;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the Secret fields for injections added to a Connection after its token was written. Each copies the field of an injection the Connection already has with the same header format and encoding, since every injection of a Connection carries the one token; an added injection with no such twin gets no field until the next token write.
+export function sdsFieldsForAddedInjections(
+  current: readonly Contribution[],
+  added: readonly Contribution[],
+  fields: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const c of added) {
+    if (c.kind !== "egress-inject" || c.queryParamName) continue;
+    const twin = current.find(
+      (e) =>
+        e.kind === "egress-inject" &&
+        !e.queryParamName &&
+        e.valueFormat === c.valueFormat &&
+        e.encoding === c.encoding &&
+        fields[sdsFileKeyForHost(e.host)] !== undefined,
+    );
+    if (twin?.kind !== "egress-inject") continue;
+    out[sdsFileKeyForHost(c.host)] = fields[sdsFileKeyForHost(twin.host)]!;
+  }
+  return out;
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the annotations of a per-Connection Secret, which tell the gateway how to build each host's chain. An entry of a host in `checkBodyHosts` carries `checkBody`, so the gateway sends every request's whole body to that host with its ext_authz check, where a read-only Connection's tool calls are refused.
 export function connectionSecretAnnotations(
   contributions: Contribution[],
