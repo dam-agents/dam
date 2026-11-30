@@ -28,7 +28,6 @@ describe("feature modes", () => {
         "chat-network-approvals": "user",
         "one-time-tasks": "user",
         "security-check": "user",
-        "mcp-tool-approval": "user",
         "slack-owner-requests": "user",
       },
     });
@@ -56,7 +55,6 @@ describe("feature modes", () => {
         "chat-network-approvals": "user",
         "one-time-tasks": "user",
         "security-check": "user",
-        "mcp-tool-approval": "user",
         "slack-owner-requests": "user",
       },
     });
