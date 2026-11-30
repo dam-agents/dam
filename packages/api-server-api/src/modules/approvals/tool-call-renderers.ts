@@ -1,7 +1,5 @@
-import {
-  MCP_TOOL_CALL_ARGUMENTS_MAX_BYTES,
-  type McpToolCallPayload,
-} from "api-server-api";
+import { MCP_TOOL_CALL_ARGUMENTS_MAX_BYTES } from "./format.js";
+import type { McpToolCallPayload } from "./types.js";
 
 export type SlackDelivery =
   { kind: "post" } | { kind: "draft" } | { kind: "scheduled"; at: Date };
@@ -116,7 +114,10 @@ const isRecord = (value: unknown): value is ArgumentsRecord =>
 
 // UNIT_BOUNDARY_DESCRIPTION: how a tool-call approval shows a call that its Connection's Template knows. A Template registers a renderer per tool: its logo, what the call does in plain words for the headline, such as "send a Slack message", the verb its answer buttons name (post, schedule or save a draft), and the arguments read as what the call will do, such as the Slack message a post sends, named by the target label the api-server looked up when there is one. The message is null when the arguments are cut, gone or not in the shape the renderer expects. Every other tool, and every tool of a Template with no renderers, returns null and shows as the generic tool name and JSON.
 export function templateToolCallOf(
-  payload: McpToolCallPayload,
+  payload: Pick<
+    McpToolCallPayload,
+    "templateId" | "tool" | "arguments" | "argumentsBytes" | "targetLabel"
+  >,
 ): TemplateToolCall | null {
   const template =
     payload.templateId === null ? undefined : RENDERERS[payload.templateId];

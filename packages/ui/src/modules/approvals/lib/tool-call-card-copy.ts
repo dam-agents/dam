@@ -1,12 +1,15 @@
-import type { McpToolCallPayload } from "api-server-api";
+import {
+  type McpToolCallPayload,
+  messageVerb,
+  placeOf,
+  type SlackMessageCall,
+  targetName,
+  type TemplateToolCall,
+  templateToolCallOf,
+} from "api-server-api";
 import { match } from "ts-pattern";
 
 import { formatDateTime } from "../../../lib/format-time.js";
-import {
-  type SlackMessageCall,
-  type TemplateToolCall,
-  templateToolCallOf,
-} from "./tool-call-renderers.js";
 
 export interface ToolCallAnswerCopy {
   label: string;
@@ -35,51 +38,6 @@ const scheduledTime = (at: Date): string =>
     hour: "numeric",
     minute: "2-digit",
   });
-
-const targetName = (message: SlackMessageCall): string =>
-  message.target.label ?? message.target.id;
-
-const isPerson = (message: SlackMessageCall): boolean =>
-  message.target.kind === "person";
-
-function threadPlace(message: SlackMessageCall): string | null {
-  if (message.threadTs === null) return null;
-  return isPerson(message) ? "in a thread with" : "in a thread in";
-}
-
-function placeOf(message: SlackMessageCall): string {
-  const thread = threadPlace(message);
-  if (thread) return `${thread} ${targetName(message)}`;
-  return `${isPerson(message) ? "to" : "in"} ${targetName(message)}`;
-}
-
-function messageVerb(call: TemplateToolCall, message: SlackMessageCall) {
-  const thread = threadPlace(message);
-  const person = isPerson(message);
-  return match(call.verb)
-    .with("post", () =>
-      thread
-        ? `reply ${thread}`
-        : person
-          ? "send a direct message to"
-          : "post in",
-    )
-    .with("schedule", () =>
-      thread
-        ? `schedule a reply ${thread}`
-        : person
-          ? "schedule a direct message to"
-          : "schedule a post in",
-    )
-    .with("draft", () =>
-      thread
-        ? `save a draft reply ${thread}`
-        : person
-          ? "save a draft direct message to"
-          : "save a draft in",
-    )
-    .exhaustive();
-}
 
 function messageStamps(
   call: TemplateToolCall,

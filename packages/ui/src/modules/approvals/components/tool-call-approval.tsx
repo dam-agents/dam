@@ -1,4 +1,8 @@
-import type { ApprovalView, McpToolCallPayload } from "api-server-api";
+import {
+  type ApprovalView,
+  type McpToolCallPayload,
+  templateToolCallOf,
+} from "api-server-api";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -14,7 +18,6 @@ import {
   type ToolCallAnswerCopy,
   toolCallCardCopy,
 } from "../lib/tool-call-card-copy.js";
-import { templateToolCallOf } from "../lib/tool-call-renderers.js";
 import type { ToolCallAnswer } from "./tool-call-answered.js";
 import { ToolCallDetails } from "./tool-call-details.js";
 import { ToolCallHeader } from "./tool-call-header.js";

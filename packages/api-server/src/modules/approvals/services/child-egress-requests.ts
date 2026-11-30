@@ -25,7 +25,11 @@ export interface ChildEgressRequests {
   ): Promise<void>;
 }
 
-const reachOf = (rule: ChildEgressRuleSeed, ask: ChildEgressAsk): string => {
+// UNIT_BOUNDARY_DESCRIPTION: what a child's rule reaches, in the words the request's reason and the owner's card use: a wildcard host with an example subdomain, or the method, host, port and path of a rule wider than its driver's.
+export const reachOf = (
+  rule: Omit<ChildEgressRuleSeed, "verdict">,
+  ask: ChildEgressAsk,
+): string => {
   if (ask === "wildcard") {
     const reach = wildcardHostReach(rule.host);
     return rule.host === "*"
@@ -115,6 +119,7 @@ export function createChildEgressRequests(deps: {
           ...(ask === "wider" && { widerThanDriver: true }),
         },
         expiresAt: new Date(now() + EGRESS_PROPOSAL_TTL_MS),
+        ownerRoute: "background",
       });
       securityLog("info", "approval.child_egress_requested", {
         category: "approval",
@@ -130,6 +135,7 @@ export function createChildEgressRequests(deps: {
         agentId: childId,
         ownerSub,
         forAgentId: driverId,
+        ownerRoute: "background",
       });
       return { id };
     },

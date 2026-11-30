@@ -45,6 +45,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Create a schedule that runs once, at a set time or right away, in a session of its own, and edit one before it runs.",
     },
+    "slack-owner-requests": {
+      label: "Owner requests in Slack",
+      description:
+        "When one of your agents needs your answer, get a card in your Slack DM with the app, and answer there.",
+    },
     "security-check": securityCheckFeatureRow(brand),
   };
 }
