@@ -8,7 +8,10 @@ import {
   type Connection,
   type ConnectionAuthConfig,
 } from "api-server-api";
-import { remintGitHubAppOne } from "../../modules/connections/services/oauth-refresh.js";
+import {
+  remintGitHubAppGrantTokens,
+  remintGitHubAppOne,
+} from "../../modules/connections/services/oauth-refresh.js";
 import { gitHubAppMintLockKey } from "../../modules/connections/services/github-app.js";
 import { createGitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
 import { sdsFileKeyForHost } from "../../modules/connections/domain/connection-sds.js";
@@ -378,5 +381,49 @@ describe("github-app re-mint refused on the installation's key", () => {
     await expect(remintGitHubAppOne(CONN, AUTH, deps)).rejects.toThrow(/401/);
     expect(deps.lockKeys).toEqual([gitHubAppMintLockKey(CONN.id)]);
     expect(deps.dbUpdates).toHaveLength(0);
+  });
+});
+
+describe("an installation's grant tokens", () => {
+  const PARENT_AUTH: Extract<ConnectionAuthConfig, { kind: "github-app" }> = {
+    ...AUTH,
+    derived: [
+      {
+        key: "github-app-full",
+        valueRef: { storeId: "test", path: "derived-full", field: "value" },
+        inputs: { scope: "full" },
+      },
+      {
+        key: "github-app-docs",
+        valueRef: { storeId: "test", path: "derived-docs", field: "value" },
+        inputs: { scope: JSON.stringify({ repositories: ["docs"] }) },
+      },
+    ],
+  };
+  const PARENT: Connection = { ...CONN, isParent: true, auth: PARENT_AUTH };
+
+  // TEST_SCENARIO: the renewal mints every grant token of an installation again with the App's key, each for its own scope, writes it to that token's derived Secret with the installation's injection, never the installation's own Secret, and moves the installation's renewal date to the new expiry.
+  it("mints every grant token again, each for its scope", async () => {
+    const deps = makeDeps({
+      privateKey: PRIVATE_KEY_PEM,
+      reReadAuth: PARENT_AUTH,
+    });
+    await remintGitHubAppGrantTokens(PARENT, PARENT_AUTH, deps);
+
+    expect(deps.putCalls.map((c) => c.path)).toEqual([
+      "derived-full",
+      "derived-docs",
+    ]);
+    expect(deps.putCalls[0]!.fields.value).toBe("ghs_next");
+    expect(
+      deps.putCalls[1]!.fields[sdsFileKeyForHost("api.github.com")],
+    ).toContain("Bearer ghs_next");
+    expect(deps.tokenBodies[0]).toBeUndefined();
+    expect(JSON.parse(deps.tokenBodies[1]!)).toMatchObject({
+      repositories: ["docs"],
+    });
+    expect(deps.dbUpdates[0]!.auth).toMatchObject({
+      expiresAt: Math.floor(Date.parse("2027-01-15T13:00:00Z") / 1000),
+    });
   });
 });

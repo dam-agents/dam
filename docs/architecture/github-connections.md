@@ -6,7 +6,7 @@ Last verified: 2026-11-30
 
 GitHub reaches an Agent through three kinds of [Connection](connections.md): a personal access token, a sign-in made through a GitHub App, and a GitHub App installation.
 A token is an ordinary Connection.
-A sign-in and an installation hold a credential that reaches far more than one Agent should get, so each is a *parent* whose own credential no Agent gets: an Agent holds a sign-in through a grant that carries its scope, or an installation through a Connection made from it, each with a token for that scope alone.
+A sign-in and an installation hold a credential that reaches far more than one Agent should get, so each is a *parent* whose own credential no Agent gets: an Agent holds either through a grant that carries its scope, or through a Connection made from it, each with a token for that scope alone.
 This page owns those two parents, the Connections made from them, and how an Agent that holds several GitHub accounts uses them; the credential mechanics are in [security-and-credentials](security-and-credentials.md).
 
 ```mermaid
@@ -41,7 +41,9 @@ GitHub rotates the refresh token on each use, so exactly one Connection owns it,
 Either way the grant names a **grant token**: a token GitHub derives from the sign-in's user token for that scope, or a copy of the user token for a grant with no scope, recorded with the sign-in and kept in a derived Secret with the sign-in's injection.
 Grants with the same scope share one grant token, so GitHub is asked once per scope; a grant token no grant names any more is removed with its Secret, and the sign-in's renewal gives every grant token one from the new user token.
 A sign-in that has not finished cannot be given to an Agent, since there is no user token to give a token from.
-An installation is still refused as a grant: an Agent holds a Connection made from it.
+**An installation given to an Agent.** A grant of an App installation carries repositories and permissions, or none for the whole installation, and names an installation token minted for that scope with the App's key, shared by grants with the same scope and kept in a derived Secret of the installation's.
+Installation tokens last an hour, so issuing one moves the installation's renewal date up to its expiry, and the renewal mints every grant token of a due installation again; a token GitHub fails to give is tried again in a few minutes without marking the installation failed.
+The App's key stays in the installation's own Secret, which no gateway gets.
 An Agent holds a Connection made from it, with its own scope and its own per-Connection Secret holding only its own token, so one sign-in backs a read-only Agent and a read-write Agent side by side, and each grant says what it reaches.
 Names are unique among a user's parents and among their other Connections, so a parent may share its name with its first Connection.
 The scope is chosen against what the credential reaches, read back from GitHub with the parent's credential: for a sign-in, one account the app is installed on and optionally repositories and permissions there, which needs the sign-in first, since before consent there is nothing to read; for an installation, repositories and permissions.

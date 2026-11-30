@@ -1,3 +1,4 @@
+import type { GitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
 import type { Connection, GrantScope, GrantToolAccess } from "api-server-api";
 
 import type { ConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
@@ -146,6 +147,7 @@ export function serviceHarness(opts: {
     previousKeyId: string | null;
   }) => Promise<void>;
   providerModelCatalog?: ProviderModelCatalog;
+  githubAppEngine?: Pick<GitHubAppEngine, "mintInstallationToken">;
 }) {
   const store = opts.store ?? newConnectionsStore();
   const { rows, grants, grantAccess, grantScopes, secrets } = store;
@@ -271,7 +273,7 @@ export function serviceHarness(opts: {
     }),
     oauthFlow: unused(),
     oauthEngine: unused(),
-    githubAppEngine: unused(),
+    githubAppEngine: unused<GitHubAppEngine>(opts.githubAppEngine ?? {}),
     s3CredentialProbe: unused(),
     providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
