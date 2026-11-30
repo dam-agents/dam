@@ -50,6 +50,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Choose for each agent what it may do with the tools of an MCP connection: call a tool at once, call it only after someone approves the call, or not at all.",
     },
+    "slack-owner-requests": {
+      label: "Owner requests in Slack",
+      description:
+        "When one of your agents needs your answer, get a card in your Slack DM with the app, and answer there.",
+    },
     "security-check": securityCheckFeatureRow(brand),
   };
 }

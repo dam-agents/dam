@@ -32,6 +32,7 @@ import {
 import { createControlAgentStateCache } from "./modules/agent-store/cache.js";
 import { createControlAgentsRepository } from "./modules/agent-store/agents-repository.js";
 import { createL7HostsPortFor } from "./modules/agent-store/l7-hosts.js";
+import { match } from "ts-pattern";
 import {
   readAgentRows,
   readOneAgent,
@@ -189,6 +190,16 @@ import {
 } from "./modules/channels/infrastructure/slack-installs-repository.js";
 import { createSlackWorkspaceProbe } from "./modules/channels/services/slack-workspace-probe.js";
 import { createSlackInstallService } from "./modules/channels/services/slack-install-service.js";
+import { createOwnerCardReach } from "./modules/channels/services/owner-card-reach.js";
+import {
+  createOwnerRequestCardsRepository,
+  ownerRequestsAudience,
+} from "./modules/channels/infrastructure/owner-request-cards-repository.js";
+import type {
+  OwnerQuestionPortsForSlack,
+  OwnerRequestPortsForSlack,
+} from "./modules/channels/infrastructure/slack-owner-requests.js";
+import { startOwnerRequestCardsSaga } from "./modules/channels/sagas/owner-request-cards.js";
 import { createSlackAppTokenService } from "./modules/channels/services/slack-app-token-service.js";
 import { slackAppTokenSource } from "./modules/channels/services/slack-app-token-source.js";
 import { createRedisSpentRefreshTokens } from "./modules/channels/infrastructure/slack-spent-refresh-tokens.js";
@@ -336,6 +347,9 @@ import {
   composeInvocationLivenessSweep,
   composeSubAgentOutcomeDelivery,
   composeQuestionDeadlines,
+  composeOwnerQuestionPorts,
+  createInvocationsRepository,
+  type OwnerQuestionPorts,
   createDriverResolutionAdapter,
   createSpawnSessionsAdapter,
   createInvocationTasksAdapter,
@@ -350,6 +364,7 @@ import {
   HARNESS_CONFIG_STEP,
   composeInvocationPinReconciler,
   listInvocationAgentIds,
+  recordEgressAnswerAdapter,
 } from "./modules/invocations/index.js";
 import {
   composeEnvironmentGate,
@@ -371,6 +386,10 @@ import {
   createApprovalsCleanupHook,
   createSpendQuestionStore,
   listPendingApprovalAgentIds,
+  turnReleaseChannelOf,
+  type HeldPrompts,
+  type OwnerRequestPorts,
+  composeApprovalsService,
 } from "./modules/approvals/compose.js";
 import { createWrapperFrameSender } from "./modules/approvals/infrastructure/wrapper-frame-sender.js";
 import { createChatFormPreferencesCleanup } from "./modules/chat-forms/index.js";
@@ -396,11 +415,14 @@ import {
   createChildEgressSeederAdapter,
   listEgressRuleAgentIds,
   markTrustedRowsTakenOverAdapter,
+  createEgressRuleWriterAdapter,
+  createPromotionRulesReader,
 } from "./modules/egress-rules/compose.js";
 import {
   createWebSearchCleanupHook,
   createWebSearchGatePorts,
   listWebSearchRuleAgentIds,
+  createWebSearchRuleWriter,
 } from "./modules/web-search/compose.js";
 import {
   composeConnectionsAtBoot,
@@ -423,6 +445,7 @@ import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-req
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
+import { composeFeaturesForOwner } from "./modules/features/index.js";
 import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
 import {
   createAgentArtifactsSweeper,
@@ -440,6 +463,7 @@ import { createRedisBus } from "./core/redis-bus.js";
 import { createBusRpc } from "./core/bus-rpc.js";
 import { createRedisBlobHandoff } from "./core/blob-handoff.js";
 import { createLeaderLease, type LeaderRole } from "./core/leader-lease.js";
+import { createOwnerActivity } from "./core/owner-activity.js";
 import {
   startAgentStateCache,
   createLiveAgentStateCache,
@@ -705,6 +729,7 @@ export async function bootstrap() {
   ) as import("ioredis").Redis;
 
   const turnAttendance = createTurnAttendance(sharedRedis);
+  const ownerActivity = createOwnerActivity(sharedRedis);
   connectScanCacheBus(redisBus);
 
   const periodicJobs = createPeriodicJobs({
@@ -1028,6 +1053,15 @@ export async function bootstrap() {
   );
   const resolveAgentOwner = async (agentId: string) =>
     (await agentsRepo.get(agentId).catch(() => null))?.owner ?? null;
+  const featuresRepo = createFeaturesRepository(db);
+  const ownerRequestsMode = config.featureModes["slack-owner-requests"];
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner has owner requests in Slack on: the install's mode decides, and in `user` the person's own switch, which is off where nothing is stored. Off, the owner gets the behavior from before the feature: no card, no hold on a Slack turn, the agent text that does not mention Slack, the runtime's own wait for a prompt nobody watches, and the earlier approve-once rule. */
+  const ownerRequestsOnFor = async (ownerSub: string): Promise<boolean> => {
+    if (ownerRequestsMode !== "user") return ownerRequestsMode === "on";
+    const stored = await featuresRepo.listEnabled(ownerSub);
+    return stored["slack-owner-requests"] === true;
+  };
+  const ownerRequestsAvailable = ownerRequestsMode !== "off";
   const resolveAgentName = async (agentId: string) =>
     (await agentsRepo.getLive(agentId, undefined))?.name ?? null;
   const resolveWebSearchControl = async (agentId: string) =>
@@ -1039,6 +1073,10 @@ export async function bootstrap() {
     namespace: config.namespace,
     damSkill,
     mcpToolTimeoutSeconds: config.approvalHoldSeconds,
+    permissionWaitMs: async (ownerSub) =>
+      (await ownerRequestsOnFor(ownerSub))
+        ? config.approvalHoldSeconds * 1000
+        : undefined,
     bullConnection,
     agentRunningPort: {
       isRunning: (agentId) => agentsRepo.isReady(agentId),
@@ -1304,7 +1342,6 @@ export async function bootstrap() {
         : {}),
     },
   });
-  const featuresRepo = createFeaturesRepository(db);
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner may set a Connection to need approval for its tool calls, read for this composition root, which feeds the harness grant provisioner and so an Agent that spawns another. */
   const toolApprovalOfferedFor = async (ownerId: string): Promise<boolean> => {
     const mode = config.featureModes["mcp-tool-approval"];
@@ -1723,6 +1760,19 @@ export async function bootstrap() {
     delete: deleteIdentityLink(db),
   });
 
+  const ownerRequestCards = createOwnerRequestCardsRepository(
+    db,
+    ownerRequestsAudience(ownerRequestsMode),
+  );
+  const ownerCardReach = createOwnerCardReach({
+    enabledFor: ownerRequestsOnFor,
+    signedInSlackLinksOf: async (ownerSub) =>
+      (await identityLinkService.externalLinksOf("slack", ownerSub)).filter(
+        (link) => link.source === "oauth",
+      ),
+    installs: listSlackInstalls(db),
+  });
+
   const pendingSlackOAuthFlows = createRedisTtlStore<SlackOAuthPending>(
     sharedRedis,
     "oauth:slack",
@@ -2118,8 +2168,87 @@ export async function bootstrap() {
       slackDmBridges.closedFor(agentId, slackChannelId),
   };
 
+  let ownerRequestPorts: OwnerRequestPorts | null = null;
+  let heldPrompts: HeldPrompts | null = null;
+  let ownerQuestionPorts: OwnerQuestionPorts | null = null;
+  const slackOwnerQuestionPorts: OwnerQuestionPortsForSlack = {
+    view: async (runId) =>
+      ownerQuestionPorts ? ownerQuestionPorts.view(runId) : null,
+    open: async (limit) =>
+      ownerQuestionPorts ? ownerQuestionPorts.open(limit) : [],
+    waitingFor: async (ownerSub) =>
+      ownerQuestionPorts ? ownerQuestionPorts.waitingFor(ownerSub) : [],
+    answer: async (input) =>
+      ownerQuestionPorts ? ownerQuestionPorts.answer(input) : "not-actionable",
+  };
+  const slackOwnerRequestPorts: OwnerRequestPortsForSlack = {
+    view: async (id) => (ownerRequestPorts ? ownerRequestPorts.view(id) : null),
+    refuseUnreachable: async (id) =>
+      ownerRequestPorts ? ownerRequestPorts.refuseUnreachable(id) : false,
+    anyoneWaits: async (id) =>
+      ownerRequestPorts ? ownerRequestPorts.anyoneWaits(id) : false,
+    waiting: async (input) =>
+      ownerRequestPorts ? ownerRequestPorts.waiting(input) : [],
+    waitingFor: async (ownerSub) =>
+      ownerRequestPorts ? ownerRequestPorts.waitingFor(ownerSub) : [],
+    releaseTurnWaits: (agentId, release) =>
+      ownerRequestPorts
+        ? ownerRequestPorts.releaseTurnWaits(agentId, release)
+        : redisBus.publish(
+            turnReleaseChannelOf(agentId),
+            JSON.stringify(release),
+          ),
+    decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
+      const { service } = composeApprovalsService({
+        db,
+        ownerSub,
+        actor: ownerSub,
+        actorEmail: null,
+        agentBinding: "*",
+        via: { surface: "slack", slackUserId, teamId },
+        isAgentOwnedBy: (agentId, sub) => agentsRepo.isOwnedBy(agentId, sub),
+        egressRuleWriter: createEgressRuleWriterAdapter(
+          db,
+          createL7HostsPortFor({
+            authority: config.agentStore,
+            k8s: k8sClient,
+            db,
+          }),
+        ),
+        webSearchRuleWriter: createWebSearchRuleWriter(db),
+        wrapperFrameSender,
+        childEgressAnswered: recordEgressAnswerAdapter(db),
+      });
+      try {
+        const outcome = await match(answer)
+          .with("approve-once", () => service.approveOnce(requestId))
+          .with("deny-once", () => service.dismiss(requestId))
+          .with("approve-path", () => service.approvePermanent(requestId))
+          .with("approve-host", () => service.approveHost(requestId))
+          .with("deny-forever", () => service.denyForever(requestId))
+          .exhaustive();
+        return outcome.outcome === "not_actionable"
+          ? "not-actionable"
+          : "applied";
+      } catch (err) {
+        if (
+          err instanceof Error &&
+          "code" in err &&
+          (err as { code?: unknown }).code === "CONFLICT"
+        )
+          return "conflict";
+        throw err;
+      }
+    },
+    cards: ownerRequestCards,
+  };
+
   const slackWorker = slackGatewayFactory
     ? createSlackWorker({
+        ownerRequests: slackOwnerRequestPorts,
+        ownerRequestHoldMs: config.approvalHoldSeconds * 1000,
+        ownerActive: (ownerSub) => ownerActivity.isActive(ownerSub),
+        ownerQuestions: slackOwnerQuestionPorts,
         makeAcpClient,
         channelPair,
         createGateway: slackGatewayFactory,
@@ -2134,6 +2263,24 @@ export async function bootstrap() {
         },
         pendingOAuthFlows: pendingSlackOAuthFlows,
         getInstanceOwner: (agentId) => agentsRepo.getOwner(agentId),
+        ownerRequestReach: async (agentId, teamId) => {
+          const owner = await agentsRepo.getOwner(agentId);
+          return owner ? ownerCardReach.reachOf(owner, teamId) : "off";
+        },
+        holdOwnerPrompt: (request) =>
+          heldPrompts ? heldPrompts.hold(request) : Promise.resolve(null),
+        ownerRequestsOptIn: {
+          mode: ownerRequestsMode,
+          isOn: ownerRequestsOnFor,
+          set: async (ownerSub, on) => {
+            await composeFeaturesForOwner({
+              db,
+              owner: ownerSub,
+              surface: "slack",
+              modes: config.featureModes,
+            }).features.setFlag("slack-owner-requests", on);
+          },
+        },
         ownerDisplayName: (sub) => userDirectory.resolveDisplayNameBySub(sub),
         templateDescription: async (id) =>
           (await templatesRepo.readSpec(id))?.spec.description ?? null,
@@ -2332,6 +2479,8 @@ export async function bootstrap() {
     gate: extAuthzGate,
     sweeper: deliverySweeper,
     wakeSaga: approvalsWakeSaga,
+    ownerRequests: approvalsOwnerRequests,
+    heldPrompts: approvalsHeldPrompts,
   } = composeApprovalsSystem({
     db,
     bus: redisBus,
@@ -2343,6 +2492,13 @@ export async function bootstrap() {
     })),
     ruleMatcher: createEgressRuleMatchAdapter(db),
     waitingRuleSpeaksFor: ruleSpeaksFor,
+    promotionRulesOf: createPromotionRulesReader(db),
+    spawnDeadlineOf: async (agentId) =>
+      (await createInvocationsRepository(db).get(agentId))?.expiresAt ?? null,
+    sessionCategoryOf: async (agentId, sessionId) =>
+      (await sessionDirectory.categorize([agentId], [sessionId])).get(
+        sessionId,
+      ) ?? null,
     providerScopes: createProviderEgressScopes(db),
     toolAccessConnections: createToolAccessConnections(
       db,
@@ -2350,6 +2506,8 @@ export async function bootstrap() {
     ),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
+    cardReach: ownerCardReach,
+    redis: sharedRedis,
     spend: spend.check,
     webSearch: {
       ...createWebSearchGatePorts(
@@ -2366,12 +2524,28 @@ export async function bootstrap() {
     },
     wrapperFrameSender,
     holdSeconds: config.approvalHoldSeconds,
+    allowOnceOutlivesClient: ownerRequestsOnFor,
     platformAllowedAuthorities: objectStoreAgentUrl
       ? [
           `${objectStoreAgentUrl.hostname}:${objectStoreAgentUrl.port || (objectStoreAgentUrl.protocol === "https:" ? 443 : 80)}`,
         ]
       : [],
   });
+  ownerRequestPorts = approvalsOwnerRequests;
+  heldPrompts = approvalsHeldPrompts;
+  const ownerRequestCardsSaga = startOwnerRequestCardsSaga({
+    place: (approvalId) => channelManager.placeOwnerRequest(approvalId),
+    waitChanged: (approvalId) =>
+      channelManager.ownerRequestWaitChanged(approvalId),
+    settle: (approvalId) => channelManager.settleOwnerRequest(approvalId),
+    placeQuestion: (runId) => channelManager.placeOwnerQuestion(runId),
+    settleQuestion: (runId) => channelManager.settleOwnerQuestion(runId),
+  });
+  if (ownerRequestsAvailable)
+    await periodicJobs.register("owner-request-sweep", 30_000, () =>
+      channelManager.ownerRequestSweep(),
+    );
+  else await periodicJobs.retire("owner-request-sweep");
   if (slackAppTokens) {
     const renewAppToken = slackAppTokens.renew;
     await periodicJobs.register("slack-token-renew", 10 * 60_000, () =>
@@ -2546,6 +2720,21 @@ export async function bootstrap() {
       name: "pending-approvals",
       listAgentIds: () => listPendingApprovalAgentIds(db),
       cleanup: createApprovalsCleanupHook(db),
+    },
+    {
+      name: "owner-request-cards",
+      listAgentIds: () => ownerRequestCards.listAgentIds(),
+      cleanup: async (agentId: string) => {
+        await channelManager
+          .ownerRequestAgentDeleted(agentId)
+          .catch((err: unknown) =>
+            getLogger().warn(
+              { agentId, error: formatError(err) },
+              "owner_request.agent_deleted_failed",
+            ),
+          );
+        await ownerRequestCards.deleteForAgent(agentId);
+      },
     },
     {
       name: "spend-limits",
@@ -2928,6 +3117,13 @@ export async function bootstrap() {
   await periodicJobs.register("sub-agent-outcome-wake-retry", 3_600_000, () =>
     subAgentOutcomes.retry(),
   );
+  ownerQuestionPorts = composeOwnerQuestionPorts({
+    db,
+    agentsFor: harnessAgentsServiceFor,
+    frames: delegationFrames,
+    runtimeMutator: runtimeDelivery.runtimeMutator,
+    wakeAgent: wakeAgentFor,
+  });
   const questionDeadlines = composeQuestionDeadlines({
     db,
     runtimeMutator: runtimeDelivery.runtimeMutator,
@@ -3094,6 +3290,7 @@ export async function bootstrap() {
     publicAgentPageService,
     gettingStarted,
     sidebarOrder,
+    ownerActivity,
     sessionPins,
     sessionPresence,
     wakeAgent: wakeAgentFor,
@@ -3210,6 +3407,7 @@ export async function bootstrap() {
     usageMetrics.stop();
     kbShareAutoRefresh.unsubscribe();
     approvalsWakeSaga.unsubscribe();
+    ownerRequestCardsSaga.unsubscribe();
     spend.extendSaga.unsubscribe();
     spend.lastKnownNameSaga.unsubscribe();
     spend.connectionLimitsSaga.unsubscribe();
