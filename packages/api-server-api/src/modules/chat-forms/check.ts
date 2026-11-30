@@ -152,7 +152,7 @@ export function checkChatForm(
   preferences?: ChatFormPreferences,
 ): ChatFormCheck {
   const parts = typeof reply === "string" ? [reply] : reply;
-  const { sources, problems } = blockSources(parts.join(""));
+  const { sources, problems } = blockSources(parts.join("\n"));
   problems.push(...splitBlockProblems(parts));
   const { surfaces, blocks } = buildConversation(
     sources.map((source, index) => ({

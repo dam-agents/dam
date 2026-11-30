@@ -330,7 +330,7 @@ describe("check_chat_form", () => {
     expect(field("userName", { "@path": "/name" })).toEqual([]);
   });
 
-  // TEST_SCENARIO: the chat renders each text part of a reply on its own, so a valid form that a tool call cuts into two parts is reported, while the same form whole in one part, after a part with text only, passes.
+  // TEST_SCENARIO: the chat renders each text part of a reply on its own, so a valid form that a tool call cuts into two parts is reported, while the same form whole in one part, after a part with text only, passes, also when its part opens with the tag.
   it("reports a form that a tool call cuts into two text parts", () => {
     const form = block([
       {
@@ -352,6 +352,10 @@ describe("check_chat_form", () => {
       expect.stringContaining("Block 0 is cut in two by a tool call"),
     ]);
     expect(checkChatForm(["Let me look.", form]).ok).toBe(true);
+    expect(
+      checkChatForm(["Let me look.", form.slice(form.indexOf("<a2ui-json>"))])
+        .ok,
+    ).toBe(true);
   });
 
   // TEST_SCENARIO: the third failed check tells the agent to ask in plain text, and a fourth attempt is refused.
