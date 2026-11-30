@@ -100,7 +100,7 @@ cleanup() {
               | grep -F "$agent" | grep -vE '"msg":"(relay\.attach|egress\.decision)"' | tail -n 60 || true
           done
           echo ""
-        done
+        done || true
     echo ""
     echo "--- VM runner VMM processes (threads, smolvm-tcp-* relay threads, CPU seconds) and runner metrics ---"
     # A VMM is a `smolvm _boot-vm` process (the bracket keeps this script's own text from matching); a spinning relay shows as many smolvm-tcp-* threads and climbing CPU.
