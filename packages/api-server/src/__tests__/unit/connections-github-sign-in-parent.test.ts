@@ -534,6 +534,48 @@ describe("GitHub sign-in — given to an agent", () => {
     await svc.deleteConnection(child);
     expect(derivedOf(rows)).toHaveLength(1);
     expect(stored.has(entry!.valueRef.path)).toBe(true);
+  // TEST_SCENARIO: the owner adds the sign-in to an agent with a scope in one step. The agent's grant is written with the token for that scope, and no token for all the sign-in reaches is ever made for it.
+  it("gives an agent the sign-in with a scope in one step", async () => {
+    const { svc, rows, own, stored } = makeService();
+    await svc.setGrantScope({
+      agentId: "agent-a",
+      connectionId: "conn-signin",
+      scope: SCOPE,
+    });
+    expect(own.get("conn-signin|agent-a")!.derivedKey).toMatch(
+      /^github-[0-9a-f]{16}$/,
+    );
+    expect(derivedOf(rows).map((d) => d.key)).not.toContain("github-full");
+    for (const entry of derivedOf(rows))
+      expect(stored.get(entry.valueRef.path)!.value).not.toBe("ghu_user");
+  });
+
+  // TEST_SCENARIO: the names the owner reads on a grant's scope are the ones GitHub reports for its account and repositories, read with the sign-in's token. Names a caller sends are dropped, so a scope cannot be shown as reaching something it does not.
+  it("stores the account and repository names GitHub reports, not the caller's", async () => {
+    const { svc, own } = makeService();
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    await svc.setGrantScope({
+      agentId: "agent-a",
+      connectionId: "conn-signin",
+      scope: {
+        kind: "github-sign-in",
+        scope: {
+          targetId: 42,
+          targetLogin: "someone-else",
+          repositoryIds: [7],
+          repositoryNames: ["not-docs"],
+        },
+      },
+    });
+    expect(own.get("conn-signin|agent-a")!.scope).toEqual({
+      kind: "github-sign-in",
+      scope: {
+        targetId: 42,
+        targetLogin: "acme",
+        repositoryIds: [7],
+        repositoryNames: ["docs"],
+      },
+    });
   });
 
   // TEST_SCENARIO: a scope that names another kind of connection's scope is refused on a sign-in.

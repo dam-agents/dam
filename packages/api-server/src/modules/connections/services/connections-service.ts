@@ -2490,6 +2490,51 @@ export function createConnectionsService(deps: {
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a scope as its grant stores it. A GitHub sign-in's scope carries the account's login and the repositories' names for the owner to read, and those are what GitHub reports for the ids, read with the sign-in's token, never what the caller sent; a name GitHub does not report is left out. Every other scope is stored as it is. */
+  async function describedScope(
+    conn: Connection,
+    scope: GrantScope | null,
+  ): Promise<GrantScope | null> {
+    if (scope?.kind !== "github-sign-in" || conn.auth.kind !== "oauth")
+      return scope;
+    const { targetId, repositoryIds, permissions } = scope.scope;
+    const bare = {
+      targetId,
+      ...(repositoryIds ? { repositoryIds } : {}),
+      ...(permissions ? { permissions } : {}),
+    };
+    const auth = conn.auth;
+    const reported = await readGitHubUserToken(auth)
+      .then((accessToken) =>
+        deps.githubAppEngine.readUserInstallations({
+          id: `connection:${conn.id}:${conn.templateId}`,
+          apiBaseUrl: gitHubUserTokenApiBase(auth.host),
+          accessToken,
+        }),
+      )
+      .then((probe) => probe.installations.find((i) => i.targetId === targetId))
+      .catch(() => undefined);
+    const names = new Map(
+      (reported?.repositories ?? []).map((r) => [r.id, r.name] as const),
+    );
+    const repositoryNames = (repositoryIds ?? []).flatMap((id) => {
+      const name = names.get(id);
+      return name ? [name] : [];
+    });
+    return {
+      kind: "github-sign-in",
+      scope: {
+        ...bare,
+        ...(reported?.accountLogin
+          ? { targetLogin: reported.accountLogin }
+          : {}),
+        ...(repositoryIds && repositoryNames.length === repositoryIds.length
+          ? { repositoryNames }
+          : {}),
+      },
+    };
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: sets one Agent's scope on its grant of a Connection. A scope issues the Agent's derived credential before the grant names it; clearing it clears the grant before the credential goes, so the gateway never names a credential that is gone. */
   async function scopeGrant(
     conn: Connection,
@@ -4199,23 +4244,39 @@ export function createConnectionsService(deps: {
         });
       }
       assertScopable(conn, input.scope);
+      const scope = await describedScope(conn, input.scope);
       const held = (await deps.repo.listAgentGrants(input.agentId)).find(
         (g) => g.connectionId === conn.id,
       );
       if (!held) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "connection is not granted to this agent",
+        if (scope === null) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "connection is not granted to this agent",
+          });
+        }
+        await applyGrants(input.agentId, (current) => [...current, conn.id], {
+          scopes: new Map([[conn.id, scope]]),
         });
+        securityLog("info", "connection.grant_scope_update", {
+          category: "authz-list",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          target: conn.id,
+          result: "success",
+          detail: { from: "not granted", to: scope },
+        });
+        return;
       }
       const owned = new Set(
         (await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id),
       );
-      await scopeGrant(conn, input.agentId, input.scope, owned);
+      await scopeGrant(conn, input.agentId, scope, owned);
       await scopeChildren(
         conn,
         input.agentId,
-        input.scope,
+        scope,
         owned,
         new Set([input.agentId]),
       );
@@ -4226,7 +4287,7 @@ export function createConnectionsService(deps: {
         agentId: input.agentId,
         target: conn.id,
         result: "success",
-        detail: { from: held.scope, to: input.scope },
+        detail: { from: held.scope, to: scope },
       });
     },
 

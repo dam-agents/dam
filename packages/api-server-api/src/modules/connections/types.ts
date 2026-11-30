@@ -529,7 +529,7 @@ export interface ConnectionsService {
     access: GrantToolAccess;
   }): Promise<void>;
 
-  /** UNIT_BOUNDARY_DESCRIPTION: sets an Agent's own scope on its grant of a Connection, or clears it with null so the grant uses the Connection's own credential again. Only a signed-in owner sets it, never a key, so an Agent cannot change its own scope. For the platform Connection a scope gives the Agent an API key of its own, and clearing it revokes that key. */
+  /** UNIT_BOUNDARY_DESCRIPTION: sets an Agent's own scope on its grant of a Connection, or clears it with null so the grant uses the Connection's own credential again. An Agent that does not hold the Connection is granted it with that scope in one step, so it never holds the Connection without it. Only a signed-in owner sets it, never a key, so an Agent cannot change its own scope. For the platform Connection a scope gives the Agent an API key of its own, and clearing it revokes that key. */
   setGrantScope(input: {
     agentId: string;
     connectionId: string;
