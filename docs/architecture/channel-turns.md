@@ -270,7 +270,7 @@ What the agent sees:
   Slack only.
 - **Slack turn tools** — `reply`, `react`, and `hand_off_to_agent` — are how an Agent disposes of the turn it is handling.
   A reply may additionally surface in the channel (Slack's native "also send to channel"), off by default, and may carry one file, as `post` can.
-  Like `post`, a reply's result names its conversation and `ts`, so the agent can `react` to it; a shared file's post names it as `post` does, and a private reply to a whisper, which only its sender sees, names none.
+  Like `post`, a reply's result names its conversation and `ts`, so the agent can `react` to it; a shared file's post names it as `post` does.
   A message with a file is **one post**: the file is shared with the Agent's text and its footer on it, so the picture sits on the answer it belongs to rather than in a bare post of its own.
   Slack's file share refuses a `markdown` block, so the text rides on it as mrkdwn `section` blocks converted from the Agent's Markdown.
   Where one post cannot carry it — the reply also goes to the channel, the message turns link or media previews off, the text is too long for one post, or Slack refuses the share with the text on it — the text is posted first and the file shared after it, so an upload the workspace refuses still leaves the answer delivered, and is reported beside a success rather than as a failed post.
@@ -280,10 +280,8 @@ What the agent sees:
   A single machine multiplexes every thread over one harness process and one outbound MCP identity, so a `reply` or `react` call that does not name its target carries nothing to tell concurrent turns apart (a hand-off always names its thread): where the candidates disagree the worker **refuses and asks for the injected id** rather than guess — posting one thread's reply into another is the failure worth preventing.
   Where there is no candidate at all, because the turn finished or its lost relay aged out of the lingering record, the call is refused the same way rather than aimed at the thread the Agent used last; one that names its thread still lands.
   A call targeting a turn posts into that turn's own conversation, not whatever the Agent is bound to at call time, so a mid-turn rebind cannot redirect an in-flight reply.
-- **A whisper is answered privately.** Its prompt marks the message as whispered — by whom, from where — and tells the Agent to keep it out of anything others can read, in that turn or a later one ([channels](channels.md)).
-  A whisper sent with its message is not a message in the channel, so `reply` reaches the whisperer as an ephemeral there, footed like any reply; `react`, a file and also-send-to-channel are refused, and no working status is shown.
-  The platform's own notices on it — failure copy, a still-starting note — are ephemeral too, and a recovery nudge's answer takes the same private path.
-  A whisper thread in a DM delivers like any DM thread.
+- **A whisper is answered in its DM thread.** Its prompt marks the message as whispered — by whom, from where — and tells the Agent to keep it out of anything others can read, in that turn or a later one ([channels](channels.md)).
+  A whisper thread in a DM delivers like any DM thread; the message of `/platform whisper <agent> "message"` is the question the bot posted there, so the answer goes under it.
   No whisper can be handed to a peer, which would answer it in public.
 - **An Agent can hand its turn to a peer.** In a conversation holding several Agents, `hand_off_to_agent` gives the message to another Agent connected there — the default Agent acting as a router, or an Agent that was named but is the wrong one.
   The receiving Agent picks it up as its own turn and answers in the thread itself; the handing Agent posts nothing and its turn ends, counted as deliberately disposed of rather than unanswered.

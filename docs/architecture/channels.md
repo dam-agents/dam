@@ -294,8 +294,10 @@ The differences are transport, identity model, and where the bot token comes fro
   Channels, DMs and groups mix freely in an Agent's binding set; each is just another conversation id.
 - **Whispering.** Anyone in a connected conversation can reach one of its Agents privately with `/platform whisper`, whose text Slack never shows the conversation.
   It needs no identity link — being in the conversation admits it, as it admits a mention — and it names the Agent as the other commands do: the default where none is named, and a name it cannot match is refused rather than handed to the default as the message.
-  A **quoted message** is one turn on a fresh session, answered so only the whisperer sees it ([channel-turns](channel-turns.md#outbound--agent-to-channel)).
-  **No message** opens a whisper thread in the person's DM with the bot.
+  Every whisper opens a whisper thread in the person's DM with the bot, and the conversation only tells the person where it went, with a button that opens the thread.
+  A **quoted message** is the thread's first question: the bot posts it there and the Agent answers under it at once, so the question stays beside its answer on every device and every day.
+  **No message** leaves the thread to the person's first reply.
+  Opening the thread takes several Slack calls in a row, so the command answers within two seconds, and when it is not done by then it answers empty and the notice follows through the command's response URL, as Slack drops a command that gets no answer within three.
   The bot's own opening post carries, in its message metadata, the Agent, the conversation the whisper came from with its workspace, and the person; a reply in that thread goes to that Agent whatever the DM itself is bound to.
   The override is that thread's alone, only a post the bot itself made counts, and nothing is stored platform-side, so it survives a restart.
   Every turn re-checks the consent it borrows: the Agent must still be connected where the whisper started, and where that is a channel the person must still be a member, asked of that workspace — in an enterprise organization a DM reply arrives tagged with the person's home workspace, which may not see the channel; otherwise the whisper ends.

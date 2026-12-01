@@ -500,7 +500,7 @@ export function createMcpSession(
             "The person who clicks a button gets a private note that the click was passed to you. The same click by the same person with the same field values is not passed on again for a minute, or until you edit the post.",
             "An interaction goes where a message in that thread goes. To get it in this session, ask with start_thread; an interaction with a plain post opens a new session, as a tagged reply under it does.",
             "Anyone who sees the post may act on it. You decide whose answer counts.",
-            "Buttons without a url and fields work in Slack only. In Telegram they show in the text, and the person answers by typing. A private answer to a whisper takes link buttons only.",
+            "Buttons without a url and fields work in Slack only. In Telegram they show in the text, and the person answers by typing.",
             "The platform writes its own action_id on every button and field, drops the value of a button with a url, and gives each field's value back under the action_id you wrote. Give each field of a post its own action_id: a repeated one gets a number added, and a field with none is named by its type and position.",
             "A message holds at most 50 blocks: its text, your blocks with the blocks nested in them, and the footer.",
             "Slack checks the blocks. When it refuses them, nothing is sent and you get Slack's own error: fix the blocks, or send the message as text.",
@@ -1110,7 +1110,7 @@ export function createMcpSession(
 
   server.tool(
     "edit_post",
-    "Change a post you made earlier, in place: keep one post up to date while a long task runs, or fix a mistake in a post you already sent, instead of posting again. Pass the chatId and ts that reply, post or start_thread returned for the post (for a thread you started, its threadTs is the ts), and the whole new text and blocks: the post then shows exactly what you pass, so repeat what should stay. A post that carries a file keeps it unless you pass attachment: on Slack that file then replaces the post's file, for example an updated chart in place of the old one. You can change only your own posts, never another agent's or a person's, and not a private answer to a whisper. An edit notifies no one, so when people must see the final state, also reply. Edits are limited to a few a minute; one refused for coming too fast says how long to wait.",
+    "Change a post you made earlier, in place: keep one post up to date while a long task runs, or fix a mistake in a post you already sent, instead of posting again. Pass the chatId and ts that reply, post or start_thread returned for the post (for a thread you started, its threadTs is the ts), and the whole new text and blocks: the post then shows exactly what you pass, so repeat what should stay. A post that carries a file keeps it unless you pass attachment: on Slack that file then replaces the post's file, for example an updated chart in place of the old one. You can change only your own posts, never another agent's or a person's. An edit notifies no one, so when people must see the final state, also reply. Edits are limited to a few a minute; one refused for coming too fast says how long to wait.",
     {
       channel: z.enum([ChannelType.Slack, ChannelType.Telegram]),
       chatId: z
