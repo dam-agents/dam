@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { avatarCharacter, SLACK_EMOJI_INDEX } from "api-server-api/avatar/svg";
-import type { TtlStore } from "../../../core/ttl-store.js";
+import {
+  createMemoryTtlStore,
+  type TtlStore,
+} from "../../../core/ttl-store.js";
 import { createTtlMap, type TtlMap } from "../../../core/ttl-map.js";
 import {
   annotateSpan,
@@ -226,9 +229,14 @@ import {
   channelFieldValue,
   channelFieldValues,
   channelBlocksText,
+  checkChannelBlocks,
   countChannelBlocks,
   type AgentAction,
 } from "../domain/channel-blocks.js";
+import {
+  assistantDmGreeting,
+  linkButtonReply,
+} from "../domain/slack-onboarding.js";
 import { mentionedCommand, parseSwitchArgs } from "./slack-mention-commands.js";
 import {
   agentContextBlock,
@@ -1170,6 +1178,11 @@ export interface SlackWorker extends ChannelWorker, AddressedWorker {
   connect(): Promise<void>;
   placeOwnerRequest(approvalId: string): Promise<{ placed: number }>;
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
+  welcomeDm(
+    instanceName: string,
+    teamId: SlackWorkspace,
+    dmChannelId: string,
+  ): Promise<void>;
   settleOwnerRequest(approvalId: string): Promise<void>;
   ownerRequestSweep(): Promise<void>;
   ownerRequestAgentDeleted(agentId: string): Promise<void>;
@@ -1246,12 +1259,25 @@ export interface SlackDmBridgePort {
   >;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The DM Bridge pairing a DM nothing answers yet with
+ * the assistant of the person who wrote there. The mailbox is what Slack reports
+ * for that person and only points at a candidate owner: the Bridge proves the
+ * pairing itself, so a wrong one pairs nobody. Null is the ordinary answer.
+ */
+export type SlackDmPairingPort = (input: {
+  teamId: SlackWorkspace;
+  dmChannelId: string;
+  slackUserId: string;
+  email: string | null;
+}) => Promise<{ agentId: string } | null>;
+
 export interface SlackOAuthPending {
   slackUserId: string;
   channelId: string;
   teamId: string;
   codeVerifier: string;
-  intent: "login" | "bind";
+  intent: "login" | "bind" | "onboard";
   createdAt: number;
 }
 
@@ -1684,6 +1710,12 @@ export type SlackWorkerDeps = {
    * unbind leaves behind — the threads that Agent's Sessions owned there and
    * the email pairing that put them there. */
   dmBridges?: SlackDmBridgePort;
+  /* UNIT_BOUNDARY_DESCRIPTION: what a person wrote in a DM before it was
+   * connected to anything, so the assistant they just connected answers it
+   * instead of greeting an empty conversation. Kept where every replica reads
+   * it, because the sign-in finishes on whichever replica answers the browser. */
+  pendingDmMessages?: TtlStore<SlackMentionEvent[]>;
+  dmPairing?: SlackDmPairingPort;
   setSlackChannelAmbient: (
     agentId: string,
     slackChannelId: string,
@@ -1753,6 +1785,17 @@ const BRIDGE_CLOSED_COPY =
 const BRIDGE_UNKNOWN_COPY =
   "Could not check whether this conversation still reaches the agent, so nothing was sent.";
 
+/* UNIT_BOUNDARY_DESCRIPTION: how long a message written into a DM that answers
+ * nothing is kept for the answer it is about to get: the sign-in it waits for
+ * expires in ten minutes, so nothing can be handed over later than that. */
+export const PENDING_DM_TTL_MS = 10 * 60 * 1000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: how many messages a person can write into an
+ * unconnected DM and still have answered by the assistant they connect: the
+ * newest few, so a paste of many lines cannot become a queue the assistant
+ * answers one by one. */
+const PENDING_DM_MAX = 5;
+
 export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   const {
     makeAcpClient,
@@ -1767,6 +1810,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     channelRegistry,
     unbindSlackChannel,
     dmBridges,
+    pendingDmMessages = createMemoryTtlStore<SlackMentionEvent[]>(
+      PENDING_DM_TTL_MS,
+    ),
+    dmPairing,
     setSlackChannelAmbient,
     setSlackChannelHistory,
     agentsFor,
@@ -4957,23 +5004,34 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return roster.map((entry) => `\`${entry.name}\``).join(", ");
   }
 
-  async function mintBindInvitation(
+  /* UNIT_BOUNDARY_DESCRIPTION: a sign-in link that only ever completes for the
+   * Slack person and conversation it was minted for: the state the callback
+   * consumes carries both, and the page it lands on binds nothing else. */
+  async function authorizeUrl(
+    intent: "bind" | "onboard",
     slackUserId: string,
     channelId: string,
     teamId: SlackWorkspace,
   ): Promise<string> {
-    const roster = await resolveRoster(channelId);
     const { state, codeVerifier, codeChallenge } = generatePkce();
     await pendingOAuthFlows.set(state, {
       slackUserId,
       channelId,
       teamId,
       codeVerifier,
-      intent: "bind",
+      intent,
       createdAt: Date.now(),
     });
+    return buildAuthorizeUrl(oauthConfig, state, codeChallenge);
+  }
 
-    const bindUrl = buildAuthorizeUrl(oauthConfig, state, codeChallenge);
+  async function mintBindInvitation(
+    slackUserId: string,
+    channelId: string,
+    teamId: SlackWorkspace,
+  ): Promise<string> {
+    const roster = await resolveRoster(channelId);
+    const bindUrl = await authorizeUrl("bind", slackUserId, channelId, teamId);
     const alreadyHere =
       roster.length > 0
         ? ` Already connected here: ${rosterNames(roster)} — a new agent joins them rather than replacing them.`
@@ -7244,17 +7302,111 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return { files: delivered, withheldNote: renderWithheldNote(failures) };
   }
 
-  function unboundConversationCopy(
+  /* UNIT_BOUNDARY_DESCRIPTION: a DM nothing answers yet first tries the DM
+   * Bridge, which answers a person it can prove at once; anyone else gets a
+   * sign-in button, and what they wrote waits for the assistant that sign-in
+   * connects. A channel or group gets the ordinary bind link as a button. */
+  async function answerUnboundConversation(
+    signedEvent: SlackMentionEvent,
     event: SlackMentionEvent,
     directMessage: boolean,
-  ): string {
+    slackUserId: string,
+  ): Promise<void> {
+    if (!gateway || !slackUserId) return;
+    const gw = gateway;
+    const reply = (text: string, button?: { label: string; url: string }) =>
+      gw.postEphemeral({
+        channel: event.channel,
+        user: slackUserId,
+        teamId: event.teamId,
+        text,
+        ...(button ? { blocks: linkButtonReply({ text, ...button }) } : {}),
+      });
     if (directMessage || isDirectMessageId(event.channel)) {
-      return `This conversation isn't connected to an agent yet. Run \`/${brandShort} bind\` to connect one of your agents, then message it here.`;
+      const key = pendingDmKey(event.teamId, event.channel);
+      const answered = await onePerDm(key, async () => {
+        if ((await resolveRoster(event.channel)).length > 0) return true;
+        if (await pairedOnInbound(event, slackUserId)) return true;
+        try {
+          const kept = (await pendingDmMessages.peek(key)) ?? [];
+          await pendingDmMessages.set(
+            key,
+            [...kept, signedEvent].slice(-PENDING_DM_MAX),
+          );
+        } catch (err) {
+          getLogger().warn(
+            { channelId: event.channel, error: formatError(err) },
+            "slack.onboarding.stash_failed",
+          );
+        }
+        return false;
+      });
+      if (answered) {
+        await handleInbound(signedEvent, { directMessage: true }, true);
+        return;
+      }
+      await reply(
+        `This conversation isn't connected to an agent yet. Get started to sign in to ${brand.name}: your assistant then joins this DM and answers your message.`,
+        {
+          label: "Get started",
+          url: await authorizeUrl(
+            "onboard",
+            slackUserId,
+            event.channel,
+            event.teamId,
+          ),
+        },
+      );
+      return;
     }
-    if (event.channelType === "mpim") {
-      return `No agent is connected to this group yet. Run \`/${brandShort} bind\` to connect one of your agents, then @-mention it here.`;
+    const where = event.channelType === "mpim" ? "group" : "channel";
+    const text = `No agent is connected to this ${where} yet. Connect one of your agents, then @-mention it here.`;
+    await reply(text, {
+      label: "Connect an agent",
+      url: await authorizeUrl("bind", slackUserId, event.channel, event.teamId),
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: an unbound DM's pairing, its stash and the
+   * welcome that drains it run one at a time per DM on the leader's worker, so
+   * two quick messages neither drop each other from the stash nor pair twice. */
+  const dmQueues = new Map<string, Promise<unknown>>();
+  function onePerDm<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const next = (dmQueues.get(key) ?? Promise.resolve()).then(run, run);
+    const settled = next.catch(() => undefined);
+    dmQueues.set(key, settled);
+    void settled.then(() => {
+      if (dmQueues.get(key) === settled) dmQueues.delete(key);
+    });
+    return next;
+  }
+
+  function pendingDmKey(teamId: SlackWorkspace, dmChannelId: string): string {
+    return `${teamId}:${dmChannelId}`;
+  }
+
+  async function pairedOnInbound(
+    event: SlackMentionEvent,
+    slackUserId: string,
+  ): Promise<boolean> {
+    if (!dmPairing || !gateway) return false;
+    try {
+      const email =
+        (await gateway.getUserInfo(slackUserId, event.teamId))?.email ?? null;
+      const paired = await dmPairing({
+        teamId: event.teamId,
+        dmChannelId: event.channel,
+        slackUserId,
+        email,
+      });
+      return paired !== null;
+    } catch (err) {
+      getLogger().warn(
+        { channelId: event.channel, error: formatError(err) },
+        "slack.dm_pairing.failed",
+      );
+      return false;
     }
-    return `No agent is connected to this channel yet. Run \`/${brandShort} bind\` to connect one of your agents, then @-mention it here.`;
   }
 
   function noDefaultAgentCopy(
@@ -8050,12 +8202,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return;
     }
     if (!routed) {
-      await gateway.postEphemeral({
-        channel: event.channel,
-        user: slackUserId,
-        teamId: event.teamId,
-        text: unboundConversationCopy(event, opts.directMessage),
-      });
+      await answerUnboundConversation(
+        signedEvent,
+        event,
+        opts.directMessage,
+        slackUserId,
+      );
       return;
     }
     if (!routed.target) {
@@ -9596,6 +9748,52 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     : null;
 
   const worker: SlackWorker = {
+    async welcomeDm(instanceName, teamId, dmChannelId) {
+      const owner = await getInstanceOwner(instanceName).catch(() => null);
+      const [assistantName, ownerName] = await Promise.all([
+        resolveAgentName(instanceName),
+        owner ? ownerDisplayName(owner).catch(() => null) : null,
+      ]);
+      const greeting = assistantDmGreeting({
+        firstName: ownerName?.split(" ")[0] ?? null,
+        assistantName,
+        brandName: brand.name,
+      });
+      const checked = checkChannelBlocks(greeting.blocks, {
+        agentId: instanceName,
+      });
+      if ("issues" in checked) throw new Error(checked.issues.join("; "));
+      const posted = await worker.postMessage(instanceName, greeting.text, {
+        conversationId: dmChannelId,
+        card: { text: greeting.text, blocks: checked.blocks },
+      });
+      if ("error" in posted)
+        getLogger().warn(
+          { agentId: instanceName, dmChannelId, error: posted.error },
+          "slack.welcome.greeting_failed",
+        );
+      const key = pendingDmKey(teamId, dmChannelId);
+      const oldest = Date.now() - PENDING_DM_TTL_MS;
+      const waiting = (
+        (await onePerDm(key, () => pendingDmMessages.consume(key))) ?? []
+      ).filter((event) => Number(event.ts) * 1000 >= oldest);
+      /* UNIT_BOUNDARY_DESCRIPTION: the answers run as ordinary turns, which
+       * nobody waiting on the welcome should wait for. */
+      void (async () => {
+        for (const event of waiting)
+          await handleInbound(
+            event,
+            { directMessage: true, click: { instanceName } },
+            true,
+          );
+      })().catch((err: unknown) =>
+        getLogger().warn(
+          { agentId: instanceName, dmChannelId, error: formatError(err) },
+          "slack.welcome.replay_failed",
+        ),
+      );
+    },
+
     async placeOwnerRequest(approvalId) {
       return ownerRequestCards
         ? ownerRequestCards.place(approvalId)

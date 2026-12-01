@@ -111,11 +111,11 @@ flowchart TD
 
 ### 1.3 1:1 DM with the bot
 
-| Situation                     | What happens                                               | Drawback                                |
-| ----------------------------- | ---------------------------------------------------------- | --------------------------------------- |
-| Send a message                | A turn, no tag needed (`@DAM` here is plain text)          | none                                    |
-| Send several messages quickly | Merged into one turn (0.4 to 2.4 s quiet period, up to 20) | The agent may fold them into one answer |
-| Message a DM nobody bound     | Ephemeral pointing at `/dam bind`                          | none                                    |
+| Situation                     | What happens                                                                                                                                                           | Drawback                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Send a message                | A turn, no tag needed (`@DAM` here is plain text)                                                                                                                      | none                                                       |
+| Send several messages quickly | Merged into one turn (0.4 to 2.4 s quiet period, up to 20)                                                                                                             | The agent may fold them into one answer                    |
+| Message a DM nobody bound     | The DM Bridge pairs and answers a person it can prove; anyone else gets an ephemeral **Get started** button, and their assistant answers the message after the sign-in | The message waits at most 10 minutes, the newest five kept |
 
 ### 1.4 Group DM
 

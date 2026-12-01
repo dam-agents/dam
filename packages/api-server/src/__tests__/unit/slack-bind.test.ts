@@ -20,18 +20,29 @@ async function harness(opts?: {
   connectOk?: boolean;
   connectError?: SlackConnectResult & { ok: false };
   postError?: string;
+  onboardDm?: boolean;
 }) {
   const store = createFlowStore<SlackPendingBind>({
     now: () => 1_000,
     store: createMemoryTtlStore(600_000, () => 1_000),
   });
-  const flowId = await store.create({
-    slackChannelId: "C-1",
-    teamId: "T-HERE",
-    slackUserId: "U-7",
-    keycloakSub: OWNER,
-    channelTitle: "general",
-  });
+  const flowId = await store.create(
+    opts?.onboardDm
+      ? {
+          slackChannelId: "D-7",
+          teamId: "T-HERE",
+          slackUserId: "U-7",
+          keycloakSub: OWNER,
+          onboard: true,
+        }
+      : {
+          slackChannelId: "C-1",
+          teamId: "T-HERE",
+          slackUserId: "U-7",
+          keycloakSub: OWNER,
+          channelTitle: "general",
+        },
+  );
 
   const binding: SlackBindingPort = {
     peekFlow: store.peek,
@@ -39,6 +50,9 @@ async function harness(opts?: {
     postMessage: vi.fn(async () =>
       opts?.postError ? { error: opts.postError } : { ok: true as const },
     ),
+    isAssistant: async (id) => id === "agent-1",
+    ownsSlackAccount: async () => false,
+    welcome: vi.fn(async () => {}),
     brand: { name: "DAM", short: "dam" },
   };
   const findChannelBindings = vi.fn(async () =>
@@ -198,6 +212,45 @@ describe("slack bind flow", () => {
       ok: false,
       error: { type: "AgentNotFound" },
     });
+  });
+
+  // TEST_SCENARIO: a DM's "Get started" binds the DM and ends in the assistant's greeting there, not the connect notice; a greeting that fails leaves the binding standing.
+  it("welcomes in the DM for an onboarding flow instead of posting the notice", async () => {
+    const h = await harness({ onboardDm: true });
+    expect(await h.run("agent-1", h.flowId)).toEqual({
+      ok: true,
+      value: { slackChannelId: "D-7", channelTitle: null },
+    });
+    expect(h.connectShared).toHaveBeenCalledWith("agent-1", "D-7", "T-HERE");
+    expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
+    expect(h.binding.postMessage).not.toHaveBeenCalled();
+
+    const failing = await harness({ onboardDm: true });
+    vi.mocked(failing.binding.welcome).mockRejectedValueOnce(
+      new Error("slack down"),
+    );
+    expect(await failing.run("agent-1", failing.flowId)).toMatchObject({
+      ok: true,
+    });
+  });
+
+  // TEST_SCENARIO: another Agent picked on a "Get started" link (the person had no assistant) gets the ordinary notice, not the assistant's greeting.
+  it("posts the ordinary notice when the picked agent is not the assistant", async () => {
+    const h = await harness({ onboardDm: true });
+    h.binding.isAssistant = async () => false;
+    expect(await h.run("agent-1", h.flowId)).toMatchObject({ ok: true });
+    expect(h.binding.welcome).not.toHaveBeenCalled();
+    expect(h.binding.postMessage).toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: an onboarding flow is still bound to the Slack person's own sign-in: another signed-in account cannot use it.
+  it("refuses an onboarding flow to another signed-in account", async () => {
+    const h = await harness({ onboardDm: true, owner: "kc|someone-else" });
+    expect(await h.run("agent-1", h.flowId)).toEqual({
+      ok: false,
+      error: { type: "FlowInvalid" },
+    });
+    expect(h.binding.welcome).not.toHaveBeenCalled();
   });
 
   it("still succeeds when the in-chat confirmation fails", async () => {
