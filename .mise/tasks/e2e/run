@@ -103,6 +103,25 @@ cleanup() {
       done
     done
     echo ""
+    # The per-pod logs below keep the last 200 lines, which the controller writes in seconds, so a failure's own moment is gone from them by the time they are read.
+    # The whole logs go into the report artifact instead: one file per container, timestamped, capped at 50000 lines, each read bounded at 30 s.
+    # They hold the same kinds of lines as those tails: the controller logs names, counts and timings, the api-server runs at info with its credential fields redacted, a gateway's access log has no header value but the authority and no query.
+    logs_dir="$MISE_CONFIG_ROOT/packages/e2e/playwright/test-results/cluster-logs"
+    echo "--- Whole logs of the controller, the api-server, the agent namespace's pods and ztunnel: playwright-report artifact, test-results/cluster-logs/ ---"
+    mkdir -p "$logs_dir" || true
+    containers='.items[] | .metadata as $m | ((.spec.initContainers // []) + .spec.containers)[] | "\($m.namespace) \($m.name) \(.name)"'
+    {
+      kubectl get pods -n default -l 'app.kubernetes.io/component in (controller,apiserver)' -o json --request-timeout=30s | jq -r "$containers"
+      kubectl get pods -n platform-agents -o json --request-timeout=30s | jq -r "$containers"
+      kubectl get pods -n istio-system -l app=ztunnel -o json --request-timeout=30s | jq -r "$containers"
+    } 2>/dev/null | while read -r ns pod container; do
+      out="$logs_dir/$ns.$pod.$container"
+      # A failed read of a current container keeps its error in the file; a container that never restarted leaves no previous file.
+      kubectl logs -n "$ns" "$pod" -c "$container" --timestamps --tail=50000 --request-timeout=30s > "$out.log" 2>&1 || true
+      kubectl logs -n "$ns" "$pod" -c "$container" --timestamps --tail=50000 --request-timeout=30s --previous > "$out.previous.log" 2>/dev/null || rm -f "$out.previous.log"
+    done || true
+    du -sh "$logs_dir" 2>/dev/null || true
+    echo ""
     echo "--- Logs from Platform pods ---"
     for ns in default platform-agents; do
       for pod in $(kubectl get pods -n "$ns" -o name 2>/dev/null); do
