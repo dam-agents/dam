@@ -9,10 +9,7 @@ import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
 import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
 import type { SecretStore } from "../../secret-store/index.js";
 import { buildConnectionSdsFields } from "../domain/connection-sds.js";
-import {
-  earliestExpiry,
-  gitHubUserTokenApiBase,
-} from "../domain/github-user-token-scope.js";
+import { earliestExpiry } from "../domain/github-user-token-scope.js";
 import {
   isPermanentTokenRejection,
   nextRefreshBackoff,
@@ -83,45 +80,6 @@ export async function writeChildToken(
     [auth.accessTokenRef.field]: token,
     ...buildConnectionSdsFields(child.contributions, token),
   });
-}
-
-export async function describedUserTokenScope(
-  engine: GitHubAppEngine,
-  connectionRef: string,
-  auth: OAuthAuth,
-  scope: GitHubUserTokenScope,
-  userToken: string,
-  accountLogin: string | undefined,
-): Promise<GitHubUserTokenScope> {
-  const described: GitHubUserTokenScope = {
-    ...scope,
-    ...(accountLogin ? { targetLogin: accountLogin } : {}),
-  };
-  delete described.repositoryNames;
-  const ids = scope.repositoryIds;
-  if (!ids) return described;
-  try {
-    const probe = await engine.readUserInstallations({
-      id: connectionRef,
-      apiBaseUrl: gitHubUserTokenApiBase(auth.host),
-      accessToken: userToken,
-    });
-    const names = new Map(
-      (
-        probe.installations.find((i) => i.targetId === scope.targetId)
-          ?.repositories ?? []
-      ).map((r) => [r.id, r.name] as const),
-    );
-    const repositoryNames = ids.flatMap((id) => {
-      const name = names.get(id);
-      return name ? [name] : [];
-    });
-    return repositoryNames.length === ids.length
-      ? { ...described, repositoryNames }
-      : described;
-  } catch {
-    return described;
-  }
 }
 
 export async function rederiveGitHubChildren(

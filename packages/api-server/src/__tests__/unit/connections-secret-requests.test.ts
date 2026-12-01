@@ -619,6 +619,33 @@ describe("secret requests an agent makes", () => {
     ).rejects.toThrow(/only your owner/);
   });
 
+  // TEST_SCENARIO: the owner asks for a GitHub App installation and names repositories, with no agent behind the request. An installation is connected whole, and there is no agent to give those repositories to, so the request is refused instead of the scope being dropped without a word.
+  it("refuses a scope on a request no agent asked", async () => {
+    const alice = world().forOwner("alice");
+    const installation = {
+      templateId: "github-app",
+      name: "my-app",
+      authKind: "github-app" as const,
+      appId: "1",
+      installationId: "2",
+    };
+    for (const reach of [
+      { repositories: "docs" },
+      { permissions: "contents:read" },
+      { fullAccess: true },
+    ]) {
+      await expect(
+        alice.request({
+          action: "create",
+          connection: { ...installation, ...reach },
+        }),
+      ).rejects.toThrow(/connected whole/);
+    }
+    await expect(
+      alice.request({ action: "create", connection: installation }),
+    ).resolves.toMatchObject({ requestId: expect.any(String) });
+  });
+
   // TEST_SCENARIO: a connection made from a GitHub App installation mints with the installation's key, so a new key is asked for on the installation, not on the connection.
   it("refuses a new key for a connection made from an installation", async () => {
     const child = {

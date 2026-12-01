@@ -483,24 +483,6 @@ export interface ConnectionsService {
     connectionId: string;
   }): Promise<GitHubAppInstallationProbe>;
 
-  updateGitHubAppScope(input: {
-    id: string;
-    repositories?: string;
-    repositoryIds?: string;
-    permissions?: string;
-    fullAccess?: boolean;
-  }): Promise<void>;
-
-  createFromParent(input: {
-    parentId: string;
-    name: string;
-    fullAccess?: boolean;
-    targetId?: number;
-    repositories?: string;
-    repositoryIds?: string;
-    permissions?: string;
-  }): Promise<string>;
-
   probeGitHubUserTokenForConnection(input: {
     connectionId: string;
   }): Promise<GitHubUserTokenProbe>;
@@ -509,14 +491,6 @@ export interface ConnectionsService {
   listGitHubAppInstallations(input: {
     connectionId: string;
   }): Promise<GitHubAppInstallations>;
-
-  updateGitHubUserTokenScope(input: {
-    id: string;
-    targetId?: number;
-    repositoryIds?: string;
-    permissions?: string;
-    fullAccess?: boolean;
-  }): Promise<void>;
 
   /** UNIT_BOUNDARY_DESCRIPTION: sets the tool mode of an MCP Connection, one of the modes it offers. The gateway reads the mode on every tool call, so it holds from the next call with no restart. */
   setToolMode(input: { id: string; mode: ToolMode }): Promise<void>;

@@ -19,10 +19,7 @@ import {
   connectionProbeClusterCaInputSchema,
   connectionProbeGitHubAppInputSchema,
   connectionProbeGitHubAppForConnectionInputSchema,
-  connectionUpdateGitHubAppScopeInputSchema,
-  connectionCreateFromParentInputSchema,
   connectionProbeGitHubUserTokenInputSchema,
-  connectionUpdateGitHubUserTokenScopeInputSchema,
   connectionSetGrantScopeInputSchema,
   connectionSetGrantToolAccessInputSchema,
   connectionSetToolModeInputSchema,
@@ -142,16 +139,6 @@ export const connectionsRouter = t.router({
       ctx.connections.probeGitHubAppInstallationForConnection(input),
     ),
 
-  updateGitHubAppScope: manageCredentialsProcedure
-    .input(connectionUpdateGitHubAppScopeInputSchema)
-    .mutation(({ ctx, input }) => ctx.connections.updateGitHubAppScope(input)),
-
-  createFromParent: manageCredentialsProcedure
-    .input(connectionCreateFromParentInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.connections.createFromParent(input).then((id) => ({ id })),
-    ),
-
   githubAppInstallations: readCredentialsProcedure
     .input(connectionProbeGitHubUserTokenInputSchema)
     .query(({ ctx, input }) =>
@@ -162,12 +149,6 @@ export const connectionsRouter = t.router({
     .input(connectionProbeGitHubUserTokenInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.probeGitHubUserTokenForConnection(input),
-    ),
-
-  updateGitHubUserTokenScope: manageCredentialsProcedure
-    .input(connectionUpdateGitHubUserTokenScopeInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.connections.updateGitHubUserTokenScope(input),
     ),
 
   setToolMode: manageCredentialsProcedure
