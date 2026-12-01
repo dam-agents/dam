@@ -180,7 +180,7 @@ function makeService(
     },
     resolveKbShare: async () => null,
   });
-  /* A connection made from an installation by an earlier release, as it lies at rest: its reach on its own auth and its token in a Secret of its own. Nothing makes one any more; the platform renews and removes those that are left until they are converted into grants. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a connection made from an installation by an earlier release, as it lies at rest: its reach on its own auth and its token in a Secret of its own. Nothing makes one any more; the platform renews and removes those that are left until they are converted into grants. */
   async function leftOver(
     reach: Record<string, unknown> = { fullAccess: true },
     n = 2,

@@ -363,7 +363,7 @@ function oauthAuthOf(conn: Connection | undefined): OAuthAuth {
   return conn.auth;
 }
 
-/* A connection made from the sign-in by an earlier release, as it lies at rest: its reach on its own auth, and its token in a Secret of its own. Nothing makes one any more. */
+/* UNIT_BOUNDARY_DESCRIPTION: a connection made from the sign-in by an earlier release, as it lies at rest: its reach on its own auth, and its token in a Secret of its own. Nothing makes one any more. */
 interface LeftOver {
   id: string;
   reach: Partial<OAuthAuth>;

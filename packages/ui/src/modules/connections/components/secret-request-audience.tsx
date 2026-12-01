@@ -17,19 +17,17 @@ const receivingAgents = (view: SecretRequestView): string[] => [
 ];
 
 const usedThrough = (view: SecretRequestView): string =>
-  savesParentOnly(view)
-    ? `the connections made from this ${parentNoun(view)}`
-    : "this connection";
+  view.isParent ? `this ${parentNoun(view)}` : "this connection";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: On the secret-entry page, one notice for each
  * Shared Agent that gets the connection: the one that asked for a new secret,
  * or each one a replaced secret is granted to. It names the agent's editors,
  * who can ask it to use the connection with the owner's access, and the
- * channels it is bound to. A GitHub sign-in or App installation is never
- * held by an agent itself: a save that stores only the installation gives the
- * asking agent nothing, and a replaced key reaches the agents through the
- * connections made from it. The owner reads it before saving; it never blocks.
+ * channels it is bound to. A save of a GitHub App installation that names no
+ * scope gives the asking agent nothing, and a replaced key reaches every agent
+ * that holds the installation. The owner reads it before saving; it never
+ * blocks.
  */
 export function SecretRequestAudience({ view }: { view: SecretRequestView }) {
   const uses = usedThrough(view);
