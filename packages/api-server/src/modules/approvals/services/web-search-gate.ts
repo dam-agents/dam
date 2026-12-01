@@ -8,12 +8,14 @@ import {
 import { securityLog } from "../../../core/security-log.js";
 import { emit, EventType } from "../../../events.js";
 import {
-  messagesEndpointOf,
+  modelEndpointOf,
   readWebSearchRequest,
   shownQuery,
 } from "../domain/web-search-request.js";
 import {
   bodyNotReadRefusal,
+  fileBatchRefusal,
+  providerSearchRefusal,
   refusedWebSearch,
   unreadableBodyRefusal,
   type WebSearchRefusal,
@@ -145,7 +147,11 @@ export function createWebSearchGate(
         log("warn", input, { decision: "deny", reason: "body-not-read" });
         return { pass: false, response: bodyNotReadRefusal() };
       }
-      const endpoint = messagesEndpointOf(input.path);
+      const endpoint = modelEndpointOf(input.path);
+      if (endpoint === "file-batch") {
+        log("warn", input, { decision: "deny", reason: "file-batch" });
+        return { pass: false, response: fileBatchRefusal() };
+      }
       const text = body.partial ? null : decodedUtf8(body.bytes);
       const request =
         text === null
@@ -156,6 +162,10 @@ export function createWebSearchGate(
         if (endpoint === "none") return PASS;
         log("warn", input, { decision: "deny", reason: "unreadable-body" });
         return { pass: false, response: unreadableBodyRefusal() };
+      }
+      if (request.kind === "provider-search") {
+        log("warn", input, { decision: "deny", reason: "provider-search" });
+        return { pass: false, response: providerSearchRefusal() };
       }
 
       const query = shownQuery(request.query);
