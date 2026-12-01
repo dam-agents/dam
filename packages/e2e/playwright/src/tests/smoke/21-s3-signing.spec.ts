@@ -21,6 +21,11 @@ const dummySignature = "e2e-dummy-signature";
 
 type EchoedHeaders = Record<string, string>;
 
+type Echo =
+  | { kind: "answered"; headers: EchoedHeaders }
+  | { kind: "status"; status: number }
+  | { kind: "failed"; error: string; seconds: number };
+
 function amzDate(): string {
   return new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
 }
@@ -38,27 +43,60 @@ function signedWith(keyId: string): RegExp {
   );
 }
 
-async function fetchEchoedHeaders(
+async function fetchEcho(
   api: ApiClient,
   agentId: string,
   headers: Record<string, string>,
-): Promise<EchoedHeaders | undefined> {
+): Promise<Echo> {
+  const started = Date.now();
+  let answer: { status: number; body: string };
   try {
-    const { status, body } = await api.e2e.performFetch.mutate({
+    answer = await api.e2e.performFetch.mutate({
       agentId,
       url: echoUrl,
       headers,
     });
-    if (status !== 200) return undefined;
-    const echoed = JSON.parse(body) as { headers?: Record<string, string[]> };
-    return Object.fromEntries(
+  } catch (err) {
+    return {
+      kind: "failed",
+      error: err instanceof Error ? err.message : String(err),
+      seconds: (Date.now() - started) / 1000,
+    };
+  }
+  if (answer.status !== 200) return { kind: "status", status: answer.status };
+  let echoed: { headers?: Record<string, string[]> };
+  try {
+    echoed = JSON.parse(answer.body) as typeof echoed;
+  } catch {
+    return { kind: "status", status: answer.status };
+  }
+  return {
+    kind: "answered",
+    headers: Object.fromEntries(
       Object.entries(echoed.headers ?? {}).map(([name, values]) => [
         name.toLowerCase(),
         values.join(", "),
       ]),
-    );
-  } catch {
-    return undefined;
+    ),
+  };
+}
+
+function describeEcho(echo: Echo, keyId: string): string {
+  switch (echo.kind) {
+    case "failed":
+      return `no answer after ${echo.seconds.toFixed(1)} s: ${echo.error}`;
+    case "status":
+      return echo.status === 200
+        ? "the echo answered status 200 with a body that is not JSON"
+        : `the echo answered status ${echo.status}`;
+    case "answered": {
+      const authorization = echo.headers.authorization;
+      if (authorization === undefined)
+        return "the echo answered, but the request it saw carried no signature";
+      return signedWith(keyId).test(authorization)
+        ? authorization
+        : `signed with another key ID than ${keyId}: ${authorization}`;
+    }
   }
 }
 
@@ -70,21 +108,21 @@ async function pollSignedWith(
   message: string,
   timeout = 180_000,
 ): Promise<EchoedHeaders> {
-  let last: EchoedHeaders | undefined;
+  let last: Echo | undefined;
   await expect
     .poll(
       async () => {
-        last = await fetchEchoedHeaders(
+        last = await fetchEcho(
           api,
           agentId,
           sigv4Headers(placeholder, amzDate()),
         );
-        return last?.authorization ?? "";
+        return describeEcho(last, keyId);
       },
       { timeout, intervals: [3_000], message },
     )
     .toMatch(signedWith(keyId));
-  return last!;
+  return (last as Extract<Echo, { kind: "answered" }>).headers;
 }
 
 test("sigv4 connection: addressed requests are re-signed, foreign ones pass unchanged", async () => {
@@ -156,8 +194,10 @@ test("sigv4 connection: addressed requests are re-signed, foreign ones pass unch
     await expect
       .poll(
         async () => {
-          last = await fetchEchoedHeaders(api, agentId, sent);
-          return last?.authorization ?? "";
+          const echo = await fetchEcho(api, agentId, sent);
+          if (echo.kind !== "answered") return describeEcho(echo, foreignKeyId);
+          last = echo.headers;
+          return last.authorization ?? "";
         },
         {
           timeout: 60_000,
