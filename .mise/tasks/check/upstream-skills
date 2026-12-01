@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Every skill vendored from upstream matches the files recorded in .agents/upstream-skills.json"
-#MISE sources=[".agents/upstream-skills.json", ".agents/skills/**", ".mise/lib/upstream-skills.sh", ".gitattributes", ".agents/**/.gitattributes"]
-#MISE outputs=[]
-#MISE cache.enabled=true
 set -euo pipefail
 source .mise/lib/upstream-skills.sh
 
