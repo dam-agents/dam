@@ -3,5 +3,5 @@
 # skill. The oci task fetches its GitHub archive and refuses one whose digest
 # is not sha256=. That repository has one branch and no releases: move this to
 # its newest main commit with the archive's digest.
-commit=74ac22f55d0eb4e0d0625beee3450d3d25d170f1
-sha256=d9c714f30799a7ea4a2dcabf9b6a8a294be7c08d6262c0f021c779bde3814c8f
+commit=8024d55201c0b0590ba7038ec4b666c8a9e213d6
+sha256=a9e912ead4d31f307c5bfb9f6295f5371dad4addfb0623bef42b2c5e43c75630
