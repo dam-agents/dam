@@ -167,7 +167,7 @@ An hourly read replaces each model that it lists.
 When two keys give one model different prices, the higher price wins and `spend.price_conflict` is logged.
 A read of a new or changed Connection only adds the models that the list lacks.
 A model that no read lists keeps its last price.
-A refusal or an error removes no price: it only writes the Connection's status row, which keeps the last good read, the last refusal and the number of models.
+A refusal or an error removes no price: it only writes the Connection's status row, which keeps the last good read, the last refusal and the number of models; an hourly read deletes the rows of Connections it no longer lists.
 A model without an input or an output price, such as a RITS model, is left out of the list.
 The web-search price is the price per query, else the price for a medium search context.
 Each model also records whether its price has a free search quota, and the price fields that change LiteLLM's cost but that DAM does not apply, such as a regional uplift; each read logs them as `spend.price_incomplete`.
