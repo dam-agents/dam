@@ -82,7 +82,6 @@ function readRoom(id: string = probeId): {
   id: string;
   grantMiB: number;
   availMiB: number;
-  diskMiB: number;
   stable: boolean;
 } {
   const [before, avail, after] = inGuest(
@@ -102,14 +101,23 @@ function readRoom(id: string = probeId): {
     id: beforeId,
     grantMiB: bytes && Number.isFinite(mib) ? Math.round(mib) : Number.NaN,
     availMiB: Math.round(Number(df[3] ?? Number.NaN) / 1024),
-    diskMiB: Math.round(Number(df[1] ?? Number.NaN) / 1024),
     stable: beforeId === afterId,
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the probe's own disk can still give its guest, in MiB: the disk's size less what the guest holds on it, which is the blocks it wrote — what its disk file took on the claim — and the room a case marked, which takes nothing on the claim. A guard can hold a guest back and never give it more than its disk, and the disk is sized at the owner's pool while the runner grants from the claim's own filesystem, which on an install whose claim is a directory of the node's disk holds far more than the pool. So a renewed grant can pass the disk once the guest has marked a grant's worth of it — on the CI lane a 40 GiB disk, a 22 GiB grant and a fill of 22 GiB left the guest 17.8 GiB, every block its disk had (#6043) — and the room a guard owes the guest is the grant or this, whichever is less. A disk file that still holds blocks the guest freed and its trim has not yet returned reads the guest as holding more, which only lowers the bound.
+// UNIT_BOUNDARY_DESCRIPTION: what the probe's own disk can still give its guest, in MiB: the disk's size less what the guest holds on it, which is the blocks it wrote — what its disk file took on the claim — and the room a case marked, which takes nothing on the claim. A guard can hold a guest back and never give it more than its disk, and the disk is sized at the owner's pool while the runner grants from the claim's own filesystem, which on an install whose claim is a directory of the node's disk holds far more than the pool. So a renewed grant can pass the disk once the guest has marked a grant's worth of it — on the CI lane a 40 GiB disk, a 22 GiB grant and a fill of 22 GiB left the guest 17.8 GiB, every block its disk had (#6043) — and the room a guard owes the guest is the grant or this, whichever is less. A disk file that still holds blocks the guest freed and its trim has not yet returned reads the guest as holding more, which only lowers the bound. The disk's size is its file's length on the runner host and not the guest's `df`: the guard sizes the guest's filesystem to its data and its grant (#6361), so a size read from `df` reads every grant as the disk's whole room and every install as disk-bound (#6445).
 function diskLeftMiB(markedMiB: number): number {
-  return readRoom().diskMiB - (machineDisks().get(probeDisk) ?? 0) - markedMiB;
+  const bytes = Number(
+    onRunnerHost(
+      probeId,
+      `stat -c %s "$HOME/.cache/smolvm/vms/${probeDisk}/storage.raw"`,
+    ),
+  );
+  return (
+    Math.round(bytes / 1048576) -
+    (machineDisks().get(probeDisk) ?? 0) -
+    markedMiB
+  );
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the bounds a settled room meets, as one pair: no less than the grant, or the room its disk has left when that is less (diskLeftMiB), and no more than the grant plus the one floor every guest keeps. The slack is what the case's own measurements and the guard's step can account for.
@@ -321,11 +329,13 @@ test("the guard gives a machine the room its share gains, and takes it back", as
   await keepAwake(probeId);
   const start = readRoom();
   const startLeft = diskLeftMiB(0);
-  test.skip(
+  const diskBound =
     Number.isFinite(start.grantMiB) &&
-      start.grantMiB > startLeft + REAL_MIB - MOVE_MIB - SLACK_MIB,
-    `the probe's grant of ${start.grantMiB} MiB is past the ${startLeft} MiB its disk has left by more than a ${REAL_MIB} MiB write, so its disk and not its grant holds it and no sibling's write can move its room`,
-  );
+    start.grantMiB > startLeft + REAL_MIB - MOVE_MIB - SLACK_MIB;
+  const why = `the probe's grant of ${start.grantMiB} MiB is past the ${startLeft} MiB its disk has left by more than a ${REAL_MIB} MiB write, so its disk and not its grant holds it and no sibling's write can move its room`;
+  // UNIT_BOUNDARY_DESCRIPTION: the list reporter prints no skip reason, so the lane's log says it here.
+  if (diskBound) console.log(`[e2e] skipped the share-gains case: ${why}`);
+  test.skip(diskBound, why);
   const probeDiskBefore = machineDisks().get(probeDisk) ?? 0;
   const moving = "/home/agent/e2e-storage-trim-move";
   let movePeers = 0;
@@ -408,6 +418,10 @@ test("a writing agent stops at its share, and writes again when its share grows"
     const writtenLeft = diskLeftMiB(0);
     // UNIT_BOUNDARY_DESCRIPTION: a grant past what the probe's disk has left holds the guest to nothing, so the fill below takes the whole disk and no renewal or larger share can give any of it back: the guard has no file to drop. The CI lane is that install, its claim a directory of the node's disk with far more room than the probe's disk. There the fill is taken back at once and the steps that wait for a renewal or a share's growth to return room are not run; the real bytes, the fill and the grant policy check still are.
     const diskBound = written.grantMiB > writtenLeft - MOVE_MIB - SLACK_MIB;
+    if (diskBound)
+      console.log(
+        `[e2e] skipped the renewal after the fill and the sibling's delete, the steps that give a refused guest room back: the probe's grant of ${written.grantMiB} MiB is within ${MOVE_MIB + SLACK_MIB} MiB of or past the ${writtenLeft} MiB its disk has left, so its disk and not its grant holds it`,
+      );
     const afterWrite = await settledRoom(
       written.id,
       heldToShare(writtenLeft),
@@ -516,15 +530,26 @@ test("a writing agent stops at its share, and writes again when its share grows"
     }
     if (!diskBound) {
       // UNIT_BOUNDARY_DESCRIPTION: the agent refused at its share must write again once its share grows, which a wedged one does not: it keeps the answer to its last refusal however much room the owner frees. Its share grows when a sibling is deleted, by the blocks that sibling's disk held on the claim, which the sibling first makes at least REAL_MIB so the growth stands out of the noise, and the room has to be room a real write lands in. A guest its disk holds rather than its grant (diskLeftMiB) has no room a larger share can add, so the room it must reach is its share's growth or what its disk has left, whichever is less, and the write after it is what shows it writes again either way.
+      const beforeWrite = guestAvailMiB();
       inGuest(
         siblingId,
         `head -c ${REAL_MIB}M /dev/urandom > /tmp/e2e-sibling-held && sync`,
       );
-      const beforeRenew = guestAvailMiB();
       const renewLeft = diskLeftMiB(markedMiB);
+      // UNIT_BOUNDARY_DESCRIPTION: the baseline is the room once the guard has taken the sibling's write from the share: under a grant published after the write, and below the room before it by a move. A room read at once can be the share from before the write, and a new grant id alone does not say the guard applied it, since the share's bounds allow a floor more than a REAL_MIB write; the delete would then give back only what the sibling held before its write, which can be less than the growth the case waits for and read as none.
+      const beforeRenew = (
+        await settledRoom(
+          readRoom().id,
+          (room) =>
+            heldToShare(renewLeft)(room) &&
+            room.availMiB <= beforeWrite - MOVE_MIB,
+          `the guest's room never fell from ${beforeWrite} MiB under a grant published over the sibling's ${REAL_MIB} MiB, with ${renewLeft} MiB left on its disk`,
+        )
+      ).availMiB;
+      const disks = machineDisks();
       await api.agents.delete.mutate({ id: siblingId });
       siblingId = "";
-      await waitFor(
+      const grown = await waitFor(
         guestAvailMiB,
         (mib) =>
           mib >=
@@ -541,6 +566,13 @@ test("a writing agent stops at its share, and writes again when its share grows"
         ).trim(),
         "an agent refused at its share must write again once its share grows",
       ).toBe(String(64 * 1024 * 1024));
+      const kept = machineDisks();
+      const goneMiB = [...disks]
+        .filter(([dir]) => !kept.has(dir))
+        .reduce((sum, [, mib]) => sum + mib, 0);
+      console.log(
+        `[e2e] a guest refused at its share, with ${availMiB} MiB left after its fill, got room back from ${beforeRenew} to ${grown} MiB once its sibling was deleted (the disks that left the claim held ${goneMiB} MiB), and wrote 64 MiB`,
+      );
     }
   } finally {
     // UNIT_BOUNDARY_DESCRIPTION: a failure leaves the fill on the machine, where it holds the guest at its share for a later case, so the room goes back whatever ends the case, and a cleanup that fails on its own may not replace the case's own result: `inGuest` throws before a promise exists, so each call runs inside one.

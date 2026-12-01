@@ -612,6 +612,41 @@ mod tests {
         assert_eq!(disk - used - want, 1 << 30);
     }
 
+    // TEST_SCENARIO: a guest refused at its share writes again when its share grows: once it has written its floor past grants of nothing, the grant after a sibling's delete, larger by what that sibling held, grows its filesystem to its data and that grant, drops the guard files the old size needed, and leaves it the whole grant as room.
+    #[test]
+    fn a_refused_guest_gets_the_room_a_deleted_sibling_returns() {
+        let (disk, freed) = (100 * GIB, 2 * GIB);
+        let (mut state, mut mine) = (PoolGuard::default(), 10 * GIB);
+        for tick in 0..4u64 {
+            guard_look(
+                &mut state,
+                Some((tick.to_string(), 0)),
+                mine,
+                disk - mine,
+                0,
+                disk,
+                true,
+            );
+            mine += state.keep;
+        }
+        assert_eq!(state.keep, 0, "the guest was never refused");
+        let now = disk_size(Some(0), mine, mine, GIB, disk, disk);
+        let held = now - mine;
+        let grant = Some(("sibling-deleted".to_string(), freed));
+        assert_eq!(
+            guard_look(&mut state, grant.clone(), mine + held, 0, held, now, true),
+            Some(0),
+            "the guard kept files the grown grant does not need"
+        );
+        let grown = disk_size(Some(state.keep), mine, mine, GIB, now, disk);
+        assert_eq!(
+            grown,
+            mine + freed,
+            "the filesystem did not grow to the grant"
+        );
+        assert_eq!(guest_room(state.keep, true, grown - mine), freed);
+    }
+
     // TEST_SCENARIO: btrfs reports a resize of the guard in statvfs only at its next commit, so a look between the two counts the guard's blocks once from the file and not at all from statvfs, and once moved on that, the guard climbed and fell with every commit (0, 136, 272, 0 GB on one guest under a steady grant). Synced before and after it moves and backed off for a commit after, it moves once and stays; without either it keeps moving under the same lag.
     #[test]
     fn the_storage_guard_settles_when_statvfs_lags_a_commit() {
