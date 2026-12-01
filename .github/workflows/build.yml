@@ -110,18 +110,25 @@ jobs:
             mise-task-artifacts-${{ runner.os }}-
       # The Rust target is only compiled into when a vm-runner task misses the
       # task cache, which takes a change to its crate or its tools since the
-      # commit that cache was saved at.
+      # commit that cache was saved at. A PR's entry names that state as a hash
+      # rather than a commit: it was built from a merge of head and base, and
+      # that merge commit is gone by the next push.
       - id: rust-needed
         env:
           MATCHED: ${{ steps.task-cache.outputs.cache-matched-key }}
         run: |
-          sha="${MATCHED##*-}"
-          if [ -n "$sha" ] && git cat-file -e "$sha" 2>/dev/null &&
-            git diff --quiet "$sha" HEAD -- packages/vm-runner mise.lock .mise/config.toml; then
-            echo "needed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "needed=true" >> "$GITHUB_OUTPUT"
+          set -o pipefail
+          inputs="$(git rev-parse HEAD:packages/vm-runner HEAD:mise.lock \
+            HEAD:.mise/config.toml | sha256sum | cut -c1-16)"
+          echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
+          saved="${MATCHED##*-}"
+          if [ "${MATCHED#*-pr-}" != "$MATCHED" ]; then
+            [ "$saved" = "$inputs" ] && needed=false
+          elif [ -n "$saved" ] && git cat-file -e "$saved" 2>/dev/null &&
+            git diff --quiet "$saved" HEAD -- packages/vm-runner mise.lock .mise/config.toml; then
+            needed=false
           fi
+          echo "needed=${needed:-true}" >> "$GITHUB_OUTPUT"
       # Cargo's downloads keep their own entry: mr boxington's objects payload
       # carries compiled output alone, and its target payload carries these but
       # restores no objects.
@@ -254,16 +261,16 @@ jobs:
           key: *task-artifacts-key
       # A PR saves the same pruned directory under a key its next push reads.
       # GitHub scopes a pull-request entry to the PR's merge ref, so no other
-      # ref can see it. The sha is the head commit, not the merge commit
-      # `github.sha` names: the next push fetches branches, tags and its own
-      # merge commit alone, so the previous merge commit is not there for
-      # `rust-needed` to read, while the previous head is usually an ancestor
-      # of the new one.
-      - if: ${{ inputs.verify && steps.built.outcome == 'success' && steps.task-cache.outputs.cache-hit != 'true' }}
+      # ref can see it, and only a PR from this repository writes one. The
+      # key's sha is the head commit, not the merge commit `github.sha` names,
+      # which the next push does not fetch; the hash after it is the Rust
+      # inputs this run tested, and the head sha keeps two pushes with the same
+      # Rust inputs on entries of their own.
+      - if: ${{ inputs.verify && github.event.pull_request.head.repo.full_name == github.repository && !cancelled() && steps.built.outcome == 'success' && steps.task-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *task-artifacts
-          key: mise-task-artifacts-${{ runner.os }}-check-test-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          key: mise-task-artifacts-${{ runner.os }}-check-test-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ steps.rust-needed.outputs.inputs }}
       - if: ${{ inputs.main-push && steps.go-cache.outputs.cache-hit != 'true' && steps.built.outputs.go == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
