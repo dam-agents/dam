@@ -89,7 +89,7 @@ description: |
 ## Worktrees
 
 Put git worktrees in a directory beside the checkout, not inside it: `<checkout>.worktrees/<name>`, e.g. `git worktree add "$(git rev-parse --show-toplevel).worktrees/<name>" -b feat/session-history`. Branch naming follows commit conventions (e.g., `feat/session-history`).
-A worktree nested in the checkout does not share the checkout's tool cache keys.
+A worktree nested in the checkout does not share the checkout's mise task cache.
 An existing `.worktrees/<name>` moves with `git worktree move .worktrees/<name> "$(git rev-parse --show-toplevel).worktrees/<name>"`; keep `.worktrees/` in `.gitignore` for the ones not moved yet.
 
 ### Setup
