@@ -5,6 +5,10 @@
 
 ## Context
 
+**Scope decided with the operator:** this slice delivers the stale signals and Reload history.
+A rewind keeps dropping the file and rebuilding it from the harness's history (in place since 02a), which is correct; cutting the file at the rewound message, so a compacted and then rewound session keeps what came before the compaction, goes to a follow-up issue (steps 4–6 below are deferred).
+A terminal on the conversation is not a signal: a terminal session is a Session of its own with no Transcript File, and a chat Session continued by running the harness's CLI by hand is what Reload history is for.
+
 The file must never show a conversation the harness no longer has, or miss one it has.
 This slice marks a file stale from the events the runtime sees, rebuilds it once, and keeps it right through the runtime's own rewrites: a rewind cut in place cuts the file at the same message instead of resetting it, so the history above the cut (also from before a compaction) stays; a copy-rewind or a fork copies the file's prefix.
 A person can also ask for a rebuild from the session menu.

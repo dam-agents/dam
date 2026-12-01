@@ -2837,6 +2837,31 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         return;
       }
 
+      if (method === "platform/reloadHistory" && paramsSid) {
+        if (promptScheduler.hasTurnInFlight(paramsSid)) {
+          sendToChannel(
+            channel,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: frame.id,
+              error: {
+                code: -32000,
+                message:
+                  "a turn is running; reload this Session's history once it ends",
+              },
+            }),
+          );
+          return;
+        }
+        tearDownSession(paramsSid);
+        transcript.discard(paramsSid);
+        sendToChannel(
+          channel,
+          JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: {} }),
+        );
+        return;
+      }
+
       if (method === "platform/deleteSession" && paramsSid) {
         retireSession(paramsSid);
         sendToChannel(

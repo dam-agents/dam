@@ -95,7 +95,10 @@ import {
   type LeaseRouter,
 } from "./services/lease-router.js";
 import { createDelegationFramesStore } from "./infrastructure/delegation-frames-store.js";
-import { createTranscriptFileStore } from "./infrastructure/transcript-file-store.js";
+import {
+  createTranscriptFileStore,
+  type TranscriptFiles,
+} from "./infrastructure/transcript-file-store.js";
 import {
   createSubAgentSessionStore,
   type SubAgentSessionStore,
@@ -306,6 +309,7 @@ function historyProviderOf(
 
 export function composeAcp(opts: ComposeAcpOptions): {
   runtime: LeaseRouter;
+  transcriptFiles: TranscriptFiles;
   triggerDriver: TriggerSessionDriver;
   sessionMetadata: SessionMetadataStore;
   backgroundWork: BackgroundWorkRegistry;
@@ -627,6 +631,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
 
   return {
     runtime,
+    transcriptFiles,
     triggerDriver,
     sessionMetadata,
     backgroundWork,

@@ -572,6 +572,7 @@ const {
   subAgentSessions,
   platformMcpEntry,
   warmHistory,
+  transcriptFiles,
 } = composeAcp({
   command: config.PLATFORM_DEV
     ? ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
@@ -748,6 +749,7 @@ function scheduleRecovery(): void {
           scheduleId,
           sessionId,
         ),
+      onInterrupted: (sessionId) => void transcriptFiles.remove(sessionId),
       log: (msg) => process.stderr.write(`[recovery] ${msg}\n`),
     });
   }, 5_000).unref();

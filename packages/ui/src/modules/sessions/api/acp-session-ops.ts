@@ -225,6 +225,15 @@ export async function findAgentSession(
   return sessions[0] ?? null;
 }
 
+export async function reloadAgentSessionHistory(
+  agentId: string,
+  sessionId: string,
+): Promise<void> {
+  await withConnection(agentId, (conn) =>
+    conn.agent.request("platform/reloadHistory", { sessionId }),
+  );
+}
+
 export async function deleteAgentSession(
   agentId: string,
   sessionId: string,

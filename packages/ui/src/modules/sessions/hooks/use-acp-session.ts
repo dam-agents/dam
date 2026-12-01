@@ -509,6 +509,15 @@ export function useAcpSession(
     [selectedAgent, ensureLive, resumeSession, setMessages],
   );
 
+  const historyReloadRequest = useStore((s) => s.historyReloadRequest);
+  useEffect(() => {
+    if (!historyReloadRequest || !selectedAgent) return;
+    if (useStore.getState().sessionId !== historyReloadRequest.sessionId)
+      return;
+    sessionCache.forget(selectedAgent, historyReloadRequest.sessionId);
+    void resumeSession(historyReloadRequest.sessionId);
+  }, [historyReloadRequest, selectedAgent, resumeSession]);
+
   reloadAfterResetRef.current = (sid: string) => {
     if (selectedAgent) sessionCache.forget(selectedAgent, sid);
     if (useStore.getState().sessionId === sid) void resumeSession(sid);

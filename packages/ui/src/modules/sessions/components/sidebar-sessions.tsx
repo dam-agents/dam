@@ -1,4 +1,4 @@
-import type { SessionPin } from "api-server-api";
+import { SessionMode, type SessionPin } from "api-server-api";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 
 import { FOCUS_RING } from "@/components/ui/focus-ring";
@@ -301,6 +301,9 @@ function AllAgentsSessionRow({
       onResume={onOpen}
       onRename={() => actions.rename(session)}
       onDelete={() => void actions.delete(session)}
+      {...(session.mode !== SessionMode.Terminal && {
+        onReloadHistory: () => actions.reloadHistory(session),
+      })}
       {...(actions.exportTimeline && {
         onExportTimeline: () => actions.exportTimeline?.(session),
       })}
