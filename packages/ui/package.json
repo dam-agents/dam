@@ -6,7 +6,7 @@
     "./prompt-delivery": "./src/modules/sessions/lib/prompt-delivery.ts"
   },
   "dependencies": {
-    "@a2ui/web_core": "^0.15.0",
+    "@a2ui/web_core": "^0.16.1",
     "@agentclientprotocol/sdk": "^2.9.1",
     "@carbon/icons-react": "^11.92.0",
     "@codemirror/commands": "^6.11.1",
