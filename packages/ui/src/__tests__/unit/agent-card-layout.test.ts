@@ -42,6 +42,8 @@ vi.mock("../../modules/agents/components/update-available-action.js", () => ({
 
 const { AgentRow } =
   await import("../../modules/agents/components/agent-row.js");
+const { resolveAgentDisplay } =
+  await import("../../modules/agents/utils/agent-resolver.js");
 const { AgentPickerCard } =
   await import("../../modules/agents/components/bind/agent-picker-card.js");
 
@@ -56,7 +58,7 @@ const agent = {
   workspaceFailures: [],
 } as unknown as AgentView;
 
-const display = { state: "hibernated" } as const;
+const display = resolveAgentDisplay(agent, new Set());
 const usage = { memoryBytes: null, storageBytes: 2 * 1024 ** 3 };
 
 const wrap = (element: ReturnType<typeof createElement>) =>
