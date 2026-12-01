@@ -76,6 +76,7 @@ A cursor of another epoch is refused, as a stale cursor is today, and the client
 | 05  | Client-side session cache ✅             | In-memory tail cache per session, byte-capped LRU; open draws it at once, then refetches and swaps with stable message ids    | —                   |
 | 06  | Scroll anchoring                         | Reproduce the jump, then a message anchor in `use-chat-scroll.ts`                                                             | 05                  |
 | 07  | The message box while a session opens ✅ | Always editable; Enter holds the send until the conversation is open and the channel is live; Stop and permissions stay gated | 05                  |
+| 08  | The chat's connection indicator ✅       | Spinner after the agent menu while a Session opens; a floating pill with Retry for a real drop; no header badge               | 07                  |
 
 ```mermaid
 graph LR
@@ -83,6 +84,7 @@ graph LR
   02 --> 04
   05 --> 06
   05 --> 07
+  07 --> 08
 ```
 
 05 and 06 change only the UI and keep today's load contract, so they can be implemented before or in parallel with 01–04; their smoke tests read best after 02.

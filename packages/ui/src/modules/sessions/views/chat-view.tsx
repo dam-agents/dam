@@ -18,7 +18,6 @@ import {
 } from "react";
 
 import { getBrand } from "@/brand";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Spinner } from "@/components/ui/spinner";
@@ -48,6 +47,7 @@ import {
   useIsAgentInaccessible,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
+import { AgentConnectingIndicator } from "../../agents/components/agent-connecting-indicator.js";
 import { AgentInaccessibleOverlay } from "../../agents/components/agent-inaccessible-overlay.js";
 import { AgentReconnectingNotice } from "../../agents/components/agent-reconnecting-notice.js";
 import {
@@ -354,6 +354,14 @@ export function ChatView() {
       ? ("reconnecting" as const)
       : ("opening" as const)
     : null;
+  const agentRunning = agentDisplay?.state === "running";
+  const channelProblem =
+    agentRunning &&
+    !sessionError &&
+    (sendWaits === "reconnecting" ||
+      (sendWaits === "opening" && !loadingSession));
+  const channelOpening =
+    agentRunning && !sessionError && sendWaits === "opening" && loadingSession;
 
   const promptGate = {
     agentId: selectedAgent,
@@ -904,15 +912,6 @@ export function ChatView() {
 
   const notices = (
     <>
-      {sendWaits !== null &&
-        !sessionError &&
-        agentDisplay?.state === "running" && (
-          <AgentReconnectingNotice
-            name={selectedAgentName ?? "the agent"}
-            state={sendWaits === "reconnecting" ? "lost" : "connecting"}
-            onRetry={loadingSession ? undefined : retryChannel}
-          />
-        )}
       {runtimeOutdated && <RuntimeOutdatedNotice agentId={selectedAgent} />}
       <ContributionGapNotice agentId={selectedAgent} />
       <WorkspaceFailureNotice agentId={selectedAgent} />
@@ -957,6 +956,15 @@ export function ChatView() {
     ) : (
       <>
         <div className="@container relative flex flex-1 flex-col min-h-0">
+          {channelProblem && (
+            <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-4">
+              <AgentReconnectingNotice
+                name={selectedAgentName ?? "the agent"}
+                state={sendWaits === "reconnecting" ? "lost" : "connecting"}
+                onRetry={retryChannel}
+              />
+            </div>
+          )}
           <div ref={messagesRef} className="flex-1 overflow-y-auto">
             <ChatColumn className="px-2 @xs/chat:px-4 @xl/chat:px-8 py-8 flex flex-col gap-8 min-h-full">
               {!historyShown && !sessionError && (
@@ -1422,6 +1430,14 @@ export function ChatView() {
           <ClassicChatIdentity
             agent={agentView}
             name={selectedAgentName}
+            status={
+              channelOpening ? (
+                <AgentConnectingIndicator
+                  key={sessionId ?? "new"}
+                  name={selectedAgentName ?? "the agent"}
+                />
+              ) : null
+            }
             artifacts={{
               open: artifactsSectionOpen,
               onToggle: () => toggleSection("artifacts"),
@@ -1481,7 +1497,6 @@ export function ChatView() {
               selectedAgent={selectedAgent}
               agent={agentView}
               busy={busy}
-              channelLost={channelLost}
               sessionId={sessionId}
               processesEnabled={processesEnabled}
             />
@@ -1557,14 +1572,12 @@ function ChatHeaderStatus({
   selectedAgent,
   agent,
   busy,
-  channelLost,
   sessionId,
   processesEnabled,
 }: {
   selectedAgent: string | null;
   agent: AgentView | null;
   busy: boolean;
-  channelLost: boolean;
   sessionId: string | null;
   processesEnabled: boolean;
 }) {
@@ -1572,7 +1585,6 @@ function ChatHeaderStatus({
   return (
     <>
       {!processesEnabled && <BackgroundWorkIndicator items={backgroundWork} />}
-      {channelLost && <Badge variant="warning">Reconnecting</Badge>}
       <ImportInProgressBadge agentId={selectedAgent} />
       {agent && <GatewayFailureBadge agent={agent} />}
       {!busy && agent && (

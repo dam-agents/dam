@@ -856,12 +856,12 @@ it("offers a retry when the channel does not open", () => {
   expect(fake.retryChannel).toHaveBeenCalledTimes(1);
 });
 
-// TEST_SCENARIO: an open already in flight owns the channel, so a retry would start a second one; while it runs there is no retry to click.
+// TEST_SCENARIO: an open already in flight owns the channel, so a retry would start a second one; while it runs there is no retry to click, and the chat shows no banner for what is an ordinary open.
 it("offers no retry while an open is in flight", () => {
   fake.connectionState = "idle";
   fake.loadingSession = true;
   const el = openChat("running", true);
-  expect(notice(el)).not.toBeNull();
+  expect(notice(el)).toBeNull();
   expect(retryButton(el)).toBeUndefined();
 });
 
