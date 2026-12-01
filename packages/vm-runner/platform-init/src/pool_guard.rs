@@ -2,7 +2,7 @@
 pub const POOL_GUARD_FLOOR: u64 = 256 << 20;
 pub const POOL_GUARD_STEP: u64 = 16 << 20;
 
-// UNIT_BOUNDARY_DESCRIPTION: what the guard knows between two looks: the latest grant, as its id and bytes and what the guest had written when it came, and, once the guest is held below the floor, what it had written then. The floor is one allowance per shortage and not per look: it counts down from that point across every grant too small to hold it, and is given again only once a grant arrives that holds it, which means the claim has room again. So a guest past its grant adds at most the floor in all, however many grants of nothing the runner renews. A guest that used it up gets room back once the claim has room, or with the fresh floor of its next boot, which is how its user gets in to free its own files. `ceiling` is the largest guard the disk took when it refused a larger one, and what the guest had written then: what the disk holds beyond the guest's use, which the guard counts on, less what the guest wrote since, until the guest frees more than POOL_GUARD_STEP, so a refused size is not asked again at every look. `keep` is the room the last look left the guest, and `short` whether a refusal was warned of since the last move that fit whole.
+// UNIT_BOUNDARY_DESCRIPTION: what the guard knows between two looks: the latest grant, as its id and bytes and what the guest had written when it came, and, once the guest is held below the floor, what it had written then. The floor is one allowance per shortage and not per look: it counts down from that point across every grant too small to hold it, and is given again only once a grant arrives that holds it, which means the claim has room again. So a guest past its grant adds at most the floor in all, however many grants of nothing the runner renews. A grant counts from what the guest holds when it comes, so a guest that deleted files since the point the floor counts from has that point moved down to what it holds: the runner measured the claim with those files gone, and the floor is all a guest may write past what the runner measured. A guest that used it up gets room back once the claim has room, or with the fresh floor of its next boot, which is how its user gets in to free its own files. `ceiling` is the largest guard the disk took when it refused a larger one, and what the guest had written then: what the disk holds beyond the guest's use, which the guard counts on, less what the guest wrote since, until the guest frees more than POOL_GUARD_STEP, so a refused size is not asked again at every look. `keep` is the room the last look left the guest, and `short` whether a refusal was warned of since the last move that fit whole.
 #[derive(Default)]
 pub struct PoolGuard {
     grant: Option<(String, u64, u64)>,
@@ -21,9 +21,10 @@ impl PoolGuard {
                 return 0;
             }
             Some((id, bytes)) if self.grant.as_ref().is_none_or(|(held, ..)| *held != id) => {
-                if bytes >= POOL_GUARD_FLOOR {
-                    self.floor_from = None;
-                }
+                self.floor_from = self
+                    .floor_from
+                    .filter(|_| bytes < POOL_GUARD_FLOOR)
+                    .map(|from| from.min(used));
                 self.grant = Some((id, bytes, used));
             }
             Some(_) => {}
@@ -610,6 +611,34 @@ mod tests {
         );
         let want = guard.size(Some(("room".into(), 1 << 30)), disk - used, used);
         assert_eq!(disk - used - want, 1 << 30);
+    }
+
+    // TEST_SCENARIO: a guest writes its grant and part of its floor, deletes all it wrote, and is then granted nothing. It may write the floor from where it stands, and after that nothing more however often the grant is renewed. If the floor still counted from where the shortage began, the deleted files would come back as room on top of the floor, while the guard published the floor alone as the guest's room. On a slow disk the guard's looks followed the writes and let the guest write 503 MiB under a grant of nothing, with a floor of 256 MiB.
+    #[test]
+    fn a_guest_that_deleted_past_its_grant_gets_the_floor_and_no_more() {
+        let (disk, start) = (100 * GIB, 10 * GIB);
+        let mut guard = PoolGuard::default();
+        let mut used = start;
+        let write = |guard: &mut PoolGuard, id: &str, bytes: u64, used: &mut u64| {
+            for _ in 0..20 {
+                let want = guard.size(Some((id.into(), bytes)), disk - *used, *used);
+                *used += (disk - *used).saturating_sub(want).min(100 << 20);
+            }
+        };
+        write(&mut guard, "1", 512 << 20, &mut used);
+        assert!(
+            used - start > 512 << 20,
+            "the guest never wrote into its floor"
+        );
+        used = start;
+        write(&mut guard, "2", 0, &mut used);
+        write(&mut guard, "3", 0, &mut used);
+        assert_eq!(
+            used - start,
+            POOL_GUARD_FLOOR,
+            "a grant of nothing after the guest deleted its writes let it write {} bytes",
+            used - start
+        );
     }
 
     // TEST_SCENARIO: btrfs reports a resize of the guard in statvfs only at its next commit, so a look between the two counts the guard's blocks once from the file and not at all from statvfs, and once moved on that, the guard climbed and fell with every commit (0, 136, 272, 0 GB on one guest under a steady grant). Synced before and after it moves and backed off for a commit after, it moves once and stays; without either it keeps moving under the same lag.

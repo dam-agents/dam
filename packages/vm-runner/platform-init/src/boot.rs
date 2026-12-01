@@ -4205,15 +4205,27 @@ mod tests {
         vm::DISK_BYTES.store(whole, Ordering::Relaxed);
         vm::ensure_subvolume(&disk.top, guest::SYSTEM_DIR).unwrap();
         let (room_at, note_at) = (disk.root.join("storage-room"), disk.root.join("note"));
-        let grant = |id: u32, bytes: u64| fs::write(&room_at, format!("{id} {bytes}\n")).unwrap();
-        // UNIT_BOUNDARY_DESCRIPTION: waits up to `limit` seconds for the published state, the filesystem's size and its free space to meet `ok`, and returns the last of them.
-        let settle = |limit: u64, ok: &dyn Fn(GuestState, u64, u64) -> bool| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(limit);
+        // UNIT_BOUNDARY_DESCRIPTION: writes a grant once the disk is synced. The guard counts a grant from what the guest holds when it comes, and a delete that btrfs has not committed yet still reads as data the guest holds.
+        let grant = |id: u32, bytes: u64| {
+            disk.stat();
+            fs::write(&room_at, format!("{id} {bytes}\n")).unwrap();
+        };
+        // UNIT_BOUNDARY_DESCRIPTION: how long a grant may take to move the guard files: the files move once per POOL_GUARD_BACKOFF, so a move can wait out the backoff of the move before it, and then syncs the disk before and after, which a loaded runner can make take seconds. Two backoffs cover both. On CI the waits ended after 23 s and 33 s.
+        let moved_within = 2 * POOL_GUARD_BACKOFF.as_secs();
+        // UNIT_BOUNDARY_DESCRIPTION: waits up to `limit` seconds for the published state, the filesystem's size and its free space to meet `ok`, and returns them. A wait that ends at its limit fails here, with what it waited for and the numbers it saw, so a slow guard does not read as a guard that let the guest write too much.
+        let settle = |what: &str, limit: u64, ok: &dyn Fn(GuestState, u64, u64) -> bool| {
+            let began = std::time::Instant::now();
             loop {
                 let ((size, _, free), state) = (disk.stat(), guest_state());
-                if ok(state, size, free) || std::time::Instant::now() > deadline {
+                if ok(state, size, free) {
                     return (state, size, free);
                 }
+                assert!(
+                    began.elapsed() < std::time::Duration::from_secs(limit),
+                    "{what} was not applied within {limit} s: the filesystem is {size} bytes with {free} free, the guard holds {}, granted: {}",
+                    state.held,
+                    state.granted
+                );
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
         };
@@ -4238,7 +4250,9 @@ mod tests {
             guard_pool_at(dir, &home, &room_path, &note_path)
         })));
 
-        let (state, size, _) = settle(20, &|state, size, _| state.granted && size < whole / 2);
+        let (state, size, _) = settle("a 2 GiB grant", 20, &|state, size, _| {
+            state.granted && size < whole / 2
+        });
         assert!(
             state.granted && size < 5 << 30 && state.held <= POOL_GUARD_STEP,
             "a 2 GiB grant left the filesystem at {size} with the guard holding {}",
@@ -4253,11 +4267,9 @@ mod tests {
         fs::remove_file(disk.top.join("over")).unwrap();
 
         grant(2, 512 * MIB);
-        let (_, _, free) = settle(45, &|_, _, free| free <= 512 * MIB + SLACK);
-        assert!(
-            free <= 512 * MIB + SLACK,
-            "a 512 MiB grant left the guest {free} free"
-        );
+        settle("a 512 MiB grant", moved_within, &|_, _, free| {
+            free <= 512 * MIB + SLACK
+        });
         let written = disk.fill("over", u64::MAX);
         assert!(
             written + SLACK >= 512 * MIB
@@ -4267,7 +4279,7 @@ mod tests {
         fs::remove_file(disk.top.join("over")).unwrap();
 
         grant(3, 0);
-        settle(45, &|_, _, free| {
+        settle("a grant of nothing", moved_within, &|_, _, free| {
             free <= crate::pool_guard::POOL_GUARD_FLOOR + SLACK
         });
         let written = disk.fill("over", u64::MAX);
@@ -4277,7 +4289,9 @@ mod tests {
             "a grant of nothing let the guest write {written}"
         );
         grant(4, 0);
-        settle(45, &|_, _, free| free <= SLACK);
+        settle("a renewed grant of nothing", moved_within, &|_, _, free| {
+            free <= SLACK
+        });
         let written = disk.fill("again", u64::MAX);
         assert!(
             written <= SLACK,
@@ -4287,11 +4301,9 @@ mod tests {
         let _ = fs::remove_file(disk.top.join("again"));
 
         fs::remove_file(&room_at).unwrap();
-        let (state, size, _) = settle(10, &|state, size, _| !state.granted && size == whole);
-        assert!(
-            !state.granted && size == whole,
-            "a grant that went away left the filesystem at {size} of {whole}"
-        );
+        settle("the end of the grant", 10, &|state, size, _| {
+            !state.granted && size == whole
+        });
         assert!(
             fs::read_to_string(&note_at).is_ok_and(|note| note.contains("holds back")),
             "the loop wrote no note where it was told to"
@@ -5826,6 +5838,21 @@ mod tests {
         in_use(dir)
     }
 
+    // UNIT_BOUNDARY_DESCRIPTION: runs the test `name` again in a child of the test binary, as the one test there, and returns false when this process is that child. A BSD lock belongs to the open file, and a process that another test starts gets a copy of every descriptor open at that moment, so it keeps a lock this test took until it execs or exits, even after this test dropped its own descriptor. A test that locks an entry, drops the lock and expects to take it again needs a process in which no other test starts processes.
+    fn in_a_process_of_its_own(name: &str) -> bool {
+        const INSIDE: &str = "PLATFORM_INIT_TEST_IN_A_PROCESS_OF_ITS_OWN";
+        if std::env::var_os(INSIDE).is_some() {
+            return false;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--test-threads=1", "--nocapture"])
+            .env(INSIDE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{name} failed in a process of its own");
+        true
+    }
+
     // UNIT_BOUNDARY_DESCRIPTION: runs the test `name` again in a child of the test binary with a mount namespace of its own, and a user namespace unless it runs as root, so it may bind mount without root and without touching the host's mounts, and returns false when this process is that child. A host that allows no such namespace skips the test, with a line saying so.
     fn in_mount_namespace(name: &str) -> bool {
         const INSIDE: &str = "PLATFORM_INIT_TEST_IN_MOUNT_NAMESPACE";
@@ -6050,9 +6077,14 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a pass lists its entries, then walks them, and a walk of a full disk takes time: a tool that opens a file in an entry after it was listed is using it all the same, and a pass that deleted it would take what the tool is reading. Each entry is looked at again where it stands before it goes, with what processes hold read anew, so the tagged entry a tool just opened stays while the one beside it goes.
+    // TEST_SCENARIO: a pass lists its entries, then walks them, and a walk of a full disk takes time: a tool that opens a file in an entry after it was listed is using it all the same, and a pass that deleted it would take what the tool is reading. Each entry is looked at again where it stands before it goes, with what processes hold read anew, so the tagged entry a tool just opened stays while the one beside it goes. The test takes the entry's lock again after it dropped it, so it runs in a process of its own (in_a_process_of_its_own).
     #[test]
     fn an_entry_a_tool_opens_after_the_pass_listed_it_is_kept() {
+        if in_a_process_of_its_own(
+            "boot::tests::an_entry_a_tool_opens_after_the_pass_listed_it_is_kept",
+        ) {
+            return;
+        }
         let scratch = TempDir::new("evict-late-open");
         let s = fs::canonicalize(scratch.path()).unwrap();
         for entry in ["checkout/src", "idle"] {
