@@ -253,21 +253,17 @@ jobs:
           path: *task-artifacts
           key: *task-artifacts-key
       # A PR saves the same pruned directory under a key its next push reads.
-      # GitHub scopes a pull request's entry to its merge ref, so this is the
-      # one entry no other ref can see, and the size that matters is the repo's
-      # 10 GB: 34 PR runs a day, less the quarter they are cancelled, at the
-      # ~100 KB a pruned entry measured (34 main entries, min 95 530 B, max
-      # 102 992 B), is 2.5 MB a day and 17 MB within the 7 days after which
-      # GitHub expires an entry it has not read. Eviction beyond the limit is
-      # LRU, and the entries every run restores are the ones every run touches.
-      # The PR number is in the key for the log, not for the scope: the key's
-      # ref already keeps two PRs apart. It follows the sha so `rust-needed`
-      # still reads the saved commit off the matched key.
+      # GitHub scopes a pull-request entry to the PR's merge ref, so no other
+      # ref can see it. The sha is the head commit, not the merge commit
+      # `github.sha` names: the next push fetches branches, tags and its own
+      # merge commit alone, so the previous merge commit is not there for
+      # `rust-needed` to read, while the previous head is usually an ancestor
+      # of the new one.
       - if: ${{ inputs.verify && steps.built.outcome == 'success' && steps.task-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *task-artifacts
-          key: mise-task-artifacts-${{ runner.os }}-check-test-pr-${{ github.event.pull_request.number }}-${{ github.sha }}
+          key: mise-task-artifacts-${{ runner.os }}-check-test-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
       - if: ${{ inputs.main-push && steps.go-cache.outputs.cache-hit != 'true' && steps.built.outputs.go == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
