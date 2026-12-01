@@ -290,7 +290,6 @@ describe("the ways into settings outside the chat", () => {
         null,
         createElement(SidebarAgentActions, {
           agent: ALPHA,
-          onNewSession: () => {},
         }),
         createElement(AgentSettingsHost),
       ),
@@ -310,7 +309,6 @@ describe("the ways into settings outside the chat", () => {
         createElement(Harness, { agent: ALPHA }),
         createElement(SidebarAgentActions, {
           agent: BETA,
-          onNewSession: () => {},
         }),
       ),
     );

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: an Agent's row in the sidebar shows New session and the Agent actions menu, and no Agent settings wrench: the menu holds Agent settings with every other action the viewer may take. The owner sees Rename, the messengers the installation has, Add editors, Agent settings and Delete; an Agent Editor sees only what their permissions allow, and Leave in place of Delete. A row whose viewer may not start a session shows the menu alone.
+// TEST_OVERVIEW: an Agent's row in the sidebar shows the Agent actions menu alone, with no New session icon (a click on the row starts one) and no Agent settings wrench: the menu holds Agent settings with every other action the viewer may take. The owner sees Rename, the messengers the installation has, Add editors, Agent settings and Delete; an Agent Editor sees only what their permissions allow, and Leave in place of Delete.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,16 +62,13 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-function render(agent: AgentView, canStart = true) {
+function render(agent: AgentView) {
   act(() =>
     root.render(
       createElement(
         TooltipProvider,
         null,
-        createElement(SidebarAgentActions, {
-          agent,
-          ...(canStart && { onNewSession: () => {} }),
-        }),
+        createElement(SidebarAgentActions, { agent }),
       ),
     ),
   );
@@ -94,25 +91,14 @@ const labels = () =>
   );
 
 describe("an agent row's actions", () => {
-  // TEST_SCENARIO: the row shows New session and the Agent actions menu, and no Agent settings wrench.
-  it("are New session and the menu", () => {
+  // TEST_SCENARIO: the row shows the Agent actions menu alone: no New session icon, since a click on the row starts one, and no Agent settings wrench.
+  it("are the menu alone", () => {
     render(agentWith("owner", OWNER));
-    expect(container.querySelector('[aria-label="New session"]')).not.toBe(
-      null,
-    );
-    expect(
-      container.querySelector('[data-testid="agent-actions-menu"]'),
-    ).not.toBe(null);
-    expect(container.querySelector('[aria-label="Agent settings"]')).toBe(null);
-  });
-
-  // TEST_SCENARIO: a viewer who may not start a session gets the menu alone.
-  it("leave out New session when the viewer may not start one", () => {
-    render(agentWith("editor", []), false);
     expect(container.querySelector('[aria-label="New session"]')).toBe(null);
     expect(
       container.querySelector('[data-testid="agent-actions-menu"]'),
     ).not.toBe(null);
+    expect(container.querySelector('[aria-label="Agent settings"]')).toBe(null);
   });
 });
 

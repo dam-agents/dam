@@ -68,13 +68,7 @@ export function SidebarSharedAgents({
           setSidebarAgent(agent.id);
           startSession(agent.id);
         })}
-        actions={
-          <SidebarAgentActions
-            agent={agent}
-            onNewSession={navigate(() => startSession(agent.id))}
-            onNavigate={onNavigate}
-          />
-        }
+        actions={<SidebarAgentActions agent={agent} onNavigate={onNavigate} />}
       />
     );
   };

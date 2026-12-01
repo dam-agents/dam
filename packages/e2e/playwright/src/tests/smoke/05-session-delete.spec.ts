@@ -49,7 +49,7 @@ test("deleting inactive and active sessions preserves the right navigation (#423
 
   await test.step("start a second session and keep it active", async () => {
     await sidebarAgentRow(page, agentName)
-      .getByRole("button", { name: "New session" })
+      .getByTestId("sidebar-agent-row")
       .click();
     await expect(chatInput(page)).toBeVisible();
     await sendMessageToAgent(page, secondPrompt);
