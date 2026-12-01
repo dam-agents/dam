@@ -415,6 +415,7 @@ import {
   createGrantedConnectionTemplates,
   createPricedConnections,
   damKeyPortOf,
+  convertGitHubChildConnections,
   listAgentIdsWithDerivedCredentials,
   listConnectionsDerivedForAgent,
   listGitHubParentsGrantedTo,
@@ -1378,6 +1379,20 @@ export async function bootstrap() {
     .catch((err) => {
       getLogger().error(
         `periodic job api-key-revocation-sweep registration failed: ${formatError(err)}`,
+      );
+      process.exit(1);
+    });
+  await periodicJobs
+    .register("github-child-connection-conversion", 3_600_000, async () => {
+      await convertGitHubChildConnections({
+        db,
+        serviceFor: connectionsServiceFor,
+        log: (message) => getLogger().info(message),
+      });
+    })
+    .catch((err) => {
+      getLogger().error(
+        `periodic job github-child-connection-conversion registration failed: ${formatError(err)}`,
       );
       process.exit(1);
     });
