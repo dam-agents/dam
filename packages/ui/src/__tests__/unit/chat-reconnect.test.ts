@@ -82,10 +82,6 @@ for (const [path, names] of [
     "../../modules/sessions/components/background-work-indicator.js",
     ["BackgroundWorkIndicator"],
   ],
-  [
-    "../../modules/starter-kits/components/onboarding-bar.js",
-    ["OnboardingBar"],
-  ],
   ["../../modules/starter-kits/components/kit-update-bar.js", ["KitUpdateBar"]],
   ["../../modules/files/components/home-volume-bar.js", ["HomeVolumeBar"]],
   ["../../modules/files/components/docked-file-panel.js", ["DockedFilePanel"]],
