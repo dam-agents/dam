@@ -58,20 +58,6 @@ export interface ConnectionService {
   disconnect(id: string): Promise<ConnResult<void>>;
   probeGitHubUserToken(id: string): Promise<ConnResult<GitHubUserTokenProbe>>;
   probeGitHubApp(id: string): Promise<ConnResult<GitHubAppInstallationProbe>>;
-  updateGitHubUserTokenScope(input: {
-    id: string;
-    targetId?: number;
-    repositoryIds?: string;
-    permissions?: string;
-    fullAccess?: boolean;
-  }): Promise<ConnResult<void>>;
-  updateGitHubAppScope(input: {
-    id: string;
-    repositories?: string;
-    repositoryIds?: string;
-    permissions?: string;
-    fullAccess?: boolean;
-  }): Promise<ConnResult<void>>;
   setToolMode(input: { id: string; mode: ToolMode }): Promise<ConnResult<void>>;
   setGrantToolAccess(input: {
     agentId: string;
@@ -84,15 +70,6 @@ export interface ConnectionService {
     scope: GrantScope | null;
   }): Promise<ConnResult<void>>;
   refreshTools(id: string): Promise<ConnResult<ConnectionToolAccess>>;
-  createFromParent(input: {
-    parentId: string;
-    name: string;
-    fullAccess?: boolean;
-    targetId?: number;
-    repositories?: string;
-    repositoryIds?: string;
-    permissions?: string;
-  }): Promise<ConnResult<{ id: string }>>;
 }
 
 export function createConnectionService(deps: {
@@ -217,11 +194,6 @@ export function createConnectionService(deps: {
         }),
       );
     },
-    async updateGitHubUserTokenScope(input) {
-      return trpcCall(async () => {
-        await deps.trpc.connections.updateGitHubUserTokenScope.mutate(input);
-      });
-    },
     async setToolMode(input) {
       return trpcCall(async () => {
         await deps.trpc.connections.setToolMode.mutate(input);
@@ -239,16 +211,6 @@ export function createConnectionService(deps: {
     },
     async refreshTools(id) {
       return trpcCall(() => deps.trpc.connections.refreshTools.mutate({ id }));
-    },
-    async updateGitHubAppScope(input) {
-      return trpcCall(async () => {
-        await deps.trpc.connections.updateGitHubAppScope.mutate(input);
-      });
-    },
-    async createFromParent(input) {
-      return trpcCall(() =>
-        deps.trpc.connections.createFromParent.mutate(input),
-      );
     },
   };
 }

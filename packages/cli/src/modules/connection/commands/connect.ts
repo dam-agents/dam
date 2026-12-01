@@ -30,18 +30,12 @@ import {
 } from "../domain/config-inputs.js";
 import { credentialCheckWarning } from "../domain/credential-check.js";
 import {
-  connectFromHint,
   freeConnectionName,
-  nonParentNames,
   splitsIntoParent,
 } from "../domain/github-parent.js";
 import {
-  FULL_ACCESS_CONFLICT,
   hasScopeFlags,
   isGitHubUserTokenTemplate,
-  scopeOf,
-  scopeOfSent,
-  sentReach,
 } from "../domain/github-scope.js";
 import {
   parseToolMode,
@@ -51,21 +45,19 @@ import {
 } from "../domain/tool-mode.js";
 import type { ConnectionService } from "../services/connection-service.js";
 import {
-  choosesReach,
-  connectFrom,
-  emitMadeConnection,
-  emitParentOnly,
-  type ChildScopeInput,
-  makeConnection,
-  makeConnectionFailure,
+  emitAccount,
   readBackFailure,
   validateName,
-} from "./connect-from.js";
+} from "./connect-account.js";
 import { enterSecretOnPage, PAGE_SECRET_FIELDS } from "./secret-page.js";
 
 const POLL_INTERVAL_MS = 2000;
 const DEFAULT_TIMEOUT_SECONDS = 300;
 const SECRETS_GROUP = "Secrets (for scripts; agents leave these out):";
+const GIVE_TO_AGENT =
+  "  Connect it whole, then give it to an agent and say what that agent reaches:\n" +
+  "  dam connection scope <sign-in or installation> --agent <agent> --repositories <names> --permissions <pairs>\n" +
+  "  dam connection grant <agent> --connection <sign-in or installation>   # everything it reaches\n";
 
 interface ConnectOpts {
   name?: string;
@@ -113,23 +105,16 @@ export function buildConnectCommand(deps: {
   browserOpener: BrowserOpener;
 }): Command {
   return new Command("connect")
-    .description(
-      "Create a connection from a provider template or MCP server, or from a GitHub sign-in or installation",
-    )
+    .description("Create a connection from a provider template or MCP server")
     .argument(
       "[provider-or-url]",
-      "a provider template id (see `dam connection templates`) or an MCP server URL (https://…); left out with --from",
+      "a provider template id (see `dam connection templates`) or an MCP server URL (https://…)",
     )
-    .option(
-      "--from <sign-in>",
-      "make a connection from an existing GitHub sign-in or GitHub App installation (id or name), " +
-        "next to those made from it; takes the scope flags or --full-access",
-    )
+    .addOption(new Option("--from <sign-in>").hideHelp())
     .option(
       "--name <name>",
       "connection name (default: slug of the template name, or the MCP server host; " +
-        "a GitHub sign-in or installation and its first connection share it, with -2, -3, … when it is taken; " +
-        "with --from, the sign-in's or installation's name, with -2, -3, … when a connection has it)",
+        "a GitHub sign-in or installation takes -2, -3, … when the name is taken)",
     )
     .option(
       "--auth <mode>",
@@ -168,27 +153,20 @@ export function buildConnectCommand(deps: {
         "input: GitHub App private key, PEM or base64 — omit to enter it on a DAM web page (GitHub App installation)",
       ).helpGroup(SECRETS_GROUP),
     )
-    .option(
-      "--account <login>",
-      "limit the connection made from a GitHub sign-in to the app's installation on this user or organization, after consent (GitHub)",
-    )
+    .addOption(new Option("--account <login>").hideHelp())
     .option(
       "--repositories <names>",
-      "limit the connection to these repository names, space- or comma-separated (GitHub, GitHub App installation)",
+      "for an agent that asks for a GitHub App installation: the repository names it asks for, space- or comma-separated",
     )
     .option(
       "--repository-ids <ids>",
-      "limit the connection to these numeric repository ids; takes precedence over --repositories (GitHub, GitHub App installation)",
+      "for an agent that asks for a GitHub App installation: the numeric repository ids it asks for; takes precedence over --repositories",
     )
     .option(
       "--permissions <pairs>",
-      "limit the connection to these name:level permissions, e.g. contents:read (GitHub, GitHub App installation)",
+      "for an agent that asks for a GitHub App installation: the name:level permissions it asks for, e.g. contents:read",
     )
-    .option(
-      "--full-access",
-      "let the connection reach everything the GitHub sign-in or installation reaches: " +
-        "every account, repository and permission (GitHub, GitHub App installation)",
-    )
+    .addOption(new Option("--full-access").hideHelp())
     .option(
       "--mode <mode>",
       "the tool mode of an MCP connection, such as a Slack Account: allow-all, read-only or needs-approval " +
@@ -247,9 +225,9 @@ export function buildConnectCommand(deps: {
     )
     .option(
       "--json",
-      "emit { ok, id, status, authKind, presetsApplied?, scope?, check? } as JSON; " +
-        "a connection made from a GitHub sign-in or installation adds name and parentId (the sign-in's or installation's id), " +
-        "and a sign-in or installation kept alone has isParent: true and available, what it reaches; " +
+      "emit { ok, id, status, authKind, presetsApplied?, check? } as JSON; " +
+        "a GitHub sign-in or installation adds name, isParent: true and available, what it reaches, " +
+        "and granted when an agent asked for it: whether that agent was given it; " +
         "check { status: passed|failed|unchecked, account?, expiresAt?, scopes?, installedOn?, repositories?, repositoriesTruncated?, reason?, at } is the token check",
     )
     .option(
@@ -268,12 +246,15 @@ export function buildConnectCommand(deps: {
     .addHelpText(
       "after",
       "\nA GitHub sign-in (github, github-enterprise) or GitHub App installation\n" +
-        "(github-app, github-enterprise-app) holds the credential and is never granted\n" +
-        "to an agent. Agents are granted the connections made from it, each with its own\n" +
-        "scope: the scope flags, or --full-access for everything the sign-in or\n" +
-        "installation reaches. Without either, the command keeps the sign-in or\n" +
-        "installation alone and shows what it reaches; --from makes a connection from\n" +
-        "it then, and another one next to those it has.\n" +
+        "(github-app, github-enterprise-app) is connected whole, and connecting it\n" +
+        "gives it to no agent. The command shows what it reaches. Give it to an agent\n" +
+        "with `dam connection scope <it> --agent <agent>` and the scope flags, which\n" +
+        "say what that one agent reaches, or with `dam connection grant` for\n" +
+        "everything it reaches.\n" +
+        "An agent that asks for a GitHub App installation itself names what it asks\n" +
+        "for with --repositories, --repository-ids and --permissions: its owner enters\n" +
+        "the private key on the web page, and the agent is given the installation with\n" +
+        "that scope. An agent that names none is given nothing.\n" +
         "\nOn a server that offers several GitHub Enterprise hosts, github-enterprise\n" +
         "signs in on the one --host names, and asks which at a terminal without it;\n" +
         "`dam connection templates` lists them. Another host takes your own app:\n" +
@@ -287,23 +268,21 @@ export function buildConnectCommand(deps: {
         "will be sent, and takes a multi-line PEM key. Sign in there as the same\n" +
         "user. Pass --prompt to type it at a hidden terminal prompt instead.\n" +
         "\nExamples:\n" +
-        "  dam connection connect github   # the sign-in alone, and what it reaches\n" +
-        "  dam connection connect github --account acme --repositories api,web \\\n" +
-        "      --permissions contents:read,pull_requests:write\n" +
-        "  dam connection connect github --full-access --no-browser\n" +
+        "  dam connection connect github   # the sign-in, and what it reaches\n" +
+        "  dam connection connect github --no-browser\n" +
         "  dam connection connect slack   # read only: the agent reads Slack as you\n" +
         "  dam connection connect slack --mode allow-all   # the mode also allows posting as you\n" +
         "  dam connection connect slack --mode needs-approval   # the mode asks before each write\n" +
         "  dam connection connect github-enterprise --host research.ghe.example.com\n" +
-        "  dam connection connect --from github --account acme --repositories docs --name github-docs\n" +
         "  dam connection connect github-pat   # the token is entered on a DAM web page\n" +
         "  dam connection connect custom-header --host api.example.com \\\n" +
         "      --header-name X-API-Key --value-format '{value}'   # the key, on the page\n" +
         "  dam connection connect custom-client-credentials --host api.example.com \\\n" +
         "      --issuer-url https://auth.example.com/realms/main --client-id my-client \\\n" +
         "      --header-name Authorization --value-format 'Bearer {value}'\n" +
+        "  dam connection connect github-app --app-id 123456 --installation-id 987654\n" +
         "  dam connection connect github-app --app-id 123456 --installation-id 987654 \\\n" +
-        "      --repositories api --permissions contents:read\n" +
+        "      --repositories api --permissions contents:read   # an agent asks for this much\n" +
         "  dam connection connect github-enterprise-app --host ghe.acme.com \\\n" +
         "      --app-id 123456 --installation-id 987654   # the private key, on the page\n" +
         "  dam connection connect bob --config model=premium-shell --config chatMode=agent\n" +
@@ -326,8 +305,18 @@ export function buildConnectCommand(deps: {
         process.stderr.write("error: --timeout must be a positive integer\n");
         process.exit(EXIT_INVALID_INPUT);
       }
-      if (opts.fullAccess && hasScopeFlags(opts)) {
-        process.stderr.write(`error: ${FULL_ACCESS_CONFLICT}\n`);
+      const gone = (
+        [
+          ["--from", opts.from !== undefined],
+          ["--account", opts.account !== undefined],
+          ["--full-access", opts.fullAccess === true],
+        ] as const
+      ).flatMap(([flag, passed]) => (passed ? [flag] : []));
+      if (gone.length > 0) {
+        process.stderr.write(
+          `error: ${gone.join(", ")} ${gone.length > 1 ? "are" : "is"} gone: no connection is made from a GitHub sign-in or installation any more.\n` +
+            GIVE_TO_AGENT,
+        );
         process.exit(EXIT_INVALID_INPUT);
       }
       const toolMode =
@@ -337,26 +326,9 @@ export function buildConnectCommand(deps: {
         process.exit(EXIT_INVALID_INPUT);
       }
 
-      if (opts.from !== undefined) {
-        if (providerOrUrl !== undefined) {
-          process.stderr.write(
-            "error: pass a provider or --from, not both; --from makes a connection from an existing GitHub sign-in or installation\n",
-          );
-          process.exit(EXIT_INVALID_INPUT);
-        }
-        const host = await resolveActiveHost(deps, opts.server);
-        return connectFrom({
-          svc: deps.createConnectionService(host),
-          host,
-          ref: opts.from,
-          name: opts.name,
-          choice: opts,
-          json,
-        });
-      }
       if (providerOrUrl === undefined) {
         process.stderr.write(
-          "error: pass a provider template id or an MCP server URL, or --from <sign-in or installation>\n" +
+          "error: pass a provider template id or an MCP server URL\n" +
             "hint: run `dam connection templates` to see the available providers\n",
         );
         process.exit(EXIT_INVALID_INPUT);
@@ -421,7 +393,7 @@ export function buildConnectCommand(deps: {
           ...configRes.value,
           ...(secretOnPage ? pagePlaceholders(template) : {}),
         },
-        { fullAccess: opts.fullAccess === true, toolMode },
+        toolMode,
       );
       if ("error" in payload) {
         process.stderr.write(`error: ${payload.error}\n`);
@@ -463,8 +435,10 @@ export function buildConnectCommand(deps: {
             id: entered.connectionId,
             authKind: template.authKind,
             presetsApplied: presetNames,
-            sent: sentAppScope(payload),
             ...(entered.check ? { check: entered.check } : {}),
+            ...(entered.granted !== undefined
+              ? { granted: entered.granted }
+              : {}),
           });
           process.exit(EXIT_SUCCESS);
         }
@@ -499,7 +473,6 @@ export function buildConnectCommand(deps: {
           id,
           authKind: template.authKind,
           presetsApplied: presetNames,
-          sent: sentAppScope(payload),
         });
         process.exit(EXIT_SUCCESS);
       }
@@ -547,49 +520,13 @@ export function buildConnectCommand(deps: {
         process.exit(EXIT_SUCCESS);
       }
 
-      const signIn = { id, name, authKind: "oauth" as const };
-      if (!choosesReach(opts)) {
-        await emitParentOnly({
-          svc,
-          json,
-          verb: "Connected",
-          parent: signIn,
-          presetsApplied: presetNames,
-          ...(noBrowser ? { authUrl } : {}),
-        });
-        process.exit(EXIT_SUCCESS);
-      }
-
-      const made = await makeConnection(
+      await emitAccount({
         svc,
-        { id, kind: "github-user-token" },
-        name,
-        opts,
-      );
-      if (!made.ok) {
-        process.stderr.write(
-          `error: signed in, but couldn't make a connection from the GitHub sign-in ${name} (${id}): ` +
-            `${makeConnectionFailure(made.error)}\n` +
-            "  No agent can use the sign-in until a connection is made from it:\n" +
-            connectFromHint(signIn) +
-            `  or remove the sign-in with \`dam connection disconnect ${id}\`.\n`,
-        );
-        process.exit(EXIT_RUNTIME_FAILURE);
-      }
-      const after = await svc.getConnection(made.value.id);
-      const view = after.ok ? after.value : null;
-      const failure = readBackFailure(after);
-      emitMadeConnection({
         json,
         verb: "Connected",
-        id: made.value.id,
-        name,
-        parent: signIn,
-        kind: "github-user-token",
-        scope: (view && scopeOf(view)) ?? scopeOfSent(made.value.sent),
+        account: { id, name, authKind: "oauth" },
         presetsApplied: presetNames,
         ...(noBrowser ? { authUrl } : {}),
-        ...(failure ? { readBackFailure: failure } : {}),
       });
       process.exit(EXIT_SUCCESS);
     });
@@ -626,40 +563,26 @@ async function resolveSlugTemplate(args: {
     process.exit(EXIT_INVALID_INPUT);
   }
 
+  if (isGitHubUserTokenTemplate(template.id) && hasScopeFlags(opts)) {
+    process.stderr.write(
+      "error: a GitHub sign-in is connected whole; --repositories, --repository-ids and --permissions do not limit it.\n" +
+        GIVE_TO_AGENT,
+    );
+    process.exit(EXIT_INVALID_INPUT);
+  }
+
   for (const flag of [
     "repositories",
     "repositoryIds",
     "permissions",
   ] as const) {
-    if (
-      opts[flag] &&
-      !isGitHubUserTokenTemplate(template.id) &&
-      !template.inputs.some((i) => i.name === flag)
-    ) {
+    if (opts[flag] && !template.inputs.some((i) => i.name === flag)) {
       process.stderr.write(
         `error: this server does not support --${camelToKebab(flag)} for '${template.id}' — ` +
           "the token would carry the installation's full authority\n",
       );
       process.exit(EXIT_INVALID_INPUT);
     }
-  }
-
-  if (opts.account !== undefined && !isGitHubUserTokenTemplate(template.id)) {
-    process.stderr.write(
-      `error: --account applies only to a GitHub sign-in (github, github-enterprise), not '${template.id}'\n`,
-    );
-    process.exit(EXIT_INVALID_INPUT);
-  }
-
-  if (opts.fullAccess && !splitsIntoParent(template)) {
-    process.stderr.write(
-      "error: --full-access applies only to a GitHub sign-in or a GitHub App installation " +
-        `(github, github-enterprise, github-app, github-enterprise-app), not '${template.id}'\n` +
-        (template.toolAccess
-          ? "hint: an MCP connection takes --mode allow-all to let every tool call pass\n"
-          : ""),
-    );
-    process.exit(EXIT_INVALID_INPUT);
   }
 
   const name = (opts.name ?? slugifyTemplateName(template.name)).trim();
@@ -786,12 +709,6 @@ async function gitHubName(
   exitOnServiceError(listed, host);
   if (opts.name === undefined) {
     return freeConnectionName(new Set(listed.value.map((c) => c.name)), base);
-  }
-  if (choosesReach(opts) && nonParentNames(listed.value).has(base)) {
-    process.stderr.write(
-      `error: a connection named '${base}' exists; pass another --name\n`,
-    );
-    process.exit(EXIT_INVALID_INPUT);
   }
   return base;
 }
@@ -952,9 +869,8 @@ function buildPayload(
   template: ConnectionTemplateView,
   name: string,
   values: Record<string, string>,
-  access: { fullAccess: boolean; toolMode: ToolMode | undefined },
+  toolMode: ToolMode | undefined,
 ): ConnectionCreateInput | { error: string } {
-  const { fullAccess, toolMode } = access;
   const common = {
     templateId: template.id,
     name,
@@ -1010,7 +926,6 @@ function buildPayload(
         ...(v("repositories") ? { repositories: v("repositories")! } : {}),
         ...(v("repositoryIds") ? { repositoryIds: v("repositoryIds")! } : {}),
         ...(v("permissions") ? { permissions: v("permissions")! } : {}),
-        ...(fullAccess ? { fullAccess: true } : {}),
       };
     }
     case "header": {
@@ -1098,8 +1013,8 @@ async function emitCreated(args: {
   id: string;
   authKind: ConnectionTemplateView["authKind"];
   presetsApplied: string[];
-  sent: ChildScopeInput | undefined;
   check?: CredentialCheck;
+  granted?: boolean;
 }): Promise<void> {
   const created =
     args.github || args.check === undefined
@@ -1107,39 +1022,17 @@ async function emitCreated(args: {
       : undefined;
   const view = created?.ok ? created.value : null;
   const check = view?.check ?? args.check;
-  const failure = args.github && created ? readBackFailure(created) : undefined;
-  const sent = args.sent ?? {};
-  const madeConnection = view
-    ? view.parentId !== undefined
-    : failure !== undefined && sentReach(sent);
-  const keptAlone = view ? view.isParent === true : failure !== undefined;
-  const common = {
-    json: args.json,
-    verb: "Created" as const,
-    presetsApplied: args.presetsApplied,
-    ...(check ? { check } : {}),
-    ...(failure ? { readBackFailure: failure } : {}),
-  };
-  if (args.github && madeConnection) {
-    emitMadeConnection({
-      ...common,
-      id: args.id,
-      name: args.name,
-      parent: {
-        id: view?.parentId,
-        name: args.name,
-        authKind: args.authKind,
-      },
-      kind: "github-app",
-      scope: (view && scopeOf(view)) ?? scopeOfSent(sent),
-    });
-    return;
-  }
-  if (args.github && keptAlone) {
-    await emitParentOnly({
-      ...common,
+  if (args.github) {
+    const failure = created ? readBackFailure(created) : undefined;
+    await emitAccount({
       svc: args.svc,
-      parent: { id: args.id, name: args.name, authKind: args.authKind },
+      json: args.json,
+      verb: "Created",
+      account: { id: args.id, name: args.name, authKind: args.authKind },
+      presetsApplied: args.presetsApplied,
+      ...(check ? { check } : {}),
+      ...(failure ? { readBackFailure: failure } : {}),
+      ...(args.granted !== undefined ? { granted: args.granted } : {}),
     });
     return;
   }
@@ -1152,18 +1045,6 @@ async function emitCreated(args: {
     presetsApplied: args.presetsApplied,
     ...(check ? { check } : {}),
   });
-}
-
-function sentAppScope(
-  payload: ConnectionCreateInput,
-): ChildScopeInput | undefined {
-  if (payload.authKind !== "github-app") return undefined;
-  return {
-    ...(payload.fullAccess ? { fullAccess: true } : {}),
-    ...(payload.repositories ? { repositories: payload.repositories } : {}),
-    ...(payload.repositoryIds ? { repositoryIds: payload.repositoryIds } : {}),
-    ...(payload.permissions ? { permissions: payload.permissions } : {}),
-  };
 }
 
 function emitSuccess(args: {

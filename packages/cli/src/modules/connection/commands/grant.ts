@@ -1,5 +1,9 @@
 import { Command } from "commander";
-import type { ConnectionView, GrantToolAccess } from "api-server-api";
+import type {
+  ConnectionView,
+  GrantScope,
+  GrantToolAccess,
+} from "api-server-api";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
@@ -15,12 +19,14 @@ import {
   writesWithoutAsking,
   writesWithoutAskingNote,
 } from "../domain/grant-tool-access.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import { grantReach, grantScopeKindOf } from "../domain/github-grant.js";
 import {
-  childrenOf,
-  connectFromHint,
+  parentKindOf,
   parentLabel,
+  scopeFlagsHint,
 } from "../domain/github-parent.js";
+import type { AgentGrant } from "../domain/default-account.js";
+import type { ConnectionService } from "../services/connection-service.js";
 import {
   resolveAgentConnections,
   type ConnectionCommandDeps,
@@ -48,13 +54,18 @@ export function buildGrantCommand(
     )
     .option(
       "--json",
-      "emit { ok, agentId, connectionIds, grantToolAccess? } as JSON; grantToolAccess maps each MCP connection " +
-        "granted here to the agent's tool access on it, { read, write, overrides }",
+      "emit { ok, agentId, connectionIds, grantToolAccess?, grantScopes? } as JSON; grantToolAccess maps each MCP connection " +
+        "granted here to the agent's tool access on it, { read, write, overrides }, and grantScopes each GitHub sign-in or " +
+        "installation granted here to the scope on the agent's grant, null for full access",
     )
     .addHelpText(
       "after",
-      "\nA GitHub sign-in or GitHub App installation is never granted: grant one of\n" +
-        "the connections made from it, which `dam connection list` shows under it.\n" +
+      "\nGranting a GitHub sign-in or GitHub App installation gives the agent\n" +
+        "everything it reaches. To limit the agent, use\n" +
+        "`dam connection scope <sign-in or installation> --agent <agent>` with the\n" +
+        "scope flags: it gives an agent that does not hold it yet the sign-in or\n" +
+        "installation with that scope in one step. A grant never widens an agent that\n" +
+        "holds it with a scope already; the command prints what the agent reaches.\n" +
         "\nAn MCP connection the gateway reads gives the agent its own tool access, and\n" +
         "the grant prints what the agent starts with; change it with\n" +
         "`dam connection scope <connection> --agent <agent>`.\n" +
@@ -82,11 +93,9 @@ export function buildGrantCommand(
         );
         const connectionIds: string[] = [];
         const unknown: string[] = [];
-        const parents: ConnectionView[] = [];
         for (const r of requested) {
           const match = resolveConnectionRef(connections, r);
-          if (match?.isParent) parents.push(match);
-          else if (match) connectionIds.push(match.id);
+          if (match) connectionIds.push(match.id);
           else unknown.push(r);
         }
         if (unknown.length > 0) {
@@ -98,32 +107,50 @@ export function buildGrantCommand(
           );
           process.exit(EXIT_INVALID_INPUT);
         }
-        for (const parent of parents) {
-          const children = childrenOf(connections, parent.id);
-          process.stderr.write(
-            `error: ${parent.name} (${parent.id}) is a ${parentLabel(parent)}, which is never granted to an agent\n` +
-              (children.length > 0
-                ? `hint: grant a connection made from it: ${children.map((c) => `${c.name} (${c.id})`).join(", ")}\n`
-                : `hint: no connection is made from it yet; make one:\n${connectFromHint(parent)}`),
-          );
-        }
-        if (parents.length > 0) process.exit(EXIT_INVALID_INPUT);
 
         const res = await svc.grant(agent.id, connectionIds);
         exitOnServiceError(res, host);
 
-        const mcp = connections.filter(
-          (c) => connectionIds.includes(c.id) && c.toolAccess !== undefined,
+        const named = connections.filter((c) => connectionIds.includes(c.id));
+        const mcp = named.filter((c) => c.toolAccess !== undefined);
+        const accounts = named.filter((c) => grantScopeKindOf(c) !== undefined);
+        const after = await grantsAfter(
+          svc,
+          agent,
+          mcp.length > 0 || accounts.length > 0,
         );
-        const access = await startingAccess(svc, agent, mcp);
+        const access = toolAccessOf(after, mcp);
+        const reach = accountScopesOf(after, accounts);
         if (opts.json) {
           process.stdout.write(
-            `${JSON.stringify({ ok: true, agentId: agent.id, connectionIds: res.value, ...(access.size > 0 && { grantToolAccess: Object.fromEntries(access) }) })}\n`,
+            `${JSON.stringify({ ok: true, agentId: agent.id, connectionIds: res.value, ...(access.size > 0 && { grantToolAccess: Object.fromEntries(access) }), ...(reach.size > 0 && { grantScopes: Object.fromEntries(reach) }) })}\n`,
           );
         } else {
           process.stdout.write(
             `✓ Granted to ${agent.name}. Agent now has ${res.value.length} connection(s).\n`,
           );
+          const held = accounts.flatMap((c) => {
+            const scope = reach.get(c.id);
+            return scope === undefined ? [] : [{ account: c, scope }];
+          });
+          if (held.length > 0) {
+            process.stdout.write(
+              `What ${agent.name} reaches on GitHub:\n` +
+                held
+                  .map(
+                    ({ account: c, scope }) =>
+                      `  ${c.name} (${c.id}): ${grantReach(c, scope)}\n`,
+                  )
+                  .join(""),
+            );
+            for (const { account: c, scope } of held) {
+              if (scope !== null) continue;
+              process.stderr.write(
+                `note: ${agent.name} reaches everything the ${parentLabel(c)} ${c.name} reaches.\n` +
+                  `  Limit it with \`dam connection scope ${c.name} --agent ${agent.name} ${scopeFlagsHint(parentKindOf(c))}\`.\n`,
+              );
+            }
+          }
           const started = mcp.flatMap((c) => {
             const granted = access.get(c.id);
             return granted ? [{ connection: c, granted }] : [];
@@ -173,25 +200,46 @@ export function buildGrantCommand(
     );
 }
 
-async function startingAccess(
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent's grants as the server stored them, read once after the grant when something granted has more to show than its name. A read that fails is said, and nothing is shown for it. */
+async function grantsAfter(
   svc: ConnectionService,
   agent: { id: string; name: string },
-  mcp: readonly ConnectionView[],
-): Promise<Map<string, GrantToolAccess>> {
-  if (mcp.length === 0) return new Map();
+  wanted: boolean,
+): Promise<readonly AgentGrant[] | null> {
+  if (!wanted) return null;
   const grants = await svc.agentGrants(agent.id);
-  if (!grants.ok) {
-    process.stderr.write(
-      `note: couldn't read the agent's tool access after the grant (${grants.error.reason}); ` +
-        `see it with \`dam connection list ${agent.name}\`\n`,
-    );
-    return new Map();
-  }
+  if (grants.ok) return grants.value;
+  process.stderr.write(
+    `note: couldn't read what the agent got after the grant (${grants.error.reason}); ` +
+      `see it with \`dam connection list ${agent.name}\`\n`,
+  );
+  return null;
+}
+
+function toolAccessOf(
+  grants: readonly AgentGrant[] | null,
+  mcp: readonly ConnectionView[],
+): Map<string, GrantToolAccess> {
   const ids = new Set(mcp.map((c) => c.id));
   return new Map(
-    grants.value.flatMap((g) =>
+    (grants ?? []).flatMap((g) =>
       g.toolAccess && ids.has(g.connectionId)
         ? [[g.connectionId, g.toolAccess] as const]
+        : [],
+    ),
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scope on the Agent's grant of each GitHub account named in the command: null for a grant with none, which reaches everything the account does. */
+function accountScopesOf(
+  grants: readonly AgentGrant[] | null,
+  accounts: readonly ConnectionView[],
+): Map<string, GrantScope | null> {
+  const ids = new Set(accounts.map((c) => c.id));
+  return new Map(
+    (grants ?? []).flatMap((g) =>
+      ids.has(g.connectionId)
+        ? [[g.connectionId, g.scope ?? null] as const]
         : [],
     ),
   );

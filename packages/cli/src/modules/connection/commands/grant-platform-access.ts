@@ -7,7 +7,7 @@ import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import type { ConnectionService } from "../services/connection-service.js";
-import { readBackWarning } from "./connect-from.js";
+import { readBackWarning } from "./connect-account.js";
 
 export type PlatformAccessChange = "as-itself" | "as-owner";
 

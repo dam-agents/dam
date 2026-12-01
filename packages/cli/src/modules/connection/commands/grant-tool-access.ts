@@ -19,7 +19,7 @@ import {
   writesWithoutAskingNote,
 } from "../domain/grant-tool-access.js";
 import type { ConnectionService } from "../services/connection-service.js";
-import { readBackWarning } from "./connect-from.js";
+import { readBackWarning } from "./connect-account.js";
 
 type McpConnection = ConnectionView & { toolAccess: ConnectionToolAccess };
 
