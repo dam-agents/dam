@@ -3,12 +3,12 @@ import type {
   HistoryWindow,
 } from "../../infrastructure/history-provider.js";
 import type {
-  TranscriptFiles,
-  TranscriptRead,
-} from "../../infrastructure/transcript-file-store.js";
+  ReplayLogs,
+  ReplayRead,
+} from "../../infrastructure/replay-log-store.js";
 import { FILE_CURSOR, type FillSource } from "./session-transcript.js";
 
-function windowOf(read: TranscriptRead): HistoryWindow {
+function windowOf(read: ReplayRead): HistoryWindow {
   return {
     lines: read.lines.map((l) => l.line),
     older: read.atStart ? null : `${FILE_CURSOR}${read.firstPosition}`,
@@ -17,7 +17,7 @@ function windowOf(read: TranscriptRead): HistoryWindow {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The history a cold Session fills from, with its
- * Transcript File first: a tail, a page and a whole read come from the file
+ * Replay Log first: a tail, a page and a whole read come from the file
  * when it holds the Session, so no harness and no image reader runs and a page
  * costs a bounded read; a whole read takes the newest part that fits the
  * in-memory window and leaves the rest to pages. Without a file, it asks the image's session-history
@@ -29,8 +29,8 @@ function windowOf(read: TranscriptRead): HistoryWindow {
  * stored yet is never served from the file, so its first turn still reaches
  * the harness and the unstored-Session recovery still runs.
  */
-export function withTranscriptFile(opts: {
-  files: TranscriptFiles;
+export function withReplayLog(opts: {
+  files: ReplayLogs;
   inner?: HistoryProvider;
   pageBytes: number;
   unstored: (sessionId: string) => boolean;

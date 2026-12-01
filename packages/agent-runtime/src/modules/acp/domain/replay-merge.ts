@@ -1,6 +1,6 @@
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Folds the streamed text chunks of one agent message
- * or thought into a single line before the line goes to the transcript file, so
+ * or thought into a single line before the line goes to the replay log, so
  * the file holds one line per message instead of one per token. A run merges
  * only while each next line is a text chunk of the same kind and the same
  * messageId (an absent id matching an absent id); anything else ends the run
@@ -60,12 +60,12 @@ export interface MergedLine<T> {
   tags: T[];
 }
 
-export interface TranscriptMerger<T = never> {
+export interface ReplayMerger<T = never> {
   push(line: string, tag?: T): MergedLine<T>[];
   flush(): MergedLine<T>[];
 }
 
-export function createTranscriptMerger<T = never>(): TranscriptMerger<T> {
+export function createReplayMerger<T = never>(): ReplayMerger<T> {
   let run: { first: TextChunk; texts: string[]; tags: T[] } | null = null;
 
   function close(): MergedLine<T>[] {

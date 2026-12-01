@@ -99,8 +99,8 @@ import {
 } from "../../infrastructure/session-metadata-store.js";
 import type { RunResultStore } from "../../infrastructure/run-result-store.js";
 import type { UndeliveredPromptStore } from "../../infrastructure/undelivered-prompt-store.js";
-import type { TranscriptFiles } from "../../infrastructure/transcript-file-store.js";
-import { withTranscriptFile } from "./transcript-history.js";
+import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
+import { withReplayLog } from "./replay-history.js";
 import type { ContinuedFromStore } from "../../infrastructure/continued-from-store.js";
 import type { ActiveTurnStore } from "../../infrastructure/active-turn-store.js";
 import type {
@@ -238,7 +238,7 @@ export interface AcpRuntimeDeps {
   harnessState?: HarnessStatePort;
   presumeIdleMs?: number;
   undeliveredPrompts: UndeliveredPromptStore;
-  transcriptFiles?: TranscriptFiles;
+  replayLogs?: ReplayLogs;
   continuedFrom: ContinuedFromStore;
   activeTurns: ActiveTurnStore;
   runResults?: RunResultStore;
@@ -698,7 +698,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     logBytesCap,
     replayTailEvents: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
     engagedChannelsFor,
-    ...(deps.transcriptFiles && { files: deps.transcriptFiles }),
+    ...(deps.replayLogs && { files: deps.replayLogs }),
   });
 
   const pendingRequests = createPendingAgentRequests({
@@ -791,9 +791,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     log(msg) {
       deps.log?.(msg);
     },
-    historyProvider: deps.transcriptFiles
-      ? withTranscriptFile({
-          files: deps.transcriptFiles,
+    historyProvider: deps.replayLogs
+      ? withReplayLog({
+          files: deps.replayLogs,
           ...(deps.historyProvider && { inner: deps.historyProvider }),
           pageBytes: logBytesCap,
           unstored: (sessionId) =>

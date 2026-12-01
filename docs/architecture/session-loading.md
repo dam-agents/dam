@@ -5,17 +5,17 @@ Last verified: 2026-12-01
 ## Opening a Session
 
 How agent-runtime serves the history of a Session to a client that opens it, and how the chat waits for it.
-The log itself, the Session Transcript and its Transcript File, is in [sessions](sessions.md#session-inside-the-machine); the file's place in the agent's home is in [persistence](persistence.md).
+The log itself, the Session Transcript and its Replay Log, is in [sessions](sessions.md#session-inside-the-machine); the file's place in the agent's home is in [persistence](persistence.md).
 
 A `session/load` that opts in replays **only the newest tail** of the log, bounding the open cost at any length; without the opt-in the whole log replays, per ACP.
-The response reports any cut, with a cursor when an older range exists; a load presenting that cursor is paged the older range, and past the oldest entry memory holds the cursor pages the Transcript File, read from a position backwards a page at a time, back to the Session's first message.
+The response reports any cut, with a cursor when an older range exists; a load presenting that cursor is paged the older range, and past the oldest entry memory holds the cursor pages the Replay Log, read from a position backwards a page at a time, back to the Session's first message.
 A cut without a cursor remains only for a log with no file.
 Cursors carry the log's generation: one minted before the log was rebuilt is refused and the client reloads.
 Replay shares the connection with live fan-out, so replayed frames are tagged to their load for exact attribution.
 
 Both verbs are runtime-mediated: a hot `session/resume` engages the channel and answers synthetically with no replay.
 A cold request parks as a waiter.
-A cold fill reads the Session's Transcript File first, its newest part or the whole of it, so no image reader and no harness runs to show history; a fill from the file keeps appending to it, and the first prompt rehydrates the harness silently, as for a provider below.
+A cold fill reads the Session's Replay Log first, its newest part or the whole of it, so no image reader and no harness runs to show history; a fill from the file keeps appending to it, and the first prompt rehydrates the harness silently, as for a provider below.
 The file is a validated cache, never the authority: a fill from an image provider's window drops it (a file never holds only part of a history), a whole replay starts it over, a rewind drops it before its refill, and **Reload history** in a Session's menu drops it and the Session's log on request, refused while a turn runs; a Session flagged unstored is never served from it.
 A restart keeps the file: a clean stop writes the message still streaming and syncs it, a hard kill leaves the lines already written, and a file reopened to append is cut back to its last whole line; at worst the end of the one message that was streaming is missing.
 A failed write, or writes queued past 4 MB for a disk that cannot keep up, drop the file; scrolling past memory then shows the cut without a cursor until the next cold open or a Reload history rebuilds it.

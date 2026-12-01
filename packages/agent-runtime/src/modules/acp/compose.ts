@@ -96,9 +96,9 @@ import {
 } from "./services/lease-router.js";
 import { createDelegationFramesStore } from "./infrastructure/delegation-frames-store.js";
 import {
-  createTranscriptFileStore,
-  type TranscriptFiles,
-} from "./infrastructure/transcript-file-store.js";
+  createReplayLogStore,
+  type ReplayLogs,
+} from "./infrastructure/replay-log-store.js";
 import {
   createSubAgentSessionStore,
   type SubAgentSessionStore,
@@ -309,7 +309,7 @@ function historyProviderOf(
 
 export function composeAcp(opts: ComposeAcpOptions): {
   runtime: LeaseRouter;
-  transcriptFiles: TranscriptFiles;
+  replayLogs: ReplayLogs;
   triggerDriver: TriggerSessionDriver;
   sessionMetadata: SessionMetadataStore;
   backgroundWork: BackgroundWorkRegistry;
@@ -392,8 +392,8 @@ export function composeAcp(opts: ComposeAcpOptions): {
       }
     : undefined;
   const runResults = createRunResultStore(opts.stateBackend);
-  const transcriptFiles = createTranscriptFileStore({
-    dir: join(opts.agentHome, ".platform", "transcripts"),
+  const replayLogs = createReplayLogStore({
+    dir: join(opts.agentHome, ".platform", "replay"),
     log: opts.log,
   });
   const servedSteers = createServedSteers();
@@ -500,7 +500,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
         continuedFrom,
         activeTurns,
         runResults,
-        transcriptFiles,
+        replayLogs,
         servedSteers,
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
         sessionMcpServers: (ref) => platformMcpEntry.sessionServers(ref),
@@ -631,7 +631,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
 
   return {
     runtime,
-    transcriptFiles,
+    replayLogs,
     triggerDriver,
     sessionMetadata,
     backgroundWork,

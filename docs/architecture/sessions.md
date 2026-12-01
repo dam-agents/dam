@@ -43,8 +43,8 @@ A change to the [model catalog](harness-config.md#the-model-catalog) recycles a 
 The harness that replaces a recycled one after an env change waits for the listing that change started, so one boot settles into one harness.
 A prompt to a session whose model names a removed provider runs on a catalog model of another granted provider, on the session's own harness; the structured *provider removed* error naming the provider is left for an agent no provider serves.
 
-Each session is an append-only log, the **Session Transcript**: an in-memory window (≤2 MB soft cap; inline image and audio bytes give way to a placeholder before any entry is evicted) over the Session's **Transcript File**.
-Every logged line also goes, in order and with a message's streamed text merged into one line, to one file per Session under the runtime's `.platform/transcripts/` ([persistence](persistence.md)), so evicting from memory loses nothing; memory evicts whole messages, so it always starts at a line of the file.
+Each session is an append-only log, the **Session Transcript**: an in-memory window (≤2 MB soft cap; inline image and audio bytes give way to a placeholder before any entry is evicted) over the Session's **Replay Log**.
+Every logged line also goes, in order and with a message's streamed text merged into one line, to one file per Session under the runtime's `.platform/replay/` ([persistence](persistence.md)), so evicting from memory loses nothing; memory evicts whole messages, so it always starts at a line of the file.
 Every channel keeps a per-session cursor; new events append to the log and fan out to engaged channels that have not yet seen them.
 Every entry the runtime appends live carries the wall-clock time it was written, as platform metadata on the frame; an entry filled in from a replay carries only what its source supplied, never a time the runtime invented.
 From a session-history provider that source can also supply the harness's own name for the prompt a reply answered — the prompt id by which [agent-telemetry](agent-telemetry.md#progressive-disclosure) joins a reply to its Turn once the Session is loaded.
@@ -64,7 +64,7 @@ A client matches a Sender to its message by prompt id, and by time when the log 
 A rewind keeps the Senders, the verdicts and the Session Starter; a fork keeps the Senders and the verdicts, and its Session Starter is whoever sent its first prompt.
 A prompt the runtime sends into a Session on its own, such as the one that sends a broken [chat form](chat-forms.md#the-conversation-is-the-transport) back to the agent, carries no Sender; it is a new turn of that Session, delivered the way a one-time task's result is.
 
-Opening a Session — the tail it replays, paging older history, the cold fill from its Transcript File, the image's provider or the harness, and how the chat waits for it — is [session loading](session-loading.md).
+Opening a Session — the tail it replays, paging older history, the cold fill from its Replay Log, the image's provider or the harness, and how the chat waits for it — is [session loading](session-loading.md).
 An image may also declare a **session-cut provider**, a module in a worker thread of its own: it cuts a closed Session's stored conversation in place, keeping everything before a given user message under the same id.
 It drives the harness's own store directly, never the harness's protocol, since the adapter would replay a cut passed to it whenever it rebuilds the session.
 

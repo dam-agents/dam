@@ -2,10 +2,10 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createTranscriptFileStore } from "../transcript-file-store.js";
+import { createReplayLogStore } from "../replay-log-store.js";
 
 /**
- * TEST_OVERVIEW: what a page of a session's transcript file costs to read must
+ * TEST_OVERVIEW: what a page of a session's replay log costs to read must
  * not grow with the file, the property "a session opens as fast at any length"
  * rests on. A page from the end and a page before a position read a bounded
  * number of bytes on a small and on a 100 MB file, and the pages, joined back
@@ -26,17 +26,17 @@ function updateLine(i: number, text: string): string {
   });
 }
 
-describe("transcript file store", () => {
+describe("replay log store", () => {
   let dir: string;
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "transcripts-"));
+    dir = mkdtempSync(join(tmpdir(), "replay-logs-"));
   });
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   });
 
   async function fill(sessionId: string, lines: number, blobEvery: number) {
-    const store = createTranscriptFileStore({ dir });
+    const store = createReplayLogStore({ dir });
     store.start(sessionId, `epoch-${sessionId}`);
     await store.flush(sessionId);
     const blob = "A".repeat(1024 * 1024);
@@ -113,7 +113,7 @@ describe("transcript file store", () => {
   });
 
   it("merges a message's streamed chunks into one line and deletes the file on remove", async () => {
-    const store = createTranscriptFileStore({ dir });
+    const store = createReplayLogStore({ dir });
     store.start("m", "e1");
     const chunk = (text: string) =>
       JSON.stringify({

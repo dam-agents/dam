@@ -4,8 +4,8 @@ import { rewriteAuthError } from "../../domain/mappers.js";
 import { tailStart } from "../../domain/replay-tail.js";
 import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import { withPlatform } from "../../domain/platform-meta.js";
-import { continuesRun } from "../../domain/transcript-merge.js";
-import type { TranscriptFiles } from "../../infrastructure/transcript-file-store.js";
+import { continuesRun } from "../../domain/replay-merge.js";
+import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
 
 interface LogEntry {
   seq: number;
@@ -105,7 +105,7 @@ export interface SessionTranscriptDeps {
   logBytesCap: number;
   replayTailEvents: number;
   engagedChannelsFor: (sessionId: string) => Iterable<ClientChannel>;
-  files?: TranscriptFiles;
+  files?: ReplayLogs;
 }
 
 function encodePageCursor(generation: string, seq: number): string {
@@ -206,7 +206,7 @@ function withPlatformMeta(
  * connection. Every live entry is stamped with the wall-clock time it was
  * appended; a replayed entry keeps whatever time its source supplied and is
  * never given one here. With a files store, every logged line, its inline bytes
- * included, also goes to the session's transcript file, which starts over
+ * included, also goes to the session's replay log, which starts over
  * under the log's generation whenever the log is (re)built, since a fill
  * replays the whole history again.
  */

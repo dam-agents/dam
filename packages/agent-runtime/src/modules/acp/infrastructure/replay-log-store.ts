@@ -3,10 +3,10 @@ import { mkdir, open, rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
-  createTranscriptMerger,
+  createReplayMerger,
   type MergedLine,
-  type TranscriptMerger,
-} from "../domain/transcript-merge.js";
+  type ReplayMerger,
+} from "../domain/replay-merge.js";
 
 type OnWritten = (position: number) => void;
 
@@ -16,27 +16,27 @@ const HEADER_MAX_BYTES = 4 * 1024;
 const DEFAULT_MAX_QUEUED_BYTES = 4 * 1024 * 1024;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 
-export interface TranscriptLine {
+export interface ReplayLine {
   position: number;
   line: string;
 }
 
-export interface TranscriptRead {
+export interface ReplayRead {
   epoch: string;
-  lines: TranscriptLine[];
+  lines: ReplayLine[];
   firstPosition: number;
   atStart: boolean;
   bytesRead: number;
 }
 
-export interface TranscriptReadLimits {
+export interface ReplayReadLimits {
   maxLines: number;
   maxBytes: number;
 }
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The Session Transcript's durable copy: one JSONL file
- * per session under the runtime's `.platform/transcripts/`, a header line naming
+ * per session under the runtime's `.platform/replay/`, a header line naming
  * the format version and the epoch, then every logged line in order, a message's
  * streamed text chunks merged into one line. Writes are queued per session and
  * never throw into the caller: a failed write deletes the file and logs, since a
@@ -53,7 +53,7 @@ export interface TranscriptReadLimits {
  * header does not parse, or whose version is unknown, reads as absent. A remove, or a failed write, stops all writes to the file
  * until the session's file is started again.
  */
-export interface TranscriptFiles {
+export interface ReplayLogs {
   start(sessionId: string, epoch: string): void;
   resume(sessionId: string): void;
   append(sessionId: string, line: string, onWritten?: OnWritten): void;
@@ -64,18 +64,18 @@ export interface TranscriptFiles {
   remove(sessionId: string): Promise<void>;
   readTail(
     sessionId: string,
-    limits: TranscriptReadLimits,
-  ): Promise<TranscriptRead | null>;
-  readAll(sessionId: string): Promise<TranscriptRead | null>;
+    limits: ReplayReadLimits,
+  ): Promise<ReplayRead | null>;
+  readAll(sessionId: string): Promise<ReplayRead | null>;
   readBefore(
     sessionId: string,
     position: number,
-    limits: TranscriptReadLimits,
-  ): Promise<TranscriptRead | null>;
+    limits: ReplayReadLimits,
+  ): Promise<ReplayRead | null>;
 }
 
 interface FileState {
-  merger: TranscriptMerger<OnWritten>;
+  merger: ReplayMerger<OnWritten>;
   queue: Promise<void>;
   handle: FileHandle | null;
   size: number;
@@ -83,11 +83,11 @@ interface FileState {
   writable: boolean;
 }
 
-export function createTranscriptFileStore(opts: {
+export function createReplayLogStore(opts: {
   dir: string;
   log?: (msg: string) => void;
   maxQueuedBytes?: number;
-}): TranscriptFiles {
+}): ReplayLogs {
   const maxQueuedBytes = opts.maxQueuedBytes ?? DEFAULT_MAX_QUEUED_BYTES;
   const states = new Map<string, FileState>();
 
@@ -98,7 +98,7 @@ export function createTranscriptFileStore(opts: {
     let state = states.get(sessionId);
     if (!state) {
       state = {
-        merger: createTranscriptMerger<OnWritten>(),
+        merger: createReplayMerger<OnWritten>(),
         queue: Promise.resolve(),
         handle: null,
         size: 0,
@@ -121,7 +121,7 @@ export function createTranscriptFileStore(opts: {
       const path = pathOf(sessionId);
       if (path) await rm(path, { force: true }).catch(() => {});
       opts.log?.(
-        `transcript file for ${sessionId} dropped after a failed write: ${String(error)}`,
+        `replay log for ${sessionId} dropped after a failed write: ${String(error)}`,
       );
     });
     return state.queue;
@@ -144,7 +144,7 @@ export function createTranscriptFileStore(opts: {
     if (state.queuedBytes + bytes > maxQueuedBytes) {
       state.writable = false;
       opts.log?.(
-        `transcript file for ${sessionId} dropped: ${String(state.queuedBytes)} bytes wait for a disk that does not keep up`,
+        `replay log for ${sessionId} dropped: ${String(state.queuedBytes)} bytes wait for a disk that does not keep up`,
       );
       void enqueue(sessionId, state, async () => {
         await releaseHandle(state);
@@ -212,8 +212,8 @@ export function createTranscriptFileStore(opts: {
   async function readBackwards(
     sessionId: string,
     before: number | null,
-    limits: TranscriptReadLimits,
-  ): Promise<TranscriptRead | null> {
+    limits: ReplayReadLimits,
+  ): Promise<ReplayRead | null> {
     const path = pathOf(sessionId);
     if (!path) return null;
     await states.get(sessionId)?.queue;
@@ -230,7 +230,7 @@ export function createTranscriptFileStore(opts: {
       const end = Math.min(before ?? size, size);
       if (end < header.end) return null;
       let bytesRead = header.bytes;
-      const lines: TranscriptLine[] = [];
+      const lines: ReplayLine[] = [];
       let lineBytes = 0;
       const full = () =>
         lines.length >= limits.maxLines ||
@@ -295,7 +295,7 @@ export function createTranscriptFileStore(opts: {
     start(sessionId, epoch) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
-      state.merger = createTranscriptMerger<OnWritten>();
+      state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
       const header = `${JSON.stringify({ v: FORMAT_VERSION, epoch, sessionId })}\n`;
@@ -311,7 +311,7 @@ export function createTranscriptFileStore(opts: {
     resume(sessionId) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
-      state.merger = createTranscriptMerger<OnWritten>();
+      state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
       void enqueue(sessionId, state, async () => {
@@ -362,7 +362,7 @@ export function createTranscriptFileStore(opts: {
     async remove(sessionId) {
       const state = stateOf(sessionId);
       state.writable = false;
-      state.merger = createTranscriptMerger<OnWritten>();
+      state.merger = createReplayMerger<OnWritten>();
       const path = pathOf(sessionId);
       await enqueue(sessionId, state, async () => {
         await releaseHandle(state);

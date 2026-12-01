@@ -20,7 +20,7 @@ A harness's store also holds only what the harness keeps as the conversation: on
 
 ## Decision
 
-agent-runtime writes every line its Session Transcript logs to a transcript file, one per session in the agent's home, and serves cold opens and older pages from that file, read from its end.
+agent-runtime writes every line its Session Transcript logs to a replay log, one per session in the agent's home, and serves cold opens and older pages from that file, read from its end.
 The file is a **validated cache, never the authority**: when the runtime cannot trust it, it drops it and rebuilds it once from the harness's history, as a cold open works today.
 
 - The file holds the frames the chat showed live, in the order logged, with each message's streamed text merged into one line; inline image and audio bytes are kept.
