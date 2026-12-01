@@ -20,9 +20,11 @@ GIT_PREFIX = false
 # machine, collected as it fills. A developer sets a different one in
 # `mise.local.toml`.
 MBX_GC_MAX_TOTAL_SIZE = "60GiB"
+# A path is an environment value, not a var: every var enters every task's
+# cache key, and this one names the checkout.
+PLATFORM_REPO_ROOT = "{{config_root}}"
 
 [vars]
-repo_root = "{{config_root}}"
 # Each pin is the newest build of its tag that cleared the 7-day floor, timed
 # by publication (the Red Hat catalog's push_date) rather than the build label,
 # which issue #5291's tag-to-digest comparison ignores:
@@ -68,6 +70,11 @@ jactionlint = "2.6.0"
 java = "temurin-25"
 jq = "latest"
 kubeconform = "latest"
+# The cluster, e2e and db-test tasks call it against the k3s the Lima configs pin
+# (v1.37.2), and kubectl must be within one minor of its server. Without this pin
+# the host's global config decided it, and CI the runner image. Bump it together
+# with INSTALL_K3S_VERSION in etc/lima/k3s*.yaml, not on its own.
+kubectl = "1.37"
 lima = "latest"
 maven = "latest"
 # Caches Cargo builds across checkouts and worktrees; the wrapper below is what
@@ -128,7 +135,7 @@ task.disable_spec_from_run_scripts = true
 description = "TypeScript type-checks"
 depends = ["^check:tsc"]
 run = "pnpm exec tsc --noEmit"
-sources = ["src/**/*.{ts,tsx}", "tsconfig.json", "{{vars.repo_root}}/packages/dev-config/tsconfig.base.json", "{{vars.repo_root}}/pnpm-lock.yaml"]
+sources = ["src/**/*.{ts,tsx}", "tsconfig.json", "{{env.PLATFORM_REPO_ROOT}}/packages/dev-config/tsconfig.base.json", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml"]
 outputs = []
 cache.enabled = true
 deny_net = true
@@ -137,7 +144,7 @@ deny_write = true
 [task_templates."ts:check:lint"]
 description = "ESLint passes"
 run = "pnpm exec eslint ."
-sources = ["src/**/*.{ts,tsx}", "eslint.config.js", "{{vars.repo_root}}/packages/dev-config/eslint.base.js", "{{vars.repo_root}}/pnpm-lock.yaml"]
+sources = ["src/**/*.{ts,tsx}", "eslint.config.js", "{{env.PLATFORM_REPO_ROOT}}/packages/dev-config/eslint.base.js", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml"]
 outputs = []
 cache.enabled = true
 deny_net = true
@@ -146,7 +153,7 @@ deny_write = true
 [task_templates."ts:check:format"]
 description = "Sources are Prettier-formatted"
 run = "pnpm exec prettier --check 'src/**/*.{ts,tsx,css}'"
-sources = ["src/**/*.{ts,tsx,css}", "{{vars.repo_root}}/.prettierrc", "{{vars.repo_root}}/pnpm-lock.yaml"]
+sources = ["src/**/*.{ts,tsx,css}", "{{env.PLATFORM_REPO_ROOT}}/.prettierrc", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml"]
 outputs = []
 cache.enabled = true
 deny_net = true
@@ -170,7 +177,7 @@ depends = ["^check:tsc"]
 # and a third time. One worker per suite leaves the rest to the tasks beside it,
 # and vitest's 5s test timeout the time it means.
 run = 'pnpm exec vitest run ${CI:+--maxWorkers=1}'
-sources = ["src/**", "vitest*.config.ts", "tsconfig.json", "{{vars.repo_root}}/pnpm-lock.yaml"]
+sources = ["src/**", "vitest*.config.ts", "tsconfig.json", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml"]
 outputs = []
 cache.enabled = true
 
