@@ -1,6 +1,6 @@
 # 2026.10.4 (2026-10-07) is under the 7-day floor: it builds pipx venvs on
 # mise's own Python, not whichever one uv finds. Floor passes 2026-10-14.
-min_version = "2026.11.5"
+min_version = "2026.11.14"
 monorepo_root = true
 
 [monorepo]
@@ -51,7 +51,7 @@ auto = true
 "conda:pigz" = "latest"
 "github:Boshen/cargo-shear" = "latest"
 # panache formats Markdown with semantic line breaks; config in panache.toml.
-"github:jolars/panache" = "3.17.2"
+"github:jolars/panache" = "3.19.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "latest"
 "go:honnef.co/go/tools/cmd/staticcheck" = "latest"
 "go:sigs.k8s.io/controller-tools/cmd/controller-gen" = "0.23.0"
@@ -62,9 +62,9 @@ gh = "latest"
 go = "1.27"
 gum = "latest"
 helm = "latest"
-# 2.4.0 (2026-10-29) is under the 7-day floor until 2026-11-05; 2.3.0 is the
+# 2.7.0 (2026-11-28) is under the 7-day floor until 2026-12-05; 2.6.0 is the
 # newest release past it. The check is check:actions.
-jactionlint = "2.5.0"
+jactionlint = "2.6.0"
 java = "temurin-25"
 jq = "latest"
 kubeconform = "latest"
@@ -87,7 +87,7 @@ uv = "latest"
 yq = "latest"
 # check:zizmor runs it beside jactionlint: the default profile leaves parts of
 # some zizmor audits out, the dynamic-matrix injection among them.
-zizmor = "1.32.0"
+zizmor = "1.33.1"
 
 # Cargo runs through mr boxington, which is what makes a build here restore the
 # crates another checkout or worktree already compiled. This is the wrapper
@@ -109,7 +109,7 @@ env = { MBX_CARGO_SHIM_MODE = "1" }
 # matrix.json's timestamps are not publish dates, so `/up` applies the 7-day
 # rule by hand. Mend builds no macos-x64 CLI.
 [tools."http:mend"]
-version = "26.10.1.6" # 26.10.1
+version = "26.10.2.6" # 26.10.2-hf2
 lazy = true
 lazy_bins = "mend"
 
