@@ -8,11 +8,45 @@ import {
 
 import type { Message } from "../../../types.js";
 
+interface ReadingAnchor {
+  id: string;
+  offset: number;
+}
+
+function readAnchor(el: HTMLElement): ReadingAnchor | null {
+  const top = el.getBoundingClientRect().top;
+  for (const node of el.querySelectorAll<HTMLElement>("[data-message-id]")) {
+    const box = node.getBoundingClientRect();
+    if (box.bottom > top && node.dataset.messageId)
+      return { id: node.dataset.messageId, offset: box.top - top };
+  }
+  return null;
+}
+
+function restoreAnchor(el: HTMLElement, anchor: ReadingAnchor): void {
+  const node = el.querySelector<HTMLElement>(
+    `[data-message-id="${CSS.escape(anchor.id)}"]`,
+  );
+  if (!node) return;
+  const drift =
+    node.getBoundingClientRect().top -
+    el.getBoundingClientRect().top -
+    anchor.offset;
+  if (Math.abs(drift) >= 1) el.scrollTop += drift;
+}
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the transcript's scroll engine. It follows a
  * growing reply while the person is at the bottom, offers the jump button once
- * they are not, and keeps the reading position when older messages are paged in
- * above. It knows nothing about sessions or prompts.
+ * they are not, and otherwise keeps the reading position on the message being
+ * read: it remembers the first message in view and how far it sits from the
+ * top, and after any change that moves it (an older page paged in above, the
+ * history swapped in again, a block above growing) puts it back at that
+ * offset. Anchoring on a message, never on the change of total height, keeps
+ * growth below the view, such as a reply still streaming, out of the
+ * correction, and the browser's own scroll anchoring stays on, so content that
+ * grows above while a page loads cannot move the view either. It knows nothing
+ * about sessions or prompts.
  */
 export function useChatScroll({
   messages,
@@ -37,40 +71,24 @@ export function useChatScroll({
     el.scrollTop = el.scrollHeight;
   }, []);
 
-  const pendingPrependRef = useRef<{
-    height: number;
-    before: string;
-  } | null>(null);
+  const anchorRef = useRef<ReadingAnchor | null>(null);
 
   const loadOlderKeepingScroll = useCallback(
     async (before: string): Promise<"paged" | "reloaded" | "noop"> => {
       const el = messagesRef.current;
-      if (el) {
-        pendingPrependRef.current = { height: el.scrollHeight, before };
-        el.style.overflowAnchor = "none";
-      }
+      if (el) anchorRef.current = readAnchor(el);
       const outcome = await loadOlderMessages(before);
-      if (outcome !== "paged") {
-        pendingPrependRef.current = null;
-        if (el) el.style.overflowAnchor = "";
-        if (outcome === "reloaded") scrollToBottom();
-      }
+      if (outcome === "reloaded") scrollToBottom();
       return outcome;
     },
     [loadOlderMessages, scrollToBottom],
   );
 
   useLayoutEffect(() => {
-    const pending = pendingPrependRef.current;
     const el = messagesRef.current;
-    if (!pending || !el) return;
-    if (messages.some((m) => m.loadOlderBefore === pending.before)) {
-      pending.height = el.scrollHeight;
-      return;
-    }
-    pendingPrependRef.current = null;
-    el.scrollTop += el.scrollHeight - pending.height;
-    el.style.overflowAnchor = "";
+    if (!el || stickRef.current) return;
+    if (anchorRef.current) restoreAnchor(el, anchorRef.current);
+    anchorRef.current = readAnchor(el);
   }, [messages]);
 
   useEffect(() => {
@@ -86,10 +104,15 @@ export function useChatScroll({
       const distance = fromBottom();
       stickRef.current = distance < FOLLOW_WITHIN_PX;
       setShowJump(distance > JUMP_BEYOND_PX);
+      anchorRef.current = stickRef.current ? null : readAnchor(el);
     };
 
     const ro = new ResizeObserver(() => {
-      if (stickRef.current) el.scrollTop = el.scrollHeight;
+      if (stickRef.current) {
+        el.scrollTop = el.scrollHeight;
+        return;
+      }
+      if (anchorRef.current) restoreAnchor(el, anchorRef.current);
     });
 
     el.addEventListener("scroll", onScroll, { passive: true });

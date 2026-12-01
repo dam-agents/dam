@@ -220,6 +220,7 @@ export const ChatMessage = memo(function ChatMessage({
   const messageBlock = (
     <div
       data-testid="chat-message"
+      data-message-id={message.id}
       data-role={role}
       className={cn(
         "group/message relative flex flex-col gap-1",
