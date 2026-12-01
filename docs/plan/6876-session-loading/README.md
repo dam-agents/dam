@@ -67,14 +67,14 @@ A cursor of another epoch is refused, as a stale cursor is today, and the client
 
 ## Sub-issues
 
-| #   | Title                       | Scope                                                                                                                      | Depends on          |
-| --- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| 01  | Transcript file ✅          | Store, header, merged writes, tail and before-cursor reads, delete with Session; ADR-138; glossary                         | —                   |
-| 02  | Open and page from the file | Cold fill and `replayPage` from the file; positions as seq; lazy backfill; silent first-prompt rehydrate for every harness | 01 (+ #6478 merged) |
-| 03  | Staleness and rewrites      | Stale signals, drop and rebuild, rewind cuts the file, copy-rewind and fork copy the prefix, Reload history                | 02                  |
-| 04  | Open-path report and docs   | `_meta.platform.history` on loads, recorded on the relay span; loading path in `sessions.md`, `persistence.md`             | 02, 03              |
-| 05  | Client-side session cache   | In-memory tail cache per session, byte-capped LRU; open draws it at once, then refetches and swaps with stable message ids | —                   |
-| 06  | Scroll anchoring            | Reproduce the jump, then a message anchor in `use-chat-scroll.ts`                                                          | 05                  |
+| #   | Title                        | Scope                                                                                                                      | Depends on          |
+| --- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| 01  | Transcript file ✅           | Store, header, merged writes, tail and before-cursor reads, delete with Session; ADR-138; glossary                         | —                   |
+| 02  | Open and page from the file  | Cold fill and `replayPage` from the file; positions as seq; lazy backfill; silent first-prompt rehydrate for every harness | 01 (+ #6478 merged) |
+| 03  | Staleness and rewrites       | Stale signals, drop and rebuild, rewind cuts the file, copy-rewind and fork copy the prefix, Reload history                | 02                  |
+| 04  | Open-path report and docs    | `_meta.platform.history` on loads, recorded on the relay span; loading path in `sessions.md`, `persistence.md`             | 02, 03              |
+| 05  | Client-side session cache ✅ | In-memory tail cache per session, byte-capped LRU; open draws it at once, then refetches and swaps with stable message ids | —                   |
+| 06  | Scroll anchoring             | Reproduce the jump, then a message anchor in `use-chat-scroll.ts`                                                          | 05                  |
 
 ```mermaid
 graph LR

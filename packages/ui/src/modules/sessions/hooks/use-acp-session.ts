@@ -48,7 +48,9 @@ import {
 } from "../api/queries.js";
 import { draftKey } from "../lib/draft-key.js";
 import { createPromptDelivery } from "../lib/prompt-delivery.js";
+import { reconcileIds } from "../lib/reconcile-ids.js";
 import { rewrittenThread } from "../lib/rewrite-messages.js";
+import { sessionCache } from "../lib/session-cache.js";
 import { readUndelivered } from "../lib/undelivered-store.js";
 import { NO_ATTRIBUTION, type RewriteMode } from "../store/sessions.js";
 import { useAcpConnection } from "./use-acp-connection.js";
@@ -207,6 +209,12 @@ export function useAcpSession(
   }, [sessionId, messages, runtimeIdle, setMessages]);
 
   useEffect(() => {
+    if (!selectedAgent || !sessionId || loadingSession) return;
+    if (sessionMode === SessionMode.Terminal) return;
+    sessionCache.write(selectedAgent, sessionId, messages);
+  }, [selectedAgent, sessionId, sessionMode, messages, loadingSession]);
+
+  useEffect(() => {
     if (!selectedAgent || sessionId !== null) return;
     if (useStore.getState().messages.length > 0) return;
     const held = readUndelivered(draftKey(selectedAgent, null));
@@ -240,7 +248,7 @@ export function useAcpSession(
       const endLoad = () =>
         setLoad((current) => (current === started ? null : current));
       setLoad(started);
-      setMessages([]);
+      setMessages(sessionCache.read(selectedAgent, sid) ?? []);
       useStore.getState().setQueuedPrompts([]);
       useStore.getState().setRewriting(null);
       useStore.getState().setHarnessForks(false);
@@ -267,7 +275,8 @@ export function useAcpSession(
               tail: SESSION_HISTORY_TAIL,
               turnInFlight: listedSessionRunning(selectedAgent, sid),
             });
-            if (preview.length > 0) setMessages(preview);
+            if (preview.length > 0)
+              setMessages(reconcileIds(useStore.getState().messages, preview));
           })
           .catch(() => {});
       }
@@ -282,7 +291,7 @@ export function useAcpSession(
           loaded = true;
         });
         if (useStore.getState().sessionId !== sid) return;
-        setMessages(fresh);
+        setMessages(reconcileIds(useStore.getState().messages, fresh));
 
         try {
           const match = await findAgentSession(selectedAgent, sid);
@@ -491,6 +500,7 @@ export function useAcpSession(
   );
 
   reloadAfterResetRef.current = (sid: string) => {
+    if (selectedAgent) sessionCache.forget(selectedAgent, sid);
     if (useStore.getState().sessionId === sid) void resumeSession(sid);
   };
   reloadAfterLoadErrorRef.current = (sid: string) => {

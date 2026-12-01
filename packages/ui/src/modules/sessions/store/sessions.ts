@@ -28,6 +28,7 @@ import { acpSessionsKeys } from "../api/keys.js";
 import { removeSessionFromCache } from "../api/queries.js";
 import { draftKey, EMPTY_DRAFT, type SessionDraft } from "../lib/draft-key.js";
 import { draftWriter, loadDraftSnapshot } from "../lib/draft-snapshot.js";
+import { sessionCache } from "../lib/session-cache.js";
 import type { SkillCommand } from "../lib/skill-commands.js";
 import type { TerminalLaunch } from "../lib/terminal-launch.js";
 import {
@@ -211,6 +212,7 @@ export const createSessionsSlice: StateCreator<
       queryKey: acpSessionsKeys.agent(agentId),
     });
     removeSessionFromCache(agentId, sessionId);
+    sessionCache.forget(agentId, sessionId);
     get().clearDraft(draftKey(agentId, sessionId));
     queryClient.invalidateQueries({
       queryKey: acpSessionsKeys.agent(agentId),
