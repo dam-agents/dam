@@ -303,7 +303,7 @@ pub fn copy_tree(from: &Path, dest: &Path) -> anyhow::Result<()> {
         .with_context(|| format!("moving the copy to {}", dest.display()))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a VMM running under `proc` boots from the runtime in `dir`. smolvm runs every VMM as `_boot-vm <boot-config>`, and beside that config the runner records the guest agent root the VMM serves, which lies in the runtime it booted on; smolvm deletes the config itself once the VMM has read it, while the record stays. A VMM makes itself non-dumpable, so its maps and exe are shut to the loader, but its command line and that record are not. A VMM with no readable record, one an older release started, keeps every runtime: nothing else says which one it needs.
+// UNIT_BOUNDARY_DESCRIPTION: whether a VMM running under `proc` boots from the runtime in `dir`. smolvm runs every VMM as `_boot-vm-owned <boot-config> <ticket>`, or as `_boot-vm <boot-config>` in a release before smolvm v1.38, and beside that config the runner records the guest agent root the VMM serves, which lies in the runtime it booted on; smolvm deletes the config itself once the VMM has read it, while the record stays. A VMM makes itself non-dumpable, so its maps and exe are shut to the loader, but its command line and that record are not. A VMM with no readable record, one an older release started, keeps every runtime: nothing else says which one it needs.
 pub fn booted_from(proc: &Path, dir: &Path) -> bool {
     std::fs::read_dir(proc)
         .into_iter()
@@ -312,7 +312,7 @@ pub fn booted_from(proc: &Path, dir: &Path) -> bool {
         .filter_map(|entry| {
             let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
             let mut args = cmdline.split(|b| *b == 0);
-            args.position(|arg| arg == b"_boot-vm")?;
+            args.position(|arg| arg == b"_boot-vm-owned" || arg == b"_boot-vm")?;
             Some(PathBuf::from(
                 String::from_utf8_lossy(args.next()?).into_owned(),
             ))
@@ -713,7 +713,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a runtime stays in the pod while any VMM boots from it, which is how a machine booted before a hand-off keeps the runtime it booted. A VMM is non-dumpable, so it shows the loader no maps, and smolvm has deleted its boot config: the loader finds it by its `_boot-vm` command line and reads the guest agent root the runner recorded beside that config. A VMM with no record keeps every runtime.
+    // TEST_SCENARIO: a runtime stays in the pod while any VMM boots from it, which is how a machine booted before a hand-off keeps the runtime it booted. A VMM is non-dumpable, so it shows the loader no maps, and smolvm has deleted its boot config: the loader finds it by its `_boot-vm-owned` command line, or the `_boot-vm` one a VMM of an older release has, and reads the guest agent root the runner recorded beside that config. A VMM with no record keeps every runtime.
     #[test]
     fn a_runtime_a_vmm_boots_from_is_in_use() {
         let dir = TempDir::new("release-booted");
@@ -744,6 +744,26 @@ mod tests {
 
         vmm("43", "vm-older");
         assert!(booted_from(&proc, Path::new("/pod/runtimes/b")));
+
+        let proc = dir.path().join("proc-owned");
+        let owned = dir.path().join("vm-c");
+        std::fs::create_dir_all(proc.join("44")).unwrap();
+        std::fs::create_dir_all(&owned).unwrap();
+        std::fs::write(
+            proc.join("44/cmdline"),
+            format!(
+                "/proc/self/exe\0_boot-vm-owned\0{}\0ticket-1\0",
+                owned.join("boot-config.json").display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            owned.join(crate::runtime::AGENT_ROOTFS_FILE),
+            "/pod/runtimes/c/agent-rootfs",
+        )
+        .unwrap();
+        assert!(booted_from(&proc, Path::new("/pod/runtimes/c")));
+        assert!(!booted_from(&proc, Path::new("/pod/runtimes/b")));
     }
 
     // TEST_SCENARIO: the controller sets the loader's environment from Go, so a renamed variable is a loader that silently runs only the pod's own release. Both sides are held to the names in contract/loader-env.json.

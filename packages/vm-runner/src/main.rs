@@ -80,13 +80,19 @@ struct Args {
     tls_key: String,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: smolvm boots every VMM by spawning its own executable again with `_boot-vm` and a boot-config path, so this binary is also the VMM. Its machines boot no smolvm guest agent, in this process and in every VMM: platform-init is their init (agent rootfs /sbin/init), so smolvm makes no overlay disk, pulls and runs no workload, and boots the init as PID 1; each machine has one disk, its storage disk.
-fn boot_config(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Option<PathBuf>> {
+// UNIT_BOUNDARY_DESCRIPTION: smolvm boots every VMM by spawning its own executable again with `_boot-vm-owned`, a boot-config path and the startup ticket the VMM claims before it boots, so this binary is also the VMM. Its machines boot no smolvm guest agent, in this process and in every VMM: platform-init is their init (agent rootfs /sbin/init), so smolvm makes no overlay disk, pulls and runs no workload, and boots the init as PID 1; each machine has one disk, its storage disk.
+fn boot_config(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Option<(Option<PathBuf>, Option<String>)> {
     args.next();
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("_boot-vm")) {
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("_boot-vm-owned")) {
         return None;
     }
-    Some(args.next().map(PathBuf::from))
+    Some((
+        args.next().map(PathBuf::from),
+        args.next()
+            .map(|token| token.to_string_lossy().into_owned()),
+    ))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the gateway port the runner recorded for this VMM's machine. smolvm's host service is one port per process, and every VMM is its own process, so each maps only its own machine's gateway. A file that is there and unreadable fails the boot rather than booting a guest with no way out.
@@ -261,9 +267,11 @@ fn main() -> anyhow::Result<()> {
     if let Some((id, command)) = exec_args(std::env::args_os()) {
         return guest_exec(&id, command);
     }
-    if let Some(config) = boot_config(std::env::args_os()) {
+    if let Some((config, token)) = boot_config(std::env::args_os()) {
         let config =
-            config.ok_or_else(|| anyhow::anyhow!("_boot-vm requires a boot-config path"))?;
+            config.ok_or_else(|| anyhow::anyhow!("_boot-vm-owned requires a boot-config path"))?;
+        let token =
+            token.ok_or_else(|| anyhow::anyhow!("_boot-vm-owned requires a startup ticket"))?;
         if cfg!(target_os = "linux") {
             raise_oom_score_adj(Path::new("/proc/self/oom_score_adj"));
         }
@@ -272,7 +280,7 @@ fn main() -> anyhow::Result<()> {
                 .map_err(|e| anyhow::anyhow!("mapping the gateway host port: {e}"))?;
         }
         add_link_socket(&config)?;
-        smolvm::internal_boot::run(config)?;
+        smolvm::internal_boot::run_owned(config, token)?;
         return Ok(());
     }
     tracing_subscriber::fmt().json().init();
@@ -588,7 +596,7 @@ mod tests {
         assert_eq!(exec_args(args(&["vm-runner", "--listen=:4600"])), None);
     }
 
-    // TEST_SCENARIO: smolvm spawns this binary as the VMM with `_boot-vm <config>`. That call must be recognised before flag parsing, which would refuse it, and nothing else may be mistaken for it — the runner's own invocation least of all.
+    // TEST_SCENARIO: smolvm spawns this binary as the VMM with `_boot-vm-owned <config> <ticket>`. That call must be recognised before flag parsing, which would refuse it, and nothing else may be mistaken for it — the runner's own invocation least of all, and not the `_boot-vm` that smolvm no longer spawns.
     #[test]
     fn a_boot_process_is_told_apart_from_the_runner() {
         let args = |list: &[&str]| {
@@ -598,13 +606,28 @@ mod tests {
         };
         assert_eq!(
             boot_config(
-                args(&["/proc/self/exe", "_boot-vm", "/vms/abc/boot-config.json"]).into_iter()
+                args(&[
+                    "/proc/self/exe",
+                    "_boot-vm-owned",
+                    "/vms/abc/boot-config.json",
+                    "ticket-1"
+                ])
+                .into_iter()
             ),
-            Some(Some(PathBuf::from("/vms/abc/boot-config.json")))
+            Some((
+                Some(PathBuf::from("/vms/abc/boot-config.json")),
+                Some("ticket-1".to_string())
+            ))
         );
         assert_eq!(
-            boot_config(args(&["vm-runner", "_boot-vm"]).into_iter()),
-            Some(None)
+            boot_config(args(&["vm-runner", "_boot-vm-owned"]).into_iter()),
+            Some((None, None))
+        );
+        assert_eq!(
+            boot_config(
+                args(&["/proc/self/exe", "_boot-vm", "/vms/abc/boot-config.json"]).into_iter()
+            ),
+            None
         );
         assert_eq!(
             boot_config(args(&["vm-runner", "--memory-mib=1"]).into_iter()),
