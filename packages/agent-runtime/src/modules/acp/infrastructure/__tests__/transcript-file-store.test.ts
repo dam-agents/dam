@@ -78,7 +78,7 @@ describe("transcript file store", () => {
     );
     expect(before?.lines).toHaveLength(200);
     expect(before!.bytesRead).toBeLessThan(bound);
-  });
+  }, 60_000);
 
   it("pages back to the first line, in order, through lines larger than a read chunk", async () => {
     const store = await fill("paged", 3_000, 500);

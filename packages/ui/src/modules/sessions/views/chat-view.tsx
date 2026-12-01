@@ -186,11 +186,11 @@ import {
 } from "../hooks/use-session-url-sync.js";
 import { useSessionWatch } from "../hooks/use-session-watch.js";
 import { useTakeBack } from "../hooks/use-take-back.js";
-import { rememberedDock } from "../lib/agent-panels.js";
 import {
   agentHoldFailureCopy,
   sessionOpenWaitLabel,
 } from "../lib/agent-hold.js";
+import { rememberedDock } from "../lib/agent-panels.js";
 import {
   classicAppTab,
   classicDockToggle,
