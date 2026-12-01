@@ -386,6 +386,7 @@ import { composeAgentKeys } from "./modules/agent-keys/index.js";
 import {
   composeApprovalsSystem,
   composeEgressProposals,
+  composeOutsidePostRequests,
   composeChildEgressRequests,
   childEgressWaiting,
   startChildEgressAnsweredSaga,
@@ -1967,14 +1968,26 @@ export async function bootstrap() {
   const channelRegistry: ChannelRegistry = {
     resolveSlackBindings: async (slackChannelId) => {
       const rows = await findSlackBindingsByChannelId(db)(slackChannelId);
-      return rows.map((row) => ({
-        instanceName: row.agentId,
-        owner: row.owner,
-        teamId: row.teamId,
-        ambient: row.ambient,
-        history: row.history,
-        isDefault: row.isDefault,
-      }));
+      return rows
+        .filter((row) => !row.postOnly)
+        .map((row) => ({
+          instanceName: row.agentId,
+          owner: row.owner,
+          teamId: row.teamId,
+          ambient: row.ambient,
+          history: row.history,
+          isDefault: row.isDefault,
+        }));
+    },
+    resolveSlackPostOnly: async (slackChannelId) => {
+      const rows = await findSlackBindingsByChannelId(db)(slackChannelId);
+      return rows
+        .filter((row) => row.postOnly)
+        .map((row) => ({
+          instanceName: row.agentId,
+          owner: row.owner,
+          teamId: row.teamId,
+        }));
     },
     resolveSlackChannelsByInstance: findSlackChannelsByAgent(db),
   };
@@ -3384,6 +3397,8 @@ export async function bootstrap() {
         agentId,
         ownerSub: owner,
       }),
+    outsidePostRequestsFor: (owner: string, agentId: string) =>
+      composeOutsidePostRequests({ db, agentId, ownerSub: owner }),
     satellitesBoot,
     secretStore,
     spendHold,

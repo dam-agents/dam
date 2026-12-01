@@ -1,6 +1,6 @@
 # CLI
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -139,7 +139,8 @@ Each concept's depth lives on its owning architecture page; per-verb flags, exit
   Both owned by [security-and-credentials.md](security-and-credentials.md).
 - **`connection`** — stored credentials and MCP contributions an agent uses, owned by [connections.md](connections.md).
 - **`channel`** — Slack channel bindings, owned by [channels.md](channels.md).
-  Slack connect binds a channel and sets ambient mode and channel history on or off; a re-connect changes only the modes it names, and the channel listing shows each binding's state of both.
+  Slack connect binds a channel and sets ambient mode, channel history and post-only on or off; a re-connect changes only the modes it names, and the channel listing shows each binding's state of all three.
+  `--post-only` cannot be combined with `--ambient` or `--history`, since a post-only binding reads nothing.
   `channel slack-dm status|connect|disconnect` is the DM Bridge ([channels](channels.md)): `status` is read-only, sending nothing and binding nothing, and reports whether the owner's Slack account is linked, pairable by verified email, off, or unavailable with the reason; `connect <agent> [--purpose <text>]` binds that Agent to the owner's own 1:1 DM with the bot, as the DM's default only while it has none, and posts one hello naming what the Agent sends and how to undo it; `disconnect <agent>` releases the binding, the threads its sessions owned there, and only an `email` pairing.
   An ambient or channel history connect against a server that doesn't understand it fails loud rather than silently landing without it.
   Telegram binds in-chat (`/bind`), so it has no CLI verb; `channel telegram bot` reports the install's bot — its username and `https://t.me/<username>` link, the same `channels.telegramBot` read the web UI's Telegram dialog makes — so an Agent with only the CLI can hand a user the link to open; Telegram off, or a bot that has not told the server its name, is said, not an error, and `--json` gives null for both.

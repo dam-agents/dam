@@ -68,6 +68,11 @@ export function approvalHeadline(approval: ApprovalView): string {
         : "Proposes a network rule",
     )
     .with({ kind: "web_search" }, () => "Wants to search the web")
+    .with(
+      { kind: "slack_post" },
+      (payload) =>
+        `Wants to post in ${payload.targetLabel ?? "a Slack conversation"} it is not connected to`,
+    )
     .with({ kind: "mcp_tool_call" }, (payload) => {
       const call = templateToolCallOf(payload);
       return call
@@ -85,6 +90,7 @@ export function approvalPromptTitle(approval: ApprovalView): string {
       return call ? `${capitalized(call.action)}?` : "Allow this tool call?";
     })
     .with({ kind: "egress_proposal" }, () => "Allow this network rule?")
+    .with({ kind: "slack_post" }, () => "Post this message?")
     .otherwise(() => "Allow network access?");
 }
 
@@ -163,6 +169,8 @@ export function approvalDetail(
   if (payload.kind === "spend_limit")
     return spendLimitDetail(payload, connectionName);
   if (payload.kind === "acp_native") return payload.toolName;
+  if (payload.kind === "slack_post")
+    return `Slack post to ${payload.targetLabel ?? payload.conversationId}`;
   if (payload.kind === "mcp_tool_call")
     return toolCallLine(
       approval,
@@ -198,6 +206,9 @@ export function approvalDetail(
     : request;
 }
 
+export const SLACK_POST_ONCE_NOTE =
+  "The agent is not connected to this conversation. If you choose Post, the message is posted there once, as the agent, with a line that says you approved it.";
+
 export const MCP_TOOL_CALL_ONCE_NOTE =
   "Your answer counts for this call only. The agent's next call asks again.";
 
@@ -224,6 +235,7 @@ export function approvalReason(approval: ApprovalView): string | null {
     .with({ kind: "egress_proposal" }, (payload) => payload.reason)
     .with({ kind: "web_search" }, () => WEB_SEARCH_FOLLOW_UP_NOTE)
     .with({ kind: "mcp_tool_call" }, () => MCP_TOOL_CALL_ONCE_NOTE)
+    .with({ kind: "slack_post" }, () => SLACK_POST_ONCE_NOTE)
     .otherwise(() => null);
 }
 
@@ -248,6 +260,11 @@ export function approvalHideHint(approval: ApprovalView): string {
       "mcp_tool_call",
       () =>
         "Hides this from Home. The tool call stays held until you answer it in the agent's chat or the hold ends.",
+    )
+    .with(
+      "slack_post",
+      () =>
+        "Hides this from Home. The message is not posted unless you answer before the request ends.",
     )
     .otherwise(
       () =>

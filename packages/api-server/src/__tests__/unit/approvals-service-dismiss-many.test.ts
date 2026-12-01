@@ -44,6 +44,7 @@ function makeService(rows: PendingApprovalRow[]) {
     findActivePendingExtAuthz: async () => null,
     findActivePendingWebSearch: async () => null,
     findActivePendingMcpToolCall: async () => null,
+    findActivePendingSlackPost: async () => null,
     consumeAllowOnce: async () => null,
     listPendingForOwner: async () => rows,
     listPendingForInstance: async () => rows,

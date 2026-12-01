@@ -81,6 +81,8 @@ The cost is deliberate: a channel with several read-along Agents spends that man
 
 A Slack binding can also carry **channel history**, which lets its Agent read the conversation's older messages ([slack-channel-history](slack-channel-history.md)).
 
+A Slack binding can instead be **post-only**: the Agent posts into the conversation and nobody there can reach it, so it is the one binding that is not shared access ([slack-outbound-reach](slack-outbound-reach.md)).
+
 #### Posts by Agents and apps
 
 A post by another Agent, another app or an incoming webhook starts turns the same way a person's post does: a tag routes it to one Agent, and in ambient mode it reaches the readers.

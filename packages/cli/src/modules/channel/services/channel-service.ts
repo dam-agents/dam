@@ -82,6 +82,9 @@ export function createChannelService(deps: {
           slackChannelId,
           ...(modes?.ambient !== undefined ? { ambient: modes.ambient } : {}),
           ...(modes?.history !== undefined ? { history: modes.history } : {}),
+          ...(modes?.postOnly !== undefined
+            ? { postOnly: modes.postOnly }
+            : {}),
         });
         return ok(agent.channels);
       } catch (e) {

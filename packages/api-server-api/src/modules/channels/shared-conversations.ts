@@ -37,16 +37,19 @@ const toSharedSlackChannel = (
  * UNIT_BOUNDARY_DESCRIPTION: The conversations an Agent's channel bindings
  * share its connections and satellites with: every Slack channel and group DM
  * and every Telegram group, since anyone the messenger admits there steers the
- * Agent. A 1:1 DM is the binder's own and shares nothing. The web app's
+ * Agent. A 1:1 DM is the binder's own and shares nothing, and neither does a
+ * post-only binding, where nobody can reach the Agent. The web app's
  * sharing confirmations and the CLI's sharing warning both read this one rule,
  * so the two cannot disagree on who can steer an Agent.
  */
 export function sharedChannels(
-  slack: readonly Pick<SlackChannel, "slackChannelId" | "label">[],
+  slack: readonly Pick<SlackChannel, "slackChannelId" | "label" | "postOnly">[],
   telegram: readonly TelegramChatAudience[],
 ): SharedChannel[] {
   return [
-    ...slack.filter((c) => !isSlackDirectMessage(c)).map(toSharedSlackChannel),
+    ...slack
+      .filter((c) => c.postOnly !== true && !isSlackDirectMessage(c))
+      .map(toSharedSlackChannel),
     ...telegram
       .filter((c) => !c.direct)
       .map((c): SharedChannel => ({ kind: "telegram-chat", name: c.title })),

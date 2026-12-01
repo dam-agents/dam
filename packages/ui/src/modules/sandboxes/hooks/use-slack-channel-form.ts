@@ -29,6 +29,7 @@ const slackChannelFormSchema = (editing: boolean) =>
       channelIds: z.array(z.string()),
       ambient: z.boolean(),
       history: z.boolean(),
+      postOnly: z.boolean(),
       customEmojiEnabled: z.boolean(),
       customEmoji: z.array(z.string()),
       choice: z.custom<ChannelPick>().nullable(),
@@ -93,6 +94,7 @@ export function useSlackChannelForm(
       channelIds: [],
       ambient: channel?.ambient ?? false,
       history: channel?.history ?? false,
+      postOnly: channel?.postOnly ?? false,
       customEmojiEnabled: !!channel?.customEmoji,
       customEmoji:
         channel?.customEmoji ??
@@ -118,8 +120,11 @@ export function useSlackChannelForm(
 
   const onSubmit = form.handleSubmit(async (values) => {
     const channelIds = channel ? [channel.slackChannelId] : values.channelIds;
+    const opensToPeople = !editing || channel?.postOnly === true;
     const audience =
-      editing || channelIds.every(isSlackDirectMessageId)
+      !opensToPeople ||
+      values.postOnly ||
+      channelIds.every(isSlackDirectMessageId)
         ? null
         : { kind: "slack-channel" as const, name: null };
     if (!(await bindConfirm.confirm(audience, "Connect", agent.whisper)))
@@ -135,6 +140,7 @@ export function useSlackChannelForm(
           channelId,
           ambient: values.ambient,
           history: values.history,
+          postOnly: values.postOnly,
           customEmoji,
         },
       });

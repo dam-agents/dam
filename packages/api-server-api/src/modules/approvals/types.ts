@@ -119,7 +119,18 @@ export interface McpToolCallPayload {
   refusedIn?: RefusedIn;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a new top-level post an Agent wants to make into a Slack conversation it is not connected to. Nothing is posted until its owner answers: approve once makes the platform post `text` there as the Agent, once, and deny once or the end of the approval drops it. `text` is the whole message and is kept only while the approval waits. `key` is the sha256 of the conversation id and the text, so the same post asked again joins this approval. `targetLabel` is the conversation's name when Slack gave one.
+export interface SlackPostPayload {
+  kind: "slack_post";
+  conversationId: string;
+  teamId: string;
+  targetLabel?: string;
+  text?: string;
+  key: string;
+}
+
 export type ApprovalPayload =
+  | SlackPostPayload
   | ExtAuthzPayload
   | AcpNativePayload
   | SpendLimitPayload

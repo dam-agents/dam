@@ -21,6 +21,7 @@ import {
 import { emit, EventType } from "../../events.js";
 import {
   createApprovalsService,
+  type ApprovedPostSender,
   type ChildEgressAnswered,
   type EgressRuleWriter,
   type WebSearchRuleWriter,
@@ -69,6 +70,11 @@ import {
   createEgressProposals,
   type EgressProposals,
 } from "./services/egress-proposals.js";
+import {
+  createOutsidePostRequests,
+  OUTSIDE_POST_APPROVAL_WINDOW_SECONDS,
+  type OutsidePostRequests,
+} from "./services/outside-post-requests.js";
 import type { Subscription } from "rxjs";
 import type { RedisBus } from "../../core/redis-bus.js";
 import type { Redis } from "ioredis";
@@ -99,6 +105,7 @@ interface ComposeApprovalsServiceDeps {
     turnOnForRootOf(driverId: string, decidedBy: string): Promise<void>;
   };
   childEgressAnswered?: ChildEgressAnswered;
+  approvedPostSender?: ApprovedPostSender;
 }
 
 export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
@@ -118,6 +125,9 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
     agentBinding: deps.agentBinding,
     childEgressSwitch: deps.childEgressSwitch,
     childEgressAnswered: deps.childEgressAnswered,
+    ...(deps.approvedPostSender
+      ? { approvedPostSender: deps.approvedPostSender }
+      : {}),
   });
   return { service };
 }
@@ -276,6 +286,19 @@ export function createSpendQuestionStore(db: Db): {
       }
     },
   };
+}
+
+export function composeOutsidePostRequests(deps: {
+  db: Db;
+  agentId: string;
+  ownerSub: string;
+}): OutsidePostRequests {
+  return createOutsidePostRequests({
+    repo: createApprovalsRepository(deps.db),
+    agentId: deps.agentId,
+    ownerSub: deps.ownerSub,
+    windowSeconds: OUTSIDE_POST_APPROVAL_WINDOW_SECONDS,
+  });
 }
 
 export function composeEgressProposals(deps: {

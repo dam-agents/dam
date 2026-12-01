@@ -60,6 +60,7 @@ import type { SkillSourceSeed } from "../../modules/skills/index.js";
 import { mountMcpRoutes } from "./mcp-endpoint.js";
 import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
 import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
+import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
 import { mountAgentKbRoutes } from "./kb-endpoint.js";
 import { resolveAgent } from "./agent-auth.js";
 import { mountRuntimeTrpc } from "./runtime-trpc.js";
@@ -143,6 +144,10 @@ export interface HarnessApiServerAppDeps {
     agentId: string,
   ) => AgentSecretRequests;
   egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
+  outsidePostRequestsFor: (
+    owner: string,
+    agentId: string,
+  ) => OutsidePostRequests;
 }
 
 export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
@@ -375,6 +380,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     sessionMessages: deps.sessionMessages,
     agentSecretRequestsFor: deps.agentSecretRequestsFor,
     egressProposalsFor: deps.egressProposalsFor,
+    outsidePostRequestsFor: deps.outsidePostRequestsFor,
   });
   mountAgentKbRoutes(app, {
     k8s: k8sClient,

@@ -88,6 +88,11 @@ export interface ApprovalsRepository {
     host: string | null;
     since: Date;
   }): Promise<number>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the pending approval of a post outside the Agent's connected conversations, by its key, whose window has not ended, so the same post asked again joins it. */
+  findActivePendingSlackPost(input: {
+    agentId: string;
+    key: string;
+  }): Promise<PendingApprovalRow | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: uses up one approve once, so a request the client sent again after it gave up can pass once. By shape, it takes the oldest unused approve once of that request (a network request by host, port, method and path; a web search or a tool call by its key) answered after `answeredSince`, so an answer stays usable for a hold window after it was given; with `unexpired`, only one whose approval has not reached its expiry. By id, it takes that approval, for the held request it released. It returns the id it used, or null when there was none to use, such as when another request got there first. */
   consumeAllowOnce(
     target:
@@ -231,7 +236,7 @@ function toPendingRow(r: RawPending): PendingApprovalRow {
   };
 }
 
-const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' ELSE ${pendingApprovals.payload} END`;
+const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' WHEN ${pendingApprovals.type} = 'slack_post' THEN ${pendingApprovals.payload} - 'text' ELSE ${pendingApprovals.payload} END`;
 
 function sameShape(shape: AllowOnceShape) {
   if (shape.type !== "ext_authz")
@@ -248,7 +253,7 @@ function sameShape(shape: AllowOnceShape) {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the approvals store. A tool-call approval keeps the call's arguments only while it waits: every update that moves a row out of `pending` (a verdict or an expiry) drops `arguments` from its payload in the same statement. For a network, web-search or tool-call approval, `delivered_at` marks an approve once that a request has used up; no frame is ever delivered for one, so nothing else reads or sets it on such a row.
+// UNIT_BOUNDARY_DESCRIPTION: the approvals store. A tool-call approval keeps the call's arguments only while it waits, and an approval of a post outside the connected conversations keeps its text only while it waits: every update that moves a row out of `pending` (a verdict or an expiry) drops `arguments` or `text` from its payload in the same statement. For a network, web-search or tool-call approval, `delivered_at` marks an approve once that a request has used up; no frame is ever delivered for one, so nothing else reads or sets it on such a row.
 export function createApprovalsRepository(db: Db): ApprovalsRepository {
   return {
     async insertPending(row) {
@@ -434,6 +439,24 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
           ),
         );
       return rows[0]?.n ?? 0;
+    },
+
+    async findActivePendingSlackPost({ agentId, key }) {
+      const rows = await db
+        .select()
+        .from(pendingApprovals)
+        .where(
+          and(
+            eq(pendingApprovals.agentId, agentId),
+            eq(pendingApprovals.status, "pending"),
+            eq(pendingApprovals.type, "slack_post"),
+            sql`${pendingApprovals.payload}->>'key' = ${key}`,
+            sql`${pendingApprovals.expiresAt} > now()`,
+          ),
+        )
+        .orderBy(desc(pendingApprovals.createdAt))
+        .limit(1);
+      return rows.length ? toPendingRow(rows[0] as RawPending) : null;
     },
 
     async consumeAllowOnce(target) {

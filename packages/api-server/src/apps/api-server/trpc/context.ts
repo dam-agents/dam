@@ -586,6 +586,17 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       egressRuleWriter,
       webSearchRuleWriter: createWebSearchRuleWriter(db),
       wrapperFrameSender,
+      approvedPostSender: {
+        send: async ({ agentId, conversationId, teamId, text }) => {
+          const posted = await channelManager.postMessage(
+            agentId,
+            ChannelType.Slack,
+            text,
+            { approvedOutside: { conversationId, teamId } },
+          );
+          return "error" in posted ? { error: posted.error } : { ok: true };
+        },
+      },
       childEgressAnswered: recordEgressAnswerAdapter(db),
       childEgressSwitch: {
         turnOnForRootOf: async (driverId, decidedBy) => {

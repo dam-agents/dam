@@ -305,6 +305,7 @@ import {
   parseWhisperRequest,
   sameAgentName,
   peerTaggedBy,
+  openingName,
   routeMention,
   senderReaches,
   sessionTitleOf,
@@ -322,6 +323,7 @@ import {
   BOT_POST_WINDOW_MS,
   createBotPostRateLimit,
 } from "../domain/bot-post-rate-limit.js";
+import { createUndeliveredPosts } from "../domain/undelivered-posts.js";
 import {
   createThreadSupersede,
   type HeldTurn,
@@ -1155,6 +1157,7 @@ export interface SlackBoundConversation {
   teamId: SlackWorkspace;
   customEmoji?: string[] | null;
   history?: true;
+  postOnly?: true;
 }
 
 export interface SlackBindingInfo {
@@ -1166,7 +1169,14 @@ export interface SlackBindingInfo {
   isDefault: boolean;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: `resolveSlackBindings` gives the Agents people in
+ * a conversation can reach, so it leaves post-only bindings out and every
+ * inbound path is closed to them. `resolveSlackPostOnly` gives those left out,
+ * only so the conversation can be told which Agents may post there. */
 export interface ChannelRegistry {
+  resolveSlackPostOnly?(
+    slackChannelId: string,
+  ): Promise<Pick<SlackBindingInfo, "instanceName" | "owner" | "teamId">[]>;
   resolveSlackBindings(slackChannelId: string): Promise<SlackBindingInfo[]>;
   resolveSlackChannelsByInstance(
     agentId: string,
@@ -1315,6 +1325,40 @@ interface OutboundReach {
   refuseDirectMessage: RefuseDirectMessage;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: `unbound` names a channel or group DM the Agent
+ * is not connected to. Every tool refuses it; only a new top-level post may go
+ * on to ask the owner to approve that one post. */
+interface RefusedTarget {
+  error: string;
+  unbound?: { id: string; teamId: SlackWorkspace };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a post-only conversation takes the Agent's
+ * top-level posts and its edits of them, and nothing else: a reply, a
+ * reaction or a thread there would be the Agent taking part in a conversation
+ * where nobody can reach it. */
+function postOnlyIn(
+  bound: SlackBoundConversation[],
+  conversationId: string,
+): boolean {
+  return bound.find((c) => c.id === conversationId)?.postOnly === true;
+}
+
+function refusePostOnly(
+  bound: SlackBoundConversation[],
+  conversationId: string,
+  tool: string,
+): { error: string } | null {
+  return bound.find((c) => c.id === conversationId)?.postOnly
+    ? {
+        error:
+          `${conversationId} is a post-only conversation: you may post a new ` +
+          `top-level message there and edit your posts, and ${tool} is not ` +
+          `available there`,
+      }
+    : null;
+}
+
 type AdmitTarget = (
   teamId: SlackWorkspace,
   conversationId: string,
@@ -1331,7 +1375,7 @@ async function resolveOutboundTarget(
   turnWorkspace: TurnWorkspace,
   reach: OutboundReach,
   admit?: AdmitTarget,
-): Promise<{ id: string; teamId: SlackWorkspace } | { error: string }> {
+): Promise<{ id: string; teamId: SlackWorkspace } | RefusedTarget> {
   const target = await resolveTarget(
     gateway,
     bound,
@@ -1342,6 +1386,9 @@ async function resolveOutboundTarget(
   if ("error" in target) return target;
   return (admit ? await admit(target.teamId, target.id) : null) ?? target;
 }
+
+const APPROVED_OUTSIDE_LINE =
+  "_This agent is not connected here. Its owner approved this one post._";
 
 function notConnectedError(
   conversationId: string,
@@ -1367,10 +1414,17 @@ async function resolveTarget(
   conversationId: string | undefined,
   turnWorkspace: TurnWorkspace,
   reach: OutboundReach,
-): Promise<{ id: string; teamId: SlackWorkspace } | { error: string }> {
+): Promise<{ id: string; teamId: SlackWorkspace } | RefusedTarget> {
   if (!conversationId) {
-    if (bound.length === 1)
-      return { id: bound[0]!.id, teamId: bound[0]!.teamId };
+    const home = bound.filter((c) => !c.postOnly);
+    if (home.length === 1) return { id: home[0]!.id, teamId: home[0]!.teamId };
+    if (home.length === 0)
+      return {
+        error:
+          `this agent is connected only to post-only Slack conversations ` +
+          `(${bound.map((c) => c.id).join(", ")}), and none of them is a ` +
+          "default — pass the id of the one you mean as chatId",
+      };
     return {
       error:
         `this agent is connected to ${bound.length} Slack conversations ` +
@@ -1414,7 +1468,10 @@ async function resolveTarget(
   const answering = conversationId === reach.turnChannel;
   const directMessage = isDirectMessageId(conversationId);
   if (!answering && !directMessage) {
-    return { error: notConnectedError(conversationId, bound) };
+    return {
+      error: notConnectedError(conversationId, bound),
+      unbound: { id: conversationId, teamId },
+    };
   }
   let lookup: SlackConversationLookup;
   try {
@@ -1890,7 +1947,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
     const bound = (
       await channelRegistry.resolveSlackChannelsByInstance(instanceName)
-    ).filter((c) => c.teamId === teamId);
+    ).filter((c) => c.teamId === teamId && !c.postOnly);
     for (const { id } of bound.filter((c) => isDirectMessageId(c.id))) {
       const lookup = await gw.getConversationInfo(id, teamId);
       if (lookup.kind === "found" && lookup.directMessageUser === userId)
@@ -2047,6 +2104,76 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   };
 
   const botPosts = createBotPostRateLimit();
+
+  const undeliveredPosts = createUndeliveredPosts();
+
+  async function memberConversation(
+    gw: SlackGateway,
+    conversation: { id: string; teamId: SlackWorkspace },
+  ): Promise<{ label: string | null } | { error: string }> {
+    let lookup: SlackConversationLookup;
+    try {
+      lookup = await gw.getConversationInfo(
+        conversation.id,
+        conversation.teamId,
+      );
+    } catch (err) {
+      return {
+        error: `could not resolve conversation ${conversation.id}: ${formatError(err)}`,
+      };
+    }
+    if (lookup.kind !== "found")
+      return {
+        error: `conversation ${conversation.id} not found — if it is a private channel, the bot must be invited to it first (/invite)`,
+      };
+    if (!lookup.isMember)
+      return {
+        error: `the bot is not a member of ${conversation.id} — invite it to the channel first (/invite)`,
+      };
+    return { label: lookup.name ? `#${lookup.name}` : null };
+  }
+
+  async function outsidePostRequest(
+    gw: SlackGateway,
+    refused: { error: string; unbound: { id: string; teamId: SlackWorkspace } },
+  ): Promise<ChannelSendResult> {
+    const member = await memberConversation(gw, refused.unbound);
+    if ("error" in member) return member;
+    return {
+      error: refused.error,
+      outside: {
+        conversationId: refused.unbound.id,
+        teamId: refused.unbound.teamId,
+        ...(member.label ? { label: member.label } : {}),
+      },
+    };
+  }
+
+  function sentElsewhere(
+    instanceName: string,
+    text: string,
+    conversationId: string,
+  ): { error: string } | null {
+    const meant = undeliveredPosts.meantFor(instanceName, text);
+    return meant === null || meant === conversationId
+      ? null
+      : {
+          error:
+            `this message was meant for ${meant} and did not get there, so ` +
+            `it is not posted into ${conversationId} instead. Say that you ` +
+            `could not reach ${meant}; do not send the message to another ` +
+            `conversation`,
+        };
+  }
+
+  async function approvedOutsideTarget(
+    gw: SlackGateway,
+    approved: { conversationId: string; teamId: string },
+  ): Promise<{ id: string; teamId: SlackWorkspace } | { error: string }> {
+    const target = { id: approved.conversationId, teamId: approved.teamId };
+    const member = await memberConversation(gw, target);
+    return "error" in member ? member : target;
+  }
 
   const postEdits = createPostEditRateLimit();
 
@@ -4230,6 +4357,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     ambient: boolean;
     roster?: RosterEntry[];
     ambiguousName?: string | null;
+    postOnlyName?: string | null;
     forwardedFrom?: string;
     whisper?: SlackTurnWhisper;
     siblingRefs?: () => TurnRef[];
@@ -4378,6 +4506,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         botUserId,
         forwardedFrom: ctx.forwardedFrom,
         ambiguousName: ctx.ambiguousName ?? null,
+        postOnlyName: ctx.postOnlyName ?? null,
         ...(ctx.whisper ? { whisper: ctx.whisper } : {}),
       }),
       ...(earlierTurn ? [earlierTurn] : []),
@@ -5279,16 +5408,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     channelId: string,
     nameArg: string,
     exampleFor: (name: string) => string,
+    postOnly: RosterEntry[] = [],
   ): Promise<
     | { ok: true; entry: RosterEntry; roster: RosterEntry[] }
     | { ok: false; text: string }
   > {
-    const roster = await resolveRoster(channelId);
+    const reachable = await resolveRoster(channelId);
+    const roster = [...reachable, ...postOnly];
     if (roster.length === 0)
       return { ok: false, text: "This channel isn't connected to an agent." };
 
     if (!nameArg) {
-      if (roster.length === 1) return { ok: true, entry: roster[0]!, roster };
+      const only = reachable.length === 1 ? reachable : roster;
+      if (only.length === 1) return { ok: true, entry: only[0]!, roster };
       return {
         ok: false,
         text:
@@ -5429,10 +5561,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           }
         }
 
+        const postOnly = await postOnlyEntries(command.channelId);
         const picked = await pickRosterAgent(
           command.channelId,
           rest,
           (name) => `/${brandShort} unbind ${name}`,
+          postOnly,
         );
         if (!picked.ok) {
           await ack({ text: picked.text });
@@ -5470,17 +5604,26 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           slackChannelId: command.channelId,
           ownerSub: agentOwner ?? binding.owner,
         });
+        const posters = new Set(postOnly.map((entry) => entry.instanceName));
         const remaining = picked.roster.filter(
+          (entry) =>
+            entry.instanceName !== binding.instanceName &&
+            !posters.has(entry.instanceName),
+        );
+        const stillPosting = postOnly.filter(
           (entry) => entry.instanceName !== binding.instanceName,
         );
         await ack({
           text:
-            remaining.length === 0
+            (remaining.length === 0
               ? `\`${binding.name}\` disconnected. Run \`/${brandShort} bind\` to connect an agent again.`
               : `\`${binding.name}\` disconnected. Still connected here: ${rosterNames(remaining)}.` +
                 (binding.isDefault
                   ? ` It was this channel's default agent, so mentions with no name now reach no one until an agent's owner runs \`/${brandShort} default <agent>\`.`
-                  : ""),
+                  : "")) +
+            (stillPosting.length > 0
+              ? ` Post-only here: ${rosterNames(stillPosting)}.`
+              : ""),
         });
       })
       .with("ambient", async () => {
@@ -6516,6 +6659,25 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .join("\n");
   }
 
+  async function postOnlyRoll(
+    posters: Pick<SlackBindingInfo, "instanceName" | "owner" | "teamId">[],
+  ): Promise<string> {
+    const lines = await Promise.all(
+      posters.map(async (poster) => {
+        const name = await resolveAgentName(poster.instanceName);
+        const owner = await ownerMention({
+          ...poster,
+          name,
+          ambient: false,
+          history: false,
+          isDefault: false,
+        });
+        return `• \`${name}\`${owner ? `, owned by ${owner}` : ""}. Its owner removes it with \`/${brandShort} unbind ${name}\`.`;
+      }),
+    );
+    return lines.join("\n");
+  }
+
   function roleLine(description: string): string {
     const chars = [
       ...description.replace(/\s+/g, " ").trim().replaceAll("_", "ˍ"),
@@ -6562,8 +6724,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     command: SlackSlashCommand,
     reply: CommandReply,
   ) {
-    const roster = await resolveRoster(command.channelId);
-    if (roster.length === 0) {
+    const [roster, posters] = await Promise.all([
+      resolveRoster(command.channelId),
+      channelRegistry.resolveSlackPostOnly?.(command.channelId) ?? [],
+    ]);
+    if (roster.length === 0 && posters.length === 0) {
       await reply.ack({
         text: `No agent is connected here. Run \`/${brandShort} bind\` to connect one of yours.`,
       });
@@ -6571,7 +6736,21 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
     await ackWhenReady(
       reply,
-      ownedRosterRoll(roster).then((roll) => `Connected here:\n${roll}`),
+      Promise.all([
+        roster.length > 0 ? ownedRosterRoll(roster) : null,
+        posters.length > 0 ? postOnlyRoll(posters) : null,
+      ]).then(([roll, postOnly]) =>
+        [
+          roll
+            ? `Connected here:\n${roll}`
+            : `No agent here can be talked to. Run \`/${brandShort} bind\` to connect one of yours.`,
+          ...(postOnly
+            ? [
+                `Post-only here. These agents may post in this conversation. They read nothing here, and nobody here can talk to them:\n${postOnly}`,
+              ]
+            : []),
+        ].join("\n\n"),
+      ),
     );
   }
 
@@ -7896,7 +8075,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const connected = await channelRegistry
       .resolveSlackChannelsByInstance(owned.agentId)
       .catch(() => []);
-    if (connected.length === 0) return { owner: null };
+    if (connected.length === 0 || postOnlyIn(connected, event.channel))
+      return { owner: null };
     if (await bridgeClosed(owned.agentId, owned.teamId, event.channel))
       return { owner: owned.agentId, dropped: true, rateChecked: false };
     const sender = event.sender;
@@ -8108,6 +8288,47 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return `${who} disconnected. The owner can pair it again from the platform when they want it back.`;
   }
 
+  async function postOnlyEntries(channelId: string): Promise<RosterEntry[]> {
+    const posters =
+      (await channelRegistry.resolveSlackPostOnly?.(channelId)) ?? [];
+    return Promise.all(
+      posters.map(async (poster) => ({
+        ...poster,
+        name: await resolveAgentName(poster.instanceName),
+        ambient: false,
+        history: false,
+        isDefault: false,
+      })),
+    );
+  }
+
+  async function postOnlyNamed(
+    text: string,
+    channelId: string,
+  ): Promise<string | null> {
+    const posters =
+      (await channelRegistry.resolveSlackPostOnly?.(channelId)) ?? [];
+    if (posters.length === 0) return null;
+    return openingName(
+      text,
+      await Promise.all(
+        posters.map((poster) => resolveAgentName(poster.instanceName)),
+      ),
+    );
+  }
+
+  function postOnlyNotice(name: string, takenBy: string | null): string {
+    return (
+      `\`${name}\` is connected here as post-only: it posts in this ` +
+      "conversation, but it reads nothing here and nobody here can talk to " +
+      "it, so it did not get your message. Only its owner can pass something " +
+      `on to it; \`/${brandShort} who\` names them.` +
+      (takenBy
+        ? ` Your message went to \`${takenBy}\`, the default agent here.`
+        : "")
+    );
+  }
+
   async function handleInbound(
     signedEvent: SlackMentionEvent,
     opts: {
@@ -8192,6 +8413,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if (owned.queued) opts.click?.onDelivered?.();
       return;
     }
+    const postOnlyName =
+      opts.click || routed?.addressedByName
+        ? null
+        : await postOnlyNamed(event.text, event.channel);
+    if (postOnlyName && sender.kind === "person")
+      await ephemeral(
+        event.channel,
+        slackUserId,
+        event.threadTs,
+        postOnlyNotice(postOnlyName, routed?.target?.name ?? null),
+        event.teamId,
+      );
+    if (postOnlyName && !routed?.target) return;
     if (!routed && opts.click) {
       await gateway.postEphemeral({
         channel: event.channel,
@@ -8291,6 +8525,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ambient: binding.ambient,
         roster,
         ambiguousName: routed.ambiguousName,
+        postOnlyName,
       },
     });
   }
@@ -8312,6 +8547,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     ambient: boolean;
     roster?: RosterEntry[];
     ambiguousName?: string | null;
+    postOnlyName?: string | null;
   };
 
   type AddressedPending = PendingMessage & {
@@ -8458,6 +8694,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             ambient: latest.turn.ambient,
             roster: latest.turn.roster,
             ambiguousName: latest.turn.ambiguousName,
+            postOnlyName: latest.turn.postOnlyName,
             ...(conversation.whisper ? { whisper: conversation.whisper } : {}),
             siblingRefs: () => steeredRefs,
             onSession,
@@ -8623,6 +8860,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     ambient: boolean;
     roster?: RosterEntry[];
     ambiguousName?: string | null;
+    postOnlyName?: string | null;
     forwardedFrom?: string;
     whisper?: SlackTurnWhisper;
     siblingRefs?: () => TurnRef[];
@@ -8725,6 +8963,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       ambient: args.ambient,
       roster: args.roster,
       ambiguousName: args.ambiguousName,
+      postOnlyName: args.postOnlyName,
       forwardedFrom: args.forwardedFrom,
       ...(args.whisper ? { whisper: args.whisper } : {}),
       ...(args.siblingRefs ? { siblingRefs: args.siblingRefs } : {}),
@@ -9423,7 +9662,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const connected = await channelRegistry
       .resolveSlackChannelsByInstance(owned.agentId)
       .catch(() => []);
-    if (connected.length === 0) return;
+    if (connected.length === 0 || postOnlyIn(connected, event.channel)) return;
     if (await bridgeClosed(owned.agentId, owned.teamId, event.channel)) return;
     const { agentId, sessionId } = owned;
     securityLog("info", "channel.authz", {
@@ -10024,15 +10263,16 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           }
         }
       }
-      return bound.map(({ id }) => {
+      return bound.map(({ id, postOnly }) => {
         const info = botChannels.find((c) => c.id === id);
+        const title = info
+          ? `#${info.name}`
+          : isDirectMessageId(id)
+            ? "Direct message"
+            : id;
         return {
           id,
-          title: info
-            ? `#${info.name}`
-            : isDirectMessageId(id)
-              ? "Direct message"
-              : id,
+          title: postOnly ? `${title} (post-only: post and edit_post)` : title,
         };
       });
     },
@@ -10044,7 +10284,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     ) {
       const boundChannelIds =
         await channelRegistry.resolveSlackChannelsByInstance(instanceName);
-      if (boundChannelIds.length === 0) {
+      if (boundChannelIds.length === 0 && !options?.approvedOutside) {
         return { error: "no channel connected" };
       }
 
@@ -10060,19 +10300,30 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           error: "nothing to send — pass text, blocks or an attachment",
         };
       }
-      const target = await resolveOutboundTarget(
-        gw,
-        boundChannelIds,
-        conversationId,
-        turnWorkspace(instanceName),
-        { refuseDirectMessage: directReach(gw, instanceName) },
-        (teamId, id) => bridgeClosed(instanceName, teamId, id),
-      );
+      const approved = options?.approvedOutside;
+      const target = approved
+        ? await approvedOutsideTarget(gw, approved)
+        : await resolveOutboundTarget(
+            gw,
+            boundChannelIds,
+            conversationId,
+            turnWorkspace(instanceName),
+            { refuseDirectMessage: directReach(gw, instanceName) },
+            (teamId, id) => bridgeClosed(instanceName, teamId, id),
+          );
       if ("error" in target) {
-        return target;
+        const { unbound } = target as RefusedTarget;
+        return unbound && options?.byAgent
+          ? outsidePostRequest(gw, { error: target.error, unbound })
+          : { error: target.error };
+      }
+      const byAgent = options?.byAgent === true;
+      if (byAgent && !approved) {
+        const elsewhere = sentElsewhere(instanceName, text, target.id);
+        if (elsewhere) return elsewhere;
       }
       const linked = await linkForTarget(gw, instanceName, target, {
-        text,
+        text: approved ? `${text}\n\n${APPROVED_OUTSIDE_LINE}` : text,
         ...(card ? { card } : {}),
       });
       if ("error" in linked) return linked;
@@ -10148,6 +10399,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           ...(post.replyText ? { replyText: post.replyText } : {}),
           ...(ts !== undefined ? { replyTs: ts } : {}),
         });
+        if (byAgent || approved) undeliveredPosts.delivered(instanceName, text);
         return {
           ok: true as const,
           conversationId: target.id,
@@ -10155,7 +10407,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           ...(attachmentError ? { attachmentError } : {}),
         };
       } catch (err) {
-        return sendFailure(err);
+        const failure = sendFailure(err);
+        if (byAgent && failure.refused)
+          undeliveredPosts.note(instanceName, text, target.id);
+        return failure;
       }
     },
 
@@ -10429,6 +10684,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               },
             );
       if ("error" in target) return target;
+      const postOnly = refusePostOnly(boundChannelIds, target.id, "reply");
+      if (postOnly) return postOnly;
       const bridged = await bridgeClosed(
         instanceName,
         target.teamId,
@@ -10692,6 +10949,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         },
       );
       if ("error" in target) return target;
+      const postOnly = refusePostOnly(boundChannelIds, target.id, "react");
+      if (postOnly) return postOnly;
 
       try {
         await gw.addReaction({
@@ -10851,6 +11110,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         },
       );
       if ("error" in target) return target;
+      const postOnly = refusePostOnly(
+        boundChannelIds,
+        target.id,
+        "describe_message_reactions",
+      );
+      if (postOnly) return postOnly;
 
       if (!(await hasScope(gw, target.teamId, "reactions:read")))
         return { error: SCOPE_WITHHELD_REACTIONS };
@@ -10925,6 +11190,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       const offered = owned
         ? { channel: owned.channelId }
         : readOfferedThread(instanceName, query.threadTs, bound);
+      const closed = offered
+        ? refusePostOnly(bound, offered.channel, "read_thread")
+        : null;
+      if (closed) return closed;
       if (!offered) {
         return {
           error:
@@ -11108,12 +11377,22 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     async startThread(instanceName: string, start: ThreadStart) {
       if (!start.text.trim())
         return { error: "nothing to send — start_thread needs text" };
+      const postOnly = refusePostOnly(
+        await channelRegistry.resolveSlackChannelsByInstance(instanceName),
+        start.conversationId,
+        "start_thread",
+      );
+      if (postOnly) return postOnly;
       const posted = await worker.postMessage(instanceName, start.text, {
         byAgent: true,
         conversationId: start.conversationId,
         ...(start.card ? { card: start.card } : {}),
       });
-      if ("error" in posted) return posted;
+      if ("error" in posted)
+        return {
+          error: posted.error,
+          ...(posted.refused ? { refused: posted.refused } : {}),
+        };
       if (posted.conversationId === undefined || posted.ts === undefined)
         return { error: "Slack did not say where the post landed" };
       const target = (
@@ -11246,8 +11525,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     },
 
     async fetchAttachment(instanceName: string, query: AttachmentQuery) {
-      const bound =
-        await channelRegistry.resolveSlackChannelsByInstance(instanceName);
+      const bound = (
+        await channelRegistry.resolveSlackChannelsByInstance(instanceName)
+      ).filter((c) => !c.postOnly);
       if (bound.length === 0) return { error: "no channel connected" };
       const gw = await ensureGateway();
       if (!gw) return { error: "slack bot not running" };
