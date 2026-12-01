@@ -1,6 +1,6 @@
 # 2026.10.4 (2026-10-07) is under the 7-day floor: it builds pipx venvs on
 # mise's own Python, not whichever one uv finds. Floor passes 2026-10-14.
-min_version = "2026.11.5"
+min_version = "2026.11.14"
 monorepo_root = true
 
 [monorepo]
@@ -28,17 +28,17 @@ PLATFORM_REPO_ROOT = "{{config_root}}"
 # Each pin is the newest build of its tag that cleared the 7-day floor, timed
 # by publication (the Red Hat catalog's push_date) rather than the build label,
 # which issue #5291's tag-to-digest comparison ignores:
-#   core-runtime:latest   built 2026-10-25T06:02Z, eligible 2026-11-01T06:02Z
-# nodejs's tag names a build still under the floor (2026-10-29), so that pin
-# waits for the next run.
-base_image_api_server = "registry.access.redhat.com/hi/nodejs:26@sha256:c46573a1d159c05370bada02d6049f38fbdcfa6418c0868ad404f4b92743475c"
-base_image_controller = "registry.access.redhat.com/hi/core-runtime:latest@sha256:4163796d8b7f28021178093d31cb97c05336fd3f3a4d7006603a7fef29e997e7"
+#   nodejs:26             26.13.1-1795440895, built 2026-11-23T13:34Z
+#   core-runtime:latest   1795439072, built 2026-11-23T13:04Z
+# Both tags name newer builds still under the floor (2026-11-30, 2026-11-28).
+base_image_api_server = "registry.access.redhat.com/hi/nodejs:26@sha256:a50ee71ce52ad1430b85b99c6079cd820ed76dad1c2115cd529bb51a5a76aed2"
+base_image_controller = "registry.access.redhat.com/hi/core-runtime:latest@sha256:3f42474b6433b58659076dd80a96d93bb9b124aa3d79a244d1dbb0282fbe71e9"
 # Keycloak 26.8.2 (released 2026-11-05) fixes some thirty Keycloak CVEs and
-# the glibc and libgcc findings of the 26.8.1 build. Its image was rebuilt on
-# 2026-11-12T13:31Z, so this pin carries a dated exception to the 7-day floor
-# that ends 2026-11-19T13:31Z. Keycloak's own libraries (mariadb-java-client,
-# opentelemetry-api, guava) still wait on a newer upstream release.
-base_image_keycloak = "quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"
+# the glibc and libgcc findings of the 26.8.1 build. The pin is its
+# 2026-11-19T07:39Z rebuild, which carries the fixed java-21-openjdk. Keycloak's
+# own libraries (mariadb-java-client, opentelemetry-api, guava) still wait on a
+# newer upstream release.
+base_image_keycloak = "quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
 base_image_debian = "mirror.gcr.io/library/debian:trixie-slim"
 
 [deps.pnpm]
@@ -53,7 +53,7 @@ auto = true
 "conda:pigz" = "latest"
 "github:Boshen/cargo-shear" = "latest"
 # panache formats Markdown with semantic line breaks; config in panache.toml.
-"github:jolars/panache" = "3.17.2"
+"github:jolars/panache" = "3.19.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "latest"
 "go:honnef.co/go/tools/cmd/staticcheck" = "latest"
 "go:sigs.k8s.io/controller-tools/cmd/controller-gen" = "0.23.0"
@@ -64,9 +64,9 @@ gh = "latest"
 go = "1.27"
 gum = "latest"
 helm = "latest"
-# 2.4.0 (2026-10-29) is under the 7-day floor until 2026-11-05; 2.3.0 is the
+# 2.7.0 (2026-11-28) is under the 7-day floor until 2026-12-05; 2.6.0 is the
 # newest release past it. The check is check:actions.
-jactionlint = "2.5.0"
+jactionlint = "2.6.0"
 java = "temurin-25"
 jq = "latest"
 kubeconform = "latest"
@@ -94,7 +94,7 @@ uv = "latest"
 yq = "latest"
 # check:zizmor runs it beside jactionlint: the default profile leaves parts of
 # some zizmor audits out, the dynamic-matrix injection among them.
-zizmor = "1.32.0"
+zizmor = "1.33.1"
 
 # Cargo runs through mr boxington, which is what makes a build here restore the
 # crates another checkout or worktree already compiled. This is the wrapper
@@ -116,7 +116,7 @@ env = { MBX_CARGO_SHIM_MODE = "1" }
 # matrix.json's timestamps are not publish dates, so `/up` applies the 7-day
 # rule by hand. Mend builds no macos-x64 CLI.
 [tools."http:mend"]
-version = "26.10.1.6" # 26.10.1
+version = "26.10.2.6" # 26.10.2-hf2
 lazy = true
 lazy_bins = "mend"
 
