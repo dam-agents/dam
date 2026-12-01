@@ -326,3 +326,164 @@ func TestTheAnchorPassRetriesOnlyTheAgentsItReports(t *testing.T) {
 	}
 	assert.Equal(t, []string{agents[1].Name}, touched, "the retry round wrote an Agent it was not given")
 }
+
+// TEST_SCENARIO: cert-manager issues the envoy leaf Secret without the Agent label, and in CR mode the
+// TEST_SCENARIO: reconcile made the custom resource its owner. The pass must still find it by that owner and
+// TEST_SCENARIO: hand it to the anchor, or the contract release's delete would collect it.
+func TestTheAnchorPassAdoptsAnUnlabelledSecretByItsOwner(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	r, client := anchorPassReconciler(t, agents...)
+	namespace := r.config.Namespace
+	_, err := client.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: EnvoyLeafSecretName(agents[0].Name), Namespace: namespace, OwnerReferences: agentChildRefs(agents[0]),
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = client.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: "unrelated", Namespace: namespace,
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	retry, err := r.EnsureAnchors(ctx, func(string) {}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, retry)
+
+	secret, err := client.CoreV1().Secrets(namespace).Get(ctx, EnvoyLeafSecretName(agents[0].Name), metav1.GetOptions{})
+	require.NoError(t, err)
+	assertAnchorOwned(t, "the unlabelled leaf Secret", secret, agents[0])
+	unrelated, err := client.CoreV1().Secrets(namespace).Get(ctx, "unrelated", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, unrelated.OwnerReferences, "the pass adopted a Secret of no Agent")
+}
+
+// TEST_SCENARIO: The Agent is deleted and created again while the pass runs: its new reconcile creates a
+// TEST_SCENARIO: new anchor and adopts the StatefulSet before the pass writes, so the pass reads a 409. The pass
+// TEST_SCENARIO: must not write its listed anchor, which is gone, over the new one: it reports the Agent for a
+// TEST_SCENARIO: fresh round and the StatefulSet keeps the new anchor.
+func TestTheAnchorPassLeavesAChildOfARecreatedAgent(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	agent := agents[0]
+	r, client := anchorPassReconciler(t, agents...)
+	namespace := r.config.Namespace
+	createAgentChildren(t, client, namespace, agent)
+	listed, err := client.CoreV1().ConfigMaps(namespace).Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: anchorName(agent.Name), Namespace: namespace,
+			Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: agent.Name},
+		},
+		Data: map[string]string{anchorIncarnation: string(agent.UID)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	configMaps := corev1.SchemeGroupVersion.WithResource("configmaps")
+	statefulSets := appsv1.SchemeGroupVersion.WithResource("statefulsets")
+	newAnchor := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: anchorName(agent.Name), Namespace: namespace, UID: "anchor-of-the-new-agent",
+			Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: agent.Name},
+		},
+		Data: map[string]string{anchorIncarnation: "uid-of-the-new-agent"},
+	}
+	recreated := false
+	client.PrependReactor("update", "statefulsets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if recreated {
+			return false, nil, nil
+		}
+		recreated = true
+		require.NoError(t, client.Tracker().Delete(configMaps, namespace, listed.Name))
+		require.NoError(t, client.Tracker().Create(configMaps, newAnchor, namespace))
+		stored, err := client.Tracker().Get(statefulSets, namespace, agent.Name)
+		require.NoError(t, err)
+		statefulSet := stored.(*appsv1.StatefulSet)
+		statefulSet.OwnerReferences = []metav1.OwnerReference{anchorOwnerRef(newAnchor)}
+		require.NoError(t, client.Tracker().Update(statefulSets, statefulSet, namespace))
+		return true, nil, apierrors.NewConflict(statefulSets.GroupResource(), agent.Name, errors.New("the new Agent's reconcile wrote it first"))
+	})
+
+	retry, err := r.EnsureAnchors(ctx, func(string) {}, nil)
+	require.ErrorIs(t, err, errAnchorReplaced)
+	assert.Equal(t, []string{agent.Name}, retry)
+
+	statefulSet, err := client.AppsV1().StatefulSets(namespace).Get(ctx, agent.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Len(t, statefulSet.OwnerReferences, 1)
+	assert.Equal(t, newAnchor.UID, statefulSet.OwnerReferences[0].UID, "the pass handed a live child to an anchor that is gone")
+}
+
+// TEST_SCENARIO: A child still names the anchor of a previous incarnation, and the pass's anchor is the
+// TEST_SCENARIO: current one. The pass confirms that with one read of the anchor and takes the child over, as
+// TEST_SCENARIO: the reconcile would.
+func TestTheAnchorPassTakesAChildFromAPreviousAnchor(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	agent := agents[0]
+	r, client := anchorPassReconciler(t, agents...)
+	namespace := r.config.Namespace
+	_, err := client.AppsV1().StatefulSets(namespace).Create(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+		Name: agent.Name, Namespace: namespace, Labels: map[string]string{LabelAgent: agent.Name},
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "ConfigMap", Name: anchorName(agent.Name), UID: "anchor-of-a-previous-agent"}},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	client.ClearActions()
+	retry, err := r.EnsureAnchors(ctx, func(string) {}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, retry)
+	assert.Equal(t, 1, actionsByVerb(client)["get"], "the pass confirmed its anchor once")
+
+	statefulSet, err := client.AppsV1().StatefulSets(namespace).Get(ctx, agent.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assertAnchorOwned(t, "the StatefulSet", statefulSet, agent)
+}
+
+// TEST_SCENARIO: A write unrelated to ownership lands between the pass's list and its update, so the update
+// TEST_SCENARIO: reads a 409 and the child still names the custom resource. The pass must read that child again
+// TEST_SCENARIO: and adopt it with a second update, not take the conflict as done.
+func TestTheAnchorPassAdoptsAfterAnUnrelatedConflict(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	agent := agents[0]
+	r, client := anchorPassReconciler(t, agents...)
+	namespace := r.config.Namespace
+	createAgentChildren(t, client, namespace, agent)
+
+	statefulSets := appsv1.SchemeGroupVersion.WithResource("statefulsets")
+	conflicted := false
+	client.PrependReactor("update", "statefulsets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if conflicted {
+			return false, nil, nil
+		}
+		conflicted = true
+		stored, err := client.Tracker().Get(statefulSets, namespace, agent.Name)
+		require.NoError(t, err)
+		statefulSet := stored.(*appsv1.StatefulSet)
+		statefulSet.Annotations = map[string]string{"touched": "by an unrelated write"}
+		require.NoError(t, client.Tracker().Update(statefulSets, statefulSet, namespace))
+		return true, nil, apierrors.NewConflict(statefulSets.GroupResource(), agent.Name, errors.New("an unrelated write landed first"))
+	})
+
+	client.ClearActions()
+	retry, err := r.EnsureAnchors(ctx, func(string) {}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, retry)
+
+	var statefulSetGets, statefulSetUpdates int
+	for _, action := range client.Actions() {
+		if action.GetResource().Resource != "statefulsets" {
+			continue
+		}
+		switch action.GetVerb() {
+		case "get":
+			statefulSetGets++
+		case "update":
+			statefulSetUpdates++
+		}
+	}
+	assert.Equal(t, 1, statefulSetGets, "the pass did not read the conflicted child again")
+	assert.Equal(t, 2, statefulSetUpdates, "the pass did not write the adoption after the conflict")
+	statefulSet, err := client.AppsV1().StatefulSets(namespace).Get(ctx, agent.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assertAnchorOwned(t, "the StatefulSet", statefulSet, agent)
+	assert.Equal(t, "by an unrelated write", statefulSet.Annotations["touched"], "the adoption overwrote the unrelated write")
+}

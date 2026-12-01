@@ -2,7 +2,9 @@ package reconciler
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -37,13 +39,25 @@ type listedChild struct {
 	object metav1.Object
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: errAnchorReplaced marks a child that already names a newer anchor than the one
+// UNIT_BOUNDARY_DESCRIPTION: the pass listed: the Agent was deleted and created again while the pass ran.
+// UNIT_BOUNDARY_DESCRIPTION: Writing the listed anchor over it would hand a live child to an anchor that is
+// UNIT_BOUNDARY_DESCRIPTION: gone, and garbage collection would delete it, so the Agent is retried from fresh lists.
+var errAnchorReplaced = stderrors.New("the child names a newer anchor than the pass listed")
+
 // UNIT_BOUNDARY_DESCRIPTION: adopt moves one child under the anchor. A conflict means a reconcile wrote the same
 // UNIT_BOUNDARY_DESCRIPTION: object meanwhile, so that one child is read again and the pass stops as soon as the
-// UNIT_BOUNDARY_DESCRIPTION: write it lost no longer changes anything.
-func (c childKind) adopt(ctx context.Context, object metav1.Object, owner metav1.OwnerReference) error {
+// UNIT_BOUNDARY_DESCRIPTION: write it lost no longer changes anything. A child that names another anchor is
+// UNIT_BOUNDARY_DESCRIPTION: taken from it only once confirmAnchor shows the pass's anchor is still the current one.
+func (c childKind) adopt(ctx context.Context, object metav1.Object, owner metav1.OwnerReference, confirmAnchor func() error) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		if !needsAdoption(object.GetOwnerReferences(), owner) {
 			return nil
+		}
+		if namesAnotherAnchor(object.GetOwnerReferences(), owner) {
+			if err := confirmAnchor(); err != nil {
+				return err
+			}
 		}
 		object.SetOwnerReferences(adoptOwnerRefs(object.GetOwnerReferences(), owner))
 		err := c.update(ctx, object)
@@ -63,6 +77,31 @@ func (c childKind) adopt(ctx context.Context, object metav1.Object, owner metav1
 		object = fresh
 		return err
 	})
+}
+
+func namesAnotherAnchor(refs []metav1.OwnerReference, owner metav1.OwnerReference) bool {
+	return slices.ContainsFunc(refs, func(ref metav1.OwnerReference) bool {
+		return ref.Kind == "ConfigMap" && strings.HasSuffix(ref.Name, anchorSuffix) && ref.UID != owner.UID
+	})
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: childAgent names the Agent a listed object belongs to. The label is how the
+// UNIT_BOUNDARY_DESCRIPTION: reconcile marks what it renders, but cert-manager issues the envoy leaf Secret
+// UNIT_BOUNDARY_DESCRIPTION: without it, and that Secret still names the custom resource as its owner until it is
+// UNIT_BOUNDARY_DESCRIPTION: adopted, so an owner reference to the Agent or to an anchor counts as well.
+func childAgent(object metav1.Object) string {
+	if name := object.GetLabels()[LabelAgent]; name != "" {
+		return name
+	}
+	for _, ref := range object.GetOwnerReferences() {
+		if ref.Kind == agentGVK.Kind {
+			return ref.Name
+		}
+		if ref.Kind == "ConfigMap" && strings.HasSuffix(ref.Name, anchorSuffix) {
+			return strings.TrimSuffix(ref.Name, anchorSuffix)
+		}
+	}
+	return ""
 }
 
 func (r *AgentReconciler) childKinds() []childKind {
@@ -91,7 +130,7 @@ func typedChildKind[PT metav1.Object, L runtime.Object](kind string, client type
 	return childKind{
 		kind: kind,
 		list: func(ctx context.Context) ([]metav1.Object, error) {
-			typedList, err := client.List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
+			typedList, err := client.List(ctx, metav1.ListOptions{})
 			if err != nil {
 				return nil, err
 			}
@@ -131,7 +170,7 @@ func dynamicChildKind(kind string, client dynamic.ResourceInterface) childKind {
 	return childKind{
 		kind: kind,
 		list: func(ctx context.Context) ([]metav1.Object, error) {
-			list, err := client.List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
+			list, err := client.List(ctx, metav1.ListOptions{})
 			if err != nil {
 				if isNoMatch(err) {
 					return nil, nil

@@ -2,12 +2,18 @@ package agentstore
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 )
 
 const testMarker = "platform-agent-store"
@@ -90,5 +96,66 @@ func TestWaitForAbsorbReturnsAtOnceForAnotherRefusal(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Fatalf("WaitForAbsorb read the marker %d times, want 1", reads)
+	}
+}
+
+func hangingMarkerServer(t *testing.T, answers int) kubernetes.Interface {
+	t.Helper()
+	var served atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if int(served.Add(1)) > answers {
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(&corev1.ConfigMap{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+			ObjectMeta: metav1.ObjectMeta{Name: testMarker, Namespace: "default"},
+			Data:       map[string]string{MarkerKey: ModeCRD},
+		})
+	}))
+	t.Cleanup(server.Close)
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// TEST_SCENARIO: The marker answers once with crd, then every read hangs until its caller gives up. The
+// TEST_SCENARIO: bound must end the hanging read, not the startup probe, and return the marker last read,
+// TEST_SCENARIO: which the refusal still turns into today's exit.
+func TestWaitForAbsorbBoundsAHangingRead(t *testing.T) {
+	client := hangingMarkerServer(t, 1)
+
+	start := time.Now()
+	marker, err := WaitForAbsorb(context.Background(), client, "default", testMarker, ModePostgres, 200*time.Millisecond, 10*time.Millisecond)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("WaitForAbsorb returned %v, want the marker it last read", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("WaitForAbsorb returned after %s, long after its 200ms bound", elapsed)
+	}
+	if marker[MarkerKey] != ModeCRD {
+		t.Fatalf("WaitForAbsorb returned %v, want the marker it last read", marker)
+	}
+	if refusal := Refusal(ModePostgres, marker); refusal == "" {
+		t.Fatal("an unabsorbed store no longer refuses the postgres mode")
+	}
+}
+
+// TEST_SCENARIO: The very first marker read hangs. There is no marker to refuse on, so the bound must end
+// TEST_SCENARIO: the read with its error, which the caller exits on.
+func TestWaitForAbsorbFailsAFirstReadThatHangs(t *testing.T) {
+	client := hangingMarkerServer(t, 0)
+
+	start := time.Now()
+	_, err := WaitForAbsorb(context.Background(), client, "default", testMarker, ModePostgres, 200*time.Millisecond, 10*time.Millisecond)
+	if err == nil {
+		t.Fatal("WaitForAbsorb accepted a marker it never read")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("WaitForAbsorb returned after %s, long after its 200ms bound", elapsed)
 	}
 }

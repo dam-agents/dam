@@ -83,32 +83,34 @@ func ReadMarker(ctx context.Context, client kubernetes.Interface, namespace, nam
 	return marker.Data, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: WaitForAbsorb holds the controller's startup until the switch that writes the
-// UNIT_BOUNDARY_DESCRIPTION: marker has absorbed the custom resources, because a marker read in that window
-// UNIT_BOUNDARY_DESCRIPTION: is today's refusal of a store whose absorb is one command away. The bound keeps a
-// UNIT_BOUNDARY_DESCRIPTION: switch that never finishes a startup failure with today's message, under the
-// UNIT_BOUNDARY_DESCRIPTION: startup probe's own deadline.
+// UNIT_BOUNDARY_DESCRIPTION: WaitForAbsorb holds the controller's startup until the switch has absorbed the
+// UNIT_BOUNDARY_DESCRIPTION: custom resources, because the switch rolls the api-server and the controller
+// UNIT_BOUNDARY_DESCRIPTION: independently and an exit hands the restart to Kubernetes' backoff. Only that refusal
+// UNIT_BOUNDARY_DESCRIPTION: waits. The bound covers the reads too, so a marker read that hangs ends at the bound,
+// UNIT_BOUNDARY_DESCRIPTION: inside the startup probe's deadline: with the last marker read, which the caller
+// UNIT_BOUNDARY_DESCRIPTION: refuses with today's message, or with the read's error when no read answered.
 func WaitForAbsorb(ctx context.Context, client kubernetes.Interface, namespace, name, mode string, bound, interval time.Duration) (map[string]string, error) {
-	deadline := time.Now().Add(bound)
-	logged := false
-	for {
-		marker, err := ReadMarker(ctx, client, namespace, name)
+	waitCtx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	var last map[string]string
+	for attempt := 0; ; attempt++ {
+		marker, err := ReadMarker(waitCtx, client, namespace, name)
 		if err != nil {
-			return marker, err
+			if attempt > 0 && ctx.Err() == nil && waitCtx.Err() != nil {
+				return last, nil
+			}
+			return nil, err
 		}
+		last = marker
 		if !ReadsRows(mode) || !ReadsPostgres || marker[MarkerKey] == ModePostgres {
 			return marker, nil
 		}
-		if time.Now().After(deadline) {
-			return marker, nil
-		}
-		if !logged {
+		if attempt == 0 {
 			slog.Info("waiting for the switch to absorb the custom resources", "marker", name, "bound", bound)
-			logged = true
 		}
 		select {
-		case <-ctx.Done():
-			return marker, ctx.Err()
+		case <-waitCtx.Done():
+			return last, ctx.Err()
 		case <-time.After(interval):
 		}
 	}

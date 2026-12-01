@@ -295,7 +295,7 @@ func (r *AgentReconciler) EnsureAnchors(ctx context.Context, enqueue func(name s
 			return only, err
 		}
 		for _, object := range objects {
-			name := object.GetLabels()[LabelAgent]
+			name := childAgent(object)
 			if name == "" {
 				continue
 			}
@@ -359,9 +359,21 @@ func (r *AgentReconciler) EnsureAnchors(ctx context.Context, enqueue func(name s
 				failed(agent.Name, err)
 				return
 			}
+			confirmAnchor := func() error {
+				current, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, anchorName(agent.Name), metav1.GetOptions{})
+				switch {
+				case apierrors.IsNotFound(err):
+					return errAnchorReplaced
+				case err != nil:
+					return fmt.Errorf("confirming the anchor of %s: %w", agent.Name, err)
+				case current.UID != owner.UID:
+					return errAnchorReplaced
+				}
+				return nil
+			}
 			var adoptErrs []error
 			for _, child := range children[agent.Name] {
-				if err := child.adopt(ctx, child.object, owner); err != nil {
+				if err := child.adopt(ctx, child.object, owner, confirmAnchor); err != nil {
 					adoptErrs = append(adoptErrs, fmt.Errorf("adopting the %s %s: %w", child.kind, child.object.GetName(), err))
 				}
 			}
