@@ -28,7 +28,7 @@ description: |
   Allowed tools** — Check `allowedTools` as a set (see Reference B).
   Report missing entries and flag extra entries (don't remove extras — they may be project-specific).
 - [ ] **4.
-  Worktrees convention** — Check `.gitignore` includes `.worktrees/`.
+  Worktrees convention** — Check `CLAUDE.md`'s Worktrees section places worktrees beside the checkout (`<checkout>.worktrees/<name>`), not inside it, and that `.gitignore` covers a nested `.worktrees/`.
   Check `CLAUDE.md` for a Worktrees section (see Reference C).
 - [ ] **5.
   Architecture principles** — Check `CLAUDE.md` for a Separation of Concerns & DRY section (see Reference D).
@@ -88,7 +88,9 @@ description: |
 ```markdown
 ## Worktrees
 
-Use `.worktrees/` for git worktrees. Branch naming follows commit conventions (e.g., `feat/session-history`).
+Put git worktrees in a directory beside the checkout, not inside it: `<checkout>.worktrees/<name>`, e.g. `git worktree add "$(git rev-parse --show-toplevel).worktrees/<name>" -b feat/session-history`. Branch naming follows commit conventions (e.g., `feat/session-history`).
+A worktree nested in the checkout does not share the checkout's tool cache keys.
+An existing `.worktrees/<name>` moves with `git worktree move .worktrees/<name> "$(git rev-parse --show-toplevel).worktrees/<name>"`; keep `.worktrees/` in `.gitignore` for the ones not moved yet.
 
 ### Setup
 
