@@ -20,12 +20,12 @@ async function fetchStatus(
   agentId: string,
   url: string,
   timeoutMs?: number,
-): Promise<number> {
+): Promise<number | string> {
   try {
     return (await api.e2e.performFetch.mutate({ agentId, url, timeoutMs }))
       .status;
-  } catch {
-    return 0;
+  } catch (err) {
+    return String(err);
   }
 }
 

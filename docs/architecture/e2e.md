@@ -1,6 +1,6 @@
 # End-to-end suite
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 The **e2e suite** is the smoke test that proves an install works from outside the cluster: Playwright drives the web UI and the public API against a real k3s install, and a mock harness answers the Agents' turns.
 It is the only test that covers a change across the whole system — login through Keycloak, the mesh's policies, the api-server, the controller and an Agent behind it — so a full-suite run takes it twice, once per lane.
@@ -92,4 +92,9 @@ An Environment has 4 vCPUs and boots agent machines nested two levels deep, so `
 
 A CI runner and its cluster are gone once the job ends, so a failure has to explain itself in the job's own record.
 A tRPC call a spec makes that fails names its procedure, its HTTP status and the answer it got, because the api-server redacts an internal error to "internal server error" and the spec's stack names no call.
+A control call to the mock agent that the agent's runtime fails itself, as when the runtime shuts down under a held request, fails as a bad gateway with the runtime's own words, so the spec's failure says that the runtime went away instead of looking like a failure of the call.
 A failed run dumps the cluster's state into the job log, with every error line the api-server logged during the suite, since the server side of a 500 is there and nowhere else.
+The job log keeps only the last 200 lines of each pod, which the controller writes in seconds, so a failed run also writes the whole logs of the controller, the api-server, every pod of the agent namespace and ztunnel into the report artifact under `test-results/cluster-logs/`: one file per container, timestamped, at most 50000 lines each.
+A failed lane adds about 5 to 10 MB of text, 1 to 2 MB zipped.
+The e2e install turns on each gateway's access log (`controller.gatewayAccessLog`), which writes a line when a request ends, also when its client gave up.
+Those lines are evidence of how a request ended, not a trace of where it waited: an empty upstream local address says no upstream connection was made, an empty response duration says no upstream byte came back, and a request that never reached the gateway's HTTP layer leaves no line at all.
