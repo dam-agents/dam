@@ -53,8 +53,9 @@ export function uiAgents(world: World, pages: Pages): AgentsDriver {
       const page = await pages.of(person);
       await openHome(page);
       await agentCard(page, world.nameOf(name))
-        .getByRole("button", { name: "Agent settings" })
+        .getByRole("button", { name: "Agent actions" })
         .press("Enter");
+      await page.getByRole("menuitem", { name: "Agent settings" }).click();
       await page
         .getByRole("button", { name: "Delete", exact: true })
         .press("Enter");

@@ -47,7 +47,7 @@ function warmMarker(persona: Persona, index: number): string {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: a persona of the examples, signed in as an account of its own worker slot. Its first use in a worker accepts the Terms, stores the assistant off as the e2e suite's shared account does (01-auth.spec.ts), connects a model provider, which the web UI needs before it lets a person write to an Agent and which every Agent made afterwards gets as its default, and deletes every Agent but the warm ones its slot keeps across workers, so each example starts from an owner with nothing but what its Given steps make.
+ * UNIT_BOUNDARY_DESCRIPTION: a persona of the examples, signed in as an account of its own worker slot. Its first use in a worker accepts the Terms, takes away the assistant that accepting them makes, as the e2e suite does for its shared account, connects a model provider, which the web UI needs before it lets a person write to an Agent and which every Agent made afterwards gets as its default, and deletes every Agent but the warm ones its slot keeps across workers, so each example starts from an owner with nothing but what its Given steps make.
  */
 export async function preparePerson(
   persona: Persona,
@@ -58,7 +58,6 @@ export async function preparePerson(
   const api = apiFor(token);
   const terms = await api.terms.current.query();
   await api.terms.accept.mutate({ version: terms.version });
-  await api.features.setFlag.mutate({ feature: "dambledore", enabled: false });
   await leaveNoAssistant(api);
   if (
     !(await api.connections.list.query()).some(
