@@ -1,0 +1,118 @@
+package reconciler
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/yaml"
+)
+
+// TEST_OVERVIEW: an install can have every agent gateway write one JSON line per request to its stdout, with no OTel exporter; the e2e lanes do, so a failed run shows where a request stalled. The line must never carry a credential: it reads no header value but the method, the authority and the request ID, and the path without its query, where a presigned signature would sit.
+
+var accessLogOperators = map[string]bool{
+	"%START_TIME%":                        true,
+	"%REQ(:METHOD)%":                      true,
+	"%REQ(:AUTHORITY)%":                   true,
+	"%REQ_WITHOUT_QUERY(:PATH)%":          true,
+	"%RESPONSE_CODE%":                     true,
+	"%RESPONSE_FLAGS%":                    true,
+	"%RESPONSE_CODE_DETAILS%":             true,
+	"%DURATION%":                          true,
+	"%RESPONSE_DURATION%":                 true,
+	"%UPSTREAM_HOST%":                     true,
+	"%UPSTREAM_TRANSPORT_FAILURE_REASON%": true,
+	"%BYTES_RECEIVED%":                    true,
+	"%BYTES_SENT%":                        true,
+	"%REQ(X-REQUEST-ID)%":                 true,
+}
+
+var commandOperator = regexp.MustCompile(`%[A-Z_]+(\([^)]*\))?%`)
+
+func connectionManagers(v any, out *[]map[string]any) {
+	switch x := v.(type) {
+	case map[string]any:
+		if typ, _ := x["@type"].(string); strings.HasSuffix(typ, ".HttpConnectionManager") {
+			*out = append(*out, x)
+		}
+		for _, child := range x {
+			connectionManagers(child, out)
+		}
+	case []any:
+		for _, child := range x {
+			connectionManagers(child, out)
+		}
+	}
+}
+
+func assertEveryManagerLogsOnlySafeFields(t *testing.T, doc string) {
+	t.Helper()
+	var parsed any
+	require.NoError(t, yaml.Unmarshal([]byte(doc), &parsed))
+	var hcms []map[string]any
+	connectionManagers(parsed, &hcms)
+	egress := 0
+	for _, hcm := range hcms {
+		prefix, _ := hcm["stat_prefix"].(string)
+		loggers, _ := hcm["access_log"].([]any)
+		if !strings.HasPrefix(prefix, "agent_egress") && !strings.HasPrefix(prefix, "terminate_") && loggers == nil {
+			continue
+		}
+		egress++
+		var stdout []map[string]any
+		for _, l := range loggers {
+			logger := l.(map[string]any)
+			assert.NotEqual(t, "envoy.access_loggers.open_telemetry", logger["name"], "no exporter is configured, so nothing is sent to one")
+			if logger["name"] == "envoy.access_loggers.file" {
+				stdout = append(stdout, logger["typed_config"].(map[string]any))
+			}
+		}
+		require.Len(t, stdout, 1, "connection manager %s writes one line per request", prefix)
+		assert.Equal(t, "/dev/stdout", stdout[0]["path"])
+		format := stdout[0]["log_format"].(map[string]any)["json_format"].(map[string]any)
+		for field, value := range format {
+			for _, op := range commandOperator.FindAllString(value.(string), -1) {
+				assert.True(t, accessLogOperators[op], "field %s reads %s, which may carry a header value or a query string", field, op)
+			}
+		}
+	}
+	assert.Positive(t, egress, "the CONNECT listener and the intercepting chains are where a request can stall")
+}
+
+func TestGatewayAccessLog_AnAgentGatewayLogsEveryRequestWithoutHeaderValuesOrQueries(t *testing.T) {
+	cfg := *bootstrapTestCfg
+	cfg.GatewayAccessLog = true
+	chains := chainsFromSecrets([]corev1.Secret{signingSecret("platform-conn-cos", "conn-cos", "s3.example.cloud")}, nil)
+	chains = append(chains, credentialedChain("platform-conn-github", "api.github.com"))
+
+	got, err := renderEnvoyBootstrap("agent-7", "", &cfg, chains, false)
+	require.NoError(t, err)
+
+	assertEveryManagerLogsOnlySafeFields(t, got)
+	assert.Contains(t, got, "agent_id: agent-7")
+}
+
+func TestGatewayAccessLog_AnOwnerGatewayLogsEveryAgentsRequests(t *testing.T) {
+	cfg := *bootstrapTestCfg
+	cfg.GatewayAccessLog = true
+
+	got, err := renderOwnerGateway(ownerTestAgents(), &cfg, nil)
+	require.NoError(t, err)
+
+	assertEveryManagerLogsOnlySafeFields(t, got.LDS)
+	assert.Contains(t, got.LDS, "agent_id: agent-a")
+	assert.Contains(t, got.LDS, "agent_id: agent-b")
+}
+
+func TestGatewayAccessLog_TurningItOnOrOffRollsAnAgentGateway(t *testing.T) {
+	on := *bootstrapTestCfg
+	on.GatewayAccessLog = true
+
+	assert.NotEqual(t,
+		envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{}),
+		envoyGatewayRev(&on, nil, nil, gatewayChoices{}),
+		"an agent gateway's listeners are in its bootstrap, which Envoy reads only when the pod starts")
+}

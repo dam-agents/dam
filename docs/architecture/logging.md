@@ -1,6 +1,6 @@
 # Logging
 
-Last verified: 2026-11-20
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -89,7 +89,8 @@ The exporter target has its own knob, decoupled from the controller SDK's env: u
 Without the override, the controller falls back to its inherited `OTEL_*` environment (the BYO-collector case; see [observability — platform-service export](observability.md#platform-service-export)).
 Either way the controller **relays the effective `OTEL_*` environment** onto each gateway pod and resolves everything at render time — endpoint, `OTEL_EXPORTER_OTLP_PROTOCOL` (OTLP/gRPC or OTLP/HTTP), and `OTEL_TRACES_SAMPLER`/`_ARG` translated into Envoy's sampling config, none of which Envoy reads natively.
 Collector authentication is **transport-level** — the gateway reaches the collector over the ambient mesh (ztunnel mTLS), so no application-layer auth header is configured; the `OTEL_EXPORTER_OTLP_HEADERS` family is deliberately not relayed (Envoy can't consume it, and it may carry a credential).
-When no endpoint is present, the gateway emits nothing and behaves exactly as an uninstrumented platform.
+When no endpoint is present, the gateway emits nothing and behaves exactly as an uninstrumented platform, unless the install sets `controller.gatewayAccessLog`: then each gateway writes the same JSON access log line to stdout and exports nothing.
+The chart leaves it off; the e2e install turns it on, so a failed run shows where a request stalled.
 When one is, the gateway emits three signals: **traces** (the OpenTelemetry tracer on the outer egress listener), **access logs** (structured JSON on stdout, plus the same records exported over OTLP so they land in the telemetry backend beside every other platform service's logs — the api-server/controller fan-out posture), and **metrics** (an allowlisted subset of Envoy's stats over an OTLP/gRPC sink, flushed once a minute — the admin interface stays disabled, so this push sink is the only stats egress).
 The egress access log leaves out a successful agent OTLP export on the gateway's reserved telemetry path, which Claude Code posts once a second per signal; a failed one is logged like any other request (see [observability — agent export](observability.md#agent-export)).
 The filter keys on the route's name, which the agent cannot set, so no request can hide itself from the log.

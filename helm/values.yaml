@@ -2050,6 +2050,13 @@ controller:
   # pull-through cache, higher anonymous rate limits) — byte-identical to
   # envoyproxy/envoy:distroless-v1.40.2 (same manifest digest).
   envoyImage: mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2
+  # -- One JSON line per request on each agent gateway's stdout: method,
+  # authority, path without its query, status, response flags and details,
+  # upstream host, durations and bytes; never a header value. The e2e lanes
+  # turn it on so a failed run shows where a request stalled. Off here: an
+  # install with an OTel exporter already gets this line, and one without has
+  # nowhere to keep it.
+  gatewayAccessLog: false
   # -- PEM CA certificates every agent gateway trusts upstream, on top of the
   # public roots, and every agent trusts beside its gateway's CA, for the hosts
   # its gateway passes through untouched. The api-server trusts them too

@@ -21,10 +21,21 @@ const dummySignature = "e2e-dummy-signature";
 
 type EchoedHeaders = Record<string, string>;
 
-type Echo =
+type Answer =
   | { kind: "answered"; headers: EchoedHeaders }
   | { kind: "status"; status: number }
-  | { kind: "failed"; error: string; seconds: number };
+  | { kind: "failed"; error: string };
+
+type Echo = Answer & { seconds: number };
+
+const fetches: { startedAt: string; seconds: number; outcome: string }[] = [];
+
+test.afterEach(async () => {
+  await test.info().attach("fetches.json", {
+    body: JSON.stringify(fetches, null, 2),
+    contentType: "application/json",
+  });
+});
 
 function amzDate(): string {
   return new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
@@ -43,12 +54,11 @@ function signedWith(keyId: string): RegExp {
   );
 }
 
-async function fetchEcho(
+async function requestEcho(
   api: ApiClient,
   agentId: string,
   headers: Record<string, string>,
-): Promise<Echo> {
-  const started = Date.now();
+): Promise<Answer> {
   let answer: { status: number; body: string };
   try {
     answer = await api.e2e.performFetch.mutate({
@@ -60,7 +70,6 @@ async function fetchEcho(
     return {
       kind: "failed",
       error: err instanceof Error ? err.message : String(err),
-      seconds: (Date.now() - started) / 1000,
     };
   }
   if (answer.status !== 200) return { kind: "status", status: answer.status };
@@ -79,6 +88,30 @@ async function fetchEcho(
       ]),
     ),
   };
+}
+
+async function fetchEcho(
+  api: ApiClient,
+  agentId: string,
+  headers: Record<string, string>,
+): Promise<Echo> {
+  const started = new Date();
+  const answer = await requestEcho(api, agentId, headers);
+  const seconds = (Date.now() - started.getTime()) / 1000;
+  const outcome =
+    answer.kind === "failed"
+      ? `no answer: ${answer.error}`
+      : answer.kind === "status"
+        ? `status ${answer.status}`
+        : answer.headers.authorization === undefined
+          ? "no signature"
+          : `signed with ${answer.headers.authorization.match(/Credential=([^/]+)\//)?.[1]}`;
+  fetches.push({ startedAt: started.toISOString(), seconds, outcome });
+  if (seconds >= 5)
+    console.log(
+      `[21-s3-signing] a fetch started at ${started.toISOString()} took ${seconds.toFixed(1)} s: ${outcome}`,
+    );
+  return { ...answer, seconds };
 }
 
 function describeEcho(echo: Echo, keyId: string): string {
