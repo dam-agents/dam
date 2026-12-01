@@ -100,6 +100,7 @@ import {
 import type { RunResultStore } from "../../infrastructure/run-result-store.js";
 import type { UndeliveredPromptStore } from "../../infrastructure/undelivered-prompt-store.js";
 import type { TranscriptFiles } from "../../infrastructure/transcript-file-store.js";
+import { withTranscriptFile } from "./transcript-history.js";
 import type { ContinuedFromStore } from "../../infrastructure/continued-from-store.js";
 import type { ActiveTurnStore } from "../../infrastructure/active-turn-store.js";
 import type {
@@ -790,7 +791,17 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     log(msg) {
       deps.log?.(msg);
     },
-    historyProvider: deps.historyProvider,
+    historyProvider: deps.transcriptFiles
+      ? withTranscriptFile({
+          files: deps.transcriptFiles,
+          ...(deps.historyProvider && { inner: deps.historyProvider }),
+          pageBytes: logBytesCap,
+          unstored: (sessionId) =>
+            deps.sessionMetadata?.get(sessionId)?.unstored === true,
+          onSource: (sessionId, source) =>
+            transcript.fillSource(sessionId, source),
+        })
+      : deps.historyProvider,
     historyPageFrames: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
     onProviderServed(sessionId) {
       harnessColdSessions.add(sessionId);
@@ -2083,7 +2094,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     appliedSettings.delete(sessionId);
     autonomousTurns.end(sessionId);
     localCommandEchoes.end(sessionId);
-    transcript.forget(sessionId);
+    transcript.discard(sessionId);
     openToolCalls.delete(sessionId);
     generating.delete(sessionId);
     supersededEchoes.delete(sessionId);

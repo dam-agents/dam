@@ -21,7 +21,10 @@ interface SessionLog {
   truncated: boolean;
   before: string | null;
   metadata: CachedMetadata;
+  persist: "all" | "live" | "none";
 }
+
+export type FillSource = "file" | "whole" | "window";
 
 export type CachedMetadata =
   { cached: true; value: unknown; synthetic: boolean } | { cached: false };
@@ -79,6 +82,7 @@ export interface SessionTranscript {
     partial: boolean;
   };
   settle(sessionId: string): void;
+  fillSource(sessionId: string, source: FillSource): void;
   forget(sessionId: string): void;
   discard(sessionId: string): void;
   sessionCount(): number;
@@ -198,6 +202,7 @@ export function createSessionTranscript(
   deps: SessionTranscriptDeps,
 ): SessionTranscript {
   const sessionLogs = new Map<string, SessionLog>();
+  const pendingSources = new Map<string, FillSource>();
   const channelCursors = new Map<ClientChannel, Map<string, number>>();
 
   function getOrCreateLog(sessionId: string): SessionLog {
@@ -211,18 +216,34 @@ export function createSessionTranscript(
         truncated: false,
         before: null,
         metadata: { cached: false },
+        persist: "all",
       };
       sessionLogs.set(sessionId, log);
-      deps.files?.start(sessionId, log.generation);
+      const source = pendingSources.get(sessionId);
+      pendingSources.delete(sessionId);
+      if (source === "file") {
+        log.persist = "live";
+        deps.files?.resume(sessionId);
+      } else if (source === "window") {
+        log.persist = "none";
+        void deps.files?.remove(sessionId);
+      } else {
+        deps.files?.start(sessionId, log.generation);
+      }
     }
     return log;
   }
 
-  function appendToLog(sessionId: string, line: string): number {
+  function appendToLog(
+    sessionId: string,
+    line: string,
+    replayed = false,
+  ): number {
     const log = getOrCreateLog(sessionId);
     const bytes = line.length;
     const seq = log.nextSeq++;
-    deps.files?.append(sessionId, line);
+    if (log.persist === "all" || (log.persist === "live" && !replayed))
+      deps.files?.append(sessionId, line);
     log.entries.push({
       seq,
       line,
@@ -279,8 +300,9 @@ export function createSessionTranscript(
     sessionId: string,
     line: string,
     shouldSend: (channel: ClientChannel) => boolean,
+    replayed = false,
   ): void {
-    const seq = appendToLog(sessionId, line);
+    const seq = appendToLog(sessionId, line, replayed);
     const out = rewriteAuthError(line);
     for (const channel of deps.engagedChannelsFor(sessionId)) {
       if (!channel.isOpen()) continue;
@@ -311,7 +333,11 @@ export function createSessionTranscript(
     },
 
     appendReplay(sessionId, line) {
-      fanOut(sessionId, line, () => false);
+      fanOut(sessionId, line, () => false, true);
+    },
+
+    fillSource(sessionId, source) {
+      if (!sessionLogs.has(sessionId)) pendingSources.set(sessionId, source);
     },
 
     catchUp(channel, sessionId, opts) {

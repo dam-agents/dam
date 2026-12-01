@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, open, rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -46,6 +47,7 @@ export interface TranscriptReadLimits {
  */
 export interface TranscriptFiles {
   start(sessionId: string, epoch: string): void;
+  resume(sessionId: string): void;
   append(sessionId: string, line: string): void;
   flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
   close(sessionId: string): Promise<void>;
@@ -55,6 +57,7 @@ export interface TranscriptFiles {
     sessionId: string,
     limits: TranscriptReadLimits,
   ): Promise<TranscriptRead | null>;
+  readAll(sessionId: string): Promise<TranscriptRead | null>;
   readBefore(
     sessionId: string,
     position: number,
@@ -241,6 +244,29 @@ export function createTranscriptFileStore(opts: {
       });
     },
 
+    resume(sessionId) {
+      const path = pathOf(sessionId);
+      const state = stateOf(sessionId);
+      state.merger = createTranscriptMerger();
+      state.writable = path !== null;
+      if (!path) return;
+      void enqueue(sessionId, state, async () => {
+        await releaseHandle(state);
+        const probe = await open(path, "r").catch(() => null);
+        const header = probe ? await readHeader(probe) : null;
+        await probe?.close().catch(() => {});
+        if (header) {
+          state.handle = await open(path, "a");
+          return;
+        }
+        await mkdir(opts.dir, { recursive: true });
+        state.handle = await open(path, "w");
+        await state.handle.write(
+          `${JSON.stringify({ v: FORMAT_VERSION, epoch: randomUUID(), sessionId })}\n`,
+        );
+      });
+    },
+
     append(sessionId, line) {
       const state = states.get(sessionId);
       if (!state?.writable) return;
@@ -282,6 +308,13 @@ export function createTranscriptFileStore(opts: {
 
     readBefore(sessionId, position, limits) {
       return readBackwards(sessionId, position, limits);
+    },
+
+    readAll(sessionId) {
+      return readBackwards(sessionId, null, {
+        maxLines: Number.MAX_SAFE_INTEGER,
+        maxBytes: Number.MAX_SAFE_INTEGER,
+      });
     },
   };
 }

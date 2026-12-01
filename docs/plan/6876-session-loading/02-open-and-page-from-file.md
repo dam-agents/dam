@@ -5,6 +5,8 @@
 
 ## Context
 
+Delivered in two commits: **02a** (cold opens and pages from the file, through #6478's windowed provider; done) and **02b** (paging into the file once the in-memory log evicted its oldest part, #6508).
+
 The read half: a cold open fills the Session Transcript from the newest part of its file, with no provider and no harness, and "load older" pages from the file down to the first message, whatever memory evicted (#6508).
 A session with no valid file takes today's path, and what that path fills is written to a new file, so the next open reads the file (lazy backfill; nothing runs in the background).
 The harness is started only by the first prompt, which rehydrates it silently, for every harness as for Claude Code today.
