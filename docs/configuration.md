@@ -311,6 +311,10 @@ The key stays in the api-server: no agent machine holds it.
 The query text of each search that the agent's rule or its owner allowed goes to Tavily, and nothing else does.
 With no key, no agent gets the tool, and Web search control holds only the searches described in [Web search control](architecture/web-search-control.md).
 
+Each search is written to spend at `apiServer.webSearch.pricePerSearch` dollars.
+The default, `0.008`, is Tavily's public pay-as-you-go price of one basic search; set your plan's price per credit, or `0` to record the searches at no cost.
+The key has no quota per user: the searches count toward the owner's spend, and a spend limit does not stop a search.
+
 ## Development mode
 
 ```sh

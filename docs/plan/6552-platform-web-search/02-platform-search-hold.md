@@ -17,6 +17,7 @@ Read `modules/approvals/services/web-search-gate.ts` (lines 171–369) and `serv
 1. **Payload marker.**
    In `packages/api-server-api/src/modules/approvals/types.ts` (`WebSearchPayload`, line 95), add `platform?: true` with a comment that says what it means for a reader of the approval: the platform runs exactly this query, so there are no follow-up queries.
    Update the payload's Zod schema wherever `WebSearchPayload` is parsed (search for `refusedIn` in the approvals module and the repository).
+
 2. **The service.**
    New file `packages/api-server/src/modules/approvals/services/platform-search-hold.ts`.
 
@@ -49,18 +50,22 @@ Read `modules/approvals/services/web-search-gate.ts` (lines 171–369) and `serv
    8. Publish the in-chat prompt frame (`buildWebSearchSynthFrame`) and call `onWaiting`.
    9. `waitForVerdict` with `signal: AbortSignal.any([input.signal, AbortSignal.timeout(waitMs)])`, the row's `expiresAt`, and the gate's `release` and `tracked` options.
    10. Map the result: `allow` → `consumeAllowOnce` then allow; `hold-abandoned` → `waiting` when the wait cap ended it, and also when the client went away (the row stays pending either way); `hold-released` → refuse `released`; expired → refuse `expired` and emit `ApprovalResolved` as the gate does; otherwise refuse `denied`.
+
 3. **A late "Allow once".**
    `takeAllowOnce` (`services/allow-once.ts`) consumes a `web_search` allow-once only when the owner's allow-once outlives the client (Slack requests on).
    A platform search needs it always: the tool call that asked has usually returned "still waiting" before the owner answers.
    Extend `takeAllowOnce` so that the caller can ask for the `mcp_tool_call` behavior (consume while the approval's window has not ended) for a `web_search` shape, and pass that from this service only.
    The gate's behavior for a Messages search must not change.
    Check `consumeAllowOnce` in `approvals-repository.ts` for a type filter that needs the same extension.
+
 4. **Security log.**
    Write the same events as the gate, `web_search.hold` and `web_search.decision`, with `surface: "mcp"`, `target: "platform-search"`, and the gate's `detail` fields (`basis`, `route`, `joined`, `decidedBy`, …).
    Do not add the query or its hash to the log.
    If the gate's `log` helper can serve both, share it.
+
 5. **Composition.**
    In `modules/approvals/compose.ts` (`composeApprovalsSystem`, lines 166–237), build the service with the same `repo`, `bus`, `attendance`, `cardReach`, `waiters`, `releases`, `rules`, `sessions`, `holdSeconds` and `allowOnceOutlivesClient` the gate gets, and add it to the returned object as `platformSearchHold`.
+
 6. **Verdict writers.**
    `approvals-service.ts` (lines 295 and 376) writes the rule on "Always allow / deny" by approval type, so a platform approval needs no change there.
    Confirm it, and confirm the sweeper expires the row like any `web_search` approval.

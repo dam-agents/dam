@@ -603,6 +603,8 @@ spec:
               value: {{ .Values.environments.idleTimeout | quote }}
             - name: ENVIRONMENT_IDLE_TIMEOUT_MAX
               value: {{ .Values.environments.idleTimeoutMax | quote }}
+            - name: WEB_SEARCH_PRICE_PER_SEARCH
+              value: {{ dig "webSearch" "pricePerSearch" 0.008 .Values.apiServer | quote }}
             - name: SPEND_PRICE_OVERRIDES
               value: {{ (.Values.apiServer.spend | default dict).priceOverrides | default list | toJson | quote }}
             {{- $defaultUserCeilingUsd := (.Values.apiServer.spend | default dict).defaultUserCeilingUsd }}

@@ -1433,6 +1433,12 @@ apiServer:
     # provider on this one key, for every such agent, after the agent's rule
     # or its owner allowed the search. Leave empty and no agent gets the tool.
     apiKey: ""
+    # -- Price of one platform search in dollars, as each search is written
+    # to spend. The default is Tavily's public pay-as-you-go price of one
+    # basic search: one API credit at $0.008 (https://tavily.com/pricing, read
+    # 2026-12-01). Set your plan's price per credit here; 0 records the
+    # searches at no cost.
+    pricePerSearch: 0.008
   # -- Activity tracking saga: when enabled, the api-server captures user
   # logins and channel turns into the `activity_events` table for the
   # usage reporting endpoints. Disable to stop all writes (the read

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
 import { composeLoginTestimonialsModule } from "./modules/login-testimonials/index.js";
@@ -1857,6 +1858,7 @@ export async function bootstrap() {
     redis: sharedRedis,
     meter: metrics.getMeter("platform-apiserver"),
     priceOverrides: config.spendPriceOverrides,
+    platformSearchDollars: config.webSearchPricePerSearch,
     owners: {
       ownerOf: async (agentId) =>
         (await agentsRepo.resolveIdentity(agentId))?.owner ?? null,
@@ -3401,6 +3403,24 @@ export async function bootstrap() {
             if (!identity) return null;
             return createAgentWebSearch({
               provider: webSearchProvider,
+              recordSearch: ({ sessionId }) => {
+                void payerOf(agentId)
+                  .then((payer) =>
+                    spend.ingest.recordPlatformSearch({
+                      searchId: randomUUID(),
+                      agentId,
+                      payer,
+                      sessionId,
+                      at: new Date(),
+                    }),
+                  )
+                  .catch((err: unknown) => {
+                    getLogger().warn(
+                      { agentId, reason: formatError(err) },
+                      "web_search.spend_failed",
+                    );
+                  });
+              },
               gate: {
                 decide: (request) =>
                   platformSearchHold.decide({ agentId, identity, ...request }),

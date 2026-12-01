@@ -23,6 +23,7 @@ Read [`docs/architecture/spend-limits.md`](../../architecture/spend-limits.md) a
    - `helm/templates/apiserver/app.yaml`: env `WEB_SEARCH_PRICE_PER_SEARCH` beside `SPEND_PRICE_OVERRIDES` (line 599), a plain value (a price is not a secret).
    - `packages/api-server/src/config.ts`: `webSearchPricePerSearch`, parsed with the `dollarsSchema` the price overrides use (line 212), default the same list price.
      One constant for the default; Helm's default and the config default must agree, and the render check or a comment ties them.
+
 2. **The intake.**
    In `modules/spend/services/spend-ingest.ts`, add to `SpendIngest`:
 
@@ -39,13 +40,16 @@ Read [`docs/architecture/spend-limits.md`](../../architecture/spend-limits.md) a
      If a column forces a value, stop and tell the user what the options are.
    - Resolve the owner as `record` does (lines 229–232); with no owner, log `spend.record_without_owner` and return.
    - The payer is the agent's owner; a sub-agent's search is paid as its model calls are (follow how `record` gets `payer`).
+
 3. **Where a `platform-search` connection id shows up.**
    Search the spend read side (`infrastructure/spend-ledger.ts`, `packages/api-server-api/src/modules/spend/types.ts`, `packages/ui/src/modules/spend/components/`) for how `"unknown"` is labeled, and give `platform-search` a label ("Web search") in the same place.
    No new spend UI beyond that label.
+
 4. **The hook.**
    Wire `recordSearch` of slice 03's `createPlatformSearch` in `bootstrap.ts` to `spend.ingest.recordPlatformSearch`.
    Call it only after the provider answered with results (also an empty list): a refused, waiting or failed search costs nothing.
    A failed write is logged (`web_search.spend_failed`) and does not fail the tool call.
+
 5. **Limits.**
    A platform search is recorded, not checked: an owner who is over a spend limit can still search.
    This is the decision "no quota; record only"; state it in the docs slice.

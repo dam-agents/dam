@@ -1,6 +1,7 @@
 # Platform web search
 
-> Working plan — temporary, committed on the feature branch. Deleted once the feature ships.
+> Working plan — temporary, committed on the feature branch.
+> Deleted once the feature ships.
 
 **Issue:** https://github.com/dam-agents/dam/issues/6552
 
@@ -71,29 +72,29 @@ There is no quota.
 
 ### Contracts shared by the sub-issues
 
-| Thing | Value |
-|---|---|
-| Helm values | `apiServer.webSearch.apiKey` (default `""`), `apiServer.webSearch.pricePerSearch` (dollars, default = Tavily list price) |
-| Env on the api-server | `WEB_SEARCH_API_KEY` (from the credentials Secret), `WEB_SEARCH_PRICE_PER_SEARCH` |
-| Config | `webSearchApiKey: string \| null`, `webSearchPricePerSearch: number` |
-| Search port | `WebSearchProvider { search(query: string, signal: AbortSignal): Promise<WebSearchResult[]> }`, `WebSearchResult { title: string; url: string; snippet: string }` in `modules/web-search/domain/` |
-| Hold service | `PlatformSearchHold.decide(input): Promise<{ kind: "allow" } \| { kind: "refuse"; reason: WebSearchRefusalReason } \| { kind: "waiting" }>` in `modules/approvals/services/` |
-| Payload marker | `WebSearchPayload.platform?: true` in `packages/api-server-api/src/modules/approvals/types.ts` |
-| Approval key | `query:<sha256 of the query>`, the same shape the gate uses |
-| Tool | `web_search`, input `{ query: string }` (1–400 characters) |
-| Env on the agent machine | `PLATFORM_WEB_SEARCH_TOOL=1` when the control is on and the install has a key |
-| Spend entry | connection id constant `platform-search`, `webSearches: 1` |
+| Thing                    | Value                                                                                                                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Helm values              | `apiServer.webSearch.apiKey` (default `""`), `apiServer.webSearch.pricePerSearch` (dollars, default = Tavily list price)                                                                          |
+| Env on the api-server    | `WEB_SEARCH_API_KEY` (from the credentials Secret), `WEB_SEARCH_PRICE_PER_SEARCH`                                                                                                                 |
+| Config                   | `webSearchApiKey: string \| null`, `webSearchPricePerSearch: number`                                                                                                                              |
+| Search port              | `WebSearchProvider { search(query: string, signal: AbortSignal): Promise<WebSearchResult[]> }`, `WebSearchResult { title: string; url: string; snippet: string }` in `modules/web-search/domain/` |
+| Hold service             | `PlatformSearchHold.decide(input): Promise<{ kind: "allow" } \| { kind: "refuse"; reason: WebSearchRefusalReason } \| { kind: "waiting" }>` in `modules/approvals/services/`                      |
+| Payload marker           | `WebSearchPayload.platform?: true` in `packages/api-server-api/src/modules/approvals/types.ts`                                                                                                    |
+| Approval key             | `query:<sha256 of the query>`, the same shape the gate uses                                                                                                                                       |
+| Tool                     | `web_search`, input `{ query: string }` (1–400 characters)                                                                                                                                        |
+| Env on the agent machine | `PLATFORM_WEB_SEARCH_TOOL=1` when the control is on and the install has a key                                                                                                                     |
+| Spend entry              | connection id constant `platform-search`, `webSearches: 1`                                                                                                                                        |
 
 ## Sub-issues
 
-| #  | Title | Scope | Depends on |
-|----|-------|-------|------------|
-| 01 ✅ | Search key and Tavily client | Helm value, Secret, config, the `WebSearchProvider` port and its Tavily adapter | — |
-| 02 ✅ | Hold for a platform search | `PlatformSearchHold` in the approvals module: rule, allow once, shared hold decision, join, bounded wait | — |
-| 03 ✅ | The `web_search` tool | The tool handler, its registration per agent, composition, progress, refusal texts | 01, 02 |
-| 04 ✅ | Native search off with a key | Gateway refuses the Messages search with a key; `PLATFORM_WEB_SEARCH_TOOL`; Claude Code starts without WebSearch | 03 |
-| 05 | Spend for a platform search | Price config, one ledger entry per search | 03 |
-| 06 | Texts, docs, decision record, live checks | Settings card, approval copy without the follow-up note, architecture pages, ADR, harness checks | 03, 04, 05 |
+| #     | Title                                     | Scope                                                                                                            | Depends on |
+| ----- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------- |
+| 01 ✅ | Search key and Tavily client              | Helm value, Secret, config, the `WebSearchProvider` port and its Tavily adapter                                  | —          |
+| 02 ✅ | Hold for a platform search                | `PlatformSearchHold` in the approvals module: rule, allow once, shared hold decision, join, bounded wait         | —          |
+| 03 ✅ | The `web_search` tool                     | The tool handler, its registration per agent, composition, progress, refusal texts                               | 01, 02     |
+| 04 ✅ | Native search off with a key              | Gateway refuses the Messages search with a key; `PLATFORM_WEB_SEARCH_TOOL`; Claude Code starts without WebSearch | 03         |
+| 05 ✅ | Spend for a platform search               | Price config, one ledger entry per search                                                                        | 03         |
+| 06    | Texts, docs, decision record, live checks | Settings card, approval copy without the follow-up note, architecture pages, ADR, harness checks                 | 03, 04, 05 |
 
 ```mermaid
 graph LR
@@ -127,7 +128,8 @@ On a local install with a search key (the user puts the key into their local val
 
 1. Agent with the control off: its tool list has no `web_search` platform tool, and its harness searches as before.
 2. Turn the control on, rule "Ask each time".
-   In a Claude Code chat ask for a web search: the agent calls the platform tool, the chat and Home show "Allow this web search?" with the query and no sentence about more queries.
+   In a Claude Code chat ask for a web search: the agent calls the platform tool, the chat and Home show "Allow this web search?"
+   with the query and no sentence about more queries.
    "Allow once" returns results with titles and links.
 3. Ask again and do not answer for more than 4 minutes: the tool returns "still waiting", the agent calls again, and an answer then applies.
 4. "Always allow web search": the next search runs without asking.

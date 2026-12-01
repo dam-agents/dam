@@ -18,6 +18,7 @@ import { getLogger } from "./core/logger.js";
 import { durationToMinutesStrict } from "./duration.js";
 
 const DEFAULT_DELIVERY_CONCURRENCY = 256;
+const DEFAULT_WEB_SEARCH_PRICE_DOLLARS = 0.008;
 
 const adminAppSlugSchema = z
   .string()
@@ -393,6 +394,12 @@ const configSchema = z.object({
   uiRoot: z.string().default("./ui"),
   harnesses: harnessesSchema,
   spendPriceOverrides: spendPriceOverridesSchema,
+  // UNIT_BOUNDARY_DESCRIPTION: the dollars one platform search is written to spend at. The default is the search provider's public price of one basic search, the same number the chart's `apiServer.webSearch.pricePerSearch` defaults to.
+  webSearchPricePerSearch: z.coerce
+    .number()
+    .finite()
+    .nonnegative()
+    .default(DEFAULT_WEB_SEARCH_PRICE_DOLLARS),
   spendDefaultUserCeilingMicros: spendCeilingUsdTextSchema
     .nullable()
     .default(null),
@@ -632,6 +639,7 @@ export function loadConfig(): Config {
     uiRoot: process.env.UI_ROOT,
     harnesses: process.env.HARNESSES,
     spendPriceOverrides: process.env.SPEND_PRICE_OVERRIDES,
+    webSearchPricePerSearch: process.env.WEB_SEARCH_PRICE_PER_SEARCH,
     spendDefaultUserCeilingMicros: process.env.SPEND_DEFAULT_USER_CEILING_USD,
     starterKitsCatalogs: process.env.STARTER_KITS_CATALOGS,
     githubEnterpriseHost: process.env.GITHUB_ENTERPRISE_HOST,

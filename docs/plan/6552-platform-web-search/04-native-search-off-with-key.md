@@ -62,6 +62,7 @@ mise run check:comment-types
 
 Run the new launch test by its task name as well.
 
-Manual, on the local cluster with the user's agreement: with the control on and a key, ask Claude Code "Which web search tools do you have?" in a new chat; it names only the platform tool.
+Manual, on the local cluster with the user's agreement: with the control on and a key, ask Claude Code "Which web search tools do you have?"
+in a new chat; it names only the platform tool.
 
 The implementing agent runs this itself, then prints a short manual smoke-test guide so the user can confirm it by hand.

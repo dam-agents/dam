@@ -28,6 +28,7 @@ Apply `/typescript-engineering`.
    The web-search module must not import the approvals module's internals: declare the hold as a port in `modules/web-search/domain/` (or pass the function type) and wire the approvals service to it in `bootstrap.ts`.
    `recordSearch` is the spend hook of slice 05; leave it an optional dependency that nothing sets yet.
    A provider failure after an approved "Allow once" has used the approval up; that is accepted, and the failure text tells the agent to try again.
+
 2. **The tool.**
    New file `packages/api-server/src/modules/web-search/mcp-tools.ts`: `registerWebSearchTool(server, deps)`, in the style of `modules/approvals/mcp-tools.ts`.
    - Name `web_search`, input `{ query: z.string().trim().min(1).max(400) }`.
@@ -41,17 +42,20 @@ Apply `/typescript-engineering`.
    - `refused`: `errorResult` with a text per reason.
      Add tool-shaped texts beside `webSearchRefusalText` in `modules/approvals/domain/web-search-refusal.ts`, or reuse its per-reason sentences if they read correctly without "egress gateway"; one source for the per-reason sentences either way.
    - `failed`: `errorResult` — "The search service did not answer" / "refused the query" — with no provider text.
+
 3. **Per-agent registration.**
    In `mcp-endpoint.ts`:
    - Add an optional `webSearch?: { search(query, extra) … }` (or the narrow deps the tool needs) to `McpSessionDeps` (lines 218–264) and register the tool when it is set, beside the other module registrations (lines 1954–1980).
    - Add `webSearchFor?: (agentId: string, owner: string) => Promise<… | null>` to `MountMcpDeps` (lines 1997–2044) and resolve it in the per-request `Promise.all` (lines 2086–2141) with the same `.catch()` that logs and serves without the tool.
    - The session id comes from the session ref the endpoint already resolves (`sessions.byRef`, lines 1906–1923); a failed lookup gives `null`, and the hold then treats the run as not scheduled only if the gate does the same for a missing session id.
      Check the gate (`scheduledWebSearch` is passed only when a session id exists) and keep the two alike.
+
 4. **Composition.**
    - `apps/harness-api-server/app.ts`: add `webSearchFor` to `HarnessApiServerAppDeps` (lines 100–146) and pass it to `mountMcpRoutes` (lines 327–378).
    - `bootstrap.ts` (`harnessDeps`, about lines 3365–3400): when `webSearchProvider` is non-null, `webSearchFor` reads the agent's control with the reader the gate uses (`agentsRepo.get(agentId)?.spec.webSearchControl === true`, line 2575), resolves the identity with `egressIdentity.resolve(agentId)` (line 2549), and returns the tool's deps bound to `approvals.platformSearchHold` and the provider.
      With no provider it is `undefined`, so no agent gets the tool.
    - A sub-agent inherits the control (agents-service.ts:1639), so it gets the tool, and its approval names the parent as the gate's does.
+
 5. **Tests that exist.**
    `mcp-endpoint-stateless.test.ts` mounts the routes with fakes; extend its fakes only as far as the new optional dep needs.
 
