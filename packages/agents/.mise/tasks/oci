@@ -64,7 +64,12 @@ state="$cache/platform-agent-oci"
 work="$state/build"
 stage="$work/stage"
 runtime="$work/runtime"
-oci_out="${AGENT_OCI_OUT:-$state/out}"
+# A build's layouts are the checkout's own, keyed by its path as lima-build.sh
+# keys the VM's copy of it: a --no-tar caller reads them after the build released
+# its lock, and off Linux the host tars them out after the VM's build ended.
+outkey="$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
+oci_out="${AGENT_OCI_OUT:-$state/out/$outkey}"
+vm_out="platform-agent-oci/$outkey"
 
 build_runtime() {
   pnpm install --frozen-lockfile
@@ -642,10 +647,6 @@ build_apt_base() {
 # arch; elsewhere the Lima VM builds, and the tars are read out of its OCI
 # layouts.
 . .mise/lib/lima-build.sh
-# In the VM the layouts stay in the checkout's own directory, as its source copy
-# does: the build's lock ends with the build, before the host tars them out, so a
-# second checkout's build writes elsewhere.
-vm_out="platform-agent-oci/${LIMA_BUILD_SRC##*/}"
 build_in_vm() {
   # mise runs the arm64 node it installs, which links libatomic. jq reads the
   # OCI manifests, and the Debian cloud images carry none.
@@ -656,6 +657,19 @@ layout() {
   if [ "$(uname -s)" = Linux ]; then tar -C "$oci_out/$1" -c $(ls -A "$oci_out/$1")
   else limactl shell --workdir / "$LIMA_BUILD_VM" sh -c 'cd ~/"$1"/"$2" && tar -c $(ls -A)' _ "$vm_out" "$1"; fi
 }
+
+# One oci run at a time on this host: --lock, --warm and a build all write
+# $state's stage, runtime, tool layers, apt base and layouts, so a second run
+# deleted the first's stage and shipped its image. Off Linux the VM's oci run
+# takes the lock, in the same place; --lock on macOS writes the host's stage
+# unlocked, which that host has no flock for. fd 9 is inherited, so a build's
+# processes hold the lock until the last of them exits, and the kernel drops it
+# then, a killed build's included.
+if [ "$(uname -s)" = Linux ]; then
+  mkdir -p "$cache"
+  exec 9>"$state.lock"
+  flock -n 9 || { echo "waiting for another agent image build to release $state.lock" >&2; flock 9; }
+fi
 
 if [ "$lock" = true ]; then lock_mise; exit; fi
 if [ "$warm" = true ]; then
@@ -668,15 +682,6 @@ for a in ${named[@]+"${named[@]}"}; do reused "$a" || todo+=("$a"); done
 if [ ${#todo[@]} -gt 0 ]; then
   echo "⚒ build ${todo[*]}"
   if [ "$(uname -s)" = Linux ]; then
-    # Every build writes the same stage, runtime, tool layers, apt base and
-    # $oci_out under $state, so two worktrees' builds deleted each other's stage
-    # and shipped each other's image; one at a time. Off Linux the VM's build
-    # takes the lock, in the same place. flock is util-linux's, and goes with
-    # this process, a killed build's included.
-    # Ceiling: --lock and --warm write the same state and take no lock.
-    mkdir -p "$cache"
-    exec 9>"$state.lock"
-    flock -n 9 || { echo "waiting for another agent image build to release $state.lock" >&2; flock 9; }
     build_runtime
     build_apt_base
     # The default image first, once: every other image is packed onto it. One
