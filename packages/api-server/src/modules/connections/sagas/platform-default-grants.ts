@@ -22,7 +22,9 @@ interface ListedAgent {
  */
 export async function grantPlatformDefaults(
   agents: () => Promise<readonly ListedAgent[]>,
-  serviceFor: (owner: string) => ManagedProviderConnections,
+  serviceFor: (
+    owner: string,
+  ) => Pick<ManagedProviderConnections, "grantPlatformDefaults">,
 ): Promise<number> {
   const byOwner = new Map<string, string[]>();
   for (const agent of await agents()) {

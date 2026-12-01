@@ -26,8 +26,6 @@ describe("the pass over Agents made before the default", () => {
         agent("orphan", undefined),
       ],
       (owner) => ({
-        reconcileManagedConnections: async () => {},
-        forgetAgentDerived: async () => {},
         grantPlatformDefaults: async (ids) => {
           asked.set(owner, ids);
           return owner === "bob" ? null : { granted: ids.length, failed: 0 };
@@ -49,8 +47,6 @@ describe("the pass over Agents made before the default", () => {
     const granted = await grantPlatformDefaults(
       async () => [agent("a1", "alice"), agent("b1", "bob")],
       (owner) => ({
-        reconcileManagedConnections: async () => {},
-        forgetAgentDerived: async () => {},
         grantPlatformDefaults:
           owner === "alice"
             ? async () => {
