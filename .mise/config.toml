@@ -68,6 +68,10 @@ jactionlint = "2.5.0"
 java = "temurin-25"
 jq = "latest"
 kubeconform = "latest"
+# The cluster, e2e and db-test tasks call it against the k3s the Lima configs pin
+# (v1.37.2), and kubectl must be within one minor of its server. Without this pin
+# the host's global config decided it, and CI the runner image.
+kubectl = "latest"
 lima = "latest"
 maven = "latest"
 # Caches Cargo builds across checkouts and worktrees; the wrapper below is what
