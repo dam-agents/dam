@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 
-const PATCHED_VERSION = "0.0.34";
+const PATCHED_VERSION = "0.0.35";
 const UPSTREAM_GAPS =
   "pi-acp keeps concurrent sessions apart (https://github.com/svkozak/pi-acp/issues/152), " +
   "replays a loaded session without its thinking or its tool calls' arguments " +
