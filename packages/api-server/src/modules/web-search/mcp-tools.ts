@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { match } from "ts-pattern";
 import { z } from "zod";
 import {
   errorResult,
@@ -116,16 +117,12 @@ export function registerWebSearchTool(
             waitMs,
             signal,
           });
-          switch (outcome.kind) {
-            case "results":
-              return json({ results: outcome.results });
-            case "waiting":
-              return textResult(STILL_WAITING);
-            case "refused":
-              return errorResult(outcome.text);
-            case "failed":
-              return errorResult(FAILED[outcome.cause]);
-          }
+          return match(outcome)
+            .with({ kind: "results" }, ({ results }) => json({ results }))
+            .with({ kind: "waiting" }, () => textResult(STILL_WAITING))
+            .with({ kind: "refused" }, ({ text }) => errorResult(text))
+            .with({ kind: "failed" }, ({ cause }) => errorResult(FAILED[cause]))
+            .exhaustive();
         } finally {
           clearInterval(heartbeat);
         }

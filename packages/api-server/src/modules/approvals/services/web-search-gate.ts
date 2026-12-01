@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { createHash } from "node:crypto";
 import { securityLog } from "../../../core/security-log.js";
 import {
@@ -12,6 +13,7 @@ import {
   refusedWebSearch,
   unreadableBodyRefusal,
   type WebSearchRefusal,
+  type WebSearchRefusalReason,
 } from "../domain/web-search-refusal.js";
 import { decodedUtf8 } from "../domain/check-body.js";
 import {
@@ -165,17 +167,23 @@ export function createWebSearchGate(
           log(level, input, fields);
         },
       });
-      if (outcome.kind === "allow") return PASS;
-      return {
+      const refuse = (
+        reason: WebSearchRefusalReason,
+      ): WebSearchGateOutcome => ({
         pass: false,
         response: refusedWebSearch({
           endpoint,
           stream: request.stream,
           model: request.model,
           query,
-          reason: outcome.kind === "waiting" ? "denied" : outcome.reason,
+          reason,
         }),
-      };
+      });
+      return match(outcome)
+        .with({ kind: "allow" }, () => PASS)
+        .with({ kind: "refuse" }, ({ reason }) => refuse(reason))
+        .with({ kind: "waiting" }, () => refuse("denied"))
+        .exhaustive();
     },
   };
 }

@@ -1,9 +1,13 @@
+import { match } from "ts-pattern";
 import {
   type WebSearchProvider,
   WebSearchProviderError,
   type WebSearchProviderFailure,
   type WebSearchResult,
 } from "../domain/search-provider.js";
+
+export const UNKNOWN_SEARCHING_AGENT =
+  "The platform could not tell which agent is searching, so the search did not run. Try again in a moment.";
 
 export type SearchDecision =
   | { readonly kind: "allow" }
@@ -41,21 +45,27 @@ export function createAgentWebSearch(deps: {
   return {
     async search(request) {
       const decision = await deps.gate.decide(request);
-      if (decision.kind === "waiting") return decision;
-      if (decision.kind === "refuse")
-        return { kind: "refused", text: decision.text };
-      try {
-        const results = await deps.provider.search(
-          request.query,
-          request.signal,
-        );
-        deps.recordSearch?.({ sessionId: request.sessionId });
-        return { kind: "results", results };
-      } catch (err) {
-        if (err instanceof WebSearchProviderError)
-          return { kind: "failed", cause: err.kind };
-        throw err;
-      }
+      return match(decision)
+        .with({ kind: "waiting" }, (waiting) => waiting)
+        .with({ kind: "refuse" }, ({ text }): PlatformSearchOutcome => ({
+          kind: "refused",
+          text,
+        }))
+        .with({ kind: "allow" }, async (): Promise<PlatformSearchOutcome> => {
+          try {
+            const results = await deps.provider.search(
+              request.query,
+              request.signal,
+            );
+            deps.recordSearch?.({ sessionId: request.sessionId });
+            return { kind: "results", results };
+          } catch (err) {
+            if (err instanceof WebSearchProviderError)
+              return { kind: "failed", cause: err.kind };
+            throw err;
+          }
+        })
+        .exhaustive();
     },
   };
 }

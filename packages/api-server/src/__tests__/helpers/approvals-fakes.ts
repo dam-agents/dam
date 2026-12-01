@@ -92,6 +92,23 @@ export function makeFakeApprovalsRepo(): FakeRepo {
       row.deliveredAt = new Date();
       return row.id;
     },
+    consumeDenyOnce: async ({ agentId, key }) => {
+      const row = rows
+        .filter(
+          (r) =>
+            r.status === "resolved" &&
+            r.verdict === "deny_once" &&
+            r.deliveredAt === null &&
+            r.agentId === agentId &&
+            r.payload.kind === "web_search" &&
+            r.payload.key === key &&
+            r.expiresAt > new Date(),
+        )
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+      if (!row) return null;
+      row.deliveredAt = new Date();
+      return row.id;
+    },
     findActivePendingExtAuthz: async ({
       agentId,
       host,

@@ -1972,6 +1972,8 @@ export function createMcpSession(
           { ref },
           { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
         );
+        if (sessionId === null)
+          throw new Error("the runtime knows no Session for this reference");
         return sessionId;
       },
       ...(deps.requestSignal ? { requestSignal: deps.requestSignal } : {}),

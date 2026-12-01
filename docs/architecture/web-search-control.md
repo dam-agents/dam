@@ -72,6 +72,9 @@ A tool call cannot wait as long as an approval stays open, because its request m
 The call waits at most four minutes, with a progress notification every twenty seconds to a client that asked for one, and then answers that the search still waits and that the agent may call again with the same query.
 The approval stays open for the rest of its hold window, and a call with the same query joins it.
 An "Allow once" given while no call waits is used by the next call with that query, until the approval's expiry, for every owner.
+A "Deny" given then refuses the next call with that query, without a new approval.
+One "Allow once" runs one search: of two calls that waited on the same approval, the second is told that the search still waits, and its next call asks again.
+A call that joins an approval sends no second in-session prompt.
 The approval is marked as a platform search: the platform runs exactly the query shown, so its views leave out the sentence about more queries.
 
 On such an install, the gate holds no search.
@@ -139,6 +142,8 @@ A failure of the search provider is a failed tool call in the platform's own wor
 - A Claude Code process started another way than through the platform's two launch scripts keeps the built-in search in the same way.
 - The search key has no quota: a platform search is written to spend, and no spend limit stops one.
 - A provider failure after an "Allow once" has used that answer up, so the next call asks the owner again.
+- While the owner has not answered, the agent's calls come and go, so a Slack card says in turn that the agent waits and that it went on without the search.
+- An agent whose platform MCP server is missing from a session has no search in it: the built-in one is off and the gate refuses it.
 - A harness that is not Claude Code or Codex gets the platform's tool like any platform tool; whether it also has a search of its own depends on the harness.
 - It covers the model calls of the agent's model-provider Connections; a model API the agent reaches with a key of its own, through an egress rule, is governed by that rule alone.
 - Reading every body costs the agent's model calls a buffer and a parse in the api-server, which is why the setting is off by default.

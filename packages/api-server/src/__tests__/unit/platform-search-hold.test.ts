@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the decision about a call of the platform's own search tool. It is the web search decision of the gateway in a tool's shape: the agent's web search rule answers without asking, an open child with no rule is refused, a scheduled run and a channel turn nobody attends are refused at once, and anything else waits as a web search approval marked as a platform search. A tool call cannot wait as long as an approval stays open, so the wait stops at its cap with "waiting" and leaves the approval open; a call with the same query joins it, and an approve once the owner gives after the call returned lets exactly one later call through, until the approval's expiry. The security log names the decision and never the query.
+// TEST_OVERVIEW: the decision about a call of the platform's own search tool. It is the web search decision of the gateway in a tool's shape: the agent's web search rule answers without asking, an open child with no rule is refused, a scheduled run and a channel turn nobody attends are refused at once, and anything else waits as a web search approval marked as a platform search. A tool call cannot wait as long as an approval stays open, so the wait stops at its cap with "waiting" and leaves the approval open; a call with the same query joins it, and an approve once the owner gives after the call returned lets exactly one later call through, until the approval's expiry, and a deny once given then refuses the next call without asking again. The security log names the decision and never the query.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlatformSearchHold } from "../../modules/approvals/services/platform-search-hold.js";
 import * as securityLogModule from "../../core/security-log.js";
@@ -173,6 +173,80 @@ describe("the hold of a platform search", () => {
     void w.search("dam agents");
     await flushMicrotasks();
     expect(w.repo.inserts).toBe(2);
+  });
+
+  // TEST_SCENARIO: the owner denies after the call returned "waiting". The next call with that query reads the deny and is refused without a new approval, so the owner is not asked again for the search they just denied; the call after that asks again, as after any deny of one search.
+  it("tells the next call about a deny given after the wait ended", async () => {
+    const w = world();
+    const first = w.search("dam agents");
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    await first;
+
+    w.answer("deny_once");
+
+    expect(await w.search("dam agents")).toMatchObject({
+      kind: "refuse",
+      reason: "denied",
+    });
+    expect(w.repo.inserts).toBe(1);
+
+    void w.search("dam agents");
+    await flushMicrotasks();
+    expect(w.repo.inserts).toBe(2);
+  });
+
+  // TEST_SCENARIO: a deny that a waiting call received is used up by that call, so it does not also refuse the next call with the same query without asking.
+  it("does not carry a deny that a waiting call received over to the next call", async () => {
+    const w = world();
+    const inflight = w.search("dam agents");
+    await flushMicrotasks();
+    w.answer("deny_once");
+    await inflight;
+
+    void w.search("dam agents");
+    await flushMicrotasks();
+    expect(w.repo.inserts).toBe(2);
+  });
+
+  // TEST_SCENARIO: two calls with the same query wait on one approval. One approve once runs one search: the first call is allowed, the second is told the search still waits, and its next call asks the owner again. An always allow lets both through, because it is a rule and not one answer.
+  it("lets one approve once run one of two calls that waited together", async () => {
+    const w = world();
+    const first = w.search("dam agents");
+    await flushMicrotasks();
+    const second = w.search("dam agents");
+    await flushMicrotasks();
+    expect(w.repo.inserts).toBe(1);
+
+    w.answer("allow_once");
+
+    expect([await first, await second].map((o) => o.kind).sort()).toEqual([
+      "allow",
+      "waiting",
+    ]);
+
+    const always = world();
+    const a = always.search("dam agents");
+    await flushMicrotasks();
+    const b = always.search("dam agents");
+    await flushMicrotasks();
+    always.answer("allow");
+    expect([await a, await b].map((o) => o.kind)).toEqual(["allow", "allow"]);
+  });
+
+  // TEST_SCENARIO: a call that joins a waiting approval sends no second in-session prompt, so an owner who takes a while does not get the same prompt again each time the agent calls again.
+  it("sends the in-session prompt once for an approval that calls keep joining", async () => {
+    const w = world();
+    const first = w.search("dam agents");
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    await first;
+    void w.search("dam agents");
+    await flushMicrotasks();
+
+    expect(
+      w.bus.publishes.filter((p) => p.channel === "inject:agent-1"),
+    ).toHaveLength(1);
   });
 
   // TEST_SCENARIO: an approve once is good until its approval's expiry and no longer: a call after the hold window files a new approval.

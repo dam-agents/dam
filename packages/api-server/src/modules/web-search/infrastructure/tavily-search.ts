@@ -81,7 +81,8 @@ export function createTavilySearch({
           }),
           signal: AbortSignal.any([signal, timeout]),
         });
-        body = res.ok ? await res.json() : null;
+        if (res.ok) body = await res.json();
+        else await res.body?.cancel();
       } catch (err) {
         if (signal.aborted) throw err;
         throw failed(timeout.aborted ? "timeout" : "unavailable", null);
