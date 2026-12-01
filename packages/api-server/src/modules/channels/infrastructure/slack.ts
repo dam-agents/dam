@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { avatarCharacter, SLACK_EMOJI_INDEX } from "api-server-api/avatar/svg";
-import type { TtlStore } from "../../../core/ttl-store.js";
+import {
+  createMemoryTtlStore,
+  type TtlStore,
+} from "../../../core/ttl-store.js";
 import { createTtlMap, type TtlMap } from "../../../core/ttl-map.js";
 import {
   annotateSpan,
@@ -1215,6 +1218,30 @@ export interface SlackDmBridgePort {
   >;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The one thing the worker asks the DM Bridge that
+ * the Bridge did not do before: a person who writes in a DM nothing answers yet
+ * is paired with their own assistant when the install trusts that workspace and
+ * Slack's own record of the owner's verified mailbox names the person who
+ * wrote. The mailbox comes from Slack, and the Bridge re-derives it there rather
+ * than trusting this caller for it, so a wrong one pairs nobody.
+ */
+export type SlackDmPairingPort = (input: {
+  teamId: SlackWorkspace;
+  dmChannelId: string;
+  slackUserId: string;
+  email: string;
+}) => Promise<{ agentId: string } | null>;
+
+/** UNIT_BOUNDARY_DESCRIPTION: one message a person sent into a DM that answers
+ *  nothing yet, kept with its own send time so the turn the assistant runs for
+ *  it reads as the message the person actually sent. */
+export interface SlackPendingDmMessage {
+  text: string;
+  ts: string;
+  slackUserId: string;
+}
+
 export interface SlackOAuthPending {
   slackUserId: string;
   channelId: string;
@@ -1632,6 +1659,16 @@ export type SlackWorkerDeps = {
    * unbind leaves behind — the threads that Agent's Sessions owned there and
    * the email pairing that put them there. */
   dmBridges?: SlackDmBridgePort;
+  /* UNIT_BOUNDARY_DESCRIPTION: what a person wrote in a DM before it was
+   * connected to anything, so the assistant they just connected answers it
+   * instead of greeting an empty conversation. Kept where every replica reads
+   * it, because the sign-in finishes on whichever replica answers the browser. */
+  pendingDmMessages?: TtlStore<SlackPendingDmMessage[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the DM Bridge pairing a DM nothing answers yet,
+   * by the mailbox Slack reports for the person who wrote there. Null is the
+   * ordinary answer: the workspace is not trusted, the mailbox matches no
+   * owner, or that person already released this DM. */
+  dmPairing?: SlackDmPairingPort;
   setSlackChannelAmbient: (
     agentId: string,
     slackChannelId: string,
@@ -1691,6 +1728,17 @@ const BRIDGE_CLOSED_COPY =
 const BRIDGE_UNKNOWN_COPY =
   "Could not check whether this conversation still reaches the agent, so nothing was sent.";
 
+/* UNIT_BOUNDARY_DESCRIPTION: how long a message written into a DM that answers
+ * nothing is kept for the answer it is about to get: the sign-in it waits for
+ * expires in ten minutes, so nothing can be handed over later than that. */
+const PENDING_DM_TTL_MS = 10 * 60 * 1000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: how many messages a person can write into an
+ * unconnected DM and still have answered by the assistant they connect: the
+ * newest few, so a paste of many lines cannot become a queue the assistant
+ * answers one by one. */
+const PENDING_DM_MAX = 5;
+
 export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   const {
     makeAcpClient,
@@ -1705,6 +1753,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     channelRegistry,
     unbindSlackChannel,
     dmBridges,
+    pendingDmMessages = createMemoryTtlStore<SlackPendingDmMessage[]>(
+      PENDING_DM_TTL_MS,
+    ),
+    dmPairing,
     setSlackChannelAmbient,
     setSlackChannelHistory,
     agentsFor,
