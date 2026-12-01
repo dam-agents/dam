@@ -69,3 +69,19 @@ export function bindErrorCopy(
       };
   }
 }
+
+export type OnboardStep = "waiting" | "binding" | "done" | "picker";
+
+/* UNIT_BOUNDARY_DESCRIPTION: where a page opened from a DM's "Get started" stands. It binds the person's assistant as soon as the assistant is ready; one already in that DM counts as done; a person without an assistant in time, or a bind that failed otherwise, gets the ordinary picker on the same link. */
+export function onboardStep(input: {
+  assistantReady: boolean;
+  timedOut: boolean;
+  bind: "idle" | "pending" | "success" | "error";
+  bindErrorCode: string | undefined;
+}): OnboardStep {
+  if (input.bind === "success") return "done";
+  if (input.bind === "error")
+    return input.bindErrorCode === "CONFLICT" ? "done" : "picker";
+  if (input.bind === "pending" || input.assistantReady) return "binding";
+  return input.timedOut ? "picker" : "waiting";
+}

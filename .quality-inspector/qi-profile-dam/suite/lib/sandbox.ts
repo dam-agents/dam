@@ -197,7 +197,7 @@ export class SlackNotLinked extends Error {
   constructor() {
     super(
       'blocked — the signed-in DAM account has no linked Slack account, so the channel picker lists no channel; ' +
-        'a person links it only with /dam login or /dam bind typed in Slack, which a test cannot send',
+        'a person links it only with /dam login, /dam bind or the Get started button of a DM reply in Slack, which a test cannot send or read',
     );
     this.name = 'SlackNotLinked';
   }

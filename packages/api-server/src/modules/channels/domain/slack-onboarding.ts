@@ -3,91 +3,47 @@ import {
   assistantGreetingOpening,
   assistantIdeas,
 } from "api-server-api";
-import type { SlackBlock } from "../infrastructure/slack-gateway.js";
+import type { ChannelBlock } from "./channel-blocks.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The two buttons the platform puts in front of
- * someone in Slack — the one that starts onboarding and the ones that pick an
- * idea — are the platform's own, so their identifiers are ours and never an
- * agent's: a card an agent posts can carry neither, because the card check
- * writes its own identifiers over every element it is given.
+ * UNIT_BOUNDARY_DESCRIPTION: A reply that offers one button opening a page in
+ * the browser. A link button posts nothing back that the platform acts on: the
+ * sign-in the page runs is what proves who pressed it.
  */
-export const ONBOARD_GET_STARTED_ACTION = "dam:onboard:get-started";
-export const ONBOARD_BIND_ACTION = "dam:onboard:bind";
-const ONBOARD_IDEA_PREFIX = "dam:onboard:idea:";
-
-export function onboardIdeaAction(index: number): string {
-  return `${ONBOARD_IDEA_PREFIX}${index}`;
-}
-
-export function onboardIdeaIndex(actionId: string): number | null {
-  if (!actionId.startsWith(ONBOARD_IDEA_PREFIX)) return null;
-  const index = Number(actionId.slice(ONBOARD_IDEA_PREFIX.length));
-  return Number.isInteger(index) && index >= 0 ? index : null;
-}
-
-function plain(text: string): Record<string, unknown> {
-  return { type: "plain_text", text: text.slice(0, 75) };
-}
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: A button that opens a page and posts nothing back:
- * the person leaves Slack for the browser, and Slack tells the platform nothing
- * about it — the flow the page completes is what proves who came back.
- */
-export function linkButton(args: {
-  actionId: string;
-  label: string;
-  url: string;
-}): SlackBlock {
-  return {
-    type: "actions",
-    elements: [
-      {
-        type: "button",
-        action_id: args.actionId,
-        text: plain(args.label),
-        url: args.url,
-        style: "primary",
-      },
-    ],
-  };
-}
-
-export function onboardingReply(args: {
+export function linkButtonReply(args: {
   text: string;
-  actionId: string;
   label: string;
   url: string;
-}): SlackBlock[] {
+}): ChannelBlock[] {
   return [
     { type: "section", text: { type: "mrkdwn", text: args.text } },
-    linkButton({
-      actionId: args.actionId,
-      label: args.label,
-      url: args.url,
-    }),
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "platform-link",
+          text: { type: "plain_text", text: args.label },
+          url: args.url,
+          style: "primary",
+        },
+      ],
+    },
   ];
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The greeting a person meets in their DM once their
- * assistant is connected: the web chat's own opening in the assistant's voice,
- * and the ideas that chat offers as buttons. An idea's text is the message the
- * person would have sent, so a click asks for exactly what the pill in the web
- * chat fills the composer with.
+ * UNIT_BOUNDARY_DESCRIPTION: The web chat's greeting as the assistant's first
+ * post in a Slack DM: the same opening and the same ideas, each idea a choice
+ * button whose value is the message the web chat's pill would fill in, so a
+ * click reaches the assistant as that request.
  */
 export function assistantDmGreeting(args: {
   firstName: string | null;
   assistantName: string;
   brandName: string;
-}): { text: string; blocks: SlackBlock[] } {
-  const opening = assistantGreetingOpening({
-    firstName: args.firstName,
-    assistantName: args.assistantName,
-    brandName: args.brandName,
-  });
-  const ideas = assistantIdeas(args.brandName);
+}): { text: string; blocks: ChannelBlock[] } {
+  const opening = assistantGreetingOpening(args);
   return {
     text: `${opening} ${ASSISTANT_LEARN_LINE}`,
     blocks: [
@@ -95,10 +51,9 @@ export function assistantDmGreeting(args: {
       { type: "section", text: { type: "mrkdwn", text: ASSISTANT_LEARN_LINE } },
       {
         type: "actions",
-        elements: ideas.map((idea, index) => ({
+        elements: assistantIdeas(args.brandName).map((idea) => ({
           type: "button",
-          action_id: onboardIdeaAction(index),
-          text: plain(idea.label),
+          text: { type: "plain_text", text: idea.label },
           value: idea.text,
         })),
       },

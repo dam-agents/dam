@@ -377,6 +377,11 @@ function harness(opts: HarnessOptions = {}) {
       },
     agentOf: async (agentId, sub) =>
       agentId === AGENT && sub === OWNER ? { id: AGENT, name: "Dammy" } : null,
+    linkedOwnerOf: async (slackUserId) =>
+      memory.links.get(slackUserId)?.keycloakSub ?? null,
+    ownerByEmail: async (email) =>
+      email === "owner@example.com" ? OWNER : null,
+    assistantOf: async (sub) => (sub === OWNER ? AGENT : null),
     bridges: memory.store,
     announceEmailLink: (slackUserId, sub) => {
       announced.push(`${slackUserId}|${sub}`);
@@ -961,6 +966,96 @@ describe("the in-chat unbind", () => {
         slackChannelId: "D-U0OWNER",
       }),
     ).toBe("revoked");
+    expect(h.memory.bindings).toEqual([]);
+  });
+});
+
+describe("pairing when the person writes first", () => {
+  const wrote = {
+    teamId: TEAM,
+    dmChannelId: "D-U0OWNER",
+    slackUserId: "U0OWNER",
+    email: "owner@example.com",
+  };
+
+  // TEST_SCENARIO: AC-6 — a known person who writes to the bot in a trusted workspace is paired with their assistant by the Bridge's own proof, and greeted once.
+  it("pairs the writer with their assistant and greets once", async () => {
+    const h = harness();
+    expect(await h.service.pairOnInbound(wrote)).toEqual({ agentId: AGENT });
+    expect(h.memory.bindings).toMatchObject([
+      { agentId: AGENT, teamId: TEAM, slackChannelId: "D-U0OWNER" },
+    ]);
+    expect(h.hellos).toHaveLength(1);
+  });
+
+  // TEST_SCENARIO: AC-7 — a workspace the install does not trust pairs nobody, so the person gets the sign-in button.
+  it("pairs nobody in an untrusted workspace", async () => {
+    const h = harness({
+      trusted: [OTHER_TEAM],
+      active: [
+        { teamId: TEAM, enterpriseId: ORG },
+        { teamId: OTHER_TEAM, enterpriseId: ORG },
+      ],
+    });
+    expect(await h.service.pairOnInbound(wrote)).toBe(null);
+    expect(h.memory.bindings).toEqual([]);
+    expect(h.hellos).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the mailbox the caller passes is only a hint: when Slack's own answer for the owner's verified mailbox is somebody else, nobody is paired.
+  it("pairs nobody when the owner's mailbox names another Slack person", async () => {
+    const h = harness();
+    expect(
+      await h.service.pairOnInbound({
+        ...wrote,
+        slackUserId: "U0IMPOSTER",
+        dmChannelId: "D-U0IMPOSTER",
+      }),
+    ).toBe(null);
+    expect(h.memory.bindings).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the proof runs in the workspace the person wrote in only, never in another trusted one where the owner would match.
+  it("pairs nobody in a workspace the owner is not a member of", async () => {
+    const h = harness({
+      trusted: [TEAM, OTHER_TEAM],
+      active: [
+        { teamId: TEAM, enterpriseId: ORG },
+        { teamId: OTHER_TEAM, enterpriseId: ORG },
+      ],
+    });
+    expect(
+      await h.service.pairOnInbound({ ...wrote, teamId: OTHER_TEAM }),
+    ).toBe(null);
+    expect(h.memory.bindings).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a person without an assistant, or without a verified mailbox, is not paired.
+  it("pairs nobody without an assistant or a verified mailbox", async () => {
+    const unverified = harness({ verifiedEmail: null });
+    expect(await unverified.service.pairOnInbound(wrote)).toBe(null);
+    const stranger = harness();
+    expect(
+      await stranger.service.pairOnInbound({
+        ...wrote,
+        email: "nobody@example.com",
+      }),
+    ).toBe(null);
+    expect(stranger.memory.bindings).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a DM the person released with the in-chat unbind stays released: writing there again does not pair it silently.
+  it("never re-pairs a DM the person released", async () => {
+    const h = harness();
+    await h.service.pairOnInbound(wrote);
+    expect(
+      await h.revoker.releaseInChat({
+        agentId: AGENT,
+        teamId: TEAM,
+        slackChannelId: "D-U0OWNER",
+      }),
+    ).toBe("revoked");
+    expect(await h.service.pairOnInbound(wrote)).toBe(null);
     expect(h.memory.bindings).toEqual([]);
   });
 });

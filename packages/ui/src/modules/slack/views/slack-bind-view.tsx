@@ -10,6 +10,7 @@ import { useBindSlackChannel } from "../api/mutations.js";
 import { useSlackBindFlow } from "../api/queries.js";
 import { bindErrorCopy, callbackErrorCopy } from "../lib/bind-flow.js";
 import { SlackBindSuccess } from "./slack-bind-success.js";
+import { SlackOnboardView } from "./slack-onboard-view.js";
 
 const flowId = readFlowIdFromSearch(window.location.search);
 const callbackError = readCallbackErrorFromSearch(window.location.search);
@@ -18,7 +19,7 @@ export function SlackBindView() {
   const brandShort = getBrand().short;
   const bind = useBindSlackChannel();
   const flow = useSlackBindFlow(flowId);
-  return (
+  const picker = (
     <ChannelBindView
       messenger="slack"
       flowId={flowId}
@@ -41,6 +42,11 @@ export function SlackBindView() {
       callbackCopy={(code) => callbackErrorCopy(code, brandShort)}
       errorCopy={(code) => bindErrorCopy(code, brandShort)}
     />
+  );
+  return flowId && flow.data?.onboard ? (
+    <SlackOnboardView flowId={flowId} picker={picker} />
+  ) : (
+    picker
   );
 }
 

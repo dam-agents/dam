@@ -432,9 +432,11 @@ export interface AgentsService {
     agentId: string,
     flowId: string,
   ) => Promise<BindSlackChannelResult>;
-  peekSlackBindFlow: (
-    flowId: string,
-  ) => Promise<{ slackChannelId: string; name?: string } | null>;
+  peekSlackBindFlow: (flowId: string) => Promise<{
+    slackChannelId: string;
+    name?: string;
+    onboard?: true;
+  } | null>;
   peekTelegramBindFlow: (
     flowId: string,
   ) => Promise<{ chatTitle: string | null; direct: boolean } | null>;

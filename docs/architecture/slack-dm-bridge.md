@@ -1,6 +1,6 @@
 # The Slack DM Bridge
 
-Last verified: 2026-11-27
+Last verified: 2026-12-01
 
 How the platform pairs an owner's Slack account with their own DAM account so that one of their Agents can reach them in a 1:1 DM with the bot, and can be asked to act from there.
 Bindings, DMs and turns are [channels](channels.md); what is guaranteed in Slack is [slack-guarantees](slack-guarantees.md); threads a Session owns are [slack-threads](slack-threads.md).
@@ -61,6 +61,16 @@ It names the in-chat command that undoes it, qualified by the Agent's name where
 
 Failures are reported as far as they got, never compensated: a refusal names the destination and whether the link and the binding it found already existed, and nothing is deleted to undo a step that failed, because both may predate the Bridge.
 
+## A person who writes first
+
+A person who writes to the bot in a 1:1 DM that nothing answers yet is the Bridge's second caller: the worker asks it to pair that DM before it offers the sign-in button.
+The trust is the same, with nothing added.
+The worker passes the mailbox Slack reports for the writer only to find a candidate owner, the account a link already names or else the account that holds that mailbox, and the pairing then runs the ordinary proof for that owner, limited to the workspace the person wrote in: the readiness must name the very Slack person who wrote, and the connect must open the very DM they wrote in.
+The Agent is the owner's [assistant](assistant.md), and only once its record says it is ready.
+A DM the Bridge recorded before, open or released, is never paired this way, so a DM the person released with the in-chat unbind stays released until they ask again.
+Anything short of that pairs nobody and changes nothing, and the person gets the **Get started** button ([channels](channels.md)).
+A pairing greets with the ordinary hello, and the message the person wrote then reaches the assistant as a turn.
+
 ## Revoking
 
 A revoke works from the Bridge's own record, never from today's bindings and links: the record names the Agent, the workspace, the DM and the person it settled, so a revoke still finishes after a logout removed the link or a failed step removed the binding, and it asks Slack nothing.
@@ -71,7 +81,7 @@ When it is done the record says `revoked`, and a later connect of the same desti
 Every connect opens a new generation of the record, and a revoke is tied to the generation it read: a reconnect during a revoke supersedes it, so the stale revoke stops rather than deleting the binding the person just made.
 A sign-in that proves a different owner for a Slack user closes that user's records for the previous owner in the same transaction that writes the link, because a pairing that a sign-in has just disproved must not stay an open path to the previous owner's Agent.
 
-Only a Bridge connect reopens it — `dam channel slack-dm connect`, which re-proves the identity, the workspace and the 1:1; an ordinary bind of the Agent into that DM binds normally and never reopens it, so the recorded closure stays in force and the platform says so in the DM.
+Only a Bridge connect reopens it — `dam channel slack-dm connect`, which re-proves the identity, the workspace and the 1:1; an ordinary bind of the Agent into that DM, a **Get started** sign-in included, binds normally and never reopens it, so the recorded closure stays in force and the platform says so in the DM.
 
 `disconnect`, from the CLI or the tRPC surface, does that for the caller's own pairings of that Agent; the in-chat unbind in the DM does the same, since a binding the person released must not keep delivering or answering, and it acts only on a DM this Bridge recorded.
 A proven link stays, an email pairing in another trusted workspace stays, and every unrelated binding stays.

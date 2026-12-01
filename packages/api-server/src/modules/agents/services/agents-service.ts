@@ -36,6 +36,7 @@ import {
   type UpgradeAgentError,
   type SessionChoiceSlots,
   ChannelType,
+  isSlackDirectMessageId,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import { match } from "ts-pattern";
@@ -380,8 +381,11 @@ export interface SlackBindingPort {
     slackUserId: string;
     keycloakSub: string;
     channelTitle?: string;
+    onboard?: boolean;
   } | null>;
   consumeFlow(flowId: string): Promise<void>;
+  isAssistant(agentId: string): Promise<boolean>;
+  welcome(agentId: string, teamId: string, dmChannelId: string): Promise<void>;
   postMessage(
     agentId: string,
     slackChannelId: string,
@@ -543,17 +547,41 @@ export function executeSlackBind(deps: {
       },
     });
 
-    await announceSlackConnect(
-      deps.binding,
-      deps.owner ?? null,
-      {
-        agentId,
-        agentName: agent.name,
-        slackChannelId: flow.slackChannelId,
-        connectedBy: flow.slackUserId,
-      },
-      deps.readDefault,
-    );
+    /* UNIT_BOUNDARY_DESCRIPTION: a DM's "Get started" that connected the
+     * person's assistant ends in its greeting rather than the connect notice;
+     * another Agent picked on the same link gets the ordinary notice. The
+     * greeting is best effort: the binding stands either way. */
+    if (
+      flow.onboard &&
+      isSlackDirectMessageId(flow.slackChannelId) &&
+      (await deps.binding.isAssistant(agentId))
+    )
+      await deps.binding
+        .welcome(agentId, flow.teamId, flow.slackChannelId)
+        .catch((e: unknown) =>
+          securityLog("warn", "channel.chat_bound.notify_failed", {
+            category: "channel",
+            actor: deps.owner ?? null,
+            actorKind: "user",
+            surface: "slack",
+            agentId,
+            result: "failure",
+            reason: e instanceof Error ? e.message : String(e),
+            detail: { slackChannelId: flow.slackChannelId },
+          }),
+        );
+    else
+      await announceSlackConnect(
+        deps.binding,
+        deps.owner ?? null,
+        {
+          agentId,
+          agentName: agent.name,
+          slackChannelId: flow.slackChannelId,
+          connectedBy: flow.slackUserId,
+        },
+        deps.readDefault,
+      );
 
     return ok({
       slackChannelId: flow.slackChannelId,
@@ -2310,6 +2338,8 @@ export function createAgentsService(deps: {
       const flow = await binding.peekFlow(flowId);
       if (!flow) return null;
       if (!deps.owner || flow.keycloakSub !== deps.owner) return null;
+      if (flow.onboard)
+        return { slackChannelId: flow.slackChannelId, onboard: true };
       if (flow.channelTitle)
         return {
           slackChannelId: flow.slackChannelId,
