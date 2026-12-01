@@ -1,12 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
-import type { RedisBus } from "../../../core/redis-bus.js";
-import {
-  buildWebSearchSynthFrame,
-  injectChannelOf,
-} from "../infrastructure/acp-frames.js";
+import { createHash } from "node:crypto";
 import { securityLog } from "../../../core/security-log.js";
-import { emit, EventType } from "../../../events.js";
 import {
   modelEndpointOf,
   readWebSearchRequest,
@@ -19,33 +12,21 @@ import {
   refusedWebSearch,
   unreadableBodyRefusal,
   type WebSearchRefusal,
-  type WebSearchRefusalReason,
 } from "../domain/web-search-refusal.js";
 import { decodedUtf8 } from "../domain/check-body.js";
 import {
-  type HoldWaiters,
-  type TurnReleases,
-  waitForVerdict,
-} from "./held-verdict.js";
-import { takeAllowOnce } from "./allow-once.js";
-import type { AgentIdentityResolver } from "./ext-authz-gate.js";
-import {
-  type EgressAttendance,
-  type OwnerCardReach,
-  routeHold,
-} from "./hold-route.js";
+  type EgressIdentity,
+  holdWebSearch,
+  type ScheduledSessions,
+  type WebSearchHoldDeps,
+  type WebSearchHoldLog,
+  type WebSearchRules,
+} from "./web-search-hold.js";
+
+export type { ScheduledSessions, WebSearchRules };
 
 export interface WebSearchControl {
   isOn(agentId: string): Promise<boolean>;
-}
-
-export interface WebSearchRules {
-  verdictOf(agentId: string): Promise<"allow" | "deny" | null>;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: whether the Session a model call names was started by a schedule. The name is the Model Router's stamp, written in the machine, so it can only move a search from a hold to a refusal, never let one through.
-export interface ScheduledSessions {
-  isScheduled(agentId: string, sessionId: string): Promise<boolean>;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the body of a model call as the gateway handed it to the check. A gateway rendered with web search control sends the whole body; one that is not yet sends none, and `declared` then says whether the request has a body at all.
@@ -56,10 +37,6 @@ export type ModelCallBody =
       readonly partial: boolean;
       readonly bytes: Uint8Array;
     };
-
-type EgressIdentity = NonNullable<
-  Awaited<ReturnType<AgentIdentityResolver["resolve"]>>
->;
 
 export interface WebSearchGateInput {
   agentId: string;
@@ -80,18 +57,8 @@ export interface WebSearchGate {
   check(input: WebSearchGateInput): Promise<WebSearchGateOutcome>;
 }
 
-export interface CreateWebSearchGateDeps {
-  repo: ApprovalsRepository;
-  bus: RedisBus;
-  attendance: EgressAttendance;
-  cardReach: OwnerCardReach;
-  waiters?: HoldWaiters;
-  releases?: TurnReleases;
+export interface CreateWebSearchGateDeps extends WebSearchHoldDeps {
   control: WebSearchControl;
-  rules: WebSearchRules;
-  sessions: ScheduledSessions;
-  holdSeconds: number;
-  allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
 }
 
 const PASS: WebSearchGateOutcome = { pass: true };
@@ -107,12 +74,7 @@ export function createWebSearchGate(
   function log(
     level: "info" | "warn",
     input: WebSearchGateInput,
-    fields: {
-      decision: "allow" | "deny" | "hold" | "expired";
-      reason?: string;
-      correlationId?: string;
-      detail?: Record<string, unknown>;
-    },
+    fields: Parameters<WebSearchHoldLog>[1],
   ): void {
     securityLog(
       level,
@@ -169,204 +131,32 @@ export function createWebSearchGate(
       }
 
       const query = shownQuery(request.query);
-      const refuse = (
-        reason: WebSearchRefusalReason,
-      ): WebSearchGateOutcome => ({
+      const outcome = await holdWebSearch(deps, {
+        agentId: input.agentId,
+        identity: input.identity,
+        query,
+        key:
+          request.query !== null
+            ? `query:${sha256(request.query)}`
+            : `body:${sha256(body.bytes)}`,
+        via: input.via,
+        sessionId: input.sessionId,
+        ...(input.signal ? { signal: input.signal } : {}),
+        log: (level, fields) => {
+          log(level, input, fields);
+        },
+      });
+      if (outcome.kind === "allow") return PASS;
+      return {
         pass: false,
         response: refusedWebSearch({
           endpoint,
           stream: request.stream,
           model: request.model,
           query,
-          reason,
+          reason: outcome.kind === "waiting" ? "denied" : outcome.reason,
         }),
-      });
-      const queryKnown = query !== null;
-      const { identity } = input;
-
-      const rule = await deps.rules.verdictOf(identity.agentId);
-      if (rule !== null) {
-        log(rule === "allow" ? "info" : "warn", input, {
-          decision: rule,
-          detail: { basis: "rule", queryKnown },
-        });
-        return rule === "allow" ? PASS : refuse("rule");
-      }
-      if (identity.own?.mode === "open") {
-        log("warn", input, {
-          decision: "deny",
-          reason: "open-child-unlisted",
-          detail: { queryKnown },
-        });
-        return refuse("child");
-      }
-
-      const attendee = identity.own?.parentAgentId ?? identity.agentId;
-      const holdMs = deps.holdSeconds * 1000;
-      const key =
-        request.query !== null
-          ? `query:${sha256(request.query)}`
-          : `body:${sha256(body.bytes)}`;
-      const usedOnce = await takeAllowOnce(deps, {
-        agentId: identity.agentId,
-        ownerSub: identity.ownerSub,
-        shape: { type: "web_search", key },
-      });
-      if (usedOnce) {
-        log("info", input, {
-          decision: "allow",
-          reason: "allow-once-used",
-          correlationId: usedOnce,
-          detail: { basis: "hold", queryKnown },
-        });
-        return PASS;
-      }
-
-      const sessionId = input.sessionId;
-      const decidedAt = Date.now();
-      const routed = await routeHold(deps, {
-        attendee,
-        ownerSub: identity.ownerSub,
-        ...(sessionId
-          ? {
-              scheduledWebSearch: () =>
-                deps.sessions.isScheduled(input.agentId, sessionId),
-            }
-          : {}),
-      });
-      const routeDetail = {
-        route: routed.route,
-        decidedBy: routed.basis,
-        addressed: routed.addressedTurnOpen,
       };
-
-      const existing = await deps.repo.findActivePendingWebSearch({
-        agentId: identity.agentId,
-        key,
-      });
-      const pendingId = existing?.id ?? randomUUID();
-      let expiresAt = existing?.expiresAt ?? new Date(Date.now() + holdMs);
-      if (!existing) {
-        await deps.repo.insertPending({
-          id: pendingId,
-          type: "web_search",
-          agentId: identity.agentId,
-          ownerSub: identity.ownerSub,
-          sessionId: null,
-          payload: {
-            kind: "web_search",
-            query,
-            key,
-            ...(input.via ? { viaAgentId: input.via } : {}),
-            ...(identity.environment
-              ? { viaEnvironment: identity.environment }
-              : {}),
-            ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
-            ...(routed.refusedIn ? { refusedIn: routed.refusedIn } : {}),
-          },
-          expiresAt,
-          ownerRoute: routed.route,
-        });
-        emit({
-          type: EventType.ApprovalRequested,
-          approvalId: pendingId,
-          agentId: identity.agentId,
-          ownerSub: identity.ownerSub,
-          ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
-          ownerRoute: routed.route,
-        });
-      } else if (routed.route === "turn" && existing.ownerRoute !== "turn") {
-        const raisedUntil = new Date(Date.now() + holdMs);
-        if (await deps.repo.raiseRoute(pendingId, raisedUntil)) {
-          expiresAt = raisedUntil;
-          emit({
-            type: EventType.ApprovalRouteRaised,
-            approvalId: pendingId,
-            agentId: identity.agentId,
-            ownerSub: identity.ownerSub,
-            ownerRoute: "turn",
-          });
-          log("info", input, {
-            decision: "hold",
-            reason: "route-raised",
-            correlationId: pendingId,
-            detail: { expiresAt: raisedUntil.toISOString(), queryKnown },
-          });
-        }
-      } else if (
-        routed.verdict === "hold" &&
-        existing.payload.kind === "web_search" &&
-        existing.payload.refusedIn
-      ) {
-        await deps.repo.clearRefusal(pendingId);
-      }
-
-      if (routed.verdict === "refuse") {
-        log("warn", input, {
-          decision: "deny",
-          reason: routed.basis,
-          correlationId: pendingId,
-          detail: { basis: "unattended", queryKnown, ...routeDetail },
-        });
-        return refuse(
-          routed.basis === "released-turn" ? "released" : "unattended",
-        );
-      }
-
-      void deps.bus.publish(
-        injectChannelOf(identity.agentId),
-        buildWebSearchSynthFrame({
-          approvalId: pendingId,
-          query,
-        }),
-      );
-      log("warn", input, {
-        decision: "hold",
-        correlationId: pendingId,
-        detail: { joined: existing !== null, queryKnown, ...routeDetail },
-      });
-
-      const settled = await waitForVerdict(deps, pendingId, {
-        signal: input.signal,
-        expiresAt,
-        ...(routed.route === "turn"
-          ? {
-              release: {
-                agentId: attendee,
-                sessionId: input.sessionId,
-                decidedAt,
-              },
-            }
-          : {}),
-        tracked: {
-          agentId: identity.agentId,
-          ownerSub: identity.ownerSub,
-          route: routed.route,
-        },
-      });
-      if (settled.reason === "hold-expired" && settled.flipped) {
-        emit({
-          type: EventType.ApprovalResolved,
-          approvalId: pendingId,
-          agentId: identity.agentId,
-          ownerSub: identity.ownerSub,
-          resolution: "expired",
-          ownerRoute: routed.route,
-        });
-      }
-      const expired = settled.reason === "hold-expired";
-      log(settled.verdict === "deny" ? "warn" : "info", input, {
-        decision: expired ? "expired" : settled.verdict,
-        reason: settled.reason,
-        correlationId: pendingId,
-        detail: { basis: "hold", queryKnown, ...routeDetail },
-      });
-      if (settled.verdict === "allow") {
-        await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => null);
-        return PASS;
-      }
-      if (settled.reason === "hold-released") return refuse("released");
-      return refuse(expired ? "expired" : "denied");
     },
   };
 }

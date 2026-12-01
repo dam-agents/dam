@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: web search control at the ext_authz gate. For an agent with control on, a model call that declares a native web search tool waits as a web search approval; allow sends it on, deny answers it with a failed search. The agent's web search rule answers without asking, and only that rule: an egress rule that allows every host does not allow a search. A scheduled or channel run nobody attends refuses the search at once and leaves the approval for the owner. A retry of the same search joins the waiting approval, a different search files its own, and a body the gateway did not read, or cannot read, is refused rather than passed. A call that asks the provider for a search no approval can hold, as Codex's hosted search is, is refused whatever the rule says. An agent with control off is gated as before.
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createWebSearchGate } from "../../modules/approvals/services/web-search-gate.js";
@@ -61,6 +62,7 @@ interface WorldOptions {
   rule?: "allow" | "deny" | null;
   channelTurn?: boolean;
   scheduled?: boolean;
+  outlivesClient?: boolean;
   identity?: {
     ownerSub: string;
     agentId: string;
@@ -114,6 +116,9 @@ function world(options: WorldOptions = {}) {
         },
       },
       sessions: { isScheduled: async () => options.scheduled === true },
+      ...(options.outlivesClient === undefined
+        ? {}
+        : { allowOnceOutlivesClient: async () => options.outlivesClient! }),
     }),
   });
   const call = (body: ModelCallBody | undefined, path = "/v1/messages") =>
@@ -290,6 +295,43 @@ describe("web search control at the gate", () => {
     await flushMicrotasks();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(refusedText(await inflight)).toContain("in time");
+  });
+
+  // TEST_SCENARIO: an approve once that no held call took is left over, for example when the harness gave up before the owner answered. For an owner whose approve once outlives the client, the same search sent again uses it up and passes. For any other owner a Messages search does not: it asks again. Only a platform search takes a late approve once for every owner.
+  it("uses a leftover approve once only for an owner whose approve once outlives the client", async () => {
+    const leftover = (w: ReturnType<typeof world>) => {
+      w.repo.setInitial({
+        id: "approved-earlier",
+        type: "web_search",
+        agentId: "agent-1",
+        ownerSub: "user-1",
+        sessionId: null,
+        payload: {
+          kind: "web_search",
+          query: "dam agents",
+          key: `query:${createHash("sha256").update("dam agents").digest("hex")}`,
+        },
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 30_000),
+        resolvedAt: new Date(),
+        verdict: "allow_once",
+        decidedBy: "user-1",
+        status: "resolved",
+        deliveredAt: null,
+      });
+    };
+
+    const outlives = world({ outlivesClient: true });
+    leftover(outlives);
+    expect(await outlives.call(searchBody("dam agents"))).toBe("allow");
+    expect(outlives.repo.inserts).toBe(0);
+
+    const other = world({ outlivesClient: false });
+    leftover(other);
+    void other.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    expect(other.repo.inserts).toBe(1);
+    expect(other.repo.rows[0]!.deliveredAt).toBeNull();
   });
 
   // TEST_SCENARIO: a retry of the same search joins the approval already waiting, and a search for another query files one of its own.

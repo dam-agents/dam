@@ -1,0 +1,292 @@
+import { randomUUID } from "node:crypto";
+import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
+import type { RedisBus } from "../../../core/redis-bus.js";
+import {
+  buildWebSearchSynthFrame,
+  injectChannelOf,
+} from "../infrastructure/acp-frames.js";
+import { emit, EventType } from "../../../events.js";
+import type { WebSearchRefusalReason } from "../domain/web-search-refusal.js";
+import {
+  type HoldWaiters,
+  type TurnReleases,
+  waitForVerdict,
+} from "./held-verdict.js";
+import { takeAllowOnce } from "./allow-once.js";
+import type { AgentIdentityResolver } from "./ext-authz-gate.js";
+import {
+  type EgressAttendance,
+  type OwnerCardReach,
+  routeHold,
+} from "./hold-route.js";
+
+export interface WebSearchRules {
+  verdictOf(agentId: string): Promise<"allow" | "deny" | null>;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the Session a search names was started by a schedule. The name is the Model Router's stamp or the platform MCP entry's session ref, both written in the machine, so it can only move a search from a hold to a refusal, never let one through.
+export interface ScheduledSessions {
+  isScheduled(agentId: string, sessionId: string): Promise<boolean>;
+}
+
+export type EgressIdentity = NonNullable<
+  Awaited<ReturnType<AgentIdentityResolver["resolve"]>>
+>;
+
+export interface WebSearchHoldDeps {
+  repo: ApprovalsRepository;
+  bus: RedisBus;
+  attendance: EgressAttendance;
+  cardReach: OwnerCardReach;
+  waiters?: HoldWaiters;
+  releases?: TurnReleases;
+  rules: WebSearchRules;
+  sessions: ScheduledSessions;
+  holdSeconds: number;
+  allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
+}
+
+export interface WebSearchHoldLog {
+  (
+    level: "info" | "warn",
+    fields: {
+      decision: "allow" | "deny" | "hold" | "expired";
+      reason?: string;
+      correlationId?: string;
+      detail?: Record<string, unknown>;
+    },
+  ): void;
+}
+
+export interface WebSearchHoldInput {
+  agentId: string;
+  identity: EgressIdentity;
+  query: string | null;
+  key: string;
+  via: string | undefined;
+  sessionId: string | null | undefined;
+  signal?: AbortSignal;
+  platform?: { waitMs: number };
+  log: WebSearchHoldLog;
+}
+
+export type WebSearchHoldOutcome =
+  | { readonly kind: "allow" }
+  | { readonly kind: "refuse"; readonly reason: WebSearchRefusalReason }
+  | { readonly kind: "waiting" };
+
+const ALLOW: WebSearchHoldOutcome = { kind: "allow" };
+
+function refuse(reason: WebSearchRefusalReason): WebSearchHoldOutcome {
+  return { kind: "refuse", reason };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the decision about one web search of an agent with web search control on, shared by the gateway's check of a Messages call and by the platform's own search tool. The agent's web search rule answers first; a child in open mode with no rule is refused; an approve once given earlier for the same search is used up; otherwise the shared hold decision refuses the search at once (a channel turn nobody attends, a released Slack turn, a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a search with the same key joins. The wait ends with the owner's verdict or the approval's expiry. A platform search (`platform`) cannot wait that long, because its tool call must end before the request times out: its wait stops after `waitMs` with "waiting", the approval stays open for the rest of its hold window, and an approve once given in that time is used by the next call with the same query, for every owner. "waiting" is also the answer when the client that sent the search went away.
+export async function holdWebSearch(
+  deps: WebSearchHoldDeps,
+  input: WebSearchHoldInput,
+): Promise<WebSearchHoldOutcome> {
+  const { identity, query, key, log } = input;
+  const queryKnown = query !== null;
+
+  const rule = await deps.rules.verdictOf(identity.agentId);
+  if (rule !== null) {
+    log(rule === "allow" ? "info" : "warn", {
+      decision: rule,
+      detail: { basis: "rule", queryKnown },
+    });
+    return rule === "allow" ? ALLOW : refuse("rule");
+  }
+  if (identity.own?.mode === "open") {
+    log("warn", {
+      decision: "deny",
+      reason: "open-child-unlisted",
+      detail: { queryKnown },
+    });
+    return refuse("child");
+  }
+
+  const attendee = identity.own?.parentAgentId ?? identity.agentId;
+  const holdMs = deps.holdSeconds * 1000;
+  const usedOnce = await takeAllowOnce(deps, {
+    agentId: identity.agentId,
+    ownerSub: identity.ownerSub,
+    shape: { type: "web_search", key },
+    ...(input.platform ? { untilExpiry: true } : {}),
+  });
+  if (usedOnce) {
+    log("info", {
+      decision: "allow",
+      reason: "allow-once-used",
+      correlationId: usedOnce,
+      detail: { basis: "hold", queryKnown },
+    });
+    return ALLOW;
+  }
+
+  const sessionId = input.sessionId;
+  const decidedAt = Date.now();
+  const routed = await routeHold(deps, {
+    attendee,
+    ownerSub: identity.ownerSub,
+    ...(sessionId
+      ? {
+          scheduledWebSearch: () =>
+            deps.sessions.isScheduled(input.agentId, sessionId),
+        }
+      : {}),
+  });
+  const routeDetail = {
+    route: routed.route,
+    decidedBy: routed.basis,
+    addressed: routed.addressedTurnOpen,
+  };
+
+  const existing = await deps.repo.findActivePendingWebSearch({
+    agentId: identity.agentId,
+    key,
+  });
+  const pendingId = existing?.id ?? randomUUID();
+  let expiresAt = existing?.expiresAt ?? new Date(Date.now() + holdMs);
+  if (!existing) {
+    await deps.repo.insertPending({
+      id: pendingId,
+      type: "web_search",
+      agentId: identity.agentId,
+      ownerSub: identity.ownerSub,
+      sessionId: null,
+      payload: {
+        kind: "web_search",
+        query,
+        key,
+        ...(input.platform ? { platform: true as const } : {}),
+        ...(input.via ? { viaAgentId: input.via } : {}),
+        ...(identity.environment
+          ? { viaEnvironment: identity.environment }
+          : {}),
+        ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
+        ...(routed.refusedIn ? { refusedIn: routed.refusedIn } : {}),
+      },
+      expiresAt,
+      ownerRoute: routed.route,
+    });
+    emit({
+      type: EventType.ApprovalRequested,
+      approvalId: pendingId,
+      agentId: identity.agentId,
+      ownerSub: identity.ownerSub,
+      ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
+      ownerRoute: routed.route,
+    });
+  } else if (routed.route === "turn" && existing.ownerRoute !== "turn") {
+    const raisedUntil = new Date(Date.now() + holdMs);
+    if (await deps.repo.raiseRoute(pendingId, raisedUntil)) {
+      expiresAt = raisedUntil;
+      emit({
+        type: EventType.ApprovalRouteRaised,
+        approvalId: pendingId,
+        agentId: identity.agentId,
+        ownerSub: identity.ownerSub,
+        ownerRoute: "turn",
+      });
+      log("info", {
+        decision: "hold",
+        reason: "route-raised",
+        correlationId: pendingId,
+        detail: { expiresAt: raisedUntil.toISOString(), queryKnown },
+      });
+    }
+  } else if (
+    routed.verdict === "hold" &&
+    existing.payload.kind === "web_search" &&
+    existing.payload.refusedIn
+  ) {
+    await deps.repo.clearRefusal(pendingId);
+  }
+
+  if (routed.verdict === "refuse") {
+    log("warn", {
+      decision: "deny",
+      reason: routed.basis,
+      correlationId: pendingId,
+      detail: { basis: "unattended", queryKnown, ...routeDetail },
+    });
+    return refuse(routed.basis === "released-turn" ? "released" : "unattended");
+  }
+
+  void deps.bus.publish(
+    injectChannelOf(identity.agentId),
+    buildWebSearchSynthFrame({
+      approvalId: pendingId,
+      query,
+    }),
+  );
+  log("warn", {
+    decision: "hold",
+    correlationId: pendingId,
+    detail: { joined: existing !== null, queryKnown, ...routeDetail },
+  });
+
+  const waitCap = new AbortController();
+  const capTimer = input.platform
+    ? setTimeout(() => {
+        waitCap.abort();
+      }, input.platform.waitMs)
+    : undefined;
+  const signals = [input.signal, waitCap.signal].filter(
+    (signal): signal is AbortSignal => signal !== undefined,
+  );
+  const settled = await waitForVerdict(deps, pendingId, {
+    signal: AbortSignal.any(signals),
+    expiresAt,
+    ...(routed.route === "turn"
+      ? {
+          release: {
+            agentId: attendee,
+            sessionId: input.sessionId,
+            decidedAt,
+          },
+        }
+      : {}),
+    tracked: {
+      agentId: identity.agentId,
+      ownerSub: identity.ownerSub,
+      route: routed.route,
+    },
+  }).finally(() => {
+    clearTimeout(capTimer);
+  });
+  if (settled.reason === "hold-expired" && settled.flipped) {
+    emit({
+      type: EventType.ApprovalResolved,
+      approvalId: pendingId,
+      agentId: identity.agentId,
+      ownerSub: identity.ownerSub,
+      resolution: "expired",
+      ownerRoute: routed.route,
+    });
+  }
+  if (settled.reason === "hold-abandoned") {
+    const capped = waitCap.signal.aborted && input.signal?.aborted !== true;
+    log(capped ? "info" : "warn", {
+      decision: capped ? "hold" : "deny",
+      reason: capped ? "wait-capped" : settled.reason,
+      correlationId: pendingId,
+      detail: { basis: "hold", queryKnown, ...routeDetail },
+    });
+    return { kind: "waiting" };
+  }
+  const expired = settled.reason === "hold-expired";
+  log(settled.verdict === "deny" ? "warn" : "info", {
+    decision: expired ? "expired" : settled.verdict,
+    reason: settled.reason,
+    correlationId: pendingId,
+    detail: { basis: "hold", queryKnown, ...routeDetail },
+  });
+  if (settled.verdict === "allow") {
+    await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => null);
+    return ALLOW;
+  }
+  if (settled.reason === "hold-released") return refuse("released");
+  return refuse(expired ? "expired" : "denied");
+}

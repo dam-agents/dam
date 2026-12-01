@@ -88,8 +88,8 @@ There is no quota.
 
 | #  | Title | Scope | Depends on |
 |----|-------|-------|------------|
-| 01 | Search key and Tavily client | Helm value, Secret, config, the `WebSearchProvider` port and its Tavily adapter | — |
-| 02 | Hold for a platform search | `PlatformSearchHold` in the approvals module: rule, allow once, shared hold decision, join, bounded wait | — |
+| 01 ✅ | Search key and Tavily client | Helm value, Secret, config, the `WebSearchProvider` port and its Tavily adapter | — |
+| 02 ✅ | Hold for a platform search | `PlatformSearchHold` in the approvals module: rule, allow once, shared hold decision, join, bounded wait | — |
 | 03 | The `web_search` tool | The tool handler, its registration per agent, composition, progress, refusal texts | 01, 02 |
 | 04 | Native search off with a key | Gateway refuses the Messages search with a key; `PLATFORM_WEB_SEARCH_TOOL`; Claude Code starts without WebSearch | 03 |
 | 05 | Spend for a platform search | Price config, one ledger entry per search | 03 |

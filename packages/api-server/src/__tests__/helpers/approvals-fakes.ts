@@ -75,7 +75,8 @@ export function makeFakeApprovalsRepo(): FakeRepo {
         return (
           shaped &&
           r.agentId === target.agentId &&
-          (r.resolvedAt?.getTime() ?? 0) > target.answeredSince.getTime()
+          (r.resolvedAt?.getTime() ?? 0) > target.answeredSince.getTime() &&
+          (!target.unexpired || r.expiresAt > new Date())
         );
       };
       const row = rows
