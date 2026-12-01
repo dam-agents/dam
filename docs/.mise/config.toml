@@ -24,10 +24,10 @@ deny_write = true
 # event moved.
 [tasks."fix:activity-events"]
 description = "Regenerate docs/activity-events.md from the event registry"
-dir = "{{vars.repo_root}}/packages/api-server"
+dir = "{{env.PLATFORM_REPO_ROOT}}/packages/api-server"
 run = "node scripts/event-coverage.mjs --doc"
 
 [tasks."check:activity-events"]
 description = "docs/activity-events.md matches the event registry"
-dir = "{{vars.repo_root}}/packages/api-server"
+dir = "{{env.PLATFORM_REPO_ROOT}}/packages/api-server"
 run = "node scripts/event-coverage.mjs --check-doc"

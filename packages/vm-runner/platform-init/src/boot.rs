@@ -4193,7 +4193,7 @@ mod tests {
         vm::DISK_BYTES.store(0, Ordering::Relaxed);
     }
 
-    // TEST_SCENARIO: the guard's own loop, on a real btrfs, sizes the filesystem as grants come and go: a grant sizes the filesystem to the guest's data and its room, and the guest writes its room plus, once, the floor and no more; a smaller grant after the guest has filled and freed chunks leaves the size at the chunks' bound and the guard files hold the rest, so the guest writes that grant and no less and no more; a grant of nothing leaves the floor, and a renewed grant of nothing after the guest spent it leaves nothing, since the floor is one allowance per shortage; and a grant that goes away gives the guest the whole disk back within a look, before the loop publishes it as no longer held. Takes about two minutes, since the guard files move once per POOL_GUARD_BACKOFF. Needs root and mkfs.btrfs: `sudo -E cargo test -p platform-init -- --ignored the_guard_loop_sizes_the_filesystem_to_each_grant`.
+    // TEST_SCENARIO: the guard's own loop, on a real btrfs, sizes the filesystem as grants come and go: a grant sizes the filesystem to the guest's data and its room, and the guest writes its room plus, once, the floor and no more; a smaller grant after the guest has filled and freed chunks leaves the size at the chunks' bound and the guard files hold the rest, so the guest writes that grant and no less and no more; a grant of nothing leaves the floor, and a renewed grant of nothing after the guest spent it leaves nothing, since the floor is one allowance per shortage; a grant with room after that, as a sibling's delete brings, lets the refused guest write again with its fill still in place; and a grant that goes away gives the guest the whole disk back within a look, before the loop publishes it as no longer held. Takes about two minutes, since the guard files move once per POOL_GUARD_BACKOFF. Needs root and mkfs.btrfs: `sudo -E cargo test -p platform-init -- --ignored the_guard_loop_sizes_the_filesystem_to_each_grant`.
     #[test]
     #[ignore = "needs root and mkfs.btrfs"]
     fn the_guard_loop_sizes_the_filesystem_to_each_grant() {
@@ -4297,8 +4297,20 @@ mod tests {
             written <= SLACK,
             "a renewed grant of nothing gave the floor back, and the guest wrote {written} more"
         );
+        grant(5, 1 << 30);
+        settle(
+            "a grant with room after the guest was refused",
+            moved_within,
+            &|_, _, free| free + SLACK >= 1 << 30,
+        );
+        assert_eq!(
+            disk.fill("back", 512 * MIB),
+            512 * MIB,
+            "a guest refused at its share did not write again once a grant gave it room"
+        );
         fs::remove_file(disk.top.join("over")).unwrap();
         let _ = fs::remove_file(disk.top.join("again"));
+        fs::remove_file(disk.top.join("back")).unwrap();
 
         fs::remove_file(&room_at).unwrap();
         settle("the end of the grant", 10, &|state, size, _| {
