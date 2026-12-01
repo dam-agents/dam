@@ -5,7 +5,6 @@ import {
 } from "agent-runtime-api";
 import type { AttentionItem } from "api-server-api";
 
-// An artifact's button opens its session the way a chat does, so users meet it as a chat: the filter has no type of its own for it.
 export type ChannelType = Exclude<SessionChannelType, "artifact">;
 
 export const CHANNEL_TYPES: readonly ChannelType[] =
