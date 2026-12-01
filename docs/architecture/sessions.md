@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-11-27
+Last verified: 2026-12-01
 
 ## Session inside the machine
 
@@ -43,7 +43,8 @@ A change to the [model catalog](harness-config.md#the-model-catalog) recycles a 
 The harness that replaces a recycled one after an env change waits for the listing that change started, so one boot settles into one harness.
 A prompt to a session whose model names a removed provider runs on a catalog model of another granted provider, on the session's own harness; the structured *provider removed* error naming the provider is left for an agent no provider serves.
 
-Each session is an append-only in-memory log (≤2 MB soft cap; inline image and audio bytes give way to a placeholder before any entry is evicted).
+Each session is an append-only log, the **Session Transcript**: an in-memory window (≤2 MB soft cap; inline image and audio bytes give way to a placeholder before any entry is evicted) over the Session's **Transcript File**.
+Every logged line also goes, in order and with a message's streamed text merged into one line, to one file per Session under the runtime's `.platform/transcripts/` ([persistence](persistence.md)), so evicting from memory loses nothing; memory evicts whole messages, so it always starts at a line of the file.
 Every channel keeps a per-session cursor; new events append to the log and fan out to engaged channels that have not yet seen them.
 Every entry the runtime appends live carries the wall-clock time it was written, as platform metadata on the frame; an entry filled in from a replay carries only what its source supplied, never a time the runtime invented.
 From a session-history provider that source can also supply the harness's own name for the prompt a reply answered — the prompt id by which [agent-telemetry](agent-telemetry.md#progressive-disclosure) joins a reply to its Turn once the Session is loaded.
@@ -63,29 +64,7 @@ A client matches a Sender to its message by prompt id, and by time when the log 
 A rewind keeps the Senders, the verdicts and the Session Starter; a fork keeps the Senders and the verdicts, and its Session Starter is whoever sent its first prompt.
 A prompt the runtime sends into a Session on its own, such as the one that sends a broken [chat form](chat-forms.md#the-conversation-is-the-transport) back to the agent, carries no Sender; it is a new turn of that Session, delivered the way a one-time task's result is.
 
-A `session/load` that opts in replays **only the newest tail** of the log, bounding the open cost at any length; without the opt-in the whole log replays, per ACP.
-The response reports any cut, with a cursor when the older range is still in the log; a load presenting that cursor is paged the older range, down to the eviction floor (cut without cursor).
-Cursors die with the log: a stale one is refused and the client reloads.
-Replay shares the connection with live fan-out, so replayed frames are tagged to their load for exact attribution.
-
-Both verbs are runtime-mediated: a hot `session/resume` engages the channel and answers synthetically with no replay.
-A cold request parks as a waiter.
-An image may declare a **session-history provider**: it fills the log with no harness process, and the first prompt rehydrates the harness silently, replay dropped — with `session/resume` where the harness advertises that session capability, `session/load` otherwise.
-A provider module runs in a worker thread that the runtime's entry point starts before the server loads, since its import takes most of a second on a machine.
-A provider may also read **windows** of the history: the newest part, or the part before a cursor it answered with.
-A cold load that opts into the tail then fills the log from the newest window alone, so opening a long Session costs the same however long its history grew, and its cut carries a cursor that pages the older part from the provider, window by window; a load without the opt-in first gets the part before the window, and a fill that keeps the conversation — a fork, a reset, the runtime's own — reads the history whole.
-How Claude Code's provider reads a window from its transcript is in [its README](../../packages/agents/claude-code/README.md#session-history).
-Resume is the better fit: the log already holds the history, so a harness that streams its replay only after answering the load would otherwise duplicate it.
-Otherwise, or on provider failure, the runtime's own `session/load` fills the log, reaching no client.
-Waiters are then served from the log; the UI also reads its newest tail as data, a window of the provider's when the log is cold, and renders it while the load engages the session.
-On a waking Agent the UI asks for that tail at the click, as it asks for the session list: the agent's tRPC relay holds the ask until the Agent answers, and an ask it refuses is asked again once the Agent is operable.
-While the open waits for an Agent that sleeps or is still starting, the chat says it is waking the Agent.
-A hold that ends without the Agent replaces the wait with its cause and Retry, apart from a Session that would not load.
-When the socket that carries the load goes away, as when an api-server replica shuts down, the UI asks the load again on a new socket instead of reporting that the Session would not load.
-A load that fails while the session list shows the Session running, as when the chat opens a kit update Session during its first turn, is asked again for about ten seconds before the chat shows that the Session would not load.
-A live message of the shown Session — its text, thinking or a tool call, not a run start or another platform update — takes that error away.
-The UI then reads the Session's history again, without a spinner, on a fresh channel: the runtime keeps a replay cursor per channel, and the channel that carried the live message would replay only what it has not sent.
-When that read fails too, the chat engages the Session without it and keeps the live messages it shows.
+Opening a Session — the tail it replays, paging older history, the cold fill from its Transcript File, the image's provider or the harness, and how the chat waits for it — is [session loading](session-loading.md).
 An image may also declare a **session-cut provider**, a module in a worker thread of its own: it cuts a closed Session's stored conversation in place, keeping everything before a given user message under the same id.
 It drives the harness's own store directly, never the harness's protocol, since the adapter would replay a cut passed to it whenever it rebuilds the session.
 

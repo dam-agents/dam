@@ -5,6 +5,8 @@
 
 ## Context
 
+**Done, with one deviation:** `sessions.md` was over its size budget on main already, so the loading path moved to a page of its own, `docs/architecture/session-loading.md`, linked from `sessions.md` and the architecture index.
+
 Make every open say which path it took and how long the read took, so the budget (warm under 500 ms, cold under 1 s) and the rate of rebuilds can be watched in production, and document the loading path end to end.
 agent-runtime has no tracer of its own; the api-server's relay spans from #6478 (`relay-spans.ts`, `relay.request` for `session/load` and `sessions.history`) are where an open is timed, so the runtime reports and the relay records.
 

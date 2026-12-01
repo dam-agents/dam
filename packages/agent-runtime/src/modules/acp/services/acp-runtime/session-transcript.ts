@@ -86,6 +86,7 @@ export interface SessionTranscript {
     partial: boolean;
   };
   settle(sessionId: string): void;
+  servedFromFile(sessionId: string): boolean;
   fillSource(
     sessionId: string,
     source: FillSource,
@@ -512,6 +513,10 @@ export function createSessionTranscript(
 
     metadataOf(sessionId) {
       return sessionLogs.get(sessionId)?.metadata ?? { cached: false };
+    },
+
+    servedFromFile(sessionId) {
+      return sessionLogs.get(sessionId)?.persist === "live";
     },
 
     settle(sessionId) {

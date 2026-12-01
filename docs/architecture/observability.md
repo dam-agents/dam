@@ -1,6 +1,6 @@
 # Observability (agent telemetry)
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -227,6 +227,7 @@ Traces are sampled, so they explain individual fires and turns; counting stays w
 
 Each agent relay's hold on a socket is a trace of its own, `relay.hold`, since the upgrade that opened the socket was answered before the wait began: what the Agent was when it began (`ready`, `hibernated`, `running`, `restarting`) and how it ended (`ready`, `answered` for the agent's own health answer, `failed`, `refused`, `gone`).
 The two requests a session open waits on are traced from the frame reaching the agent to its answer, `relay.request`, linked to the hold they waited behind: a `session/load` or `session/resume` on the ACP relay and the transcript tail read on the agent's tRPC relay, with the time the frame waited for the hold and whether the agent answered, failed or never did.
+A load answer small enough to read also gives the span where the agent read the history from and how long that took (`platform.history.source`: `memory`, `file`, `provider` or `harness`; `platform.history.read_ms`), so how often an open still rebuilds from the harness shows in the traces.
 They follow the counters' rule: the relay and method are the only dimensions, never an Agent, a Session or a person, and a failed hold carries its error type alone.
 
 ### VM runner

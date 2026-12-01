@@ -33,7 +33,15 @@ interface Waiter {
   loadToken?: string;
 }
 
+type HistorySource = "memory" | "file" | "provider" | "harness";
+
+interface ServedHistory {
+  source: HistorySource;
+  readMs: number;
+}
+
 interface BootstrapState {
+  startedAt: number;
   waiters: Waiter[];
   fills: ((loaded: boolean) => void)[];
   adjustLines?: (lines: string[]) => string[];
@@ -169,8 +177,10 @@ export function createSessionBootstrap(
     continuedFrom: PlatformContinuedFrom | null,
     attribution: Attribution,
     capabilities: SessionCapabilities,
+    history: ServedHistory | null = null,
   ): unknown {
     const extras: Record<string, unknown> = { ...capabilities };
+    if (history !== null) extras.history = history;
     if (clip.clipped)
       extras.clipped = clip.older !== undefined ? { older: clip.older } : {};
     if (turn !== null) extras.turn = turn;
@@ -223,6 +233,7 @@ export function createSessionBootstrap(
     tail: boolean,
     loadToken?: string,
     olderSent = false,
+    served: ServedHistory = { source: "memory", readMs: 0 },
   ): void {
     const metadata = deps.transcript.metadataOf(sessionId);
     if (!metadata.cached) {
@@ -261,6 +272,7 @@ export function createSessionBootstrap(
         kind === "load" ? deps.continuedFromOf(sessionId) : null,
         kind === "load" ? deps.attributionOf(sessionId) : NO_ATTRIBUTION,
         deps.capabilities(),
+        kind === "load" ? served : null,
       ),
     });
     if (channel.isOpen()) channel.send(rewriteAuthError(response));
@@ -326,6 +338,10 @@ export function createSessionBootstrap(
     deps.onProviderServed(sessionId);
     clearTimeout(boot.deadline);
     bootstrapBySession.delete(sessionId);
+    const history: ServedHistory = {
+      source: deps.transcript.servedFromFile(sessionId) ? "file" : "provider",
+      readMs: Date.now() - boot.startedAt,
+    };
     for (const done of boot.fills) done(true);
     for (const waiter of boot.waiters) {
       if (!waiter.channel.isOpen()) continue;
@@ -336,6 +352,8 @@ export function createSessionBootstrap(
         sessionId,
         waiter.tail,
         waiter.loadToken,
+        false,
+        history,
       );
     }
   }
@@ -379,6 +397,7 @@ export function createSessionBootstrap(
       return;
     }
     const state: BootstrapState = {
+      startedAt: Date.now(),
       waiters: waiter === null ? [] : [waiter],
       fills: fill === undefined ? [] : [fill],
       adjustLines,
@@ -639,6 +658,8 @@ export function createSessionBootstrap(
           sessionId,
           waiter.tail,
           waiter.loadToken,
+          false,
+          { source: "harness", readMs: Date.now() - boot.startedAt },
         );
       }
     },
