@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 #MISE description="The e2e cluster serves on one port, and never the Artifact API Port"
+#MISE sources=["packages/agent-runtime-api/src/modules/artifact-api/schemas.ts", ".mise/tasks/e2e/install", ".mise/tasks/e2e/gate", ".mise/tasks/e2e/loop", ".mise/tasks/e2e/run", "etc/lima/k3s-test.yaml", ".mise/lib/cluster.sh", ".mise/lib/cluster-environment.sh"]
+#MISE outputs=[]
+#MISE cache.enabled=true
 # The e2e cluster runs in the sandboxes of agents that also serve interactive
 # artifacts on 127.0.0.1 at the Artifact API Port. The cluster's ingress on
 # that port takes their requests, so the page gets the UI instead of its data,

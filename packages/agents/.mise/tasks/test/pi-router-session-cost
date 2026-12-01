@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Pi on the Model Router shows the platform's measured cost of each call as its session cost, added once when the ledger prices the call, even after the Pi that made the call has exited, and into the session the call was made in when one Pi process opens several"
-//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/**", "test-lib/acp-client.mjs", ".mise/tasks/test/pi-router-session-cost", "../../pnpm-lock.yaml"]
+//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-platform-telemetry/**", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/**", "test-lib/acp-client.mjs", ".mise/tasks/test/pi-router-session-cost", "../../pnpm-lock.yaml", "!**/node_modules/**"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

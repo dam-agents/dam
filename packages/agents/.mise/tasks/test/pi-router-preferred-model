@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Pi with no session model and no saved router default starts on the platform's preferred work model, not the router's first listed one, and saves it"
-//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/**", ".mise/tasks/test/pi-router-preferred-model", "../../pnpm-lock.yaml"]
+//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-platform-telemetry/**", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/**", ".mise/tasks/test/pi-router-preferred-model", "../../pnpm-lock.yaml", "!**/node_modules/**"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

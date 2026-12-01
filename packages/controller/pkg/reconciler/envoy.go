@@ -1119,11 +1119,14 @@ func checkBodyRevMark(s corev1.Secret) string {
 
 func envoyGatewayRev(cfg *config.Config, secrets []corev1.Secret, l7Hosts []string, choices gatewayChoices) string {
 	rev := envoySecretsRev(secrets, l7Hosts)
-	if cfg.GatewayUpstreamTrustBundle == "" && choices == (gatewayChoices{}) {
+	if cfg.GatewayUpstreamTrustBundle == "" && choices == (gatewayChoices{}) && !cfg.GatewayAccessLog {
 		return rev
 	}
 	if cfg.GatewayUpstreamTrustBundle != "" {
 		rev += "\ntrust=" + cfg.GatewayUpstreamTrustBundle
+	}
+	if cfg.GatewayAccessLog {
+		rev += "\naccess-log"
 	}
 	if choices.RequireAddress {
 		rev += "\nrequire-connection-address"

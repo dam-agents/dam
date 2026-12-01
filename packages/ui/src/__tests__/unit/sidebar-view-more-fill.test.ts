@@ -233,7 +233,7 @@ it("names the filter and clears it", async () => {
     "a-1",
     expect.objectContaining({ state: "any" }),
   );
-  expect(fake.setFilter.mock.calls[0]![1].channelTypes.size).toBe(6);
+  expect(fake.setFilter.mock.calls[0]![1].channelTypes.size).toBe(5);
 });
 
 // TEST_SCENARIO: the open Session is a Slack thread, which the Chat filter hides; it stays in the list, marked as outside the filter, while matching rows are not marked.

@@ -917,7 +917,7 @@ seaweedfs:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: mirror.gcr.io/chrislusf/seaweedfs:4.53
+  image: mirror.gcr.io/chrislusf/seaweedfs:4.55
   # -- S3 identity of the api-server. Secret key auto-generated on first
   # install if null, persisted across upgrades in a Secret.
   accessKeyId: platform
@@ -992,16 +992,17 @@ clickstack:
   # Third-party images pinned to the quay.io/dam-agents mirror. Their upstreams
   # are registered in .mise/tasks/image/mirror, which CI runs on every main push
   # — bump a tag here and add the matching line there.
-  # Production must override clickstack.hyperdx.secrets.* (placeholders by default).
+  # Production must override clickstack.clickstack.secrets.* (placeholders by
+  # default); the chart still honors the hyperdx key it replaced.
 
   otel-collector:
     enabled: false # we run our own collector (above)
 
-  hyperdx:
+  clickstack:
     deployment:
       image:
         repository: quay.io/dam-agents/hyperdx
-        tag: "2.43.1"
+        tag: "2.47.0"
       waitForMongodb:
         image: "quay.io/dam-agents/busybox:1.38.0"
 
@@ -1014,13 +1015,13 @@ clickstack:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-keeper
-            tag: "26.8.36.3-alpine"
+            tag: "26.8.37.168-alpine"
     cluster:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-server
-            tag: "26.8.36.3-alpine"
+            tag: "26.8.37.168-alpine"
         dataVolumeClaimSpec:
           resources:
             requests:
@@ -1045,10 +1046,11 @@ keycloak:
     tag: "" # @ci-pin keycloak-image-tag
     pullPolicy: IfNotPresent
   # Named by the tool release and the Keycloak line it supports, not by the
-  # mutable latest-26.5.5 it duplicates byte for byte: the newest tag adorsys
-  # publishes, frozen since 2026-05-22, so its 644 base-OS findings wait on an
-  # upstream rebuild.
-  configCliImage: quay.io/adorsys/keycloak-config-cli:6.5.1-26.5.5
+  # mutable latest-26.8.1 it duplicates byte for byte. Exception to the 7-day
+  # floor: 6.6.0 (2026-11-24 14:43 UTC) clears 58 high and critical findings
+  # of the 6.5.1 build (CVE-2026-109518, CVE-2026-111497, CVE-2026-111943,
+  # among others). Drop this note on 2026-12-02.
+  configCliImage: quay.io/adorsys/keycloak-config-cli:6.6.0-26.8.1
   port: 8080
 
   # -- Additional Keycloak server features. The chart always enables a required
@@ -2050,6 +2052,14 @@ controller:
   # pull-through cache, higher anonymous rate limits) — byte-identical to
   # envoyproxy/envoy:distroless-v1.40.2 (same manifest digest).
   envoyImage: mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2
+  # -- For e2e diagnosis: one JSON line per request on each agent gateway's
+  # stdout with the method, the host the chain was rendered for, the path
+  # without its query, status, response flags, upstream host and local
+  # address, durations and bytes; never a header value, the raw authority or
+  # a query string. The e2e lanes turn it on so a failed run shows where a
+  # request stalled. Off here: an install with an OTel exporter already gets
+  # its own line, and one without has nowhere to keep it.
+  gatewayAccessLog: false
   # -- PEM CA certificates every agent gateway trusts upstream, on top of the
   # public roots, and every agent trusts beside its gateway's CA, for the hosts
   # its gateway passes through untouched. The api-server trusts them too

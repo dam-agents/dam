@@ -1,6 +1,6 @@
 #!/usr/bin/env -S usage bash
 #MISE description="Build agent images as dist/oci/<agent>.tar, or reuse them from the registry while their source is unchanged"
-#MISE dir="{{vars.repo_root}}"
+#MISE dir="{{env.PLATFORM_REPO_ROOT}}"
 #USAGE flag "--build" help="Never reuse an image from the registry"
 #USAGE flag "--no-tar" help="Linux only: keep an image as its OCI layout"
 #USAGE flag "--lock" help="Refresh packages/agents/base/image.lock and image-locks/; builds nothing"
@@ -59,11 +59,17 @@ reused() {
 # gigabytes, so --warm leaves it out and its build installs it afresh.
 uncached=" k-search "
 
-state="${XDG_CACHE_HOME:-$HOME/.cache}/platform-agent-oci"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+state="$cache/platform-agent-oci"
 work="$state/build"
 stage="$work/stage"
 runtime="$work/runtime"
-oci_out="${AGENT_OCI_OUT:-$state/out}"
+# A build's layouts are the checkout's own, keyed by its path as lima-build.sh
+# keys the VM's copy of it: a --no-tar caller reads them after the build released
+# its lock, and off Linux the host tars them out after the VM's build ended.
+outkey="$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
+oci_out="${AGENT_OCI_OUT:-$state/out/$outkey}"
+vm_out="platform-agent-oci/$outkey"
 
 build_runtime() {
   pnpm install --frozen-lockfile
@@ -645,12 +651,25 @@ build_in_vm() {
   # mise runs the arm64 node it installs, which links libatomic. jq reads the
   # OCI manifests, and the Debian cloud images carry none.
   lima_build libatomic1 "node pnpm usage crane uv jq" \
-    sh -c 'c=$1; shift; PLATFORM_SOURCE_COMMIT="$c" AGENT_OCI_OUT="$HOME/platform-agent-oci" exec packages/agents/.mise/tasks/oci --build --no-tar "$@"' _ "$(git rev-parse HEAD)" "$@"
+    sh -c 'c=$1; o=$2; shift 2; PLATFORM_SOURCE_COMMIT="$c" AGENT_OCI_OUT="$HOME/$o" exec packages/agents/.mise/tasks/oci --build --no-tar "$@"' _ "$(git rev-parse HEAD)" "$vm_out" "$@"
 }
 layout() {
   if [ "$(uname -s)" = Linux ]; then tar -C "$oci_out/$1" -c $(ls -A "$oci_out/$1")
-  else limactl shell --workdir / "$LIMA_BUILD_VM" sh -c 'cd ~/platform-agent-oci/"$1" && tar -c $(ls -A)' _ "$1"; fi
+  else limactl shell --workdir / "$LIMA_BUILD_VM" sh -c 'cd ~/"$1"/"$2" && tar -c $(ls -A)' _ "$vm_out" "$1"; fi
 }
+
+# One oci run at a time on this host: --lock, --warm and a build all write
+# $state's stage, runtime, tool layers, apt base and layouts, so a second run
+# deleted the first's stage and shipped its image. Off Linux the VM's oci run
+# takes the lock, in the same place; --lock on macOS writes the host's stage
+# unlocked, which that host has no flock for. fd 9 is inherited, so a build's
+# processes hold the lock until the last of them exits, and the kernel drops it
+# then, a killed build's included.
+if [ "$(uname -s)" = Linux ]; then
+  mkdir -p "$cache"
+  exec 9>"$state.lock"
+  flock -n 9 || { echo "waiting for another agent image build to release $state.lock" >&2; flock 9; }
+fi
 
 if [ "$lock" = true ]; then lock_mise; exit; fi
 if [ "$warm" = true ]; then

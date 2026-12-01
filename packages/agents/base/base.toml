@@ -8,17 +8,21 @@ aube = "latest"
 jq = "latest"
 fd = "latest"
 rg = "latest"
-gh = "2.103.3"
+gh = "2.105.0"
 uv = "latest"
 python = "3.12"
 kubectl = "latest"
 k3s = "latest"
-"npm:playwright" = "1.65.0"
-"npm:agent-browser" = "0.41.2"
+"npm:playwright" = "1.65.1"
+"npm:agent-browser" = "0.44.0"
 
 # The static bundle: trixie's docker.io is a release line behind.
+# Exception to the 7-day floor, which mise cannot apply to an http: tool:
+# 29.10.1 (2026-11-24 21:29 UTC) is built with Go 1.27.4 and golang.org/x/net
+# 0.62, fixing the Go stdlib (CVE-2026-97054) and x/net findings of 29.9.3's
+# dockerd and docker-proxy. Drop this note on 2026-12-02.
 [tools."http:docker"]
-version = "29.9.3"
+version = "29.10.1"
 
 [tools."http:docker".platforms]
 linux-x64 = { url = "https://download.docker.com/linux/static/stable/x86_64/docker-{{version}}.tgz" }

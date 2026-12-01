@@ -1,6 +1,6 @@
 # Channels
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 Which Slack outcomes are guaranteed, which are the agent's judgement, and which depend on setup is mapped on [slack-guarantees](slack-guarantees.md); a behavior change here updates that page in the same PR.
 
@@ -278,6 +278,7 @@ The differences are transport, identity model, and where the bot token comes fro
   The list is never put on each post: a tag notifies the owner, and a name on every post is noise to everyone else.
   The owner lookups may outlast the three seconds Slack gives a slash command, so a slow list arrives through the command's response URL after an empty acknowledgement rather than in part; the response URL reaches the person even where the bot can no longer post.
   The notice is best-effort and never holds up the connect, and a Starter Kit posts its notices only once every channel it names is connected, since a later refusal deletes the Agent.
+  A DM's **Get started** that connects the person's assistant posts the assistant's greeting there instead of the notice.
 - **The command menu.** `/platform` with no text answers with a private menu of the commands as buttons ([slack-commands](slack-commands.md)).
 - **Command look-alikes.** Commands run only from `/platform`; every mention reaches an Agent, `@bot whisper …` included, which opens no whisper.
   A person whose mention reads as a valid command also gets an ephemeral tip naming the `/platform` form; a mention opening with an Agent's name, and an Agent's or app's post, get none.
@@ -286,7 +287,10 @@ The differences are transport, identity model, and where the bot token comes fro
   A bound **group DM** stays mention-driven like a channel.
   Slack admits an app to a group DM only at its start, so `/platform bind` in a group DM without the bot is refused with that reason rather than creating a binding nothing reaches.
   If Slack cannot answer, the bind goes ahead.
-  A message into an *unbound* DM or group is declined with an ephemeral pointing at `/platform bind` — the app's DM surface must be turned on first, or Slack refuses to send at all.
+  A message into an *unbound* 1:1 DM first goes to the [DM Bridge](slack-dm-bridge.md#a-person-who-writes-first), which pairs a person it can prove with their assistant and answers them at once.
+  Anyone else gets an ephemeral **Get started** button instead of a command, since Slack runs no slash command in the app's own DM: a sign-in link minted for that person and that DM, whose page connects their [assistant](assistant.md#meeting-it-in-slack) to the DM without a picker.
+  A mention in an unbound channel or group gets the ordinary bind link as a button.
+  The app's DM surface must be turned on first, or Slack refuses to send at all.
   Channels, DMs and groups mix freely in an Agent's binding set; each is just another conversation id.
 - **Whispering.** Anyone in a connected conversation can reach one of its Agents privately with `/platform whisper`, whose text Slack never shows the conversation.
   It needs no identity link — being in the conversation admits it, as it admits a mention — and it names the Agent as the other commands do: the default where none is named, and a name it cannot match is refused rather than handed to the default as the message.

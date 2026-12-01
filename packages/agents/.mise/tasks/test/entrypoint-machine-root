@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that on a machine the entrypoint gives root a moved home's ssh config"
 //MISE sources=["base/rootfs/usr/local/bin/agent-entrypoint", ".mise/tasks/test/entrypoint-machine-root"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

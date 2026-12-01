@@ -148,7 +148,7 @@ describe("slack shared-channel access", () => {
 
     const said = h.texts().join("\n");
     expect(said).toContain("No agent is connected to this channel yet.");
-    expect(said).toContain("bind");
+    expect(said).toContain("Connect one of your agents");
     expect(said).not.toContain("instance");
     expect(h.turnEvents()).toHaveLength(0);
   });

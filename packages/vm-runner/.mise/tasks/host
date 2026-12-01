@@ -47,7 +47,7 @@ LIBKRUN_DIR="$lib" cargo rustc --release --locked -p vm-runner --bin vm-runner -
   -C link-arg=-Wl,-rpath,@executable_path/smolvm-$tag/lib
 install -d dist/host
 install -m 755 target/release/vm-runner dist/host/vm-runner
-# Every VMM is this binary started again with _boot-vm, and Hypervisor.framework
+# Every VMM is this binary started again with _boot-vm-owned, and Hypervisor.framework
 # refuses a process without the entitlement, so it is signed the way smolvm's
 # own release signs its binary.
 codesign --force --sign - --entitlements .smolvm/smolvm.entitlements dist/host/vm-runner
