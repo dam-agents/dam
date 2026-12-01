@@ -6405,8 +6405,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   }
 
   async function ownedRosterRoll(connected: RosterEntry[]): Promise<string> {
-    // The default first: it is the agent an unnamed mention reaches, so a
-    // person scanning the list finds it on the first line.
     const roster = [
       ...connected.filter((entry) => entry.isDefault),
       ...connected.filter((entry) => !entry.isDefault),
