@@ -536,13 +536,14 @@ test("a writing agent stops at its share, and writes again when its share grows"
         `head -c ${REAL_MIB}M /dev/urandom > /tmp/e2e-sibling-held && sync`,
       );
       const renewLeft = diskLeftMiB(markedMiB);
-      // UNIT_BOUNDARY_DESCRIPTION: the baseline is the room once the guard has taken the sibling's write from the share: under a grant published after the write, and below the room before it by a move. A room read at once can be the share from before the write, and a new grant id alone does not say the guard applied it, since the share's bounds allow a floor more than a REAL_MIB write; the delete would then give back only what the sibling held before its write, which can be less than the growth the case waits for and read as none.
+      // UNIT_BOUNDARY_DESCRIPTION: the baseline is the room once the guard has taken the sibling's write from the share: under a grant published after the write, and below the room before it by a move. A room read at once can be the share from before the write, and a new grant id alone does not say the guard applied it, since the share's bounds allow a floor more than a REAL_MIB write; the delete would then give back only what the sibling held before its write, which can be less than the growth the case waits for and read as none. A guest whose disk holds it after the fill, its grant within a move and the slack of what the disk has left, has no room the sibling's write can take, so there the settled sample alone is the baseline.
       const beforeRenew = (
         await settledRoom(
           readRoom().id,
           (room) =>
             heldToShare(renewLeft)(room) &&
-            room.availMiB <= beforeWrite - MOVE_MIB,
+            (room.grantMiB > renewLeft - MOVE_MIB - SLACK_MIB ||
+              room.availMiB <= beforeWrite - MOVE_MIB),
           `the guest's room never fell from ${beforeWrite} MiB under a grant published over the sibling's ${REAL_MIB} MiB, with ${renewLeft} MiB left on its disk`,
         )
       ).availMiB;
