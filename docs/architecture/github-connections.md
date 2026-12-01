@@ -1,6 +1,6 @@
 # GitHub Connections
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -48,6 +48,11 @@ A grant token GitHub refuses to renew, because its scope is no longer covered, i
 Installation tokens last an hour, so issuing one moves the installation's renewal date up to its expiry, and the renewal mints every grant token of a due installation again; a token GitHub fails to give is tried again in a few minutes without marking the installation failed, and a new App key mints every grant token again at once.
 A scope names at least one repository or permission, so an empty one never stands for the whole installation.
 The App's key stays in the installation's own Secret, which no gateway gets.
+**Connections an earlier release made.** A Connection made from a sign-in or an installation becomes a grant of that parent.
+An hourly pass gives each Agent that held one a grant of the parent with exactly that Connection's scope, or none where the Connection named full access, and the very token the Connection held, copied into a derived Secret of the parent, so GitHub is asked nothing and no token is made for a scope no Connection had.
+An Agent that held several Connections of one parent keeps one, its default or else the one it was given first, and scopes are never combined, since a combination would reach what neither did.
+An Agent that already holds the parent keeps that grant as it is, a Connection no Agent held leaves no grant, and one that names neither a scope nor full access is left alone, with its grants.
+The converted Connections are then removed with their Secrets, and a pass that stops part way is finished by the next.
 An Agent holds a Connection made from it, with its own scope and its own per-Connection Secret holding only its own token, so one sign-in backs a read-only Agent and a read-write Agent side by side, and each grant says what it reaches.
 Names are unique among a user's parents and among their other Connections, so a parent may share its name with its first Connection.
 The scope is chosen against what the credential reaches, read back from GitHub with the parent's credential: for a sign-in, one account the app is installed on and optionally repositories and permissions there, which needs the sign-in first, since before consent there is nothing to read; for an installation, repositories and permissions.
