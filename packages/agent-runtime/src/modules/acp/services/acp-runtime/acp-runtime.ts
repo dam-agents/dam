@@ -798,8 +798,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           pageBytes: logBytesCap,
           unstored: (sessionId) =>
             deps.sessionMetadata?.get(sessionId)?.unstored === true,
-          onSource: (sessionId, source, positions) =>
-            transcript.fillSource(sessionId, source, positions),
+          onSource: (sessionId, source, positions, older) =>
+            transcript.fillSource(sessionId, source, positions, older),
         })
       : deps.historyProvider,
     historyPageFrames: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
@@ -2838,7 +2838,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       }
 
       if (method === "platform/reloadHistory" && paramsSid) {
-        if (promptScheduler.hasTurnInFlight(paramsSid)) {
+        if (
+          promptScheduler.hasWork(paramsSid) ||
+          bootstrap.has(paramsSid) ||
+          pendingRequests.hasFor(paramsSid) ||
+          harnessActivity.isBusy(paramsSid) ||
+          deps.backgroundWork.hasWork(paramsSid)
+        ) {
           sendToChannel(
             channel,
             JSON.stringify({
@@ -2847,7 +2853,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               error: {
                 code: -32000,
                 message:
-                  "a turn is running; reload this Session's history once it ends",
+                  "the Session is busy; reload its history once its work ends",
               },
             }),
           );

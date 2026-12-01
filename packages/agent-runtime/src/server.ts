@@ -688,6 +688,8 @@ const {
   leaseIdleMs: config.LEASE_IDLE_MS,
   log: (msg) => process.stderr.write(`[acp] ${msg}\n`),
 });
+for (const { sessionId } of activeTurns.leftovers())
+  void transcriptFiles.remove(sessionId);
 
 sessionChoiceOf = (sessionId) => acpRuntime.sessionChoice(sessionId);
 isRuntimeSession = (sessionId) => sessionMetadata.get(sessionId) !== undefined;
@@ -749,7 +751,6 @@ function scheduleRecovery(): void {
           scheduleId,
           sessionId,
         ),
-      onInterrupted: (sessionId) => void transcriptFiles.remove(sessionId),
       log: (msg) => process.stderr.write(`[recovery] ${msg}\n`),
     });
   }, 5_000).unref();

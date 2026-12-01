@@ -15,12 +15,24 @@ interface ReadingAnchor {
 
 function readAnchor(el: HTMLElement): ReadingAnchor | null {
   const top = el.getBoundingClientRect().top;
-  for (const node of el.querySelectorAll<HTMLElement>("[data-message-id]")) {
-    const box = node.getBoundingClientRect();
-    if (box.bottom > top && node.dataset.messageId)
-      return { id: node.dataset.messageId, offset: box.top - top };
+  const nodes = el.querySelectorAll<HTMLElement>("[data-message-id]");
+  let low = 0;
+  let high = nodes.length - 1;
+  let found: HTMLElement | null = null;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const node = nodes[mid]!;
+    if (node.getBoundingClientRect().bottom > top) {
+      found = node;
+      high = mid - 1;
+    } else {
+      low = mid + 1;
+    }
   }
-  return null;
+  const id = found?.dataset.messageId;
+  return found && id
+    ? { id, offset: found.getBoundingClientRect().top - top }
+    : null;
 }
 
 function restoreAnchor(el: HTMLElement, anchor: ReadingAnchor): void {

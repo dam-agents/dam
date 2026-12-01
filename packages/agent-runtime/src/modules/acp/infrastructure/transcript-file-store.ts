@@ -44,8 +44,9 @@ export interface TranscriptReadLimits {
  * does not grow with the file. A position is a line's byte offset, and a page's
  * oldest position is the cursor for the page before it. Only bytes that end in a
  * newline count as a line, so a write still in progress at the end is never
- * served. A file whose header does not parse, or whose version is unknown,
- * reads as absent. A remove, or a failed write, stops all writes to the file
+ * served, and a file reopened to append is first cut back to its last whole
+ * line, so a write a crash cut off is never glued to the next one. A file whose
+ * header does not parse, or whose version is unknown, reads as absent. A remove, or a failed write, stops all writes to the file
  * until the session's file is started again.
  */
 export interface TranscriptFiles {
@@ -141,6 +142,24 @@ export function createTranscriptFileStore(opts: {
       }
       state.size = position;
     });
+  }
+
+  async function wholeLinesEnd(handle: FileHandle): Promise<number> {
+    const size = (await handle.stat()).size;
+    let end = size;
+    const chunk = Buffer.alloc(READ_CHUNK_BYTES);
+    while (end > 0) {
+      const from = Math.max(0, end - chunk.length);
+      const { bytesRead } = await handle.read(chunk, 0, end - from, from);
+      const at = chunk.subarray(0, bytesRead).lastIndexOf(0x0a);
+      if (at >= 0) {
+        const whole = from + at + 1;
+        if (whole < size) await handle.truncate(whole);
+        return whole;
+      }
+      end = from;
+    }
+    return size;
   }
 
   async function readHeader(
@@ -240,8 +259,6 @@ export function createTranscriptFileStore(opts: {
     if (!state) return;
     writeLines(sessionId, state, state.merger.flush());
     await enqueue(sessionId, state, () => releaseHandle(state));
-    if (states.get(sessionId) === state && !state.handle)
-      states.delete(sessionId);
   }
 
   return {
@@ -269,9 +286,9 @@ export function createTranscriptFileStore(opts: {
       if (!path) return;
       void enqueue(sessionId, state, async () => {
         await releaseHandle(state);
-        const probe = await open(path, "r").catch(() => null);
+        const probe = await open(path, "r+").catch(() => null);
         const header = probe ? await readHeader(probe) : null;
-        const size = probe ? (await probe.stat()).size : 0;
+        const size = probe && header ? await wholeLinesEnd(probe) : 0;
         await probe?.close().catch(() => {});
         if (header) {
           state.handle = await open(path, "a");
@@ -317,8 +334,6 @@ export function createTranscriptFileStore(opts: {
         await releaseHandle(state);
         if (path) await rm(path, { force: true });
       });
-      if (states.get(sessionId) === state && !state.writable)
-        states.delete(sessionId);
     },
 
     readTail(sessionId, limits) {

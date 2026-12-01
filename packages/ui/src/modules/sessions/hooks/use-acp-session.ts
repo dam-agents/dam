@@ -118,6 +118,8 @@ function retryCannotHelp(e: unknown): boolean {
   );
 }
 
+const CACHE_WRITE_QUIET_MS = 1_000;
+
 export function useAcpSession(
   selectedAgent: string | null,
   textareaRef: React.RefObject<HTMLTextAreaElement | null>,
@@ -209,11 +211,22 @@ export function useAcpSession(
     setMessages((p) => finalizeAllStreaming(p));
   }, [sessionId, messages, runtimeIdle, setMessages]);
 
+  const cacheWrite = useRef<{ flush: () => void } | null>(null);
   useEffect(() => {
     if (!selectedAgent || !sessionId || loadingSession) return;
     if (sessionMode === SessionMode.Terminal) return;
-    sessionCache.write(selectedAgent, sessionId, messages);
+    const flush = () => sessionCache.write(selectedAgent, sessionId, messages);
+    const timer = setTimeout(flush, CACHE_WRITE_QUIET_MS);
+    cacheWrite.current = { flush };
+    return () => clearTimeout(timer);
   }, [selectedAgent, sessionId, sessionMode, messages, loadingSession]);
+  useEffect(
+    () => () => {
+      cacheWrite.current?.flush();
+      cacheWrite.current = null;
+    },
+    [selectedAgent, sessionId],
+  );
 
   useEffect(() => {
     if (!selectedAgent || sessionId !== null) return;
@@ -510,8 +523,11 @@ export function useAcpSession(
   );
 
   const historyReloadRequest = useStore((s) => s.historyReloadRequest);
+  const handledReloadRef = useRef(historyReloadRequest?.seq ?? 0);
   useEffect(() => {
     if (!historyReloadRequest || !selectedAgent) return;
+    if (historyReloadRequest.seq <= handledReloadRef.current) return;
+    handledReloadRef.current = historyReloadRequest.seq;
     if (useStore.getState().sessionId !== historyReloadRequest.sessionId)
       return;
     sessionCache.forget(selectedAgent, historyReloadRequest.sessionId);

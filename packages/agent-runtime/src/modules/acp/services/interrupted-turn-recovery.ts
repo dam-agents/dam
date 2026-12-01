@@ -150,9 +150,6 @@ function promptText(prompt: PlatformUndeliveredPrompt): string {
  * still does its work, where the person who would otherwise retry it never
  * exists. A resume of an unstored Session that fails for another reason keeps
  * its marker's prompt as undelivered, since the marker was its only copy.
- * Every interrupted Session is first named to onInterrupted, before any resume,
- * so its Transcript File, which missed the end of the turn, is dropped and
- * rebuilt from the harness's history.
  */
 export async function recoverInterruptedTurns(deps: {
   store: ActiveTurnStore;
@@ -160,11 +157,8 @@ export async function recoverInterruptedTurns(deps: {
   undeliveredPrompts: UndeliveredPromptStore;
   triggerDriver: TriggerSessionDriver;
   bindScheduleSession?: (scheduleId: string, sessionId: string) => void;
-  onInterrupted?: (sessionId: string) => void;
   log: (msg: string) => void;
 }): Promise<void> {
-  for (const { sessionId } of deps.store.leftovers())
-    deps.onInterrupted?.(sessionId);
   for (const { sessionId } of deps.store.leftovers()) {
     const marker = deps.store
       .leftovers()

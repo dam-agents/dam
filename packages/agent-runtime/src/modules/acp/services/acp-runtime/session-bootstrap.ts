@@ -297,6 +297,7 @@ export function createSessionBootstrap(
   }
 
   function startHarnessLoad(sessionId: string, state: BootstrapState): void {
+    deps.transcript.fillSource(sessionId, "whole");
     if (deps.harnessLoadOrphaned(sessionId)) {
       deps.log(
         `not loading ${sessionId} from the harness yet: an earlier load is still unanswered`,

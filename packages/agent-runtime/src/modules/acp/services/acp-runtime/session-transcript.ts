@@ -24,7 +24,8 @@ interface SessionLog {
   before: string | null;
   metadata: CachedMetadata;
   persist: "all" | "live" | "none";
-  replayPositions: { position: number; line: string }[];
+  replayPositions: readonly { position: number; line: string }[];
+  replayAt: number;
   spilled: boolean;
 }
 
@@ -91,6 +92,7 @@ export interface SessionTranscript {
     sessionId: string,
     source: FillSource,
     positions?: readonly { position: number; line: string }[],
+    older?: boolean,
   ): void;
   forget(sessionId: string): void;
   discard(sessionId: string): void;
@@ -217,6 +219,7 @@ export function createSessionTranscript(
     {
       source: FillSource;
       positions: readonly { position: number; line: string }[];
+      older: boolean;
     }
   >();
   const channelCursors = new Map<ClientChannel, Map<string, number>>();
@@ -234,13 +237,17 @@ export function createSessionTranscript(
         metadata: { cached: false },
         persist: "all",
         replayPositions: [],
+        replayAt: 0,
         spilled: false,
       };
       sessionLogs.set(sessionId, log);
       const pending = pendingSources.get(sessionId);
       pendingSources.delete(sessionId);
       const source = pending?.source;
-      if (source === "file") log.replayPositions = [...pending!.positions];
+      if (source === "file") {
+        log.replayPositions = pending!.positions;
+        log.spilled = pending!.older;
+      }
       if (source === "file") {
         log.persist = "live";
         deps.files?.resume(sessionId);
@@ -269,7 +276,7 @@ export function createSessionTranscript(
       binary: INLINE_BINARY_RE.test(line),
     };
     if (replayed && log.persist === "live") {
-      const next = log.replayPositions.shift();
+      const next = log.replayPositions[log.replayAt++];
       if (next?.line === line) entry.filePos = next.position;
       else log.replayPositions = [];
     } else if (log.persist !== "none") {
@@ -298,8 +305,13 @@ export function createSessionTranscript(
         evicted = log.entries.shift()!;
         log.totalBytes -= evicted.bytes;
       }
-      if (log.persist !== "none" && !log.truncated && log.before === null) {
+      if (
+        log.persist !== "none" &&
+        !log.truncated &&
+        (log.before === null || log.before.startsWith(FILE_CURSOR))
+      ) {
         log.spilled = true;
+        log.before = null;
       } else {
         log.truncated = true;
         log.before = null;
@@ -383,9 +395,9 @@ export function createSessionTranscript(
       fanOut(sessionId, line, () => false, true);
     },
 
-    fillSource(sessionId, source, positions = []) {
+    fillSource(sessionId, source, positions = [], older = false) {
       if (!sessionLogs.has(sessionId))
-        pendingSources.set(sessionId, { source, positions });
+        pendingSources.set(sessionId, { source, positions, older });
     },
 
     catchUp(channel, sessionId, opts) {
@@ -525,12 +537,14 @@ export function createSessionTranscript(
 
     forget(sessionId) {
       sessionLogs.delete(sessionId);
+      pendingSources.delete(sessionId);
       for (const cursors of channelCursors.values()) cursors.delete(sessionId);
       void deps.files?.close(sessionId);
     },
 
     discard(sessionId) {
       sessionLogs.delete(sessionId);
+      pendingSources.delete(sessionId);
       for (const cursors of channelCursors.values()) cursors.delete(sessionId);
       void deps.files?.remove(sessionId);
     },
@@ -545,6 +559,7 @@ export function createSessionTranscript(
 
     clear() {
       sessionLogs.clear();
+      pendingSources.clear();
       channelCursors.clear();
       void deps.files?.closeAll();
     },

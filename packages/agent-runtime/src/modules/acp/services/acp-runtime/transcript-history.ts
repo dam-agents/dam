@@ -19,7 +19,8 @@ function windowOf(read: TranscriptRead): HistoryWindow {
  * UNIT_BOUNDARY_DESCRIPTION: The history a cold Session fills from, with its
  * Transcript File first: a tail, a page and a whole read come from the file
  * when it holds the Session, so no harness and no image reader runs and a page
- * costs a bounded read. Without a file, it asks the image's session-history
+ * costs a bounded read; a whole read takes the newest part that fits the
+ * in-memory window and leaves the rest to pages. Without a file, it asks the image's session-history
  * provider, and without one of those it answers nothing, so the harness loads
  * the Session as before. It tells the Session Transcript where each fill came
  * from: a fill from the file keeps the file and appends to it, a whole replay
@@ -37,6 +38,7 @@ export function withTranscriptFile(opts: {
     sessionId: string,
     source: FillSource,
     positions?: readonly { position: number; line: string }[],
+    older?: boolean,
   ) => void;
 }): HistoryProvider {
   const { files, inner } = opts;
@@ -44,10 +46,15 @@ export function withTranscriptFile(opts: {
   return {
     async fetch(sessionId) {
       if (fromFile(sessionId)) {
-        const all = await files.readAll(sessionId).catch(() => null);
-        if (all && all.lines.length > 0) {
-          opts.onSource(sessionId, "file", all.lines);
-          return all.lines.map((l) => l.line);
+        const newest = await files
+          .readTail(sessionId, {
+            maxLines: Number.MAX_SAFE_INTEGER,
+            maxBytes: opts.pageBytes,
+          })
+          .catch(() => null);
+        if (newest && newest.lines.length > 0) {
+          opts.onSource(sessionId, "file", newest.lines, !newest.atStart);
+          return newest.lines.map((l) => l.line);
         }
       }
       const lines = inner ? await inner.fetch(sessionId) : null;
