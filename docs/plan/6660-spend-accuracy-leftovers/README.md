@@ -87,7 +87,7 @@ Agreed with Petr while #6660 was grilled, then revised after an independent revi
 | #   | Title                                          | Scope                                                                                                                                                                 | Depends on |
 | --- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | 01  | ✅ Trace estimated calls                       | A random gateway call id sent to LiteLLM; session, harness and Router call id on `spend.call_estimated`; request class in the Router's telemetry; "unknown" explained | —          |
-| 02  | Usage on every chat stream                     | `ensureStreamUsage` sets `include_usage: true` on every streamed chat call                                                                                            | —          |
+| 02  | ✅ Usage on every chat stream                  | `ensureStreamUsage` sets `include_usage: true` on every streamed chat call                                                                                            | —          |
 | 03  | The 300-second cut                             | Find which hop cut; a 10-minute idle limit on the gateway's model chains and in the Router, through the proxy                                                         | —          |
 | 04  | Prune price-read status of deleted Connections | The hourly read deletes the status rows of Connections it no longer lists                                                                                             | —          |
 
