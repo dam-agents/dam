@@ -535,15 +535,14 @@ fi
 # only once its chart is applied: the Istio charts install one after another,
 # each waiting for its pods, and Keycloak waits on Postgres. The chart's
 # dependencies are resolved into charts/ (gitignored) here, first: rendering
-# needs them even with clickstack.enabled=false, and the build refreshes both
-# repositories. Best effort: the kubelet still pulls whatever this misses.
+# needs them even with clickstack.enabled=false. Best effort: the kubelet
+# still pulls whatever this misses.
 ISTIO_VERSION="1.32.0"
 # Istio publishes its charts here from 1.31 on; the GCS bucket stops at 1.30
 # and is being retired. --force-update repoints an `istio` repo a machine
 # already has registered at the old URL.
 helm repo add --force-update istio https://blob.istio.io/istio-release/charts >/dev/null 2>&1 || true
-helm repo add clickstack https://clickhouse.github.io/ClickStack-helm-charts >/dev/null 2>&1 || true
-helm dependency build helm
+helm/.mise/deps
 prepull_images() {
   local images
   images=$(

@@ -177,6 +177,52 @@ async fn every_machine_up_is_granted_the_whole_room() {
     assert_eq!(h.grants(&ids), vec![40u64 << 30; 2]);
 }
 
+// TEST_SCENARIO: a sibling machine's delete grows the grant of the machine that stays by every block the sibling held on the claim, at the next look: the delete removes the sibling's directory, and the look counts the claim's own blocks again. The claim is the runner's real directories, measured by their blocks as on an install, over a fixed size, so no other writer of the test host's disk moves the figure.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_sibling_returns_its_blocks_to_the_grant_of_the_machine_that_stays() {
+    let usable = 1u64 << 40;
+    let h = Harness::with("storage-sibling-deleted", move |c| {
+        let state = c.state_dir.clone();
+        c.measure_storage = Arc::new(move || {
+            crate::storage::measure(&[&state]).map(|claim| StorageUse {
+                used: claim.used,
+                usable,
+            })
+        });
+    });
+    for id in ["m1", "m2"] {
+        h.server.put(id, spec(true)).unwrap();
+        h.until(id, "running", |s| s.state == STATE_RUNNING).await;
+    }
+    let mut disk = fs::File::create(h.dir.join("machines/m2/disk")).unwrap();
+    disk.write_all(&vec![1u8; 64 << 20]).unwrap();
+    disk.sync_all().unwrap();
+    drop(disk);
+    h.server.check_storage();
+    let [before, held] = h.grants(&["m1", "m2"])[..] else {
+        unreachable!()
+    };
+    assert_eq!(
+        before, held,
+        "a running sibling was not granted the same room"
+    );
+    h.server.delete("m2").unwrap();
+    h.server.check_storage();
+    let [after] = h.grants(&["m1"])[..] else {
+        unreachable!()
+    };
+    assert!(
+        after >= before + (64 << 20),
+        "the grant grew by {} bytes when a sibling holding 64 MiB was deleted",
+        after.saturating_sub(before)
+    );
+    assert!(
+        after < before + (65 << 20),
+        "the grant grew by {} bytes, more than the sibling held",
+        after - before
+    );
+}
+
 // TEST_SCENARIO: a grant outlives the look that wrote it, so a machine that is stopped is granted nothing: started between two looks, it would otherwise boot on a room its share held while it was stopped, which the claim may no longer have. A start is a look of its own, so the machines woken together boot on the room the claim has now instead of on the floor alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sleeping_machine_is_granted_nothing_and_its_wake_looks_again() {
