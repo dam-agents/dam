@@ -288,9 +288,7 @@ The differences are transport, identity model, and where the bot token comes fro
   Slack admits an app to a group DM only at its start, so `/platform bind` in a group DM without the bot is refused with that reason rather than creating a binding nothing reaches.
   If Slack cannot answer, the bind goes ahead.
   A message into an *unbound* 1:1 DM first goes to the [DM Bridge](slack-dm-bridge.md#a-person-who-writes-first), which pairs a person it can prove with their assistant and answers them at once.
-  Anyone else gets an ephemeral **Get started** button instead of a command, since Slack runs no slash command in the app's own DM: a sign-in link minted for that person and that DM, whose page connects their [assistant](assistant.md#meeting-it-in-slack) to the DM without a picker, after one confirmation.
-  The link is a bearer link like every bind link, so the page says what connecting grants and asks before it binds: a forwarded link must not connect the reader's assistant to someone else's DM unasked.
-  What they wrote waits for that assistant in Redis, the newest five messages for ten minutes, the sign-in link's own lifetime.
+  Anyone else gets an ephemeral **Get started** button instead of a command, since Slack runs no slash command in the app's own DM: a sign-in link minted for that person and that DM, whose page connects their [assistant](assistant.md#meeting-it-in-slack) to the DM without a picker.
   A mention in an unbound channel or group gets the ordinary bind link as a button.
   The app's DM surface must be turned on first, or Slack refuses to send at all.
   Channels, DMs and groups mix freely in an Agent's binding set; each is just another conversation id.

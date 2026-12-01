@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -52,8 +52,12 @@ export function SlackOnboardView({
       ?.code,
   });
   const { mutate } = bind;
+  /* UNIT_BOUNDARY_DESCRIPTION: the automatic bind is sent once per page, also when an effect runs twice. */
+  const submitted = useRef(false);
   useEffect(() => {
-    if (step === "auto" && agentId) mutate({ agentId, flowId });
+    if (step !== "auto" || !agentId || submitted.current) return;
+    submitted.current = true;
+    mutate({ agentId, flowId });
   }, [step, agentId, flowId, mutate]);
   if (step === "picker") return <>{picker}</>;
   if (step === "done")

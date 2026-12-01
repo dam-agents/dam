@@ -1,9 +1,12 @@
+import { Spinner } from "@/components/ui/spinner";
+
 import { getBrand } from "../../../brand.js";
 import type { BindPickerCopy } from "../../agents/components/bind/agent-bind-picker.js";
 import {
   readCallbackErrorFromSearch,
   readFlowIdFromSearch,
 } from "../../agents/components/bind/bind-flow.js";
+import { BindPage } from "../../agents/components/bind/bind-page.js";
 import { ChannelBindView } from "../../agents/components/bind/channel-bind-view.js";
 import { isSlackDirectMessageId } from "../../sandboxes/lib/shared-channels.js";
 import { useBindSlackChannel } from "../api/mutations.js";
@@ -43,6 +46,13 @@ export function SlackBindView() {
       errorCopy={(code) => bindErrorCopy(code, brandShort)}
     />
   );
+  /* UNIT_BOUNDARY_DESCRIPTION: until the link is read, nothing on the page can bind: an onboarding link may bind at once, and a picker shown meanwhile would race it. */
+  if (flowId && !callbackError && flow.isPending)
+    return (
+      <BindPage messenger="slack" title="Checking your link" narrow>
+        <Spinner />
+      </BindPage>
+    );
   return flowId && flow.data?.onboard ? (
     <SlackOnboardView
       flowId={flowId}
