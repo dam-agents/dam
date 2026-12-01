@@ -142,6 +142,7 @@ interface ComposeApprovalsSystemDeps {
     control: WebSearchControl;
     rules: WebSearchRules;
     sessions: ScheduledSessions;
+    platformSearch: boolean;
   };
   wrapperFrameSender: WrapperFrameSender;
   holdSeconds: number;
@@ -208,6 +209,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     webSearch: createWebSearchGate({
       ...webSearchHold,
       control: deps.webSearch.control,
+      platformSearch: deps.webSearch.platformSearch,
     }),
     toolAccess: createToolAccessGate({
       connections: deps.toolAccessConnections,

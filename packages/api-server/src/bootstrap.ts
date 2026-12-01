@@ -1100,6 +1100,7 @@ export async function bootstrap() {
     resolveOwner: resolveAgentOwner,
     resolveAgentName,
     resolveWebSearchControl,
+    platformWebSearch: config.webSearchApiKey !== null,
     resolveEvent: async (agentId, event) => {
       const paired = await resolveInitializationPair(agentId, event);
       const released = paired && (await holdForEgress(agentId, paired));
@@ -2589,6 +2590,7 @@ export async function bootstrap() {
             sessionId,
           ) === "scheduled",
       },
+      platformSearch: config.webSearchApiKey !== null,
     },
     wrapperFrameSender,
     holdSeconds: config.approvalHoldSeconds,

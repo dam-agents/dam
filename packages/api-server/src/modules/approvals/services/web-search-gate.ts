@@ -59,6 +59,8 @@ export interface WebSearchGate {
 
 export interface CreateWebSearchGateDeps extends WebSearchHoldDeps {
   control: WebSearchControl;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the install has a search key, so an agent with web search control on has the platform's own search tool. A native search is then refused in favour of the tool and never held. */
+  platformSearch?: boolean;
 }
 
 const PASS: WebSearchGateOutcome = { pass: true };
@@ -67,7 +69,7 @@ function sha256(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the step of the ext_authz gate that holds web searches for an agent with web search control on. It reads the whole body of each model call and finds a Messages call that declares a native web search tool; the agent's web search rule answers it; otherwise the shared hold decision refuses it at once (a channel turn nobody attends, a released Slack turn, or a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a retry of the same search joins and an approve once given after its client left still lets through once; a held retry that joins an approval a refused search filed makes it wait again. A refused search is answered as a failed search, so the agent keeps working. Every other call passes on to the gate's other checks.
+// UNIT_BOUNDARY_DESCRIPTION: the step of the ext_authz gate that holds web searches for an agent with web search control on. It reads the whole body of each model call and finds a Messages call that declares a native web search tool; the agent's web search rule answers it; otherwise the shared hold decision refuses it at once (a channel turn nobody attends, a released Slack turn, or a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a retry of the same search joins and an approve once given after its client left still lets through once; a held retry that joins an approval a refused search filed makes it wait again. A refused search is answered as a failed search, so the agent keeps working. On an install with a search key (`platformSearch`) no search is held here: a Messages search is answered as a failed search that names the platform's own search tool, whatever the rule says. Every other call passes on to the gate's other checks.
 export function createWebSearchGate(
   deps: CreateWebSearchGateDeps,
 ): WebSearchGate {
@@ -131,6 +133,23 @@ export function createWebSearchGate(
       }
 
       const query = shownQuery(request.query);
+      if (deps.platformSearch) {
+        log("warn", input, {
+          decision: "deny",
+          reason: "platform-tool",
+          detail: { queryKnown: query !== null },
+        });
+        return {
+          pass: false,
+          response: refusedWebSearch({
+            endpoint,
+            stream: request.stream,
+            model: request.model,
+            query,
+            reason: "platform-tool",
+          }),
+        };
+      }
       const outcome = await holdWebSearch(deps, {
         agentId: input.agentId,
         identity: input.identity,

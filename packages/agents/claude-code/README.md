@@ -26,6 +26,9 @@ An agent with [web search control](../../../docs/architecture/web-search-control
 `managed-settings.json` holds a `PreToolUse` hook on `WebSearch` that allows the tool when `PLATFORM_WEB_SEARCH_CONTROL` is set, which the platform sets only for such an agent.
 With the variable unset the hook prints nothing, and Claude Code asks about a search as its permission mode says.
 
+On an install with a search key, such an agent searches through the platform's own `web_search` tool, and its gateway refuses the search that `WebSearch` sends.
+The platform then also sets `PLATFORM_WEB_SEARCH_TOOL`, and `harness-claude` and `harness-terminal` start Claude Code with `--disallowedTools WebSearch` ([`claude-web-search.sh`](rootfs/usr/local/lib/claude-web-search.sh)), so the model's tool list has one way to search.
+
 ## Session history
 
 [`harness-history-lib.mjs`](rootfs/usr/local/lib/harness-history-lib.mjs) is the image's session-history provider: it turns a session's transcript into the frames the runtime replays, without starting the CLI.

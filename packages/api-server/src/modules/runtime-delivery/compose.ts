@@ -131,6 +131,8 @@ export interface ComposeRuntimeDeliveryOpts {
   resolveOwner: (agentId: string) => Promise<string | null>;
   resolveAgentName: (agentId: string) => Promise<string | null>;
   resolveWebSearchControl: (agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the install has a search key, so an agent with web search control on has the platform's own search tool. */
+  platformWebSearch: boolean;
   resolveEvent?: PendingEventResolver;
   deliveryConcurrency: number;
   /* UNIT_BOUNDARY_DESCRIPTION: the `dam` skill the api-server image carries, so the skill the DAM Connection writes is the one this install ships now. */
@@ -150,6 +152,7 @@ export function composeRuntimeDelivery(
   const builtin = createBuiltinContributions({
     harnessServerUrl: opts.harnessServerUrl,
     telemetryEnv: opts.telemetryEnv,
+    platformWebSearch: opts.platformWebSearch,
   });
   const egressRules = createEgressRuleMatchAdapter(opts.db);
   const stateBuilder = createStateBuilder({

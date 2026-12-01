@@ -1,4 +1,7 @@
-import { PLATFORM_REFUSAL_HEADER } from "api-server-api";
+import {
+  PLATFORM_OUTBOUND_MCP_SERVER,
+  PLATFORM_REFUSAL_HEADER,
+} from "api-server-api";
 import type { ModelEndpoint } from "./web-search-request.js";
 
 export interface WebSearchRefusal {
@@ -38,6 +41,11 @@ export function webSearchRefusalText(reason: WebSearchRefusalReason): string {
   const lead =
     "The web search was refused by the platform's egress gateway, not by the search provider.";
   return `${lead} ${whyRefused(reason)} ${FIND_ANOTHER_WAY}`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what a native web search is answered with on an install with a search key, where an agent with web search control on searches only through the platform's own tool. It names the tool, so an agent whose harness still has a built-in search, as one on an older image has, moves to the tool on its own.
+export function platformToolRefusalText(): string {
+  return `The web search was refused by the platform's egress gateway, not by the search provider. This agent searches the web through the platform's own search tool: \`web_search\` of the \`${PLATFORM_OUTBOUND_MCP_SERVER}\` MCP server. Run this search with that tool; it asks the agent's owner when an approval is needed.`;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what the platform's own search tool tells the agent when its search is refused: the same reason a refused Messages search gives, without the gateway, which a tool call never passes.
@@ -144,9 +152,12 @@ export function refusedWebSearch(input: {
   stream: boolean;
   model: string;
   query: string | null;
-  reason: WebSearchRefusalReason;
+  reason: WebSearchRefusalReason | "platform-tool";
 }): WebSearchRefusal {
-  const text = webSearchRefusalText(input.reason);
+  const text =
+    input.reason === "platform-tool"
+      ? platformToolRefusalText()
+      : webSearchRefusalText(input.reason);
   if (input.endpoint !== "messages")
     return {
       status: 403,

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: web search control at the ext_authz gate. For an agent with control on, a model call that declares a native web search tool waits as a web search approval; allow sends it on, deny answers it with a failed search. The agent's web search rule answers without asking, and only that rule: an egress rule that allows every host does not allow a search. A scheduled or channel run nobody attends refuses the search at once and leaves the approval for the owner. A retry of the same search joins the waiting approval, a different search files its own, and a body the gateway did not read, or cannot read, is refused rather than passed. A call that asks the provider for a search no approval can hold, as Codex's hosted search is, is refused whatever the rule says. An agent with control off is gated as before.
+// TEST_OVERVIEW: web search control at the ext_authz gate. For an agent with control on, a model call that declares a native web search tool waits as a web search approval; allow sends it on, deny answers it with a failed search. The agent's web search rule answers without asking, and only that rule: an egress rule that allows every host does not allow a search. A scheduled or channel run nobody attends refuses the search at once and leaves the approval for the owner. A retry of the same search joins the waiting approval, a different search files its own, and a body the gateway did not read, or cannot read, is refused rather than passed. A call that asks the provider for a search no approval can hold, as Codex's hosted search is, is refused whatever the rule says. On an install with a search key the gate holds no search: a Messages search is refused in favour of the platform's own search tool. An agent with control off is gated as before.
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
@@ -63,6 +63,7 @@ interface WorldOptions {
   channelTurn?: boolean;
   scheduled?: boolean;
   outlivesClient?: boolean;
+  platformSearch?: boolean;
   identity?: {
     ownerSub: string;
     agentId: string;
@@ -116,6 +117,7 @@ function world(options: WorldOptions = {}) {
         },
       },
       sessions: { isScheduled: async () => options.scheduled === true },
+      ...(options.platformSearch ? { platformSearch: true } : {}),
       ...(options.outlivesClient === undefined
         ? {}
         : { allowOnceOutlivesClient: async () => options.outlivesClient! }),
@@ -295,6 +297,24 @@ describe("web search control at the gate", () => {
     await flushMicrotasks();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(refusedText(await inflight)).toContain("in time");
+  });
+
+  // TEST_SCENARIO: on an install with a search key, an agent with control on searches through the platform's own tool. A Messages search is then never held: whatever the agent's rule says, it is answered as a failed search whose text names the tool, so a harness that still has a built-in search moves to the tool, and no approval is filed. A model call with no search passes as before.
+  it("refuses a Messages search in favour of the platform tool on an install with a search key", async () => {
+    for (const rule of [null, "allow", "deny"] as const) {
+      const w = world({ platformSearch: true, rule });
+      const decision = await w.call(searchBody("dam agents"));
+      expect(decision).toMatchObject({
+        verdict: "refuse",
+        basis: "web-search",
+      });
+      expect(refusedText(decision)).toContain(
+        "`web_search` of the `platform-outbound` MCP server",
+      );
+      expect(w.repo.inserts).toBe(0);
+      expect(w.ruleReads).toEqual([]);
+    }
+    expect(await world({ platformSearch: true }).call(chatTurn)).toBe("allow");
   });
 
   // TEST_SCENARIO: an approve once that no held call took is left over, for example when the harness gave up before the owner answered. For an owner whose approve once outlives the client, the same search sent again uses it up and passes. For any other owner a Messages search does not: it asks again. Only a platform search takes a late approve once for every owner.
