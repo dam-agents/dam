@@ -6,6 +6,7 @@ settings:
 
 overrides:
   esbuild@<0.25.0: 0.25.12
+  cross-spawn@<7.1.0: 7.1.0
 
 packageExtensionsChecksum: sha256-ur2lJ0qObuOCjS/I5pQqTinCIQheORimXMh6MeGMkl0=
 
@@ -3692,8 +3693,8 @@ packages:
     resolution: {integrity: sha512-i10xR7fS4AH9LKwmt3gYdt/5lSsB2qFGSNfC8aeyYybxo48DCMz+nUrSVI4kUj8yo+SgTbMJqp/BWEem9avlcA==}
     hasBin: true
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.0:
+    resolution: {integrity: sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==}
     engines: {node: '>= 8'}
 
   csstype@3.2.3:
@@ -6761,7 +6762,7 @@ snapshots:
       '@silvia-odwyer/photon-node': 0.3.4
       brace-expansion: 5.0.12
       chalk: 6.0.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       diff: 8.0.4
       highlight.js: 10.7.3
       hosted-git-info: 9.0.3
@@ -6797,7 +6798,7 @@ snapshots:
       '@silvia-odwyer/photon-node': 0.3.4
       brace-expansion: 5.0.12
       chalk: 6.0.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       diff: 8.0.4
       highlight.js: 10.7.3
       hosted-git-info: 9.0.3
@@ -6825,7 +6826,7 @@ snapshots:
 
   '@earendil-works/pi-mcp@1.5.1':
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
 
   '@earendil-works/pi-schema@1.5.1': {}
 
@@ -7455,7 +7456,7 @@ snapshots:
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       eventsource: 3.0.7
       eventsource-parser: 3.0.6
       express: 5.2.1
@@ -7478,7 +7479,7 @@ snapshots:
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       eventsource: 3.0.7
       eventsource-parser: 3.0.6
       express: 5.2.1
@@ -9108,7 +9109,7 @@ snapshots:
 
   cronstrue@3.38.0: {}
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.0:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -9365,7 +9366,7 @@ snapshots:
       '@humanwhocodes/retry': 0.4.3
       '@types/estree': 1.0.10
       ajv: 6.15.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       debug: 4.4.3
       escape-string-regexp: 4.0.0
       eslint-scope: 9.1.2
@@ -10707,7 +10708,7 @@ snapshots:
   pi-acp@0.0.34:
     dependencies:
       '@agentclientprotocol/sdk': 0.26.0(zod@3.25.76)
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       zod: 3.25.76
 
   picocolors@1.1.1: {}

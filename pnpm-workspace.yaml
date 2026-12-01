@@ -21,6 +21,10 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-schema@1.5.1"
   - "@earendil-works/pi-telemetry@1.5.1"
   - "@earendil-works/pi-tui@1.5.1"
+  # cross-spawn 7.1.0 (2026-11-28 18:48 UTC) fixes the critical
+  # GHSA-ghv9-86vm-4v8m, which the override below enforces. Drop this once
+  # the release ages past the floor (2026-12-05 18:48 UTC).
+  - "cross-spawn@7.1.0"
 trustPolicy: no-downgrade
 trustPolicyExclude:
   # rollup@2.80.0 is pinned by transitive deps still on the v2 line while
@@ -53,6 +57,9 @@ allowBuilds:
   sharp: true
 overrides:
   "esbuild@<0.25.0": "0.25.12"
+  # GHSA-ghv9-86vm-4v8m: @earendil-works/pi-coding-agent pins cross-spawn
+  # 7.0.6 exactly, and no release of it takes the fix yet.
+  "cross-spawn@<7.1.0": "7.1.0"
 
 packageExtensions:
   "drizzle-kit":
