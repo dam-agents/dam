@@ -121,6 +121,7 @@ export interface ComposeAcpOptions {
   ) => void;
   onResultAccepted?: (sessionId: string) => void;
   agentRequests: AgentRequestObserver;
+  permissionWaitMs?: () => number | undefined;
   sessionRepositories?: (sessionId: string) => SessionRepository[];
   onPrompt: () => void;
   beforeFirstPrompt?: (sessionId: string) => Promise<unknown>;
@@ -380,6 +381,10 @@ export function composeAcp(opts: ComposeAcpOptions): {
         fetch: (sessionId) =>
           historyProviders.get(harnessOfSession(sessionId))?.fetch(sessionId) ??
           Promise.resolve(null),
+        window: (sessionId, ask) =>
+          historyProviders
+            .get(harnessOfSession(sessionId))
+            ?.window?.(sessionId, ask) ?? Promise.resolve(null),
       }
     : undefined;
   const runResults = createRunResultStore(opts.stateBackend);
@@ -553,6 +558,9 @@ export function composeAcp(opts: ComposeAcpOptions): {
           onInvocationTurn: opts.onInvocationTurn,
         }),
         agentRequests: scoped.agentRequests,
+        ...(opts.permissionWaitMs && {
+          permissionTtlMs: opts.permissionWaitMs,
+        }),
         onPrompt: opts.onPrompt,
         ...(opts.beforeFirstPrompt && {
           beforeFirstPrompt: opts.beforeFirstPrompt,

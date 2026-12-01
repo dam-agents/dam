@@ -103,7 +103,8 @@ An idle watch still emits nothing, and a client-scoped watch with no subscriber 
 Agent lifecycle hints come from the fleet's own record rather than from write sites: after the switch each replica's read cache is fed by the store's change feed and hints from what that read observes, so every replica hints, it also sees controller- and agent-driven transitions, and no election is involved; an install that has not switched takes them from a lease-elected K8s watch on the Agent resources instead.
 On the watch, and only there, a burst of changes to one Agent is hinted at its start and once more when a short window closes, except a change of its Ready condition, which is hinted once because it is what a reader waiting on a wake is waiting for; its one holder fingerprints each resource's meaningful content so reconcile bookkeeping doesn't fan out to browsers.
 The one exception on either path is deletion, which the deleting replica also hints from its write site, so the tab that asked for it sees the row go without waiting on the feed.
-A reconnecting watch replays the full list, and a sweep a few seconds later hints and forgets every agent that replay did not mention, so a deletion that happened while the watch was down still reaches the tabs; the row-mode cache needs neither, since it relists the fleet every 30 seconds and hints what that read finds.
+A reconnecting watch replays the full list, and a sweep a few seconds later hints and forgets every agent that replay did not mention, so a deletion that happened while the watch was down still reaches the tabs.
+The row-mode cache needs neither: its relist every 30 seconds is its backstop, and it compares each Agent it renders with the one it held, so it hints only what that read finds changed and an idle fleet costs nobody a refetch.
 That read cache is a second, deliberately unleased subscription to the fleet: on the watch path it projects nothing, and its count tracks replica count; on the rows it is the subscription that hints.
 Anything crossing the process boundary is schema-parsed on receipt and dropped on mismatch, so replicas on different versions cannot poison each other's streams.
 
@@ -267,7 +268,7 @@ The record splits by writer, per column and table:
 
 - **observations** — observed state.
   Owned exclusively by the controller.
-  Conditions (`Ready`, `AgentPodReady`, `GatewayPodReady`, `Reconciled`) are the source of truth; the api-server routes on `Ready` and **never inspects pods itself**; the one shortcut is an agent relay waiting out a wake from hibernation, which also opens once the agent answers its health check through its Service while `GatewayPodReady` holds ([agent-lifecycle](agent-lifecycle.md#wake)).
+  Conditions (`Ready`, `AgentPodReady`, `GatewayPodReady`, `Reconciled`) are the source of truth; the api-server routes on `Ready` and **never inspects pods itself**; the one shortcut is an agent relay waiting out a wake from hibernation, or holding a running Agent that is not `Ready` while no restart, stop or spec change is under way, which also opens once the agent answers its health check through its Service while `GatewayPodReady` holds ([agent-lifecycle](agent-lifecycle.md#wake)).
   The user-facing state projection additionally reads the machine and gateway conditions so a gateway-only roll (a credential or L7-chain change) is not presented as an agent restart.
 
   That invariant is load-bearing rather than incidental — the api-server holds no pod read permission at all — so anything a consumer needs to know about an Agent's machine and gateway is the controller's job to observe and publish.

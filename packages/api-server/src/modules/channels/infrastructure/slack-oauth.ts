@@ -48,7 +48,7 @@ export function createSlackOAuthRoutes(deps: {
       return c.text("Invalid or expired state", 400);
     }
 
-    const isBind = pending.intent === "bind";
+    const isBind = pending.intent !== "login";
 
     if (Date.now() - pending.createdAt > FLOW_TTL_MS) {
       return isBind
@@ -97,6 +97,7 @@ export function createSlackOAuthRoutes(deps: {
         teamId: pending.teamId,
         slackUserId: pending.slackUserId,
         keycloakSub: result.keycloakSub,
+        ...(pending.intent === "onboard" ? { onboard: true } : {}),
       });
       return c.redirect(`${bindPage}?flow=${flowId}`);
     }

@@ -10,7 +10,6 @@ import { emitToast } from "@/lib/toast";
 import { useAppConnections } from "../api/queries.js";
 import { OAuthPopupWait } from "../components/oauth-popup-wait.js";
 import { useTemplateCreateSubmit } from "../hooks/use-template-create-submit.js";
-import { useToolApprovalOffered } from "../hooks/use-tool-approval-offered.js";
 import { buildCreatePayload } from "../lib/build-create-payload.js";
 import { templateSubmitLabel } from "../lib/catalog-providers.js";
 import { newParentNameRule } from "../lib/connection-hierarchy.js";
@@ -29,7 +28,6 @@ import {
   templateFormDefaults,
   type TemplateFormValues,
 } from "../lib/template-form-schema.js";
-import { ownToolModeNames, pickableToolModes } from "../lib/tool-mode.js";
 import { DisclosureBox } from "./disclosure-box.js";
 import { GithubAppScopePicker } from "./github-app-scope-picker.js";
 import { GithubAppSetupHint } from "./github-app-setup-hint.js";
@@ -39,7 +37,6 @@ import { LabeledInput } from "./labeled-input.js";
 import { OAuthAppHint } from "./oauth-app-hint.js";
 import { OverridableSection } from "./overridable-section.js";
 import { TemplateFieldInput } from "./template-field-input.js";
-import { ToolModeField } from "./tool-mode-field.js";
 
 const NO_CONNECTIONS: ConnectionView[] = [];
 
@@ -109,12 +106,10 @@ export function TemplateCreateFormBody({
       },
     });
   const isGithubApp = template.authKind === "github-app";
-  const [access, fields, toolMode] = useWatch({
+  const [access, fields] = useWatch({
     control,
-    name: ["access", "fields", "toolMode"],
+    name: ["access", "fields"],
   });
-  const toolApproval = useToolApprovalOffered();
-  const toolModes = pickableToolModes(template.toolAccess, toolApproval);
   const alone = isGithubApp && access === "later";
 
   const {
@@ -287,16 +282,6 @@ export function TemplateCreateFormBody({
             ))}
           </div>
         </DisclosureBox>
-      )}
-
-      {template.toolAccess && toolModes.length > 0 && (
-        <ToolModeField
-          value={toolMode ?? template.toolAccess.defaultMode}
-          onChange={(next) => setValue("toolMode", next, { shouldDirty: true })}
-          modes={toolModes}
-          ownNames={ownToolModeNames(template.toolAccess)}
-          testIdPrefix="connection-access"
-        />
       )}
 
       {isGithubApp && (

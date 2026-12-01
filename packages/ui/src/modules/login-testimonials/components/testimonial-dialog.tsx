@@ -14,8 +14,8 @@ import { Input } from "@/components/ui/input";
 import { SectionLabel } from "@/components/ui/section-label";
 import { Textarea } from "@/components/ui/textarea";
 
-import { uploadTestimonialPhoto } from "../../../lib/upload-testimonial-photo.js";
 import type { TestimonialFields } from "../lib/draft.js";
+import { uploadTestimonialPhoto } from "../lib/upload-testimonial-photo.js";
 import { LengthCount, lengthError } from "./length-hint.js";
 import { TestimonialPhoto } from "./testimonial-photo.js";
 

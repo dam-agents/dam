@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-11-25
+Last verified: 2026-11-27
 
 ## Session inside the machine
 
@@ -72,10 +72,15 @@ Both verbs are runtime-mediated: a hot `session/resume` engages the channel and 
 A cold request parks as a waiter.
 An image may declare a **session-history provider**: it fills the log with no harness process, and the first prompt rehydrates the harness silently, replay dropped — with `session/resume` where the harness advertises that session capability, `session/load` otherwise.
 A provider module runs in a worker thread that the runtime's entry point starts before the server loads, since its import takes most of a second on a machine.
+A provider may also read **windows** of the history: the newest part, or the part before a cursor it answered with.
+A cold load that opts into the tail then fills the log from the newest window alone, so opening a long Session costs the same however long its history grew, and its cut carries a cursor that pages the older part from the provider, window by window; a load without the opt-in first gets the part before the window, and a fill that keeps the conversation — a fork, a reset, the runtime's own — reads the history whole.
+How Claude Code's provider reads a window from its transcript is in [its README](../../packages/agents/claude-code/README.md#session-history).
 Resume is the better fit: the log already holds the history, so a harness that streams its replay only after answering the load would otherwise duplicate it.
 Otherwise, or on provider failure, the runtime's own `session/load` fills the log, reaching no client.
-Waiters are then served from the log; the UI also reads its newest tail as data and renders it while the load engages the session.
+Waiters are then served from the log; the UI also reads its newest tail as data, a window of the provider's when the log is cold, and renders it while the load engages the session.
 On a waking Agent the UI asks for that tail at the click, as it asks for the session list: the agent's tRPC relay holds the ask until the Agent answers, and an ask it refuses is asked again once the Agent is operable.
+While the open waits for an Agent that sleeps or is still starting, the chat says it is waking the Agent.
+A hold that ends without the Agent replaces the wait with its cause and Retry, apart from a Session that would not load.
 When the socket that carries the load goes away, as when an api-server replica shuts down, the UI asks the load again on a new socket instead of reporting that the Session would not load.
 A load that fails while the session list shows the Session running, as when the chat opens a kit update Session during its first turn, is asked again for about ten seconds before the chat shows that the Session would not load.
 A live message of the shown Session — its text, thinking or a tool call, not a run start or another platform update — takes that error away.
@@ -241,10 +246,12 @@ The UI then moves those prompts to a new chat, where they show as not delivered,
 
 When a session goes idle — no engaged channel, no prompt active or queued, no agent request pending — the runtime sends `session/close` to the harness; a queue nobody watches holds the release back until its prompts have run.
 The per-session subprocess is reaped; the next attach respawns it.
-Permission requests with no engaged channel time out after ten minutes, answered to the agent as an error so the tool call aborts cleanly.
-The runtime reports such a request to the api-server the moment no engaged channel can answer it — when the agent asks with nobody watching, or when the last viewer leaves before answering — so it is recorded with the time the agent asked.
+A permission request with no engaged channel times out after the hold window, which the api-server names in its answer to the runtime's `hello` (ten minutes when it names none), answered to the agent as an error so the tool call aborts cleanly.
+Any other request the agent sent times out after ten minutes, because that end also lets the machine's lease recycle.
+The runtime reports such a request to the api-server the moment no engaged channel can answer it — when the agent asks with nobody watching, or when the last viewer leaves before answering — so it is recorded with the time the agent asked, and with the time it has left, so the record expires when the runtime gives up.
+The owner can answer it from a Slack card too ([owner requests in Slack](slack-owner-requests.md#harness-prompts)).
 It reports how every permission request it held ended, watched or not: the answer it accepted, which settles the row whoever wrote it, or its end when the request is dropped.
-Dropping covers both the ten-minute wait and a session reset, so a row never outlives the question it describes.
+Dropping covers both the timeout and a session reset, so a row never outlives the question it describes.
 The api-server records it as a pending tool approval at once, so Home and the approvals bell show it with the time the agent asked, not first when someone opens the session; a verdict given there answers it, the session still unwatched ([home-feed](home-feed.md#what-home-reads)).
 A viewer's copy of a request follows the runtime's: while the viewer's own connection is gone it keeps the card on screen with its options disabled, and once the session is live again it drops every request whose channel is closed and takes the reissued one.
 A chat whose channel is not live stays on screen: its labels follow the connection state, so a dropped channel that is retrying reads reconnecting and every other non-live state reads connecting, and the notice offers Retry in each blocked state that is not loading; the composer keeps the draft and Stop waits, since a cancel cannot reach the Agent.

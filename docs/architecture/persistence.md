@@ -1,6 +1,6 @@
 # Persistence
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -95,7 +95,6 @@ Postgres carries application state the api-server owns end-to-end — anything t
   `slack_untagged_reply_notes` holds, per person, what decides the note about an untagged reply in an Agent's thread: when they first used the platform in Slack, when they last got the note, and when they tagged the bot after one; the person is keyed by the activity log's keyed hash of their Slack user id.
   `slack_loop_guard_drops` holds, per conversation, the bot and app posts the loop guard dropped: a count, the last drop's time and the newest five.
   `public_image_urls` holds the public URL of each image uploaded to the image host for Slack agent icons, keyed by a hash of the image.
-  `avatar_images` holds each uploaded image as a PNG, keyed by its hash; the login page's testimonial photos are what it serves since custom avatars were removed.
   `telegram_conversations` records the chat→Agent binding for Telegram, one row per chat, plus its ambient flag and its owner's sub: different shapes by design, since Slack has a workspace and Telegram does not.
   `identity_links` maps a messenger user to a Keycloak sub, keyed by provider, so it serves any future workspace channel; a second workspace leaves it untouched, since inside one enterprise organization a user id already identifies one person and re-keying it would make anyone who linked in one workspace link again in the next.
   It carries the `source` of the link — `oauth` for a Keycloak sign-in, `email` for the DM Bridge's mailbox pairing — which decides what may happen to the row: a pairing inserts only and never moves an owner or a workspace, a sign-in promotes an `email` row to `oauth`, and a revoke deletes only an `email` one ([slack-dm-bridge](slack-dm-bridge.md)).
@@ -107,7 +106,9 @@ Postgres carries application state the api-server owns end-to-end — anything t
   That Secret is platform-owned rather than per-Agent: the api-server reads it, and no agent gateway is ever handed it, so it sits outside the per-`(owner, connection)` credential classes on [security-and-credentials](security-and-credentials.md).
 - **identity and auth** — links between channel-side identities and platform users, the auth allow-list, and API keys for headless CLI use.
   Owned by [security-and-credentials](security-and-credentials.md).
-  `login_testimonials` holds the quotes the login page shows, in order, each naming an optional photo in `avatar_images`; only an operator changes them ([security-and-credentials](security-and-credentials.md#identity)).
+  `login_testimonials` holds the quotes the login page shows, in order, each naming an optional photo in `login_testimonial_photos`; only an operator changes them ([security-and-credentials](security-and-credentials.md#identity)).
+  `login_testimonial_photos` holds each of those photos as a PNG, keyed by the hash of its bytes, so the same photo shown by two testimonials is one row.
+  It was `avatar_images`, the image store of the agent avatars, renamed rather than copied, so every `photo_id` still names the same row; `avatar_images` is now a view over it, which is what a replica of the previous release reads, writes and sweeps that name through while it rolls, and after a rollback.
 - **skills catalog** — connected sources, per-Agent install records, publish history, and the per-user named skill selections a user carries between agents.
   Owned by [skills](skills.md).
 - **activity log + agent mirror** — append-only event log (`activity_events`), per-sub role flags (`actor_roles`), and the pseudonymized agent ownership mirror (`agents`).
@@ -170,6 +171,7 @@ Two non-schema steps follow the migrations in the same startup sequence: a privi
 
 Before any of that, a component reads one marker ConfigMap — `<release>-agent-store` in the agent namespace — and refuses to start when it names a store the build cannot serve.
 The marker is written by the switch, so a build on the custom resources stops as soon as the authority has moved, and a build on Postgres starts only once the switch has absorbed them.
+A controller on Postgres that starts before the absorb has written the marker waits for it, for at most three minutes, because the switch rolls the api-server and the controller independently; every other refusal exits at once, and so does the wait at its bound.
 The contract release adds one stamp to it: `contract-at`, written by the api-server only when the contract gate passes, and what the operator's tooling reads to know this install is past its window.
 The store is then bound to that install: the absorb records the release, namespace and API server it ran against, and the absorb, the barrier and a rollback refuse a database whose absorb stamp or install does not match the cluster's marker.
 
@@ -182,6 +184,13 @@ The archive's independent copy is written to the object store and read back befo
 The object-store copy is plaintext in the platform's own bucket; only the operator's file leaves the platform, encrypted to the install's age key.
 A rerun finds `absorbed_at` and imports nothing again, whatever point a kill interrupted.
 It serves only once the new controller leads the Lease and has recorded that every Agent has its anchor — the store row's `controller_holder` and `anchors_ensured_at` — and it records `switch_completed_at` so a later controller outage never keeps the api-server down.
+The controller's anchor pass, which writes that record and runs again on every controller start, lists each kind of child once for the whole fleet, so its reads do not grow with the fleet.
+It groups the children by the Agent label, or, for an object without it such as the envoy leaf Secret that cert-manager issues, by an owner reference to this platform's Agent group whose UID is the incarnation the store holds; any other object is never written.
+It creates each missing anchor and hands each child still owned by the custom resource to its anchor, a bounded number of Agents at a time.
+A reconcile adopts the same children as it renders them, so a conflict re-reads that one child and stops once it is adopted; an Agent that still fails is retried on its own, and the record is written only once no Agent is left.
+The pass writes an Agent's children under a per-Agent lock that the delete worker also takes to remove an anchor, so the anchor cannot go between the pass's check and its writes.
+An anchor taken from the pass's list is read again before the first write for that Agent; if it is gone, the Agent was deleted, and maybe created again, during the pass, so nothing more is written for it and the next round starts from fresh lists.
+Every child that existed before the pass is in its lists, and a child created during it is created owned by the anchor, so the record still means that no child of a listed Agent is owned by the custom resource.
 The archive is exported, encrypted to the operator's age key, by the api-server's own command; the plaintext never leaves the database, a pod's filesystem or a terminal.
 
 The contract release is the one that stops reading the custom resources, and it is armed rather than trusted.

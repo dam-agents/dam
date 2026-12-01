@@ -566,7 +566,6 @@ export {
 } from "./modules/features/schemas.js";
 export {
   FEATURES,
-  FEATURES_ON_BY_DEFAULT,
   featureOnForUser,
   featuresOfLevel,
   hiddenHarnessesFor,
@@ -988,18 +987,32 @@ export type {
   ApprovalStatus,
   ApprovalVerdict,
   ApprovalPayload,
+  OwnerRoute,
+  RefusedIn,
   SpendLimitPayload,
   EgressProposalPayload,
   WebSearchPayload,
   McpToolCallPayload,
   AcpPermissionOption,
   AcpPermissionOptionKind,
+  HeldPromptEnd,
   ApprovalView,
   ApprovalsService,
   ApprovalListOptions,
   ApprovalActionOutcome,
 } from "./modules/approvals/types.js";
 export { describeApprovalPayload } from "./modules/approvals/format.js";
+export type {
+  SlackMessageCall,
+  TemplateToolCall,
+} from "./modules/approvals/tool-call-renderers.js";
+export { templateToolCallOf } from "./modules/approvals/tool-call-renderers.js";
+export {
+  messageVerb,
+  placeOf,
+  targetName,
+  threadPlace,
+} from "./modules/approvals/tool-call-titles.js";
 export {
   EGRESS_PROPOSAL_REASON_MAX,
   egressProposalInputSchema,

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent, with the `mcp-tool-approval` feature on. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. With the feature off the Slack Account keeps its read only / "Can post as me" row and the names popover. Every tool rule counts, also one on a tool the tool list does not name.
+// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name.
 import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,14 +10,10 @@ import type { ConnectionHolder } from "../../modules/connections/hooks/use-conne
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
-const flags = vi.hoisted(() => ({ "mcp-tool-approval": true }));
 const server = vi.hoisted(() => ({ saved: [] as unknown[] }));
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
-}));
-vi.mock("../../modules/features/api/queries.js", () => ({
-  useFeatures: () => ({ data: flags }),
 }));
 vi.mock("../../modules/connections/components/connection-icon.js", () => ({
   ConnectionIcon: () => null,
@@ -95,7 +91,6 @@ function render(node: ReactNode) {
 }
 
 beforeEach(() => {
-  flags["mcp-tool-approval"] = true;
   server.saved = [];
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -107,7 +102,7 @@ afterEach(() => {
   host.remove();
 });
 
-describe("an Agent's Connections with the feature on", () => {
+describe("an Agent's Connections", () => {
   const panel = (toolAccess: GrantToolAccess | undefined, owner = true) =>
     createElement(GrantedConnectionsPanel, {
       groups: [
@@ -186,17 +181,6 @@ describe("an Agent's Connections with the feature on", () => {
     render(panel(undefined));
     expect(byTestId(`connection-scope-${SLACK.id}`)).toBeNull();
     expect(byTestId(`grant-tool-access-${SLACK.id}`)).toBeNull();
-  });
-
-  // TEST_SCENARIO: with the feature off the row is as before: the Slack Account's read only line and no Tool access per Agent.
-  it("stays as before with the feature off", () => {
-    flags["mcp-tool-approval"] = false;
-    render(panel(access("allow", "allow")));
-    expect(byTestId(`connection-scope-${SLACK.id}`)!.textContent).toBe(
-      "Read only: searches and reads as you, posts nothing",
-    );
-    expect(byTestId(`grant-tool-access-${SLACK.id}`)).toBeNull();
-    expect(byTestId(`grant-writes-mark-${SLACK.id}`)).toBeNull();
   });
 });
 
@@ -349,23 +333,5 @@ describe("a connection's row on the Connections page", () => {
     expect(
       byTestId(`connection-agent-${SLACK.id}-agent-1-access`)!.textContent,
     ).toBe("Read only");
-  });
-
-  // TEST_SCENARIO: with the feature off the row keeps the Slack Account's read only line and the popover of names, with no list inside the row.
-  it("stays as before with the feature off", () => {
-    flags["mcp-tool-approval"] = false;
-    render(row());
-    expect(byTestId(`connection-scope-${SLACK.id}`)!.textContent).toBe(
-      "Read only: searches and reads as you, posts nothing",
-    );
-    expect(byTestId(`connection-writes-mark-${SLACK.id}`)).toBeNull();
-    const usedBy = byTestId(`connection-used-by-${SLACK.id}`)!;
-    expect(usedBy.textContent).toBe("Used by 12 agents");
-    expect(usedBy.getAttribute("aria-haspopup")).toBe("dialog");
-    act(() => usedBy.click());
-    expect(byTestId(`connection-used-by-${SLACK.id}-agents`)).toBeNull();
-    expect(
-      byTestId(`connection-used-by-${SLACK.id}-names`)!.textContent,
-    ).toContain("Researcher");
   });
 });

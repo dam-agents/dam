@@ -6,12 +6,10 @@ export const featureIdSchema = z.enum([
   "environments",
   "hermes",
   "github-enterprise-hosts",
-  "dambledore",
-  "damConnection",
   "chat-network-approvals",
   "one-time-tasks",
   "security-check",
-  "mcp-tool-approval",
+  "slack-owner-requests",
 ]);
 
 export const featureLevelSchema = z.enum(["internal", "experimental"]);

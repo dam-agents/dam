@@ -312,10 +312,6 @@ export function createConnectionsService(deps: {
   curveBenderDeploymentKey?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the owner's API keys, as the Connection that drives this install is minted with one; absent means this api-server cannot mint it, so no such Connection is provisioned. */
   damKey?: DamKeyPort;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the install offers the person the Connection that drives it — its per-user flag — which decides their own create and their own grants of it, and never the platform's provisioning. Required, so no composition root can leave this path ungated by forgetting it, and read as not offered when it fails. */
-  damConnectionOffered: () => Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the owner may set a Connection to need approval for its tool calls — the `mcp-tool-approval` feature for this person. Required, so no composition root leaves the mode ungated, and read as off when it fails. */
-  toolApprovalOffered: () => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP server, with the credential the service hands over; the service stores what it returns on the Connection. */
   mcpToolLister: McpToolLister;
   harnesses: Pick<HarnessCatalog, "default" | "harnesses">;
@@ -365,16 +361,6 @@ export function createConnectionsService(deps: {
         .filter((h) => harnessFits(deps.harnesses, h.name, type, templateId))
         .map((h) => h.name),
     };
-  }
-
-  /* UNIT_BOUNDARY_DESCRIPTION: the one gate the flag puts on this Connection: a person may create it and grant it to their Agents only while the install offers it. Existing Connections, their grants, their rotation and their deletion are untouched — the flag decides what is on offer, and taking an offer away must never take a credential away. */
-  async function assertDamConnectionOffered(action: string): Promise<void> {
-    const offered = await deps.damConnectionOffered().catch(() => false);
-    if (offered) return;
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `This install does not offer ${deps.brandName}'s own connection, so it cannot ${action}. Existing connections and grants keep working.`,
-    });
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: whether the key the DAM Connection names is still live. A key its owner revoked in Settings stops working at once, so the Connection has to read as expired rather than active; a key store that cannot answer says nothing, because this is a listing and not a gate. */
@@ -576,32 +562,22 @@ export function createConnectionsService(deps: {
     };
   }
 
-  async function assertToolModeOffered(
+  function assertToolModeOffered(
     conn: Pick<Connection, "name" | "auth" | "contributions">,
     mode: ToolMode,
-  ): Promise<void> {
+  ): void {
     if (!toolModesOf(conn).includes(mode)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: `The connection "${conn.name}" does not offer the tool mode "${mode}".`,
       });
     }
-    if (
-      mode === "needs-approval" &&
-      !(await deps.toolApprovalOffered().catch(() => false))
-    ) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message:
-          "Approval of each tool call is an internal feature that is off for you, so this connection cannot be set to need approval.",
-      });
-    }
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes a Connection's tool mode, one of the modes it offers; needs approval only while the owner has the `mcp-tool-approval` feature. A mode that limits tool calls writes the Secret again first, so a Secret made before its Template declared tool access asks the gateway for request bodies. It clears the tool access of every grant of the Connection, so every Agent that holds it follows the mode again. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes a Connection's tool mode, one of the modes it offers. A mode that limits tool calls writes the Secret again first, so a Secret made before its Template declared tool access asks the gateway for request bodies. It clears the tool access of every grant of the Connection, so every Agent that holds it follows the mode again. */
   async function setToolMode(conn: Connection, mode: ToolMode): Promise<void> {
     const template = deps.templates.get(conn.templateId);
-    await assertToolModeOffered(conn, mode);
+    assertToolModeOffered(conn, mode);
     const from = await deps.connectionLock(
       connectionRefreshLockKey(conn.id),
       async () => {
@@ -1654,19 +1630,17 @@ export function createConnectionsService(deps: {
     }
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the tool access a new grant of each Connection stores. With the `mcp-tool-approval` feature on for the owner, a Connection whose requests the gateway reads starts safe; any other Connection, and every Connection while the feature is off, stores none and follows its tool mode. */
-  async function startingAccessFor(
+  /* UNIT_BOUNDARY_DESCRIPTION: the tool access a new grant of each Connection stores. A Connection whose requests the gateway reads starts safe; any other Connection stores none. */
+  function startingAccessFor(
     connections: readonly Connection[],
-  ): Promise<Map<string, GrantToolAccess>> {
-    const read = connections.filter((conn) => mcpServerOf(conn) !== null);
-    if (read.length === 0) return new Map();
-    if (!(await deps.toolApprovalOffered().catch(() => false)))
-      return new Map();
+  ): Map<string, GrantToolAccess> {
     return new Map(
-      read.map((conn) => [
-        conn.id,
-        startingAccessOf(conn, deps.templates.get(conn.templateId)),
-      ]),
+      connections
+        .filter((conn) => mcpServerOf(conn) !== null)
+        .map((conn) => [
+          conn.id,
+          startingAccessOf(conn, deps.templates.get(conn.templateId)),
+        ]),
     );
   }
 
@@ -1687,7 +1661,7 @@ export function createConnectionsService(deps: {
     agentId: string,
   ): Promise<Map<string, GrantToolAccess | null>> {
     const initial = new Map<string, GrantToolAccess | null>(
-      await startingAccessFor(owned.filter(isGrantable)),
+      startingAccessFor(owned.filter(isGrantable)),
     );
     const parentAgentId = await deps.parentOf(agentId);
     if (parentAgentId === null) return initial;
@@ -1699,7 +1673,6 @@ export function createConnectionsService(deps: {
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
-    opts: { platform?: boolean } = {},
   ): Promise<void> {
     if (!(await deps.isOwnedAgent(agentId))) {
       securityLog("warn", "authz.owner_mismatch", {
@@ -1758,11 +1731,6 @@ export function createConnectionsService(deps: {
       const desiredIds = new Set(deduped);
       const toGrant = deduped.filter((id) => !currentIds.has(id));
       for (const id of toGrant) assertGrantable(ownedById.get(id)!);
-      if (
-        !opts.platform &&
-        toGrant.some((id) => isDamConnection(ownedById.get(id)!.templateId))
-      )
-        await assertDamConnectionOffered("be granted to an agent");
       const toRevoke = current
         .map((c) => c.connectionId)
         .filter((id) => !desiredIds.has(id));
@@ -2449,19 +2417,14 @@ export function createConnectionsService(deps: {
       return check;
     },
 
-    /* UNIT_BOUNDARY_DESCRIPTION: what a grant set must satisfy before anything is written for it — grantable, no unaddressable rival, and, for a grant the person is making, the flag that offers the install's own Connection. It runs before the Agent exists, so a create it refuses leaves no Agent, no registry Secret and no grant behind. */
-    async validateGrantSet(
-      connectionIds: string[],
-      opts?: { platform?: boolean },
-    ): Promise<void> {
+    /* UNIT_BOUNDARY_DESCRIPTION: what a grant set must satisfy before anything is written for it — grantable and no unaddressable rival. It runs before the Agent exists, so a create it refuses leaves no Agent, no registry Secret and no grant behind. */
+    async validateGrantSet(connectionIds: string[]): Promise<void> {
       const wanted = new Set(connectionIds);
       const granted = (await deps.repo.listByOwner(deps.ownerId)).filter((c) =>
         wanted.has(c.id),
       );
       granted.forEach(assertGrantable);
       assertNoUnaddressableRival(granted, granted);
-      if (!opts?.platform && granted.some((c) => isDamConnection(c.templateId)))
-        await assertDamConnectionOffered("be granted to an agent");
     },
 
     startOAuth(
@@ -2594,11 +2557,10 @@ export function createConnectionsService(deps: {
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
-      const [grants, library, granted, offered] = await Promise.all([
+      const [grants, library, granted] = await Promise.all([
         deps.repo.listAgentGrants(agentId),
         service.listConnections(),
         deps.repo.listConnectionsForAgent(agentId),
-        deps.toolApprovalOffered().catch(() => false),
       ]);
       const views = new Map(library.map((view) => [view.id, view]));
       const connections = new Map(granted.map((conn) => [conn.id, conn]));
@@ -2608,7 +2570,7 @@ export function createConnectionsService(deps: {
           const view = views.get(g.connectionId);
           const conn = connections.get(g.connectionId);
           const toolAccess =
-            offered && conn && mcpServerOf(conn)
+            conn && mcpServerOf(conn)
               ? grantAccessOf(
                   { connection: conn, toolAccess: g.toolAccess },
                   deps.templates.get(conn.templateId),
@@ -2628,25 +2590,19 @@ export function createConnectionsService(deps: {
     async setAgentConnections(
       agentId: string,
       connectionIds: string[],
-      opts?: { platform?: boolean },
     ): Promise<void> {
-      await applyGrants(agentId, () => connectionIds, opts ?? {});
+      await applyGrants(agentId, () => connectionIds);
     },
 
     async updateAgentConnections(
       agentId: string,
       change: { grant: string[]; revoke: string[] },
-      opts?: { platform?: boolean },
     ): Promise<void> {
       const revoked = new Set(change.revoke);
-      await applyGrants(
-        agentId,
-        (current) => [
-          ...current.filter((id) => !revoked.has(id)),
-          ...change.grant,
-        ],
-        opts ?? {},
-      );
+      await applyGrants(agentId, (current) => [
+        ...current.filter((id) => !revoked.has(id)),
+        ...change.grant,
+      ]);
     },
 
     async setPreferredConnection(
@@ -2790,7 +2746,7 @@ export function createConnectionsService(deps: {
           ? withoutScope(built.auth)
           : built.auth;
       if (input.toolMode !== undefined) {
-        await assertToolModeOffered(
+        assertToolModeOffered(
           { name: connectionName, auth, contributions },
           input.toolMode,
         );
@@ -3060,12 +3016,9 @@ export function createConnectionsService(deps: {
       return id;
     },
 
-    async ensureDamConnection(opts?: {
-      platform?: boolean;
-    }): Promise<string | null> {
+    async ensureDamConnection(): Promise<string | null> {
       const template = deps.templates.get(DAM_TEMPLATE_ID);
       if (!template || !deps.damKey) return null;
-      if (!opts?.platform) await assertDamConnectionOffered("be created");
       const damKey = deps.damKey;
       return deps.connectionLock(
         `${DAM_TEMPLATE_ID}:${deps.ownerId}`,
@@ -3480,13 +3433,6 @@ export function createConnectionsService(deps: {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "connection not found",
-        });
-      }
-      if (!(await deps.toolApprovalOffered().catch(() => false))) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Tool access for each agent is an internal feature that is off for you, so it cannot be set.",
         });
       }
       if (!mcpServerOf(conn)) {

@@ -22,9 +22,8 @@ brand:
   # string drops that sentence.
   vendor: "IBM Research"
   # Name of each person's assistant — the ordinary agent the platform gives
-  # them, once, when the `dambledore` feature is on for them. It follows
-  # `featureDefault` unless `features.dambledore` names it. The name is the
-  # greeting's and the app's to show; a person may rename the agent.
+  # them, once. The name is the greeting's and the app's to show; a person may
+  # rename the agent.
   assistantName: Dammy
   # What `name` stands for. The sign-in page's heading starts on the first
   # meaning, rolls through three others picked at random, then comes back to
@@ -1893,7 +1892,10 @@ agentStore:
   # replicas, so nothing writes rows while the reverse exporter restores the
   # custom resources. Set it with `authority=postgres` and the acknowledgement,
   # wait for the rollout (Flux applies it on its interval, ten minutes by
-  # default), run the exporter, then pin the previous release and clear it.
+  # default), run the exporter, then pin the previous release with
+  # `authority: crd` and clear both this key and `cutover.acknowledged`: the
+  # render refuses the acknowledgement with `crd`, because it times a cutover
+  # that release does not perform.
   frozen: false
   # -- Log, at api-server startup, what an absorb would write: which records
   # would become rows, which would be refused and why, what the move would drop,
@@ -2048,6 +2050,14 @@ controller:
   # pull-through cache, higher anonymous rate limits) — byte-identical to
   # envoyproxy/envoy:distroless-v1.40.2 (same manifest digest).
   envoyImage: mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2
+  # -- For e2e diagnosis: one JSON line per request on each agent gateway's
+  # stdout with the method, the host the chain was rendered for, the path
+  # without its query, status, response flags, upstream host and local
+  # address, durations and bytes; never a header value, the raw authority or
+  # a query string. The e2e lanes turn it on so a failed run shows where a
+  # request stalled. Off here: an install with an OTel exporter already gets
+  # its own line, and one without has nowhere to keep it.
+  gatewayAccessLog: false
   # -- PEM CA certificates every agent gateway trusts upstream, on top of the
   # public roots, and every agent trusts beside its gateway's CA, for the hosts
   # its gateway passes through untouched. The api-server trusts them too

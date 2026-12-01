@@ -48,6 +48,7 @@ import type { HarnessConfigService } from "./modules/harness-config/types.js";
 import type { ProfilesService } from "./modules/profiles/types.js";
 import type { SchedulesService } from "./modules/schedules/types.js";
 import type { SidebarOrderService } from "./modules/sidebar-order/types.js";
+import type { OwnerActivityService } from "./modules/owner-activity/types.js";
 import type { SessionPinsService } from "./modules/session-pins/types.js";
 import type { SkillsService } from "./modules/skills/types.js";
 import type {
@@ -106,6 +107,7 @@ export interface ApiContext {
   chatFormPreferences: ChatFormPreferencesService;
   gettingStarted: GettingStartedService;
   sidebarOrder: SidebarOrderService;
+  ownerActivity: OwnerActivityService;
   sessionPins: SessionPinsService;
   files: FilesService;
   harnessConfig: HarnessConfigService;
@@ -130,8 +132,6 @@ export interface ApiContext {
   assistants: AssistantsService;
   /* UNIT_BOUNDARY_DESCRIPTION: starts giving this person the assistant at their first admitted request, on an install that offers it to them: it returns at once and the create finishes behind the replica's guard, so no request waits for it. Called when a transport attaches and again after a first acceptance, because that makes no new request context. */
   provisionAssistant: () => void;
-  /* UNIT_BOUNDARY_DESCRIPTION: gives this person Dambledore when they turn the feature on, since a flag change makes no new request context. Nothing is made for a person who already owns an Agent under the assistant's name. */
-  optInAssistant: () => Promise<void>;
   e2eEnabled: boolean;
   featureModes: FeatureModes;
   telemetryBackend: boolean;

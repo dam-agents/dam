@@ -20,6 +20,7 @@ import type {
   RunBoundary,
 } from "../../modules/harness-config/index.js";
 import type { RedisBus } from "../../core/redis-bus.js";
+import type { OwnerActivity } from "../../core/owner-activity.js";
 import type { SpendHoldGate, SpendSystem } from "../../modules/spend/index.js";
 import type { UserBudgetsForOperator } from "../../modules/budgets/index.js";
 import type { OutageAlertNotices } from "../../modules/outage-alerts/index.js";
@@ -45,6 +46,7 @@ import type {
 } from "../../modules/approvals/compose.js";
 import type { ChannelManager } from "../../modules/channels/services/channel-manager.js";
 import type { IdentityLinkService } from "../../modules/channels/services/identity-link-service.js";
+import type { SlackDmBridgeService } from "../../modules/channels/services/slack-dm-bridge-service.js";
 import type { SlackOAuthPending } from "../../modules/channels/infrastructure/slack.js";
 import type {
   TelegramBindFlowStore,
@@ -81,6 +83,7 @@ import type { AddressSets } from "../../core/address-sets.js";
 import type {
   LoginTestimonialsForOperator,
   PublicTestimonials,
+  TestimonialPhotos,
 } from "../../modules/login-testimonials/index.js";
 import type { GettingStartedModule } from "../../modules/getting-started/index.js";
 import type { SidebarOrderModule } from "../../modules/sidebar-order/index.js";
@@ -95,6 +98,7 @@ export interface ApiServerDeps {
   assistantFirstResultLock: XactTxLock;
   channelManager: ChannelManager;
   identityLinkService: IdentityLinkService;
+  slackDm: SlackDmBridgeService;
   pendingSlackOAuthFlows: TtlStore<SlackOAuthPending>;
   pendingTelegramOAuthFlows: TtlStore<TelegramOAuthPending>;
   pendingSlackInstalls: TtlStore<SlackInstallPending>;
@@ -119,6 +123,7 @@ export interface ApiServerDeps {
   loginTestimonials: {
     forOperator: LoginTestimonialsForOperator;
     readPublic: PublicTestimonials;
+    photos: TestimonialPhotos;
   };
   providerStatus: ProviderStatusService;
   outageAlerts: OutageAlertNotices;
@@ -184,6 +189,7 @@ export interface ApiServerDeps {
   publicAgentPageService: PublicAgentPageService;
   gettingStarted: GettingStartedModule;
   sidebarOrder: SidebarOrderModule;
+  ownerActivity: OwnerActivity;
   sessionPins: SessionPinsModule;
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;

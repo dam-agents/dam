@@ -1,8 +1,6 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: the assistant's state as the client keeps it: whether the person
-// TEST_OVERVIEW: has an assistant at all — the install's mode, `on` or `off` even
-// TEST_OVERVIEW: where the settings tab hides the switch, and the person's own
-// TEST_OVERVIEW: switch in `user` — and whether it has been used, which a
+// TEST_OVERVIEW: the assistant's state as the client keeps it: whether it has
+// TEST_OVERVIEW: been used, which a
 // TEST_OVERVIEW: Session that just appeared marks here so a New chat does not bring
 // TEST_OVERVIEW: the greeting back. An answer that was on its way when the mark was
 // TEST_OVERVIEW: set cannot take the mark back, while a reset — this tab's, or
@@ -11,7 +9,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
-  assistantGate,
   assistantStateFor,
   forgetAssistantUsed,
   markAssistantUsed,
@@ -47,7 +44,6 @@ function greetingWouldShow(
   state: { agentId: string; used: boolean } | null | undefined,
 ): boolean {
   return greetingShown({
-    assistantOn: true,
     assistantId: state?.agentId ?? null,
     selectedAgent: ASSISTANT,
     used: state?.used,
@@ -57,35 +53,6 @@ function greetingWouldShow(
 beforeEach(() => {
   forgetAssistantUsed();
   queryClient.removeQueries({ queryKey: trpc.assistants.state.queryKey() });
-});
-
-describe("whether the person has the assistant", () => {
-  // TEST_SCENARIO: an install that pins the feature on offers it to everyone, whatever the tab shows; one that pins it off offers it to nobody, whatever a stored switch says.
-  it("follows a pinned mode without waiting for a switch", () => {
-    expect(assistantGate("on", undefined)).toEqual({ on: true, known: true });
-    expect(assistantGate("off", true)).toEqual({ on: false, known: true });
-  });
-
-  // TEST_SCENARIO: in `user` the person's own switch decides, and neither answer is known until it has been read.
-  it("follows the person's own switch in the user mode", () => {
-    expect(assistantGate("user", undefined)).toEqual({
-      on: false,
-      known: false,
-    });
-    expect(assistantGate("user", true)).toEqual({
-      on: true,
-      known: true,
-    });
-    expect(assistantGate("user", false)).toEqual({
-      on: false,
-      known: true,
-    });
-  });
-
-  // TEST_SCENARIO: an install that has not answered yet is not a "no": the landing and the greeting wait.
-  it("knows nothing until the install answers", () => {
-    expect(assistantGate(undefined, true)).toEqual({ on: false, known: false });
-  });
 });
 
 describe("the record's used mark", () => {

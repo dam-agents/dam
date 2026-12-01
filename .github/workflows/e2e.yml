@@ -233,6 +233,14 @@ jobs:
         with:
           path: &pnpm-verified ~/.cache/pnpm/lockfile-verified.jsonl
           key: &pnpm-verified-key pnpm-lockfile-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+      # build.yml's check-test saves it, for the keycloak image's Maven build.
+      - &e2e-maven-repo-cache
+        if: inputs.verify
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &maven-repo ~/.m2/repository
+          key: &maven-repo-key maven-repo-${{ runner.os }}-${{ hashFiles('packages/keycloak-environments/pom.xml', 'mise.lock') }}
+          restore-keys: &maven-repo-restore-keys maven-repo-${{ runner.os }}-
       # Only a PR that changes the controller builds it here; one that does not
       # pulls main's image.
       - &e2e-controller-changed
@@ -587,6 +595,7 @@ jobs:
       - *e2e-keycloak-theme-cache
       - *e2e-pnpm-cache
       - *e2e-pnpm-verified-cache
+      - *e2e-maven-repo-cache
       - *e2e-controller-changed
       - *e2e-go-cache
       - *e2e-setup-mise

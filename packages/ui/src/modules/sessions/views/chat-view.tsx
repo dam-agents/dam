@@ -186,6 +186,11 @@ import {
 } from "../hooks/use-session-url-sync.js";
 import { useSessionWatch } from "../hooks/use-session-watch.js";
 import { useTakeBack } from "../hooks/use-take-back.js";
+import { rememberedDock } from "../lib/agent-panels.js";
+import {
+  agentHoldFailureCopy,
+  sessionOpenWaitLabel,
+} from "../lib/agent-hold.js";
 import {
   classicAppTab,
   classicDockToggle,
@@ -297,7 +302,7 @@ export function ChatView() {
   const dock = useStore((s) => s.dock);
   const openBrowser = useOpenBrowser();
   const closeBrowser = useStore((s) => s.setOpenBrowser);
-  const chatSections = useChatSections();
+  const chatSections = useChatSections(selectedAgent);
   const filesSectionOpen =
     chatSections.find((x) => x.id === "files")?.open ?? false;
   const artifactsSectionOpen =
@@ -309,6 +314,7 @@ export function ChatView() {
   const goBack = useStore((s) => s.goBack);
   const sidePanelTab = useStore((s) => s.sidePanelTab);
   const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const rememberAgentDock = useStore((s) => s.rememberAgentDock);
   const hasPendingPermission = useHasPendingPermission();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
   const terminalPaused = useStore((s) => s.terminalPaused);
@@ -761,7 +767,8 @@ export function ChatView() {
     agentView === null ||
     holds(agentView.access, "terminal") ||
     holds(agentView.access, "channels");
-  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here.
+  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
+  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here, and neither does a Git Changes panel while the agent has no repository.
   const shownDock =
     dock === null
       ? null
@@ -769,7 +776,8 @@ export function ChatView() {
           dock.kind === "changes" ||
           dock.kind === "processes"
         ? dock.agentId === selectedAgent &&
-          (dock.kind !== "processes" || processesEnabled)
+          (dock.kind !== "processes" || processesEnabled) &&
+          (dock.kind !== "changes" || changesAvailable)
           ? dock
           : null
         : dock.kind === "delegation"
@@ -790,7 +798,6 @@ export function ChatView() {
     delegation: shownDock?.kind === "delegation",
   };
   const appTabs = useAppSidePanelTabs();
-  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
   const hiddenTabs = hiddenSidePanelTabs({
     agent: true,
     artifacts: true,
@@ -807,6 +814,8 @@ export function ChatView() {
     phoneHiddenDock !== null && phoneHiddenDock === dockedItem;
   const revealDock = () => {
     setPhoneHiddenDock(null);
+    if (selectedAgent)
+      rememberAgentDock(selectedAgent, rememberedDock(shownDock));
     if (classicTab !== null) setSidePanelTab(null);
   };
   const classicToggle = (item: "browser" | "changes" | "processes") =>
@@ -950,10 +959,10 @@ export function ChatView() {
         <div className="@container relative flex flex-1 flex-col min-h-0">
           <div ref={messagesRef} className="flex-1 overflow-y-auto">
             <ChatColumn className="px-2 @xs/chat:px-4 @xl/chat:px-8 py-8 flex flex-col gap-8 min-h-full">
-              {!historyShown && (
+              {!historyShown && !sessionError && (
                 <div className="py-20 flex items-center justify-center gap-3 text-sm text-muted-foreground">
                   <Spinner size={20} />
-                  Loading session…
+                  {sessionOpenWaitLabel(agentDisplay?.state)}
                 </div>
               )}
               {loadingSession && startNotice && (
@@ -1519,6 +1528,7 @@ export function ChatView() {
         }
         onClosePanel={() => {
           setPhoneHiddenDock(dockedItem);
+          if (selectedAgent) rememberAgentDock(selectedAgent, undefined);
           setSidePanelTab(null);
           setMobileScreen("chat");
         }}
@@ -1591,6 +1601,10 @@ const RESUME_FAILURE_COPY: Record<
     title: "Can't reach the agent",
     body: "The agent didn't answer. It may still be starting — try again in a moment.",
   },
+  agent: {
+    title: "The agent isn't ready",
+    body: "The conversation is kept.",
+  },
   other: {
     title: "Can't open this conversation",
     body: "The agent still has it, but it wouldn't load.",
@@ -1604,6 +1618,7 @@ const RESUME_FAILURE_ACTION: Record<
   unavailable: null,
   orphaned: "delete",
   connection: "retry",
+  agent: "retry",
   other: "retry",
 };
 
@@ -1616,7 +1631,22 @@ function SessionErrorCard({
   onRetry: () => void;
   onDelete: () => void;
 }) {
-  const { title, body } = RESUME_FAILURE_COPY[error.kind];
+  const copy = RESUME_FAILURE_COPY[error.kind];
+  const { title } = copy;
+  const held =
+    error.kind === "agent" && error.agentCause !== undefined
+      ? agentHoldFailureCopy({ cause: error.agentCause })
+      : null;
+  const body =
+    held === null
+      ? copy.body
+      : [
+          held.cause,
+          copy.body,
+          held.ownInstruction ? null : "Retry once the agent is up.",
+        ]
+          .filter((part) => part !== null)
+          .join(" ");
   const action = RESUME_FAILURE_ACTION[error.kind];
   return (
     <Callout tone="danger" className="my-4 flex flex-col gap-3 anim-in">

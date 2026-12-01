@@ -1,6 +1,6 @@
 # End-to-end suite
 
-Last verified: 2026-11-16
+Last verified: 2026-12-01
 
 The **e2e suite** is the smoke test that proves an install works from outside the cluster: Playwright drives the web UI and the public API against a real k3s install, and a mock harness answers the Agents' turns.
 It is the only test that covers a change across the whole system — login through Keycloak, the mesh's policies, the api-server, the controller and an Agent behind it — so a full-suite run takes it twice, once per lane.
@@ -16,8 +16,8 @@ The lane is one variable, `E2E_GATEWAY_PER_OWNER`, which the install reads to tu
 ## Projects and the order between them
 
 The specs are grouped into Playwright **projects**, one per area, whose dependencies chain the state they share: the auth project stores the user's login, the agent project creates the suite's mock Agent and the Connection its chat turns need, and the chain project drives that Agent through messages, Sessions, Slack and egress.
-The assistant ships on for everyone, so the auth project's own teardown stores its switch off for the shared account once that account has accepted the Terms, and then takes away the assistant a create in flight had already made, since a create runs behind the request that asked for one — no later spec counts an Agent it did not make.
-The assistant spec signs in as two accounts of its own that store nothing: one that owns no other Agent and lands in its chat, one that owns an Agent first and keeps its landing.
+Every account gets an assistant, so the auth project's own teardown takes away the one a create in flight had already made, once that account has accepted the Terms, since a create runs behind the request that asked for one — no later spec counts an Agent it did not make.
+The assistant spec signs in as two accounts of its own: one that owns no other Agent and lands in its chat, one that owns an Agent first and keeps its landing.
 A spec that boots and drives an Agent of its own runs in a project after those, one at a time, because each of them competes for the same cluster's compute.
 Five specs reach into the machine itself: the harness tools spec runs an agent on the harness tools the default image bakes, the browser tabs spec drives the agent's own browser, the boot matrix breaks a machine's boot the ways a host failure does — it kills the machine's VMM at the steps of a boot that platform-init reports on the machine's console, once at a running guest with writes synced into HOME, and empties the disk's layout mark — the storage trim spec measures the claim under an agent's machine, and the runner release spec rolls a live machine onto a second runner release and back, with the chart's own upgrade.
 The runner release spec runs after every project the run keeps, whatever the scope drops: a runner pod rolls every machine its owner has, so it waits for the suite, and it leaves the install on the values it found there.
@@ -92,4 +92,9 @@ An Environment has 4 vCPUs and boots agent machines nested two levels deep, so `
 
 A CI runner and its cluster are gone once the job ends, so a failure has to explain itself in the job's own record.
 A tRPC call a spec makes that fails names its procedure, its HTTP status and the answer it got, because the api-server redacts an internal error to "internal server error" and the spec's stack names no call.
+A control call to the mock agent that the agent's runtime fails itself, as when the runtime shuts down under a held request, fails as a bad gateway with the runtime's own words, so the spec's failure says that the runtime went away instead of looking like a failure of the call.
 A failed run dumps the cluster's state into the job log, with every error line the api-server logged during the suite, since the server side of a 500 is there and nowhere else.
+The job log keeps only the last 200 lines of each pod, which the controller writes in seconds, so a failed run also writes the whole logs of the controller, the api-server, every pod of the agent namespace and ztunnel into the report artifact under `test-results/cluster-logs/`: one file per container, timestamped, at most 50000 lines each.
+A failed lane adds about 5 to 10 MB of text, 1 to 2 MB zipped.
+The e2e install turns on each gateway's access log (`controller.gatewayAccessLog`), which writes a line when a request ends, also when its client gave up.
+Those lines are evidence of how a request ended, not a trace of where it waited: an empty upstream local address says no upstream connection was made, an empty response duration says no upstream byte came back, and a request that never reached the gateway's HTTP layer leaves no line at all.

@@ -26,6 +26,12 @@ harnessTemplates:
   nous:
     enabled: false
 
+# Each gateway writes one line per request to its log, so a failed lane's
+# report shows where a request stalled: an upstream that never answered, a
+# connect that failed, or a client that gave up first (#6442).
+controller:
+  gatewayAccessLog: true
+
 # The runner's CPU request drops to a tenth for the reason the agents' does
 # above: it shares the CI runner's four cores with the control plane and every
 # agent's gateway, and its 500m would leave one of them Pending. The memory

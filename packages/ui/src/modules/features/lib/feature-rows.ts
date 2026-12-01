@@ -1,7 +1,5 @@
 import type { Brand, FeatureId } from "api-server-api";
 
-import { assistantFeatureRow } from "./assistant-feature-row.js";
-import { damConnectionFeatureRow } from "./dam-connection-feature-row.js";
 import { securityCheckFeatureRow } from "./security-check-feature-row.js";
 
 export interface FeatureRow {
@@ -47,13 +45,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Create a schedule that runs once, at a set time or right away, in a session of its own, and edit one before it runs.",
     },
-    "mcp-tool-approval": {
-      label: "Tool approval for MCP connections",
+    "slack-owner-requests": {
+      label: "Owner requests in Slack",
       description:
-        "Choose for each agent what it may do with the tools of an MCP connection: call a tool at once, call it only after someone approves the call, or not at all.",
+        "When one of your agents needs your answer, get a card in your Slack DM with the app, and answer there.",
     },
-    damConnection: damConnectionFeatureRow(brand),
-    dambledore: assistantFeatureRow(brand),
     "security-check": securityCheckFeatureRow(brand),
   };
 }

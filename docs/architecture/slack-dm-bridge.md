@@ -1,9 +1,11 @@
 # The Slack DM Bridge
 
-Last verified: 2026-11-10
+Last verified: 2026-12-01
 
 How the platform pairs an owner's Slack account with their own DAM account so that one of their Agents can reach them in a 1:1 DM with the bot, and can be asked to act from there.
 Bindings, DMs and turns are [channels](channels.md); what is guaranteed in Slack is [slack-guarantees](slack-guarantees.md); threads a Session owns are [slack-threads](slack-threads.md).
+
+Owner request cards land in the same conversation, and an Agent bound there never reads them ([owner requests in Slack](slack-owner-requests.md#cards)).
 
 ## Why it exists
 
@@ -48,6 +50,7 @@ The greeting is the one step after that transaction, on its own claim.
 
 - **An email link inserts and nothing more.** It is written only when that Slack user has no link at all, and it never moves an existing one, so a Slack account already linked to a different person, or in another workspace, refuses the connect and is left exactly as it was.
 - **A proven link wins.** A Keycloak sign-in keeps its overwrite and marks the link proven, which is what a later revoke then leaves alone.
+- **An email link carries no approval power.** Owner request cards go only to a proven link, and only a proven link answers them, so an owner paired by email runs `/dam login` once to get cards and answer in Slack ([owner requests in Slack](slack-owner-requests.md#the-shared-decision)); a pairing never turns a proven link back into an email one.
 - **The DM's default is never replaced.** An Agent that finds the DM already defaulted to another binds beside it, and the hello says to start a message with its name.
 - **One greeting at a time.** The record claims the greeting before posting it and records it once Slack took the message, so a second connect — or one running at the same time — posts nothing, and a greeting Slack refused gives its claim back for the next connect to retry.
   A claim nobody finished, because the process died between claiming and posting, goes stale instead of stranding the greeting: a connect that finds a stale claim takes it over.
@@ -57,6 +60,25 @@ The hello is the consent copy, and it is also where the delivery rule is set: it
 It names the in-chat command that undoes it, qualified by the Agent's name where another Agent shares the DM, since the bare command would be refused as ambiguous.
 
 Failures are reported as far as they got, never compensated: a refusal names the destination and whether the link and the binding it found already existed, and nothing is deleted to undo a step that failed, because both may predate the Bridge.
+
+## A person who writes first
+
+A person who writes to the bot in a 1:1 DM that nothing answers yet is the Bridge's second caller: the worker asks it to pair that DM before it offers the sign-in button.
+The trust is the same, with nothing added.
+The worker passes the mailbox Slack reports for the writer only to find a candidate owner, the account a link already names or else the account that holds that mailbox, and the pairing then runs the ordinary proof for that owner, limited to the workspace the person wrote in: the readiness must name the very Slack person who wrote, and the connect must open the very DM they wrote in.
+The Agent is the owner's [assistant](assistant.md), and only once its record says it is ready.
+A DM the Bridge recorded before, open or released, is never paired this way, so a DM the person released with the in-chat unbind stays released until they ask again.
+Anything short of that pairs nobody and changes nothing, and the person gets the **Get started** button ([channels](channels.md)).
+A pairing greets with the ordinary hello, and the message the person wrote then reaches the assistant as a turn.
+
+## Proving who opened a sign-in link
+
+The **Get started** page asks the Bridge one more question: is the account that signed in the Slack person the link was issued for?
+A sign-in link proves nothing about who opened it, and the link the callback writes is the result of that sign-in, so neither may stand in for the answer.
+The proof is the pairing's own mailbox match, with nothing loosened: the account's verified mailbox, looked up in that workspace, must find exactly that Slack person, an ordinary member whose organization agrees.
+It is asked only in a trusted workspace that grants the six scopes, because elsewhere an admin may set a member's address without verifying it, which would let a forwarded link pass for its reader's own.
+A no, a failure, or an answer slower than five seconds is no, and the page then asks the person to confirm instead; the proof never fails the sign-in.
+A yes only spares that click: the bind is the same bind, under the same checks.
 
 ## Revoking
 
@@ -68,7 +90,7 @@ When it is done the record says `revoked`, and a later connect of the same desti
 Every connect opens a new generation of the record, and a revoke is tied to the generation it read: a reconnect during a revoke supersedes it, so the stale revoke stops rather than deleting the binding the person just made.
 A sign-in that proves a different owner for a Slack user closes that user's records for the previous owner in the same transaction that writes the link, because a pairing that a sign-in has just disproved must not stay an open path to the previous owner's Agent.
 
-Only a Bridge connect reopens it — `dam channel slack-dm connect`, which re-proves the identity, the workspace and the 1:1; an ordinary bind of the Agent into that DM binds normally and never reopens it, so the recorded closure stays in force and the platform says so in the DM.
+Only a Bridge connect reopens it — `dam channel slack-dm connect`, which re-proves the identity, the workspace and the 1:1; an ordinary bind of the Agent into that DM, a **Get started** sign-in included, binds normally and never reopens it, so the recorded closure stays in force and the platform says so in the DM.
 
 `disconnect`, from the CLI or the tRPC surface, does that for the caller's own pairings of that Agent; the in-chat unbind in the DM does the same, since a binding the person released must not keep delivering or answering, and it acts only on a DM this Bridge recorded.
 A proven link stays, an email pairing in another trusted workspace stays, and every unrelated binding stays.

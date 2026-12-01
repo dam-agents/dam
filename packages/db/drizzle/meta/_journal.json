@@ -1170,6 +1170,41 @@
       "when": 1795712850529,
       "tag": "0166_graduate_chat_forms",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1796044211022,
+      "tag": "0167_rename_testimonial_photos",
+      "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1796044220407,
+      "tag": "0168_testimonial_photo_owner_nullable",
+      "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "7",
+      "when": 1796044224000,
+      "tag": "0169_avatar_images_view",
+      "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "7",
+      "when": 1796053121287,
+      "tag": "0170_owner_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 171,
+      "version": "7",
+      "when": 1796055008053,
+      "tag": "0171_graduate_mcp_tool_approval",
+      "breakpoints": true
     }
   ]
 }

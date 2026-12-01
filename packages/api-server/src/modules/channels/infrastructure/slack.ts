@@ -1,13 +1,35 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { avatarCharacter, SLACK_EMOJI_INDEX } from "api-server-api/avatar/svg";
-import type { TtlStore } from "../../../core/ttl-store.js";
+import {
+  createMemoryTtlStore,
+  type TtlStore,
+} from "../../../core/ttl-store.js";
 import { createTtlMap, type TtlMap } from "../../../core/ttl-map.js";
 import {
   annotateSpan,
   inBackgroundSpan,
 } from "../../../core/background-span.js";
 import type { ChannelTurnAttendance } from "../../../core/turn-attendance.js";
+import type { OwnerRequestReach } from "./network-access-copy.js";
+import {
+  createSlackOwnerRequests,
+  OWNER_REQUESTS_OFF,
+  type AddressedTurnThread,
+  type OwnerQuestionPortsForSlack,
+  type OwnerRequestPortsForSlack,
+  type OwnerRequestsOptIn,
+} from "./slack-owner-requests.js";
+import {
+  OWNER_QUESTION_SEND_ACTION,
+  questionOfValue,
+} from "../domain/owner-question-card.js";
+import {
+  answerOfAction,
+  buttonTargetOfValue,
+  OWNER_REQUEST_OPEN_ACTION,
+  OWNER_REQUEST_RELEASE_ACTION,
+} from "../domain/owner-request-cards.js";
 import {
   addressedGuidance,
   ambientGuidance,
@@ -28,6 +50,7 @@ import {
   type SlackWorkspaceReach,
 } from "../domain/slack-channel-choices.js";
 import {
+  agentPageUrl,
   ambientThreadKey,
   isAmbientThreadKey,
   slackChannelIdFromThreadKey,
@@ -117,6 +140,8 @@ import {
   type AcpClient,
   type AcpClientFactory,
   type AcpSessionInfo,
+  type PermissionHold,
+  type PermissionHolder,
   type PromptUpdate,
 } from "../../../core/acp-client.js";
 import type { ChannelPair } from "./channel-profile.js";
@@ -187,6 +212,7 @@ import type {
   SlackClickedPost,
   SlackMessageAction,
   SlackMessageReplacement,
+  SlackPrivateReply,
   SlackReplaceMessage,
   SlackViewSubmission,
 } from "./slack-gateway.js";
@@ -203,9 +229,14 @@ import {
   channelFieldValue,
   channelFieldValues,
   channelBlocksText,
+  checkChannelBlocks,
   countChannelBlocks,
   type AgentAction,
 } from "../domain/channel-blocks.js";
+import {
+  assistantDmGreeting,
+  linkButtonReply,
+} from "../domain/slack-onboarding.js";
 import { mentionedCommand, parseSwitchArgs } from "./slack-mention-commands.js";
 import {
   agentContextBlock,
@@ -219,6 +250,7 @@ import {
   agentAuthor,
   closingBlock,
   companionAgentLabel,
+  footerCarriesHint,
   footerMarksAmbientRound,
   footerSessionId,
   threadWindowMarker,
@@ -1144,6 +1176,18 @@ export interface ChannelRegistry {
 export interface SlackWorker extends ChannelWorker, AddressedWorker {
   type: ChannelType.Slack;
   connect(): Promise<void>;
+  placeOwnerRequest(approvalId: string): Promise<{ placed: number }>;
+  ownerRequestWaitChanged(approvalId: string): Promise<void>;
+  welcomeDm(
+    instanceName: string,
+    teamId: SlackWorkspace,
+    dmChannelId: string,
+  ): Promise<void>;
+  settleOwnerRequest(approvalId: string): Promise<void>;
+  ownerRequestSweep(): Promise<void>;
+  ownerRequestAgentDeleted(agentId: string): Promise<void>;
+  placeOwnerQuestion(runId: string): Promise<{ placed: number }>;
+  settleOwnerQuestion(runId: string): Promise<void>;
   conversationStanding(
     slackChannelId: string,
     teamId: SlackWorkspace,
@@ -1215,12 +1259,25 @@ export interface SlackDmBridgePort {
   >;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The DM Bridge pairing a DM nothing answers yet with
+ * the assistant of the person who wrote there. The mailbox is what Slack reports
+ * for that person and only points at a candidate owner: the Bridge proves the
+ * pairing itself, so a wrong one pairs nobody. Null is the ordinary answer.
+ */
+export type SlackDmPairingPort = (input: {
+  teamId: SlackWorkspace;
+  dmChannelId: string;
+  slackUserId: string;
+  email: string | null;
+}) => Promise<{ agentId: string } | null>;
+
 export interface SlackOAuthPending {
   slackUserId: string;
   channelId: string;
   teamId: string;
   codeVerifier: string;
-  intent: "login" | "bind";
+  intent: "login" | "bind" | "onboard";
   createdAt: number;
 }
 
@@ -1610,6 +1667,27 @@ async function turnContractContext(
   return { canLookupUsers: lookup, permalink, botUserId };
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: holds a harness's permission prompt of an
+ *  addressed Slack turn for the agent's owner, who answers it on the turn
+ *  card; null leaves the prompt to the relay's refusal. */
+export type OwnerPromptHold = (request: {
+  agentId: string;
+  ownerSub: string;
+  sessionId: string;
+  rpcId: number | string;
+  toolCall: unknown;
+  options: unknown;
+  slackTurn: {
+    teamId: string;
+    channelId: string;
+    threadTs: string;
+    startedBy: string | null;
+  };
+  signal: AbortSignal;
+  stop: AbortSignal;
+  decidedAt: number;
+}) => Promise<PermissionHold | null>;
+
 export type SlackWorkerDeps = {
   makeAcpClient: AcpClientFactory;
   channelPair?: ChannelPair;
@@ -1632,6 +1710,12 @@ export type SlackWorkerDeps = {
    * unbind leaves behind — the threads that Agent's Sessions owned there and
    * the email pairing that put them there. */
   dmBridges?: SlackDmBridgePort;
+  /* UNIT_BOUNDARY_DESCRIPTION: what a person wrote in a DM before it was
+   * connected to anything, so the assistant they just connected answers it
+   * instead of greeting an empty conversation. Kept where every replica reads
+   * it, because the sign-in finishes on whichever replica answers the browser. */
+  pendingDmMessages?: TtlStore<SlackMentionEvent[]>;
+  dmPairing?: SlackDmPairingPort;
   setSlackChannelAmbient: (
     agentId: string,
     slackChannelId: string,
@@ -1656,6 +1740,16 @@ export type SlackWorkerDeps = {
   linkArtifacts: LinkOutboundArtifacts;
   uiBaseUrl: string;
   attendance: ChannelTurnAttendance;
+  ownerRequestReach?: (
+    agentId: string,
+    teamId?: SlackWorkspace,
+  ) => Promise<OwnerRequestReach>;
+  ownerRequestsOptIn?: OwnerRequestsOptIn;
+  holdOwnerPrompt?: OwnerPromptHold;
+  ownerRequests?: OwnerRequestPortsForSlack;
+  ownerRequestHoldMs?: number;
+  ownerActive?: (ownerSub: string) => Promise<boolean>;
+  ownerQuestions?: OwnerQuestionPortsForSlack;
   workspaceFiles: AgentWorkspaceFilesFactory;
   listWorkspaces: () => Promise<SlackWorkspace[]>;
   emit?: (event: DomainEvent) => void;
@@ -1691,6 +1785,17 @@ const BRIDGE_CLOSED_COPY =
 const BRIDGE_UNKNOWN_COPY =
   "Could not check whether this conversation still reaches the agent, so nothing was sent.";
 
+/* UNIT_BOUNDARY_DESCRIPTION: how long a message written into a DM that answers
+ * nothing is kept for the answer it is about to get: the sign-in it waits for
+ * expires in ten minutes, so nothing can be handed over later than that. */
+export const PENDING_DM_TTL_MS = 10 * 60 * 1000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: how many messages a person can write into an
+ * unconnected DM and still have answered by the assistant they connect: the
+ * newest few, so a paste of many lines cannot become a queue the assistant
+ * answers one by one. */
+const PENDING_DM_MAX = 5;
+
 export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   const {
     makeAcpClient,
@@ -1705,6 +1810,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     channelRegistry,
     unbindSlackChannel,
     dmBridges,
+    pendingDmMessages = createMemoryTtlStore<SlackMentionEvent[]>(
+      PENDING_DM_TTL_MS,
+    ),
+    dmPairing,
     setSlackChannelAmbient,
     setSlackChannelHistory,
     agentsFor,
@@ -1923,6 +2032,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     whisper?: SlackTurnWhisper;
     steered?: boolean;
     speaker?: string;
+    addressed?: boolean;
+    menuHintGiven?: boolean;
   };
 
   type AddressedMessage = {
@@ -2277,7 +2388,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   function beginTurn(instanceName: string, ref: TurnRef) {
     addTo(inFlightTurns, instanceName, ref);
-    ref.releaseAttendance ??= attendance.openChannelTurn(instanceName);
+    ref.releaseAttendance ??= attendance.openChannelTurn(instanceName, {
+      channel: "slack",
+      addressed: ref.addressed === true,
+    });
     if (!ref.whisper) noteAgentThread(instanceName, ref.channel, ref.threadTs);
   }
 
@@ -2289,6 +2403,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     removeFrom(inFlightTurns, instanceName, ref);
     ref.releaseAttendance?.();
     ref.releaseAttendance = undefined;
+    if (ref.addressed === true) void turnLinesAfterEnd(instanceName, ref);
     if (opts?.harnessMayStillRun) {
       let lingering = lingeringTurns.get(instanceName);
       if (!lingering) {
@@ -2299,14 +2414,69 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
   }
 
+  async function turnLinesAfterEnd(instanceName: string, ref: TurnRef) {
+    if (!ownerRequestCards) return;
+    try {
+      const ownerSub = await getInstanceOwner(instanceName);
+      if (!ownerSub) return;
+      await ownerRequestCards.turnEnded({
+        agentId: instanceName,
+        ownerSub,
+        teamId: ref.teamId,
+        channelId: ref.channel,
+        threadTs: ref.threadTs,
+      });
+    } catch (err) {
+      getLogger().warn(
+        { agentId: instanceName, error: formatError(err) },
+        "owner_request.turn_end_lines_failed",
+      );
+    }
+  }
+
   type StoppableTurn = {
     instanceName: string;
     startedBy: (slackUserId: string) => boolean;
     sessionIds: Set<string>;
     stop: () => Promise<void>;
+    release?: () => Promise<{
+      turnStartedAt: number;
+      sessionIds: string[];
+      askers: string[];
+    } | null>;
   };
 
   const stoppableTurns = new Map<string, Set<StoppableTurn>>();
+
+  // UNIT_BOUNDARY_DESCRIPTION: the "Don't wait" of one addressed Slack turn, for its first turn and for the nudge after an undelivered reply alike: its refs stop being addressed and leave the addressed attendance, so the agent's next request is refused at once, and the release names when the turn began, its sessions and the people who asked. Null when none of the refs is addressed any more, so a second press does nothing.
+  async function releaseAddressedTurn(
+    refs: readonly TurnRef[],
+    turnStartedAt: number,
+    sessionIds: Iterable<string>,
+  ): Promise<{
+    turnStartedAt: number;
+    sessionIds: string[];
+    askers: string[];
+  } | null> {
+    const addressed = refs.filter((ref) => ref.addressed === true);
+    if (addressed.length === 0) return null;
+    for (const ref of addressed) {
+      ref.addressed = false;
+      if (ref.releaseAttendance)
+        await attendance.releaseAddressed(ref.releaseAttendance);
+    }
+    return {
+      turnStartedAt,
+      sessionIds: [...sessionIds],
+      askers: [
+        ...new Set(
+          addressed.flatMap((ref) =>
+            ref.slackUserId ? [ref.slackUserId] : [],
+          ),
+        ),
+      ],
+    };
+  }
 
   function holdStoppableTurn(
     channel: string,
@@ -2406,6 +2576,31 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     opts: { messaged?: boolean; replyText?: string; replyTs?: string } = {},
   ) {
     noteEngaged(findTurnRef(instanceName, match), opts);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: whether a reply carries the command menu hint.
+   * Only the turn record of a person's top-level message gives it, because
+   * that message opened the thread. A message that joins the running turn
+   * gets a newer record in the same thread, and every later turn there starts
+   * from a reply, so neither of them gives it. The flag is set before any
+   * await, so two replies cannot both take the hint. */
+  function takeMenuHint(
+    instanceName: string,
+    conversationId: string,
+    threadTs: string,
+  ): boolean {
+    if (isDirectMessageId(conversationId)) return false;
+    const opener = findTurnRef(
+      instanceName,
+      (ref) =>
+        ref.threadTs === threadTs &&
+        ref.channel === conversationId &&
+        ref.hasThread === false,
+    );
+    if (!opener?.slackUserId || opener.whisper || opener.menuHintGiven)
+      return false;
+    opener.menuHintGiven = true;
+    return true;
   }
 
   function noteEngaged(
@@ -2946,22 +3141,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   async function agentFooter(
     instanceName: string,
     post: {
-      conversationId: string;
-      privateAnswer?: boolean;
       sessionId?: string | undefined;
       ambientRound?: boolean | undefined;
-    },
+      menuHint?: boolean;
+    } = {},
   ): Promise<AgentFooter> {
     const resolved = await resolveAgentName(instanceName);
-    const seenByOthers =
-      !post.privateAnswer && !isDirectMessageId(post.conversationId);
     return {
       uiBaseUrl,
       agentId: instanceName,
       label: agentFooterLabel(resolved === instanceName ? undefined : resolved),
       ...(post.sessionId ? { sessionId: post.sessionId } : {}),
       ...(post.ambientRound ? { ambientRound: post.ambientRound } : {}),
-      ...(seenByOthers ? { hint: commandMenuHint(brandShort) } : {}),
+      ...(post.menuHint ? { hint: commandMenuHint(brandShort) } : {}),
     };
   }
 
@@ -3583,11 +3775,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     );
     if ("error" in linked) return linked;
     const [base, { persona, sign, emoji }] = await Promise.all([
-      agentFooter(instanceName, {
-        conversationId: turn.channel,
-        privateAnswer: true,
-        sessionId: turn.sessionId,
-      }),
+      agentFooter(instanceName, { sessionId: turn.sessionId }),
       agentPersona(gw, instanceName, {
         id: turn.channel,
         teamId: turn.teamId,
@@ -3773,6 +3961,30 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           return;
         }
         const before = disposition();
+        const nudgeStartedAt = Date.now();
+        const stopper = new AbortController();
+        /* UNIT_BOUNDARY_DESCRIPTION: the nudge can hold a request for the
+         * owner only when the owner gets cards in this workspace, so only
+         * then is it a turn that Stop and "Don't wait" end; for any other
+         * owner a Stop during the nudge does nothing, as before. */
+        const ownerGetsCards =
+          deps.ownerRequestReach !== undefined &&
+          (await deps
+            .ownerRequestReach(instanceName, args.anchorRef.teamId)
+            .catch((): OwnerRequestReach => "off")) === "ok";
+        const releaseStoppable = ownerGetsCards
+          ? holdStoppableTurn(args.anchorRef.channel, args.anchorRef.threadTs, {
+              instanceName,
+              startedBy: (slackUserId) =>
+                args.verdictRefs.some((ref) => ref.slackUserId === slackUserId),
+              sessionIds: new Set([sessionId]),
+              stop: async () => stopper.abort(),
+              release: () =>
+                releaseAddressedTurn(args.verdictRefs, nudgeStartedAt, [
+                  sessionId,
+                ]),
+            })
+          : () => {};
         beginTurn(instanceName, args.anchorRef);
         try {
           await makeAcpClient(instanceName).sendPrompt(
@@ -3781,9 +3993,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               outOfMemory,
               ...(args.followUps && { followUps: args.followUps }),
             }),
-            { resumeSessionId: sessionId },
+            { resumeSessionId: sessionId, signal: stopper.signal },
           );
         } finally {
+          releaseStoppable();
           endTurn(instanceName, args.anchorRef);
           answered = disposition() !== before;
           if (!answered) {
@@ -3909,6 +4122,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     onGhostTurn?: () => void;
     legacyThreadKey?: string;
     signal?: AbortSignal;
+    holdPermission?: PermissionHolder;
   }): Promise<string> {
     const freshSessionMeta = async () => ({
       type: SessionType.ChannelSlack,
@@ -3949,6 +4163,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         onUpdate: args.onUpdate,
         onSession: args.onSession,
         signal: args.signal,
+        ...(args.holdPermission && { holdPermission: args.holdPermission }),
       };
       const send = async (
         built: BuiltPrompt,
@@ -4051,6 +4266,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ? ctx.messages.map((m) => `[ts ${m.eventTs}] ${m.text}`).join("\n")
         : lastMessage.text) + droppedNote;
 
+    const turnStartedAt = Date.now();
     const seenSessionIds = new Set<string>();
     const turnRefs: TurnRef[] = ctx.messages.map((m) => ({
       channel: ctx.channel,
@@ -4063,6 +4279,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       hasThread: m.inThread,
       hadAttachments: ctx.images.length > 0 || ctx.files.length > 0,
       ...(ctx.whisper ? { whisper: ctx.whisper } : {}),
+      addressed: !ctx.ambient && !privateReply && m.sender?.kind === "person",
     }));
     const replyThreadTs = turnRefs.at(-1)!.threadTs;
     const hasThread = ctx.messages[0]!.inThread;
@@ -4125,6 +4342,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       readsChannelHistoryIn(instanceName, ctx.channel, ctx.roster),
     ]);
     const { botUserId, ...contractContext } = turnContext;
+    const ownerRequests =
+      deps.ownerRequestReach && turnRefs.some((ref) => ref.addressed)
+        ? await deps
+            .ownerRequestReach(instanceName, ctx.teamId)
+            .catch((): OwnerRequestReach => "off")
+        : null;
     const contract = slackTurnContract({
       replyThreadTs,
       eventTs,
@@ -4142,6 +4365,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       roster: rosterCopy(ctx.roster, instanceName),
       ...(ctx.whisper ? { whisper: ctx.whisper } : {}),
       owner,
+      ownerRequests,
       ...contractContext,
     });
     const earlierTurn =
@@ -4204,6 +4428,47 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     let restartsAtStart: Promise<PodRestartState | null> | undefined;
     const stopper = new AbortController();
     const stopped = () => stopper.signal.aborted;
+    /* UNIT_BOUNDARY_DESCRIPTION: a harness's permission prompt on this turn
+     * waits for the agent's owner in Slack while the turn is still addressed,
+     * so not after "Don't wait", and while the owner can get cards in this
+     * workspace; any other prompt keeps the relay's refusal. Stop ends the
+     * wait, and so does "Don't wait" for this turn's Session; a closed
+     * connection ends it too, but leaves the prompt to the runtime's own
+     * wait, so the owner can still answer it. */
+    const holdOwnerPrompt = deps.holdOwnerPrompt;
+    const holdPermission: PermissionHolder | undefined = holdOwnerPrompt
+      ? async ({ params, rpcId, signal }) => {
+          const asked = verdictRefs().find((ref) => ref.addressed === true);
+          if (!asked || !params.sessionId || stopped()) return null;
+          const decidedAt = Date.now();
+          const [ownerSub, reach] = await Promise.all([
+            getInstanceOwner(instanceName).catch(() => null),
+            deps.ownerRequestReach
+              ? deps
+                  .ownerRequestReach(instanceName, ctx.teamId)
+                  .catch((): OwnerRequestReach => "off")
+              : Promise.resolve<OwnerRequestReach>("off"),
+          ]);
+          if (!ownerSub || reach !== "ok") return null;
+          return holdOwnerPrompt({
+            agentId: instanceName,
+            ownerSub,
+            sessionId: params.sessionId,
+            rpcId,
+            toolCall: params.toolCall,
+            options: params.options,
+            slackTurn: {
+              teamId: ctx.teamId,
+              channelId: ctx.channel,
+              threadTs: replyThreadTs,
+              startedBy: asked.slackUserId ?? null,
+            },
+            signal,
+            stop: stopper.signal,
+            decidedAt,
+          });
+        }
+      : undefined;
     const runTurn = async () => {
       await runSessionTurn({
         instanceName,
@@ -4211,6 +4476,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         channelId: ctx.channel,
         teamId: ctx.teamId,
         title: ctx.title,
+        ...(holdPermission && { holdPermission }),
         legacyThreadKey: ctx.threadTs,
         onReady: () => {
           restartsAtStart = readRestarts(instanceName);
@@ -4327,6 +4593,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         stopper.abort();
         await presenter.clearStatus();
       },
+      release: () =>
+        releaseAddressedTurn(verdictRefs(), turnStartedAt, seenSessionIds),
     });
     let superseded = false;
     const onSuperseded = () => {
@@ -4736,23 +5004,34 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return roster.map((entry) => `\`${entry.name}\``).join(", ");
   }
 
-  async function mintBindInvitation(
+  /* UNIT_BOUNDARY_DESCRIPTION: a sign-in link that only ever completes for the
+   * Slack person and conversation it was minted for: the state the callback
+   * consumes carries both, and the page it lands on binds nothing else. */
+  async function authorizeUrl(
+    intent: "bind" | "onboard",
     slackUserId: string,
     channelId: string,
     teamId: SlackWorkspace,
   ): Promise<string> {
-    const roster = await resolveRoster(channelId);
     const { state, codeVerifier, codeChallenge } = generatePkce();
     await pendingOAuthFlows.set(state, {
       slackUserId,
       channelId,
       teamId,
       codeVerifier,
-      intent: "bind",
+      intent,
       createdAt: Date.now(),
     });
+    return buildAuthorizeUrl(oauthConfig, state, codeChallenge);
+  }
 
-    const bindUrl = buildAuthorizeUrl(oauthConfig, state, codeChallenge);
+  async function mintBindInvitation(
+    slackUserId: string,
+    channelId: string,
+    teamId: SlackWorkspace,
+  ): Promise<string> {
+    const roster = await resolveRoster(channelId);
+    const bindUrl = await authorizeUrl("bind", slackUserId, channelId, teamId);
     const alreadyHere =
       roster.length > 0
         ? ` Already connected here: ${rosterNames(roster)} — a new agent joins them rather than replacing them.`
@@ -4797,6 +5076,106 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       `I can't be added to this group DM: Slack only lets an app into a group DM that was started with it. ` +
       `Start a new group DM that includes @${brand.name}, or move this conversation to a private channel and invite me there, then run \`/${brandShort} bind\` again.`
     );
+  }
+
+  async function handleDontWait(event: SlackMessageAction) {
+    let target: { channelId?: unknown; threadTs?: unknown; teamId?: unknown };
+    try {
+      target = JSON.parse(event.value) as typeof target;
+    } catch {
+      return;
+    }
+    if (
+      typeof target.channelId !== "string" ||
+      typeof target.threadTs !== "string"
+    )
+      return;
+    const channel = target.channelId;
+    const threadTs = target.threadTs;
+    const running = [...(stoppableTurns.get(`${channel} ${threadTs}`) ?? [])];
+    if (running.length === 0) {
+      await ephemeral(
+        event.channelId,
+        event.userId,
+        threadTs,
+        "This turn is no longer running.",
+        event.teamId,
+      );
+      await ownerRequestCards
+        ?.threadIdle({
+          teamId:
+            typeof target.teamId === "string" ? target.teamId : event.teamId,
+          channelId: channel,
+          threadTs,
+        })
+        .catch((err: unknown) =>
+          getLogger().warn(
+            { channelId: channel, error: formatError(err) },
+            "owner_request.idle_line_failed",
+          ),
+        );
+      return;
+    }
+    const invoker = await identityLinks
+      .resolve("slack", event.userId)
+      .catch(() => null);
+    const owners = new Map<string, string | null>();
+    const ownerOf = async (agentId: string) => {
+      if (!owners.has(agentId))
+        owners.set(agentId, await getInstanceOwner(agentId).catch(() => null));
+      return owners.get(agentId) ?? null;
+    };
+    const allowed: StoppableTurn[] = [];
+    for (const turn of running)
+      if (
+        turn.startedBy(event.userId) ||
+        (invoker !== null && invoker === (await ownerOf(turn.instanceName)))
+      )
+        allowed.push(turn);
+    if (allowed.length === 0) {
+      await ephemeral(
+        event.channelId,
+        event.userId,
+        threadTs,
+        "Only the person who asked can choose not to wait.",
+        event.teamId,
+      );
+      return;
+    }
+    for (const turn of allowed) {
+      const released = await turn.release?.();
+      if (!released) continue;
+      await deps.ownerRequests
+        ?.releaseTurnWaits(turn.instanceName, {
+          turnStartedAt: released.turnStartedAt,
+          sessionIds: released.sessionIds,
+        })
+        .catch((err: unknown) =>
+          getLogger().warn(
+            { agentId: turn.instanceName, error: formatError(err) },
+            "owner_request.release_failed",
+          ),
+        );
+      const owner = await ownerOf(turn.instanceName);
+      if (owner)
+        await ownerRequestCards
+          ?.released({
+            agentId: turn.instanceName,
+            ownerSub: owner,
+            channelId: channel,
+            threadTs,
+            askers: released.askers,
+          })
+          .catch(() => {});
+      getLogger().info(
+        {
+          agentId: turn.instanceName,
+          channelId: channel,
+          pressedBy: turn.startedBy(event.userId) ? "starter" : "owner",
+        },
+        "owner_request.released",
+      );
+    }
   }
 
   async function handleSessionStopped(event: SlackSessionStoppedEvent) {
@@ -4988,6 +5367,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         }
 
         await identityLinks.unlink("slack", command.userId);
+        await ownerRequestCards
+          ?.unlinked({ ownerSub: existing, teamId: command.teamId })
+          .catch((err: unknown) =>
+            getLogger().warn(
+              { error: formatError(err) },
+              "owner_request.unlink_failed",
+            ),
+          );
         await ack({ text: "Account unlinked." });
       })
       .with("bind", async () => {
@@ -5108,6 +5495,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .with("unignore", async () => {
         await handleUnignoreCommand(rest, command, ack);
       })
+      .with("approvals", async () => {
+        if (ownerRequestsMode() === "off") await ack({ text: usageText() });
+        else await handleApprovalsCommand(rest, command, reply);
+      })
       .with("delete", async () => {
         await handleDeleteCommand(command, ack);
       })
@@ -5129,8 +5520,20 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .exhaustive();
   }
 
+  function ownerRequestsMode(): OwnerRequestsOptIn["mode"] {
+    return (deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF).mode;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the `/platform` usage line. It names
+   * `approvals` only while the install leaves owner requests in Slack to
+   * each person or turns them on, so with the feature's mode `off` the
+   * command reads as it did before the feature. */
   function usageText(): string {
-    return `Usage: \`/${brandShort} who\`, \`/${brandShort} bind\`, \`/${brandShort} unbind [agent]\`, \`/${brandShort} default [agent]\`, \`/${brandShort} ambient [agent] on|off\`, \`/${brandShort} history [agent] on|off\`, \`/${brandShort} ignore [message link]\`, \`/${brandShort} unignore <app>\`, \`/${brandShort} whisper [agent] ["message"]\`, \`/${brandShort} whisper [agent] on|off\`, or \`/${brandShort} delete <message link> [reason]\`. The agent name is needed only where more than one is connected here.`;
+    const approvals =
+      ownerRequestsMode() === "off"
+        ? ""
+        : ` \`/${brandShort} approvals [off|on]\`,`;
+    return `Usage: \`/${brandShort} who\`, \`/${brandShort} bind\`, \`/${brandShort} unbind [agent]\`, \`/${brandShort} default [agent]\`, \`/${brandShort} ambient [agent] on|off\`, \`/${brandShort} history [agent] on|off\`, \`/${brandShort} ignore [message link]\`, \`/${brandShort} unignore <app>\`, \`/${brandShort} whisper [agent] ["message"]\`, \`/${brandShort} whisper [agent] on|off\`,${approvals} or \`/${brandShort} delete <message link> [reason]\`. The agent name is needed only where more than one is connected here.`;
   }
 
   async function commandMenuState(
@@ -5183,6 +5586,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     );
     return {
       linked: invoker !== null,
+      ownerRequestsOn:
+        invoker !== null &&
+        (await (deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF)
+          .isOn(invoker)
+          .catch(() => false)),
       agents,
       hiddenAgents: hidden.length,
       ignoredApps: ignored.map((app) => ({
@@ -5220,6 +5628,132 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return commandMenuNotice(
         "Couldn't read this conversation's agents just now. Try again in a moment.",
       );
+    }
+  }
+
+  async function approvalsListFor(
+    slackUserId: string,
+  ): Promise<SlackMessageReplacement> {
+    const link = await identityLinks.resolveLink("slack", slackUserId);
+    if (!link || !ownerRequestCards)
+      return commandMenuResult(
+        `Link your account first: run \`/${brandShort} login\`.`,
+      );
+    if (link.source !== "oauth") return commandMenuResult(signInForList());
+    return ownerRequestCards.list(link.keycloakSub);
+  }
+
+  function signInForList(): string {
+    return `Run \`/${brandShort} login\` once. Then run \`/${brandShort} approvals\` again.`;
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: `approvals` answers the caller alone, in any
+   * conversation: a list of every request that waits for them as the owner,
+   * the same set the web's approvals list shows, with each request's buttons
+   * or form where its type has a card. `approvals on` and `approvals off`
+   * write the caller's own switch of the experimental feature that gives them
+   * request cards, unless the install turns the feature on for everyone,
+   * which the reply then says; with the feature's mode `off` the command is
+   * not there, as before the feature. A caller whose link here came from an
+   * email pairing is told to sign in once: the list then shows nothing, since
+   * it carries what the requests send, and only a signed-in link gets cards
+   * and answers. A caller with no linked account is told how to link one.
+   */
+  async function handleApprovalsCommand(
+    rest: string,
+    command: SlackSlashCommand,
+    reply: CommandReply,
+  ): Promise<void> {
+    const action = rest.trim().toLowerCase();
+    if (action !== "" && action !== "off" && action !== "on") {
+      await reply.ack({
+        text: `Usage: \`/${brandShort} approvals\`, \`/${brandShort} approvals on\` or \`/${brandShort} approvals off\`.`,
+      });
+      return;
+    }
+    const link = await identityLinks.resolveLink("slack", command.userId);
+    if (!link || !ownerRequestCards) {
+      await reply.ack({
+        text: `Link your account first: run \`/${brandShort} login\`.`,
+      });
+      return;
+    }
+    if (action === "" && link.source !== "oauth") {
+      await reply.ack({ text: signInForList() });
+      return;
+    }
+    const ownerSub = link.keycloakSub;
+    const optIn = deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF;
+    const signIn =
+      link.source === "oauth"
+        ? ""
+        : ` Run \`/${brandShort} login\` once first. Your Slack account here was linked by email, so until you sign in, no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
+    const afterSignIn =
+      link.source === "oauth" ? "" : ` once you run \`/${brandShort} login\``;
+    await reply.ack();
+    try {
+      if (action === "") {
+        const list = await ownerRequestCards.list(ownerSub);
+        await reply.respond(list.text, list.blocks);
+        return;
+      }
+      if (optIn.mode === "on") {
+        await reply.respond(
+          action === "on"
+            ? `Cards are on for everyone on this install. When one of your agents needs your answer, you get a card in your DM with the app.${signIn}`
+            : `The operator turned cards on for everyone on this install. You cannot turn them off here.`,
+        );
+        return;
+      }
+      if (action === "off") {
+        await ownerRequestCards.cardsOff(ownerSub);
+        await reply.respond(
+          `Cards are off. Requests wait for you in the app, and \`/${brandShort} approvals\` ${afterSignIn ? `lists them${afterSignIn}` : "still lists them"}. A card whose request still waits stays until the request ends. Run \`/${brandShort} approvals on\` to turn cards back on.`,
+        );
+        return;
+      }
+      await ownerRequestCards.cardsOn(ownerSub);
+      await reply.respond(
+        `Cards are on. When one of your agents needs your answer, you get a card in your DM with the app. Answer it there with its buttons. Run \`/${brandShort} approvals off\` to stop the cards.${signIn}`,
+      );
+    } catch (err) {
+      getLogger().warn(
+        { action, error: formatError(err) },
+        "owner_request.command_failed",
+      );
+      await reply
+        .respond("That didn't work. Try again in a moment.")
+        .catch(() => {});
+    }
+  }
+
+  async function refreshApprovalsList(
+    event: SlackMessageAction,
+    replace: SlackReplaceMessage,
+  ): Promise<void> {
+    const list = await approvalsListFor(event.userId);
+    try {
+      await replace(list);
+    } catch (err) {
+      getLogger().warn(
+        { channelId: event.channelId, error: formatError(err) },
+        "owner_request.list_refresh_failed",
+      );
+      const gw = await ensureGateway();
+      await gw
+        ?.postEphemeral({
+          channel: event.channelId,
+          user: event.userId,
+          ...list,
+          teamId: event.teamId,
+        })
+        .catch((postErr: unknown) =>
+          getLogger().warn(
+            { channelId: event.channelId, error: formatError(postErr) },
+            "owner_request.list_post_failed",
+          ),
+        );
     }
   }
 
@@ -5456,7 +5990,41 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   async function handleMessageAction(
     event: SlackMessageAction,
     replace: SlackReplaceMessage,
+    reply: SlackPrivateReply,
   ): Promise<void> {
+    if (event.actionId === OWNER_REQUEST_OPEN_ACTION) return;
+    if (event.actionId === OWNER_REQUEST_RELEASE_ACTION) {
+      if (!event.ephemeral) await handleDontWait(event);
+      return;
+    }
+    if (event.actionId === OWNER_QUESTION_SEND_ACTION) {
+      const runId = questionOfValue(event.value);
+      if (!runId) return;
+      await ownerRequestCards?.answerQuestion({
+        runId,
+        fields: event.post?.fields,
+        slackUserId: event.userId,
+        teamId: event.teamId,
+        inList: event.ephemeral,
+        reply,
+      });
+      if (event.ephemeral) await refreshApprovalsList(event, replace);
+      return;
+    }
+    const ownerAnswer = answerOfAction(event.actionId);
+    if (ownerAnswer !== null) {
+      const target = buttonTargetOfValue(event.value);
+      if (!target) return;
+      await ownerRequestCards?.answer({
+        target,
+        answer: ownerAnswer,
+        slackUserId: event.userId,
+        teamId: event.teamId,
+        reply,
+      });
+      if (event.ephemeral) await refreshApprovalsList(event, replace);
+      return;
+    }
     const agentAction = agentActionOf(event.actionId);
     if (agentAction !== null) {
       if (!event.ephemeral) await handleAgentInteraction(event, agentAction);
@@ -5482,6 +6050,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         show(await commandMenuMessage(event.channelId, event.userId)),
       )
       .with({ kind: "close" }, () => show(null))
+      .with({ kind: "approvals" }, async () =>
+        show(await approvalsListFor(event.userId)),
+      )
       .with({ kind: "ignored-apps" }, async () =>
         show(
           await commandMenuMessage(
@@ -5911,7 +6482,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return name ? escapeMrkdwn(name) : null;
   }
 
-  async function ownedRosterRoll(roster: RosterEntry[]): Promise<string> {
+  async function ownedRosterRoll(connected: RosterEntry[]): Promise<string> {
+    const roster = [
+      ...connected.filter((entry) => entry.isDefault),
+      ...connected.filter((entry) => !entry.isDefault),
+    ];
     const teamId = roster[0]?.teamId;
     const [owners, identities, botUserId] = await Promise.all([
       Promise.all(roster.map(ownerMention)),
@@ -6727,17 +7302,111 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return { files: delivered, withheldNote: renderWithheldNote(failures) };
   }
 
-  function unboundConversationCopy(
+  /* UNIT_BOUNDARY_DESCRIPTION: a DM nothing answers yet first tries the DM
+   * Bridge, which answers a person it can prove at once; anyone else gets a
+   * sign-in button, and what they wrote waits for the assistant that sign-in
+   * connects. A channel or group gets the ordinary bind link as a button. */
+  async function answerUnboundConversation(
+    signedEvent: SlackMentionEvent,
     event: SlackMentionEvent,
     directMessage: boolean,
-  ): string {
+    slackUserId: string,
+  ): Promise<void> {
+    if (!gateway || !slackUserId) return;
+    const gw = gateway;
+    const reply = (text: string, button?: { label: string; url: string }) =>
+      gw.postEphemeral({
+        channel: event.channel,
+        user: slackUserId,
+        teamId: event.teamId,
+        text,
+        ...(button ? { blocks: linkButtonReply({ text, ...button }) } : {}),
+      });
     if (directMessage || isDirectMessageId(event.channel)) {
-      return `This conversation isn't connected to an agent yet. Run \`/${brandShort} bind\` to connect one of your agents, then message it here.`;
+      const key = pendingDmKey(event.teamId, event.channel);
+      const answered = await onePerDm(key, async () => {
+        if ((await resolveRoster(event.channel)).length > 0) return true;
+        if (await pairedOnInbound(event, slackUserId)) return true;
+        try {
+          const kept = (await pendingDmMessages.peek(key)) ?? [];
+          await pendingDmMessages.set(
+            key,
+            [...kept, signedEvent].slice(-PENDING_DM_MAX),
+          );
+        } catch (err) {
+          getLogger().warn(
+            { channelId: event.channel, error: formatError(err) },
+            "slack.onboarding.stash_failed",
+          );
+        }
+        return false;
+      });
+      if (answered) {
+        await handleInbound(signedEvent, { directMessage: true }, true);
+        return;
+      }
+      await reply(
+        `This conversation isn't connected to an agent yet. Get started to sign in to ${brand.name}: your assistant then joins this DM and answers your message.`,
+        {
+          label: "Get started",
+          url: await authorizeUrl(
+            "onboard",
+            slackUserId,
+            event.channel,
+            event.teamId,
+          ),
+        },
+      );
+      return;
     }
-    if (event.channelType === "mpim") {
-      return `No agent is connected to this group yet. Run \`/${brandShort} bind\` to connect one of your agents, then @-mention it here.`;
+    const where = event.channelType === "mpim" ? "group" : "channel";
+    const text = `No agent is connected to this ${where} yet. Connect one of your agents, then @-mention it here.`;
+    await reply(text, {
+      label: "Connect an agent",
+      url: await authorizeUrl("bind", slackUserId, event.channel, event.teamId),
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: an unbound DM's pairing, its stash and the
+   * welcome that drains it run one at a time per DM on the leader's worker, so
+   * two quick messages neither drop each other from the stash nor pair twice. */
+  const dmQueues = new Map<string, Promise<unknown>>();
+  function onePerDm<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const next = (dmQueues.get(key) ?? Promise.resolve()).then(run, run);
+    const settled = next.catch(() => undefined);
+    dmQueues.set(key, settled);
+    void settled.then(() => {
+      if (dmQueues.get(key) === settled) dmQueues.delete(key);
+    });
+    return next;
+  }
+
+  function pendingDmKey(teamId: SlackWorkspace, dmChannelId: string): string {
+    return `${teamId}:${dmChannelId}`;
+  }
+
+  async function pairedOnInbound(
+    event: SlackMentionEvent,
+    slackUserId: string,
+  ): Promise<boolean> {
+    if (!dmPairing || !gateway) return false;
+    try {
+      const email =
+        (await gateway.getUserInfo(slackUserId, event.teamId))?.email ?? null;
+      const paired = await dmPairing({
+        teamId: event.teamId,
+        dmChannelId: event.channel,
+        slackUserId,
+        email,
+      });
+      return paired !== null;
+    } catch (err) {
+      getLogger().warn(
+        { channelId: event.channel, error: formatError(err) },
+        "slack.dm_pairing.failed",
+      );
+      return false;
     }
-    return `No agent is connected to this channel yet. Run \`/${brandShort} bind\` to connect one of your agents, then @-mention it here.`;
   }
 
   function noDefaultAgentCopy(
@@ -7533,12 +8202,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return;
     }
     if (!routed) {
-      await gateway.postEphemeral({
-        channel: event.channel,
-        user: slackUserId,
-        teamId: event.teamId,
-        text: unboundConversationCopy(event, opts.directMessage),
-      });
+      await answerUnboundConversation(
+        signedEvent,
+        event,
+        opts.directMessage,
+        slackUserId,
+      );
       return;
     }
     if (!routed.target) {
@@ -7841,6 +8510,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 : {}),
               steered: true,
               speaker: msg.speaker,
+              addressed:
+                !msg.turn.ambient &&
+                conversation.whisper?.privateReply !== true &&
+                msg.sender.kind === "person",
             };
             beginTurn(conversation.instanceName, ref);
             steeredRefs.push(ref);
@@ -8990,6 +9663,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
       gateway = gw;
       process.stderr.write("Slack bot started (single app)\n");
+      void ownerRequestCards
+        ?.leaderStarted()
+        .catch((err: unknown) =>
+          getLogger().warn(
+            { error: formatError(err) },
+            "owner_request.leader_lines_failed",
+          ),
+        );
       for (const teamId of await listWorkspaces().catch(() => [])) {
         await reportMissingPermissions(gw, teamId);
       }
@@ -8999,7 +9680,159 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
   }
 
+  // UNIT_BOUNDARY_DESCRIPTION: the threads of an agent that hold an addressed Slack turn now, for the owner's turn card and the lines. A thread's turn key comes from its first ref in flight, whatever its state: "Don't wait" makes the turn's refs not addressed but leaves them in flight, so a message written after the press does not change the key, and the thread keeps its one line.
+  function addressedTurnsOf(agentId: string): AddressedTurnThread[] {
+    const firstRef = new Map<string, TurnRef>();
+    const byThread = new Map<string, AddressedTurnThread>();
+    for (const ref of inFlightTurns.get(agentId) ?? []) {
+      const key = `${ref.channel} ${ref.threadTs}`;
+      if (!firstRef.has(key)) firstRef.set(key, ref);
+      if (ref.addressed !== true) continue;
+      const known = byThread.get(key);
+      if (known) {
+        if (ref.slackUserId && !known.askers.includes(ref.slackUserId))
+          known.askers.push(ref.slackUserId);
+        continue;
+      }
+      byThread.set(key, {
+        turnKey: `${key} ${firstRef.get(key)!.eventTs}`,
+        channelId: ref.channel,
+        threadTs: ref.threadTs,
+        teamId: ref.teamId,
+        startedBy: ref.slackUserId ?? null,
+        askers: ref.slackUserId ? [ref.slackUserId] : [],
+      });
+    }
+    return [...byThread.values()];
+  }
+
+  const ownerRequestCards = deps.ownerRequests
+    ? createSlackOwnerRequests({
+        ports: deps.ownerRequests,
+        gateway: ensureGateway,
+        slackLinksOf: async (ownerSub) =>
+          (await identityLinks.externalLinksOf("slack", ownerSub)).filter(
+            (link) => link.source === "oauth",
+          ),
+        workspaces: listWorkspaces,
+        hasScope,
+        reachOf: (agentId) =>
+          deps.ownerRequestReach
+            ? deps.ownerRequestReach(agentId)
+            : Promise.resolve("off" as const),
+        optIn: deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF,
+        agentName: resolveAgentName,
+        ownerName: async (agentId, teamId) =>
+          (await resolveChannelOwner(agentId, teamId).catch(() => null))
+            ?.name ?? null,
+        addressedTurns: addressedTurnsOf,
+        ownerSentBy: async (slackUserId, ownerSub) =>
+          (await identityLinks.resolve("slack", slackUserId)) === ownerSub,
+        clickerOf: async (slackUserId) => {
+          const link = await identityLinks.resolveLink("slack", slackUserId);
+          return link
+            ? { sub: link.keycloakSub, signedIn: link.source === "oauth" }
+            : null;
+        },
+        ephemeral: (channel, user, threadTs, text, teamId) =>
+          ephemeral(channel, user, threadTs, text, teamId),
+        userName: ownerDisplayName,
+        holdWindowMs: deps.ownerRequestHoldMs ?? 30 * 60 * 1000,
+        ownerActive: deps.ownerActive ?? (async () => false),
+        networkSettingsUrl: (agentId) =>
+          agentPageUrl(uiBaseUrl, agentId, "network"),
+        ...(deps.ownerQuestions ? { questions: deps.ownerQuestions } : {}),
+        appUrl: `${uiBaseUrl}/`,
+        commandName: brandShort,
+      })
+    : null;
+
   const worker: SlackWorker = {
+    async welcomeDm(instanceName, teamId, dmChannelId) {
+      const owner = await getInstanceOwner(instanceName).catch(() => null);
+      const [assistantName, ownerName] = await Promise.all([
+        resolveAgentName(instanceName),
+        owner ? ownerDisplayName(owner).catch(() => null) : null,
+      ]);
+      const greeting = assistantDmGreeting({
+        firstName: ownerName?.split(" ")[0] ?? null,
+        assistantName,
+        brandName: brand.name,
+      });
+      const checked = checkChannelBlocks(greeting.blocks, {
+        agentId: instanceName,
+      });
+      if ("issues" in checked) throw new Error(checked.issues.join("; "));
+      const posted = await worker.postMessage(instanceName, greeting.text, {
+        conversationId: dmChannelId,
+        card: { text: greeting.text, blocks: checked.blocks },
+      });
+      if ("error" in posted)
+        getLogger().warn(
+          { agentId: instanceName, dmChannelId, error: posted.error },
+          "slack.welcome.greeting_failed",
+        );
+      const key = pendingDmKey(teamId, dmChannelId);
+      const oldest = Date.now() - PENDING_DM_TTL_MS;
+      const waiting = (
+        (await onePerDm(key, () => pendingDmMessages.consume(key))) ?? []
+      ).filter((event) => Number(event.ts) * 1000 >= oldest);
+      /* UNIT_BOUNDARY_DESCRIPTION: the answers run as ordinary turns, which
+       * nobody waiting on the welcome should wait for. */
+      void (async () => {
+        for (const event of waiting)
+          await handleInbound(
+            event,
+            { directMessage: true, click: { instanceName } },
+            true,
+          );
+      })().catch((err: unknown) =>
+        getLogger().warn(
+          { agentId: instanceName, dmChannelId, error: formatError(err) },
+          "slack.welcome.replay_failed",
+        ),
+      );
+    },
+
+    async placeOwnerRequest(approvalId) {
+      return ownerRequestCards
+        ? ownerRequestCards.place(approvalId)
+        : { placed: 0 };
+    },
+
+    async ownerRequestWaitChanged(approvalId) {
+      await ownerRequestCards?.waitChanged(approvalId);
+    },
+
+    async settleOwnerRequest(approvalId) {
+      await ownerRequestCards?.settle(approvalId);
+    },
+
+    async placeOwnerQuestion(runId) {
+      return ownerRequestCards
+        ? ownerRequestCards.placeQuestion(runId)
+        : { placed: 0 };
+    },
+
+    async settleOwnerQuestion(runId) {
+      await ownerRequestCards?.settleQuestion(runId);
+    },
+
+    async ownerRequestSweep() {
+      void ownerRequestCards
+        ?.sweep()
+        .catch((err: unknown) =>
+          getLogger().warn(
+            { error: formatError(err) },
+            "owner_request.sweep_failed",
+          ),
+        );
+    },
+
+    async ownerRequestAgentDeleted(agentId) {
+      await ownerRequestCards?.agentDeleted(agentId);
+    },
+
     type: ChannelType.Slack,
 
     async connect() {
@@ -9245,7 +10078,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in linked) return linked;
 
       const [base, { persona, sign, emoji }] = await Promise.all([
-        agentFooter(instanceName, { conversationId: target.id }),
+        agentFooter(instanceName),
         agentPersona(gw, instanceName, target),
       ]);
       const footer = { ...base, emoji };
@@ -9610,9 +10443,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
       const [base, { persona, sign, emoji }] = await Promise.all([
         agentFooter(instanceName, {
-          conversationId: target.id,
           sessionId: turn?.sessionId,
           ambientRound: turn?.ambient,
+          menuHint: takeMenuHint(instanceName, target.id, threadTs),
         }),
         agentPersona(gw, instanceName, target),
       ]);
@@ -9752,9 +10585,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
       const [base, { sign, emoji }] = await Promise.all([
         agentFooter(instanceName, {
-          conversationId: target.id,
           sessionId: footerSessionId(written) ?? undefined,
           ambientRound: footerMarksAmbientRound(written),
+          menuHint: footerCarriesHint(written, commandMenuHint(brandShort)),
         }),
         agentPersona(gw, instanceName, target),
       ]);
