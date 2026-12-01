@@ -1,6 +1,6 @@
 #!/usr/bin/env -S usage bash
 #MISE description="Build agent images as dist/oci/<agent>.tar, or reuse them from the registry while their source is unchanged"
-#MISE dir="{{vars.repo_root}}"
+#MISE dir="{{env.PLATFORM_REPO_ROOT}}"
 #USAGE flag "--build" help="Never reuse an image from the registry"
 #USAGE flag "--no-tar" help="Linux only: keep an image as its OCI layout"
 #USAGE flag "--lock" help="Refresh packages/agents/base/image.lock and image-locks/; builds nothing"
