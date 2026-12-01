@@ -343,10 +343,10 @@ export function ChatView() {
     !channelLive &&
     !agentStarting &&
     (sessionId !== null || !agentOperable);
-  const channelBlock = channelBlocked
+  const sendWaits = channelBlocked
     ? channelLost
-      ? ("lost" as const)
-      : ("connecting" as const)
+      ? ("reconnecting" as const)
+      : ("opening" as const)
     : null;
 
   const promptGate = {
@@ -573,7 +573,6 @@ export function ChatView() {
     noGrantedProvider,
     sharedCurveBender: !!shared,
     formLocked: formLocksComposer,
-    channel: channelBlock,
   });
   const sendWithA2uiData = useCallback(
     (...[text, ...rest]: Parameters<typeof sendPrompt>) =>
@@ -896,12 +895,12 @@ export function ChatView() {
 
   const notices = (
     <>
-      {channelBlock !== null &&
+      {sendWaits !== null &&
         !sessionError &&
         agentDisplay?.state === "running" && (
           <AgentReconnectingNotice
             name={selectedAgentName ?? "the agent"}
-            state={channelBlock}
+            state={sendWaits === "reconnecting" ? "lost" : "connecting"}
             onRetry={loadingSession ? undefined : retryChannel}
           />
         )}
@@ -1243,6 +1242,7 @@ export function ChatView() {
             onStop={stopAgent}
             onTakeBack={takeBack}
             blockedReason={block?.reason ?? null}
+            sendWaits={sendWaits}
             stopBlockedReason={
               channelBlocked
                 ? "Waiting for the agent's connection — Stop works once it is up."
@@ -1251,7 +1251,8 @@ export function ChatView() {
             channelLive={channelLive}
             harness={sendHarness ?? null}
             emptyPlaceholder={
-              loadingSession
+              (loadingSession || sendWaits === "opening") &&
+              messages.length === 0
                 ? "Loading the conversation — your message sends once it opens."
                 : greeting.kind === "greeting"
                   ? greeting.copy.placeholder

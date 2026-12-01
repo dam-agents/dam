@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: A running Agent whose connection dropped keeps its chat on screen: the takeover overlay is only for an Agent with no chat to keep, the chat shows a one-line reconnecting notice, and the chat refuses the two actions that need the live channel (a send and a permission answer) until the Agent answers again.
+// TEST_OVERVIEW: A running Agent whose connection dropped keeps its chat on screen: the takeover overlay is only for an Agent with no chat to keep, the chat shows a one-line reconnecting notice, and the composer keeps taking typing. A send while the channel dropped stays in the draft, a send while the channel first opens is held and goes out once it is live, and a Stop and a permission answer are refused until the Agent answers again.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SessionMode } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
@@ -709,11 +709,12 @@ it("shows a blank page while it is unknown whether to greet", () => {
   expect(el.textContent).not.toContain("Send a message to begin.");
 });
 
-// TEST_SCENARIO: the Agent runs and its connection drops; the chat, its composer and the notice stay, and the takeover does not appear.
+// TEST_SCENARIO: the Agent runs and its connection drops; the chat, its composer and the notice stay, the composer still takes typing, and the takeover does not appear.
 it("keeps a running Agent's chat while it reconnects", () => {
   const el = openChat("running", false);
   expect(notice(el)).not.toBeNull();
-  expect(placeholder(el)).toContain("Reconnecting to this agent");
+  expect(el.querySelector("textarea")?.disabled).toBe(false);
+  expect(el.querySelector("textarea")?.readOnly).toBe(false);
   expect(el.textContent).not.toContain("Restart agent");
 });
 
@@ -821,10 +822,12 @@ it("blocks the chat while the channel is not live", () => {
   paint();
   expect(button(el, "Stop").disabled).toBe(true);
   expect(notice(el)).not.toBeNull();
-  expect(placeholder(el)).toContain("Reconnecting to this agent");
+  expect(el.textContent).toContain(
+    "Reconnecting to this agent — your message stays in the draft.",
+  );
 });
 
-// TEST_SCENARIO: a chat opening for the first time waits for its channel to open; that is not a drop, so it reads as connecting, never as reconnecting, while the actions that need the channel stay blocked.
+// TEST_SCENARIO: a chat opening for the first time waits for its channel to open; that is not a drop, so it reads as connecting, never as reconnecting, and a send typed meanwhile is held until the channel is live instead of refused.
 it("waits for a first connection without a reconnect notice", () => {
   fake.connectionState = "idle";
   const el = openChat("running", true);
@@ -835,8 +838,12 @@ it("waits for a first connection without a reconnect notice", () => {
   );
   expect(notice(el)?.textContent).toContain("Connecting to Code Guardian");
   expect(notice(el)?.textContent).not.toContain("Reconnecting");
-  expect(button(el, "Send").disabled).toBe(true);
-  expect(placeholder(el)).toContain("Connecting to this agent");
+  expect(button(el, "Send").disabled).toBe(false);
+  act(() => button(el, "Send").click());
+  expect(fake.sendPrompt).not.toHaveBeenCalled();
+  expect(el.textContent).toContain(
+    "Sending as soon as this conversation opens",
+  );
   expect(placeholder(el)).not.toContain("Reconnecting");
 });
 
@@ -867,8 +874,8 @@ it("offers a retry after a failed reload", () => {
   expect(fake.retryChannel).toHaveBeenCalledTimes(1);
 });
 
-// TEST_SCENARIO: a new chat of an Agent that cannot be reached holds its prompt until the Agent answers, and a Stop could not cancel it; the chat waits instead, while a reachable Agent's new chat still opens its own channel.
-it("blocks a new chat whose Agent is unreachable", () => {
+// TEST_SCENARIO: a new chat of an Agent that cannot be reached holds its prompt until the Agent answers, and a Stop could not cancel it; the send waits in the draft and goes out once the Agent answers.
+it("holds a new chat's send until its Agent answers", () => {
   fake.connectionState = "idle";
   fake.operable = false;
   const el = openChat("running", false);
@@ -879,11 +886,16 @@ it("blocks a new chat whose Agent is unreachable", () => {
     }),
   );
   paint();
-  expect(button(el, "Send").disabled).toBe(true);
+  expect(button(el, "Send").disabled).toBe(false);
+  act(() => button(el, "Send").click());
+  expect(fake.sendPrompt).not.toHaveBeenCalled();
+  expect(el.textContent).toContain(
+    "Sending as soon as this conversation opens",
+  );
 
   fake.operable = true;
   paint();
-  expect(button(el, "Send").disabled).toBe(false);
+  expect(fake.sendPrompt).toHaveBeenCalledTimes(1);
 });
 
 // TEST_SCENARIO: a terminal session does not ride the chat's ACP channel, so a terminal of a running Agent is not blocked and reads no connection state.
