@@ -3,7 +3,6 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { formatBytes } from "../../../lib/format-size.js";
 import type { AgentUsage } from "../utils/sandbox-subtitle.js";
 
-/** `plain`: text alone, for a card that is one button and so holds nothing focusable. */
 export function UsagePairs({
   usage,
   plain = false,

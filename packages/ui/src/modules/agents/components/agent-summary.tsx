@@ -31,18 +31,14 @@ interface Props {
   display: AgentDisplay;
   usage: AgentUsage | null;
   working?: boolean;
-  /** The name as the card shows it; the plain name when omitted. */
   title?: ReactNode;
-  /** Tags after the agent's kind that act on the agent, which only a card with no action of its own carries. */
   nameTags?: ReactNode;
-  /** Chips after the agent's channels. */
   chips?: ReactNode;
-  /** A card that is one button inside holds nothing focusable of its own. */
   inButton?: boolean;
   children?: ReactNode;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: an agent as every list shows it — its avatar, its name with its kind and problems, a second line of its status, starter kit and usage, and its channels — so an agent reads the same on Home and in a picker.
+// UNIT_BOUNDARY_DESCRIPTION: an agent as every list shows it — its avatar, its name with its kind and problems, a second line of its status, starter kit and usage, and its channels — so an agent reads the same on Home and in a picker. `title` replaces the plain name, `nameTags` adds tags that act on the agent, and `chips` adds chips after the channels. A card that is one button (`inButton`) holds phrasing content alone and nothing focusable, so its boxes are spans and its usage is plain text.
 export function AgentSummary({
   agent,
   display,
@@ -58,7 +54,6 @@ export function AgentSummary({
   const kitBadge = starterKitBadge(agent);
   const keptWork = useKeptWorkCount(agent.id);
   const statusNote = agent.overBudgetMessage ?? undefined;
-  // A button holds phrasing content alone.
   const Box = inButton ? "span" : "div";
   return (
     <>

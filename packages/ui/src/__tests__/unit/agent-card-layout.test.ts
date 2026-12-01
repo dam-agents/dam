@@ -87,7 +87,6 @@ const picker = (activeSchedules = 0) =>
     }),
   );
 
-/** The second line of a card, from its status up to its usage. */
 const statusLine = (html: string) =>
   /class="mt-1 flex[^"]*"><span>(<span[^>]*>[^<]*<\/span>)<\/span>/.exec(
     html,
