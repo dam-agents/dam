@@ -277,9 +277,8 @@ jobs:
           key: *task-artifacts-key
       # A PR saves the same pruned directory under a key its next push reads.
       # GitHub scopes a pull-request entry to the PR's merge ref, so no other
-      # ref can see it, and only a PR from this repository writes one. The sha
-      # is the head commit, which the next push has; `github.sha` names its own
-      # merge commit, which it does not.
+      # ref can see it, and only a PR from this repository writes one. The head
+      # sha gives each push an entry of its own.
       - if: ${{ inputs.verify && github.event.pull_request.head.repo.full_name == github.repository && !cancelled() && steps.built.outcome == 'success' && steps.task-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
