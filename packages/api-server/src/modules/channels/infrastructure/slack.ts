@@ -242,6 +242,7 @@ import {
   agentAuthor,
   closingBlock,
   companionAgentLabel,
+  footerCarriesHint,
   footerMarksAmbientRound,
   footerSessionId,
   threadWindowMarker,
@@ -1985,6 +1986,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     steered?: boolean;
     speaker?: string;
     addressed?: boolean;
+    menuHintGiven?: boolean;
   };
 
   type AddressedMessage = {
@@ -2529,6 +2531,22 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     noteEngaged(findTurnRef(instanceName, match), opts);
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: whether a reply carries the command menu hint.
+   * A turn that a person's top-level message started opened its thread, so
+   * its first post is the Agent's first post there; every later turn in that
+   * thread starts from a reply in it. The flag is set before any await, so
+   * two replies of one turn cannot both take the hint. */
+  function takeMenuHint(
+    ref: TurnRef | undefined,
+    conversationId: string,
+  ): boolean {
+    if (!ref || ref.hasThread !== false || !ref.slackUserId) return false;
+    if (ref.whisper || ref.menuHintGiven) return false;
+    if (isDirectMessageId(conversationId)) return false;
+    ref.menuHintGiven = true;
+    return true;
+  }
+
   function noteEngaged(
     engaged: TurnRef | undefined,
     opts: { messaged?: boolean; replyText?: string; replyTs?: string } = {},
@@ -3067,22 +3085,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   async function agentFooter(
     instanceName: string,
     post: {
-      conversationId: string;
-      privateAnswer?: boolean;
       sessionId?: string | undefined;
       ambientRound?: boolean | undefined;
-    },
+      menuHint?: boolean;
+    } = {},
   ): Promise<AgentFooter> {
     const resolved = await resolveAgentName(instanceName);
-    const seenByOthers =
-      !post.privateAnswer && !isDirectMessageId(post.conversationId);
     return {
       uiBaseUrl,
       agentId: instanceName,
       label: agentFooterLabel(resolved === instanceName ? undefined : resolved),
       ...(post.sessionId ? { sessionId: post.sessionId } : {}),
       ...(post.ambientRound ? { ambientRound: post.ambientRound } : {}),
-      ...(seenByOthers ? { hint: commandMenuHint(brandShort) } : {}),
+      ...(post.menuHint ? { hint: commandMenuHint(brandShort) } : {}),
     };
   }
 
@@ -3704,11 +3719,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     );
     if ("error" in linked) return linked;
     const [base, { persona, sign, emoji }] = await Promise.all([
-      agentFooter(instanceName, {
-        conversationId: turn.channel,
-        privateAnswer: true,
-        sessionId: turn.sessionId,
-      }),
+      agentFooter(instanceName, { sessionId: turn.sessionId }),
       agentPersona(gw, instanceName, {
         id: turn.channel,
         teamId: turn.teamId,
@@ -9856,7 +9867,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in linked) return linked;
 
       const [base, { persona, sign, emoji }] = await Promise.all([
-        agentFooter(instanceName, { conversationId: target.id }),
+        agentFooter(instanceName),
         agentPersona(gw, instanceName, target),
       ]);
       const footer = { ...base, emoji };
@@ -10219,19 +10230,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
       if ("error" in linked) return linked;
 
-      const [base, { persona, sign, emoji }] = await Promise.all([
-        agentFooter(instanceName, {
-          conversationId: target.id,
-          sessionId: turn?.sessionId,
-          ambientRound: turn?.ambient,
-        }),
-        agentPersona(gw, instanceName, target),
-      ]);
-      const footer = { ...base, emoji };
       const engaged = findTurnRef(
         instanceName,
         (ref) => ref.threadTs === threadTs && ref.channel === target.id,
       );
+      const [base, { persona, sign, emoji }] = await Promise.all([
+        agentFooter(instanceName, {
+          sessionId: turn?.sessionId,
+          ambientRound: turn?.ambient,
+          menuHint: takeMenuHint(engaged, target.id),
+        }),
+        agentPersona(gw, instanceName, target),
+      ]);
+      const footer = { ...base, emoji };
       if (attachmentOnly) {
         const shared = await shareStagedFile(
           gw,
@@ -10363,9 +10374,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
       const [base, { sign, emoji }] = await Promise.all([
         agentFooter(instanceName, {
-          conversationId: target.id,
           sessionId: footerSessionId(written) ?? undefined,
           ambientRound: footerMarksAmbientRound(written),
+          menuHint: footerCarriesHint(written, commandMenuHint(brandShort)),
         }),
         agentPersona(gw, instanceName, target),
       ]);
