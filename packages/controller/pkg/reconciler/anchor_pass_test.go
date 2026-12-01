@@ -138,8 +138,9 @@ func actionsByVerb(client *fake.Clientset) map[string]int {
 }
 
 // TEST_SCENARIO: Five Agents, two of them already holding the right anchor: one pass must cost six list calls
-// TEST_SCENARIO: whatever the fleet's size, create the three missing anchors, and update exactly the children
-// TEST_SCENARIO: still owned by the custom resource, with the two dynamic kinds listed once each.
+// TEST_SCENARIO: whatever the fleet's size, create the three missing anchors, read again only the two listed
+// TEST_SCENARIO: anchors that have a child to adopt, and update exactly the children still owned by the custom
+// TEST_SCENARIO: resource, with the two dynamic kinds listed once each.
 func TestTheAnchorPassReadsTheFleetInOneListPerKind(t *testing.T) {
 	ctx := context.Background()
 	agents := anchorPassAgents(5)
@@ -188,7 +189,12 @@ func TestTheAnchorPassReadsTheFleetInOneListPerKind(t *testing.T) {
 
 	counts := actionsByVerb(client)
 	assert.Equal(t, 6, counts["list"], "the pass listed the six typed child kinds")
-	assert.Zero(t, counts["get"], "the pass read a child one by one")
+	assert.Equal(t, 2, counts["get"], "the pass confirms each listed anchor that has a child to adopt, and reads no child one by one")
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "get" {
+			assert.Equal(t, "configmaps", action.GetResource().Resource, "the pass read a child one by one")
+		}
+	}
 	assert.Equal(t, 3, counts["create"], "the pass creates one anchor per Agent that has none")
 	assert.Equal(t, 15, counts["update"], "the pass updates one CR-owned child per write")
 
@@ -409,6 +415,144 @@ func TestTheAnchorPassLeavesAChildOfARecreatedAgent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, statefulSet.OwnerReferences, 1)
 	assert.Equal(t, newAnchor.UID, statefulSet.OwnerReferences[0].UID, "the pass handed a live child to an anchor that is gone")
+	assertSiblingsUntouched(t, client, namespace, agent, listed.UID)
+}
+
+func assertSiblingsUntouched(t *testing.T, client *fake.Clientset, namespace string, agent *apiv1.Agent, gone types.UID) {
+	t.Helper()
+	ctx := context.Background()
+	service, err := client.CoreV1().Services(namespace).Get(ctx, agent.Name+"-gateway", metav1.GetOptions{})
+	require.NoError(t, err)
+	secret, err := client.CoreV1().Secrets(namespace).Get(ctx, agent.Name+"-envoy-tls", metav1.GetOptions{})
+	require.NoError(t, err)
+	for what, object := range map[string]metav1.Object{"the Service": service, "the Secret": secret} {
+		assert.Equal(t, agentChildRefs(agent), object.GetOwnerReferences(), "%s changed owner after the Agent was replaced", what)
+		for _, ref := range object.GetOwnerReferences() {
+			assert.NotEqual(t, gone, ref.UID, "%s was handed to the anchor that is gone", what)
+		}
+	}
+}
+
+func anchorLockHeld(r *AgentReconciler, name string) bool {
+	lock, ok := r.anchorLocks.Load(name)
+	if !ok {
+		return false
+	}
+	if lock.(*sync.Mutex).TryLock() {
+		lock.(*sync.Mutex).Unlock()
+		return false
+	}
+	return true
+}
+
+// TEST_SCENARIO: The Agent is deleted and created again after the pass listed the fleet and before it reaches
+// TEST_SCENARIO: that Agent. The pass must read its listed anchor again before its first write, find it gone,
+// TEST_SCENARIO: and write nothing for that Agent: no child may be handed to the anchor that is gone.
+func TestTheAnchorPassWritesNothingForAnAgentReplacedBeforeItsTurn(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	agent := agents[0]
+	r, client := anchorPassReconciler(t, agents...)
+	namespace := r.config.Namespace
+	createAgentChildren(t, client, namespace, agent)
+	listed, err := client.CoreV1().ConfigMaps(namespace).Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: anchorName(agent.Name), Namespace: namespace,
+			Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: agent.Name},
+		},
+		Data: map[string]string{anchorIncarnation: string(agent.UID)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	configMaps := corev1.SchemeGroupVersion.WithResource("configmaps")
+	replaced := false
+	client.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if !replaced {
+			replaced = true
+			require.NoError(t, client.Tracker().Delete(configMaps, namespace, listed.Name))
+			require.NoError(t, client.Tracker().Create(configMaps, &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: anchorName(agent.Name), Namespace: namespace, UID: "anchor-of-the-new-agent",
+					Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: agent.Name},
+				},
+				Data: map[string]string{anchorIncarnation: "uid-of-the-new-agent"},
+			}, namespace))
+		}
+		return false, nil, nil
+	})
+
+	client.ClearActions()
+	retry, err := r.EnsureAnchors(ctx, func(string) {}, nil)
+	require.ErrorIs(t, err, errAnchorReplaced)
+	assert.Equal(t, []string{agent.Name}, retry)
+	assert.Zero(t, actionsByVerb(client)["update"], "the pass wrote for an Agent whose anchor had gone")
+	assertSiblingsUntouched(t, client, namespace, agent, listed.UID)
+}
+
+// TEST_SCENARIO: The delete worker removes an anchor only under the same per-Agent lock the pass holds while
+// TEST_SCENARIO: it writes, so an anchor the pass confirmed cannot go between its read and its writes.
+func TestTheAnchorPassWritesUnderTheAgentsAnchorLock(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	r, client := anchorPassReconciler(t, agents...)
+	createAgentChildren(t, client, r.config.Namespace, agents[0])
+	var unlocked []string
+	client.PrependReactor("*", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if verb := action.GetVerb(); (verb == "create" || verb == "update") && !anchorLockHeld(r, agents[0].Name) {
+			unlocked = append(unlocked, verb+" "+action.GetResource().Resource)
+		}
+		return false, nil, nil
+	})
+
+	retry, err := r.EnsureAnchors(ctx, func(string) {}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, retry)
+	assert.Empty(t, unlocked, "the pass wrote without holding the Agent's anchor lock")
+	assertEveryChildAnchorOwned(t, client, r.config.Namespace, agents)
+}
+
+// TEST_SCENARIO: Without the label, only an owner reference to this platform's Agent group with the UID the
+// TEST_SCENARIO: store holds makes an object a child. Another product's Agent of the same name, an Agent
+// TEST_SCENARIO: reference with another UID, and an unrelated ConfigMap whose name ends in -anchor must leave
+// TEST_SCENARIO: the object untouched; a labelled child keeps a foreign owner beside the anchor.
+func TestTheAnchorPassTouchesNoObjectOfAnotherOwner(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	agent := agents[0]
+	r, client := anchorPassReconciler(t, agents...)
+	namespace := r.config.Namespace
+	foreignAgent := metav1.OwnerReference{APIVersion: "agents.example.com/v1", Kind: "Agent", Name: agent.Name, UID: agent.UID}
+	strangers := map[string][]metav1.OwnerReference{
+		"owned-by-another-products-agent": {foreignAgent},
+		"owned-by-another-incarnation":    {{APIVersion: apiv1.GroupVersion.String(), Kind: "Agent", Name: agent.Name, UID: "uid-of-a-deleted-agent"}},
+		"owned-by-an-unrelated-anchor":    {{APIVersion: "v1", Kind: "ConfigMap", Name: agent.Name + "-anchor", UID: "uid-of-some-configmap"}},
+	}
+	for name, refs := range strangers {
+		_, err := client.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: namespace, OwnerReferences: refs,
+		}}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	_, err := client.AppsV1().StatefulSets(namespace).Create(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+		Name: agent.Name, Namespace: namespace, Labels: map[string]string{LabelAgent: agent.Name},
+		OwnerReferences: append(agentChildRefs(agent), foreignAgent),
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	retry, err := r.EnsureAnchors(ctx, func(string) {}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, retry)
+
+	for name, refs := range strangers {
+		secret, err := client.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, refs, secret.OwnerReferences, "the pass changed %s", name)
+	}
+	statefulSet, err := client.AppsV1().StatefulSets(namespace).Get(ctx, agent.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Len(t, statefulSet.OwnerReferences, 2, "the labelled child lost its foreign owner or kept the custom resource")
+	assert.Equal(t, foreignAgent, statefulSet.OwnerReferences[0], "the labelled child lost its foreign owner")
+	assert.Equal(t, anchorUID(anchorName(agent.Name)), statefulSet.OwnerReferences[1].UID, "the labelled child is not owned by its anchor")
 }
 
 // TEST_SCENARIO: A child still names the anchor of a previous incarnation, and the pass's anchor is the

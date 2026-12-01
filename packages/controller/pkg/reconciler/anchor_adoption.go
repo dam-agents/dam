@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/util/retry"
 )
@@ -39,11 +40,11 @@ type listedChild struct {
 	object metav1.Object
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: errAnchorReplaced marks a child that already names a newer anchor than the one
-// UNIT_BOUNDARY_DESCRIPTION: the pass listed: the Agent was deleted and created again while the pass ran.
-// UNIT_BOUNDARY_DESCRIPTION: Writing the listed anchor over it would hand a live child to an anchor that is
-// UNIT_BOUNDARY_DESCRIPTION: gone, and garbage collection would delete it, so the Agent is retried from fresh lists.
-var errAnchorReplaced = stderrors.New("the child names a newer anchor than the pass listed")
+// UNIT_BOUNDARY_DESCRIPTION: errAnchorReplaced marks an Agent whose anchor is no longer the one the pass
+// UNIT_BOUNDARY_DESCRIPTION: listed: the Agent was deleted, and maybe created again, while the pass ran. Writing
+// UNIT_BOUNDARY_DESCRIPTION: the listed anchor into a child would hand it to an anchor that is gone, and garbage
+// UNIT_BOUNDARY_DESCRIPTION: collection would delete it, so nothing more is written for that Agent this round.
+var errAnchorReplaced = stderrors.New("the anchor is no longer the one the pass listed")
 
 // UNIT_BOUNDARY_DESCRIPTION: adopt moves one child under the anchor. A conflict means a reconcile wrote the same
 // UNIT_BOUNDARY_DESCRIPTION: object meanwhile, so that one child is read again and the pass stops as soon as the
@@ -81,24 +82,32 @@ func (c childKind) adopt(ctx context.Context, object metav1.Object, owner metav1
 
 func namesAnotherAnchor(refs []metav1.OwnerReference, owner metav1.OwnerReference) bool {
 	return slices.ContainsFunc(refs, func(ref metav1.OwnerReference) bool {
-		return ref.Kind == "ConfigMap" && strings.HasSuffix(ref.Name, anchorSuffix) && ref.UID != owner.UID
+		return isAnchorRef(ref) && ref.UID != owner.UID
 	})
+}
+
+func isAgentRef(ref metav1.OwnerReference) bool {
+	gv, err := schema.ParseGroupVersion(ref.APIVersion)
+	return err == nil && gv.Group == agentGVK.Group && ref.Kind == agentGVK.Kind
+}
+
+func isAnchorRef(ref metav1.OwnerReference) bool {
+	return ref.APIVersion == "v1" && ref.Kind == "ConfigMap" && strings.HasSuffix(ref.Name, anchorSuffix)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: childAgent names the Agent a listed object belongs to. The label is how the
 // UNIT_BOUNDARY_DESCRIPTION: reconcile marks what it renders, but cert-manager issues the envoy leaf Secret
-// UNIT_BOUNDARY_DESCRIPTION: without it, and that Secret still names the custom resource as its owner until it is
-// UNIT_BOUNDARY_DESCRIPTION: adopted, so an owner reference to the Agent or to an anchor counts as well.
-func childAgent(object metav1.Object) string {
+// UNIT_BOUNDARY_DESCRIPTION: without it, and that Secret names the custom resource as its owner until it is
+// UNIT_BOUNDARY_DESCRIPTION: adopted. An object without the label counts only through an owner reference to this
+// UNIT_BOUNDARY_DESCRIPTION: platform's Agent group whose UID is the incarnation the store holds for that name, so
+// UNIT_BOUNDARY_DESCRIPTION: another product's Agent of the same name, or any other owner, is never touched.
+func childAgent(object metav1.Object, incarnations map[string]types.UID) string {
 	if name := object.GetLabels()[LabelAgent]; name != "" {
 		return name
 	}
 	for _, ref := range object.GetOwnerReferences() {
-		if ref.Kind == agentGVK.Kind {
+		if isAgentRef(ref) && ref.UID != "" && incarnations[ref.Name] == ref.UID {
 			return ref.Name
-		}
-		if ref.Kind == "ConfigMap" && strings.HasSuffix(ref.Name, anchorSuffix) {
-			return strings.TrimSuffix(ref.Name, anchorSuffix)
 		}
 	}
 	return ""
@@ -204,7 +213,7 @@ func needsAdoption(existing []metav1.OwnerReference, owner metav1.OwnerReference
 			hasOwner = true
 			continue
 		}
-		if ref.Kind == agentGVK.Kind || (ref.Kind == "ConfigMap" && strings.HasSuffix(ref.Name, anchorSuffix)) {
+		if isAgentRef(ref) || isAnchorRef(ref) {
 			return true
 		}
 	}

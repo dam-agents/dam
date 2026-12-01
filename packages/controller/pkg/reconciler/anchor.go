@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
@@ -113,7 +114,7 @@ func adoptOwnerRefs(existing []metav1.OwnerReference, desired metav1.OwnerRefere
 		if ref.UID == desired.UID {
 			continue
 		}
-		if ref.Kind == agentGVK.Kind || (ref.Kind == "ConfigMap" && strings.HasSuffix(ref.Name, anchorSuffix)) {
+		if isAgentRef(ref) || isAnchorRef(ref) {
 			continue
 		}
 		out = append(out, ref)
@@ -162,9 +163,12 @@ func (r *AgentReconciler) deleteByAnchor(ctx context.Context, name string) error
 	// UNIT_BOUNDARY_DESCRIPTION: read: a concurrent convergence of the same anchor is retried from what it
 	// UNIT_BOUNDARY_DESCRIPTION: now says.
 	uid, version := anchor.UID, anchor.ResourceVersion
-	if err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Delete(ctx, anchor.Name, metav1.DeleteOptions{
+	unlock := r.lockAnchor(name)
+	err = r.client.CoreV1().ConfigMaps(r.config.Namespace).Delete(ctx, anchor.Name, metav1.DeleteOptions{
 		Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version},
-	}); err != nil && !apierrors.IsNotFound(err) {
+	})
+	unlock()
+	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("deleting the anchor of %s: %w", name, err)
 	}
 	r.forgetAgent(name)
@@ -286,6 +290,10 @@ func (r *AgentReconciler) EnsureAnchors(ctx context.Context, enqueue func(name s
 		return only, fmt.Errorf("listing Agents to ensure their anchors: %w", err)
 	}
 
+	incarnations := make(map[string]types.UID, len(agents))
+	for i := range agents {
+		incarnations[agents[i].GetName()] = agents[i].GetUID()
+	}
 	kinds := r.childKinds()
 	children := map[string][]listedChild{}
 	anchors := map[string]*corev1.ConfigMap{}
@@ -295,7 +303,7 @@ func (r *AgentReconciler) EnsureAnchors(ctx context.Context, enqueue func(name s
 			return only, err
 		}
 		for _, object := range objects {
-			name := childAgent(object)
+			name := childAgent(object, incarnations)
 			if name == "" {
 				continue
 			}
@@ -343,11 +351,7 @@ func (r *AgentReconciler) EnsureAnchors(ctx context.Context, enqueue func(name s
 				failed(agents[i].GetName(), err)
 				return
 			}
-			owner, err := r.convergeAnchor(ctx, agent, anchors[agent.Name])
-			if apierrors.IsAlreadyExists(err) {
-				owner, err = r.ensureAnchor(ctx, agent)
-			}
-			if err != nil {
+			if err := r.adoptUnderAnchor(ctx, agent, anchors[agent.Name], children[agent.Name]); err != nil {
 				if stderrors.Is(err, errAnchorStale) {
 					// UNIT_BOUNDARY_DESCRIPTION: the previous incarnation's anchor is a deletion to work, not a
 					// UNIT_BOUNDARY_DESCRIPTION: failure to retry: the delete worker removes it, and the pass reports
@@ -357,35 +361,79 @@ func (r *AgentReconciler) EnsureAnchors(ctx context.Context, enqueue func(name s
 					return
 				}
 				failed(agent.Name, err)
-				return
-			}
-			confirmAnchor := func() error {
-				current, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, anchorName(agent.Name), metav1.GetOptions{})
-				switch {
-				case apierrors.IsNotFound(err):
-					return errAnchorReplaced
-				case err != nil:
-					return fmt.Errorf("confirming the anchor of %s: %w", agent.Name, err)
-				case current.UID != owner.UID:
-					return errAnchorReplaced
-				}
-				return nil
-			}
-			var adoptErrs []error
-			for _, child := range children[agent.Name] {
-				if err := child.adopt(ctx, child.object, owner, confirmAnchor); err != nil {
-					adoptErrs = append(adoptErrs, fmt.Errorf("adopting the %s %s: %w", child.kind, child.object.GetName(), err))
-				}
-			}
-			if len(adoptErrs) > 0 {
-				slog.Warn("the anchor pass could not hand every child to its anchor", "agent", agent.Name, "errors", len(adoptErrs))
-				failed(agent.Name, stderrors.Join(adoptErrs...))
 			}
 		})
 	}
 	wg.Wait()
 	slices.Sort(retry)
 	return retry, stderrors.Join(errs...)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: adoptUnderAnchor converges one Agent's anchor and hands it the Agent's listed
+// UNIT_BOUNDARY_DESCRIPTION: children. It holds the Agent's anchor lock throughout, and the delete worker takes the
+// UNIT_BOUNDARY_DESCRIPTION: same lock to remove an anchor, so the anchor it confirmed cannot go while it writes: a
+// UNIT_BOUNDARY_DESCRIPTION: child is never handed to an anchor that is gone, which garbage collection would follow
+// UNIT_BOUNDARY_DESCRIPTION: by deleting the child. An anchor taken from the round's list may have gone before the
+// UNIT_BOUNDARY_DESCRIPTION: lock was taken, so it is read again before the first write; if the Agent was deleted
+// UNIT_BOUNDARY_DESCRIPTION: and created again meanwhile, nothing more is written for it and the next round starts
+// UNIT_BOUNDARY_DESCRIPTION: from fresh lists.
+func (r *AgentReconciler) adoptUnderAnchor(ctx context.Context, agent *apiv1.Agent, listed *corev1.ConfigMap, children []listedChild) error {
+	unlock := r.lockAnchor(agent.Name)
+	defer unlock()
+	owner, err := r.convergeAnchor(ctx, agent, listed)
+	confirmed := listed == nil
+	if apierrors.IsAlreadyExists(err) {
+		owner, err = r.ensureAnchor(ctx, agent)
+		confirmed = true
+	}
+	if err != nil {
+		return err
+	}
+	readAnchor := func() error {
+		current, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, anchorName(agent.Name), metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			return errAnchorReplaced
+		case err != nil:
+			return fmt.Errorf("confirming the anchor of %s: %w", agent.Name, err)
+		case current.UID != owner.UID:
+			return errAnchorReplaced
+		}
+		return nil
+	}
+	var errs []error
+	for _, child := range children {
+		if !needsAdoption(child.object.GetOwnerReferences(), owner) {
+			continue
+		}
+		if !confirmed {
+			if err := readAnchor(); err != nil {
+				return fmt.Errorf("agent %s: %w", agent.Name, err)
+			}
+			confirmed = true
+		}
+		err := child.adopt(ctx, child.object, owner, readAnchor)
+		if stderrors.Is(err, errAnchorReplaced) {
+			return fmt.Errorf("agent %s: %w", agent.Name, err)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("adopting the %s %s: %w", child.kind, child.object.GetName(), err))
+		}
+	}
+	if len(errs) > 0 {
+		slog.Warn("the anchor pass could not hand every child to its anchor", "agent", agent.Name, "errors", len(errs))
+	}
+	return stderrors.Join(errs...)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: lockAnchor serializes the anchor pass's writes for one Agent with the delete
+// UNIT_BOUNDARY_DESCRIPTION: worker's removal of that Agent's anchor; both run only in the leader. Intentional
+// UNIT_BOUNDARY_DESCRIPTION: simplification: one mutex per name ever seen is kept for the process's life, which
+// UNIT_BOUNDARY_DESCRIPTION: grows with the names created and deleted; a striped lock is the upgrade if that matters.
+func (r *AgentReconciler) lockAnchor(name string) func() {
+	lock, _ := r.anchorLocks.LoadOrStore(name, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	return lock.(*sync.Mutex).Unlock
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: StoreHealthy is the gate the passes outside a reconcile ask before deciding

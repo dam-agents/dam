@@ -249,7 +249,8 @@ func TestNoSpecWriteAndAnchorsOwnTheChildren(t *testing.T) {
 // TEST_SCENARIO: The anchor is deleted last. It stays while the Agent is still
 // TEST_SCENARIO: there, and it stays when a release-namespace cleanup failed, so the delete
 // TEST_SCENARIO: worker retries instead of leaking the objects; the anchor of the previous
-// TEST_SCENARIO: incarnation goes only once no row of that incarnation is left.
+// TEST_SCENARIO: incarnation goes only once no row of that incarnation is left, and under the per-Agent lock
+// TEST_SCENARIO: the anchor pass writes under.
 func TestAnchorDeletionIsLastAndConditional(t *testing.T) {
 	agent := agentCR()
 	agent.Labels = map[string]string{envoyOwnerLabel: "owner-1"}
@@ -278,7 +279,15 @@ func TestAnchorDeletionIsLastAndConditional(t *testing.T) {
 	require.NoError(t, err, "the anchor went while a cleanup was still failing")
 
 	failCleanup = false
+	anchorDeletedUnlocked := false
+	client.PrependReactor("delete", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.DeleteAction).GetName() == anchorName("my-agent") && !anchorLockHeld(r, "my-agent") {
+			anchorDeletedUnlocked = true
+		}
+		return false, nil, nil
+	})
 	require.NoError(t, r.Delete(context.Background(), "my-agent", "owner-1", ""))
+	assert.False(t, anchorDeletedUnlocked, "the delete worker removed the anchor without the lock the anchor pass writes under")
 	_, err = client.CoreV1().ConfigMaps(r.config.Namespace).Get(context.Background(), anchorName("my-agent"), metav1.GetOptions{})
 	assert.True(t, apierrors.IsNotFound(err), "the anchor outlived a completed cleanup")
 }

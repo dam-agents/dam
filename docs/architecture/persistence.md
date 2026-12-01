@@ -185,10 +185,11 @@ The object-store copy is plaintext in the platform's own bucket; only the operat
 A rerun finds `absorbed_at` and imports nothing again, whatever point a kill interrupted.
 It serves only once the new controller leads the Lease and has recorded that every Agent has its anchor — the store row's `controller_holder` and `anchors_ensured_at` — and it records `switch_completed_at` so a later controller outage never keeps the api-server down.
 The controller's anchor pass, which writes that record and runs again on every controller start, lists each kind of child once for the whole fleet, so its reads do not grow with the fleet.
-It groups the children by the Agent label, or by an owner reference to the Agent or its anchor, since cert-manager issues the envoy leaf Secret without the label.
+It groups the children by the Agent label, or, for an object without it such as the envoy leaf Secret that cert-manager issues, by an owner reference to this platform's Agent group whose UID is the incarnation the store holds; any other object is never written.
 It creates each missing anchor and hands each child still owned by the custom resource to its anchor, a bounded number of Agents at a time.
 A reconcile adopts the same children as it renders them, so a conflict re-reads that one child and stops once it is adopted; an Agent that still fails is retried on its own, and the record is written only once no Agent is left.
-A child that names another anchor is taken over only after the pass reads its own anchor again and finds it current; otherwise the Agent was deleted and created again during the pass, and it is retried from fresh lists rather than handing a live child to an anchor that is gone.
+The pass writes an Agent's children under a per-Agent lock that the delete worker also takes to remove an anchor, so the anchor cannot go between the pass's check and its writes.
+An anchor taken from the pass's list is read again before the first write for that Agent; if it is gone, the Agent was deleted, and maybe created again, during the pass, so nothing more is written for it and the next round starts from fresh lists.
 Every child that existed before the pass is in its lists, and a child created during it is created owned by the anchor, so the record still means that no child of a listed Agent is owned by the custom resource.
 The archive is exported, encrypted to the operator's age key, by the api-server's own command; the plaintext never leaves the database, a pod's filesystem or a terminal.
 
