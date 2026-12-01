@@ -22,12 +22,10 @@ describe("the DAM connection", () => {
     };
     expect(isDamConnection(connection)).toBe(true);
     expect(isDamConnection({ templateId: "github" })).toBe(false);
-    expect(connectionDetail(connection, false).account).toBe(
+    expect(connectionDetail(connection).account).toBe(
       damActsAsYou(getBrand().name),
     );
-    expect(connectionDetail(connection, false).account).toMatch(
-      /^Acts as you on /,
-    );
+    expect(connectionDetail(connection).account).toMatch(/^Acts as you on /);
   });
 
   // TEST_SCENARIO: the confirmation before a grant says what the grant gives away, and only for this Connection; an Agent that already holds it gets the standing sentence instead, and an unread library counts as holding it.

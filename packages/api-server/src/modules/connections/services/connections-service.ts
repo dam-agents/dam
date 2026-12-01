@@ -312,8 +312,6 @@ export function createConnectionsService(deps: {
   curveBenderDeploymentKey?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the owner's API keys, as the Connection that drives this install is minted with one; absent means this api-server cannot mint it, so no such Connection is provisioned. */
   damKey?: DamKeyPort;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the owner may set a Connection to need approval for its tool calls — the `mcp-tool-approval` feature for this person. Required, so no composition root leaves the mode ungated, and read as off when it fails. */
-  toolApprovalOffered: () => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP server, with the credential the service hands over; the service stores what it returns on the Connection. */
   mcpToolLister: McpToolLister;
   harnesses: Pick<HarnessCatalog, "default" | "harnesses">;
@@ -564,32 +562,22 @@ export function createConnectionsService(deps: {
     };
   }
 
-  async function assertToolModeOffered(
+  function assertToolModeOffered(
     conn: Pick<Connection, "name" | "auth" | "contributions">,
     mode: ToolMode,
-  ): Promise<void> {
+  ): void {
     if (!toolModesOf(conn).includes(mode)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: `The connection "${conn.name}" does not offer the tool mode "${mode}".`,
       });
     }
-    if (
-      mode === "needs-approval" &&
-      !(await deps.toolApprovalOffered().catch(() => false))
-    ) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message:
-          "Approval of each tool call is an internal feature that is off for you, so this connection cannot be set to need approval.",
-      });
-    }
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes a Connection's tool mode, one of the modes it offers; needs approval only while the owner has the `mcp-tool-approval` feature. A mode that limits tool calls writes the Secret again first, so a Secret made before its Template declared tool access asks the gateway for request bodies. It clears the tool access of every grant of the Connection, so every Agent that holds it follows the mode again. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes a Connection's tool mode, one of the modes it offers. A mode that limits tool calls writes the Secret again first, so a Secret made before its Template declared tool access asks the gateway for request bodies. It clears the tool access of every grant of the Connection, so every Agent that holds it follows the mode again. */
   async function setToolMode(conn: Connection, mode: ToolMode): Promise<void> {
     const template = deps.templates.get(conn.templateId);
-    await assertToolModeOffered(conn, mode);
+    assertToolModeOffered(conn, mode);
     const from = await deps.connectionLock(
       connectionRefreshLockKey(conn.id),
       async () => {
@@ -1642,19 +1630,17 @@ export function createConnectionsService(deps: {
     }
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the tool access a new grant of each Connection stores. With the `mcp-tool-approval` feature on for the owner, a Connection whose requests the gateway reads starts safe; any other Connection, and every Connection while the feature is off, stores none and follows its tool mode. */
-  async function startingAccessFor(
+  /* UNIT_BOUNDARY_DESCRIPTION: the tool access a new grant of each Connection stores. A Connection whose requests the gateway reads starts safe; any other Connection stores none. */
+  function startingAccessFor(
     connections: readonly Connection[],
-  ): Promise<Map<string, GrantToolAccess>> {
-    const read = connections.filter((conn) => mcpServerOf(conn) !== null);
-    if (read.length === 0) return new Map();
-    if (!(await deps.toolApprovalOffered().catch(() => false)))
-      return new Map();
+  ): Map<string, GrantToolAccess> {
     return new Map(
-      read.map((conn) => [
-        conn.id,
-        startingAccessOf(conn, deps.templates.get(conn.templateId)),
-      ]),
+      connections
+        .filter((conn) => mcpServerOf(conn) !== null)
+        .map((conn) => [
+          conn.id,
+          startingAccessOf(conn, deps.templates.get(conn.templateId)),
+        ]),
     );
   }
 
@@ -1675,7 +1661,7 @@ export function createConnectionsService(deps: {
     agentId: string,
   ): Promise<Map<string, GrantToolAccess | null>> {
     const initial = new Map<string, GrantToolAccess | null>(
-      await startingAccessFor(owned.filter(isGrantable)),
+      startingAccessFor(owned.filter(isGrantable)),
     );
     const parentAgentId = await deps.parentOf(agentId);
     if (parentAgentId === null) return initial;
@@ -2571,11 +2557,10 @@ export function createConnectionsService(deps: {
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
-      const [grants, library, granted, offered] = await Promise.all([
+      const [grants, library, granted] = await Promise.all([
         deps.repo.listAgentGrants(agentId),
         service.listConnections(),
         deps.repo.listConnectionsForAgent(agentId),
-        deps.toolApprovalOffered().catch(() => false),
       ]);
       const views = new Map(library.map((view) => [view.id, view]));
       const connections = new Map(granted.map((conn) => [conn.id, conn]));
@@ -2585,7 +2570,7 @@ export function createConnectionsService(deps: {
           const view = views.get(g.connectionId);
           const conn = connections.get(g.connectionId);
           const toolAccess =
-            offered && conn && mcpServerOf(conn)
+            conn && mcpServerOf(conn)
               ? grantAccessOf(
                   { connection: conn, toolAccess: g.toolAccess },
                   deps.templates.get(conn.templateId),
@@ -2761,7 +2746,7 @@ export function createConnectionsService(deps: {
           ? withoutScope(built.auth)
           : built.auth;
       if (input.toolMode !== undefined) {
-        await assertToolModeOffered(
+        assertToolModeOffered(
           { name: connectionName, auth, contributions },
           input.toolMode,
         );
@@ -3448,13 +3433,6 @@ export function createConnectionsService(deps: {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "connection not found",
-        });
-      }
-      if (!(await deps.toolApprovalOffered().catch(() => false))) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Tool access for each agent is an internal feature that is off for you, so it cannot be set.",
         });
       }
       if (!mcpServerOf(conn)) {

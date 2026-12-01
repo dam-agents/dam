@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only with the `mcp-tool-approval` feature on, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. With the feature on, a new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere; with the feature off, it stores nothing and follows the Connection's mode. While the reader has the feature on, each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. With the feature off, no grant carries it. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A grant mirrored to a child Agent copies what the parent's grant stores, nothing included, and a later change of the parent's access reaches the grants of its mirroring children. A child that takes its connections from a parent, mirrored or a subset, copies the parent's grant at create too, and a Connection the parent does not hold takes the starting access; only a mirroring child follows a later change of the parent's access.
+// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A grant mirrored to a child Agent copies what the parent's grant stores, nothing included, and a later change of the parent's access reaches the grants of its mirroring children. A child that takes its connections from a parent, mirrored or a subset, copies the parent's grant at create too, and a Connection the parent does not hold takes the starting access; only a mirroring child follows a later change of the parent's access.
 import { describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -43,7 +43,6 @@ const ALLOW_ALL: GrantToolAccess = {
 
 function harness(
   opts: {
-    toolApproval?: boolean;
     ownerId?: string;
     store?: ConnectionsStore;
     lock?: XactLock;
@@ -60,7 +59,6 @@ function harness(
     parentOf,
     templates,
     brandName: "Platform",
-    toolApprovalOffered: async () => opts.toolApproval ?? true,
     mcpToolLister: fakeMcpToolLister({ ok: true, tools: NOTES_TOOLS }),
     ...(opts.ownerId ? { ownerId: opts.ownerId } : {}),
     ...(opts.store ? { store: opts.store } : {}),
@@ -170,21 +168,6 @@ describe("setting the tool access of one grant", () => {
       }),
     ).rejects.toThrow(/not found/);
     expect(await accessOf(owner, "agent-1", notes.id)).toEqual(ASK_WRITES);
-  });
-
-  // TEST_SCENARIO: tool access for each Agent is an internal feature. With it off for the owner, setting it is refused and nothing is stored.
-  it("refuses with the feature off", async () => {
-    const h = harness({ toolApproval: false });
-    const notes = await connectNotes(h);
-    await h.svc.setAgentConnections("agent-1", [notes.id]);
-    await expect(
-      h.svc.setGrantToolAccess({
-        agentId: "agent-1",
-        connectionId: notes.id,
-        access: READ_ONLY,
-      }),
-    ).rejects.toThrow(/internal feature/);
-    expect(h.grantAccess.get(`${notes.id}|agent-1`)).toBeNull();
   });
 
   // TEST_SCENARIO: the access belongs to a grant, so an Agent that does not hold the Connection has none to set. A Connection whose requests pass the gateway unread, such as an MCP server with no auth, or one with no MCP server, has no access the gate could hold.
@@ -303,8 +286,8 @@ describe("setting the tool access of one grant", () => {
 });
 
 describe("the tool access a new grant starts with", () => {
-  // TEST_SCENARIO: with the feature on, a new grant starts safe. A Slack Account posts as the owner, so it starts read only; any other MCP Connection starts with reads allowed and writes asking. A Connection the gateway does not read stores nothing.
-  it("starts safe with the feature on", async () => {
+  // TEST_SCENARIO: a new grant starts safe. A Slack Account posts as the owner, so it starts read only; any other MCP Connection starts with reads allowed and writes asking. A Connection the gateway does not read stores nothing.
+  it("starts safe", async () => {
     const h = harness();
     const slack = await connectSlack(h);
     const notes = await connectNotes(h);
@@ -320,19 +303,6 @@ describe("the tool access a new grant starts with", () => {
     expect(h.grantAccess.get(`${slack.id}|agent-1`)).toEqual(READ_ONLY);
     expect(h.grantAccess.get(`${notes.id}|agent-1`)).toEqual(ASK_WRITES);
     expect(h.grantAccess.get(`${header}|agent-1`)).toBeNull();
-  });
-
-  // TEST_SCENARIO: with the feature off, nothing changes from main: a new grant stores no access and follows its Connection's mode.
-  it("stores nothing with the feature off", async () => {
-    const h = harness({ toolApproval: false });
-    const slack = await connectSlack(h);
-    const notes = await connectNotes(h);
-    await h.svc.updateAgentConnections("agent-1", {
-      grant: [slack.id, notes.id],
-      revoke: [],
-    });
-    expect(h.grantAccess.get(`${slack.id}|agent-1`)).toBeNull();
-    expect(h.grantAccess.get(`${notes.id}|agent-1`)).toBeNull();
   });
 
   // TEST_SCENARIO: another request revokes a grant after this request read the Agent's grants and before it takes the Agent's lock, so the Connection is new again when the grant is written. It still starts safe, not with its Connection's mode, which allows all here, and its older Secret is written again to ask for request bodies.
@@ -412,27 +382,6 @@ describe("reading the tool access of an Agent's grants", () => {
     expect(byId.get(notes.id)?.toolAccess).toEqual(ASK_WRITES);
     expect(byId.get(slack.id)?.toolAccess).toEqual(ALLOW_ALL);
     expect(byId.get(header)).not.toHaveProperty("toolAccess");
-  });
-
-  // TEST_SCENARIO: with the feature off for the person who reads, clients show what they showed before tool access moved to the grant: no grant carries `toolAccess`, even one that stores access of its own. The gate still reads the stored access.
-  it("returns no access with the feature off", async () => {
-    const store = newConnectionsStore();
-    const on = harness({ store });
-    const notes = await connectNotes(on);
-    const slack = await connectSlack(on);
-    await on.svc.setAgentConnections("agent-1", [notes.id, slack.id]);
-    await on.svc.setGrantToolAccess({
-      agentId: "agent-1",
-      connectionId: notes.id,
-      access: ALLOW_ALL,
-    });
-
-    const off = harness({ store, toolApproval: false });
-    const listed = await off.svc.getAgentConnections("agent-1");
-    expect(listed.connections).toHaveLength(2);
-    for (const grant of listed.connections)
-      expect(grant).not.toHaveProperty("toolAccess");
-    expect(store.grantAccess.get(`${notes.id}|agent-1`)).toEqual(ALLOW_ALL);
   });
 });
 

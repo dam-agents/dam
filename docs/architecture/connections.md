@@ -140,30 +140,26 @@ It reads the list when the credential first works, at create or at the OAuth cal
 A list that fails keeps the tools read before and stores why, for the owner to see, and never fails the create or the update.
 A Template may declare its own read list, as the Slack Account does, and that list wins over the server's hints, in the stored list and at the gate.
 
-With the `mcp-tool-approval` [internal feature](features.md) on for the owner, a new grant starts safe: each group takes the stricter rule of the safe start and of the Connection's mode, so a grant never starts looser than the mode the owner chose.
+A new grant starts safe: each group takes the stricter rule of the safe start and of the Connection's mode, so a grant never starts looser than the mode the owner chose.
 The safe start is read only where the Template's default is read only, as on the Slack Account, else the read tools allowed and every other tool asking.
 Every path that grants does so, and a grant that is new when the grants are written always gets it, also one that another request revoked just before; a grant that already exists keeps its own when the Agent's grants are written again.
 A sub-agent that takes its connections from its Driver, all of them or a list, starts each new grant of such a Connection with what the Driver's grant stores, or with nothing where it stores nothing, so both follow the mode; a Connection the Driver does not hold gets the safe start ([invocations](invocations.md)).
 A later change of the Driver's access reaches the same grant of every child that keeps in step with it, and of their children; a child given a list keeps what it copied.
 Otherwise a new grant never copies another Agent's access.
-With the feature off a new grant stores nothing and follows the mode, unless it copies its Driver's.
-Only the Connection's owner sets a grant's tool access, an Editor of the Agent never on the owner's Connections, and only with the feature on, for an Agent that holds the Connection, on a Connection the gateway reads.
+Only the Connection's owner sets a grant's tool access, an Editor of the Agent never on the owner's Connections, and only for an Agent that holds the Connection, on a Connection the gateway reads.
 An own rule equal to its group's is dropped, the number of own rules and the length of a tool name are capped, and every change the owner makes is written to the security log.
 The owner sets it in the tool access dialog for one Agent, opened from the Agent's Connections or from the Agents listed inside the Connection's row on the Connections page, riskiest first; the dialog sets each group, opens a group to give a tool its own rule, and shows and refreshes the stored tool list.
 Each place sums the access up in a few words, such as read only or asks before writing, and marks an Agent that writes without asking: its rule for every other tool is allow, so a tool the server adds later runs at once, or a tool that is not a read tool has its own allow; the CLI uses the same rule, and the Connections page row counts those Agents.
 An own rule on a tool the stored list does not name counts everywhere: in the summary, in the marks, and in the dialog, where it shows under the other tools as not in the tool list.
-The connect forms ask nothing about access while the feature is on.
-With the feature off the owner sees and sets only the Connection's mode, and only where the Template's default is read only: the Slack Account keeps its two-way choice between read only and "Can post as me", which is allow all, and other MCP Connections show no mode.
+The connect forms of the web app ask nothing about access, and no screen shows or sets the Connection's mode; the CLI still sets it.
 Setting the mode clears the tool access of every grant of the Connection, sub-agents' included, so every Agent that holds it follows the mode again: it is the one change that reaches every Agent.
-An Agent granted later starts from the mode, or, with the feature on, from the stricter of the mode and the safe start.
-Every client reads a grant's access only while the owner has the feature, so with it off the screens and the CLI show what they showed before it.
-Turning the feature off therefore keeps every grant's stored access, and the gate still holds the Agent to it, but nothing shows it; setting the Connection's mode clears it.
+An Agent granted later starts from the stricter of the mode and the safe start.
+A grant made before tool access belonged to the grant stores none, so it follows the mode, and every client shows it the access of that mode.
 The flag decides which screens read and write the access, never what the gate reads.
 A Connection still in needs approval when the feature is turned off keeps its mark and its dialog, so the owner can switch it to another mode it offers, but not back.
 The CLI sets one Agent's access with `scope --agent`, the mode with `--mode`, and lists the tools with each one's rule with `dam connection tools` ([cli](cli.md)).
 
 The gateway refuses a blocked tool, and holds a tool that asks as a tool-call approval (below) that shows the call where network approvals show; approve once sends it, and deny once or no answer within the hold window refuses it.
-Only an owner with the feature on sets a rule or a mode that asks.
 A Template may render its own tool calls on that approval: the Slack Account shows a call that posts, replies in a thread, schedules a message or saves a draft as the message itself, with who wants to post where and as whom, the text under the owner's name with Slack's formatting, and buttons that name the action, such as Post and Don't post.
 The text is built from Slack's marks and never set as HTML, so a message that carries HTML shows it as text.
 A link whose label is not its own address shows the real address after it, whole when it is short, else its host, so a label cannot hide where the link goes.
@@ -191,8 +187,9 @@ Calls with the same Connection, tool and arguments share one approval, whatever 
 It takes approve once and deny once only, so nothing is remembered and no rule is written.
 Deny once, and the end of the hold window, answer the call with an error the Agent can read, and its session goes on.
 The arguments are kept only while the approval waits, and are dropped when it resolves or expires.
-An unattended channel turn refuses the call at once and files the approval, as for a network request ([security-and-credentials](security-and-credentials.md#hitl-ext_authz)); a sub-agent with network access of its own cannot ask, so its call is refused without one.
+The same shared decision as for a network request holds or refuses the call ([owner requests in Slack](slack-owner-requests.md)): an unattended channel turn refuses it at once and files the approval, and an addressed Slack turn of an owner who can get cards holds it; a sub-agent with network access of its own cannot ask, so its call is refused without one.
 MCP clients give up on a tool call after a timeout of their own, so where a harness lets the platform set it, each Connection's MCP entry carries the hold window as that timeout.
+A held tool call can also reach the owner in Slack, as a row or a card with the web's title, the rendered message as a code block, and Allow once and Deny ([owner requests in Slack](slack-owner-requests.md#answering-in-slack)).
 A client that gives up first leaves the approval pending: the owner still sees it, and the same call sent again within the window joins it and waits only until the window ends.
 An approve once given while no call waits is used up by the next identical call within the window, which is made at once; the call after it files a new approval.
 Each approve once makes exactly one call, even when identical calls race for it, and a held call that lost the race gets an error that says so.

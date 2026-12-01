@@ -3,12 +3,12 @@ import {
   type McpToolCallPayload,
   type SpendLimitPayload,
   type SpendLimitScope,
+  templateToolCallOf,
   WEB_SEARCH_FOLLOW_UP_QUERIES,
   wildcardHostReach,
 } from "api-server-api";
 import { match } from "ts-pattern";
 
-import { templateToolCallOf } from "../../approvals/lib/tool-call-renderers.js";
 import {
   AGENT_LIMIT_NAME,
   allAgentsConnectionLimitName,

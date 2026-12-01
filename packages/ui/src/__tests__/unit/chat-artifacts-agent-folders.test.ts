@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: In an Agent's chat the Artifacts section on This agent lists only the folders that hold that Agent's artifacts; All lists every folder; a drag shows every folder as a drop target, keeps the dragged row mounted, and keeps the folder dropped on; a folder created in the section shows at once, empty.
+// TEST_OVERVIEW: In an Agent's chat the Artifacts section lists only that Agent's artifacts and the folders that hold them, with no tab for the whole library, and an upload there belongs to that Agent; the Artifacts page lists every folder; a drag shows every folder as a drop target, keeps the dragged row mounted, and keeps the folder dropped on; a folder created in the section shows at once, empty.
 import type { ArtifactFolder, LibraryArtifact } from "api-server-api";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -13,6 +13,7 @@ const fake = vi.hoisted(() => ({
   folders: [] as unknown[],
   drag: null as unknown,
   onCreated: null as unknown,
+  uploadAgentId: undefined as unknown,
   moved: [] as unknown[],
 }));
 
@@ -89,6 +90,13 @@ vi.mock("../../modules/artifacts/components/folder-actions-menu.js", () => ({
   FolderActionsMenu: () => null,
 }));
 
+vi.mock("../../modules/artifacts/components/upload-artifact-dialog.js", () => ({
+  UploadArtifactDialog: ({ agentId }: { agentId?: string | null }) => {
+    fake.uploadAgentId = agentId;
+    return null;
+  },
+}));
+
 const { ChatArtifactsPanel } =
   await import("../../modules/artifacts/components/chat-artifacts-panel.js");
 
@@ -131,7 +139,7 @@ const folder = (id: string, name: string): ArtifactFolder => ({
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
-function mount(agentId: string) {
+function mount(agentId: string | null) {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -161,6 +169,7 @@ beforeEach(() => {
   fake.artifacts = [artifact("a1", "agent-a", "f-reports")];
   fake.folders = [folder("f-reports", "Reports")];
   fake.moved = [];
+  fake.uploadAgentId = undefined;
 });
 
 afterEach(() => {
@@ -168,25 +177,40 @@ afterEach(() => {
   container.remove();
 });
 
-// TEST_SCENARIO: AC-1 — Reports holds only agent A's artifact; agent B's chat on This agent does not list it.
-it("does not list another Agent's folder on This agent", () => {
+// TEST_SCENARIO: AC-1 — Reports holds only agent A's artifact; agent B's chat does not list it.
+it("does not list another Agent's folder", () => {
   mount("agent-b");
   expect(listed()).toEqual([]);
 });
 
-// TEST_SCENARIO: AC-2 — agent A's chat on This agent lists Reports with its artifact.
-it("lists the Agent's own folder on This agent", () => {
+// TEST_SCENARIO: AC-2 — agent A's chat lists Reports with its artifact.
+it("lists the Agent's own folder", () => {
   mount("agent-a");
   expect(listed()).toEqual([expect.stringContaining("Reports")]);
   expect(container.querySelector("[data-artifact='a1']")).not.toBeNull();
 });
 
-// TEST_SCENARIO: AC-3 — agent B's chat switched to All lists Reports with agent A's artifact.
-it("lists every folder on All", () => {
+// TEST_SCENARIO: AC-3 — agent B's chat offers no tab that lists the whole library, so agent A's artifact never shows there.
+it("offers no tab for other Agents' artifacts", () => {
   mount("agent-b");
-  act(() => button("All").click());
+  expect(container.querySelector("[role='tablist']")).toBeNull();
+  expect(button("All")).toBeUndefined();
+  expect(button("This agent")).toBeUndefined();
+  expect(container.querySelector("[data-artifact='a1']")).toBeNull();
+});
+
+// TEST_SCENARIO: the Artifacts page, with no Agent, lists every folder with agent A's artifact.
+it("lists every folder on the Artifacts page", () => {
+  mount(null);
   expect(listed()).toEqual([expect.stringContaining("Reports")]);
   expect(container.querySelector("[data-artifact='a1']")).not.toBeNull();
+});
+
+// TEST_SCENARIO: an upload from agent B's chat is attributed to agent B, so it shows in that chat's list.
+it("uploads from an Agent's chat as that Agent's artifact", () => {
+  mount("agent-b");
+  act(() => button("Upload artifact").click());
+  expect(fake.uploadAgentId).toBe("agent-b");
 });
 
 // TEST_SCENARIO: AC-4 — agent B drags its unfiled artifact; Reports shows while the drag lasts, takes the drop, and stays listed after it.

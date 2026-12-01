@@ -1,6 +1,6 @@
 # Channel turns
 
-Last verified: 2026-11-25
+Last verified: 2026-11-27
 
 What happens when a channel message becomes an agent turn: the inbound relay from messenger to ACP session, the outbound tools the agent answers with, the liveness watch on a running relay, and the recovery that rescues an undelivered answer.
 What a channel *is* — bindings, adapters, topology, identity — lives on [channels](channels.md).
@@ -44,18 +44,18 @@ A few observations the diagram glosses over:
 - **The gates are the binding check plus the binding owner's Terms-of-Use acceptance** — no sender identity is resolved.
   Both messengers behave identically here.
   An Agent at a [spend limit or the Spend Ceiling](spend-limits.md#unattended-work) starts no turn either and is not woken; whoever addressed it gets a notice.
-  An unallowed host is refused, not held ([egress](security-and-credentials.md)).
+  An unallowed host is [held or refused](slack-owner-requests.md).
 - **An attachment is a picture the agent is shown or a file it is handed**, by what the sender sent, not what the bytes are.
   Slack only: Telegram drops one at its gateway.
   A picture becomes prompt content only in a format the harness decodes, the sniffed type outranking the messenger's label.
   Everything else is written into the agent's workspace and linked by absolute path, as a web-UI upload is, whatever its format.
   Both land under `~/.uploads/`, which the Claude Code image's managed settings allow reads from, so reading a handed file raises no permission prompt.
   Anything withheld — a refusing messenger, a failed write, a size ceiling — is named to the agent, and on an addressed turn to the sender too.
-- **A relayed turn answers its own permission prompts, and it answers them no.** A harness that stops to ask before a sensitive tool call is asking somebody who is not there: the relay holds no verdict of its own, and the conversation's other members are not the binding owner.
-  So the relay refuses and the turn carries on with that one call denied, rather than waiting on an answer that cannot come — the same rule the credentialed-egress gate applies to an unattended turn ([security-and-credentials](security-and-credentials.md)).
-  That holds where the harness offers a way to say no; where it offers only ways to say yes the sole honest answer left is to cancel, which ends the whole turn rather than the one call in it.
+- **A relayed turn answers its own permission prompts: no, unless the owner answers in Slack.** A harness that stops to ask before a sensitive tool call asks somebody who is not there: the relay holds no verdict, and the conversation's other members are not the binding owner.
+  So the relay refuses and the turn goes on with that one call denied, as the credentialed-egress gate does for an unattended turn ([security-and-credentials](security-and-credentials.md)); an addressed Slack turn of an owner who can get cards holds it for that owner instead ([owner requests in Slack](slack-owner-requests.md#harness-prompts)).
+  Where the harness offers no way to say no, the only honest answer is to cancel, which ends the whole turn.
   The relay never picks an approval to keep a turn alive; the one approval it ever picks is the allow-once below.
-  What an Agent may do on a channel turn is therefore exactly what the agent's tool approval, else the default one — Auto mode, else Bypass — lets it do *without* asking; a channel turn takes no approval of its own ([tool approval](tool-approval.md)).
+  Outside such a hold, what an Agent may do on a channel turn is exactly what the agent's tool approval, else the default one — Auto mode, else Bypass — lets it do *without* asking; a channel turn takes no approval of its own ([tool approval](tool-approval.md)).
   The turn contract hands the Agent that explanation, because the platform does not tell the sender: a call the permission check refused is the mode's doing, and only the agent's tool approval changes it.
   Codex has no such dial: its image runs it never asking, so it raises no prompt to refuse ([harness-config](harness-config.md)).
   The platform's own tool surface is kept outside that dial: asked about one of the two MCP servers the platform injects, the relay answers allow-once, so disposing of a turn, reporting an invocation result and reading a knowledge base survive a mode that asks — wherever the prompt offers allowing once at all, since that is the only approval the relay will pick.

@@ -182,6 +182,9 @@ Slack refuses a manifest that declares both, so an app created from an earlier m
 The switch is one-way, people in the workspace see it only after a hard refresh of Slack, and a distributed app may need Marketplace review again.
 Until the app is moved, the working status still shows through the older assistant API, without a Stop button.
 
+Owner requests in Slack, where a request that needs the owner's answer reaches the owner's DM and an addressed Slack turn waits for it, are the experimental feature `slack-owner-requests`, off by default; each person turns it on with `/dam approvals on` ([owner requests in Slack](architecture/slack-owner-requests.md#rollout)).
+`features.slack-owner-requests: off` keeps it off for everyone, with the behavior from before; `on` gives it to everyone and hides the switch, so it is not the way to release it to everyone.
+
 ### Connecting a workspace
 
 1. Open **Settings → Slack workspaces** and press *Connect a workspace*.

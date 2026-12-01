@@ -170,7 +170,7 @@ export function accessOfMode(mode: ToolMode): GrantToolAccess {
   return ACCESS_OF_MODE[mode];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the tool access a new grant starts with while the owner has the `mcp-tool-approval` feature, for a Connection whose requests the gateway reads. Each group takes the stricter rule of two: the safe start (read only where the Template's default mode is read only, as on the Slack Account, else reads allowed and every other tool asking) and the access of the Connection's tool mode. So a new grant never starts looser than the mode the owner chose. */
+/* UNIT_BOUNDARY_DESCRIPTION: the tool access a new grant starts with, for a Connection whose requests the gateway reads. Each group takes the stricter rule of two: the safe start (read only where the Template's default mode is read only, as on the Slack Account, else reads allowed and every other tool asking) and the access of the Connection's tool mode. So a new grant never starts looser than the mode the owner chose. */
 export function startingAccessOf(
   connection: Connection,
   template: ToolAccessTemplate | null | undefined,

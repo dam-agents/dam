@@ -9,6 +9,8 @@ import {
 import type { Db } from "db";
 import type {
   ApprovalsService,
+  PromotionRule,
+  SessionCategory,
   SpendLimitPayload,
   ToolApprovalReports,
 } from "api-server-api";
@@ -38,6 +40,7 @@ import {
 import {
   createExtAuthzGate,
   type EgressAttendance,
+  type OwnerCardReach,
   type EgressRuleMatcher,
   type ProviderScopes,
   type ExtAuthzDecision,
@@ -68,6 +71,18 @@ import {
 } from "./services/egress-proposals.js";
 import type { Subscription } from "rxjs";
 import type { RedisBus } from "../../core/redis-bus.js";
+import type { Redis } from "ioredis";
+import { createHoldWaiters } from "./infrastructure/hold-waiters.js";
+import { createTurnReleases } from "./infrastructure/turn-releases.js";
+import { releaseTurnWaits } from "./services/held-verdict.js";
+import {
+  createOwnerRequestPorts,
+  type OwnerRequestPorts,
+} from "./services/owner-request-ports.js";
+import {
+  createHeldPrompts,
+  type HeldPrompts,
+} from "./services/held-prompts.js";
 
 interface ComposeApprovalsServiceDeps {
   db: Db;
@@ -75,6 +90,7 @@ interface ComposeApprovalsServiceDeps {
   actor: string;
   actorEmail: string | null;
   agentBinding: readonly string[] | "*";
+  via?: { surface: "slack"; slackUserId: string; teamId: string };
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   egressRuleWriter: EgressRuleWriter;
   webSearchRuleWriter: WebSearchRuleWriter;
@@ -96,6 +112,7 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
     wrapperFrameSender: deps.wrapperFrameSender,
     isAgentOwnedBy: deps.isAgentOwnedBy,
     ownerSub: deps.ownerSub,
+    ...(deps.via ? { via: deps.via } : {}),
     actor: deps.actor,
     actorEmail: deps.actorEmail,
     agentBinding: deps.agentBinding,
@@ -114,6 +131,8 @@ interface ComposeApprovalsSystemDeps {
   toolAccessConnections: ToolAccessConnections;
   toolCallLabels: ToolCallLabels;
   attendance: EgressAttendance;
+  cardReach: OwnerCardReach;
+  redis: Redis;
   spend: SpendCheck;
   webSearch: {
     control: WebSearchControl;
@@ -122,17 +141,39 @@ interface ComposeApprovalsSystemDeps {
   };
   wrapperFrameSender: WrapperFrameSender;
   holdSeconds: number;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's approve once outlives the client that asked, for a hold window after the answer: so for an owner with owner requests in Slack on; false keeps the rule from before that feature. */
+  allowOnceOutlivesClient: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
   waitingRuleSpeaksFor: WaitingRuleSpeaksFor;
+  promotionRulesOf: (
+    agentId: string,
+  ) => Promise<readonly (PromotionRule & { id: string })[]>;
+  spawnDeadlineOf?: (agentId: string) => Promise<Date | null>;
+  sessionCategoryOf?: (
+    agentId: string,
+    sessionId: string,
+  ) => Promise<SessionCategory | null>;
 }
+
+export { turnReleaseChannelOf } from "./services/held-verdict.js";
+export type { OwnerRequestPorts } from "./services/owner-request-ports.js";
+export type {
+  HeldPromptOutcome,
+  HeldPromptRequest,
+  HeldPrompts,
+} from "./services/held-prompts.js";
 
 export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
   relay: ApprovalsRelayService;
   gate: ExtAuthzGate;
   sweeper: DeliverySweeper;
   wakeSaga: Subscription;
+  ownerRequests: OwnerRequestPorts;
+  heldPrompts: HeldPrompts;
 } {
   const repo = createApprovalsRepository(deps.db);
+  const waiters = createHoldWaiters(deps.redis);
+  const releases = createTurnReleases(deps.redis, deps.holdSeconds * 1000);
   const wakeSaga = startWakeHeldCallsSaga(deps.bus);
   const relay = createApprovalsRelayService({ repo, bus: deps.bus });
   const gate = createExtAuthzGate({
@@ -142,13 +183,20 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     ruleMatcher: deps.ruleMatcher,
     providerScopes: deps.providerScopes,
     attendance: deps.attendance,
+    cardReach: deps.cardReach,
+    waiters,
+    releases,
     spend: deps.spend,
     questions: createSpendLimitQuestions({ repo }),
     webSearch: createWebSearchGate({
       repo,
       bus: deps.bus,
       attendance: deps.attendance,
+      cardReach: deps.cardReach,
+      waiters,
+      releases,
       holdSeconds: deps.holdSeconds,
+      allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
       ...deps.webSearch,
     }),
     toolAccess: createToolAccessGate({
@@ -156,6 +204,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     }),
     toolCallLabels: deps.toolCallLabels,
     holdSeconds: deps.holdSeconds,
+    allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
     platformAllowedAuthorities: deps.platformAllowedAuthorities,
     waitingRuleSpeaksFor: deps.waitingRuleSpeaksFor,
   });
@@ -165,7 +214,25 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     staleMs: 30_000,
     batchSize: 50,
   });
-  return { relay, gate, sweeper, wakeSaga };
+  const ownerRequests = createOwnerRequestPorts({
+    repo,
+    waiters,
+    releaseTurnWaits: (agentId, release) =>
+      releaseTurnWaits({ bus: deps.bus, releases }, agentId, release),
+    promotionRulesOf: deps.promotionRulesOf,
+    ...(deps.spawnDeadlineOf ? { spawnDeadlineOf: deps.spawnDeadlineOf } : {}),
+    ...(deps.sessionCategoryOf
+      ? { sessionCategoryOf: deps.sessionCategoryOf }
+      : {}),
+  });
+  const heldPrompts = createHeldPrompts({
+    relay,
+    repo,
+    bus: deps.bus,
+    releases,
+    holdSeconds: deps.holdSeconds,
+  });
+  return { relay, gate, sweeper, wakeSaga, ownerRequests, heldPrompts };
 }
 
 export function composeToolApprovalReports(
