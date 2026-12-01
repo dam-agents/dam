@@ -239,4 +239,30 @@ describe("converting a GitHub account's connections on a store", () => {
     const auth = store.rows.get("conn-signin")!.auth;
     expect(auth.kind === "oauth" && auth.expiresAt).toBe(1_800_000_500);
   });
+
+  // TEST_SCENARIO: a connection that an earlier release split off its account keeps its token in a field of the account's own Secret. The conversion copies that token into a Secret of its own for the grant, removes the connection, and leaves the account's Secret in place with the sign-in's user token and refresh token untouched.
+  it("keeps the account's Secret when the connection shared it", async () => {
+    const shared = child("split", { githubUserTokenScope: DOCS_SCOPE });
+    (shared.auth as { accessTokenRef: unknown }).accessTokenRef = ref(
+      "secret-signin",
+      "scoped_token",
+    );
+    const { svc, store, tokenOf } = setup([], []);
+    store.rows.set(shared.id, shared);
+    store.secrets.get("secret-signin")!.fields.scoped_token = "ghu_narrowed";
+    store.grants.add("split|coder");
+
+    await svc.convertChildConnections();
+
+    expect(tokenOf("coder")).toBe("ghu_narrowed");
+    expect(store.rows.has("split")).toBe(false);
+    const fields = store.secrets.get("secret-signin")!.fields;
+    expect(fields.access_token).toBe("ghu_user");
+    expect(fields.refresh_token).toBe("ghr_refresh");
+    expect(fields.scoped_token).toBe("");
+    expect(store.grantScopes.get("conn-signin|coder")?.scope).toEqual({
+      kind: "github-sign-in",
+      scope: DOCS_SCOPE,
+    });
+  });
 });
