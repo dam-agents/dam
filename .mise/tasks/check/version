@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Verify all release-participating packages share the same version"
+#MISE sources=["helm/Chart.yaml", "packages/cli/package.json", "skills/dam/SKILL.md", ".mise/lib/release.sh"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+#MISE cache.env=["GITHUB_REF"]
 set -euo pipefail
 
 . "$MISE_CONFIG_ROOT/.mise/lib/release.sh"

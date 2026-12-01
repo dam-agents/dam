@@ -123,6 +123,8 @@ npm.package_manager = "aube"
 experimental = true
 lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64"]
 task.disable_spec_from_run_scripts = true
+# Bound for the local task-artifact store: least recently used entries go first once it grows past 5GiB.
+task.cache_max_size = "5GiB"
 
 [task_templates."ts:check:tsc"]
 description = "TypeScript type-checks"
@@ -200,14 +202,58 @@ deny_write = true
 [tasks."check:comment-types"]
 description = "Every code comment carries a registered type prefix (see Code comments in AGENTS.md)"
 run = { task = "fix:comment-types", args = ["--check"] }
+# The gate reads every tracked source of the repository, so the whole source tree is its input.
+sources = [
+  "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,go,rs}",
+  "**/.mise/tasks/**",
+  "pnpm-lock.yaml",
+  "!.git/**",
+  "!.worktrees/**",
+  "!.claude/**",
+  "!.context/**",
+  "!context/**",
+  "!**/node_modules/**",
+  "!**/dist/**",
+  "!**/target/**",
+]
+outputs = []
+cache.enabled = true
+# Tracked-ness is part of the answer: a file the index gains must run the gate again.
+cache.command_inputs = ["git ls-files"]
+deny_net = true
+deny_write = true
 
 [tasks."check:markdown"]
 description = "Markdown prose has one sentence per line"
 run = { task = "fix:markdown", args = ["--check"] }
+sources = [
+  "**/*.md",
+  "panache.toml",
+  ".agents/upstream-skills.json",
+  ".mise/tasks/fix/markdown",
+  "!.git/**",
+  "!.worktrees/**",
+  "!.claude/**",
+  "!.context/**",
+  "!context/**",
+  "!**/node_modules/**",
+  "!**/dist/**",
+]
+outputs = []
+cache.enabled = true
+# The index listing selects the tracked files and drops the symlinked ones; the content comes from the sources.
+cache.command_inputs = ["git ls-files -s -- '*.md'"]
+deny_net = true
+deny_write = true
 
 [tasks."check:skills-lock"]
 description = "skills-lock.json lists exactly the contributor skills under .agents/skills"
 run = { task = "fix:skills-lock", args = ["--check"] }
+sources = [".agents/skills/*/SKILL.md", "skills-lock.json", ".mise/tasks/fix/skills-lock"]
+outputs = []
+cache.enabled = true
+deny_net = true
+deny_write = true
 
 [tasks."check:skill-manifest"]
 description = "Every shipped image skill's content hash is in the append-only shipped-skill manifest"

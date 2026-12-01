@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Pi on the Model Router takes each model's window, output limit, image input and thinking levels from the router's catalog"
 //MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/**", ".mise/tasks/test/pi-router-model-metadata", "../../pnpm-lock.yaml"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

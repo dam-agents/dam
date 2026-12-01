@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Copilot's launch helper links the home's AGENTS.md as a user instructions file only where Copilot's own walk stops short of it"
 //MISE sources=["copilot/rootfs/usr/local/lib/copilot-agents-md.sh", ".mise/tasks/test/copilot-agents-md"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

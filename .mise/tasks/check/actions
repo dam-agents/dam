@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 #MISE description="GitHub Actions workflows and composite actions pass jactionlint"
+#MISE sources=[".github/workflows/**", ".github/actions/**", ".github/dependabot.yml", ".github/jactionlint.yaml", ".github/actionlint.yaml"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+#MISE cache.env=["JACTIONLINT_ONLINE"]
+#MISE cache.command_inputs=["git ls-files -- .github"]
 # Offline: the online rules ask GitHub about archived repositories, impostor
 # commits and advisories, and print nothing here. JACTIONLINT_ONLINE=1 turns
 # them on for a run that has a token (it reads GITHUB_TOKEN, GH_TOKEN, then
-# `gh auth token`). The file list is the tracked workflows, composite actions
+# `gh auth token`), and those rules read GitHub's live state, which no cache key
+# covers: run the online mode with --task-cache off. The file list is the tracked workflows, composite actions
 # and dependabot.yml: with no file, jactionlint walks the working tree, and that
 # includes any clone in an ignored directory (a smolvm checkout in scratchpad/),
 # whose unpinned actions would fail a check the developer cannot fix. Ignored
