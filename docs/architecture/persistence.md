@@ -1,6 +1,6 @@
 # Persistence
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -171,6 +171,7 @@ Two non-schema steps follow the migrations in the same startup sequence: a privi
 
 Before any of that, a component reads one marker ConfigMap — `<release>-agent-store` in the agent namespace — and refuses to start when it names a store the build cannot serve.
 The marker is written by the switch, so a build on the custom resources stops as soon as the authority has moved, and a build on Postgres starts only once the switch has absorbed them.
+A controller on Postgres that starts before the absorb has written the marker waits for it, for at most three minutes, because the switch rolls the api-server and the controller independently; every other refusal exits at once, and so does the wait at its bound.
 The contract release adds one stamp to it: `contract-at`, written by the api-server only when the contract gate passes, and what the operator's tooling reads to know this install is past its window.
 The store is then bound to that install: the absorb records the release, namespace and API server it ran against, and the absorb, the barrier and a rollback refuse a database whose absorb stamp or install does not match the cluster's marker.
 
@@ -183,6 +184,10 @@ The archive's independent copy is written to the object store and read back befo
 The object-store copy is plaintext in the platform's own bucket; only the operator's file leaves the platform, encrypted to the install's age key.
 A rerun finds `absorbed_at` and imports nothing again, whatever point a kill interrupted.
 It serves only once the new controller leads the Lease and has recorded that every Agent has its anchor — the store row's `controller_holder` and `anchors_ensured_at` — and it records `switch_completed_at` so a later controller outage never keeps the api-server down.
+The controller's anchor pass, which writes that record and runs again on every controller start, lists each kind of child once for the whole fleet and groups it by the Agent label, so its reads do not grow with the fleet.
+It creates each missing anchor and hands each child still owned by the custom resource to its anchor, a bounded number of Agents at a time.
+A reconcile adopts the same children as it renders them, so a conflict re-reads that one child and stops once it is adopted; an Agent that still fails is retried on its own, and the record is written only once no Agent is left.
+Every child that existed before the pass is in its lists, and a child created during it is created owned by the anchor, so the record still means that no child of a listed Agent is owned by the custom resource.
 The archive is exported, encrypted to the operator's age key, by the api-server's own command; the plaintext never leaves the database, a pod's filesystem or a terminal.
 
 The contract release is the one that stops reading the custom resources, and it is armed rather than trusted.

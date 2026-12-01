@@ -3,6 +3,8 @@ package agentstore
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -79,6 +81,37 @@ func ReadMarker(ctx context.Context, client kubernetes.Interface, namespace, nam
 		return nil, nil
 	}
 	return marker.Data, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: WaitForAbsorb holds the controller's startup until the switch that writes the
+// UNIT_BOUNDARY_DESCRIPTION: marker has absorbed the custom resources, because a marker read in that window
+// UNIT_BOUNDARY_DESCRIPTION: is today's refusal of a store whose absorb is one command away. The bound keeps a
+// UNIT_BOUNDARY_DESCRIPTION: switch that never finishes a startup failure with today's message, under the
+// UNIT_BOUNDARY_DESCRIPTION: startup probe's own deadline.
+func WaitForAbsorb(ctx context.Context, client kubernetes.Interface, namespace, name, mode string, bound, interval time.Duration) (map[string]string, error) {
+	deadline := time.Now().Add(bound)
+	logged := false
+	for {
+		marker, err := ReadMarker(ctx, client, namespace, name)
+		if err != nil {
+			return marker, err
+		}
+		if !ReadsRows(mode) || !ReadsPostgres || marker[MarkerKey] == ModePostgres {
+			return marker, nil
+		}
+		if time.Now().After(deadline) {
+			return marker, nil
+		}
+		if !logged {
+			slog.Info("waiting for the switch to absorb the custom resources", "marker", name, "bound", bound)
+			logged = true
+		}
+		select {
+		case <-ctx.Done():
+			return marker, ctx.Err()
+		case <-time.After(interval):
+		}
+	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: proves the write fence instead of assuming it. Once the rows own the fleet,

@@ -382,15 +382,15 @@ func TestAnchorPassHandsAStaleAnchorToTheDeleteWorker(t *testing.T) {
 	require.NoError(t, err)
 
 	var enqueued []string
-	pending, err := r.EnsureAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) })
+	retry, err := r.EnsureAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, pending)
+	assert.Equal(t, []string{"my-agent"}, retry)
 	assert.Equal(t, []string{"my-agent"}, enqueued)
 
 	require.NoError(t, client.CoreV1().ConfigMaps(r.config.Namespace).Delete(context.Background(), anchorName("my-agent"), metav1.DeleteOptions{}))
-	pending, err = r.EnsureAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) })
+	retry, err = r.EnsureAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, nil)
 	require.NoError(t, err)
-	assert.Zero(t, pending)
+	assert.Empty(t, retry)
 	anchor, err := client.CoreV1().ConfigMaps(r.config.Namespace).Get(context.Background(), anchorName("my-agent"), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "agent-uid", anchor.Data[anchorIncarnation])

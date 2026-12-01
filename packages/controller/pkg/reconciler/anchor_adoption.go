@@ -2,16 +2,20 @@ package reconciler
 
 import (
 	"context"
-	stderrors "errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-
-	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: hands an Agent's existing children to its anchor at the switch. The
@@ -21,131 +25,137 @@ import (
 // UNIT_BOUNDARY_DESCRIPTION: owns and converges the owner references, whatever the fleet is doing: a child left
 // UNIT_BOUNDARY_DESCRIPTION: owned by a custom resource that the contract release deletes would be garbage-collected
 // UNIT_BOUNDARY_DESCRIPTION: with it, taking a live machine.
-func (r *AgentReconciler) ensureChildrenOwnedByAnchor(ctx context.Context, agent *apiv1.Agent, owner metav1.OwnerReference) error {
-	if !r.anchors {
-		return nil
-	}
-	selector := metav1.ListOptions{LabelSelector: LabelAgent + "=" + agent.Name}
-	var errs []error
+type childKind struct {
+	kind   string
+	list   func(ctx context.Context) ([]metav1.Object, error)
+	get    func(ctx context.Context, name string) (metav1.Object, error)
+	update func(ctx context.Context, object metav1.Object) error
+}
 
-	converge := func(kind string, object metav1.Object, update func() error) {
-		if needsAdoption(object.GetOwnerReferences(), owner) {
-			if err := update(); err != nil && !apierrors.IsNotFound(err) {
-				errs = append(errs, fmt.Errorf("adopting the %s %s: %w", kind, object.GetName(), err))
-			}
+type listedChild struct {
+	childKind
+	object metav1.Object
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: adopt moves one child under the anchor. A conflict means a reconcile wrote the same
+// UNIT_BOUNDARY_DESCRIPTION: object meanwhile, so that one child is read again and the pass stops as soon as the
+// UNIT_BOUNDARY_DESCRIPTION: write it lost no longer changes anything.
+func (c childKind) adopt(ctx context.Context, object metav1.Object, owner metav1.OwnerReference) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if !needsAdoption(object.GetOwnerReferences(), owner) {
+			return nil
 		}
-	}
-
-	statefulSets, err := r.client.AppsV1().StatefulSets(r.config.Namespace).List(ctx, selector)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("listing StatefulSets: %w", err))
-	} else {
-		for i := range statefulSets.Items {
-			statefulSet := &statefulSets.Items[i]
-			converge("StatefulSet", statefulSet, func() error {
-				statefulSet.OwnerReferences = adoptOwnerRefs(statefulSet.OwnerReferences, owner)
-				_, err := r.client.AppsV1().StatefulSets(r.config.Namespace).Update(ctx, statefulSet, metav1.UpdateOptions{})
-				return err
-			})
+		object.SetOwnerReferences(adoptOwnerRefs(object.GetOwnerReferences(), owner))
+		err := c.update(ctx, object)
+		if apierrors.IsNotFound(err) {
+			return nil
 		}
-	}
-
-	services, err := r.client.CoreV1().Services(r.config.Namespace).List(ctx, selector)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("listing Services: %w", err))
-	} else {
-		for i := range services.Items {
-			service := &services.Items[i]
-			converge("Service", service, func() error {
-				service.OwnerReferences = adoptOwnerRefs(service.OwnerReferences, owner)
-				_, err := r.client.CoreV1().Services(r.config.Namespace).Update(ctx, service, metav1.UpdateOptions{})
-				return err
-			})
+		if !apierrors.IsConflict(err) {
+			return err
 		}
-	}
-
-	serviceAccounts, err := r.client.CoreV1().ServiceAccounts(r.config.Namespace).List(ctx, selector)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("listing ServiceAccounts: %w", err))
-	} else {
-		for i := range serviceAccounts.Items {
-			account := &serviceAccounts.Items[i]
-			converge("ServiceAccount", account, func() error {
-				account.OwnerReferences = adoptOwnerRefs(account.OwnerReferences, owner)
-				_, err := r.client.CoreV1().ServiceAccounts(r.config.Namespace).Update(ctx, account, metav1.UpdateOptions{})
-				return err
-			})
+		fresh, getErr := c.get(ctx, object.GetName())
+		if apierrors.IsNotFound(getErr) {
+			return nil
 		}
-	}
-
-	configMaps, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).List(ctx, selector)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("listing ConfigMaps: %w", err))
-	} else {
-		for i := range configMaps.Items {
-			configMap := &configMaps.Items[i]
-			if strings.HasSuffix(configMap.Name, anchorSuffix) {
-				continue
-			}
-			converge("ConfigMap", configMap, func() error {
-				configMap.OwnerReferences = adoptOwnerRefs(configMap.OwnerReferences, owner)
-				_, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Update(ctx, configMap, metav1.UpdateOptions{})
-				return err
-			})
+		if getErr != nil {
+			return getErr
 		}
-	}
+		object = fresh
+		return err
+	})
+}
 
-	networkPolicies, err := r.client.NetworkingV1().NetworkPolicies(r.config.Namespace).List(ctx, selector)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("listing NetworkPolicies: %w", err))
-	} else {
-		for i := range networkPolicies.Items {
-			policy := &networkPolicies.Items[i]
-			converge("NetworkPolicy", policy, func() error {
-				policy.OwnerReferences = adoptOwnerRefs(policy.OwnerReferences, owner)
-				_, err := r.client.NetworkingV1().NetworkPolicies(r.config.Namespace).Update(ctx, policy, metav1.UpdateOptions{})
-				return err
-			})
-		}
+func (r *AgentReconciler) childKinds() []childKind {
+	namespace := r.config.Namespace
+	kinds := []childKind{
+		typedChildKind[*appsv1.StatefulSet, *appsv1.StatefulSetList]("StatefulSet", r.client.AppsV1().StatefulSets(namespace)),
+		typedChildKind[*corev1.Service, *corev1.ServiceList]("Service", r.client.CoreV1().Services(namespace)),
+		typedChildKind[*corev1.ServiceAccount, *corev1.ServiceAccountList]("ServiceAccount", r.client.CoreV1().ServiceAccounts(namespace)),
+		typedChildKind[*corev1.ConfigMap, *corev1.ConfigMapList]("ConfigMap", r.client.CoreV1().ConfigMaps(namespace)),
+		typedChildKind[*networkingv1.NetworkPolicy, *networkingv1.NetworkPolicyList]("NetworkPolicy", r.client.NetworkingV1().NetworkPolicies(namespace)),
+		typedChildKind[*corev1.Secret, *corev1.SecretList]("Secret", r.client.CoreV1().Secrets(namespace)),
 	}
-
-	secrets, err := r.client.CoreV1().Secrets(r.config.Namespace).List(ctx, selector)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("listing Secrets: %w", err))
-	} else {
-		for i := range secrets.Items {
-			secret := &secrets.Items[i]
-			converge("Secret", secret, func() error {
-				secret.OwnerReferences = adoptOwnerRefs(secret.OwnerReferences, owner)
-				_, err := r.client.CoreV1().Secrets(r.config.Namespace).Update(ctx, secret, metav1.UpdateOptions{})
-				return err
-			})
-		}
-	}
-
 	for _, gvr := range []schema.GroupVersionResource{certificateGVR, authzPolicyGVR} {
-		list, err := r.dynamic.Resource(gvr).Namespace(r.config.Namespace).List(ctx, selector)
-		if err != nil {
-			if apierrors.IsNotFound(err) || isNoMatch(err) {
-				continue
-			}
-			errs = append(errs, fmt.Errorf("listing %s: %w", gvr.Resource, err))
-			continue
-		}
-		for i := range list.Items {
-			object := list.Items[i].DeepCopy()
-			converge(gvr.Resource, object, func() error {
-				object.SetOwnerReferences(adoptOwnerRefs(object.GetOwnerReferences(), owner))
-				_, err := r.dynamic.Resource(gvr).Namespace(r.config.Namespace).Update(ctx, object, metav1.UpdateOptions{})
-				return err
-			})
-		}
+		kinds = append(kinds, dynamicChildKind(gvr.Resource, r.dynamic.Resource(gvr).Namespace(namespace)))
 	}
+	return kinds
+}
 
-	if len(errs) > 0 {
-		slog.Warn("the anchor pass could not hand every child to its anchor", "agent", agent.Name, "errors", len(errs))
+type typedChildClient[PT metav1.Object, L runtime.Object] interface {
+	List(ctx context.Context, opts metav1.ListOptions) (L, error)
+	Get(ctx context.Context, name string, opts metav1.GetOptions) (PT, error)
+	Update(ctx context.Context, object PT, opts metav1.UpdateOptions) (PT, error)
+}
+
+func typedChildKind[PT metav1.Object, L runtime.Object](kind string, client typedChildClient[PT, L]) childKind {
+	return childKind{
+		kind: kind,
+		list: func(ctx context.Context) ([]metav1.Object, error) {
+			typedList, err := client.List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
+			if err != nil {
+				return nil, err
+			}
+			items, err := meta.ExtractList(typedList)
+			if err != nil {
+				return nil, err
+			}
+			objects := make([]metav1.Object, 0, len(items))
+			for _, item := range items {
+				object, err := meta.Accessor(item)
+				if err != nil {
+					return nil, err
+				}
+				objects = append(objects, object)
+			}
+			return objects, nil
+		},
+		get: func(ctx context.Context, name string) (metav1.Object, error) {
+			object, err := client.Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return nil, err
+			}
+			return object, nil
+		},
+		update: func(ctx context.Context, object metav1.Object) error {
+			typed, ok := object.(PT)
+			if !ok {
+				return fmt.Errorf("a %s that is a %T", kind, object)
+			}
+			_, err := client.Update(ctx, typed, metav1.UpdateOptions{})
+			return err
+		},
 	}
-	return stderrors.Join(errs...)
+}
+
+func dynamicChildKind(kind string, client dynamic.ResourceInterface) childKind {
+	return childKind{
+		kind: kind,
+		list: func(ctx context.Context) ([]metav1.Object, error) {
+			list, err := client.List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
+			if err != nil {
+				if isNoMatch(err) {
+					return nil, nil
+				}
+				return nil, err
+			}
+			objects := make([]metav1.Object, 0, len(list.Items))
+			for i := range list.Items {
+				objects = append(objects, list.Items[i].DeepCopy())
+			}
+			return objects, nil
+		},
+		get: func(ctx context.Context, name string) (metav1.Object, error) {
+			return client.Get(ctx, name, metav1.GetOptions{})
+		},
+		update: func(ctx context.Context, object metav1.Object) error {
+			u, ok := object.(*unstructured.Unstructured)
+			if !ok {
+				return fmt.Errorf("an unstructured object, not a %T", object)
+			}
+			_, err := client.Update(ctx, u, metav1.UpdateOptions{})
+			return err
+		},
+	}
 }
 
 func needsAdoption(existing []metav1.OwnerReference, owner metav1.OwnerReference) bool {

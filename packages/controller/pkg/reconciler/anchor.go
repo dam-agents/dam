@@ -5,12 +5,15 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -42,12 +45,26 @@ func (r *AgentReconciler) childrenOwner(ctx context.Context, agent *apiv1.Agent)
 	return r.ensureAnchor(ctx, agent)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: ensureAnchor creates the Agent's anchor before anything is rendered, or
+// UNIT_BOUNDARY_DESCRIPTION: ensureAnchor is the reconcile's path: it reads the anchor and converges it, which
+// UNIT_BOUNDARY_DESCRIPTION: is one call more than the anchor pass needs, since that pass already listed the
+// UNIT_BOUNDARY_DESCRIPTION: whole namespace.
+func (r *AgentReconciler) ensureAnchor(ctx context.Context, agent *apiv1.Agent) (metav1.OwnerReference, error) {
+	existing, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, anchorName(agent.Name), metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		existing = nil
+	case err != nil:
+		return metav1.OwnerReference{}, fmt.Errorf("agent %s: reading its anchor: %w", agent.Name, err)
+	}
+	return r.convergeAnchor(ctx, agent, existing)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: convergeAnchor creates the Agent's anchor before anything is rendered, or
 // UNIT_BOUNDARY_DESCRIPTION: converges the metadata of one that is already there. An anchor carrying
 // UNIT_BOUNDARY_DESCRIPTION: another incarnation is the previous Agent of that name still being cleaned
 // UNIT_BOUNDARY_DESCRIPTION: up: adopting it would hand the new Agent the old one's gateway and machine,
 // UNIT_BOUNDARY_DESCRIPTION: so the reconcile waits for the delete worker instead.
-func (r *AgentReconciler) ensureAnchor(ctx context.Context, agent *apiv1.Agent) (metav1.OwnerReference, error) {
+func (r *AgentReconciler) convergeAnchor(ctx context.Context, agent *apiv1.Agent, existing *corev1.ConfigMap) (metav1.OwnerReference, error) {
 	name := anchorName(agent.Name)
 	desired := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -57,19 +74,15 @@ func (r *AgentReconciler) ensureAnchor(ctx context.Context, agent *apiv1.Agent) 
 		},
 		Data: map[string]string{anchorIncarnation: string(agent.UID)},
 	}
-	existing, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err):
+	if existing == nil {
 		created, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, desired, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
-			return metav1.OwnerReference{}, fmt.Errorf("agent %s: its anchor was created concurrently; retrying", agent.Name)
+			return metav1.OwnerReference{}, fmt.Errorf("agent %s: its anchor was created concurrently; retrying: %w", agent.Name, err)
 		}
 		if err != nil {
 			return metav1.OwnerReference{}, fmt.Errorf("agent %s: creating its anchor: %w", agent.Name, err)
 		}
 		return anchorOwnerRef(created), nil
-	case err != nil:
-		return metav1.OwnerReference{}, fmt.Errorf("agent %s: reading its anchor: %w", agent.Name, err)
 	}
 	if existing.Data[anchorIncarnation] != string(agent.UID) {
 		return metav1.OwnerReference{}, fmt.Errorf(
@@ -79,6 +92,7 @@ func (r *AgentReconciler) ensureAnchor(ctx context.Context, agent *apiv1.Agent) 
 		updated := existing.DeepCopy()
 		updated.Labels = desired.Labels
 		updated.Data = desired.Data
+		var err error
 		if updated, err = r.client.CoreV1().ConfigMaps(r.config.Namespace).Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 			return metav1.OwnerReference{}, fmt.Errorf("agent %s: converging its anchor: %w", agent.Name, err)
 		}
@@ -260,39 +274,106 @@ func (r *AgentReconciler) eventReference(ctx context.Context, agent *apiv1.Agent
 
 // UNIT_BOUNDARY_DESCRIPTION: EnsureAnchors is the startup pass: every Agent the store holds has its anchor
 // UNIT_BOUNDARY_DESCRIPTION: before any work is served, so a deletion that happened while the controller
-// UNIT_BOUNDARY_DESCRIPTION: was down always has a record to find.
-func (r *AgentReconciler) EnsureAnchors(ctx context.Context, enqueue func(name string)) (pending int, err error) {
+// UNIT_BOUNDARY_DESCRIPTION: was down always has a record to find. It reads the fleet in one list per child
+// UNIT_BOUNDARY_DESCRIPTION: kind rather than per Agent, so its cost is the fleet's children and not the fleet,
+// UNIT_BOUNDARY_DESCRIPTION: and a later round repeats only the Agents the previous one did not finish.
+func (r *AgentReconciler) EnsureAnchors(ctx context.Context, enqueue func(name string), only []string) (retry []string, err error) {
 	if !r.anchors {
-		return 0, nil
+		return nil, nil
 	}
 	agents, err := r.backend.List(ctx, labels.Everything())
 	if err != nil {
-		return 0, fmt.Errorf("listing Agents to ensure their anchors: %w", err)
+		return only, fmt.Errorf("listing Agents to ensure their anchors: %w", err)
 	}
-	var errs []error
-	for i := range agents {
-		agent, err := FromCacheObject[apiv1.Agent](&agents[i])
+
+	kinds := r.childKinds()
+	children := map[string][]listedChild{}
+	anchors := map[string]*corev1.ConfigMap{}
+	for _, kind := range kinds {
+		objects, err := kind.list(ctx)
 		if err != nil {
-			errs = append(errs, err)
-			continue
+			return only, err
 		}
-		owner, err := r.ensureAnchor(ctx, agent)
-		if err == nil {
-			err = r.ensureChildrenOwnedByAnchor(ctx, agent, owner)
-		}
-		if err != nil {
-			if stderrors.Is(err, errAnchorStale) {
-				// UNIT_BOUNDARY_DESCRIPTION: the previous incarnation's anchor is a deletion to work, not a
-				// UNIT_BOUNDARY_DESCRIPTION: failure to retry: the delete worker removes it, and the pass reports
-				// UNIT_BOUNDARY_DESCRIPTION: that the fleet is not ready for its record yet.
-				enqueue(agent.Name)
-				pending++
+		for _, object := range objects {
+			name := object.GetLabels()[LabelAgent]
+			if name == "" {
 				continue
 			}
+			if configMap, ok := object.(*corev1.ConfigMap); ok && strings.HasSuffix(configMap.Name, anchorSuffix) {
+				if configMap.Name == anchorName(name) {
+					anchors[name] = configMap
+				}
+				continue
+			}
+			children[name] = append(children[name], listedChild{childKind: kind, object: object})
+		}
+	}
+
+	if only != nil {
+		selected := make(map[string]bool, len(only))
+		for _, name := range only {
+			selected[name] = true
+		}
+		agents = slices.DeleteFunc(agents, func(agent unstructured.Unstructured) bool {
+			return !selected[agent.GetName()]
+		})
+	}
+
+	var mu sync.Mutex
+	var errs []error
+	failed := func(name string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		retry = append(retry, name)
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}
-	return pending, stderrors.Join(errs...)
+
+	// UNIT_BOUNDARY_DESCRIPTION: sixteen Agents in flight keeps the shared rate limiter's pipe full without
+	// UNIT_BOUNDARY_DESCRIPTION: giving one round more connections to the API server than a reconcile wave does.
+	sem := make(chan struct{}, 16)
+	var wg sync.WaitGroup
+	for i := range agents {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			agent, err := FromCacheObject[apiv1.Agent](&agents[i])
+			if err != nil {
+				failed(agents[i].GetName(), err)
+				return
+			}
+			owner, err := r.convergeAnchor(ctx, agent, anchors[agent.Name])
+			if apierrors.IsAlreadyExists(err) {
+				owner, err = r.ensureAnchor(ctx, agent)
+			}
+			if err != nil {
+				if stderrors.Is(err, errAnchorStale) {
+					// UNIT_BOUNDARY_DESCRIPTION: the previous incarnation's anchor is a deletion to work, not a
+					// UNIT_BOUNDARY_DESCRIPTION: failure to retry: the delete worker removes it, and the pass reports
+					// UNIT_BOUNDARY_DESCRIPTION: that the fleet is not ready for its record yet.
+					enqueue(agent.Name)
+					failed(agent.Name, nil)
+					return
+				}
+				failed(agent.Name, err)
+				return
+			}
+			var adoptErrs []error
+			for _, child := range children[agent.Name] {
+				if err := child.adopt(ctx, child.object, owner); err != nil {
+					adoptErrs = append(adoptErrs, fmt.Errorf("adopting the %s %s: %w", child.kind, child.object.GetName(), err))
+				}
+			}
+			if len(adoptErrs) > 0 {
+				slog.Warn("the anchor pass could not hand every child to its anchor", "agent", agent.Name, "errors", len(adoptErrs))
+				failed(agent.Name, stderrors.Join(adoptErrs...))
+			}
+		})
+	}
+	wg.Wait()
+	slices.Sort(retry)
+	return retry, stderrors.Join(errs...)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: StoreHealthy is the gate the passes outside a reconcile ask before deciding
