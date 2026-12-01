@@ -584,6 +584,7 @@ fn embedded_spec(
             read_only: true,
             staged: false,
             recorded_ownership: false,
+            owner: None,
         }],
         ports: vec![PortMapping::new(machine.host_port, GUEST_AGENT_PORT)],
         resources,

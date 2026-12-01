@@ -37,6 +37,10 @@ smolvm-protocol = { path = "../.smolvm/crates/smolvm-protocol" }
 # with sftp, on ring, the one crypto backend the runner already builds, so no
 # second C library joins the static link. No RSA: the dialer's link key is
 # ed25519. tokio is already in the lock by way of the runner.
+# Exception to the 7-day release floor: Cargo.lock takes curve25519-dalek
+# 5.1.0 (2026-11-29), which russh reaches through ed25519-dalek, because it
+# fixes RUSTSEC-2026-0620. The floor passes on 2026-12-06; drop this comment
+# then.
 russh = { version = "0.65", default-features = false, features = ["ring"] }
 russh-sftp = "3"
 rand = { version = "0.10", features = ["thread_rng"] }

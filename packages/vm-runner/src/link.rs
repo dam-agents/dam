@@ -93,11 +93,13 @@ pub fn published_sockets(vm_dir: &Path) -> [PublishedSocketConfig; 2] {
             direction: SocketDirection::Mount,
             guest_path: DIAL_GUEST_PATH.into(),
             host_path: at(AGENT_LINK_SOCKET),
+            baud: None,
         },
         PublishedSocketConfig {
             direction: SocketDirection::Expose,
             guest_path: ACCEPT_GUEST_PATH.into(),
             host_path: at(ENVIRONMENT_LINK_SOCKET),
+            baud: None,
         },
     ]
 }
