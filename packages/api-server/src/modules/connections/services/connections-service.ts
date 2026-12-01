@@ -210,6 +210,10 @@ import {
 import { emit, EventType } from "../../../events.js";
 import { getLogger } from "../../../core/logger.js";
 import { securityLog } from "../../../core/security-log.js";
+import {
+  type ChildGrant,
+  planChildConversion,
+} from "../domain/github-child-conversion.js";
 import { isUniqueViolation } from "../../../core/db-errors.js";
 
 const MAX_SHARED_KB_CONNECTIONS_PER_OWNER = 20;
@@ -292,6 +296,13 @@ export const REMOVED_PROVIDER_TEMPLATE_IDS: readonly string[] = [
   "platform-llm",
 ];
 
+export interface ChildConversionResult {
+  grants: number;
+  removed: number;
+  dropped: number;
+  unconvertible: number;
+}
+
 export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already, as its owner or as itself, is left as it is. Null when the install has no platform Connection or the owner's Agents were given it before. Server-side only. */
@@ -303,6 +314,8 @@ export interface ManagedProviderConnections {
     agentId: string,
     connectionIds: readonly string[],
   ): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: turns every connection made from one of the owner's GitHub sign-ins or installations into grants of the account itself, and removes those connections. It answers what it did. Server-side only, safe to run again: what is already converted is left alone. */
+  convertChildConnections(): Promise<ChildConversionResult>;
 }
 
 export function createConnectionsService(deps: {
@@ -2896,6 +2909,145 @@ export function createConnectionsService(deps: {
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: carries out the conversion of one GitHub account's connections, under the account's lock. It follows the plan and adds nothing to it: each Agent's grant of the account gets the scope the plan names and a token for exactly that scope, which is the token the kept connection already holds, copied into a derived Secret of the account, so nothing is asked of GitHub and no token is made for a scope no connection had. The grant is written with its scope and token in one row. Then the connections' grants are revoked, the connections are removed with their Secrets, and each Agent's gateway is told. A run that stops part way is finished by the next one. */
+  async function convertAccountChildren(
+    accountId: string,
+  ): Promise<ChildConversionResult> {
+    const nothing = { grants: 0, removed: 0, dropped: 0, unconvertible: 0 };
+    const account = await deps.repo.get(accountId, deps.ownerId);
+    if (!account || !isGitHubParent(account)) return nothing;
+    const auth = account.auth;
+    if (auth.kind !== "oauth" && auth.kind !== "github-app") return nothing;
+    const children = await deps.repo.listChildren(account.id);
+    if (children.length === 0) return nothing;
+    const childIds = new Set(children.map((c) => c.id));
+    const childById = new Map(children.map((c) => [c.id, c]));
+
+    const agents = new Set<string>();
+    for (const child of children)
+      for (const agentId of await deps.repo.listAgentsForConnection(child.id))
+        agents.add(agentId);
+    const childGrants: ChildGrant[] = [];
+    for (const agentId of agents)
+      for (const g of await deps.repo.listAgentGrants(agentId))
+        if (childIds.has(g.connectionId))
+          childGrants.push({
+            agentId,
+            connectionId: g.connectionId,
+            grantedAt: g.grantedAt,
+            preferred: g.preferred,
+          });
+    const plan = planChildConversion(
+      children,
+      childGrants,
+      new Set(await deps.repo.listAgentsForConnection(account.id)),
+    );
+
+    const keyOf = (scope: GrantScope | null): string =>
+      auth.kind === "github-app"
+        ? githubAppGrantKey(
+            scope?.kind === "github-installation" ? scope.scope : null,
+          )
+        : githubGrantKey(scope?.kind === "github-sign-in" ? scope.scope : null);
+    const derived = [...(auth.derived ?? [])];
+    let expiresAt = auth.expiresAt;
+    for (const grant of plan.grants) {
+      const key = keyOf(grant.scope);
+      if (derived.some((d) => d.key === key)) continue;
+      const child = childById.get(grant.keptChildId)!;
+      const childAuth = child.auth;
+      if (childAuth.kind !== "oauth" && childAuth.kind !== "github-app")
+        continue;
+      const token =
+        (await deps.secretStore.getField(childAuth.accessTokenRef)) ?? "";
+      const ref = deps.secretStore.mintRef({
+        owner: deps.ownerId,
+        purpose: `connection:${account.templateId}`,
+      });
+      await putConnectionSecret(
+        account,
+        ref.path,
+        {
+          value: token,
+          ...buildConnectionSdsFields(
+            account.contributions,
+            token === "" ? CONNECTION_TOKEN_PLACEHOLDER : token,
+          ),
+        },
+        account.contributions,
+        key,
+      );
+      const scoped =
+        grant.scope === null || grant.scope.kind === "platform"
+          ? "full"
+          : JSON.stringify(grant.scope.scope);
+      derived.push(
+        refusalMarked(
+          {
+            key,
+            valueRef: { ...ref, field: "value" },
+            inputs: { scope: scoped },
+          },
+          childAuth.refreshFailedAt ?? null,
+        ),
+      );
+      const due =
+        token === "" ? Math.floor(Date.now() / 1000) : childAuth.expiresAt;
+      expiresAt =
+        expiresAt === undefined
+          ? due
+          : due === undefined
+            ? expiresAt
+            : Math.min(expiresAt, due);
+    }
+    await deps.repo.updateAuth(account.id, {
+      ...auth,
+      derived,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+    });
+
+    for (const grant of plan.grants) {
+      await deps.repo.grant(account.id, grant.agentId, null, {
+        scope: grant.scope,
+        derivedKey: keyOf(grant.scope),
+      });
+      if (grant.preferred)
+        await deps.repo.setPreferred(grant.agentId, account.id, []);
+      securityLog("info", "connection.child_converted", {
+        category: "authz-list",
+        actor: "system:child-conversion",
+        actorKind: "system",
+        agentId: grant.agentId,
+        target: account.id,
+        result: "success",
+        detail: {
+          from: grant.keptChildId,
+          dropped: grant.droppedChildIds,
+          scope: grant.scope,
+        },
+      });
+    }
+    for (const childId of plan.removedChildIds)
+      for (const agentId of await deps.repo.listAgentsForConnection(childId))
+        await deps.repo.revoke(childId, agentId);
+    for (const childId of plan.removedChildIds)
+      await removeConnection(childById.get(childId)!);
+
+    const after = await deps.repo.listByOwner(deps.ownerId);
+    await fanOutToAgents(
+      account.id,
+      [...agents],
+      new Set([...after.map((c) => c.id), ...plan.removedChildIds]),
+      "connection.child_conversion.fanout_failed",
+    );
+    return {
+      grants: plan.grants.length,
+      removed: plan.removedChildIds.length,
+      dropped: plan.grants.reduce((n, g) => n + g.droppedChildIds.length, 0),
+      unconvertible: plan.unconvertibleChildIds.length,
+    };
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: deletes the platform Connection and every key it holds. Its own key goes first, and a failure there stops the deletion with nothing changed. The Agents' keys come after, each through the key ledger, so one that cannot be revoked is left to the sweep instead of stopping a deletion that has already revoked the Connection's own key. */
   async function deleteDamConnection(id: string): Promise<void> {
     const conn = await deps.repo.get(id, deps.ownerId);
@@ -4574,6 +4726,30 @@ export function createConnectionsService(deps: {
           [PLATFORM_DEFAULTS_INPUT]: new Date().toISOString(),
         });
       return { granted, failed };
+    },
+
+    async convertChildConnections() {
+      const total: ChildConversionResult = {
+        grants: 0,
+        removed: 0,
+        dropped: 0,
+        unconvertible: 0,
+      };
+      for (const account of await deps.repo.listByOwner(deps.ownerId)) {
+        if (!isGitHubParent(account)) continue;
+        const lockKey =
+          account.auth.kind === "github-app"
+            ? gitHubAppMintLockKey(account.id)
+            : connectionRefreshLockKey(account.id);
+        const done = await deps.connectionLock(lockKey, () =>
+          convertAccountChildren(account.id),
+        );
+        total.grants += done.grants;
+        total.removed += done.removed;
+        total.dropped += done.dropped;
+        total.unconvertible += done.unconvertible;
+      }
+      return total;
     },
 
     async forgetAgentDerived(agentId, connectionIds) {
