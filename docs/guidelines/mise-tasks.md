@@ -98,7 +98,7 @@ Rules that keep hits honest:
 
 Inspect with `mise run --task-cache-explain <task>`; bypass with `mise run --task-cache off <task>`.
 Flags go before the task name.
-CI restores the artifact directory between runs, and a main push saves only the artifacts that run read or wrote, since nothing else ever evicts one; there is no remote cache yet (`task.cache.remote_url` is the upgrade path).
+CI restores the artifact directory between runs: a main push saves only the artifacts that run read or wrote, since nothing else ever evicts one, and a pull request saves the same pruned set under a key its next push restores first; there is no remote cache yet (`task.cache.remote_url` is the upgrade path).
 
 ## Sandboxing
 

@@ -21,7 +21,8 @@ on:
     inputs:
       verify:
         description: >-
-          A PR: build to prove it builds, and tag, publish and save nothing.
+          A PR: build to prove it builds, and tag, publish and save nothing
+          but its own task cache.
         type: boolean
         required: true
       fresh:
@@ -72,10 +73,9 @@ jobs:
     # Thirty minutes. A cold run installs its tools, compiles smolvm from
     # source and then has caches to write back, and a run measured at 10m04s
     # for `check` alone was killed in that tail after it had already passed —
-    # which reports as cancelled and reads as a red PR. Since #3857 a PR run
-    # never saves, so a branch cannot warm itself: if main's entry is missing or
-    # its key has moved, every PR pays the full cold cost until the next main
-    # push rewrites it. That run is the one this budget has to fit.
+    # which reports as cancelled and reads as a red PR. A PR warms a task
+    # cache of its own from its second push on, and the first push of a branch
+    # falls back on main's; that first push is the one this budget has to fit.
     timeout-minutes: 30
     # The chart's Postgres, for the database suites `test` leaves out because
     # they need a real server. Trust auth, because the controller's login role
@@ -102,18 +102,31 @@ jobs:
         with:
           path: &task-artifacts ~/.cache/mise/task-artifacts
           key: &task-artifacts-key mise-task-artifacts-${{ runner.os }}-check-test-${{ github.sha }}
+          # A PR's own entry first, from its previous push; empty on every
+          # other event, and a prefix nothing matches costs one lookup.
           restore-keys: |
+            mise-task-artifacts-${{ runner.os }}-pull-${{ github.event.pull_request.number }}-
             mise-task-artifacts-${{ runner.os }}-check-test-
             mise-task-artifacts-${{ runner.os }}-
+      # Only main's check-test entries, written by a successful main run,
+      # decide whether Rust work is needed: a PR's entry can come from a red
+      # run, so it never answers. Lookup only, so nothing is downloaded twice.
+      - id: main-entry
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *task-artifacts
+          key: *task-artifacts-key
+          restore-keys: mise-task-artifacts-${{ runner.os }}-check-test-
+          lookup-only: true
       # The Rust target is only compiled into when a vm-runner task misses the
       # task cache, which takes a change to its crate or its tools since the
       # commit that cache was saved at.
       - id: rust-needed
         env:
-          MATCHED: ${{ steps.task-cache.outputs.cache-matched-key }}
+          MATCHED: ${{ steps.main-entry.outputs.cache-matched-key }}
         run: |
           sha="${MATCHED##*-}"
-          if [ -n "$sha" ] && git cat-file -e "$sha" 2>/dev/null &&
+          if [ "${#sha}" -eq 40 ] && git cat-file -e "$sha" 2>/dev/null &&
             git diff --quiet "$sha" HEAD -- packages/vm-runner mise.lock .mise/config.toml; then
             echo "needed=false" >> "$GITHUB_OUTPUT"
           else
@@ -238,12 +251,17 @@ jobs:
       # the target that the main push then saves as the cache entry.
       - if: steps.rust-needed.outputs.needed == 'true'
         run: mise run //packages/vm-runner:test:root
-      # Main saves only what this run compiled or read. A Go cache saved after
-      # every task came from the task cache would hold nothing under the new
-      # key, and the next miss would compile from scratch. The task cache
-      # otherwise keeps every artifact it ever held.
+      # A save holds only what this run compiled or read. A Go cache saved
+      # after every task came from the task cache would hold nothing under the
+      # new key, and the next miss would compile from scratch. The task cache
+      # otherwise keeps every artifact it ever held, and a PR's would grow the
+      # same way push after push.
+      # A PR runs this after a failed step too: mise caches only a task that
+      # passed, so what a red `check` leaves behind is work the fix would
+      # otherwise redo. A main push keeps its success gate, which an `if`
+      # otherwise drops.
       - id: built
-        if: ${{ inputs.main-push }}
+        if: ${{ (inputs.main-push && success()) || (inputs.verify && !cancelled()) }}
         run: |
           set -o pipefail
           newer() { [ -n "$(find "$1" -newer "$RUNNER_TEMP/check-start" -type f -print -quit 2>/dev/null)" ]; }
@@ -257,6 +275,15 @@ jobs:
         with:
           path: *task-artifacts
           key: *task-artifacts-key
+      # A PR saves the same pruned directory under a key its next push reads.
+      # GitHub scopes a pull-request entry to the PR's merge ref, so no other
+      # ref can see it, and only a PR from this repository writes one. The head
+      # sha gives each push an entry of its own.
+      - if: ${{ inputs.verify && github.event.pull_request.head.repo.full_name == github.repository && !cancelled() && steps.built.outcome == 'success' && steps.task-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *task-artifacts
+          key: mise-task-artifacts-${{ runner.os }}-pull-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
       - if: ${{ inputs.main-push && steps.go-cache.outputs.cache-hit != 'true' && steps.built.outputs.go == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
