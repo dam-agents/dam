@@ -13,6 +13,7 @@ type OnWritten = (position: number) => void;
 const FORMAT_VERSION = 1;
 const READ_CHUNK_BYTES = 64 * 1024;
 const HEADER_MAX_BYTES = 4 * 1024;
+const DEFAULT_MAX_QUEUED_BYTES = 16 * 1024 * 1024;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 
 export interface TranscriptLine {
@@ -39,7 +40,10 @@ export interface TranscriptReadLimits {
  * the format version and the epoch, then every logged line in order, a message's
  * streamed text chunks merged into one line. Writes are queued per session and
  * never throw into the caller: a failed write deletes the file and logs, since a
- * partial file must never be served. Reads go backwards from the end, or from a
+ * partial file must never be served. A session whose writes queue up past
+ * 16 MB, a disk that has stalled or cannot keep up, stops writing and drops its
+ * file the same way, so the live chat never waits on the disk and the runtime's
+ * memory never grows with the backlog. Reads go backwards from the end, or from a
  * position, in fixed-size chunks and stop at the limit, so what a page costs
  * does not grow with the file. A position is a line's byte offset, and a page's
  * oldest position is the cursor for the page before it. Only bytes that end in a
@@ -74,13 +78,16 @@ interface FileState {
   queue: Promise<void>;
   handle: FileHandle | null;
   size: number;
+  queuedBytes: number;
   writable: boolean;
 }
 
 export function createTranscriptFileStore(opts: {
   dir: string;
   log?: (msg: string) => void;
+  maxQueuedBytes?: number;
 }): TranscriptFiles {
+  const maxQueuedBytes = opts.maxQueuedBytes ?? DEFAULT_MAX_QUEUED_BYTES;
   const states = new Map<string, FileState>();
 
   const pathOf = (sessionId: string): string | null =>
@@ -94,6 +101,7 @@ export function createTranscriptFileStore(opts: {
         queue: Promise.resolve(),
         handle: null,
         size: 0,
+        queuedBytes: 0,
         writable: false,
       };
       states.set(sessionId, state);
@@ -130,17 +138,35 @@ export function createTranscriptFileStore(opts: {
     lines: MergedLine<OnWritten>[],
   ) {
     if (lines.length === 0 || !state.writable) return;
+    const data = lines.map(({ line }) => `${line}\n`).join("");
+    const bytes = Buffer.byteLength(data);
+    if (state.queuedBytes + bytes > maxQueuedBytes) {
+      state.writable = false;
+      opts.log?.(
+        `transcript file for ${sessionId} dropped: ${String(state.queuedBytes)} bytes wait for a disk that does not keep up`,
+      );
+      void enqueue(sessionId, state, async () => {
+        await releaseHandle(state);
+        const path = pathOf(sessionId);
+        if (path) await rm(path, { force: true });
+      });
+      return;
+    }
+    state.queuedBytes += bytes;
     void enqueue(sessionId, state, async () => {
-      if (!state.writable || !state.handle) return;
-      const data = lines.map(({ line }) => `${line}\n`).join("");
-      const at = state.size;
-      await state.handle.write(data);
-      let position = at;
-      for (const { line, tags } of lines) {
-        for (const onWritten of tags) onWritten(position);
-        position += Buffer.byteLength(line) + 1;
+      try {
+        if (!state.writable || !state.handle) return;
+        const at = state.size;
+        await state.handle.write(data);
+        let position = at;
+        for (const { line, tags } of lines) {
+          for (const onWritten of tags) onWritten(position);
+          position += Buffer.byteLength(line) + 1;
+        }
+        state.size = position;
+      } finally {
+        state.queuedBytes -= bytes;
       }
-      state.size = position;
     });
   }
 
