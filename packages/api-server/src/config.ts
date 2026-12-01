@@ -317,6 +317,11 @@ const configSchema = z.object({
   slackAppTokenRotation: z.coerce.boolean().default(false),
   telegramBotToken: z.string().nullable().default(null),
   imgbbApiKey: z.string().nullable().default(null),
+  webSearchApiKey: z
+    .string()
+    .nullable()
+    .default(null)
+    .transform((v) => (v == null || v === "" ? null : v)),
   telegramBotUsername: z.string().nullable().default(null),
   e2eEnabled: z.coerce.boolean().default(false),
   // UNIT_BOUNDARY_DESCRIPTION: the pool each owner's VM runner is created at, as the chart sizes it, read before any runner exists to ask. The storage is the claim every machine disk shares; a memory the install does not set leaves the runner sized by the owner's UserBudget alone, whose own absence refuses nothing. The vCPUs every machine gets are 0 when the chart does not say.
@@ -543,6 +548,7 @@ export function loadConfig(): Config {
     slackAppTokenRotation: process.env.SLACK_APP_TOKEN_ROTATION,
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,
     imgbbApiKey: process.env.IMGBB_API_KEY,
+    webSearchApiKey: process.env.WEB_SEARCH_API_KEY,
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME,
     e2eEnabled: process.env.E2E_ENABLED,
     vmPoolStorage: process.env.VM_POOL_STORAGE,

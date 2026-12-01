@@ -328,6 +328,13 @@ spec:
                   name: {{ include "platform.apiserver.secrets.fullname" . }}
                   key: IMGBB_API_KEY
             {{- end }}
+            {{- if dig "webSearch" "apiKey" "" .Values.apiServer }}
+            - name: WEB_SEARCH_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "platform.apiserver.secrets.fullname" . }}
+                  key: WEB_SEARCH_API_KEY
+            {{- end }}
             {{- if .Values.apiServer.telegramBotName }}
             - name: TELEGRAM_BOT_USERNAME
               value: {{ .Values.apiServer.telegramBotName | quote }}
