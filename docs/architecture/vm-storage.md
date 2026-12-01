@@ -1,6 +1,6 @@
 # VM storage
 
-Last verified: 2026-11-11
+Last verified: 2026-12-01
 
 A machine keeps one disk on its owner's [VM runner](vm-runner.md) rather than a volume per mounted path, and an owner's disks all sit on one claim.
 This page owns what that disk holds, what survives a stop, and how the runner keeps the claim from filling.
@@ -95,6 +95,7 @@ A burst past it fills the claim, and every guest's writes then fail as a broken 
 No grant is more than that room, so a write larger than all of it plus the floor a guest may write past its grant is refused whatever the guest has been granted.
 A claim the runner cannot measure grants nothing, so no guest is held to it, and it says so each time it loses the measure and each time it gets it back.
 A guest held below 256 MiB may still write 256 MiB in all, once, until a grant with room comes, so with N agents running the claim can pass 95% by at most N times that.
+Files it deletes meanwhile do not add to that: each grant counts the 256 MiB from no more than what the guest holds when the grant comes.
 The guard explains itself: `/run/storage-guard.txt` in the guest says that the filesystem is sized to the claim's room, how much it holds back besides, that the space is unnamed files PID 1 keeps open under `/system/storage-guard` and no leak, what the agent may still write and what frees room, and the files' directory carries the same name, so the deleted files `lsof +L1` lists lead to it.
 The agent that used it up gets room again once the claim has room, through a grant that holds the floor: when another agent is deleted or frees files, or the storage grows, as the full-home message says; a sleep and wake also gives the floor again, for one more way in to free its own files.
 A write past it fails inside the guest with "no space left on device", which the agent handles and the runner reports as a full home, and the claim stays writable for the owner's other agents.
