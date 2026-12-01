@@ -17,6 +17,7 @@ import {
   AGENT_HOME_DIR,
   AGENT_WORK_DIR,
   STAGED_SKILLS_DIR,
+  FILE_UPLOAD_ROUTE,
   backgroundWorkReportSchema,
   keepMarkRequestSchema,
   type AgentRuntimeContext,
@@ -38,6 +39,7 @@ import { expandHome } from "./core/expand-home.js";
 import { createFilesService } from "./modules/files.js";
 import { composeArtifactApi } from "./modules/artifact-api/compose.js";
 import { composeKbPublish } from "./modules/kb-publish/compose.js";
+import { createFileUploadHandler } from "./modules/file-upload.js";
 import { createImportHandlers, sweepStaging } from "./modules/import/index.js";
 import { composeSkills, resolveGitHubToken } from "./modules/skills/index.js";
 import { createGitCredentialHelperSetup } from "./modules/git/credential-helper.js";
@@ -277,6 +279,9 @@ const sshUpgrade = createSshUpgrade({
 });
 const importHandlers = createImportHandlers(homeDir, workDir, (msg) =>
   process.stderr.write(`[import] ${msg}\n`),
+);
+const fileUpload = createFileUploadHandler(homeDir, (msg) =>
+  process.stderr.write(`[file-upload] ${msg}\n`),
 );
 const artifactTouchReporter = createArtifactTouchReporter({
   client: harnessClient,
@@ -1333,6 +1338,14 @@ const server = http.createServer((req, res) => {
 
   if (req.method === "POST" && req.url === "/api/import") {
     void importHandlers.handleImport(req, res);
+    return;
+  }
+
+  if (
+    req.method === "PUT" &&
+    req.url?.split("?")[0] === FILE_UPLOAD_ROUTE
+  ) {
+    void fileUpload.handleFileUpload(req, res);
     return;
   }
 
