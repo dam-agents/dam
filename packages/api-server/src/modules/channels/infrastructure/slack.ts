@@ -4336,7 +4336,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ctx.channel,
         ctx.slackUserId,
         hasThread ? ctx.threadTs : undefined,
-        "Waking the agent…",
+        agentName
+          ? `Waking *${agentName.replace(/[*<>&]/g, "")}*…`
+          : "Waking the agent…",
         ctx.teamId,
       );
     };
