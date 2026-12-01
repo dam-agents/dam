@@ -1474,29 +1474,28 @@ func otelAccessLogLogger(tc ev, filter ev) ev {
 
 func hcmAccessLog(p bootstrapParams, fileChain, otlpChain, statPrefix string) []any {
 	fileJSON := ev{
-		"service_name":          gatewayOTelServiceName,
-		"agent_id":              p.InstanceID,
-		"start_time":            "%START_TIME%",
-		"method":                "%REQ(:METHOD)%",
-		"authority":             "%REQ(:AUTHORITY)%",
-		"path":                  "%REQ_WITHOUT_QUERY(:PATH)%",
-		"response_code":         "%RESPONSE_CODE%",
-		"response_flags":        "%RESPONSE_FLAGS%",
-		"response_code_details": "%RESPONSE_CODE_DETAILS%",
-		"duration_ms":           "%DURATION%",
-		"response_duration_ms":  "%RESPONSE_DURATION%",
-		"upstream_host":         "%UPSTREAM_HOST%",
-		"upstream_failure":      "%UPSTREAM_TRANSPORT_FAILURE_REASON%",
-		"bytes_received":        "%BYTES_RECEIVED%",
-		"bytes_sent":            "%BYTES_SENT%",
-		"x_request_id":          "%REQ(X-REQUEST-ID)%",
+		"service_name":   gatewayOTelServiceName,
+		"agent_id":       p.InstanceID,
+		"start_time":     "%START_TIME%",
+		"method":         "%REQ(:METHOD)%",
+		"authority":      "%REQ(:AUTHORITY)%",
+		"path":           "%REQ_WITHOUT_QUERY(:PATH)%",
+		"response_code":  "%RESPONSE_CODE%",
+		"response_flags": "%RESPONSE_FLAGS%",
+		"duration_ms":    "%DURATION%",
+		"upstream_host":  "%UPSTREAM_HOST%",
+		"bytes_received": "%BYTES_RECEIVED%",
+		"bytes_sent":     "%BYTES_SENT%",
 	}
 	if fileChain != "" {
 		fileJSON["chain"] = fileChain
 	}
 	if !p.OTel.AccessLogs {
+		fileJSON["response_duration_ms"] = "%RESPONSE_DURATION%"
+		fileJSON["upstream_local_address"] = "%UPSTREAM_LOCAL_ADDRESS%"
 		return []any{fileAccessLog(fileJSON, nil, true)}
 	}
+	fileJSON["x_request_id"] = "%REQ(X-REQUEST-ID)%"
 	attrs := []any{
 		alAttr("chain", otlpChain),
 		alAttr("method", "%REQ(:METHOD)%"),

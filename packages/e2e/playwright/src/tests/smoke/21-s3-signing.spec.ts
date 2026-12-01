@@ -24,11 +24,16 @@ type EchoedHeaders = Record<string, string>;
 type Answer =
   | { kind: "answered"; headers: EchoedHeaders }
   | { kind: "status"; status: number }
+  | { kind: "unreadable" }
   | { kind: "failed"; error: string };
 
 type Echo = Answer & { seconds: number };
 
-const fetches: { startedAt: string; seconds: number; outcome: string }[] = [];
+const fetches: {
+  startedAt: string;
+  seconds: number | null;
+  outcome: string;
+}[] = [];
 
 test.afterEach(async () => {
   await test.info().attach("fetches.json", {
@@ -54,6 +59,27 @@ function signedWith(keyId: string): RegExp {
   );
 }
 
+function keyIdOf(authorization: string): string | undefined {
+  return /^AWS4-HMAC-SHA256 Credential=([^/,\s]+)\//.exec(authorization)?.[1];
+}
+
+function headersOf(body: string): EchoedHeaders | undefined {
+  let echoed: unknown;
+  try {
+    echoed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  const headers = (echoed as { headers?: unknown } | null)?.headers;
+  if (typeof headers !== "object" || headers === null) return undefined;
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, values]) => [
+      name.toLowerCase(),
+      Array.isArray(values) ? values.join(", ") : String(values),
+    ]),
+  );
+}
+
 async function requestEcho(
   api: ApiClient,
   agentId: string,
@@ -73,21 +99,29 @@ async function requestEcho(
     };
   }
   if (answer.status !== 200) return { kind: "status", status: answer.status };
-  let echoed: { headers?: Record<string, string[]> };
-  try {
-    echoed = JSON.parse(answer.body) as typeof echoed;
-  } catch {
-    return { kind: "status", status: answer.status };
+  const echoed = headersOf(answer.body);
+  return echoed
+    ? { kind: "answered", headers: echoed }
+    : { kind: "unreadable" };
+}
+
+function summarize(answer: Answer): string {
+  switch (answer.kind) {
+    case "failed":
+      return `no answer: ${answer.error}`;
+    case "status":
+      return `status ${answer.status}`;
+    case "unreadable":
+      return "status 200 with a body the spec cannot read";
+    case "answered": {
+      const authorization = answer.headers.authorization;
+      if (authorization === undefined) return "no signature";
+      const keyId = keyIdOf(authorization);
+      return keyId === undefined
+        ? "not a SigV4 signature"
+        : `signed with ${keyId}`;
+    }
   }
-  return {
-    kind: "answered",
-    headers: Object.fromEntries(
-      Object.entries(echoed.headers ?? {}).map(([name, values]) => [
-        name.toLowerCase(),
-        values.join(", "),
-      ]),
-    ),
-  };
 }
 
 async function fetchEcho(
@@ -96,20 +130,19 @@ async function fetchEcho(
   headers: Record<string, string>,
 ): Promise<Echo> {
   const started = new Date();
+  const record = {
+    startedAt: started.toISOString(),
+    seconds: null as number | null,
+    outcome: "still waiting when the test ended",
+  };
+  fetches.push(record);
   const answer = await requestEcho(api, agentId, headers);
   const seconds = (Date.now() - started.getTime()) / 1000;
-  const outcome =
-    answer.kind === "failed"
-      ? `no answer: ${answer.error}`
-      : answer.kind === "status"
-        ? `status ${answer.status}`
-        : answer.headers.authorization === undefined
-          ? "no signature"
-          : `signed with ${answer.headers.authorization.match(/Credential=([^/]+)\//)?.[1]}`;
-  fetches.push({ startedAt: started.toISOString(), seconds, outcome });
+  record.seconds = seconds;
+  record.outcome = summarize(answer);
   if (seconds >= 5)
     console.log(
-      `[21-s3-signing] a fetch started at ${started.toISOString()} took ${seconds.toFixed(1)} s: ${outcome}`,
+      `[21-s3-signing] a fetch started at ${record.startedAt} took ${seconds.toFixed(1)} s: ${record.outcome}`,
     );
   return { ...answer, seconds };
 }
@@ -119,16 +152,20 @@ function describeEcho(echo: Echo, keyId: string): string {
     case "failed":
       return `no answer after ${echo.seconds.toFixed(1)} s: ${echo.error}`;
     case "status":
-      return echo.status === 200
-        ? "the echo answered status 200 with a body that is not JSON"
-        : `the echo answered status ${echo.status}`;
+      return `the echo answered status ${echo.status}`;
+    case "unreadable":
+      return "the echo answered status 200 with a body that holds no headers the spec can read";
     case "answered": {
       const authorization = echo.headers.authorization;
       if (authorization === undefined)
         return "the echo answered, but the request it saw carried no signature";
-      return signedWith(keyId).test(authorization)
-        ? authorization
-        : `signed with another key ID than ${keyId}: ${authorization}`;
+      if (signedWith(keyId).test(authorization)) return authorization;
+      const seen = keyIdOf(authorization);
+      if (seen === undefined)
+        return `the request carried an authorization that is not a SigV4 signature: ${authorization}`;
+      return seen === keyId
+        ? `signed with ${keyId}, but the signature is malformed: ${authorization}`
+        : `signed with ${seen}, not ${keyId}: ${authorization}`;
     }
   }
 }

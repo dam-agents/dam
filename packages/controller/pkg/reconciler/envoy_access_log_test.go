@@ -11,23 +11,21 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// TEST_OVERVIEW: an install can have every agent gateway write one JSON line per request to its stdout, with no OTel exporter; the e2e lanes do, so a failed run shows where a request stalled. The line must never carry a credential: it reads no header value but the method, the authority and the request ID, and the path without its query, where a presigned signature would sit.
+// TEST_OVERVIEW: an install can have every agent gateway write one JSON line per request to its stdout, with no OTel exporter; the e2e lanes do, so a failed run shows where a request stalled. The line must never carry a credential: it reads no header value but the method and the authority, and the path without its query, where a presigned signature would sit. It leaves out `x-request-id`, which a Connection may name as the header its credential is injected into, and Envoy's free-text failure details, which can quote an upstream certificate's names.
 
 var accessLogOperators = map[string]bool{
-	"%START_TIME%":                        true,
-	"%REQ(:METHOD)%":                      true,
-	"%REQ(:AUTHORITY)%":                   true,
-	"%REQ_WITHOUT_QUERY(:PATH)%":          true,
-	"%RESPONSE_CODE%":                     true,
-	"%RESPONSE_FLAGS%":                    true,
-	"%RESPONSE_CODE_DETAILS%":             true,
-	"%DURATION%":                          true,
-	"%RESPONSE_DURATION%":                 true,
-	"%UPSTREAM_HOST%":                     true,
-	"%UPSTREAM_TRANSPORT_FAILURE_REASON%": true,
-	"%BYTES_RECEIVED%":                    true,
-	"%BYTES_SENT%":                        true,
-	"%REQ(X-REQUEST-ID)%":                 true,
+	"%START_TIME%":               true,
+	"%REQ(:METHOD)%":             true,
+	"%REQ(:AUTHORITY)%":          true,
+	"%REQ_WITHOUT_QUERY(:PATH)%": true,
+	"%RESPONSE_CODE%":            true,
+	"%RESPONSE_FLAGS%":           true,
+	"%DURATION%":                 true,
+	"%RESPONSE_DURATION%":        true,
+	"%UPSTREAM_HOST%":            true,
+	"%UPSTREAM_LOCAL_ADDRESS%":   true,
+	"%BYTES_RECEIVED%":           true,
+	"%BYTES_SENT%":               true,
 }
 
 var commandOperator = regexp.MustCompile(`%[A-Z_]+(\([^)]*\))?%`)
@@ -115,4 +113,16 @@ func TestGatewayAccessLog_TurningItOnOrOffRollsAnAgentGateway(t *testing.T) {
 		envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{}),
 		envoyGatewayRev(&on, nil, nil, gatewayChoices{}),
 		"an agent gateway's listeners are in its bootstrap, which Envoy reads only when the pod starts")
+}
+
+func TestGatewayAccessLog_AnInstallWithAnExporterKeepsItsLineAsItWas(t *testing.T) {
+	cfg := *otelCfg(testOTLPEndpoint)
+	cfg.GatewayAccessLog = true
+
+	got, err := renderEnvoyBootstrap("agent-7", "", &cfg, []envoyHostChain{credentialedChain("platform-conn-github", "api.github.com")}, false)
+	require.NoError(t, err)
+
+	assert.Contains(t, got, "x_request_id: '%REQ(X-REQUEST-ID)%'")
+	assert.NotContains(t, got, "RESPONSE_DURATION", "the flag adds nothing to a line an exporter-enabled install already writes")
+	assert.NotContains(t, got, "UPSTREAM_LOCAL_ADDRESS")
 }

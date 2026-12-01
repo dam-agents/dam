@@ -93,6 +93,7 @@ An Environment has 4 vCPUs and boots agent machines nested two levels deep, so `
 A CI runner and its cluster are gone once the job ends, so a failure has to explain itself in the job's own record.
 A tRPC call a spec makes that fails names its procedure, its HTTP status and the answer it got, because the api-server redacts an internal error to "internal server error" and the spec's stack names no call.
 A failed run dumps the cluster's state into the job log, with every error line the api-server logged during the suite, since the server side of a 500 is there and nowhere else.
-The job log keeps only the last 200 lines of each pod, which the controller writes in seconds, so a failed run also writes the whole logs of the controller, the api-server, every pod of the agent namespace and ztunnel, timestamped, into the report artifact under `test-results/cluster-logs/`.
-Each container's log is capped at 50000 lines, and a failed lane adds about 5 to 10 MB of text, 1 to 2 MB zipped.
-The e2e install turns on each gateway's access log (`controller.gatewayAccessLog`), so those logs show where a request stalled: at its upstream, at a connect that failed, or at a client that gave up first.
+The job log keeps only the last 200 lines of each pod, which the controller writes in seconds, so a failed run also writes the whole logs of the controller, the api-server, every pod of the agent namespace and ztunnel into the report artifact under `test-results/cluster-logs/`: one file per container, timestamped, at most 50000 lines each.
+A failed lane adds about 5 to 10 MB of text, 1 to 2 MB zipped.
+The e2e install turns on each gateway's access log (`controller.gatewayAccessLog`), which writes a line when a request ends, also when its client gave up.
+Those lines are evidence of how a request ended, not a trace of where it waited: an empty upstream local address says no upstream connection was made, an empty response duration says no upstream byte came back, and a request that never reached the gateway's HTTP layer leaves no line at all.
