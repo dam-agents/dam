@@ -688,8 +688,6 @@ const {
   leaseIdleMs: config.LEASE_IDLE_MS,
   log: (msg) => process.stderr.write(`[acp] ${msg}\n`),
 });
-for (const { sessionId } of activeTurns.leftovers())
-  void transcriptFiles.remove(sessionId);
 
 sessionChoiceOf = (sessionId) => acpRuntime.sessionChoice(sessionId);
 isRuntimeSession = (sessionId) => sessionMetadata.get(sessionId) !== undefined;
@@ -1557,6 +1555,7 @@ function gracefulShutdown(signal: string): void {
   browser.close();
   activeTurns.markStopped();
   acpRuntime.shutdown();
+  void transcriptFiles.closeAll();
   void modelCallExporter.stop();
   setTimeout(() => process.exit(0), 3_000).unref();
 }

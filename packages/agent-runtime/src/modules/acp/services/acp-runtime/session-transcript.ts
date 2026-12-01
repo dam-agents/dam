@@ -321,14 +321,15 @@ export function createSessionTranscript(
     return seq;
   }
 
-  function floorOf(log: SessionLog): string | null {
+  function floorOf(sessionId: string, log: SessionLog): string | null {
     if (log.before !== null) return log.before;
-    const position = log.spilled ? log.entries[0]?.filePos : undefined;
+    if (!log.spilled || deps.files?.isWritable(sessionId) !== true) return null;
+    const position = log.entries[0]?.filePos;
     return position === undefined ? null : `${FILE_CURSOR}${position}`;
   }
 
-  function olderThanLog(log: SessionLog): ReplayClip {
-    const floor = floorOf(log);
+  function olderThanLog(sessionId: string, log: SessionLog): ReplayClip {
+    const floor = floorOf(sessionId, log);
     return floor === null
       ? { clipped: log.truncated || log.spilled }
       : {
@@ -429,7 +430,7 @@ export function createSessionTranscript(
           older: encodePageCursor(log.generation, pending[0]!.seq),
         };
       }
-      return olderThanLog(log);
+      return olderThanLog(sessionId, log);
     },
 
     replayPage(channel, sessionId, cursor, opts) {
@@ -441,7 +442,8 @@ export function createSessionTranscript(
       const older = log.entries.filter((entry) => entry.seq < decoded.seq);
       const page = older.slice(tailStart(older, deps.replayTailEvents));
       const first = page[0];
-      if (first === undefined) return { ok: true, clip: olderThanLog(log) };
+      if (first === undefined)
+        return { ok: true, clip: olderThanLog(sessionId, log) };
       for (const entry of page) {
         if (!channel.isOpen()) break;
         channel.send(
@@ -459,7 +461,7 @@ export function createSessionTranscript(
           },
         };
       }
-      return { ok: true, clip: olderThanLog(log) };
+      return { ok: true, clip: olderThanLog(sessionId, log) };
     },
 
     continuesBefore(sessionId, before) {
@@ -469,7 +471,7 @@ export function createSessionTranscript(
 
     historyStart(sessionId) {
       const log = sessionLogs.get(sessionId);
-      return log ? floorOf(log) : null;
+      return log ? floorOf(sessionId, log) : null;
     },
 
     historyBefore(sessionId, cursor) {

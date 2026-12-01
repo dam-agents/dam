@@ -13,7 +13,7 @@ type OnWritten = (position: number) => void;
 const FORMAT_VERSION = 1;
 const READ_CHUNK_BYTES = 64 * 1024;
 const HEADER_MAX_BYTES = 4 * 1024;
-const DEFAULT_MAX_QUEUED_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_QUEUED_BYTES = 4 * 1024 * 1024;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 
 export interface TranscriptLine {
@@ -41,7 +41,7 @@ export interface TranscriptReadLimits {
  * streamed text chunks merged into one line. Writes are queued per session and
  * never throw into the caller: a failed write deletes the file and logs, since a
  * partial file must never be served. A session whose writes queue up past
- * 16 MB, a disk that has stalled or cannot keep up, stops writing and drops its
+ * 4 MB, a disk that has stalled or cannot keep up, stops writing and drops its
  * file the same way, so the live chat never waits on the disk and the runtime's
  * memory never grows with the backlog. Reads go backwards from the end, or from a
  * position, in fixed-size chunks and stop at the limit, so what a page costs
@@ -60,6 +60,7 @@ export interface TranscriptFiles {
   flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
   close(sessionId: string): Promise<void>;
   closeAll(): Promise<void>;
+  isWritable(sessionId: string): boolean;
   remove(sessionId: string): Promise<void>;
   readTail(
     sessionId: string,
@@ -284,7 +285,10 @@ export function createTranscriptFileStore(opts: {
     const state = states.get(sessionId);
     if (!state) return;
     writeLines(sessionId, state, state.merger.flush());
-    await enqueue(sessionId, state, () => releaseHandle(state));
+    await enqueue(sessionId, state, async () => {
+      await state.handle?.sync();
+      await releaseHandle(state);
+    });
   }
 
   return {
@@ -346,6 +350,10 @@ export function createTranscriptFileStore(opts: {
     },
 
     close,
+
+    isWritable(sessionId) {
+      return states.get(sessionId)?.writable === true;
+    },
 
     async closeAll() {
       await Promise.all([...states.keys()].map((id) => close(id)));

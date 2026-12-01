@@ -27,7 +27,8 @@ The file is a **validated cache, never the authority**: when the runtime cannot 
 - A line's position is its byte offset in the file, so a cursor survives a restart and an eviction from memory.
 - A page costs a bounded read from the end or from a position, never a parse of the whole file.
 - A file starts over, under a new epoch, whenever the log is rebuilt.
-- The runtime decides a file is stale only from what it sees: a turn that a restart interrupted, a terminal that runs the conversation, a failed write, or a person asking to reload.
+- The runtime drops a file only when it knows the file is wrong or incomplete: a failed write or a disk that cannot keep up, a rewind, a fill from a provider's window, or a person asking to reload.
+  A restart mid-turn keeps the file: a clean stop flushes it, and a hard kill loses at most the end of the one message that was streaming.
 - The file goes with its Session and with the Agent; it has no byte cap.
 - The harness's own store is unchanged and stays the source for a rebuild, for the model's context and for a rewind's cut.
 
