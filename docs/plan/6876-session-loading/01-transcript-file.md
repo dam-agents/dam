@@ -12,9 +12,13 @@ It also records the decision (ADR-138) and updates the glossary.
 
 Apply `/typescript-engineering`.
 
-1. **ADR** with the `/adr` skill: `docs/adrs/138-transcript-file.md` (take the next free number if 138 is gone), amending ADR-026: the Session Transcript gets a durable copy per session; the file is a validated cache, never the authority; rebuild through the existing path; why not per-harness readers (drift from adapters, compaction) and why not Redis (ADR-036's truth-path rule; history stays on the agent's disk). Run `mise run //docs:fix:adr-index`.
+1. **ADR** with the `/adr` skill: `docs/adrs/138-transcript-file.md` (take the next free number if 138 is gone), amending ADR-026: the Session Transcript gets a durable copy per session; the file is a validated cache, never the authority; rebuild through the existing path; why not per-harness readers (drift from adapters, compaction) and why not Redis (ADR-036's truth-path rule; history stays on the agent's disk).
+   Run `mise run //docs:fix:adr-index`.
 2. **Glossary** (`docs/ubiquitous-language.md`): rewrite **Session Transcript** (in-memory window + transcript file; drop "not saved to disk"), add **Transcript File**, keep "this term never means the harness's own history".
-3. **Domain** `packages/agent-runtime/src/modules/acp/domain/transcript-merge.ts`: a pure merger. Input: logged lines in order. Output: lines to write, merging consecutive same-kind, same-`messageId` chunk lines (`agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`) into one, keeping the first line's `_meta.platform` (its `at` is the message's start); `flush()` emits what is buffered. Every other line passes through unchanged.
+3. **Domain** `packages/agent-runtime/src/modules/acp/domain/transcript-merge.ts`: a pure merger.
+   Input: logged lines in order.
+   Output: lines to write, merging consecutive same-kind, same-`messageId` chunk lines (`agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`) into one, keeping the first line's `_meta.platform` (its `at` is the message's start); `flush()` emits what is buffered.
+   Every other line passes through unchanged.
 4. **Infrastructure** `packages/agent-runtime/src/modules/acp/infrastructure/transcript-file-store.ts`, behind a port `TranscriptFiles` the services use:
    - `open(sessionId)`: creates `<stateDir>/transcripts/<sessionId>.jsonl` with the header line (`v: 1`, a new `epoch`), or opens an existing valid one; returns `{ epoch }`.
    - `append(sessionId, line)` → the position the line will start at (merging through step 3; a buffered chunk's position is the position of its merged line).
@@ -24,9 +28,12 @@ Apply `/typescript-engineering`.
    - `remove(sessionId)`, `invalidate(sessionId, cause)` (deletes, logs a warning).
    - A write error invalidates the file and never throws into the transcript.
    - A file whose header does not parse or whose `v` is unknown reads as absent.
-5. **Wire it** in `session-transcript.ts`: every path that appends to the in-memory log (`append`, `appendEcho`, `appendReplay` → `appendToLog`) also appends to the store, and `forget` flushes. The in-memory behaviour does not change in this slice. Inject the store through `SessionTranscriptDeps` (optional, so existing unit tests keep constructing it without one) and construct it in `compose.ts` with `stateDir` from `server.ts`.
+5. **Wire it** in `session-transcript.ts`: every path that appends to the in-memory log (`append`, `appendEcho`, `appendReplay` → `appendToLog`) also appends to the store, and `forget` flushes.
+   The in-memory behaviour does not change in this slice.
+   Inject the store through `SessionTranscriptDeps` (optional, so existing unit tests keep constructing it without one) and construct it in `compose.ts` with `stateDir` from `server.ts`.
 6. **Flush points** in `acp-runtime.ts`: `flush({ sync: true })` where the turn ends (`buildPlatformTurnEndedNotification` / `finishRun` paths) and where a session closes.
-7. **Delete with the Session**: where `acp-runtime.ts` tears down a deleted session (the block that calls `transcript.forget` after `session/close`, around `forgetSession`), call `remove`. A `resetSession` does **not** remove it in this slice (slice 03 decides the cut).
+7. **Delete with the Session**: where `acp-runtime.ts` tears down a deleted session (the block that calls `transcript.forget` after `session/close`, around `forgetSession`), call `remove`.
+   A `resetSession` does **not** remove it in this slice (slice 03 decides the cut).
 8. **The one prescribed test** (exception: "open time does not grow with transcript size" has no other deterministic check): `packages/agent-runtime/src/modules/acp/infrastructure/__tests__/transcript-file-store.test.ts` — write a small file (1 MB) and a large one (100 MB of lines, a few with 1 MB base64 payloads), `readTail` 200 lines from each, assert `bytesRead` of both is within the same bound (lines read + one chunk), and that `readBefore` pages joined back to the start equal the whole file.
 
 ## Acceptance criteria

@@ -12,10 +12,13 @@ agent-runtime has no tracer of its own; the api-server's relay spans from #6478 
 
 Apply `/typescript-engineering`.
 
-1. **Report** in `session-bootstrap.ts` / `session-transcript.ts`: every `session/load` answer and every `sessions.history` answer carries `_meta.platform.history = { source: "memory" | "file" | "provider" | "harness", readMs, bytesRead? }` (`bytesRead` from slice 01's reads). Add the schema to the platform meta in `packages/agent-runtime-api` (where `_meta.platform` of the load answer is declared, next to `clipped` / `forks` / `steering`).
-2. **Record** in `packages/api-server/src/modules/…/relay-spans.ts` (from #6478): on the `relay.request` span of a `session/load` or `sessions.history`, set `history.source`, `history.read_ms`, `history.bytes_read` from the answer. #6478 matches answers by their JSON head only so a large answer is never parsed; read `_meta.platform.history` the same way (put it early in the answer's `_meta`), never by parsing the whole frame.
+1. **Report** in `session-bootstrap.ts` / `session-transcript.ts`: every `session/load` answer and every `sessions.history` answer carries `_meta.platform.history = { source: "memory" | "file" | "provider" | "harness", readMs, bytesRead? }` (`bytesRead` from slice 01's reads).
+   Add the schema to the platform meta in `packages/agent-runtime-api` (where `_meta.platform` of the load answer is declared, next to `clipped` / `forks` / `steering`).
+2. **Record** in `packages/api-server/src/modules/…/relay-spans.ts` (from #6478): on the `relay.request` span of a `session/load` or `sessions.history`, set `history.source`, `history.read_ms`, `history.bytes_read` from the answer.
+   #6478 matches answers by their JSON head only so a large answer is never parsed; read `_meta.platform.history` the same way (put it early in the answer's `_meta`), never by parsing the whole frame.
 3. **Docs**, per `docs/guidelines/documentation-guidelines.md`, with `Last verified:` updated:
-   - `docs/architecture/sessions.md` → **Session inside the machine**: the loading path, one place: warm (memory), cold (file tail), stale or missing (rebuild through provider, else harness), paging (memory, then file, then provider for a partial file), the first prompt rehydrating the harness, what makes a file stale, rewind cutting the file, Reload history. Replace the sentences slices 01–03 made untrue (the 2 MB "eviction floor", "Cursors die with the log", the reset refill).
+   - `docs/architecture/sessions.md` → **Session inside the machine**: the loading path, one place: warm (memory), cold (file tail), stale or missing (rebuild through provider, else harness), paging (memory, then file, then provider for a partial file), the first prompt rehydrating the harness, what makes a file stale, rewind cutting the file, Reload history.
+     Replace the sentences slices 01–03 made untrue (the 2 MB "eviction floor", "Cursors die with the log", the reset refill).
    - `docs/architecture/persistence.md` → the `.platform/` list: the transcripts directory, what it holds, no byte cap, goes with its Session.
    - `docs/architecture/observability.md` → Relay traces: the `history.*` attributes.
 4. Run the `/doc-drift` skill on the branch and fix what it reports.
