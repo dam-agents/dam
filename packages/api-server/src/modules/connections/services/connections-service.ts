@@ -1979,7 +1979,7 @@ export function createConnectionsService(deps: {
       },
     });
     for (const c of removed) {
-      if (c.isParent || deriveStatus(c) === "pending") continue;
+      if (c.parentId || deriveStatus(c) === "pending") continue;
       emit({
         type: EventType.ConnectionRemoved,
         actorSub: deps.ownerId,
@@ -3537,7 +3537,7 @@ export function createConnectionsService(deps: {
         result: "success",
         detail: { templateId: template.id, authKind: built.auth.kind },
       });
-      if (built.auth.kind !== "oauth" && !isParent) {
+      if (built.auth.kind !== "oauth") {
         emit({
           type: EventType.ConnectionCreated,
           actorSub: deps.ownerId,

@@ -1,6 +1,7 @@
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import crypto from "node:crypto";
 import { describe, it, expect } from "vitest";
+import { type DomainEvent, events$, EventType } from "../../events.js";
 import type { Connection, ConnectionAuthConfig } from "api-server-api";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
@@ -791,5 +792,35 @@ describe("github-app connections made from one installation", () => {
     const { svc } = makeService();
     const parentId = await svc.createFromTemplate(createInput());
     await expect(svc.validateGrantSet([parentId])).resolves.not.toThrow();
+  });
+});
+
+describe("github-app connection activity", () => {
+  // TEST_SCENARIO: an installation is what the owner connects, so the installation raises the connect and remove events that the activity log, the usage metrics and the getting-started tasks count. A connection an earlier release made from it raises neither when it goes, its own or with the installation, so the conversion of one into a grant, and the removal of a converted account, are never counted as two removals.
+  it("raises the events for the installation and none for a connection made from it", async () => {
+    const seen: DomainEvent[] = [];
+    const sub = events$().subscribe((e) => {
+      if (
+        e.type === EventType.ConnectionCreated ||
+        e.type === EventType.ConnectionRemoved
+      )
+        seen.push(e);
+    });
+    try {
+      const { svc, leftOver } = makeService();
+      const id = await svc.createFromTemplate(createInput());
+      const left = await leftOver();
+      await svc.deleteConnection(left);
+      await leftOver({ repositories: ["api"] }, 3);
+      await svc.deleteConnection(id);
+      expect(
+        seen.map((e) => [e.type, "connectionKey" in e && e.connectionKey]),
+      ).toEqual([
+        [EventType.ConnectionCreated, id],
+        [EventType.ConnectionRemoved, id],
+      ]);
+    } finally {
+      sub.unsubscribe();
+    }
   });
 });

@@ -6,6 +6,7 @@ import type {
   SecretRef,
 } from "api-server-api";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
+import { type DomainEvent, events$, EventType } from "../../events.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -1119,6 +1120,32 @@ describe("GitHub sign-in — signing in again", () => {
     });
     return { flow, rows, ...secrets };
   }
+
+  // TEST_SCENARIO: the first sign-in is when the owner connects GitHub, so the sign-in raises the connect event the activity log, the usage metrics and the getting-started tasks count; signing in again raises none.
+  it("raises the connect event at the first sign-in, and not when signing in again", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ login: "octocat", id: 1, name: null, email: null }),
+    );
+    const seen: DomainEvent[] = [];
+    const sub = events$().subscribe((e) => {
+      if (e.type === EventType.ConnectionCreated) seen.push(e);
+    });
+    try {
+      const fresh = signIn();
+      const auth = { ...(fresh.auth as OAuthAuth) };
+      delete auth.connectedAt;
+      delete auth.expiresAt;
+      await makeFlow([{ ...fresh, auth }]).flow.completeOAuth("s", "code");
+      await makeFlow([signIn()]).flow.completeOAuth("s", "code");
+      expect(
+        seen.map(
+          (e) => e.type === EventType.ConnectionCreated && e.connectionKey,
+        ),
+      ).toEqual(["conn-signin"]);
+    } finally {
+      sub.unsubscribe();
+    }
+  });
 
   // TEST_SCENARIO: signing in again lands the new tokens on the sign-in alone, never as an injection of the sign-in, and gives each connection made from it a token from the new user token.
   it("stores the new tokens at rest and renews the connections made from it", async () => {
