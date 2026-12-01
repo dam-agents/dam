@@ -96,4 +96,14 @@ describe("the Web search control card while the control is off", () => {
     expect(failed).toContain("Couldn&#x27;t load the web search rule");
     expect(failed).toContain("Retry");
   });
+
+  // TEST_SCENARIO: Codex's built-in search cannot wait for an approval, so the gateway refuses it and Codex starts without it. An owner of a Codex agent learns before turning the switch that the agent then has no web search.
+  it("says that a Codex agent has no web search while the control is on", () => {
+    const html = render(null);
+    expect(html).toContain("Codex&#x27;s built-in web search");
+    expect(html).toContain("so it is refused");
+    expect(html).toContain(
+      "Codex starts with its web search off and has none while this is on",
+    );
+  });
 });

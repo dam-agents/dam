@@ -4,5 +4,6 @@ export const WEB_SEARCH_FOLLOW_UP_QUERIES = 2;
 export const WEB_SEARCH_HARNESSES_COVERED =
   "Claude Code, and any harness that searches through the Messages API, on an Anthropic key, the Claude subscription or IBM LiteLLM";
 
-export const WEB_SEARCH_HARNESSES_NOT_COVERED =
-  "Codex's built-in web search and search through Chat Completions";
+// UNIT_BOUNDARY_DESCRIPTION: the searches the control cannot hold, because the provider runs them inside its reply to a normal model call. The gateway refuses a model call that asks for one, and Codex, which asks in every call, starts with its built-in search off.
+export const WEB_SEARCH_HARNESSES_REFUSED =
+  "A search that a model provider runs inside its reply, as Codex's built-in web search is,";
