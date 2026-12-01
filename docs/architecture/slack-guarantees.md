@@ -1,6 +1,6 @@
 # Slack: what is guaranteed, what is the agent's call, what depends on setup
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 Companion to [channels](channels.md), [channel-turns](channel-turns.md), [slack-threads](slack-threads.md), [slack-channel-history](slack-channel-history.md) and [slack-edits](slack-edits.md).
 Those pages own the mechanics; this one states, for each thing an agent does in Slack, whether the outcome is guaranteed, the agent's judgement, or dependent on setup.
@@ -41,7 +41,7 @@ It is also what lets a person connect an Agent to a conversation from the platfo
 Every connect, in-chat or from the UI or CLI, posts one notice in the conversation that tags the person who connected the Agent, its owner; a 1:1 DM's notice names no one.
 The notice gives the words that reach the new Agent, and names the default Agent when that is another Agent.
 A 1:1 DM's notice names no command: its one reader connected the Agent from the UI or CLI, and Slack runs no slash command in the app's own DM, where agent view makes every chat a thread.
-`/dam who` needs no link: anyone in the conversation sees its Agents with each owner's Slack tag, or display name when the owner has no link in that workspace, and `/dam default` with no name shows the same list.
+`/dam who` needs no link: anyone in the conversation sees its Agents, the default first, with each owner's Slack tag, or display name when the owner has no link in that workspace, and `/dam default` with no name shows the same list.
 Each line also says whether the Agent is the default, whether it reads every message, whether it can read the conversation's history, the mention that reaches it, and the description its owner set.
 `/dam` with no text answers with a private menu, an ephemeral message that offers the commands as buttons and leaves out the ones the person may not use ([slack-commands](slack-commands.md)).
 Commands run only from `/dam`: a mention always reaches an Agent, even `@DAM whisper …`, which opens no whisper.
@@ -59,7 +59,7 @@ Two paths, both by tool call; plain assistant text is never posted.
   `send_channel_message` is `post`'s old name, kept for one release.
   `reply`, `post` and `start_thread` take an optional [Channel Card](channel-cards.md) of Slack Block Kit blocks, whose rules `describe_blocks` lists on request.
   Every post carries a footer naming the Agent and linking to the session that wrote it.
-  In a channel or a group DM the footer also names `/dam`, which shows every Agent there and the whisper; a 1:1 DM and a private answer to a whisper leave it out.
+  On an Agent's first `reply` under a person's top-level message in a channel or a group DM, the footer also names `/dam`, which shows every Agent there and the whisper; its later posts, `post`, `start_thread`, a 1:1 DM and an answer to a whisper leave it out ([slack-commands](slack-commands.md#how-people-find-the-menu)).
   The owner removes one with `/dam delete <message link> [reason]`: confirmation dialog, post and files go, the agent's session is told.
 - **As the owner**, through Slack's own MCP server, when the Agent's tool access on the owner's Slack Account Connection lets it post, at once or once someone approves the post.
   Posts carry no footer, `/dam delete` doesn't apply, and the platform doesn't see them (§2).
@@ -111,11 +111,11 @@ flowchart TD
 
 ### 1.3 1:1 DM with the bot
 
-| Situation                     | What happens                                               | Drawback                                |
-| ----------------------------- | ---------------------------------------------------------- | --------------------------------------- |
-| Send a message                | A turn, no tag needed (`@DAM` here is plain text)          | none                                    |
-| Send several messages quickly | Merged into one turn (0.4 to 2.4 s quiet period, up to 20) | The agent may fold them into one answer |
-| Message a DM nobody bound     | Ephemeral pointing at `/dam bind`                          | none                                    |
+| Situation                     | What happens                                                                                                                                                           | Drawback                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Send a message                | A turn, no tag needed (`@DAM` here is plain text)                                                                                                                      | none                                                       |
+| Send several messages quickly | Merged into one turn (0.4 to 2.4 s quiet period, up to 20)                                                                                                             | The agent may fold them into one answer                    |
+| Message a DM nobody bound     | The DM Bridge pairs and answers a person it can prove; anyone else gets an ephemeral **Get started** button, and their assistant answers the message after the sign-in | The message waits at most 10 minutes, the newest five kept |
 
 ### 1.4 Group DM
 

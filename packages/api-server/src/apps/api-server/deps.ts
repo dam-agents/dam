@@ -46,6 +46,7 @@ import type {
 } from "../../modules/approvals/compose.js";
 import type { ChannelManager } from "../../modules/channels/services/channel-manager.js";
 import type { IdentityLinkService } from "../../modules/channels/services/identity-link-service.js";
+import type { SlackDmBridgeService } from "../../modules/channels/services/slack-dm-bridge-service.js";
 import type { SlackOAuthPending } from "../../modules/channels/infrastructure/slack.js";
 import type {
   TelegramBindFlowStore,
@@ -97,6 +98,7 @@ export interface ApiServerDeps {
   assistantFirstResultLock: XactTxLock;
   channelManager: ChannelManager;
   identityLinkService: IdentityLinkService;
+  slackDm: SlackDmBridgeService;
   pendingSlackOAuthFlows: TtlStore<SlackOAuthPending>;
   pendingTelegramOAuthFlows: TtlStore<TelegramOAuthPending>;
   pendingSlackInstalls: TtlStore<SlackInstallPending>;

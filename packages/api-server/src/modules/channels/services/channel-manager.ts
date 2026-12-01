@@ -174,6 +174,14 @@ export interface ChannelManager {
   slackGrantedScopes(teamId: string): Promise<string[] | null>;
   placeOwnerRequest(approvalId: string): Promise<{ placed: number }>;
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the assistant just connected to a person's DM
+   *  by their Slack sign-in greets them there and answers what they wrote
+   *  before signing in. */
+  slackWelcome(
+    agentId: string,
+    teamId: string,
+    dmChannelId: string,
+  ): Promise<void>;
   settleOwnerRequest(approvalId: string): Promise<void>;
   ownerRequestSweep(): Promise<void>;
   ownerRequestAgentDeleted(agentId: string): Promise<void>;
@@ -248,6 +256,7 @@ const METHOD_NAMES = [
   "slackGrantedScopes",
   "placeOwnerRequest",
   "ownerRequestWaitChanged",
+  "slackWelcome",
   "settleOwnerRequest",
   "ownerRequestSweep",
   "ownerRequestAgentDeleted",
@@ -328,6 +337,7 @@ const rpcArgSchemas: Record<ChannelRpcRequest["method"], z.ZodTypeAny> = {
   slackGrantedScopes: z.tuple([z.string()]),
   placeOwnerRequest: z.tuple([z.string()]),
   ownerRequestWaitChanged: z.tuple([z.string()]),
+  slackWelcome: z.tuple([z.string(), z.string(), z.string()]),
   settleOwnerRequest: z.tuple([z.string()]),
   ownerRequestSweep: z.tuple([]),
   ownerRequestAgentDeleted: z.tuple([z.string()]),
@@ -423,6 +433,7 @@ const rpcResponseSchemas: Record<ChannelRpcRequest["method"], z.ZodTypeAny> = {
   slackGrantedScopes: z.array(z.string()).nullable(),
   placeOwnerRequest: z.object({ placed: z.number() }),
   ownerRequestWaitChanged: z.null(),
+  slackWelcome: z.null(),
   settleOwnerRequest: z.null(),
   ownerRequestSweep: z.null(),
   ownerRequestAgentDeleted: z.null(),
@@ -695,6 +706,14 @@ export function createChannelManager(deps: {
       deps.slackWorker
         ? deps.slackWorker.placeOwnerRequest(approvalId)
         : Promise.resolve({ placed: 0 }),
+    slackWelcome: async (
+      agentId: string,
+      teamId: string,
+      dmChannelId: string,
+    ) => {
+      await deps.slackWorker?.welcomeDm(agentId, teamId, dmChannelId);
+      return null;
+    },
     ownerRequestWaitChanged: async (approvalId: string) => {
       await deps.slackWorker?.ownerRequestWaitChanged(approvalId);
       return null;
@@ -982,6 +1001,12 @@ export function createChannelManager(deps: {
     placeOwnerRequest(approvalId) {
       return dispatch("placeOwnerRequest", [approvalId], () =>
         explicitHandlers.placeOwnerRequest(approvalId),
+      );
+    },
+
+    async slackWelcome(agentId, teamId, dmChannelId) {
+      await dispatch("slackWelcome", [agentId, teamId, dmChannelId], () =>
+        explicitHandlers.slackWelcome(agentId, teamId, dmChannelId),
       );
     },
 

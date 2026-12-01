@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="src/crd-types.gen.ts matches the CRDs it is generated from"
-#MISE sources=["{{vars.repo_root}}/helm/crds/agent-platform.ai_agents.yaml", "src/crd-types.gen.ts", "scripts/gen-crd-types.sh", "{{vars.repo_root}}/.prettierrc", "{{vars.repo_root}}/pnpm-lock.yaml"]
+#MISE sources=["{{env.PLATFORM_REPO_ROOT}}/helm/crds/agent-platform.ai_agents.yaml", "src/crd-types.gen.ts", "scripts/gen-crd-types.sh", "{{env.PLATFORM_REPO_ROOT}}/.prettierrc", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml"]
 #MISE outputs=[]
 #MISE cache.enabled=true
 # Generates to a temp file and diffs; it never rewrites the committed file,

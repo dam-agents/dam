@@ -14,7 +14,10 @@ import {
   type InvocationCancelEventPayload,
   workspaceMutationEventKinds,
 } from "agent-runtime-api";
-import { CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID } from "api-server-api";
+import {
+  ChannelType,
+  CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+} from "api-server-api";
 import {
   createAgentInformer,
   createApi,
@@ -131,6 +134,7 @@ import { isStoreUnavailable } from "./modules/artifacts/infrastructure/store-una
 import { createPostgresState } from "@chat-adapter/state-pg";
 import {
   createSlackWorker,
+  PENDING_DM_TTL_MS,
   type ChannelRegistry,
   type SlackDmBridgePort,
   type SlackOAuthPending,
@@ -156,7 +160,11 @@ import {
   type ChannelRpcRequest,
 } from "./modules/channels/services/channel-manager.js";
 import { createIdentityLinkService } from "./modules/channels/services/identity-link-service.js";
-import { createSlackDmRevoker } from "./modules/channels/services/slack-dm-bridge-service.js";
+import {
+  createSlackDmBridgeService,
+  createSlackDmRevoker,
+  greetingOutcome,
+} from "./modules/channels/services/slack-dm-bridge-service.js";
 import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import {
   findIdentityByExternalUser,
@@ -2278,6 +2286,12 @@ export async function bootstrap() {
         channelRegistry,
         unbindSlackChannel: deleteSlackChannelBinding(db),
         dmBridges,
+        pendingDmMessages: createRedisTtlStore(
+          sharedRedis,
+          "slack:pending-dm",
+          PENDING_DM_TTL_MS,
+        ),
+        dmPairing: (input) => slackDm.pairOnInbound(input),
         setSlackChannelAmbient: setSlackChannelAmbient(db),
         setSlackChannelHistory: setSlackChannelHistory(db),
         agentsFor: (owner) => harnessAgentsServiceFor(owner),
@@ -2378,6 +2392,63 @@ export async function bootstrap() {
     rpc: channelRpc,
     blobs: createRedisBlobHandoff(sharedRedis),
     isLeader: () => leaderLease.isRunning("channels"),
+  });
+
+  /* UNIT_BOUNDARY_DESCRIPTION: The Slack DM Bridge: it pairs a person's own
+   * Slack account and binds one of their Agents to their 1:1 DM with the bot,
+   * when they ask in the web app or when they write to the bot first. Every
+   * Slack call goes through the channel manager, so whichever replica serves
+   * the request, the leader's socket makes it, and everything it settles is
+   * written through one repository whose record outlives what it created. */
+  const slackDm = createSlackDmBridgeService({
+    trustedWorkspaces: config.slackEmailPairingWorkspaces,
+    slackConfigured:
+      channelManager.availableChannels()[ChannelType.Slack] === true,
+    activeWorkspaces: async () =>
+      (await listSlackInstalls(db)())
+        .filter((install) => install.credentialState === "active")
+        .map((install) => ({
+          teamId: install.teamId,
+          enterpriseId: install.enterpriseId,
+        })),
+    grantedScopes: (teamId) => channelManager.slackGrantedScopes(teamId),
+    verifiedEmailOf: (sub) => userDirectory.resolveVerifiedEmailBySub(sub),
+    linksOf: (sub) => findExternalLinksByIdentity(db)("slack", sub),
+    lookupUserByEmail: (email, teamId) =>
+      channelManager.slackEmailUserByEmail(email, teamId),
+    openDirectMessage: async (slackUserId, teamId) => {
+      const opened = await channelManager.slackOpenDirectMessage(
+        slackUserId,
+        teamId,
+      );
+      if (opened.kind !== "found" || !opened.channelId)
+        throw new Error("Slack returned no conversation id");
+      return opened.channelId;
+    },
+    conversationInfo: (channelId, teamId) =>
+      channelManager.slackConversationInfo(channelId, teamId),
+    agentOf: async (agentId, sub) => {
+      const agent = await agentsRepo.get(agentId, sub);
+      return agent ? { id: agent.id, name: agent.name } : null;
+    },
+    linkedOwnerOf: (slackUserId) =>
+      identityLinkService.resolve("slack", slackUserId),
+    ownerByEmail: (email) => userDirectory.resolveByEmail(email),
+    assistantOf: async (sub) => {
+      const row = await assistantsRepo.find(sub);
+      if (row?.state !== "ready") return null;
+      return (await agentsRepo.get(row.agentId, sub)) ? row.agentId : null;
+    },
+    bridges: slackDmBridges,
+    announceEmailLink: (slackUserId, sub) =>
+      identityLinkService.announceLink("slack", slackUserId, sub),
+    postHello: (agentId, slackChannelId, text) =>
+      greetingOutcome(() =>
+        channelManager.postMessage(agentId, ChannelType.Slack, text, {
+          conversationId: slackChannelId,
+        }),
+      ),
+    brandShort: config.brand.short,
   });
 
   const resourceAlerts = composeResourceAlerts({
@@ -3191,6 +3262,7 @@ export async function bootstrap() {
     outboxRepo: runtimeDelivery.outboxRepo,
     channelManager,
     identityLinkService,
+    slackDm,
     pendingSlackOAuthFlows,
     pendingTelegramOAuthFlows,
     pendingSlackInstalls,

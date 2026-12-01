@@ -432,9 +432,14 @@ export interface AgentsService {
     agentId: string,
     flowId: string,
   ) => Promise<BindSlackChannelResult>;
-  peekSlackBindFlow: (
-    flowId: string,
-  ) => Promise<{ slackChannelId: string; name?: string } | null>;
+  peekSlackBindFlow: (flowId: string) => Promise<{
+    slackChannelId: string;
+    name?: string;
+    onboard?: true;
+    /* UNIT_BOUNDARY_DESCRIPTION: the signed-in account is, by the DM Bridge's
+     * mailbox proof, the Slack person the link was issued for. */
+    sameAccount?: boolean;
+  } | null>;
   peekTelegramBindFlow: (
     flowId: string,
   ) => Promise<{ chatTitle: string | null; direct: boolean } | null>;
