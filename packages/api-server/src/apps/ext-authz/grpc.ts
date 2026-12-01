@@ -135,6 +135,7 @@ export async function startExtAuthzGrpcApp(
             connectionId: spend.connectionId,
             providers: spend.providers,
             sessionId: spend.sessionId,
+            harness: spend.harness,
             routerCallId: spend.routerCallId,
             dialect: spend.dialect,
           },

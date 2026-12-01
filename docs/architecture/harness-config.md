@@ -1,6 +1,6 @@
 # Harness configuration
 
-Last verified: 2026-11-23
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -199,7 +199,7 @@ A routed harness answers its model list from the catalog; `harnessConfig.catalog
 ## The Model Router
 
 agent-runtime runs one **Model Router** per agent, a loopback HTTP listener every harness process points its one base URL at, with `X-Platform-Harness` naming the caller.
-It passes through and never translates: the path classifies the dialect (`/v1/messages` and `count_tokens`: Messages; `/v1/chat/completions`: chat; `/v1/responses`: Responses; doubled slashes, pi-ai's `/v1/v1/` and Bob's `/inference` prefix folded first), the `model` resolves to a catalog entry, and the call leaves for that entry's Connection only when it serves the dialect, else it is refused with the reason.
+It passes through and never translates: the path classifies the dialect (Messages, chat or Responses, after the prefixes that some harnesses add are folded), the `model` resolves to a catalog entry, and the call leaves for that entry's Connection only when it serves the dialect, else it is refused with the reason.
 A qualified name resolves outright, case-insensitively on the upstream id; a bare name is looked for on the session's provider, then the harness's default provider, then the single provider listing it, and refused naming the candidates when several do.
 A bare name no provider lists, in either case, falls back to the entry whose upstream id's last `/`-separated segment is that name, compared without case, so a provider fronting a cloud account answers for the exact model it serves under its deployment prefix (`aws/claude-sonnet-5`), and one that does list the bare name keeps it.
 Two ids of one provider that match that way, like two of its deployments, are refused naming both.
@@ -212,12 +212,12 @@ A Copilot terminal runs under the platform's id and sends it in `x-platform-sess
 A call that names no session, such as one from a `claude -p` or a script started in a session's shell, is booked to the session its process inherited; booking never picks the model.
 The router stamps each forwarded call with `x-platform-session` (the session it booked the call to), `x-platform-harness` and a call id, and it never passes the stamp that a harness sent; the gateway's [meter](spend-limits.md#meter) records the stamp and removes it before the provider.
 
-The router **owns upstream auth**: the client's credential headers are dropped and the target Connection's placeholder is set in the header it claims at the [credential gateway](credential-gateway.md) (`Authorization: Bearer` for the LiteLLM proxies, OpenAI and the Anthropic subscription, `x-api-key` for the Anthropic key, `Authorization: Apikey` for Bob's gateway); the router never holds a secret.
+The router **owns upstream auth**: the client's credential headers are dropped and the target Connection's placeholder is set in the header it claims at the [credential gateway](credential-gateway.md); the router never holds a secret.
 It adds Anthropic's OAuth beta flag to a call bound for the subscription Connection, removes it from every other call, and passes the other `anthropic-beta` flags as sent, so one Claude Code process mixes the subscription with any routed provider.
 The body goes out with `model` rewritten to the upstream id; the response comes back with only its model field rewritten to the name the harness asked for, so transcripts record the provider.
 No retries, as a second call is a second bill, but two: a call a model refuses for its images goes again with a note for each, as do that model's later calls, since a Session's history sends an image on every turn; one Claude refuses for another model's thinking goes again without the earlier thinking, later calls too.
 An upstream error keeps its status and headers, and its message gets a lead sentence that names the provider, the model, the API and the harness, so the harness shows where the call failed; a [spend refusal](spend-limits.md#refusal) passes unchanged.
-Each call is reported once on the telemetry rail with its tokens, Connection, upstream model, dialect, harness and session, and no cost: every spend figure reads the gateway's [meter](spend-limits.md#ledger), and the tokens follow its [stream rule](spend-limits.md#meter).
+Each call is reported once on the telemetry rail with its tokens, Connection, upstream model, the model the harness asked for, dialect, harness, session and Claude Code's request class, and no cost: every spend figure reads the gateway's [meter](spend-limits.md#ledger), and the tokens follow its [stream rule](spend-limits.md#meter).
 
 **Replay rules** apply by target, since the router cannot know which model wrote a history: for a Responses target other than OpenAI, reasoning items and `client_metadata` are dropped and a tool-less request's tool items become text; for OpenAI only reasoning items with a non-empty `content` array are dropped; chat completions and Messages replay unchanged.
 The router also fits the output budget to the catalog's limit, drops a reasoning effort that the model or its deployment refuses, and adds `include_usage` to a streamed chat completion so its final chunk carries the usage.

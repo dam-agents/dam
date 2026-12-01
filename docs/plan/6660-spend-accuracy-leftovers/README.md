@@ -14,7 +14,7 @@ This feature closes the smaller items that stayed open after it.
   LiteLLM's own record of an IBM LiteLLM or Curve Bender call carries DAM's call id.
 - A person who sees the model "unknown" can read what it means, in the docs and in `dam metrics`.
 - Every streamed chat call through the Model Router reports its usage, so it costs what LiteLLM bills.
-- No hop of the call chain cuts a silent model call at 300 seconds; the gateway and the Router give it 30 minutes.
+- No hop of the call chain cuts a silent model call at 300 seconds; the gateway and the Router give it 10 minutes.
 - A deleted Connection leaves no price-read status behind.
 
 ## Approach
@@ -51,8 +51,10 @@ Agreed with Petr while #6660 was grilled, then revised after an independent revi
 
 - **D1 — Calls that end before any reply.** The plan builds the tracing (01) and does not investigate the cause.
   That needs production data after the tracing ships.
-- **D2 — The 300-second cut.** One slice (03) finds which hop cuts the calls already seen, and gives every hop a 30-minute idle limit, not an unlimited one.
-  A call state in Redis expires after 2 hours, so a call that is silent for hours could be counted twice; 30 minutes covers any real model and still ends a silent one.
+- **D2 — The 300-second cut.** One slice (03) finds which hop cuts the calls already seen, and gives every hop a 10-minute idle limit, not an unlimited one.
+  Claude Code (`API_TIMEOUT_MS`) and the Anthropic and OpenAI SDKs give up on a call after 10 minutes, so a longer limit helps almost no call and makes a hung provider's error come later.
+  A call state in Redis expires after 2 hours, so a call that is silent for hours could be counted twice.
+  Changed from 30 minutes after the production data showed that the Router's `headersTimeout` made 314 of the 325 cuts.
 - **D3 — DAM's call id at LiteLLM.** The gateway sends its call id as `x-litellm-call-id` on every billable call to a LiteLLM Connection (`ibm-litellm`, `curve-bender`, `curve-bender-deployment`), and removes any value the agent sent on a chain that has a LiteLLM Connection.
   The id gets at least 64 random bits and loses the Lua table address it has today, because LiteLLM echoes the id back to the agent.
   It sends no `x-litellm-session-id`, because IBM does not return it, so nothing proves that LiteLLM keeps it.
@@ -78,15 +80,15 @@ Agreed with Petr while #6660 was grilled, then revised after an independent revi
 | The causes of the calls that end before any reply are known.                       | Each such call can be traced to its session, harness, Router call id, request class and LiteLLM's record (D1, D3).         | Only production data, after the tracing ships, can show the cause.                                                                                         |
 | A call with no answer shows the model that its request named.                      | The call keeps "unknown", which the docs and `dam metrics` explain; the Router's telemetry names the requested model (D4). | The web Usage view hides $0 rows, and a label on a high estimate would mislead.                                                                            |
 | A chat stream without usage counts close to its real cost.                         | A chat stream through the Model Router counts its exact cost; a call that skips the Router keeps today's estimate (D5).    | The Router can change the request; the gateway reads no body.                                                                                              |
-| The causes of the calls that end at 300 seconds are known.                         | The causes are named in the PR, and no hop cuts a silent call before 30 minutes (D2).                                      | The gateway, the Router and probably Codex each have a 300-second limit.                                                                                   |
+| The causes of the calls that end at 300 seconds are known.                         | The causes are named in the PR, and no hop cuts a silent call before 10 minutes (D2).                                      | The gateway, the Router and probably Codex each have a 300-second limit.                                                                                   |
 
 ## Sub-issues
 
 | #   | Title                                          | Scope                                                                                                                                                                 | Depends on |
 | --- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| 01  | Trace estimated calls                          | A random gateway call id sent to LiteLLM; session, harness and Router call id on `spend.call_estimated`; request class in the Router's telemetry; "unknown" explained | —          |
+| 01  | ✅ Trace estimated calls                       | A random gateway call id sent to LiteLLM; session, harness and Router call id on `spend.call_estimated`; request class in the Router's telemetry; "unknown" explained | —          |
 | 02  | Usage on every chat stream                     | `ensureStreamUsage` sets `include_usage: true` on every streamed chat call                                                                                            | —          |
-| 03  | The 300-second cut                             | Find which hop cut; a 30-minute idle limit on the gateway's model chains and in the Router, through the proxy                                                         | —          |
+| 03  | The 300-second cut                             | Find which hop cut; a 10-minute idle limit on the gateway's model chains and in the Router, through the proxy                                                         | —          |
 | 04  | Prune price-read status of deleted Connections | The hourly read deletes the status rows of Connections it no longer lists                                                                                             | —          |
 
 The slices are independent; implement them in this order, because 01 and 03 both change the controller and `credential-gateway.md`.

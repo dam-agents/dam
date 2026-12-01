@@ -23,6 +23,8 @@ import {
   readWindowLabel,
   spendText,
   spendWindow,
+  UNKNOWN_MODEL,
+  UNKNOWN_MODEL_NOTE,
 } from "../domain/spend-window.js";
 import type { MetricsService } from "../services/metrics-service.js";
 
@@ -249,6 +251,9 @@ export function buildMetricsCommand(deps: {
           ["MODEL TIME", secs(modelTimeMs)],
           ["SPEND", spendText(totals)],
         ]);
+        const unknownModelNote = byModel?.some((r) => r.model === UNKNOWN_MODEL)
+          ? `${UNKNOWN_MODEL_NOTE}\n`
+          : "";
         const models = byModel
           ? `SPEND BY MODEL\n${renderTable([
               [
@@ -269,7 +274,7 @@ export function buildMetricsCommand(deps: {
                 (r.cacheWrite5mTokens + r.cacheWrite1hTokens).toLocaleString(),
                 spendText([r]),
               ]),
-            ])}\n`
+            ])}${unknownModelNote}\n`
           : "";
         const bySession = renderFittedTable(
           [
