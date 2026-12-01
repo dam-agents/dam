@@ -80,7 +80,7 @@ function proxyApp(
 const put = (
   app: Hono<{ Variables: ApiVariables }>,
   query: string,
-  body: Uint8Array,
+  body: Uint8Array<ArrayBuffer>,
 ) =>
   app.request(`/api/agents/a1/files/upload?${query}`, {
     method: "PUT",

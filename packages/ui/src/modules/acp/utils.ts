@@ -33,11 +33,7 @@ export async function buildPromptBlocks(
         const { absolutePath } = await uploadMessageAttachment(
           agentId,
           sessionId,
-          {
-            name: a.name,
-            data: a.data,
-            mimeType: a.mimeType,
-          },
+          { name: a.name, file: a.file },
         );
         blocks.push({
           type: "resource_link",

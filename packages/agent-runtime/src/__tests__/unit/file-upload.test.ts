@@ -34,7 +34,7 @@ describe("raw file upload", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  async function put(path: string, body: Uint8Array, overwrite = false) {
+  async function put(path: string, body: Uint8Array<ArrayBuffer>, overwrite = false) {
     const query = new URLSearchParams({ path });
     if (overwrite) query.set("overwrite", "1");
     const res = await fetch(`${base}?${query}`, { method: "PUT", body });

@@ -16,7 +16,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { HOVER_ACTION } from "@/components/ui/hover-action";
 import { Textarea } from "@/components/ui/textarea";
-import { formatBytes } from "@/lib/format-size";
 import { cn } from "@/lib/utils";
 
 import { useAutoResize } from "../../../hooks/use-auto-resize.js";
@@ -24,7 +23,11 @@ import { isMobile } from "../../../lib/breakpoints.js";
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import type { Attachment } from "../../../types.js";
-import { MAX_UPLOAD_BYTES } from "../../files/api/queries.js";
+import {
+  MAX_UPLOAD_BYTES,
+  RELAY_UPLOAD_BYTES,
+  tooLargeMessage,
+} from "../../files/api/upload-file.js";
 import { useCommandMenu } from "../hooks/use-command-menu.js";
 import { usePromptHistory } from "../hooks/use-prompt-history.js";
 import { useRotatingExample } from "../hooks/use-rotating-example.js";
@@ -109,11 +112,25 @@ export function ChatInput({
   const addFiles = useCallback(
     (files: FileList | File[]) => {
       if (!key) return;
+      const append = (attachment: Attachment) => {
+        const current = useStore.getState().drafts[key] ?? EMPTY_DRAFT;
+        setDraft(key, { attachments: [...current.attachments, attachment] });
+      };
       for (const file of Array.from(files)) {
         if (file.size > MAX_UPLOAD_BYTES) {
-          emitToast({
-            kind: "error",
-            message: `${file.name} exceeds ${formatBytes(MAX_UPLOAD_BYTES)} — skipped`,
+          emitToast({ kind: "error", message: tooLargeMessage(file) });
+          continue;
+        }
+        if (
+          !IMAGE_MIME.includes(file.type) ||
+          file.size > RELAY_UPLOAD_BYTES
+        ) {
+          append({
+            kind: "file",
+            name: file.name,
+            file,
+            mimeType: file.type || "application/octet-stream",
+            size: file.size,
           });
           continue;
         }
@@ -122,23 +139,11 @@ export function ChatInput({
           const dataUrl = reader.result as string;
           const base64 = dataUrl.split(",")[1];
           if (!base64) return;
-          const attachment: Attachment = IMAGE_MIME.includes(file.type)
-            ? {
-                kind: "image",
-                data: base64,
-                mimeType: file.type,
-                name: file.name,
-              }
-            : {
-                kind: "file",
-                name: file.name,
-                data: base64,
-                mimeType: file.type || "application/octet-stream",
-                size: file.size,
-              };
-          const current = useStore.getState().drafts[key] ?? EMPTY_DRAFT;
-          setDraft(key, {
-            attachments: [...current.attachments, attachment],
+          append({
+            kind: "image",
+            data: base64,
+            mimeType: file.type,
+            name: file.name,
           });
         };
         reader.readAsDataURL(file);
