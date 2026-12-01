@@ -121,10 +121,7 @@ export function ChatInput({
           emitToast({ kind: "error", message: tooLargeMessage(file) });
           continue;
         }
-        if (
-          !IMAGE_MIME.includes(file.type) ||
-          file.size > RELAY_UPLOAD_BYTES
-        ) {
+        if (!IMAGE_MIME.includes(file.type) || file.size > RELAY_UPLOAD_BYTES) {
           append({
             kind: "file",
             name: file.name,

@@ -1,12 +1,5 @@
 import { createWriteStream } from "node:fs";
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  rename,
-  rm,
-  stat,
-} from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import type http from "node:http";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -61,7 +54,7 @@ async function moveInto(from: string, to: string): Promise<void> {
   }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the agent end of a raw file upload — one file, streamed from the request body into a staging directory on the home volume and renamed into its path, so a recording of gigabytes never sits in memory or in one relay message. Every refusal it can make before the body — a bad path, no length, over the cap, more than the home volume has free, a file already there — it makes first, and a body cut short leaves nothing behind but staging the boot sweeper reclaims.
+// UNIT_BOUNDARY_DESCRIPTION: the agent end of a raw file upload — one file, streamed from the request body into a staging directory on the home volume and renamed into its path, so a recording of gigabytes never sits in memory or in one relay message. While one is arriving the runtime reports itself busy, so the Agent is not hibernated in the middle of it. Every refusal it can make before the body — a bad path, no length, over the cap, more than the home volume has free, a file already there — it makes first, and a body cut short leaves nothing behind but staging the boot sweeper reclaims.
 export function createFileUploadHandler(
   homeDir: string,
   log: (msg: string) => void,
@@ -69,6 +62,7 @@ export function createFileUploadHandler(
 ) {
   const maxBytes = deps.maxBytes ?? MAX_FILE_UPLOAD_BYTES;
   const volume = deps.volume ?? readHomeVolume;
+  let receiving = 0;
 
   async function admit(req: http.IncomingMessage) {
     const query = new URL(req.url ?? "", "http://localhost").searchParams;
@@ -101,28 +95,27 @@ export function createFileUploadHandler(
     abs: string,
     length: number,
   ): Promise<FileUploadResult> {
-    const staging = await mkdtemp(join(homeDir, IMPORT_STAGING_PREFIX));
+    receiving++;
+    let staging: string | undefined;
     try {
+      staging = await mkdtemp(join(homeDir, IMPORT_STAGING_PREFIX));
       const part = join(staging, "file");
       req.setTimeout(UPLOAD_INACTIVITY_MS, () =>
-        req.destroy(
-          new Error(`upload stalled for ${UPLOAD_INACTIVITY_MS} ms`),
-        ),
+        req.destroy(new Error(`upload stalled for ${UPLOAD_INACTIVITY_MS} ms`)),
       );
       await pipeline(req, createWriteStream(part));
       const received = (await stat(part)).size;
       if (received !== length) {
-        throw new UploadRefused(
-          400,
-          `received ${received} of ${length} bytes`,
-        );
+        throw new UploadRefused(400, `received ${received} of ${length} bytes`);
       }
       await mkdir(dirname(abs), { recursive: true });
       await moveInto(part, abs);
       const written = await stat(abs);
       return { mtimeMs: written.mtimeMs, absolutePath: abs };
     } finally {
-      await rm(staging, { recursive: true, force: true }).catch(() => {});
+      receiving--;
+      if (staging)
+        await rm(staging, { recursive: true, force: true }).catch(() => {});
     }
   }
 
@@ -164,5 +157,5 @@ export function createFileUploadHandler(
     }
   }
 
-  return { handleFileUpload };
+  return { handleFileUpload, isBusy: () => receiving > 0 };
 }

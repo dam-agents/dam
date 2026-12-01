@@ -1327,7 +1327,8 @@ const server = http.createServer((req, res) => {
         acp.idle &&
         !anyPtyBusy() &&
         !kbPublish.isBusy() &&
-        !invocationScripts.isBusy(),
+        !invocationScripts.isBusy() &&
+        !fileUpload.isBusy(),
       backgroundWork: acp.backgroundWork,
       keptProcesses: acp.keptProcesses,
       openLinks: acp.openLinks,
@@ -1341,10 +1342,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (
-    req.method === "PUT" &&
-    req.url?.split("?")[0] === FILE_UPLOAD_ROUTE
-  ) {
+  if (req.method === "PUT" && req.url?.split("?")[0] === FILE_UPLOAD_ROUTE) {
     void fileUpload.handleFileUpload(req, res);
     return;
   }

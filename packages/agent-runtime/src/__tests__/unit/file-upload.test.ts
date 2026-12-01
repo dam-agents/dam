@@ -14,18 +14,22 @@ describe("raw file upload", () => {
   let server: http.Server;
   let base: string;
   let freeBytes: number | null;
+  let isBusy: () => boolean;
 
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), "file-upload-"));
     freeBytes = null;
-    const { handleFileUpload } = createFileUploadHandler(home, () => {}, {
+    const handler = createFileUploadHandler(home, () => {}, {
       maxBytes: 1024,
       volume: async (): Promise<HomeVolume | null> =>
         freeBytes === null
           ? null
           : { freeBytes, totalBytes: freeBytes * 2, full: false },
     });
-    server = http.createServer((req, res) => void handleFileUpload(req, res));
+    isBusy = handler.isBusy;
+    server = http.createServer(
+      (req, res) => void handler.handleFileUpload(req, res),
+    );
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/files/upload`;
   });
@@ -34,7 +38,11 @@ describe("raw file upload", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  async function put(path: string, body: Uint8Array<ArrayBuffer>, overwrite = false) {
+  async function put(
+    path: string,
+    body: Uint8Array<ArrayBuffer>,
+    overwrite = false,
+  ) {
     const query = new URLSearchParams({ path });
     if (overwrite) query.set("overwrite", "1");
     const res = await fetch(`${base}?${query}`, { method: "PUT", body });
@@ -124,5 +132,34 @@ describe("raw file upload", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(existsSync(join(home, "work", "clip.mp4"))).toBe(false);
     expect(stagingLeft()).toEqual([]);
+  });
+
+  // TEST_SCENARIO: while a body is still arriving the runtime reports itself busy, so the idle checker does not hibernate the Agent in the middle of a long upload; once the file is written it is idle again.
+  it("is busy while a body arrives", async () => {
+    const url = new URL(`${base}?path=clip.mp4`);
+    expect(isBusy()).toBe(false);
+    const done = new Promise<number>((resolve) => {
+      const req = http.request(
+        {
+          host: url.hostname,
+          port: url.port,
+          path: url.pathname + url.search,
+          method: "PUT",
+          headers: { "Content-Length": "20" },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.write(new Uint8Array(10), () => {
+        setTimeout(() => {
+          expect(isBusy()).toBe(true);
+          req.end(new Uint8Array(10));
+        }, 50);
+      });
+    });
+    expect(await done).toBe(200);
+    expect(isBusy()).toBe(false);
   });
 });

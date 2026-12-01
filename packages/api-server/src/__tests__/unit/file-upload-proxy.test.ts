@@ -114,7 +114,11 @@ describe("raw file upload proxy", () => {
   // TEST_SCENARIO: a file over the cap is refused with the limit in the message before the runtime is called, so nothing of it reaches the agent.
   it("refuses a file over the cap without calling the runtime", async () => {
     const rt = await runtime();
-    const res = await put(proxyApp(rt.port), "path=big.bin", new Uint8Array(17));
+    const res = await put(
+      proxyApp(rt.port),
+      "path=big.bin",
+      new Uint8Array(17),
+    );
     expect(res.status).toBe(413);
     expect(((await res.json()) as { error: string }).error).toContain(
       "16 bytes",

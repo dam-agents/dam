@@ -144,7 +144,11 @@ describe("raw file upload from the browser", () => {
     const c = client();
     const res = await uploadFile(
       "a1",
-      { path: "a.txt", file: fileOf("a.txt", 4, "text/plain"), overwrite: false },
+      {
+        path: "a.txt",
+        file: fileOf("a.txt", 4, "text/plain"),
+        overwrite: false,
+      },
       c,
     );
     expect(res.absolutePath).toBe("/home/agent/relayed");
