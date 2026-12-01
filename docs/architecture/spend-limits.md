@@ -1,6 +1,6 @@
 # Spend limits
 
-Last verified: 2026-11-23
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -42,6 +42,8 @@ The Connection is the one that the request named, else the chain's only model-pr
 An address that names no Connection of the chain counts as no address, so a false address cannot hide a call.
 When the chain has several model-provider Connections and the request names none, the meter names all their providers and no Connection.
 The meter keeps these facts in the call's gateway metadata, out of the agent's reach, and the gateway hands them to the ext_authz check, so the gate and the ledger see the same call.
+On a chain with a LiteLLM Connection, the meter removes the agent's own `x-litellm-call-id`, and sends the call's id there to a LiteLLM Connection, so LiteLLM's record of the call carries DAM's id.
+LiteLLM returns that header to the agent, so the id reveals nothing of the gateway.
 The meter also copies the session, the harness and the call id that the [Model Router](harness-config.md#the-model-router) stamps on the call, when each is at most 128 characters of printable ASCII.
 The stamp comes from the machine, so it serves display only; the gateway removes it before the provider, on every chain.
 The meter also removes the request's compression offer, because a compressed reply cannot be read as it passes.
@@ -62,7 +64,7 @@ The reason: some upstreams put the whole prompt as uncached input in `message_st
 A count that `message_delta` leaves out or sends as `null` keeps its value, and a stream that stops before `message_delta` keeps the counts of `message_start`.
 The meter knows the event of a `usage` only when the event's `type` comes first, as Anthropic, LiteLLM and Bedrock send it; otherwise the highest value wins.
 A reply that reports the passes of one call apart, such as a compaction pass and an answer pass, counts the sum of the passes, because the provider bills each pass.
-It keeps the raw counts with the dialect and leaves their meaning to pricing: input, output, cache reads, cache writes and their five-minute and one-hour parts, cached tokens, web searches, Bob credits, the service tier, the speed, the inference geography and the reply's model.
+It keeps every count the reply reports, with the reply's model, tier, speed and inference geography and the dialect, and leaves their meaning to pricing.
 The cache writes include the writes that a Chat Completions reply reports in its prompt details.
 The meter also keeps LiteLLM's own cost of the call when the usage carries it, as in the last chunk of a chat stream.
 
@@ -137,13 +139,15 @@ Some calls inside the 30 days of call rows are priced again from their stored to
 
 A call that had a real price never changes.
 A call without input tokens never changes either, because its cost came from the payer's most expensive call or from nothing, not from a price.
-Each re-priced batch writes one `spend.repriced` log line with the number of calls, the total difference and its kind, and the counter `platform.spend.repriced` counts the calls by provider and kind.
+Each re-priced batch writes one `spend.repriced` log line, and the counter `platform.spend.repriced` counts its calls.
 DAM compares its cost with the proxy's own cost on every completed dollar call whose reply carries that cost, cache reads and writes included, except a response-cache replay.
 The proxy's cost is IBM LiteLLM's response cost when it is above zero, else its original cost less the discount plus the margin, the order in which LiteLLM applies them.
 It is rounded up to a whole micro-dollar, as DAM rounds its own cost, so rounding alone is never a difference.
 When these headers give no cost, as on a chat stream, the proxy's cost is the cost in the reply's usage.
 A call that DAM priced with LiteLLM's own cost is not compared.
 A difference above 5% writes a `spend.proxy_cost_mismatch` log line, which shows a price or a cost rule that is wrong or old.
+The comparison covers only replies that carry LiteLLM's cost.
+IBM's Messages streams carry none, so a fault in how DAM counts a Messages stream shows in no counter.
 Two counters, `platform.spend.proxy_cost.compared` and `platform.spend.proxy_cost.differs`, count the compared calls and the differences in ClickHouse.
 They carry only the provider and the model, which is the reply's model group when the reply names one, so they name no user, agent or Connection.
 
@@ -163,13 +167,12 @@ An hourly read replaces each model that it lists.
 When two keys give one model different prices, the higher price wins and `spend.price_conflict` is logged.
 A read of a new or changed Connection only adds the models that the list lacks.
 A model that no read lists keeps its last price.
-A refusal or an error removes no price: it only writes the Connection's status row, which keeps the last good read, the last refusal and the number of models.
+A refusal or an error removes no price: it only writes the Connection's status row, which keeps the last good read, the last refusal and the number of models; an hourly read deletes the rows of Connections it no longer lists.
 A model without an input or an output price, such as a RITS model, is left out of the list.
 The web-search price is the price per query, else the price for a medium search context.
-Each model also records whether its price has a free search quota, and which price fields change LiteLLM's cost but are not applied by DAM: a reasoning-token price unlike the output price, a regional uplift, web-search prices that differ by context size, and a free search quota.
-Each read logs such fields as `spend.price_incomplete`.
+Each model also records whether its price has a free search quota, and the price fields that change LiteLLM's cost but that DAM does not apply, such as a regional uplift; each read logs them as `spend.price_incomplete`.
 After each hourly read, an operator price that differs from the list logs `spend.operator_price_differs`.
-The counters `platform.spend.price_reads`, by provider and outcome, and `platform.spend.operator_price_differs`, by provider and model, count the reads and the differences.
+The counters `platform.spend.price_reads` and `platform.spend.operator_price_differs` count the reads and the differences.
 Each replica keeps a copy of the list in memory and reloads it from Postgres every 60 seconds and right after its own reads write to it, so the meter prices each record from memory.
 
 ## Ledger
@@ -179,6 +182,9 @@ It drops the record of a call that the gate refused, because the gate counts its
 It prices each record at once, in the unit of the call's provider: dollars for paid providers, list-price dollars for the Claude subscription, Bobcoins for Bob, and nothing for free providers.
 When the meter named several providers, the call counts at the provider whose unit is real dollars, marked estimated.
 A call without a Connection keeps its cost under an unknown Connection, so it still counts for the agent and the owner.
+
+**The model "unknown".** A call takes its model from the reply, so a call that ended before any reply, a call whose record never arrived and a refused call count under the model `unknown`.
+The Model Router's telemetry names the model that the harness asked for.
 
 **Who pays.** A call counts for its payer and the payer's owner, on the UTC day the call started.
 So a sub-agent's calls count for its root driver.
@@ -260,7 +266,7 @@ It counts high, except for a call that got no answer and a call that waits for i
 - **A call that waits for its price** counts nothing and is marked estimated with the reason `awaiting-price`.
   Its model has no price yet in its provider's price sources: the IBM list, the Anthropic table or operator prices ([Prices](#prices)).
   Only a call with usage waits; a call without usage follows the rules above, whatever its model.
-  It writes one `spend.call_awaiting_price` log line with the call, the Connection and the model, and the counter `platform.spend.awaiting_price` counts it by provider and model.
+  It writes one `spend.call_awaiting_price` log line, and the counter `platform.spend.awaiting_price` counts it.
   Until the price arrives, a spend limit does not see the call; when it arrives, DAM prices the call again ([When a cost is fixed](#prices)).
   A call that still waits after 30 days keeps costing nothing, and the screens stop counting it as waiting.
   For an IBM LiteLLM call, the api-server reads the call's Connection at once, without making the call wait, one read at a time and at most once in five minutes per Connection, so the price normally arrives within seconds.
@@ -268,7 +274,7 @@ It counts high, except for a call that got no answer and a call that waits for i
   An operator price in the chart prices a new model at once, and the restart prices its waiting calls again.
 
 An estimated call keeps the Session and the calling agent of its stamp, and the gate's own row for a refused call keeps them too.
-Each estimate writes one `spend.call_estimated` log line with its reasons, whether the payer's most expensive call priced it, the calling agent and whether it is a sub-agent, the Connection, the model, the cost, the reply size and the duration, so the share of spend that estimates add can be measured.
+Each estimate writes one `spend.call_estimated` log line with its reasons and cost, so the share of spend that estimates add can be measured, and with what traces the call: the calling agent, the Connection, and the Model Router's stamps of session, harness and call id.
 
 **Shutdown.** A stopping api-server takes no new streams, ends every open record stream with a success status so that each gateway reconnects to another replica and loses no record, and gives the open calls twenty seconds before it closes the port.
 
@@ -353,7 +359,7 @@ Paths that are not metered, such as model lists and token counting, are never re
 Every refusal carries the `x-platform-refusal` header, so the [Model Router](harness-config.md#the-model-router) passes it to the harness unchanged and does not explain it as a provider error.
 
 **Recorded refusal.** The gate counts each refusal in the day's rollup itself, because it sees every refused call, whatever harness or turn made it.
-It counts the refusal under an unknown model, because the gate does not read the request body.
+It counts the refusal under the model `unknown` ([Ledger](#ledger)), because the gate does not read the request body.
 
 ## Continue
 
