@@ -4,8 +4,11 @@ import { join } from "node:path";
 
 import {
   createTranscriptMerger,
+  type MergedLine,
   type TranscriptMerger,
 } from "../domain/transcript-merge.js";
+
+type OnWritten = (position: number) => void;
 
 const FORMAT_VERSION = 1;
 const READ_CHUNK_BYTES = 64 * 1024;
@@ -48,7 +51,7 @@ export interface TranscriptReadLimits {
 export interface TranscriptFiles {
   start(sessionId: string, epoch: string): void;
   resume(sessionId: string): void;
-  append(sessionId: string, line: string): void;
+  append(sessionId: string, line: string, onWritten?: OnWritten): void;
   flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
   close(sessionId: string): Promise<void>;
   closeAll(): Promise<void>;
@@ -66,9 +69,10 @@ export interface TranscriptFiles {
 }
 
 interface FileState {
-  merger: TranscriptMerger;
+  merger: TranscriptMerger<OnWritten>;
   queue: Promise<void>;
   handle: FileHandle | null;
+  size: number;
   writable: boolean;
 }
 
@@ -85,9 +89,10 @@ export function createTranscriptFileStore(opts: {
     let state = states.get(sessionId);
     if (!state) {
       state = {
-        merger: createTranscriptMerger(),
+        merger: createTranscriptMerger<OnWritten>(),
         queue: Promise.resolve(),
         handle: null,
+        size: 0,
         writable: false,
       };
       states.set(sessionId, state);
@@ -118,12 +123,23 @@ export function createTranscriptFileStore(opts: {
     await handle?.close().catch(() => {});
   }
 
-  function writeLines(sessionId: string, state: FileState, lines: string[]) {
+  function writeLines(
+    sessionId: string,
+    state: FileState,
+    lines: MergedLine<OnWritten>[],
+  ) {
     if (lines.length === 0 || !state.writable) return;
-    const data = lines.map((line) => `${line}\n`).join("");
     void enqueue(sessionId, state, async () => {
       if (!state.writable || !state.handle) return;
+      const data = lines.map(({ line }) => `${line}\n`).join("");
+      const at = state.size;
       await state.handle.write(data);
+      let position = at;
+      for (const { line, tags } of lines) {
+        for (const onWritten of tags) onWritten(position);
+        position += Buffer.byteLength(line) + 1;
+      }
+      state.size = position;
     });
   }
 
@@ -232,7 +248,7 @@ export function createTranscriptFileStore(opts: {
     start(sessionId, epoch) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
-      state.merger = createTranscriptMerger();
+      state.merger = createTranscriptMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
       const header = `${JSON.stringify({ v: FORMAT_VERSION, epoch, sessionId })}\n`;
@@ -241,36 +257,39 @@ export function createTranscriptFileStore(opts: {
         await mkdir(opts.dir, { recursive: true });
         state.handle = await open(path, "w");
         await state.handle.write(header);
+        state.size = Buffer.byteLength(header);
       });
     },
 
     resume(sessionId) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
-      state.merger = createTranscriptMerger();
+      state.merger = createTranscriptMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
       void enqueue(sessionId, state, async () => {
         await releaseHandle(state);
         const probe = await open(path, "r").catch(() => null);
         const header = probe ? await readHeader(probe) : null;
+        const size = probe ? (await probe.stat()).size : 0;
         await probe?.close().catch(() => {});
         if (header) {
           state.handle = await open(path, "a");
+          state.size = size;
           return;
         }
+        const fresh = `${JSON.stringify({ v: FORMAT_VERSION, epoch: randomUUID(), sessionId })}\n`;
         await mkdir(opts.dir, { recursive: true });
         state.handle = await open(path, "w");
-        await state.handle.write(
-          `${JSON.stringify({ v: FORMAT_VERSION, epoch: randomUUID(), sessionId })}\n`,
-        );
+        await state.handle.write(fresh);
+        state.size = Buffer.byteLength(fresh);
       });
     },
 
-    append(sessionId, line) {
+    append(sessionId, line, onWritten) {
       const state = states.get(sessionId);
       if (!state?.writable) return;
-      writeLines(sessionId, state, state.merger.push(line));
+      writeLines(sessionId, state, state.merger.push(line, onWritten));
     },
 
     flush(sessionId, flushOpts) {
@@ -292,7 +311,7 @@ export function createTranscriptFileStore(opts: {
     async remove(sessionId) {
       const state = stateOf(sessionId);
       state.writable = false;
-      state.merger = createTranscriptMerger();
+      state.merger = createTranscriptMerger<OnWritten>();
       const path = pathOf(sessionId);
       await enqueue(sessionId, state, async () => {
         await releaseHandle(state);

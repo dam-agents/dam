@@ -6,9 +6,7 @@ import type {
   TranscriptFiles,
   TranscriptRead,
 } from "../../infrastructure/transcript-file-store.js";
-import type { FillSource } from "./session-transcript.js";
-
-const FILE_CURSOR = "file:";
+import { FILE_CURSOR, type FillSource } from "./session-transcript.js";
 
 function windowOf(read: TranscriptRead): HistoryWindow {
   return {
@@ -35,7 +33,11 @@ export function withTranscriptFile(opts: {
   inner?: HistoryProvider;
   pageBytes: number;
   unstored: (sessionId: string) => boolean;
-  onSource: (sessionId: string, source: FillSource) => void;
+  onSource: (
+    sessionId: string,
+    source: FillSource,
+    positions?: readonly { position: number; line: string }[],
+  ) => void;
 }): HistoryProvider {
   const { files, inner } = opts;
   const fromFile = (sessionId: string) => !opts.unstored(sessionId);
@@ -44,7 +46,7 @@ export function withTranscriptFile(opts: {
       if (fromFile(sessionId)) {
         const all = await files.readAll(sessionId).catch(() => null);
         if (all && all.lines.length > 0) {
-          opts.onSource(sessionId, "file");
+          opts.onSource(sessionId, "file", all.lines);
           return all.lines.map((l) => l.line);
         }
       }
@@ -66,7 +68,7 @@ export function withTranscriptFile(opts: {
       if (ask.before === undefined && fromFile(sessionId)) {
         const tail = await files.readTail(sessionId, limits).catch(() => null);
         if (tail && tail.lines.length > 0) {
-          opts.onSource(sessionId, "file");
+          opts.onSource(sessionId, "file", tail.lines);
           return windowOf(tail);
         }
       }

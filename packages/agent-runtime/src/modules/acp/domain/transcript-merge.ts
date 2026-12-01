@@ -47,35 +47,52 @@ function textChunkOf(line: string): TextChunk | null {
   };
 }
 
-export interface TranscriptMerger {
-  push(line: string): string[];
-  flush(): string[];
+export function continuesRun(previous: string, next: string): boolean {
+  const a = textChunkOf(previous);
+  const b = textChunkOf(next);
+  return (
+    a !== null && b !== null && a.kind === b.kind && a.messageId === b.messageId
+  );
 }
 
-export function createTranscriptMerger(): TranscriptMerger {
-  let run: { first: TextChunk; texts: string[] } | null = null;
+export interface MergedLine<T> {
+  line: string;
+  tags: T[];
+}
 
-  function close(): string[] {
+export interface TranscriptMerger<T = never> {
+  push(line: string, tag?: T): MergedLine<T>[];
+  flush(): MergedLine<T>[];
+}
+
+export function createTranscriptMerger<T = never>(): TranscriptMerger<T> {
+  let run: { first: TextChunk; texts: string[]; tags: T[] } | null = null;
+
+  function close(): MergedLine<T>[] {
     if (!run) return [];
-    const { first, texts } = run;
+    const { first, texts, tags } = run;
     run = null;
     const content = first.update.content as Record<string, unknown>;
     return [
-      JSON.stringify({
-        ...first.frame,
-        params: {
-          ...(first.frame.params as Record<string, unknown>),
-          update: {
-            ...first.update,
-            content: { ...content, text: texts.join("") },
+      {
+        line: JSON.stringify({
+          ...first.frame,
+          params: {
+            ...(first.frame.params as Record<string, unknown>),
+            update: {
+              ...first.update,
+              content: { ...content, text: texts.join("") },
+            },
           },
-        },
-      }),
+        }),
+        tags,
+      },
     ];
   }
 
   return {
-    push(line) {
+    push(line, tag) {
+      const tags = tag === undefined ? [] : [tag];
       const chunk = textChunkOf(line);
       if (
         chunk &&
@@ -84,14 +101,15 @@ export function createTranscriptMerger(): TranscriptMerger {
         chunk.messageId === run.first.messageId
       ) {
         run.texts.push(chunk.text);
+        run.tags.push(...tags);
         return [];
       }
       const ready = close();
       if (chunk) {
-        run = { first: chunk, texts: [chunk.text] };
+        run = { first: chunk, texts: [chunk.text], tags };
         return ready;
       }
-      ready.push(line);
+      ready.push({ line, tags });
       return ready;
     },
     flush: close,

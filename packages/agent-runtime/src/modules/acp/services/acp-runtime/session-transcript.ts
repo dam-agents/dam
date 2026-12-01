@@ -4,6 +4,7 @@ import { rewriteAuthError } from "../../domain/mappers.js";
 import { tailStart } from "../../domain/replay-tail.js";
 import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import { withPlatform } from "../../domain/platform-meta.js";
+import { continuesRun } from "../../domain/transcript-merge.js";
 import type { TranscriptFiles } from "../../infrastructure/transcript-file-store.js";
 
 interface LogEntry {
@@ -11,6 +12,7 @@ interface LogEntry {
   line: string;
   bytes: number;
   binary: boolean;
+  filePos?: number;
 }
 
 interface SessionLog {
@@ -22,6 +24,8 @@ interface SessionLog {
   before: string | null;
   metadata: CachedMetadata;
   persist: "all" | "live" | "none";
+  replayPositions: { position: number; line: string }[];
+  spilled: boolean;
 }
 
 export type FillSource = "file" | "whole" | "window";
@@ -82,7 +86,11 @@ export interface SessionTranscript {
     partial: boolean;
   };
   settle(sessionId: string): void;
-  fillSource(sessionId: string, source: FillSource): void;
+  fillSource(
+    sessionId: string,
+    source: FillSource,
+    positions?: readonly { position: number; line: string }[],
+  ): void;
   forget(sessionId: string): void;
   discard(sessionId: string): void;
   sessionCount(): number;
@@ -102,6 +110,7 @@ function encodePageCursor(generation: string, seq: number): string {
 }
 
 const HISTORY_MARK = ":history:";
+export const FILE_CURSOR = "file:";
 
 function encodeHistoryCursor(generation: string, before: string): string {
   return Buffer.from(`${generation}${HISTORY_MARK}${before}`, "utf8").toString(
@@ -202,7 +211,13 @@ export function createSessionTranscript(
   deps: SessionTranscriptDeps,
 ): SessionTranscript {
   const sessionLogs = new Map<string, SessionLog>();
-  const pendingSources = new Map<string, FillSource>();
+  const pendingSources = new Map<
+    string,
+    {
+      source: FillSource;
+      positions: readonly { position: number; line: string }[];
+    }
+  >();
   const channelCursors = new Map<ClientChannel, Map<string, number>>();
 
   function getOrCreateLog(sessionId: string): SessionLog {
@@ -217,10 +232,14 @@ export function createSessionTranscript(
         before: null,
         metadata: { cached: false },
         persist: "all",
+        replayPositions: [],
+        spilled: false,
       };
       sessionLogs.set(sessionId, log);
-      const source = pendingSources.get(sessionId);
+      const pending = pendingSources.get(sessionId);
       pendingSources.delete(sessionId);
+      const source = pending?.source;
+      if (source === "file") log.replayPositions = [...pending!.positions];
       if (source === "file") {
         log.persist = "live";
         deps.files?.resume(sessionId);
@@ -242,14 +261,22 @@ export function createSessionTranscript(
     const log = getOrCreateLog(sessionId);
     const bytes = line.length;
     const seq = log.nextSeq++;
-    if (log.persist === "all" || (log.persist === "live" && !replayed))
-      deps.files?.append(sessionId, line);
-    log.entries.push({
+    const entry: LogEntry = {
       seq,
       line,
       bytes,
       binary: INLINE_BINARY_RE.test(line),
-    });
+    };
+    if (replayed && log.persist === "live") {
+      const next = log.replayPositions.shift();
+      if (next?.line === line) entry.filePos = next.position;
+      else log.replayPositions = [];
+    } else if (log.persist !== "none") {
+      deps.files?.append(sessionId, line, (position) => {
+        entry.filePos = position;
+      });
+    }
+    log.entries.push(entry);
     log.totalBytes += bytes;
     while (log.totalBytes > deps.logBytesCap) {
       const heavy = log.entries.find((entry) => entry.binary);
@@ -261,20 +288,39 @@ export function createSessionTranscript(
         continue;
       }
       if (log.entries.length <= 1) break;
-      const evicted = log.entries.shift()!;
+      let evicted = log.entries.shift()!;
       log.totalBytes -= evicted.bytes;
-      log.truncated = true;
-      log.before = null;
+      while (
+        log.entries.length > 1 &&
+        continuesRun(evicted.line, log.entries[0]!.line)
+      ) {
+        evicted = log.entries.shift()!;
+        log.totalBytes -= evicted.bytes;
+      }
+      if (log.persist !== "none" && !log.truncated && log.before === null) {
+        log.spilled = true;
+      } else {
+        log.truncated = true;
+        log.before = null;
+        log.spilled = false;
+      }
     }
     return seq;
   }
 
+  function floorOf(log: SessionLog): string | null {
+    if (log.before !== null) return log.before;
+    const position = log.spilled ? log.entries[0]?.filePos : undefined;
+    return position === undefined ? null : `${FILE_CURSOR}${position}`;
+  }
+
   function olderThanLog(log: SessionLog): ReplayClip {
-    return log.before === null
-      ? { clipped: log.truncated }
+    const floor = floorOf(log);
+    return floor === null
+      ? { clipped: log.truncated || log.spilled }
       : {
           clipped: true,
-          older: encodeHistoryCursor(log.generation, log.before),
+          older: encodeHistoryCursor(log.generation, floor),
         };
   }
 
@@ -336,8 +382,9 @@ export function createSessionTranscript(
       fanOut(sessionId, line, () => false, true);
     },
 
-    fillSource(sessionId, source) {
-      if (!sessionLogs.has(sessionId)) pendingSources.set(sessionId, source);
+    fillSource(sessionId, source, positions = []) {
+      if (!sessionLogs.has(sessionId))
+        pendingSources.set(sessionId, { source, positions });
     },
 
     catchUp(channel, sessionId, opts) {
@@ -408,7 +455,8 @@ export function createSessionTranscript(
     },
 
     historyStart(sessionId) {
-      return sessionLogs.get(sessionId)?.before ?? null;
+      const log = sessionLogs.get(sessionId);
+      return log ? floorOf(log) : null;
     },
 
     historyBefore(sessionId, cursor) {
@@ -458,7 +506,7 @@ export function createSessionTranscript(
       return {
         frames: log.entries.map((entry) => entry.line),
         truncated: log.truncated,
-        partial: log.before !== null,
+        partial: log.before !== null || log.spilled,
       };
     },
 
