@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -109,8 +109,9 @@ A chain whose credentials are host-wide keeps the raw path, since an API that ad
 A rewrite route keeps its plain prefix: it adds only the rewrite.
 
 **Model-provider chains.** A chain whose credential comes from a model-provider Connection also carries the spend meter, directly after the address step and before the gate.
-On such a chain the gateway gives each call an id the agent cannot set, removes the request's compression offer so that the reply stays readable, reads the usage in the reply without changing it, records the session and harness that the Model Router stamped, and sends a spend record per call to the api-server.
+On such a chain the gateway gives each call an id the agent cannot set, sends that id to a LiteLLM proxy as `x-litellm-call-id`, removes the request's compression offer so that the reply stays readable, reads the usage in the reply without changing it, records the session and harness that the Model Router stamped, and sends a spend record per call to the api-server.
 On every chain, the gateway removes that stamp before the request leaves.
+A model call on such a chain may send nothing for 10 minutes before the gateway ends it, and so may every CONNECT tunnel of a gateway that has such a chain, unless a chain with upgrades gives the tunnels its 4 hours; other chains keep Envoy's 5 minutes.
 The depth is on [spend-limits](spend-limits.md).
 For an agent with web search control on, such a chain also sends each request's whole body with its check, and refuses a body too long to send whole ([web-search-control](web-search-control.md#the-gateway)).
 
