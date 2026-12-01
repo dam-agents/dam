@@ -343,8 +343,10 @@ mod tests {
         let path = dir.join(name);
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("rootfs"), vec![0u8; bytes]).unwrap();
-        let when = filetime::FileTime::from_system_time(SystemTime::now() - age);
-        filetime::set_file_mtime(&path, when).unwrap();
+        fs::File::open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - age)
+            .unwrap();
         path
     }
 }
