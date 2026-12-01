@@ -1,6 +1,6 @@
 # Web search control
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -12,7 +12,8 @@ With it off, nothing changes: the gateway reads no body and search works as the 
 
 The control sits in the agent's gateway and the ext_authz gate ([security-and-credentials](security-and-credentials.md#hitl-ext_authz)), which the agent cannot change.
 It covers a Messages API call that declares a native web search tool, on every provider that serves the Messages API (IBM LiteLLM, an Anthropic key, the Claude subscription), from any harness.
-It does not cover Codex's hosted search or search through Chat Completions: there the provider decides to search inside its reply and runs it at once, so no request reaches the gateway before the search runs.
+A search the provider runs inside its reply to a normal model call, as Codex's hosted search and search through Chat Completions do, cannot wait: no request of its own reaches the gateway before it runs.
+The control refuses a model call that asks for one ([provider search that cannot wait](#provider-search-that-cannot-wait)).
 The setting's text says which harnesses it covers.
 
 ## The gateway
@@ -31,12 +32,26 @@ A sub-agent or an Environment that an agent with the setting creates has a gatew
 ## Reading a model call
 
 The gate reads the body as one strict JSON document in UTF-8: a body that is not one, that repeats a key in any object, or that a lenient parser would read and a strict one would not, is unreadable, since a provider might read in it a tool the gate did not.
-An unreadable body on a Messages endpoint is refused; on another endpoint, such as a file upload, it passes.
+An unreadable body on an endpoint of the Messages, Responses or Chat Completions API is refused; on another endpoint, such as a file upload, it passes.
 A call is a search when any tools list in it, at any depth, holds a native web search tool, the server tool whose type is web search and a date; a message batch therefore counts, and token counting, which runs no tool, does not.
 The gate reads the path as a provider routes it, decoded and folded, so a path spelled differently still names the Messages endpoint.
 
 The approval shows the query when the call has Claude Code's shape: Claude Code runs each search as a separate request that declares only the search tool and names the query in its one prompt.
 Any other search leaves the query to the model, and the approval says so.
+
+## Provider search that cannot wait
+
+The Responses API's hosted search and the Chat Completions search options ask the provider to search inside its reply, with a query the model writes there.
+A call asks for one when the tools list of its top object holds a tool whose type starts with `web_search` and is no dated Messages tool, or when its top object sets `web_search_options`.
+Only the top of the body counts, since both APIs read them there: the same words inside a conversation's history ask the provider for nothing.
+The gate refuses such a call whole, with a 400 that a harness does not retry and a text that says why and how to turn the built-in search off.
+It refuses whatever the agent's web search rule says, because an allowed search of this kind would still run a query nobody saw, and it files no approval.
+It also refuses to create a batch from an uploaded file: the batch's requests are lines of that file, which passed as an upload the gate does not read.
+
+Codex declares the hosted tool in every model call.
+So with the setting on, both of Codex's launch scripts pass `web_search="disabled"`, read from the same `PLATFORM_WEB_SEARCH_CONTROL` variable as Claude Code's hook reads, and Codex leaves the tool out.
+A Codex agent then has no web search while the setting is on, and the settings card says so.
+The flag is a convenience, as the hook is: an agent that starts Codex another way meets the gate's refusal on every turn.
 
 ## The hold
 
@@ -84,5 +99,9 @@ Every refusal carries the platform's refusal header, and the spend ledger drops 
 ## Limits
 
 - The IBM LiteLLM proxy ignores the domains a search asks to be limited to, and reports no searches in its usage, so the spend meter counts none.
+- A provider search the gate cannot tell from the body passes unseen: a model that always searches, such as a search-preview model, a provider's own search tool under another name, or a stored prompt that carries the tool.
+- A harness other than Codex that declares a provider search is not reconfigured: its model calls are refused until its search is turned off in the harness.
+- A Codex process started another way than through the platform's two launch scripts, such as `codex exec` from a shell, declares the search and is refused, unless it is given `-c web_search="disabled"`.
+- An agent whose image is older than this control's Codex flag keeps declaring the search, so its Codex turns are refused until the agent moves to the new image.
 - It covers the model calls of the agent's model-provider Connections; a model API the agent reaches with a key of its own, through an egress rule, is governed by that rule alone.
 - Reading every body costs the agent's model calls a buffer and a parse in the api-server, which is why the setting is off by default.

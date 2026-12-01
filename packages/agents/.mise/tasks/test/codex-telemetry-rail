@@ -1,39 +1,24 @@
 #!/usr/bin/env node
 //MISE description="Test that the Codex launch scripts pass the platform instructions as text, render the telemetry rail into -c otel flags, and pass Codex nothing else while the rail is off"
-//MISE sources=["codex/rootfs/usr/local/lib/codex-otel.sh", "codex/rootfs/usr/local/lib/codex-agents-md.sh", "codex/rootfs/usr/local/bin/codex-app-server", "codex/rootfs/usr/local/bin/harness-terminal", ".mise/tasks/test/codex-telemetry-rail"]
+//MISE sources=["codex/rootfs/usr/local/lib/codex-otel.sh", "codex/rootfs/usr/local/lib/codex-agents-md.sh", "codex/rootfs/usr/local/lib/codex-web-search.sh", "test-lib/codex-launch.mjs", "codex/rootfs/usr/local/bin/codex-app-server", "codex/rootfs/usr/local/bin/harness-terminal", ".mise/tasks/test/codex-telemetry-rail"]
 //MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { codexLaunch } from "../../../test-lib/codex-launch.mjs";
 
-const rootfs = fileURLToPath(new URL("../../../codex/rootfs/", import.meta.url));
-const lib = join(rootfs, "usr/local/lib/codex-otel.sh");
-const agentsMdLib = join(rootfs, "usr/local/lib/codex-agents-md.sh");
-const home = mkdtempSync(join(tmpdir(), "codex-telemetry-rail-"));
-const argvFile = join(home, "argv");
-mkdirSync(join(home, "bin"));
-writeFileSync(join(home, "bin/codex"), `#!/bin/sh\nprintf '%s\\0' "$@" > '${argvFile}'\n`, { mode: 0o755 });
-const agentsMd = join(home, "AGENTS.md");
 const instructions = '# Platform\n\nKeep "long" jobs alive with \\`platform-keep\\`.\n\ttab, \'quote\', ü\n';
-writeFileSync(agentsMd, instructions);
+const launch = codexLaunch("codex-telemetry-rail-", instructions);
+const { home, agentsMd } = launch;
 
 // TEST_SCENARIO: both launch scripts source the two helpers, so the test runs the scripts as shipped with only their paths moved.
 const script = (name) => {
-  const body = readFileSync(join(rootfs, "usr/local/bin", name), "utf8");
+  const body = launch.source(name);
   assert.ok(body.includes(". /usr/local/lib/codex-otel.sh\n"), `${name} sources the rail helper`);
   assert.ok(body.includes(". /usr/local/lib/codex-agents-md.sh\n"), `${name} sources the agent instructions helper`);
-  const path = join(home, name);
   assert.ok(body.includes("/etc/AGENTS.md"), `${name} reads the platform instructions`);
-  const moved = body
-    .replace("/usr/local/lib/codex-otel.sh", lib)
-    .replace("/usr/local/lib/codex-agents-md.sh", agentsMdLib)
-    .replace("/etc/AGENTS.md", agentsMd);
-  writeFileSync(path, moved, { mode: 0o755 });
-  return path;
+  return launch.script(name);
 };
 const appServer = script("codex-app-server");
 const terminal = script("harness-terminal");
@@ -41,10 +26,7 @@ const terminal = script("harness-terminal");
 // TEST_SCENARIO: Codex parses a -c value as TOML, and a JSON string is a TOML basic string, so the flag must carry the file's text as exactly that string. The flag is checked and then dropped here, so the rail scenarios below compare only the otel flags.
 const instructionsFlag = `developer_instructions=${JSON.stringify(instructions)}`;
 const run = (path, args, env) => {
-  execFileSync("/bin/sh", [path, ...args], {
-    env: { PATH: `${home}/bin:${process.env.PATH}`, HOME: home, HARNESS_SESSION_ID: "s1", ...env },
-  });
-  const argv = readFileSync(argvFile, "utf8").split("\0").slice(0, -1);
+  const argv = launch.run(path, args, env);
   const at = argv.indexOf(instructionsFlag);
   assert.ok(at > 0 && argv[at - 1] === "-c", `${path} passes the platform instructions as text`);
   argv.splice(at - 1, 2);
@@ -87,5 +69,5 @@ try {
 
   console.log("codex-telemetry-rail: both launch paths pass the platform instructions as text, the rail turns into -c otel flags, and no rail adds nothing else");
 } finally {
-  rmSync(home, { recursive: true, force: true });
+  launch.remove();
 }
