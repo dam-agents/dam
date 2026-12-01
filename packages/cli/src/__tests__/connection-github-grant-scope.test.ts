@@ -138,12 +138,32 @@ describe("dam connection scope --agent on a GitHub account", () => {
       [grant("conn-signin", DOCS_READ)],
       [grant("conn-signin")],
     );
-    await run(scope(svc), ["github", "--agent", "coder", "--full-access"]);
+    const out = await run(scope(svc), [
+      "github",
+      "--agent",
+      "coder",
+      "--full-access",
+    ]);
     expect(svc.setGrantScope).toHaveBeenCalledExactlyOnceWith({
       agentId: CODER,
       connectionId: "conn-signin",
       scope: null,
     });
+    expect(out).toContain(
+      "✓ Set github (conn-signin) for coder: FULL ACCESS — every account, repository and permission the sign-in reaches",
+    );
+  });
+
+  // TEST_SCENARIO: an Agent holds a sign-in and an installation with no scope on either grant. The command shows full access for each, in the words of its kind, never an empty scope.
+  it("shows full access for a grant with no scope", async () => {
+    const held = [grant("conn-signin"), grant("conn-install")];
+    const svc = service(held, held);
+    expect(await run(scope(svc), ["github", "--agent", "coder"])).toContain(
+      "github (conn-signin) for coder: FULL ACCESS — every account, repository and permission the sign-in reaches",
+    );
+    expect(await run(scope(svc), ["acme-app", "--agent", "coder"])).toContain(
+      "FULL ACCESS — the whole installation, every repository and permission",
+    );
   });
 
   // TEST_SCENARIO: an Agent that does not hold the account has no grant to show or to clear; the command says so and names the plain grant that gives full access.
