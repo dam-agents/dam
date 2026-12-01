@@ -4,6 +4,7 @@ import { rewriteAuthError } from "../../domain/mappers.js";
 import { tailStart } from "../../domain/replay-tail.js";
 import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import { withPlatform } from "../../domain/platform-meta.js";
+import type { TranscriptFiles } from "../../infrastructure/transcript-file-store.js";
 
 interface LogEntry {
   seq: number;
@@ -63,7 +64,9 @@ export interface SessionTranscript {
   ): void;
   metadataOf(sessionId: string): CachedMetadata;
   lines(sessionId: string): { frames: string[]; truncated: boolean };
+  settle(sessionId: string): void;
   forget(sessionId: string): void;
+  discard(sessionId: string): void;
   sessionCount(): number;
   dropChannel(channel: ClientChannel): void;
   clear(): void;
@@ -73,6 +76,7 @@ export interface SessionTranscriptDeps {
   logBytesCap: number;
   replayTailEvents: number;
   engagedChannelsFor: (sessionId: string) => Iterable<ClientChannel>;
+  files?: TranscriptFiles;
 }
 
 function encodePageCursor(generation: string, seq: number): string {
@@ -159,7 +163,10 @@ function withPlatformMeta(
  * requesting client tell its replay apart from live fan-out on the same
  * connection. Every live entry is stamped with the wall-clock time it was
  * appended; a replayed entry keeps whatever time its source supplied and is
- * never given one here.
+ * never given one here. With a files store, every logged line, its inline bytes
+ * included, also goes to the session's transcript file, which starts over
+ * under the log's generation whenever the log is (re)built, since a fill
+ * replays the whole history again.
  */
 export function createSessionTranscript(
   deps: SessionTranscriptDeps,
@@ -179,6 +186,7 @@ export function createSessionTranscript(
         metadata: { cached: false },
       };
       sessionLogs.set(sessionId, log);
+      deps.files?.start(sessionId, log.generation);
     }
     return log;
   }
@@ -187,6 +195,7 @@ export function createSessionTranscript(
     const log = getOrCreateLog(sessionId);
     const bytes = line.length;
     const seq = log.nextSeq++;
+    deps.files?.append(sessionId, line);
     log.entries.push({
       seq,
       line,
@@ -359,9 +368,20 @@ export function createSessionTranscript(
       return sessionLogs.get(sessionId)?.metadata ?? { cached: false };
     },
 
+    settle(sessionId) {
+      void deps.files?.flush(sessionId, { sync: true });
+    },
+
     forget(sessionId) {
       sessionLogs.delete(sessionId);
       for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+      void deps.files?.close(sessionId);
+    },
+
+    discard(sessionId) {
+      sessionLogs.delete(sessionId);
+      for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+      void deps.files?.remove(sessionId);
     },
 
     dropChannel(channel) {
@@ -375,6 +395,7 @@ export function createSessionTranscript(
     clear() {
       sessionLogs.clear();
       channelCursors.clear();
+      void deps.files?.closeAll();
     },
   };
 }

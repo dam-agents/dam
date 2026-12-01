@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { parseQualifiedModel, type SessionSteering } from "api-server-api";
 import type { DocumentStoreBackend } from "../../core/document-store.js";
 import type { ArtifactTouch } from "./infrastructure/tool-call-outcome.js";
@@ -94,6 +95,7 @@ import {
   type LeaseRouter,
 } from "./services/lease-router.js";
 import { createDelegationFramesStore } from "./infrastructure/delegation-frames-store.js";
+import { createTranscriptFileStore } from "./infrastructure/transcript-file-store.js";
 import {
   createSubAgentSessionStore,
   type SubAgentSessionStore,
@@ -381,6 +383,10 @@ export function composeAcp(opts: ComposeAcpOptions): {
       }
     : undefined;
   const runResults = createRunResultStore(opts.stateBackend);
+  const transcriptFiles = createTranscriptFileStore({
+    dir: join(opts.agentHome, ".platform", "transcripts"),
+    log: opts.log,
+  });
   const servedSteers = createServedSteers();
   const runtime = createLeaseRouter({
     servedSteers,
@@ -485,6 +491,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
         continuedFrom,
         activeTurns,
         runResults,
+        transcriptFiles,
         servedSteers,
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
         sessionMcpServers: (ref) => platformMcpEntry.sessionServers(ref),

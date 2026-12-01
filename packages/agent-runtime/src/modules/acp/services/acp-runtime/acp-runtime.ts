@@ -99,6 +99,7 @@ import {
 } from "../../infrastructure/session-metadata-store.js";
 import type { RunResultStore } from "../../infrastructure/run-result-store.js";
 import type { UndeliveredPromptStore } from "../../infrastructure/undelivered-prompt-store.js";
+import type { TranscriptFiles } from "../../infrastructure/transcript-file-store.js";
 import type { ContinuedFromStore } from "../../infrastructure/continued-from-store.js";
 import type { ActiveTurnStore } from "../../infrastructure/active-turn-store.js";
 import type {
@@ -231,6 +232,7 @@ export interface AcpRuntimeDeps {
   harnessState?: HarnessStatePort;
   presumeIdleMs?: number;
   undeliveredPrompts: UndeliveredPromptStore;
+  transcriptFiles?: TranscriptFiles;
   continuedFrom: ContinuedFromStore;
   activeTurns: ActiveTurnStore;
   runResults?: RunResultStore;
@@ -690,6 +692,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     logBytesCap,
     replayTailEvents: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
     engagedChannelsFor,
+    ...(deps.transcriptFiles && { files: deps.transcriptFiles }),
   });
 
   const pendingRequests = createPendingAgentRequests({
@@ -1721,6 +1724,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
 
   function retireSession(sessionId: string): void {
     deps.sessionMetadata?.tombstone(sessionId);
+    transcript.discard(sessionId);
     deps.undeliveredPrompts.forgetSession(sessionId);
     deps.continuedFrom.forgetSession(sessionId);
     deps.activeTurns.remove(sessionId);
@@ -2522,6 +2526,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               }),
             ),
           );
+          if (turnEnded) transcript.settle(sid);
           if (chatFormFix !== null)
             deps.onChatFormFix?.(sid, chatFormFix.prompt);
           if (turnEnded && (runPrompt || isRunSession(sid))) {

@@ -1,0 +1,287 @@
+import { mkdir, open, rm, type FileHandle } from "node:fs/promises";
+import { join } from "node:path";
+
+import {
+  createTranscriptMerger,
+  type TranscriptMerger,
+} from "../domain/transcript-merge.js";
+
+const FORMAT_VERSION = 1;
+const READ_CHUNK_BYTES = 64 * 1024;
+const HEADER_MAX_BYTES = 4 * 1024;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+
+export interface TranscriptLine {
+  position: number;
+  line: string;
+}
+
+export interface TranscriptRead {
+  epoch: string;
+  lines: TranscriptLine[];
+  firstPosition: number;
+  atStart: boolean;
+  bytesRead: number;
+}
+
+export interface TranscriptReadLimits {
+  maxLines: number;
+  maxBytes: number;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The Session Transcript's durable copy: one JSONL file
+ * per session under the runtime's `.platform/transcripts/`, a header line naming
+ * the format version and the epoch, then every logged line in order, a message's
+ * streamed text chunks merged into one line. Writes are queued per session and
+ * never throw into the caller: a failed write deletes the file and logs, since a
+ * partial file must never be served. Reads go backwards from the end, or from a
+ * position, in fixed-size chunks and stop at the limit, so what a page costs
+ * does not grow with the file. A position is a line's byte offset, and a page's
+ * oldest position is the cursor for the page before it. Only bytes that end in a
+ * newline count as a line, so a write still in progress at the end is never
+ * served. A file whose header does not parse, or whose version is unknown,
+ * reads as absent. A remove, or a failed write, stops all writes to the file
+ * until the session's file is started again.
+ */
+export interface TranscriptFiles {
+  start(sessionId: string, epoch: string): void;
+  append(sessionId: string, line: string): void;
+  flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
+  close(sessionId: string): Promise<void>;
+  closeAll(): Promise<void>;
+  remove(sessionId: string): Promise<void>;
+  readTail(
+    sessionId: string,
+    limits: TranscriptReadLimits,
+  ): Promise<TranscriptRead | null>;
+  readBefore(
+    sessionId: string,
+    position: number,
+    limits: TranscriptReadLimits,
+  ): Promise<TranscriptRead | null>;
+}
+
+interface FileState {
+  merger: TranscriptMerger;
+  queue: Promise<void>;
+  handle: FileHandle | null;
+  writable: boolean;
+}
+
+export function createTranscriptFileStore(opts: {
+  dir: string;
+  log?: (msg: string) => void;
+}): TranscriptFiles {
+  const states = new Map<string, FileState>();
+
+  const pathOf = (sessionId: string): string | null =>
+    SAFE_ID.test(sessionId) ? join(opts.dir, `${sessionId}.jsonl`) : null;
+
+  function stateOf(sessionId: string): FileState {
+    let state = states.get(sessionId);
+    if (!state) {
+      state = {
+        merger: createTranscriptMerger(),
+        queue: Promise.resolve(),
+        handle: null,
+        writable: false,
+      };
+      states.set(sessionId, state);
+    }
+    return state;
+  }
+
+  function enqueue(
+    sessionId: string,
+    state: FileState,
+    step: () => Promise<void>,
+  ): Promise<void> {
+    state.queue = state.queue.then(step).catch(async (error: unknown) => {
+      state.writable = false;
+      await releaseHandle(state);
+      const path = pathOf(sessionId);
+      if (path) await rm(path, { force: true }).catch(() => {});
+      opts.log?.(
+        `transcript file for ${sessionId} dropped after a failed write: ${String(error)}`,
+      );
+    });
+    return state.queue;
+  }
+
+  async function releaseHandle(state: FileState): Promise<void> {
+    const handle = state.handle;
+    state.handle = null;
+    await handle?.close().catch(() => {});
+  }
+
+  function writeLines(sessionId: string, state: FileState, lines: string[]) {
+    if (lines.length === 0 || !state.writable) return;
+    const data = lines.map((line) => `${line}\n`).join("");
+    void enqueue(sessionId, state, async () => {
+      if (!state.writable || !state.handle) return;
+      await state.handle.write(data);
+    });
+  }
+
+  async function readHeader(
+    handle: FileHandle,
+  ): Promise<{ epoch: string; end: number; bytes: number } | null> {
+    const buf = Buffer.alloc(HEADER_MAX_BYTES);
+    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+    const newline = buf.subarray(0, bytesRead).indexOf(0x0a);
+    if (newline < 0) return null;
+    try {
+      const header = JSON.parse(buf.subarray(0, newline).toString("utf8")) as {
+        v?: unknown;
+        epoch?: unknown;
+      };
+      if (header.v !== FORMAT_VERSION || typeof header.epoch !== "string")
+        return null;
+      return { epoch: header.epoch, end: newline + 1, bytes: bytesRead };
+    } catch {
+      return null;
+    }
+  }
+
+  async function readBackwards(
+    sessionId: string,
+    before: number | null,
+    limits: TranscriptReadLimits,
+  ): Promise<TranscriptRead | null> {
+    const path = pathOf(sessionId);
+    if (!path) return null;
+    await states.get(sessionId)?.queue;
+    let handle: FileHandle;
+    try {
+      handle = await open(path, "r");
+    } catch {
+      return null;
+    }
+    try {
+      const header = await readHeader(handle);
+      if (!header) return null;
+      const size = (await handle.stat()).size;
+      const end = Math.min(before ?? size, size);
+      if (end < header.end) return null;
+      let bytesRead = header.bytes;
+      const lines: TranscriptLine[] = [];
+      let lineBytes = 0;
+      const full = () =>
+        lines.length >= limits.maxLines ||
+        (lines.length > 0 && lineBytes >= limits.maxBytes);
+      let carry = Buffer.alloc(0);
+      let cursor = end;
+      let firstPosition = end;
+      const take = (buf: Buffer, from: number, start: number, stop: number) => {
+        if (stop <= start || buf[stop - 1] !== 0x0a) return;
+        lines.push({
+          position: from + start,
+          line: buf.subarray(start, stop - 1).toString("utf8"),
+        });
+        lineBytes += stop - start;
+        firstPosition = from + start;
+      };
+      while (cursor > header.end && !full()) {
+        const from = Math.max(header.end, cursor - READ_CHUNK_BYTES);
+        const chunk = Buffer.alloc(cursor - from);
+        await handle.read(chunk, 0, chunk.length, from);
+        bytesRead += chunk.length;
+        const buf = carry.length > 0 ? Buffer.concat([chunk, carry]) : chunk;
+        let stop = buf.length;
+        for (let i = chunk.length - 1; i >= 0 && !full(); i--) {
+          if (buf[i] !== 0x0a) continue;
+          take(buf, from, i + 1, stop);
+          stop = i + 1;
+        }
+        cursor = from;
+        if (full()) break;
+        if (cursor === header.end) {
+          take(buf, from, 0, stop);
+          firstPosition = header.end;
+          break;
+        }
+        carry = Buffer.from(buf.subarray(0, stop));
+      }
+      lines.reverse();
+      return {
+        epoch: header.epoch,
+        lines,
+        firstPosition,
+        atStart: firstPosition <= header.end,
+        bytesRead,
+      };
+    } finally {
+      await handle.close().catch(() => {});
+    }
+  }
+
+  async function close(sessionId: string): Promise<void> {
+    const state = states.get(sessionId);
+    if (!state) return;
+    writeLines(sessionId, state, state.merger.flush());
+    await enqueue(sessionId, state, () => releaseHandle(state));
+    if (states.get(sessionId) === state && !state.handle)
+      states.delete(sessionId);
+  }
+
+  return {
+    start(sessionId, epoch) {
+      const path = pathOf(sessionId);
+      const state = stateOf(sessionId);
+      state.merger = createTranscriptMerger();
+      state.writable = path !== null;
+      if (!path) return;
+      const header = `${JSON.stringify({ v: FORMAT_VERSION, epoch, sessionId })}\n`;
+      void enqueue(sessionId, state, async () => {
+        await releaseHandle(state);
+        await mkdir(opts.dir, { recursive: true });
+        state.handle = await open(path, "w");
+        await state.handle.write(header);
+      });
+    },
+
+    append(sessionId, line) {
+      const state = states.get(sessionId);
+      if (!state?.writable) return;
+      writeLines(sessionId, state, state.merger.push(line));
+    },
+
+    flush(sessionId, flushOpts) {
+      const state = states.get(sessionId);
+      if (!state) return Promise.resolve();
+      writeLines(sessionId, state, state.merger.flush());
+      if (!flushOpts?.sync) return state.queue;
+      return enqueue(sessionId, state, async () => {
+        await state.handle?.sync();
+      });
+    },
+
+    close,
+
+    async closeAll() {
+      await Promise.all([...states.keys()].map((id) => close(id)));
+    },
+
+    async remove(sessionId) {
+      const state = stateOf(sessionId);
+      state.writable = false;
+      state.merger = createTranscriptMerger();
+      const path = pathOf(sessionId);
+      await enqueue(sessionId, state, async () => {
+        await releaseHandle(state);
+        if (path) await rm(path, { force: true });
+      });
+      if (states.get(sessionId) === state && !state.writable)
+        states.delete(sessionId);
+    },
+
+    readTail(sessionId, limits) {
+      return readBackwards(sessionId, null, limits);
+    },
+
+    readBefore(sessionId, position, limits) {
+      return readBackwards(sessionId, position, limits);
+    },
+  };
+}
