@@ -177,6 +177,19 @@ jobs:
         with:
           path: &pnpm-verified ~/.cache/pnpm/lockfile-verified.jsonl
           key: &pnpm-verified-key pnpm-lockfile-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+      # Maven's local repository, for the keycloak-environments tasks. A cold
+      # one fetches some 700 artifacts from Maven Central, which answers 429
+      # to the shared runner addresses now and then, for longer than Maven's
+      # three retries wait. Keyed by the POM and by mise.lock, whose maven
+      # pin picks the default plugin versions; main saves it here, and every
+      # other job and run only restores. A restore by prefix keeps old
+      # versions, which Maven ignores.
+      - id: maven-repo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &maven-repo ~/.m2/repository
+          key: &maven-repo-key maven-repo-${{ runner.os }}-${{ hashFiles('packages/keycloak-environments/pom.xml', 'mise.lock') }}
+          restore-keys: &maven-repo-restore-keys maven-repo-${{ runner.os }}-
       - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
       # mr boxington keeps the vm-runner crates this job compiled as objects in
       # its store, and the objects payload moves the ones the build used or
@@ -292,6 +305,11 @@ jobs:
         with:
           path: *pnpm-verified
           key: *pnpm-verified-key
+      - if: ${{ inputs.main-push && steps.maven-repo.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *maven-repo
+          key: *maven-repo-key
 
   # appversion and the merge-* jobs only tag images, and nothing on a PR reads
   # a tag: e2e pulls by digest, and publishing and scanning run on main and
@@ -432,6 +450,12 @@ jobs:
         with:
           path: *pnpm-verified
           key: *pnpm-verified-key
+      - if: ${{ contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *maven-repo
+          key: *maven-repo-key
+          restore-keys: *maven-repo-restore-keys
       - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
         with:
           quay-username: ${{ secrets.QUAY_USERNAME }}
