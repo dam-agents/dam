@@ -3,9 +3,11 @@ import { SessionMode, SessionType } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
+  CHANNEL_TYPES,
   channelTypeOfSession,
   defaultActivityFilters,
   isFiltered,
+  sessionChannelTypesFor,
 } from "../../modules/home/lib/activity-filter.js";
 import {
   filterActivitySessions,
@@ -129,14 +131,25 @@ describe("the activity filters", () => {
     expect(byId["chat"]).toBe("chat");
   });
 
-  // TEST_SCENARIO: a session an artifact's prompt opened is filed as an artifact session, not a chat, so it can be filtered on its own.
-  it("files an artifact prompt's session under artifact", () => {
+  // TEST_SCENARIO: a session an artifact's prompt opened is filed under Chat, since the filter has no artifact type users would recognize.
+  it("files an artifact prompt's session under chat", () => {
     expect(
       channelTypeOfSession({
         type: SessionType.Artifact,
         mode: SessionMode.Chat,
       }),
-    ).toBe("artifact");
+    ).toBe("chat");
+    expect(CHANNEL_TYPES).not.toContain("artifact");
+  });
+
+  // TEST_SCENARIO: narrowing to Chat asks the runtime for its artifact sessions too, so they stay in the list under Chat.
+  it("asks the runtime for artifact sessions with Chat", () => {
+    expect(sessionChannelTypesFor(["chat", "slack"])).toEqual([
+      "chat",
+      "artifact",
+      "slack",
+    ]);
+    expect(sessionChannelTypesFor(["slack"])).toEqual(["slack"]);
   });
 
   // TEST_SCENARIO: unchecking a type hides only that type, and the default set hides nothing.
