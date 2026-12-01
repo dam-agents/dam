@@ -1,4 +1,8 @@
-import type { Connection, Contribution } from "api-server-api";
+import type {
+  Connection,
+  Contribution,
+  DerivedCredential,
+} from "api-server-api";
 import type { XactLock } from "./core/xact-lock.js";
 import type { ConnectionTemplateRegistry } from "./modules/connections/domain/connection-template.js";
 import {
@@ -49,9 +53,12 @@ export interface BackfilledConnection {
  * file, a copy of the file of an injection with the same header format and so
  * the same token, and the new annotation, then adds the injection to the row,
  * then delivers to every Agent that holds it, which gives the Agent the egress
- * rule for the host. A parent gets the injection in its row alone, since the
- * Connections made from it copy its contributions; its Secret, which a
- * Connection that predates the split shares, is not written. Each Connection
+ * rule for the host. A parent's own Secret, which holds the refresh token or
+ * the App's key and which a Connection that predates the split shares, is not
+ * written; its row gets the injection, since the Connections made from it and
+ * the tokens of its grants copy its contributions, and so does the Secret of
+ * each token of its grants, which the gateway of every Agent holding the parent
+ * mounts, and those Agents are delivered to. Each Connection
  * is written under the lock its token writers hold, the GitHub App mint lock
  * for an installation's Connection and the refresh lock for any other, and
  * under its parent's lock of the same kind first, so the Secret it reads is
@@ -95,9 +102,7 @@ export async function backfillGitHubHosts(
         ? await deps.connectionLock(lockKey(conn.parentId), add)
         : await add();
       if (!changed) continue;
-      const agents = changed.connection.isParent
-        ? []
-        : await deps.repo.listAgentsForConnection(conn.id);
+      const agents = await deps.repo.listAgentsForConnection(conn.id);
       if (!deps.dryRun) {
         for (const agentId of agents)
           await deps.connectionLock(`agent:connections:${agentId}`, async () =>
@@ -140,13 +145,27 @@ async function addInjections(
     c.kind === "egress-inject" ? [c.host] : [],
   );
   const contributions = [...fresh.contributions, ...added];
-  const path = fresh.isParent ? null : secretPathOf(fresh.auth);
-  const fields = path
-    ? await deps.secretStore.get({ storeId: deps.secretStore.storeId, path })
-    : null;
-  const secret = path !== null && fields !== null;
+  const own = fresh.isParent ? null : secretPathOf(fresh.auth);
+  const targets = [
+    ...(own ? [{ path: own, derivedKey: undefined }] : []),
+    ...derivedOf(fresh.auth).map((d) => ({
+      path: d.valueRef.path,
+      derivedKey: d.key,
+    })),
+  ];
+  const read = await Promise.all(
+    targets.map(async (t) => ({
+      ...t,
+      fields: await deps.secretStore.get({
+        storeId: deps.secretStore.storeId,
+        path: t.path,
+      }),
+    })),
+  );
+  const secret = read.some((t) => t.fields !== null);
   if (deps.dryRun) return { connection: fresh, hosts, secret };
-  if (path && fields) {
+  for (const { path, derivedKey, fields } of read) {
+    if (!fields) continue;
     await deps.secretStore.put(
       { storeId: deps.secretStore.storeId, path, field: "" },
       { ...fields, ...copiedSdsFields(fresh.contributions, added, fields) },
@@ -154,8 +173,12 @@ async function addInjections(
         owner: fresh.ownerId,
         purpose: `connection:${fresh.templateId}`,
         extraLabels: {
-          "agent-platform.ai/secret-type": "connection",
+          "agent-platform.ai/secret-type":
+            derivedKey === undefined ? "connection" : "connection-derived",
           "agent-platform.ai/connection": fresh.id,
+          ...(derivedKey === undefined
+            ? {}
+            : { "agent-platform.ai/derived-key": derivedKey }),
         },
         extraAnnotations: connectionSecretAnnotations(contributions, []),
       },
@@ -163,6 +186,13 @@ async function addInjections(
   }
   await deps.repo.updateContributions(id, contributions);
   return { connection: { ...fresh, contributions }, hosts, secret };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the tokens a GitHub parent keeps for its grants, each in a Secret of its own that the gateways of the Agents holding the parent mount. */
+function derivedOf(auth: Connection["auth"]): DerivedCredential[] {
+  return auth.kind === "oauth" || auth.kind === "github-app"
+    ? (auth.derived ?? [])
+    : [];
 }
 
 function missingInjections(

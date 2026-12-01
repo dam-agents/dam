@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: gh's `--attach` uploads to `uploads.github.com`, so every github.com Connection injects its token there, as on `api.github.com`. A Connection made before that keeps the injections it was made with; the one-off backfill an operator runs after the upgrade adds the hosts its Template injects on now and it lacks, to its Secret and to its row, with no reconnect, and delivers to every Agent that holds it. The Secret's new field copies the one of an injection with the same header format, so it carries the same token. Writes go under the lock the Connection's token writers hold, the mint lock for a GitHub App installation's Connection and the refresh lock for any other, and, for a Connection made from a sign-in or an installation, under its parent's lock of the same kind first. A parent gets the hosts in its row alone, a Connection of another family is not touched, a dry run writes nothing, and a rerun finds nothing to do.
+// TEST_OVERVIEW: gh's `--attach` uploads to `uploads.github.com`, so every github.com Connection injects its token there, as on `api.github.com`. A Connection made before that keeps the injections it was made with; the one-off backfill an operator runs after the upgrade adds the hosts its Template injects on now and it lacks, to its Secret and to its row, with no reconnect, and delivers to every Agent that holds it. The Secret's new field copies the one of an injection with the same header format, so it carries the same token. Writes go under the lock the Connection's token writers hold, the mint lock for a GitHub App installation's Connection and the refresh lock for any other, and, for a Connection made from a sign-in or an installation, under its parent's lock of the same kind first. A parent's own Secret is never written: it gets the hosts in its row, and the Secret of each token of its grants gets them too, with the Agents holding the parent delivered to. A Connection of another family is not touched, a dry run writes nothing, and a rerun finds nothing to do.
 import { describe, expect, it } from "vitest";
 import type { Connection, SecretRef } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -353,6 +353,63 @@ describe("the GitHub hosts backfill", () => {
     expect(w.delivered).toEqual([
       { agentId: "agent-1", connections: ["conn-app-child"] },
     ]);
+  });
+
+  // TEST_SCENARIO: a sign-in that an Agent holds itself, through a grant whose token lives in a Secret of the sign-in's own, the one that Agent's gateway mounts. The backfill gives that Secret the host's field, copied from the same Bearer field, and the annotation, keeps its derived-key labels so the gateway still finds it for the grant, leaves the sign-in's own Secret as it is, and delivers to the Agent holding the sign-in.
+  it("adds the host to the token of a sign-in's grant and delivers to its agent", async () => {
+    const store = newConnectionsStore();
+    signInWithChild(store);
+    const signIn = store.rows.get("conn-signin")!;
+    if (signIn.auth.kind !== "oauth") throw new Error("not a sign-in");
+    store.rows.set("conn-signin", {
+      ...signIn,
+      auth: {
+        ...signIn.auth,
+        derived: [
+          {
+            key: "github-full",
+            valueRef: ref("secret-grant", "value"),
+            inputs: { scope: "full" },
+          },
+        ],
+      },
+    });
+    store.secrets.set("secret-grant", {
+      fields: {
+        value: "ghu_user",
+        [API_SDS]: "api-field-of-ghu_user",
+        [GIT_SDS]: "git-field-of-ghu_user",
+      },
+      annotations: connectionSecretAnnotations(signIn.contributions, []),
+      labels: {
+        "agent-platform.ai/secret-type": "connection-derived",
+        "agent-platform.ai/connection": "conn-signin",
+        "agent-platform.ai/derived-key": "github-full",
+      },
+      purpose: "connection:github",
+    });
+    const parentSecret = store.secrets.get("secret-signin");
+    const w = backfillWorld(store, { "agent-2": ["conn-signin"] });
+
+    const done = await backfillGitHubHosts(w.deps());
+
+    const grant = store.secrets.get("secret-grant")!;
+    expect(grant.fields[UPLOADS_SDS]).toBe("api-field-of-ghu_user");
+    expect(annotatedHosts(store, "secret-grant")).toContain(UPLOADS);
+    expect(grant.labels).toMatchObject({
+      "agent-platform.ai/secret-type": "connection-derived",
+      "agent-platform.ai/connection": "conn-signin",
+      "agent-platform.ai/derived-key": "github-full",
+    });
+    expect(store.secrets.get("secret-signin")).toBe(parentSecret);
+    expect(done.find((c) => c.id === "conn-signin")).toMatchObject({
+      secret: true,
+      agents: ["agent-2"],
+    });
+    expect(w.delivered).toContainEqual({
+      agentId: "agent-2",
+      connections: ["conn-signin"],
+    });
   });
 
   // TEST_SCENARIO: only github.com Connections are backfilled. A Slack Connection's injections differ from any GitHub Template's and stay as they are.
