@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 //MISE description="Test that Pi registers one provider from the Model Router's catalog and switches among a GPT, a GLM and a Claude model in one session, each on its own API"
-//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/**", "test-lib/acp-client.mjs", ".mise/tasks/test/pi-router-switch", "../../pnpm-lock.yaml"]
+//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-platform-telemetry/**", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/**", "test-lib/acp-client.mjs", ".mise/tasks/test/pi-router-switch", "../../pnpm-lock.yaml", "!**/node_modules/**"]
 //MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";

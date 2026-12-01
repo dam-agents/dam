@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Security analysis for GitHub Actions workflows, beside check:actions"
-#MISE sources=[".github/workflows/**", ".github/actions/**"]
-#MISE outputs=[]
-#MISE cache.enabled=true
 # jactionlint's default profile leaves parts of some zizmor audits out: a matrix
 # value, a step output or github.actor in a script is its pedantic option, and
 # its parity document lists audits where it reports fewer findings than zizmor.

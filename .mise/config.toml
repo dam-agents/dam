@@ -209,9 +209,6 @@ sources = [
   "pnpm-lock.yaml",
   "!.git/**",
   "!.worktrees/**",
-  "!.claude/**",
-  "!.context/**",
-  "!context/**",
   "!**/node_modules/**",
   "!**/dist/**",
   "!**/target/**",
@@ -229,18 +226,19 @@ run = { task = "fix:markdown", args = ["--check"] }
 sources = [
   "**/*.md",
   "panache.toml",
+  ".panache.toml",
+  ".config/panache.toml",
   ".agents/upstream-skills.json",
   ".mise/tasks/fix/markdown",
   "!.git/**",
   "!.worktrees/**",
-  "!.claude/**",
-  "!.context/**",
-  "!context/**",
   "!**/node_modules/**",
   "!**/dist/**",
 ]
 outputs = []
 cache.enabled = true
+# PANACHE_CONFIG names a configuration file of its own, besides the ones searched above.
+cache.env = ["PANACHE_CONFIG"]
 # The index listing selects the tracked files and drops the symlinked ones; the content comes from the sources.
 cache.command_inputs = ["git ls-files -s -- '*.md'"]
 deny_net = true
@@ -252,6 +250,8 @@ run = { task = "fix:skills-lock", args = ["--check"] }
 sources = [".agents/skills/*/SKILL.md", "skills-lock.json", ".mise/tasks/fix/skills-lock"]
 outputs = []
 cache.enabled = true
+# The selection is `git ls-files -co --exclude-standard`, which also drops the ignored paths a glob still sees.
+cache.command_inputs = ["git ls-files -co --exclude-standard -- '.agents/skills/*/SKILL.md'"]
 deny_net = true
 deny_write = true
 
