@@ -4210,9 +4210,9 @@ mod tests {
             disk.stat();
             fs::write(&room_at, format!("{id} {bytes}\n")).unwrap();
         };
-        // UNIT_BOUNDARY_DESCRIPTION: how long a grant may take to move the guard files: the files move once per POOL_GUARD_BACKOFF, so a move can wait out the backoff of the move before it, and then syncs the disk before and after, which a loaded runner can make take seconds. Two backoffs cover both. On CI the waits ended after 23 s and 33 s.
+        // UNIT_BOUNDARY_DESCRIPTION: how long a grant may take to move the guard files: the files move once per POOL_GUARD_BACKOFF, so a move can wait out the backoff of the move before it, and then syncs the disk before and after, which a loaded runner can make take seconds. Two backoffs are a budget for both, not a bound.
         let moved_within = 2 * POOL_GUARD_BACKOFF.as_secs();
-        // UNIT_BOUNDARY_DESCRIPTION: waits up to `limit` seconds for the published state, the filesystem's size and its free space to meet `ok`, and returns them. A wait that ends at its limit fails here, with what it waited for and the numbers it saw, so a slow guard does not read as a guard that let the guest write too much.
+        // UNIT_BOUNDARY_DESCRIPTION: waits up to `limit` seconds for the published state, the filesystem's size and its free space to meet `ok`, and returns them. A wait still unmet after its limit fails here, with what it waited for and the numbers it saw, so a slow guard does not read as a guard that let the guest write too much. A sync that blocks can take the wait past its limit before it fails.
         let settle = |what: &str, limit: u64, ok: &dyn Fn(GuestState, u64, u64) -> bool| {
             let began = std::time::Instant::now();
             loop {
