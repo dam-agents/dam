@@ -62,6 +62,8 @@ type Config struct {
 	GatewayUpstreamTrustBundle string
 	ExtraTrustedCAs            string
 	GatewayEgress              GatewayEgress
+	// UNIT_BOUNDARY_DESCRIPTION: whether every gateway writes one JSON line per request to its stdout, without an OTel exporter. The e2e lanes turn it on so a failed run shows where a request stalled; the line carries no header value and no query string.
+	GatewayAccessLog bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the port the controller's health and readiness endpoints listen on. A wedged leader — one that holds the Lease while its store has not answered for minutes — is visible to the kubelet only through a probe, so the port has a default rather than being absent on an install that sets nothing.
@@ -199,6 +201,7 @@ func LoadFromEnv() (*Config, error) {
 		AgentStore:             envOrDefault("PLATFORM_AGENT_STORE", "crd"),
 		AgentStoreMarker:       os.Getenv("PLATFORM_AGENT_STORE_MARKER"),
 		AgentStoreFrozen:       os.Getenv("PLATFORM_AGENT_STORE_FROZEN") == "true",
+		GatewayAccessLog:       os.Getenv("PLATFORM_GATEWAY_ACCESS_LOG") == "true",
 		DatabaseURL:            os.Getenv("PLATFORM_DATABASE_URL"),
 		HealthPort:             healthPort(os.Getenv("PLATFORM_HEALTH_PORT")),
 	}

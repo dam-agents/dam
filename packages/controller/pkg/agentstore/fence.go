@@ -3,6 +3,8 @@ package agentstore
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -79,6 +81,39 @@ func ReadMarker(ctx context.Context, client kubernetes.Interface, namespace, nam
 		return nil, nil
 	}
 	return marker.Data, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: WaitForAbsorb holds the controller's startup until the switch has absorbed the
+// UNIT_BOUNDARY_DESCRIPTION: custom resources, because the switch rolls the api-server and the controller
+// UNIT_BOUNDARY_DESCRIPTION: independently and an exit hands the restart to Kubernetes' backoff. Only that refusal
+// UNIT_BOUNDARY_DESCRIPTION: waits. The bound covers the reads too, so a marker read that hangs ends at the bound,
+// UNIT_BOUNDARY_DESCRIPTION: inside the startup probe's deadline: with the last marker read, which the caller
+// UNIT_BOUNDARY_DESCRIPTION: refuses with today's message, or with the read's error when no read answered.
+func WaitForAbsorb(ctx context.Context, client kubernetes.Interface, namespace, name, mode string, bound, interval time.Duration) (map[string]string, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	var last map[string]string
+	for attempt := 0; ; attempt++ {
+		marker, err := ReadMarker(waitCtx, client, namespace, name)
+		if err != nil {
+			if attempt > 0 && ctx.Err() == nil && waitCtx.Err() != nil {
+				return last, nil
+			}
+			return nil, err
+		}
+		last = marker
+		if !ReadsRows(mode) || !ReadsPostgres || marker[MarkerKey] == ModePostgres {
+			return marker, nil
+		}
+		if attempt == 0 {
+			slog.Info("waiting for the switch to absorb the custom resources", "marker", name, "bound", bound)
+		}
+		select {
+		case <-waitCtx.Done():
+			return last, ctx.Err()
+		case <-time.After(interval):
+		}
+	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: proves the write fence instead of assuming it. Once the rows own the fleet,

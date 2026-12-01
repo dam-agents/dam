@@ -101,7 +101,7 @@ func main() {
 	if markerName == "" {
 		markerName = agentstore.MarkerName(cfg.ReleaseName)
 	}
-	marker, err := agentstore.ReadMarker(ctx, client, cfg.Namespace, markerName)
+	marker, err := agentstore.WaitForAbsorb(ctx, client, cfg.Namespace, markerName, cfg.AgentStore, 3*time.Minute, 2*time.Second)
 	if err != nil {
 		slog.Error("reading the agent store marker", "name", markerName, "error", err)
 		os.Exit(1)
@@ -834,12 +834,13 @@ func awaitAbsorbed(ctx context.Context, st *store.Store, expected string) error 
 	return last
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: recordAnchorsWhenReady repeats the startup pass until every Agent has an anchor and the record is written. The api-server's barrier reads that record, so a pass that failed once must be tried again rather than left for a sweep that never records it; it runs beside the fleet, not in front of it.
+// UNIT_BOUNDARY_DESCRIPTION: recordAnchorsWhenReady repeats the startup pass until every Agent has an anchor and the record is written. The api-server's barrier reads that record, so a pass that failed once must be tried again rather than left for a sweep that never records it; it runs beside the fleet, not in front of it. A later round repeats only the Agents the previous one did not finish, so the record never waits for a fleet-sized pass twice.
 func recordAnchorsWhenReady(ctx context.Context, r *reconciler.AgentReconciler, st *store.Store, holder string, enqueue func(string)) {
 	backoff := time.Second
+	var only []string
 	for {
-		pending, err := r.EnsureAnchors(ctx, enqueue)
-		if err == nil && pending == 0 {
+		retry, err := r.EnsureAnchors(ctx, enqueue, only)
+		if err == nil && len(retry) == 0 {
 			err = st.RecordAnchorsEnsured(ctx, holder)
 			if err == nil {
 				slog.Info("the startup anchor pass is recorded", "holder", holder)
@@ -847,14 +848,15 @@ func recordAnchorsWhenReady(ctx context.Context, r *reconciler.AgentReconciler, 
 			}
 		}
 		if err == nil {
-			err = fmt.Errorf("%d Agent(s) still wait for a previous anchor to be removed", pending)
+			err = fmt.Errorf("%d Agent(s) still wait for a previous anchor to be removed", len(retry))
 		}
-		slog.Warn("the startup anchor pass is not complete; retrying", "error", err, "in", backoff)
+		slog.Warn("the startup anchor pass is not complete; retrying", "error", err, "agents", len(retry), "in", backoff)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(backoff):
 		}
+		only = retry
 		if backoff < 30*time.Second {
 			backoff *= 2
 		}

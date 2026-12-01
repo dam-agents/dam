@@ -136,6 +136,13 @@ export function footerMarksAmbientRound(message: SlackMessage): boolean {
   );
 }
 
+export function footerCarriesHint(
+  message: SlackMessage,
+  hint: string,
+): boolean {
+  return footerTexts(message).some((text) => text.endsWith(` · ${hint}`));
+}
+
 export function footerSessionId(message: SlackMessage): string | null {
   for (const text of footerTexts(message)) {
     const match = text.match(FOOTER_SESSION_RE);

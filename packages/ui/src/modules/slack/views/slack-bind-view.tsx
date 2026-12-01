@@ -1,15 +1,19 @@
+import { Spinner } from "@/components/ui/spinner";
+
 import { getBrand } from "../../../brand.js";
 import type { BindPickerCopy } from "../../agents/components/bind/agent-bind-picker.js";
 import {
   readCallbackErrorFromSearch,
   readFlowIdFromSearch,
 } from "../../agents/components/bind/bind-flow.js";
+import { BindPage } from "../../agents/components/bind/bind-page.js";
 import { ChannelBindView } from "../../agents/components/bind/channel-bind-view.js";
 import { isSlackDirectMessageId } from "../../sandboxes/lib/shared-channels.js";
 import { useBindSlackChannel } from "../api/mutations.js";
 import { useSlackBindFlow } from "../api/queries.js";
 import { bindErrorCopy, callbackErrorCopy } from "../lib/bind-flow.js";
 import { SlackBindSuccess } from "./slack-bind-success.js";
+import { SlackOnboardView } from "./slack-onboard-view.js";
 
 const flowId = readFlowIdFromSearch(window.location.search);
 const callbackError = readCallbackErrorFromSearch(window.location.search);
@@ -18,7 +22,7 @@ export function SlackBindView() {
   const brandShort = getBrand().short;
   const bind = useBindSlackChannel();
   const flow = useSlackBindFlow(flowId);
-  return (
+  const picker = (
     <ChannelBindView
       messenger="slack"
       flowId={flowId}
@@ -41,6 +45,22 @@ export function SlackBindView() {
       callbackCopy={(code) => callbackErrorCopy(code, brandShort)}
       errorCopy={(code) => bindErrorCopy(code, brandShort)}
     />
+  );
+  /* UNIT_BOUNDARY_DESCRIPTION: until the link is read, nothing on the page can bind: an onboarding link may bind at once, and a picker shown meanwhile would race it. */
+  if (flowId && !callbackError && flow.isPending)
+    return (
+      <BindPage messenger="slack" title="Checking your link" narrow>
+        <Spinner />
+      </BindPage>
+    );
+  return flowId && flow.data?.onboard ? (
+    <SlackOnboardView
+      flowId={flowId}
+      sameAccount={flow.data.sameAccount === true}
+      picker={picker}
+    />
+  ) : (
+    picker
   );
 }
 

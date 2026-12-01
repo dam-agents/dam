@@ -181,6 +181,15 @@ export interface SlackDmBridgePorts {
     agentId: string,
     keycloakSub: string,
   ) => Promise<{ id: string; name: string } | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: how long `ownsSlackAccount` waits for the
+   * directory and Slack before it answers no. */
+  proofTimeoutMs?: number;
+  /* UNIT_BOUNDARY_DESCRIPTION: who a Slack person who wrote first might be: the
+   * account a link names, else the account holding the mailbox Slack reports.
+   * Only a candidate — the pairing proves it as `connect` does. */
+  linkedOwnerOf: (slackUserId: string) => Promise<string | null>;
+  ownerByEmail: (email: string) => Promise<string | null>;
+  assistantOf: (keycloakSub: string) => Promise<string | null>;
   bridges: SlackDmBridgeStore;
   /* UNIT_BOUNDARY_DESCRIPTION: reports a link this pairing created, for the
    * attribution that reads it; a refused or existing link announces nothing. */
@@ -223,6 +232,26 @@ export interface SlackDmBridgeService {
   }): Promise<
     { agentId: string; ownerSub: string; state: "active" | "revoking" }[]
   >;
+  /** UNIT_BOUNDARY_DESCRIPTION: whether the signed-in account is, by the
+   *  pairing's own proof, the Slack person named: their verified mailbox finds
+   *  exactly that person, an ordinary member of a trusted workspace that
+   *  grants the scopes. A sign-in link proves nothing about who opened it, so
+   *  only this answer may stand in for the person's own confirmation. Any
+   *  doubt, failure or slow answer is no. */
+  ownsSlackAccount(
+    keycloakSub: string,
+    input: { teamId: string; slackUserId: string },
+  ): Promise<boolean>;
+  /** UNIT_BOUNDARY_DESCRIPTION: pairs the DM a person just wrote in, which
+   *  nothing answers yet, with their assistant — only when `connect` would
+   *  pair that very person and DM in that workspace, and never a DM the Bridge
+   *  recorded before, so one the person released stays released. */
+  pairOnInbound(input: {
+    teamId: string;
+    dmChannelId: string;
+    slackUserId: string;
+    email: string | null;
+  }): Promise<{ agentId: string } | null>;
 }
 
 /**
@@ -396,11 +425,13 @@ export function createSlackDmBridgeService(
    * the operator wrote them: a trusted, still-active install whose granted set
    * is known to carry every scope the Bridge needs. An unknown grant set is not
    * a grant — that is what `hasScope` answers elsewhere and must not here. */
-  async function searchableWorkspaces(): Promise<{
+  async function searchableWorkspaces(onlyTeam?: string): Promise<{
     workspaces: SlackWorkspaceIdentity[];
     scopesMissing: boolean;
   }> {
-    const active = await deps.activeWorkspaces();
+    const active = (await deps.activeWorkspaces()).filter(
+      (workspace) => onlyTeam === undefined || workspace.teamId === onlyTeam,
+    );
     /* UNIT_BOUNDARY_DESCRIPTION: an install that recorded no organization is
      * not ready for the Bridge at all — not even for an owner whose link is
      * already proven — because the workspace cannot be shown to be the one the
@@ -424,10 +455,13 @@ export function createSlackDmBridgeService(
     return { workspaces, scopesMissing };
   }
 
-  async function status(keycloakSub: string): Promise<SlackDmStatusView> {
+  async function status(
+    keycloakSub: string,
+    onlyTeam?: string,
+  ): Promise<SlackDmStatusView> {
     if (!deps.slackConfigured || deps.trustedWorkspaces.length === 0)
       return { state: "off", reason: "feature-off" };
-    const { workspaces, scopesMissing } = await searchableWorkspaces();
+    const { workspaces, scopesMissing } = await searchableWorkspaces(onlyTeam);
     if (workspaces.length === 0)
       return {
         state: "unavailable",
@@ -450,9 +484,8 @@ export function createSlackDmBridgeService(
     const email = await deps.verifiedEmailOf(keycloakSub).catch(() => null);
     if (!email) return { state: "unavailable", reason: "email" };
     for (const workspace of workspaces) {
-      const user = await deps.lookupUserByEmail(email, workspace.teamId);
+      const user = await emailMatchIn(email, workspace);
       if (!user) continue;
-      if (acceptEmailMatch(user, email, workspace) !== null) continue;
       return {
         state: "pairable",
         teamId: workspace.teamId,
@@ -460,6 +493,19 @@ export function createSlackDmBridgeService(
       };
     }
     return { state: "unavailable", reason: "no-match" };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the one mailbox match every caller uses: the
+   * Slack person Slack finds by the owner's verified mailbox, when the
+   * workspace vouches for them, else nobody. */
+  async function emailMatchIn(
+    email: string,
+    workspace: SlackWorkspaceIdentity,
+  ): Promise<SlackEmailUser | null> {
+    const user = await deps.lookupUserByEmail(email, workspace.teamId);
+    return user && acceptEmailMatch(user, email, workspace) === null
+      ? user
+      : null;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: The 1:1 DM with the matched person, or the
@@ -504,119 +550,169 @@ export function createSlackDmBridgeService(
 
   const revoker = createSlackDmRevoker({ bridges: deps.bridges });
 
-  return {
-    status,
+  async function connect(
+    keycloakSub: string,
+    input: { agentId: string; purpose?: string },
+    onlyTeam?: string,
+  ): Promise<SlackDmResult<SlackDmConnectOutcome>> {
+    const agent = await deps.agentOf(input.agentId, keycloakSub);
+    if (!agent) return refusal("agent-not-found", "That agent is not yours.");
 
-    async connect(keycloakSub, input) {
-      const agent = await deps.agentOf(input.agentId, keycloakSub);
-      if (!agent) return refusal("agent-not-found", "That agent is not yours.");
+    const state = await status(keycloakSub, onlyTeam);
+    if (state.state === "off") return refusal("off", "email pairing is off");
+    if (state.state === "unavailable")
+      return refusal("unavailable", `pairing is unavailable: ${state.reason}`);
+    const teamId = state.teamId;
+    const slackUserId = state.slackUserId;
+    if (!teamId || !slackUserId)
+      return refusal("unavailable", "pairing is unavailable");
 
-      const state = await status(keycloakSub);
-      if (state.state === "off") return refusal("off", "email pairing is off");
-      if (state.state === "unavailable")
-        return refusal(
-          "unavailable",
-          `pairing is unavailable: ${state.reason}`,
-        );
-      const teamId = state.teamId;
-      const slackUserId = state.slackUserId;
-      if (!teamId || !slackUserId)
-        return refusal("unavailable", "pairing is unavailable");
+    const dm = await openOwnerDm(slackUserId, teamId);
+    if (!dm.ok) return dm;
+    const destination = {
+      teamId,
+      slackUserId,
+      dmChannelId: dm.channelId,
+    };
 
-      const dm = await openOwnerDm(slackUserId, teamId);
-      if (!dm.ok) return dm;
-      const destination = {
+    const settled = await deps.bridges.settleConnect({
+      ownerSub: keycloakSub,
+      agentId: input.agentId,
+      teamId,
+      dmChannelId: dm.channelId,
+      slackUserId,
+      insertEmailLink: state.state === "pairable",
+    });
+    if (!settled.ok) {
+      const code = settled.code;
+      return refusal(
+        code,
+        code === "linked-to-another-account"
+          ? "This Slack account is linked to another account, so it was left alone."
+          : "This Slack account is linked in another Slack workspace, so it was left alone.",
+        { ...destination, link: "existing" },
+      );
+    }
+
+    if (settled.linkCreated && settled.link.source === "email")
+      deps.announceEmailLink(slackUserId, keycloakSub);
+
+    /* UNIT_BOUNDARY_DESCRIPTION: everything from here on is a step after the
+     * settlement committed, so each one reports rather than throws: a person
+     * is told what exists now, and a greeting that did not go out is retried
+     * by the next connect instead of the whole connect reading as a failure. */
+    let helloPosted = false;
+    try {
+      const otherAgentsBound =
+        (await deps.bridges.bindingsInConversation(teamId, dm.channelId))
+          .length > 1;
+      const helloToken = await deps.bridges.claimHello(
+        input.agentId,
         teamId,
+        dm.channelId,
         slackUserId,
-        dmChannelId: dm.channelId,
-      };
-
-      const settled = await deps.bridges.settleConnect({
-        ownerSub: keycloakSub,
-        agentId: input.agentId,
-        teamId,
-        dmChannelId: dm.channelId,
-        slackUserId,
-        insertEmailLink: state.state === "pairable",
-      });
-      if (!settled.ok) {
-        const code = settled.code;
-        return refusal(
-          code,
-          code === "linked-to-another-account"
-            ? "This Slack account is linked to another account, so it was left alone."
-            : "This Slack account is linked in another Slack workspace, so it was left alone.",
-          { ...destination, link: "existing" },
-        );
-      }
-
-      if (settled.linkCreated && settled.link.source === "email")
-        deps.announceEmailLink(slackUserId, keycloakSub);
-
-      /* UNIT_BOUNDARY_DESCRIPTION: everything from here on is a step after the
-       * settlement committed, so each one reports rather than throws: a person
-       * is told what exists now, and a greeting that did not go out is retried
-       * by the next connect instead of the whole connect reading as a failure. */
-      let helloPosted = false;
-      try {
-        const otherAgentsBound =
-          (await deps.bridges.bindingsInConversation(teamId, dm.channelId))
-            .length > 1;
-        const helloToken = await deps.bridges.claimHello(
-          input.agentId,
-          teamId,
-          dm.channelId,
-          slackUserId,
-        );
-        if (helloToken) {
-          const sent = await deps
-            .postHello(
-              input.agentId,
-              dm.channelId,
-              slackDmHello({
-                agentName: agent.name,
-                brandShort: deps.brandShort,
-                purpose: input.purpose,
-                isDefault: settled.binding.isDefault,
-                otherAgentsBound,
-              }),
-            )
-            .catch(() => "unknown" as const);
-          if (sent === "sent") {
-            helloPosted = await deps.bridges.recordHello(
-              input.agentId,
-              teamId,
-              dm.channelId,
-              slackUserId,
-              helloToken,
-            );
-          } else if (sent === "refused") {
-            /* UNIT_BOUNDARY_DESCRIPTION: Slack refused, so nothing was posted
-             * and the next connect may try again straight away. */
-            await deps.bridges.releaseHello(
-              input.agentId,
-              teamId,
-              dm.channelId,
-              slackUserId,
-              helloToken,
-            );
-          }
+      );
+      if (helloToken) {
+        const sent = await deps
+          .postHello(
+            input.agentId,
+            dm.channelId,
+            slackDmHello({
+              agentName: agent.name,
+              brandShort: deps.brandShort,
+              purpose: input.purpose,
+              isDefault: settled.binding.isDefault,
+              otherAgentsBound,
+            }),
+          )
+          .catch(() => "unknown" as const);
+        if (sent === "sent") {
+          helloPosted = await deps.bridges.recordHello(
+            input.agentId,
+            teamId,
+            dm.channelId,
+            slackUserId,
+            helloToken,
+          );
+        } else if (sent === "refused") {
+          /* UNIT_BOUNDARY_DESCRIPTION: Slack refused, so nothing was posted
+           * and the next connect may try again straight away. */
+          await deps.bridges.releaseHello(
+            input.agentId,
+            teamId,
+            dm.channelId,
+            slackUserId,
+            helloToken,
+          );
         }
-      } catch (err) {
-        getLogger().warn(
-          { agentId: input.agentId, dmChannelId: dm.channelId, err },
-          "slack.dm_bridge.greeting_failed",
-        );
       }
+    } catch (err) {
+      getLogger().warn(
+        { agentId: input.agentId, dmChannelId: dm.channelId, err },
+        "slack.dm_bridge.greeting_failed",
+      );
+    }
 
-      return {
-        ok: true,
-        ...destination,
-        link: settled.linkCreated ? "created" : "existing",
-        binding: settled.binding.created ? "created" : "existing",
-        isDefault: settled.binding.isDefault,
-        helloPosted,
-      };
+    return {
+      ok: true,
+      ...destination,
+      link: settled.linkCreated ? "created" : "existing",
+      binding: settled.binding.created ? "created" : "existing",
+      isDefault: settled.binding.isDefault,
+      helloPosted,
+    };
+  }
+
+  return {
+    status: (keycloakSub) => status(keycloakSub),
+
+    connect: (keycloakSub, input) => connect(keycloakSub, input),
+
+    async ownsSlackAccount(keycloakSub, { teamId, slackUserId }) {
+      if (!deps.slackConfigured || !deps.trustedWorkspaces.includes(teamId))
+        return false;
+      const proof = (async () => {
+        const [workspace] = (await searchableWorkspaces(teamId)).workspaces;
+        if (!workspace) return false;
+        const email = await deps.verifiedEmailOf(keycloakSub);
+        if (!email) return false;
+        return (await emailMatchIn(email, workspace))?.id === slackUserId;
+      })();
+      const timedOut = new Promise<false>((resolve) =>
+        setTimeout(() => resolve(false), deps.proofTimeoutMs ?? 5_000).unref(),
+      );
+      return Promise.race([proof, timedOut]).catch(() => false);
+    },
+
+    async pairOnInbound({ teamId, dmChannelId, slackUserId, email }) {
+      if (!deps.slackConfigured || !deps.trustedWorkspaces.includes(teamId))
+        return null;
+      const owner =
+        (await deps.linkedOwnerOf(slackUserId)) ??
+        (email ? await deps.ownerByEmail(email).catch(() => null) : null);
+      if (!owner) return null;
+      const agentId = await deps.assistantOf(owner);
+      if (!agentId) return null;
+      if (await deps.bridges.find(agentId, teamId, dmChannelId)) return null;
+      const state = await status(owner, teamId);
+      if (
+        (state.state !== "linked" && state.state !== "pairable") ||
+        state.slackUserId !== slackUserId
+      )
+        return null;
+      const connected = await connect(owner, { agentId }, teamId);
+      if (!connected.ok || connected.dmChannelId !== dmChannelId) {
+        getLogger().warn(
+          {
+            agentId,
+            dmChannelId,
+            code: connected.ok ? "other-dm" : connected.code,
+          },
+          "slack.dm_bridge.inbound_pairing_refused",
+        );
+        return null;
+      }
+      return { agentId };
     },
 
     async disconnect(keycloakSub, input) {
