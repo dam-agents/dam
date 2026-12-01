@@ -212,6 +212,8 @@ sources = [
   "!**/node_modules/**",
   "!**/dist/**",
   "!**/target/**",
+  # The vm-runner's smolvm checkout is a deps provider's, never tracked.
+  "!**/.smolvm/**",
 ]
 outputs = []
 cache.enabled = true
