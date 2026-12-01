@@ -80,6 +80,7 @@ describe("a page opened from a DM's Get started", () => {
   const at = (over: Partial<Parameters<typeof onboardStep>[0]>) =>
     onboardStep({
       assistantReady: false,
+      sameAccount: false,
       timedOut: false,
       bind: "idle",
       bindErrorCode: undefined,
@@ -93,6 +94,19 @@ describe("a page opened from a DM's Get started", () => {
     expect(at({ bind: "pending" })).toBe("binding");
     expect(at({ bind: "success" })).toBe("done");
     expect(at({ bind: "error", bindErrorCode: "CONFLICT" })).toBe("done");
+  });
+
+  // TEST_SCENARIO: AC-2 — when the server proved the signed-in account is the Slack person the link was issued for, the page binds without the Connect click; a link opened by any other account, or one the server could not prove, keeps the click, and a timed-out page keeps the picker.
+  it("skips the Connect click only for a proven account", () => {
+    expect(at({ assistantReady: true, sameAccount: true })).toBe("auto");
+    expect(at({ assistantReady: true, sameAccount: false })).toBe("confirm");
+    expect(at({ sameAccount: true })).toBe("waiting");
+    expect(
+      at({ sameAccount: true, assistantReady: true, timedOut: true }),
+    ).toBe("picker");
+    expect(
+      at({ sameAccount: true, assistantReady: true, bind: "pending" }),
+    ).toBe("binding");
   });
 
   // TEST_SCENARIO: a person with no assistant in time, or a bind that failed for another reason, gets the ordinary picker on the same link.

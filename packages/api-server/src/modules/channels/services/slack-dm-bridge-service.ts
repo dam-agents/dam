@@ -181,6 +181,9 @@ export interface SlackDmBridgePorts {
     agentId: string,
     keycloakSub: string,
   ) => Promise<{ id: string; name: string } | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: how long `ownsSlackAccount` waits for the
+   * directory and Slack before it answers no. */
+  proofTimeoutMs?: number;
   /* UNIT_BOUNDARY_DESCRIPTION: who a Slack person who wrote first might be: the
    * account a link names, else the account holding the mailbox Slack reports.
    * Only a candidate — the pairing proves it as `connect` does. */
@@ -229,6 +232,16 @@ export interface SlackDmBridgeService {
   }): Promise<
     { agentId: string; ownerSub: string; state: "active" | "revoking" }[]
   >;
+  /** UNIT_BOUNDARY_DESCRIPTION: whether the signed-in account is, by the
+   *  pairing's own proof, the Slack person named: their verified mailbox finds
+   *  exactly that person, an ordinary member of a trusted workspace that
+   *  grants the scopes. A sign-in link proves nothing about who opened it, so
+   *  only this answer may stand in for the person's own confirmation. Any
+   *  doubt, failure or slow answer is no. */
+  ownsSlackAccount(
+    keycloakSub: string,
+    input: { teamId: string; slackUserId: string },
+  ): Promise<boolean>;
   /** UNIT_BOUNDARY_DESCRIPTION: pairs the DM a person just wrote in, which
    *  nothing answers yet, with their assistant — only when `connect` would
    *  pair that very person and DM in that workspace, and never a DM the Bridge
@@ -471,9 +484,8 @@ export function createSlackDmBridgeService(
     const email = await deps.verifiedEmailOf(keycloakSub).catch(() => null);
     if (!email) return { state: "unavailable", reason: "email" };
     for (const workspace of workspaces) {
-      const user = await deps.lookupUserByEmail(email, workspace.teamId);
+      const user = await emailMatchIn(email, workspace);
       if (!user) continue;
-      if (acceptEmailMatch(user, email, workspace) !== null) continue;
       return {
         state: "pairable",
         teamId: workspace.teamId,
@@ -481,6 +493,19 @@ export function createSlackDmBridgeService(
       };
     }
     return { state: "unavailable", reason: "no-match" };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the one mailbox match every caller uses: the
+   * Slack person Slack finds by the owner's verified mailbox, when the
+   * workspace vouches for them, else nobody. */
+  async function emailMatchIn(
+    email: string,
+    workspace: SlackWorkspaceIdentity,
+  ): Promise<SlackEmailUser | null> {
+    const user = await deps.lookupUserByEmail(email, workspace.teamId);
+    return user && acceptEmailMatch(user, email, workspace) === null
+      ? user
+      : null;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: The 1:1 DM with the matched person, or the
@@ -642,6 +667,22 @@ export function createSlackDmBridgeService(
     status: (keycloakSub) => status(keycloakSub),
 
     connect: (keycloakSub, input) => connect(keycloakSub, input),
+
+    async ownsSlackAccount(keycloakSub, { teamId, slackUserId }) {
+      if (!deps.slackConfigured || !deps.trustedWorkspaces.includes(teamId))
+        return false;
+      const proof = (async () => {
+        const [workspace] = (await searchableWorkspaces(teamId)).workspaces;
+        if (!workspace) return false;
+        const email = await deps.verifiedEmailOf(keycloakSub);
+        if (!email) return false;
+        return (await emailMatchIn(email, workspace))?.id === slackUserId;
+      })();
+      const timedOut = new Promise<false>((resolve) =>
+        setTimeout(() => resolve(false), deps.proofTimeoutMs ?? 5_000).unref(),
+      );
+      return Promise.race([proof, timedOut]).catch(() => false);
+    },
 
     async pairOnInbound({ teamId, dmChannelId, slackUserId, email }) {
       if (!deps.slackConfigured || !deps.trustedWorkspaces.includes(teamId))

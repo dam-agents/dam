@@ -317,6 +317,7 @@ interface HarnessOptions {
   threadsFail?: boolean;
   linkDeleteFails?: boolean;
   helloFails?: "refused" | "unknown";
+  lookup?: "throws" | "hangs";
 }
 
 function harness(opts: HarnessOptions = {}) {
@@ -363,7 +364,13 @@ function harness(opts: HarnessOptions = {}) {
           teamId: link.teamId,
           source: link.source,
         })),
-    lookupUserByEmail: (email, teamId) => gw.lookupUserByEmail(email, teamId),
+    lookupUserByEmail: (email, teamId) =>
+      opts.lookup === "throws"
+        ? Promise.reject(new Error("slack down"))
+        : opts.lookup === "hangs"
+          ? new Promise(() => {})
+          : gw.lookupUserByEmail(email, teamId),
+    proofTimeoutMs: 50,
     openDirectMessage: async (slackUserId) =>
       gw.openDirectMessage(slackUserId, TEAM),
     conversationInfo: async (channelId) =>
@@ -1057,5 +1064,53 @@ describe("pairing when the person writes first", () => {
     ).toBe("revoked");
     expect(await h.service.pairOnInbound(wrote)).toBe(null);
     expect(h.memory.bindings).toEqual([]);
+  });
+});
+
+describe("the proof that the signed-in account is the Slack person", () => {
+  const asked = { teamId: TEAM, slackUserId: "U0OWNER" };
+
+  // TEST_SCENARIO: AC-2 shortcut — the signed-in owner's verified mailbox finds exactly the Slack person the link was issued for, an ordinary member of a trusted workspace: proven.
+  it("proves a matching account", async () => {
+    expect(await harness().service.ownsSlackAccount(OWNER, asked)).toBe(true);
+  });
+
+  // TEST_SCENARIO: a link issued for one Slack person and opened by another account is never proven, even after the sign-in callback linked that Slack person to the account that opened it.
+  it("never proves a forwarded link", async () => {
+    const h = harness({
+      links: [{ externalUserId: "U0SENDER", teamId: TEAM, source: "oauth" }],
+    });
+    expect(
+      await h.service.ownsSlackAccount(OWNER, {
+        teamId: TEAM,
+        slackUserId: "U0SENDER",
+      }),
+    ).toBe(false);
+  });
+
+  // TEST_SCENARIO: every doubt is a no: an unverified mailbox, a guest, a missing scope, an untrusted workspace, a failed or a slow lookup.
+  it("answers no on every doubt", async () => {
+    const no = async (opts: HarnessOptions) =>
+      expect(await harness(opts).service.ownsSlackAccount(OWNER, asked)).toBe(
+        false,
+      );
+    await no({ verifiedEmail: null });
+    await no({ emailThrows: true });
+    await no({ users: [emailUser({ isRestricted: true })] });
+    await no({ users: [emailUser({ enterpriseId: "E0FOREIGN" })] });
+    await no({ users: [emailUser({ email: "other@example.com" })] });
+    await no({
+      scopes: REQUIRED_SCOPES.filter((s) => s !== "users:read.email"),
+    });
+    await no({ scopes: null });
+    await no({
+      trusted: [OTHER_TEAM],
+      active: [
+        { teamId: TEAM, enterpriseId: ORG },
+        { teamId: OTHER_TEAM, enterpriseId: ORG },
+      ],
+    });
+    await no({ lookup: "throws" });
+    await no({ lookup: "hangs" });
   });
 });

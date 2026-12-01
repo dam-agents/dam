@@ -371,6 +371,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           channelManager.postMessage(agentId, ChannelType.Slack, text, {
             conversationId: slackChannelId,
           }),
+        ownsSlackAccount: (sub, teamId, slackUserId) =>
+          slackDm.ownsSlackAccount(sub, { teamId, slackUserId }),
         isAssistant: async (agentId) =>
           (await assistants.state())?.agentId === agentId,
         welcome: (agentId, teamId, dmChannelId) =>

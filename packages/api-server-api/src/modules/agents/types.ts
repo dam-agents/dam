@@ -436,6 +436,9 @@ export interface AgentsService {
     slackChannelId: string;
     name?: string;
     onboard?: true;
+    /* UNIT_BOUNDARY_DESCRIPTION: the signed-in account is, by the DM Bridge's
+     * mailbox proof, the Slack person the link was issued for. */
+    sameAccount?: boolean;
   } | null>;
   peekTelegramBindFlow: (
     flowId: string,

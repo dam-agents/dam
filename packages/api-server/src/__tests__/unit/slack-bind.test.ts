@@ -51,6 +51,7 @@ async function harness(opts?: {
       opts?.postError ? { error: opts.postError } : { ok: true as const },
     ),
     isAssistant: async (id) => id === "agent-1",
+    ownsSlackAccount: async () => false,
     welcome: vi.fn(async () => {}),
     brand: { name: "DAM", short: "dam" },
   };

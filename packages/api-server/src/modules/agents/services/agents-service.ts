@@ -385,6 +385,11 @@ export interface SlackBindingPort {
   } | null>;
   consumeFlow(flowId: string): Promise<void>;
   isAssistant(agentId: string): Promise<boolean>;
+  ownsSlackAccount(
+    keycloakSub: string,
+    teamId: string,
+    slackUserId: string,
+  ): Promise<boolean>;
   welcome(agentId: string, teamId: string, dmChannelId: string): Promise<void>;
   postMessage(
     agentId: string,
@@ -2339,7 +2344,15 @@ export function createAgentsService(deps: {
       if (!flow) return null;
       if (!deps.owner || flow.keycloakSub !== deps.owner) return null;
       if (flow.onboard)
-        return { slackChannelId: flow.slackChannelId, onboard: true };
+        return {
+          slackChannelId: flow.slackChannelId,
+          onboard: true,
+          sameAccount: await binding.ownsSlackAccount(
+            deps.owner,
+            flow.teamId,
+            flow.slackUserId,
+          ),
+        };
       if (flow.channelTitle)
         return {
           slackChannelId: flow.slackChannelId,

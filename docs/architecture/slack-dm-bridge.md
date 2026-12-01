@@ -71,6 +71,15 @@ A DM the Bridge recorded before, open or released, is never paired this way, so 
 Anything short of that pairs nobody and changes nothing, and the person gets the **Get started** button ([channels](channels.md)).
 A pairing greets with the ordinary hello, and the message the person wrote then reaches the assistant as a turn.
 
+## Proving who opened a sign-in link
+
+The **Get started** page asks the Bridge one more question: is the account that signed in the Slack person the link was issued for?
+A sign-in link proves nothing about who opened it, and the link the callback writes is the result of that sign-in, so neither may stand in for the answer.
+The proof is the pairing's own mailbox match, with nothing loosened: the account's verified mailbox, looked up in that workspace, must find exactly that Slack person, an ordinary member whose organization agrees.
+It is asked only in a trusted workspace that grants the six scopes, because elsewhere an admin may set a member's address without verifying it, which would let a forwarded link pass for its reader's own.
+A no, a failure, or an answer slower than five seconds is no, and the page then asks the person to confirm instead; the proof never fails the sign-in.
+A yes only spares that click: the bind is the same bind, under the same checks.
+
 ## Revoking
 
 A revoke works from the Bridge's own record, never from today's bindings and links: the record names the Agent, the workspace, the DM and the person it settled, so a revoke still finishes after a logout removed the link or a failed step removed the binding, and it asks Slack nothing.

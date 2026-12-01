@@ -115,6 +115,7 @@ At most once: the event leaves after the transaction commits, and only from the 
 
 A person can meet the assistant in Slack first.
 A message to the bot in a 1:1 DM that nothing answers yet gets a private **Get started** button; it signs them in, takes them through the Terms of Use, and lands on a page that waits for their assistant to be made, asks them to confirm connecting it to that DM, and says to go back to Slack, with no agent picker ([channels](channels.md)).
+A person whose verified mailbox proves them the Slack person the link was issued for, in a workspace the install trusts, is not asked: the button is their only click.
 A person with no assistant within thirty seconds, or a connect that failed, gets the ordinary picker on the same link instead.
 In the DM the assistant then posts the web chat's greeting in its own name: the same opening and learning line, and the same five ideas as buttons.
 A click on an idea reaches the assistant as a turn carrying the idea's text, as any click on an Agent's own button does ([channel-cards](channel-cards.md#interactions)), and the message the person wrote before signing in reaches it as their first turn.

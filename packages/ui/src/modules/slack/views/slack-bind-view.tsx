@@ -44,7 +44,11 @@ export function SlackBindView() {
     />
   );
   return flowId && flow.data?.onboard ? (
-    <SlackOnboardView flowId={flowId} picker={picker} />
+    <SlackOnboardView
+      flowId={flowId}
+      sameAccount={flow.data.sameAccount === true}
+      picker={picker}
+    />
   ) : (
     picker
   );

@@ -18,9 +18,11 @@ const ASSISTANT_WAIT_MS = 30_000;
 
 export function SlackOnboardView({
   flowId,
+  sameAccount,
   picker,
 }: {
   flowId: string;
+  sameAccount: boolean;
   picker: ReactNode;
 }) {
   const brand = getBrand();
@@ -43,11 +45,16 @@ export function SlackOnboardView({
 
   const step = onboardStep({
     assistantReady: agentId !== null,
+    sameAccount,
     timedOut,
     bind: bind.status,
     bindErrorCode: (bind.error as { data?: { code?: string } } | null)?.data
       ?.code,
   });
+  const { mutate } = bind;
+  useEffect(() => {
+    if (step === "auto" && agentId) mutate({ agentId, flowId });
+  }, [step, agentId, flowId, mutate]);
   if (step === "picker") return <>{picker}</>;
   if (step === "done")
     return (

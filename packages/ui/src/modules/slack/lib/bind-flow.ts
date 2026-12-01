@@ -70,11 +70,13 @@ export function bindErrorCopy(
   }
 }
 
-export type OnboardStep = "waiting" | "confirm" | "binding" | "done" | "picker";
+export type OnboardStep =
+  "waiting" | "confirm" | "auto" | "binding" | "done" | "picker";
 
-/* UNIT_BOUNDARY_DESCRIPTION: where a page opened from a DM's "Get started" stands. Once the person's assistant is ready it asks them to confirm, because a forwarded link would otherwise connect the reader's assistant to someone else's DM; one already in that DM counts as done; a person without an assistant in time, or a bind that failed otherwise, gets the ordinary picker on the same link, and keeps it. */
+/* UNIT_BOUNDARY_DESCRIPTION: where a page opened from a DM's "Get started" stands. Once the person's assistant is ready it binds at once when the server proved the signed-in account is the Slack person the link was issued for, and otherwise asks them to confirm, because a forwarded link would connect the reader's assistant to someone else's DM; one already in that DM counts as done; a person without an assistant in time, or a bind that failed otherwise, gets the ordinary picker on the same link, and keeps it. */
 export function onboardStep(input: {
   assistantReady: boolean;
+  sameAccount: boolean;
   timedOut: boolean;
   bind: "idle" | "pending" | "success" | "error";
   bindErrorCode: string | undefined;
@@ -84,5 +86,6 @@ export function onboardStep(input: {
     return input.bindErrorCode === "CONFLICT" ? "done" : "picker";
   if (input.bind === "pending") return "binding";
   if (input.timedOut) return "picker";
-  return input.assistantReady ? "confirm" : "waiting";
+  if (!input.assistantReady) return "waiting";
+  return input.sameAccount ? "auto" : "confirm";
 }
