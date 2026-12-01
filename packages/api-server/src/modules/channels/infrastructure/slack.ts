@@ -2532,18 +2532,27 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: whether a reply carries the command menu hint.
-   * A turn that a person's top-level message started opened its thread, so
-   * its first post is the Agent's first post there; every later turn in that
-   * thread starts from a reply in it. The flag is set before any await, so
-   * two replies of one turn cannot both take the hint. */
+   * Only the turn record of a person's top-level message gives it, because
+   * that message opened the thread. A message that joins the running turn
+   * gets a newer record in the same thread, and every later turn there starts
+   * from a reply, so neither of them gives it. The flag is set before any
+   * await, so two replies cannot both take the hint. */
   function takeMenuHint(
-    ref: TurnRef | undefined,
+    instanceName: string,
     conversationId: string,
+    threadTs: string,
   ): boolean {
-    if (!ref || ref.hasThread !== false || !ref.slackUserId) return false;
-    if (ref.whisper || ref.menuHintGiven) return false;
     if (isDirectMessageId(conversationId)) return false;
-    ref.menuHintGiven = true;
+    const opener = findTurnRef(
+      instanceName,
+      (ref) =>
+        ref.threadTs === threadTs &&
+        ref.channel === conversationId &&
+        ref.hasThread === false,
+    );
+    if (!opener?.slackUserId || opener.whisper || opener.menuHintGiven)
+      return false;
+    opener.menuHintGiven = true;
     return true;
   }
 
@@ -10230,19 +10239,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
       if ("error" in linked) return linked;
 
-      const engaged = findTurnRef(
-        instanceName,
-        (ref) => ref.threadTs === threadTs && ref.channel === target.id,
-      );
       const [base, { persona, sign, emoji }] = await Promise.all([
         agentFooter(instanceName, {
           sessionId: turn?.sessionId,
           ambientRound: turn?.ambient,
-          menuHint: takeMenuHint(engaged, target.id),
+          menuHint: takeMenuHint(instanceName, target.id, threadTs),
         }),
         agentPersona(gw, instanceName, target),
       ]);
       const footer = { ...base, emoji };
+      const engaged = findTurnRef(
+        instanceName,
+        (ref) => ref.threadTs === threadTs && ref.channel === target.id,
+      );
       if (attachmentOnly) {
         const shared = await shareStagedFile(
           gw,
