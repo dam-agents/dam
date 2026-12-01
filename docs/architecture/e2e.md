@@ -93,3 +93,4 @@ An Environment has 4 vCPUs and boots agent machines nested two levels deep, so `
 A CI runner and its cluster are gone once the job ends, so a failure has to explain itself in the job's own record.
 A tRPC call a spec makes that fails names its procedure, its HTTP status and the answer it got, because the api-server redacts an internal error to "internal server error" and the spec's stack names no call.
 A failed run dumps the cluster's state into the job log, with every error line the api-server logged during the suite, since the server side of a 500 is there and nowhere else.
+For each Agent that is not Ready and not asleep it adds its runtime's log from inside the guest, read through its owner's runner, and the api-server's lines about it: a machine whose runtime never reported in stops its console at the hand-off to the runtime, so what went wrong after that is only there.
