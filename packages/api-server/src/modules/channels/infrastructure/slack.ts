@@ -6424,7 +6424,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return name ? escapeMrkdwn(name) : null;
   }
 
-  async function ownedRosterRoll(roster: RosterEntry[]): Promise<string> {
+  async function ownedRosterRoll(connected: RosterEntry[]): Promise<string> {
+    const roster = [
+      ...connected.filter((entry) => entry.isDefault),
+      ...connected.filter((entry) => !entry.isDefault),
+    ];
     const teamId = roster[0]?.teamId;
     const [owners, identities, botUserId] = await Promise.all([
       Promise.all(roster.map(ownerMention)),
