@@ -48,7 +48,12 @@ function grantAsView(
   delete view.isParent;
   delete view.fullAccess;
   delete view.githubAppScope;
-  if (scope === null) return { ...view, fullAccess: true };
+  if (scope === null)
+    return {
+      ...view,
+      ...(view.authKind === "oauth" ? { githubUserToken: {} } : {}),
+      fullAccess: true,
+    };
   if (scope.kind === "github-sign-in")
     return { ...view, githubUserToken: { scope: scope.scope } };
   if (scope.kind === "github-installation")
