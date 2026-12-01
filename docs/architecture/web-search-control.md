@@ -81,7 +81,11 @@ On such an install, the gate holds no search.
 A Messages call that declares the native search tool is answered as a failed search whose text names the platform's tool, whatever the rule says, and files no approval.
 The agent's machine carries `PLATFORM_WEB_SEARCH_TOOL=1`, a [built-in contribution](runtime-delivery.md), and both of Claude Code's launch scripts then start it without its built-in search tool; Codex starts without its own as it does on every install.
 The security log gets the events of a held search, on the MCP surface, and never the query or a hash of it.
+
 Each search the provider answered is one entry in the spend ledger ([spend-limits](spend-limits.md#ledger)).
+A search is not a model call and comes from no access-log record, so the tool books it itself: one call with one web search, in dollars, at the install's price per search, under a Connection, a provider and a model name of its own, which the screens show as "Web search".
+It counts for the payer and the owner like a model call, so it moves the day counters that limits and the ceiling read.
+Nothing checks a limit before a search runs: a platform search is recorded, not limited.
 
 ## The hold
 

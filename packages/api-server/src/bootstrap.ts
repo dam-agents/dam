@@ -141,11 +141,6 @@ import {
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
 import { createImgbbAgentIcons } from "./modules/channels/infrastructure/agent-avatar-icons.js";
-import { createTavilySearch } from "./modules/web-search/infrastructure/tavily-search.js";
-import {
-  createAgentWebSearch,
-  UNKNOWN_SEARCHING_AGENT,
-} from "./modules/web-search/services/platform-search.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
 import { createBoltSlackGateway } from "./modules/channels/infrastructure/bolt-slack-gateway.js";
@@ -437,6 +432,9 @@ import {
   createWebSearchGatePorts,
   listWebSearchRuleAgentIds,
   createWebSearchRuleWriter,
+  composeWebSearchProvider,
+  createAgentWebSearch,
+  UNKNOWN_SEARCHING_AGENT,
 } from "./modules/web-search/compose.js";
 import {
   composeConnectionsAtBoot,
@@ -2120,9 +2118,7 @@ export async function bootstrap() {
         })
       : null;
   void agentIcons?.warm();
-  const webSearchProvider = config.webSearchApiKey
-    ? createTavilySearch({ apiKey: config.webSearchApiKey })
-    : null;
+  const webSearchProvider = composeWebSearchProvider(config.webSearchApiKey);
 
   const artifactLibraryFor: ArtifactLibraryFor = (owner, surface, opts) =>
     composeArtifactLibraryForOwner({
