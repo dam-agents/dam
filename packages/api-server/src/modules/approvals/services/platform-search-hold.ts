@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { securityLog } from "../../../core/security-log.js";
+import {
+  platformSearchRefusalText,
+  type WebSearchRefusalReason,
+} from "../domain/web-search-refusal.js";
 import { shownQuery } from "../domain/web-search-request.js";
 import {
   type EgressIdentity,
   holdWebSearch,
   type WebSearchHoldDeps,
-  type WebSearchHoldOutcome,
 } from "./web-search-hold.js";
 
 export interface PlatformSearchHoldInput {
@@ -17,7 +20,14 @@ export interface PlatformSearchHoldInput {
   signal: AbortSignal;
 }
 
-export type PlatformSearchHoldOutcome = WebSearchHoldOutcome;
+export type PlatformSearchHoldOutcome =
+  | { readonly kind: "allow" }
+  | {
+      readonly kind: "refuse";
+      readonly reason: WebSearchRefusalReason;
+      readonly text: string;
+    }
+  | { readonly kind: "waiting" };
 
 export interface PlatformSearchHold {
   decide(input: PlatformSearchHoldInput): Promise<PlatformSearchHoldOutcome>;
@@ -30,11 +40,11 @@ export function createPlatformSearchHold(
   deps: WebSearchHoldDeps,
 ): PlatformSearchHold {
   return {
-    decide(input) {
+    async decide(input) {
       const { identity } = input;
       const via =
         identity.agentId !== input.agentId ? input.agentId : undefined;
-      return holdWebSearch(deps, {
+      const outcome = await holdWebSearch(deps, {
         agentId: input.agentId,
         identity,
         query: shownQuery(input.query),
@@ -66,6 +76,9 @@ export function createPlatformSearchHold(
           );
         },
       });
+      return outcome.kind === "refuse"
+        ? { ...outcome, text: platformSearchRefusalText(outcome.reason) }
+        : outcome;
     },
   };
 }

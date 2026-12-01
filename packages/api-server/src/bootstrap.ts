@@ -140,6 +140,8 @@ import {
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
 import { createImgbbAgentIcons } from "./modules/channels/infrastructure/agent-avatar-icons.js";
+import { createTavilySearch } from "./modules/web-search/infrastructure/tavily-search.js";
+import { createAgentWebSearch } from "./modules/web-search/services/platform-search.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
 import { createBoltSlackGateway } from "./modules/channels/infrastructure/bolt-slack-gateway.js";
@@ -2112,6 +2114,9 @@ export async function bootstrap() {
         })
       : null;
   void agentIcons?.warm();
+  const webSearchProvider = config.webSearchApiKey
+    ? createTavilySearch({ apiKey: config.webSearchApiKey })
+    : null;
 
   const artifactLibraryFor: ArtifactLibraryFor = (owner, surface, opts) =>
     composeArtifactLibraryForOwner({
@@ -2543,6 +2548,7 @@ export async function bootstrap() {
     wakeSaga: approvalsWakeSaga,
     ownerRequests: approvalsOwnerRequests,
     heldPrompts: approvalsHeldPrompts,
+    platformSearchHold,
   } = composeApprovalsSystem({
     db,
     bus: redisBus,
@@ -3384,6 +3390,23 @@ export async function bootstrap() {
         agentId,
         ownerSub: owner,
       }),
+    ...(webSearchProvider
+      ? {
+          webSearchFor: async (agentId: string) => {
+            const agent = await agentsRepo.get(agentId);
+            if (agent?.spec.webSearchControl !== true) return null;
+            const identity = await egressIdentity.resolve(agentId);
+            if (!identity) return null;
+            return createAgentWebSearch({
+              provider: webSearchProvider,
+              gate: {
+                decide: (request) =>
+                  platformSearchHold.decide({ agentId, identity, ...request }),
+              },
+            });
+          },
+        }
+      : {}),
     satellitesBoot,
     secretStore,
     spendHold,

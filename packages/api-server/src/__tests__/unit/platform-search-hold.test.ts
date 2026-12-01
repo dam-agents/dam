@@ -82,7 +82,7 @@ describe("the hold of a platform search", () => {
     expect(allowed.repo.inserts).toBe(0);
 
     const denied = world({ rule: "deny" });
-    expect(await denied.search("dam agents")).toEqual({
+    expect(await denied.search("dam agents")).toMatchObject({
       kind: "refuse",
       reason: "rule",
     });
@@ -115,7 +115,12 @@ describe("the hold of a platform search", () => {
     const inflight = w.search("dam agents");
     await flushMicrotasks();
     w.answer("deny_once");
-    expect(await inflight).toEqual({ kind: "refuse", reason: "denied" });
+    const outcome = await inflight;
+    expect(outcome).toMatchObject({ kind: "refuse", reason: "denied" });
+    expect((outcome as { text: string }).text).toContain(
+      "The agent's owner denied this one search.",
+    );
+    expect((outcome as { text: string }).text).not.toContain("gateway");
   });
 
   // TEST_SCENARIO: a tool call must end before its request times out, long before the approval does. At the wait cap the call gets "waiting", and the approval is still pending with the expiry it was filed with, so the owner can still answer.
@@ -199,7 +204,7 @@ describe("the hold of a platform search", () => {
     await flushMicrotasks();
     await vi.advanceTimersByTimeAsync(1_000);
 
-    expect(await last).toEqual({ kind: "refuse", reason: "expired" });
+    expect(await last).toMatchObject({ kind: "refuse", reason: "expired" });
   });
 
   // TEST_SCENARIO: the agent's tool call goes away while it waits. The wait ends and the approval stays open for the owner and for a later call.
@@ -218,14 +223,14 @@ describe("the hold of a platform search", () => {
   // TEST_SCENARIO: a channel turn nobody attends and a scheduled run have no one to ask, so the search is refused at once, and the approval is left for the owner to set a rule from.
   it("refuses a search nobody attends at once", async () => {
     const channel = world({ channelTurn: true });
-    expect(await channel.search("dam agents")).toEqual({
+    expect(await channel.search("dam agents")).toMatchObject({
       kind: "refuse",
       reason: "unattended",
     });
     expect(channel.repo.rows).toHaveLength(1);
 
     const scheduled = world({ scheduled: true });
-    expect(await scheduled.search("dam agents")).toEqual({
+    expect(await scheduled.search("dam agents")).toMatchObject({
       kind: "refuse",
       reason: "unattended",
     });
@@ -240,7 +245,7 @@ describe("the hold of a platform search", () => {
         own: { mode: "open", parentAgentId: "parent-1" },
       },
     });
-    expect(await w.search("dam agents")).toEqual({
+    expect(await w.search("dam agents")).toMatchObject({
       kind: "refuse",
       reason: "child",
     });
