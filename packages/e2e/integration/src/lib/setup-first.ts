@@ -8,7 +8,7 @@ interface ProjectOrder {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the projects that can start before the setup project ends.
  * The setup project makes the shared state every spec runs on: the shared account's
- * login and Terms, its assistant switched off, the suite's connection, provider and mock
+ * login and Terms, no assistant, the suite's connection, provider and mock
  * agent. A project that does not reach setup through its dependencies runs beside it and
  * reads state that is not there yet.
  */

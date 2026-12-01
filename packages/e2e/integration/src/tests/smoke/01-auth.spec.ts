@@ -128,7 +128,7 @@ test("a bind deep link survives the login roundtrip and the Terms gate (#3107)",
   );
 });
 
-// TEST_SCENARIO: the deep link above accepts the Terms for the gate account, which makes it an assistant; it is switched off and deleted so its machine does not take the node's memory from the agents of the specs after.
+// TEST_SCENARIO: the deep link above accepts the Terms for the gate account, which makes it an assistant; it is deleted so its machine does not take the node's memory from the agents of the specs after.
 test.afterAll(async () => {
   const api = createApiClient(await getAccessToken(termsGateUser));
   const accepted = await api.terms.latestAcceptance.query().catch(() => null);

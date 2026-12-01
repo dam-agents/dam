@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the shared state the integration suite's specs run on, made by setup and not by a spec, so any spec can be deleted without breaking the ones after it: the stored login of the shared account, its Terms accepted and its assistant switched off, the custom-header connection and the model provider the suite's mock agent holds, and that agent, running.
+// TEST_OVERVIEW: the shared state the integration suite's specs run on, made by setup and not by a spec, so any spec can be deleted without breaking the ones after it: the stored login of the shared account, its Terms accepted and no assistant, the custom-header connection and the model provider the suite's mock agent holds, and that agent, running.
 import { expect, test as setup } from "@playwright/test";
 
 import { baseUrl } from "../../config.js";
