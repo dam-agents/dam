@@ -1,6 +1,6 @@
 # Agent store cutover and rollback
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 This is the operator's procedure for moving Agents and user budgets out of the Kubernetes API and into Postgres, and for rolling one install back inside its window.
 [persistence](../architecture/persistence.md) describes what the components do; this page is what a person does.
@@ -45,7 +45,9 @@ What happens, in order:
    The api-server recreates only while the marker is not yet written: once this release has written it, a later api-server release rolls and keeps serving, and the controller keeps its no-surge roll.
    A render that cannot read the marker recreates: an offline render, and a manifest Helm stored and replays.
 2. The api-server migrates, verifies with a `SelfSubjectAccessReview` that its identity can no longer write an `Agent` or a `UserBudget`, absorbs, writes the marker `<release>-agent-store`, and waits.
-3. The controller takes the Lease, ensures every absorbed Agent has an anchor, and records the holder and the moment.
+3. The controller waits for the marker, for at most three minutes, if it starts before the absorb has written it; after that it exits and Kubernetes restarts it.
+   It takes the Lease, ensures every absorbed Agent has an anchor and every child names it, and records the holder and the moment.
+   That pass lists each kind of child once for the whole fleet and changes only what is missing: a create per missing anchor and an update per child still owned by the custom resource.
 4. The api-server serves as soon as the Lease's holder is that controller and the record exists, and records `switch_completed_at`.
 
 The api-server is unavailable for that minute or two; its readiness probe fails until the barrier passes.
