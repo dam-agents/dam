@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 #MISE description="Verify no lockfile dependency is newer than 7 days"
 #MISE sources=["pnpm-lock.yaml", "pnpm-workspace.yaml"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+#MISE cache.env=["MINIMUM_RELEASE_AGE_DAYS"]
+# A branch answers only for the entries it adds, so the key carries which baseline answered and its lockfile: an older baseline would ask for more entries, and a fetch that moved main must re-ask.
+#MISE cache.command_inputs=['b=; for r in origin/main main; do git rev-parse --verify --quiet $r:pnpm-lock.yaml >/dev/null && { b=$r; break; }; done; [ -n "$b" ] || { echo none; exit 0; }; if [ "$(git rev-parse $b)" = "$(git rev-parse HEAD)" ]; then m=whole; else m=branch; fi; echo $b $(git rev-parse $b:pnpm-lock.yaml) $m']
 set -euo pipefail
 DAYS=${MINIMUM_RELEASE_AGE_DAYS:-7}
 if date -u -d "-1 days" +%Y >/dev/null 2>&1; then

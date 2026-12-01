@@ -21,6 +21,7 @@ sources = ["src/lib/keep-awake.ts"]
 outputs = []
 deny_net = true
 deny_write = true
+cache.enabled = true
 
 [tasks."check:project-order"]
 description = "Full scenarios wait for smoke setup and do not overlap shared user, agent or controller mutations"
@@ -34,15 +35,19 @@ cache.enabled = true
 [tasks."check:trpc-failures"]
 description = "A failed tRPC call names its procedure, its status and the answer's body, and a passing one is untouched"
 run = "node src/lib/trpc-failures.ts"
-sources = ["src/lib/trpc-failures.ts"]
+sources = ["src/lib/trpc-failures.ts", "../../../pnpm-lock.yaml"]
 outputs = []
 deny_net = true
 deny_write = true
+cache.enabled = true
 
 [tasks."check:auth-first"]
 description = "No Playwright project starts before the auth project ends, with or without the full/ tier"
 run = "node src/lib/auth-first.ts"
-sources = ["src/lib/auth-first.ts", "playwright.config.ts", "pr-scope.json"]
+sources = ["src/lib/auth-first.ts", "playwright.config.ts", "pr-scope.json", "../../../pnpm-lock.yaml"]
 outputs = []
 deny_net = true
 deny_write = true
+cache.enabled = true
+# Every variable playwright.config.ts reads while the self-check imports it twice, once per E2E_FULL tier.
+cache.env = ["E2E_FULL", "E2E_PR_SPECS", "E2E_REPORT_JSON", "E2E_SCOPE", "E2E_TIMEOUT_SCALE", "E2E_WORKERS", "PLATFORM_BASE_URL"]

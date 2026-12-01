@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that the Codex launch scripts pass the platform instructions as text, render the telemetry rail into -c otel flags, and pass Codex nothing else while the rail is off"
 //MISE sources=["codex/rootfs/usr/local/lib/codex-otel.sh", "codex/rootfs/usr/local/lib/codex-agents-md.sh", "codex/rootfs/usr/local/bin/codex-app-server", "codex/rootfs/usr/local/bin/harness-terminal", ".mise/tasks/test/codex-telemetry-rail"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
