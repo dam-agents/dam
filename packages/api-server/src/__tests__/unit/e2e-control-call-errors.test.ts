@@ -12,7 +12,7 @@ vi.mock("../../modules/agents/infrastructure/k8s.js", () => ({
 const { createE2eService } =
   await import("../../modules/e2e/services/e2e-service.js");
 
-// TEST_OVERVIEW: an e2e control call goes to the mock agent through its runtime's ACP socket. When the call ends in the runtime, as when the runtime shuts down under a held request, the spec must read that the runtime went away, not the api-server's redacted "internal server error".
+// TEST_OVERVIEW: an e2e control call goes to the mock agent through its runtime's ACP socket. When the runtime fails the call itself, as when it shuts down under a held request, the spec must read what the runtime said, not the api-server's redacted "internal server error".
 
 const closers: (() => Promise<void>)[] = [];
 
@@ -57,7 +57,7 @@ describe("e2e control call errors", () => {
     expect(err).toBeInstanceOf(TRPCError);
     expect((err as TRPCError).code).toBe("BAD_GATEWAY");
     expect((err as TRPCError).message).toBe(
-      "agent agent-1's runtime ended the control call: shutdown",
+      "agent agent-1's runtime failed the control call: shutdown",
     );
   });
 

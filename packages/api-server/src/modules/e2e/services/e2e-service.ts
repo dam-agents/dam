@@ -49,7 +49,7 @@ export interface SlackE2eControl {
   resetOutbound(): void;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the e2e control calls, each sent to the mock agent over its runtime's ACP socket. A call that ends in the runtime itself, as when the runtime shuts down or recycles its harness, is answered with JSON-RPC code -32000, which no tRPC error uses, and a message that says why. The api-server would redact that to "internal server error", so it goes out as a bad gateway with the runtime's words, and a spec can tell a runtime that went away from a failure of the call.
+// UNIT_BOUNDARY_DESCRIPTION: the e2e control calls, each sent to the mock agent over its runtime's ACP socket. A call the runtime fails itself, as when it shuts down or recycles its harness under the call, is answered with JSON-RPC code -32000, which no tRPC error uses, and a message that says why. The api-server would redact that to "internal server error", so it goes out as a bad gateway with the runtime's words, and a spec's failure names what the runtime did.
 export function createE2eService(deps: {
   namespace: string;
   slack?: SlackE2eControl;
@@ -105,7 +105,7 @@ export function createE2eService(deps: {
           )
             throw new TRPCError({
               code: "BAD_GATEWAY",
-              message: `agent ${agentId}'s runtime ended the control call: ${err.message}`,
+              message: `agent ${agentId}'s runtime failed the control call: ${err.message}`,
               cause: err,
             });
           throw err;
