@@ -7288,7 +7288,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     directMessage: boolean,
     slackUserId: string,
   ): Promise<void> {
-    if (!gateway) return;
+    if (!gateway || !slackUserId) return;
     const gw = gateway;
     const reply = (text: string, button?: { label: string; url: string }) =>
       gw.postEphemeral({
@@ -7299,16 +7299,28 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ...(button ? { blocks: linkButtonReply({ text, ...button }) } : {}),
       });
     if (directMessage || isDirectMessageId(event.channel)) {
-      if (await pairedOnInbound(event, slackUserId)) {
+      const key = pendingDmKey(event.teamId, event.channel);
+      const answered = await onePerDm(key, async () => {
+        if ((await resolveRoster(event.channel)).length > 0) return true;
+        if (await pairedOnInbound(event, slackUserId)) return true;
+        try {
+          const kept = (await pendingDmMessages.peek(key)) ?? [];
+          await pendingDmMessages.set(
+            key,
+            [...kept, signedEvent].slice(-PENDING_DM_MAX),
+          );
+        } catch (err) {
+          getLogger().warn(
+            { channelId: event.channel, error: formatError(err) },
+            "slack.onboarding.stash_failed",
+          );
+        }
+        return false;
+      });
+      if (answered) {
         await handleInbound(signedEvent, { directMessage: true }, true);
         return;
       }
-      const key = pendingDmKey(event.teamId, event.channel);
-      const kept = (await pendingDmMessages.peek(key)) ?? [];
-      await pendingDmMessages.set(
-        key,
-        [...kept, signedEvent].slice(-PENDING_DM_MAX),
-      );
       await reply(
         `This conversation isn't connected to an agent yet. Get started to sign in to ${brand.name}: your assistant then joins this DM and answers your message.`,
         {
@@ -7325,14 +7337,24 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
     const where = event.channelType === "mpim" ? "group" : "channel";
     const text = `No agent is connected to this ${where} yet. Connect one of your agents, then @-mention it here.`;
-    if (!slackUserId) {
-      await reply(text);
-      return;
-    }
     await reply(text, {
       label: "Connect an agent",
       url: await authorizeUrl("bind", slackUserId, event.channel, event.teamId),
     });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: an unbound DM's pairing, its stash and the
+   * welcome that drains it run one at a time per DM on the leader's worker, so
+   * two quick messages neither drop each other from the stash nor pair twice. */
+  const dmQueues = new Map<string, Promise<unknown>>();
+  function onePerDm<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const next = (dmQueues.get(key) ?? Promise.resolve()).then(run, run);
+    const settled = next.catch(() => undefined);
+    dmQueues.set(key, settled);
+    void settled.then(() => {
+      if (dmQueues.get(key) === settled) dmQueues.delete(key);
+    });
+    return next;
   }
 
   function pendingDmKey(teamId: SlackWorkspace, dmChannelId: string): string {
@@ -7343,7 +7365,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     event: SlackMentionEvent,
     slackUserId: string,
   ): Promise<boolean> {
-    if (!dmPairing || !gateway || !slackUserId) return false;
+    if (!dmPairing || !gateway) return false;
     try {
       const email =
         (await gateway.getUserInfo(slackUserId, event.teamId))?.email ?? null;
@@ -9726,14 +9748,20 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           { agentId: instanceName, dmChannelId, error: posted.error },
           "slack.welcome.greeting_failed",
         );
-      const waiting =
-        (await pendingDmMessages.consume(pendingDmKey(teamId, dmChannelId))) ??
-        [];
+      const key = pendingDmKey(teamId, dmChannelId);
+      const oldest = Date.now() - PENDING_DM_TTL_MS;
+      const waiting = (
+        (await onePerDm(key, () => pendingDmMessages.consume(key))) ?? []
+      ).filter((event) => Number(event.ts) * 1000 >= oldest);
       /* UNIT_BOUNDARY_DESCRIPTION: the answers run as ordinary turns, which
        * nobody waiting on the welcome should wait for. */
       void (async () => {
         for (const event of waiting)
-          await handleInbound(event, { directMessage: true }, true);
+          await handleInbound(
+            event,
+            { directMessage: true, click: { instanceName } },
+            true,
+          );
       })().catch((err: unknown) =>
         getLogger().warn(
           { agentId: instanceName, dmChannelId, error: formatError(err) },

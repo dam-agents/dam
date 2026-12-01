@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
 import { getBrand } from "../../../brand.js";
@@ -24,23 +25,21 @@ export function SlackOnboardView({
 }) {
   const brand = getBrand();
   const [timedOut, setTimedOut] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setTimedOut(true), ASSISTANT_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, []);
   const assistant = useQuery({
     ...trpc.assistants.state.queryOptions(),
-    refetchInterval: (query) => (query.state.data?.ready ? false : 2_000),
+    refetchInterval: (query) =>
+      query.state.data?.ready || timedOut ? false : 2_000,
   });
   const agentId = assistant.data?.ready ? assistant.data.agentId : null;
+  useEffect(() => {
+    if (agentId) return;
+    const timer = setTimeout(() => setTimedOut(true), ASSISTANT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [agentId]);
   const agentName =
     useAgents().data?.list.find((a) => a.id === agentId)?.name ??
     brand.assistantName;
   const bind = useBindSlackChannel();
-  const { isIdle, mutate } = bind;
-  useEffect(() => {
-    if (agentId && isIdle) mutate({ agentId, flowId });
-  }, [agentId, isIdle, mutate, flowId]);
 
   const step = onboardStep({
     assistantReady: agentId !== null,
@@ -59,6 +58,25 @@ export function SlackOnboardView({
           there.
         </p>
       </BindSuccessPage>
+    );
+  if (step === "confirm" && agentId)
+    return (
+      <BindPage
+        messenger="slack"
+        title={`Connect ${agentName} to your Slack DM`}
+        narrow
+      >
+        <div className="mt-6 flex flex-col items-start gap-6 text-sm text-muted-foreground">
+          <p>
+            Whoever writes in the DM this link came from uses {agentName} on
+            your account. Continue only if you pressed Get started in your own
+            DM with <CommandChip>@{brand.name}</CommandChip>.
+          </p>
+          <Button onClick={() => bind.mutate({ agentId, flowId })}>
+            Connect
+          </Button>
+        </div>
+      </BindPage>
     );
   return (
     <BindPage

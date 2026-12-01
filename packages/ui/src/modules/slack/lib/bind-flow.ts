@@ -70,9 +70,9 @@ export function bindErrorCopy(
   }
 }
 
-export type OnboardStep = "waiting" | "binding" | "done" | "picker";
+export type OnboardStep = "waiting" | "confirm" | "binding" | "done" | "picker";
 
-/* UNIT_BOUNDARY_DESCRIPTION: where a page opened from a DM's "Get started" stands. It binds the person's assistant as soon as the assistant is ready; one already in that DM counts as done; a person without an assistant in time, or a bind that failed otherwise, gets the ordinary picker on the same link. */
+/* UNIT_BOUNDARY_DESCRIPTION: where a page opened from a DM's "Get started" stands. Once the person's assistant is ready it asks them to confirm, because a forwarded link would otherwise connect the reader's assistant to someone else's DM; one already in that DM counts as done; a person without an assistant in time, or a bind that failed otherwise, gets the ordinary picker on the same link, and keeps it. */
 export function onboardStep(input: {
   assistantReady: boolean;
   timedOut: boolean;
@@ -82,6 +82,7 @@ export function onboardStep(input: {
   if (input.bind === "success") return "done";
   if (input.bind === "error")
     return input.bindErrorCode === "CONFLICT" ? "done" : "picker";
-  if (input.bind === "pending" || input.assistantReady) return "binding";
-  return input.timedOut ? "picker" : "waiting";
+  if (input.bind === "pending") return "binding";
+  if (input.timedOut) return "picker";
+  return input.assistantReady ? "confirm" : "waiting";
 }

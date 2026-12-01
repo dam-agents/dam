@@ -86,10 +86,10 @@ describe("a page opened from a DM's Get started", () => {
       ...over,
     });
 
-  // TEST_SCENARIO: AC-2 — the page binds the assistant once it is ready and then says to go back to Slack, with no picker; the assistant already in the DM counts as done.
-  it("binds the assistant and ends on going back to Slack", () => {
+  // TEST_SCENARIO: AC-2 — once the assistant is ready the page asks to confirm (a forwarded link must not connect the reader's assistant unasked), then says to go back to Slack, with no picker; the assistant already in the DM counts as done.
+  it("confirms, binds the assistant and ends on going back to Slack", () => {
     expect(at({})).toBe("waiting");
-    expect(at({ assistantReady: true })).toBe("binding");
+    expect(at({ assistantReady: true })).toBe("confirm");
     expect(at({ bind: "pending" })).toBe("binding");
     expect(at({ bind: "success" })).toBe("done");
     expect(at({ bind: "error", bindErrorCode: "CONFLICT" })).toBe("done");
@@ -98,6 +98,7 @@ describe("a page opened from a DM's Get started", () => {
   // TEST_SCENARIO: a person with no assistant in time, or a bind that failed for another reason, gets the ordinary picker on the same link.
   it("falls back to the picker", () => {
     expect(at({ timedOut: true })).toBe("picker");
+    expect(at({ timedOut: true, assistantReady: true })).toBe("picker");
     expect(at({ bind: "error", bindErrorCode: "NOT_FOUND" })).toBe("picker");
   });
 });

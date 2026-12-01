@@ -49,6 +49,8 @@ function onboarding(opts: { pairs?: boolean; boundChannelId?: string } = {}) {
   };
 }
 
+const now = (n: number) => `${Math.floor(Date.now() / 1000)}.00000${n}`;
+
 async function quiet(ms = 120): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -85,7 +87,7 @@ describe("a DM nothing answers yet", () => {
     await h.gw.fireDirectMessage({
       user: PERSON,
       channel: DM,
-      ts: "1.1",
+      ts: now(1),
       text: "can you summarize my week?",
     });
     await quiet();
@@ -195,5 +197,51 @@ describe("the greeting card", () => {
       expect(buttons).toContain(`"action_id":"agent-button:agent-1:${i}"`);
       expect(buttons).toContain(JSON.stringify(idea.text));
     });
+  });
+});
+
+describe("what waits for the assistant", () => {
+  // TEST_SCENARIO: AC-4 — two messages sent at once are both kept and both reach the assistant after the sign-in; neither overwrites the other.
+  it("keeps every quick message", async () => {
+    const h = onboarding();
+    await h.worker.connect();
+    await Promise.all([
+      h.gw.fireDirectMessage({
+        user: PERSON,
+        channel: DM,
+        ts: now(1),
+        text: "first",
+      }),
+      h.gw.fireDirectMessage({
+        user: PERSON,
+        channel: DM,
+        ts: now(2),
+        text: "second",
+      }),
+    ]);
+    await quiet();
+    h.bind();
+    await h.worker.welcomeDm("agent-1", "", DM);
+    await quiet(300);
+    const asked = JSON.stringify(h.prompts);
+    expect(asked).toContain("first");
+    expect(asked).toContain("second");
+  });
+
+  // TEST_SCENARIO: a message older than the sign-in link's lifetime is not answered, however recently the person wrote after it.
+  it("drops a message older than ten minutes", async () => {
+    const h = onboarding();
+    await h.worker.connect();
+    await h.gw.fireDirectMessage({
+      user: PERSON,
+      channel: DM,
+      ts: `${Math.floor(Date.now() / 1000) - 11 * 60}.000001`,
+      text: "long ago",
+    });
+    await quiet();
+    h.bind();
+    await h.worker.welcomeDm("agent-1", "", DM);
+    await quiet();
+    expect(h.prompts).toEqual([]);
   });
 });
