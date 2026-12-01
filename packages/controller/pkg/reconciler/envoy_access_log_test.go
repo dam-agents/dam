@@ -11,12 +11,11 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// TEST_OVERVIEW: an install can have every agent gateway write one JSON line per request to its stdout, with no OTel exporter; the e2e lanes do, so a failed run shows where a request stalled. The line must never carry a credential: it reads no header value but the method and the authority, and the path without its query, where a presigned signature would sit. It leaves out `x-request-id`, which a Connection may name as the header its credential is injected into, and Envoy's free-text failure details, which can quote an upstream certificate's names.
+// TEST_OVERVIEW: an install can have every agent gateway write one JSON line per request to its stdout, with no OTel exporter; the e2e lanes do, so a failed run shows where a request stalled. The line must never carry a credential: it reads no header value but the method, and the path without its query, where a presigned signature would sit. The raw authority is left out too, since it can carry the userinfo of a `user:password@host` the agent wrote; a chain's line names the host the controller rendered it for instead. It leaves out `x-request-id`, which a Connection may name as the header its credential is injected into, and Envoy's free-text failure details, which can quote an upstream certificate's names.
 
 var accessLogOperators = map[string]bool{
 	"%START_TIME%":               true,
 	"%REQ(:METHOD)%":             true,
-	"%REQ(:AUTHORITY)%":          true,
 	"%REQ_WITHOUT_QUERY(:PATH)%": true,
 	"%RESPONSE_CODE%":            true,
 	"%RESPONSE_FLAGS%":           true,
@@ -73,9 +72,10 @@ func assertEveryManagerLogsOnlySafeFields(t *testing.T, doc string) {
 		format := stdout[0]["log_format"].(map[string]any)["json_format"].(map[string]any)
 		for field, value := range format {
 			for _, op := range commandOperator.FindAllString(value.(string), -1) {
-				assert.True(t, accessLogOperators[op], "field %s reads %s, which may carry a header value or a query string", field, op)
+				assert.True(t, accessLogOperators[op], "field %s reads %s, which may carry a header value, userinfo or a query string", field, op)
 			}
 		}
+		assert.NotContains(t, format, "authority", "the raw authority can carry the userinfo of user:password@host")
 	}
 	assert.Positive(t, egress, "the CONNECT listener and the intercepting chains are where a request can stall")
 }
@@ -91,6 +91,7 @@ func TestGatewayAccessLog_AnAgentGatewayLogsEveryRequestWithoutHeaderValuesOrQue
 
 	assertEveryManagerLogsOnlySafeFields(t, got)
 	assert.Contains(t, got, "agent_id: agent-7")
+	assert.Contains(t, got, "host: s3.example.cloud")
 }
 
 func TestGatewayAccessLog_AnOwnerGatewayLogsEveryAgentsRequests(t *testing.T) {

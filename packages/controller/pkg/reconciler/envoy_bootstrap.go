@@ -228,7 +228,7 @@ func buildOuterListener(p bootstrapParams) ev {
 		hcm["tracing"] = otelTracing(p, 256)
 	}
 	if p.OTel.AccessLogs || p.AccessLog {
-		accessLogs := hcmAccessLog(p, "", "agent_egress", "egress")
+		accessLogs := hcmAccessLog(p, "", "", "agent_egress", "egress")
 		if p.Telemetry {
 			accessLogs = gatewayOTLPFailuresOnly(p, accessLogs)
 		}
@@ -458,7 +458,7 @@ func buildTerminatingChain(p bootstrapParams, c envoyHostChain) ev {
 	}
 	var accessLogs []any
 	if p.OTel.AccessLogs || p.AccessLog {
-		accessLogs = hcmAccessLog(p, "terminate_"+c.ChainID, "terminate_"+c.ChainID, "chains")
+		accessLogs = hcmAccessLog(p, c.Host, "terminate_"+c.ChainID, "terminate_"+c.ChainID, "chains")
 	}
 	if c.Metered() {
 		accessLogs = append(withoutPeriodicRecords(accessLogs), spendRecordAccessLog(p))
@@ -985,7 +985,7 @@ func agentKeyHCM(p bootstrapParams, c envoyHostChain, statPrefix string) ev {
 		},
 	}
 	if p.OTel.AccessLogs || p.AccessLog {
-		hcm["access_log"] = hcmAccessLog(p, statPrefix, statPrefix, "chains")
+		hcm["access_log"] = hcmAccessLog(p, c.Host, statPrefix, statPrefix, "chains")
 	}
 	return hcm
 }
@@ -1472,7 +1472,7 @@ func otelAccessLogLogger(tc ev, filter ev) ev {
 	return logger
 }
 
-func hcmAccessLog(p bootstrapParams, fileChain, otlpChain, statPrefix string) []any {
+func hcmAccessLog(p bootstrapParams, host, fileChain, otlpChain, statPrefix string) []any {
 	fileJSON := ev{
 		"service_name":   gatewayOTelServiceName,
 		"agent_id":       p.InstanceID,
@@ -1491,6 +1491,10 @@ func hcmAccessLog(p bootstrapParams, fileChain, otlpChain, statPrefix string) []
 		fileJSON["chain"] = fileChain
 	}
 	if !p.OTel.AccessLogs {
+		delete(fileJSON, "authority")
+		if host != "" {
+			fileJSON["host"] = host
+		}
 		fileJSON["response_duration_ms"] = "%RESPONSE_DURATION%"
 		fileJSON["upstream_local_address"] = "%UPSTREAM_LOCAL_ADDRESS%"
 		return []any{fileAccessLog(fileJSON, nil, true)}
