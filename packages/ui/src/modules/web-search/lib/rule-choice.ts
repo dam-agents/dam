@@ -10,7 +10,7 @@ export const WEB_SEARCH_RULE_CHOICES: readonly {
   {
     value: "ask",
     label: "Ask each time",
-    hint: "Each search waits for your answer in the chat and on Home. Scheduled and channel runs refuse it.",
+    hint: "Each search waits for your answer in the chat and on Home. A scheduled run, and a channel turn nobody attends, refuse it.",
   },
   {
     value: "allow",

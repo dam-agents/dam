@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -328,6 +328,9 @@ A connection to a private upstream (an in-house API, a cluster's API server) nee
 
 **Unattended requests are refused, not held.** Holding is only worth doing where a verdict can be made, so a channel turn with nobody attached records the request and denies at once; the record stays actionable on Home, and a permanent verdict there writes the rule the agent's next attempt meets.
 An addressed Slack turn of an owner who can get cards holds instead, and an approve once outlives the client that asked: [owner requests in Slack](slack-owner-requests.md) owns this decision, its routes and how long a hold waits.
+
+**The install's search key.** An install may hold one key of a search provider, in the api-server's credentials Secret; no agent machine and no gateway holds it.
+The api-server uses it for the platform's own search tool, and sends the provider only the query text of a search that the agent's web search rule or its owner allowed ([web search control](web-search-control.md#platform-search)).
 
 **Egress Aliasing.** An Invocation target without detached egress has no egress identity: before any decision, the gate resolves the calling agent to its driver — recursively for chained Invocations, up to the root non-target agent — and runs rule match, hold, and approval against the driver.
 **Detached egress.** A driver may instead launch a child with egress of its own, open or scoped ([invocations](invocations.md#spawning)); the gate decides under the nearest such child up the chain, the caller first; only the owner widens a child past what its driver may give it.

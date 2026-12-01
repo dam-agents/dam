@@ -1,6 +1,7 @@
 import {
   WEB_SEARCH_HARNESSES_COVERED,
   WEB_SEARCH_HARNESSES_REFUSED,
+  WEB_SEARCH_PLATFORM_TOOL,
 } from "api-server-api";
 
 import { Select } from "@/components/ui/select";
@@ -65,15 +66,27 @@ export function WebSearchControlCard({ agent }: { agent: AgentView }) {
         className="w-full gap-3"
         title="Web search control"
         description={
-          <>
-            Hold each web search the agent&apos;s model makes for your approval,
-            in the chat and on Home, before it runs. Covers{" "}
-            {WEB_SEARCH_HARNESSES_COVERED}. {WEB_SEARCH_HARNESSES_REFUSED}{" "}
-            cannot wait for an approval, so it is refused: Codex starts with its
-            web search off and has none while this is on. While this is on,
-            Claude Code does not ask about a web search itself, whatever the
-            chat&apos;s Tool approval. Other tools still follow Tool approval.
-          </>
+          state?.platformSearch ? (
+            <>
+              Have each web search of the agent wait for your approval, in the
+              chat and on Home, before it runs. {WEB_SEARCH_PLATFORM_TOOL} The
+              harness&apos;s own web search is off while this is on: Claude Code
+              and Codex start without theirs, and a search that a model provider
+              runs inside its reply is refused. Other tools still follow Tool
+              approval.
+            </>
+          ) : (
+            <>
+              Hold each web search the agent&apos;s model makes for your
+              approval, in the chat and on Home, before it runs. Covers{" "}
+              {WEB_SEARCH_HARNESSES_COVERED}. {WEB_SEARCH_HARNESSES_REFUSED}{" "}
+              cannot wait for an approval, so it is refused: Codex starts with
+              its web search off and has none while this is on. While this is
+              on, Claude Code does not ask about a web search itself, whatever
+              the chat&apos;s Tool approval. Other tools still follow Tool
+              approval.
+            </>
+          )
         }
         control={
           <Switch

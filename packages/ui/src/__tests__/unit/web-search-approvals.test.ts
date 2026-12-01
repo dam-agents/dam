@@ -18,7 +18,7 @@ import {
   verdictOfChoice,
 } from "../../modules/web-search/lib/rule-choice.js";
 
-// TEST_OVERVIEW: a held web search where the owner meets it: in the agent's chat beside its waiting network approvals, and on Home. It reads as a web search, shows the query or says the model chooses it, and says an allowed search can run more queries the model writes. Two requests for the same search are one approval with a count. The setting that turns control on warns that the gateway restarts and names a stored rule that would answer in place of the hold, and its rule reads as ask, allow or deny.
+// TEST_OVERVIEW: a held web search where the owner meets it: in the agent's chat beside its waiting network approvals, and on Home. It reads as a web search, shows the query or says the model chooses it, and says an allowed search can run more queries the model writes, except for a search of the platform's own tool, which runs only the query shown. Two requests for the same search are one approval with a count. The setting that turns control on warns that the gateway restarts and names a stored rule that would answer in place of the hold, and its rule reads as ask, allow or deny.
 
 const NOW = new Date("2026-11-10T12:00:00Z");
 
@@ -50,6 +50,21 @@ describe("a held web search", () => {
     expect(approvalPromptTitle(approval)).toBe("Allow this web search?");
     expect(approvalDetail(approval)).toBe("dam release notes");
     expect(approvalReason(approval)).toContain("up to 2 more queries");
+  });
+
+  // TEST_SCENARIO: a search of the platform's own search tool runs exactly the query the owner sees, so its approval reads as any web search and has no note about more queries.
+  it("has no note about more queries for a platform search", () => {
+    const approval = search({
+      payload: {
+        kind: "web_search",
+        query: "dam release notes",
+        key: "query:k1",
+        platform: true,
+      },
+    });
+    expect(approvalPromptTitle(approval)).toBe("Allow this web search?");
+    expect(approvalDetail(approval)).toBe("dam release notes");
+    expect(approvalReason(approval)).toBeNull();
   });
 
   // TEST_SCENARIO: a search whose query the model writes itself says so instead of a query.

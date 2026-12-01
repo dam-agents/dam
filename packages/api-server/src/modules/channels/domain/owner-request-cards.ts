@@ -628,8 +628,13 @@ function turnWaitText(
   return `${escapeMrkdwn(row.view.agentName)} went on without it. ${until}`;
 }
 
-function followUpLine(view: OwnerRequestView): string {
-  return `If you allow it, the search can also run up to ${String(view.search?.followUps ?? 0)} more queries that the model writes after it reads the first results.`;
+function followUpLines(view: OwnerRequestView): string[] {
+  const followUps = view.search?.followUps ?? 0;
+  return followUps > 0
+    ? [
+        `If you allow it, the search can also run up to ${String(followUps)} more queries that the model writes after it reads the first results.`,
+      ]
+    : [];
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the row of one network request or web search on a turn card. While it waits: the request without its query string as the title, the query string or the search under it as plain text cut at about 200 characters, the sub-agent or Environment it came from, who waits for it, and the web's verdicts for its type. Without the turn card's threads, as in the approvals list, it shows the expiry instead of who waits. A row whose request expired or was refused at once offers only the rule buttons. When a cut hides part of the request or its query, the row says so once.
@@ -668,7 +673,7 @@ export function networkRow(
     ...infoContext(
       [
         ...(query ? [`Query: ${query.text}`] : []),
-        ...(search ? [followUpLine(view)] : []),
+        ...(search ? followUpLines(view) : []),
         ...(from ? [from] : []),
         ...cutNote(title, query),
       ],
@@ -763,7 +768,7 @@ export function hostRow(
     ...infoContext(
       [
         `${String(timesToday)} ${timesToday === 1 ? "time" : "times"} today`,
-        ...(search && waiting.length > 0 ? [followUpLine(first)] : []),
+        ...(search && waiting.length > 0 ? followUpLines(first) : []),
         ...(from ? [from] : []),
         ...(waiting.length === 0
           ? [refused ? REFUSED_IN[refused] : outcomeLine(open.at(-1)!)]

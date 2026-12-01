@@ -19,6 +19,7 @@ function makeService(owned = true) {
   return createWebSearchService({
     repo,
     controlOf: async (agentId) => agentId === "agent-1",
+    platformSearch: false,
     isAgentOwnedBy: async () => owned,
     ownerSub: "owner-1",
     actor: "editor-1",
@@ -33,6 +34,7 @@ describe("an agent's web search state", () => {
     expect(await service.state("agent-1")).toEqual({
       control: true,
       rule: null,
+      platformSearch: false,
     });
 
     expect(await service.setRule("agent-1", "allow")).toEqual({
@@ -43,6 +45,7 @@ describe("an agent's web search state", () => {
         decidedByEmail: "editor-1@example.com",
         decidedAt: new Date(0).toISOString(),
       },
+      platformSearch: false,
     });
     expect((await service.setRule("agent-1", "deny")).rule?.verdict).toBe(
       "deny",

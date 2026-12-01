@@ -1,6 +1,6 @@
 # Spend limits
 
-Last verified: 2026-11-23
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -179,6 +179,11 @@ It drops the record of a call that the gate refused, because the gate counts its
 It prices each record at once, in the unit of the call's provider: dollars for paid providers, list-price dollars for the Claude subscription, Bobcoins for Bob, and nothing for free providers.
 When the meter named several providers, the call counts at the provider whose unit is real dollars, marked estimated.
 A call without a Connection keeps its cost under an unknown Connection, so it still counts for the agent and the owner.
+
+**Platform searches.** A search that the platform's own search tool ran ([web search control](web-search-control.md#platform-search)) is not a model call and comes from no access-log record: the tool books it itself, once the search provider answered.
+It is one call with one web search, in dollars, at the install's price per search (`apiServer.webSearch.pricePerSearch`), under a Connection, a provider and a model name of its own, which the screens show as "Web search".
+It counts for the payer and the owner like a model call, so it moves the day counters that limits and the ceiling read.
+Nothing checks a limit before a search runs: a platform search is recorded, not limited.
 
 **Who pays.** A call counts for its payer and the payer's owner, on the UTC day the call started.
 So a sub-agent's calls count for its root driver.

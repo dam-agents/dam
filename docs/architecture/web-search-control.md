@@ -14,7 +14,11 @@ The control sits in the agent's gateway and the ext_authz gate ([security-and-cr
 It covers a Messages API call that declares a native web search tool, on every provider that serves the Messages API (IBM LiteLLM, an Anthropic key, the Claude subscription), from any harness.
 A search the provider runs inside its reply to a normal model call, as Codex's hosted search and search through Chat Completions do, cannot wait: no request of its own reaches the gateway before it runs.
 The control refuses a model call that asks for one ([provider search that cannot wait](#provider-search-that-cannot-wait)).
-The setting's text says which harnesses it covers.
+
+An install can own a search key ([configuration](../configuration.md#web-search)).
+An agent with the setting on then searches through the platform's own search tool, which the api-server runs, on every harness ([platform search](#platform-search)).
+The same rule and the same approval decide about it, and no search of a harness or of a provider runs beside it.
+The setting's text says which of the two an install has, and which harnesses it covers.
 
 ## The gateway
 
@@ -50,8 +54,31 @@ It also refuses to create a batch from an uploaded file: the batch's requests ar
 
 Codex declares the hosted tool in every model call.
 So with the setting on, both of Codex's launch scripts pass `web_search="disabled"`, read from the same `PLATFORM_WEB_SEARCH_CONTROL` variable as Claude Code's hook reads, and Codex leaves the tool out.
-A Codex agent then has no web search while the setting is on, and the settings card says so.
+On an install with no search key, a Codex agent then has no web search while the setting is on, and the settings card says so.
 The flag is a convenience, as the hook is: an agent that starts Codex another way meets the gate's refusal on every turn.
+
+## Platform search
+
+On an install with a search key, the platform MCP server gives an agent with the setting on a `web_search` tool.
+Either one missing, the agent has no such tool; there is no other switch.
+The tool takes a query and nothing else, and returns at most eight results, each a title, a link and a short snippet.
+The api-server runs the search at the search provider with the install's key, so the key never reaches an agent's machine, and only the query text of an allowed search leaves the cluster.
+
+Calls to the platform MCP server do not pass the ext_authz gate, so the tool's handler asks for the decision itself.
+It is [the hold](#the-hold)'s decision, on the same rule, with the same approval: the agent's web search rule, then the open child's refusal, then the shared decision that holds or refuses.
+The Session that a scheduled run is told by comes from the platform MCP entry's session reference, written in the machine as the Model Router's stamp is; a call that names a Session the runtime cannot resolve is not run.
+
+A tool call cannot wait as long as an approval stays open, because its request must end before the server's request timeout.
+The call waits at most four minutes, with a progress notification every twenty seconds to a client that asked for one, and then answers that the search still waits and that the agent may call again with the same query.
+The approval stays open for the rest of its hold window, and a call with the same query joins it.
+An "Allow once" given while no call waits is used by the next call with that query, until the approval's expiry, for every owner.
+The approval is marked as a platform search: the platform runs exactly the query shown, so its views leave out the sentence about more queries.
+
+On such an install, the gate holds no search.
+A Messages call that declares the native search tool is answered as a failed search whose text names the platform's tool, whatever the rule says, and files no approval.
+The agent's machine carries `PLATFORM_WEB_SEARCH_TOOL=1`, a [built-in contribution](runtime-delivery.md), and both of Claude Code's launch scripts then start it without its built-in search tool; Codex starts without its own as it does on every install.
+The security log gets the events of a held search, on the MCP surface, and never the query or a hash of it.
+Each search the provider answered is one entry in the spend ledger ([spend-limits](spend-limits.md#ledger)).
 
 ## The hold
 
@@ -84,8 +111,9 @@ The hook is a convenience, not the control: an agent that changes its own settin
 
 ## What an allowed search does
 
-An allowed search still runs at the provider: the platform approves it but does not run it.
+An allowed Messages search still runs at the provider: the platform approves it but does not run it.
 The IBM LiteLLM proxy lets the model search again with queries it writes after reading the first results, up to two more by its default, and reports only the first, so the approval says that an allowed search may run up to two more queries.
+An allowed platform search runs one query, the one the approval shows.
 
 ## The refusal
 
@@ -96,6 +124,10 @@ Claude Code then falls back to fetching pages, which run from the machine under 
 An endpoint that creates no message, such as a batch, gets a plain 403 instead.
 Every refusal carries the platform's refusal header, and the spend ledger drops the refused call as it drops every call the gate refuses ([spend-limits](spend-limits.md#ledger)).
 
+A refused platform search is a failed tool call with the same reason in its text.
+A search that still waits is a normal tool result, so a harness does not count the wait as a failure.
+A failure of the search provider is a failed tool call in the platform's own words, without the provider's text.
+
 ## Limits
 
 - The IBM LiteLLM proxy ignores the domains a search asks to be limited to, and reports no searches in its usage, so the spend meter counts none.
@@ -103,5 +135,10 @@ Every refusal carries the platform's refusal header, and the spend ledger drops 
 - A harness other than Codex that declares a provider search is not reconfigured: its model calls are refused until its search is turned off in the harness.
 - A Codex process started another way than through the platform's two launch scripts, such as `codex exec` from a shell, declares the search and is refused, unless it is given `-c web_search="disabled"`.
 - An agent whose image is older than this control's Codex flag keeps declaring the search, so its Codex turns are refused until the agent moves to the new image.
+- An agent whose image is older than Claude Code's launch flag keeps its built-in search on an install with a search key; each such search fails with a text that names the platform's tool.
+- A Claude Code process started another way than through the platform's two launch scripts keeps the built-in search in the same way.
+- The search key has no quota: a platform search is written to spend, and no spend limit stops one.
+- A provider failure after an "Allow once" has used that answer up, so the next call asks the owner again.
+- A harness that is not Claude Code or Codex gets the platform's tool like any platform tool; whether it also has a search of its own depends on the harness.
 - It covers the model calls of the agent's model-provider Connections; a model API the agent reaches with a key of its own, through an egress rule, is governed by that rule alone.
 - Reading every body costs the agent's model calls a buffer and a parse in the api-server, which is why the setting is off by default.

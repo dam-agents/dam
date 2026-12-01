@@ -11,9 +11,11 @@ export interface WebSearchRuleView {
   decidedAt: string;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: what an owner reads about an agent's web search. `platformSearch` says whether the install has a search key: with one, an agent with control on searches through the platform's own search tool on every harness; with none, control holds only the searches a harness sends through the Messages API.
 export interface WebSearchStateView {
   control: boolean;
   rule: WebSearchRuleView | null;
+  platformSearch: boolean;
 }
 
 export interface WebSearchService {
