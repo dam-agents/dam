@@ -633,6 +633,23 @@ describe("choosing the default agent in-chat", () => {
     expect(h.defaultCalls).toEqual([]);
   });
 
+  /**
+   * TEST_SCENARIO: the default is the agent an unnamed mention reaches, so it
+   * leads the roster wherever the channel's bindings put it; the others keep
+   * their order after it.
+   */
+  it("lists the default agent first in who and default", async () => {
+    const h = harness([
+      { instanceName: REVIEWER, name: "Reviewer" },
+      { instanceName: "agent-tester", name: "Tester" },
+      { instanceName: SCRIBE, name: "Scribe", isDefault: true },
+    ]);
+    for (const command of ["who", "default"]) {
+      const names = [...(await h.command(command)).matchAll(/^• `([^`]+)`/gm)];
+      expect(names.map((m) => m[1])).toEqual(["Scribe", "Reviewer", "Tester"]);
+    }
+  });
+
   it("marks which connected agents read along", async () => {
     const h = harness([
       { instanceName: SCRIBE, name: "Scribe", isDefault: true },
@@ -770,6 +787,12 @@ describe("a conversation with no default agent", () => {
       .readOutbound()
       .find((r) => r.kind === "ephemeral") as { text: string } | undefined;
     expect(ephemeral?.text).toContain("More than one agent here is called");
+  });
+
+  it("keeps the channel's own order when no agent is the default", async () => {
+    const h = harness(noDefault());
+    const names = [...(await h.command("who")).matchAll(/^• `([^`]+)`/gm)];
+    expect(names.map((m) => m[1])).toEqual(["Scribe", "Reviewer"]);
   });
 
   it("reports no default set, and still lists the roster", async () => {

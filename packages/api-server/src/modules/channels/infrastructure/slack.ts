@@ -242,6 +242,7 @@ import {
   agentAuthor,
   closingBlock,
   companionAgentLabel,
+  footerCarriesHint,
   footerMarksAmbientRound,
   footerSessionId,
   threadWindowMarker,
@@ -1985,6 +1986,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     steered?: boolean;
     speaker?: string;
     addressed?: boolean;
+    menuHintGiven?: boolean;
   };
 
   type AddressedMessage = {
@@ -2529,6 +2531,31 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     noteEngaged(findTurnRef(instanceName, match), opts);
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: whether a reply carries the command menu hint.
+   * Only the turn record of a person's top-level message gives it, because
+   * that message opened the thread. A message that joins the running turn
+   * gets a newer record in the same thread, and every later turn there starts
+   * from a reply, so neither of them gives it. The flag is set before any
+   * await, so two replies cannot both take the hint. */
+  function takeMenuHint(
+    instanceName: string,
+    conversationId: string,
+    threadTs: string,
+  ): boolean {
+    if (isDirectMessageId(conversationId)) return false;
+    const opener = findTurnRef(
+      instanceName,
+      (ref) =>
+        ref.threadTs === threadTs &&
+        ref.channel === conversationId &&
+        ref.hasThread === false,
+    );
+    if (!opener?.slackUserId || opener.whisper || opener.menuHintGiven)
+      return false;
+    opener.menuHintGiven = true;
+    return true;
+  }
+
   function noteEngaged(
     engaged: TurnRef | undefined,
     opts: { messaged?: boolean; replyText?: string; replyTs?: string } = {},
@@ -3067,22 +3094,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   async function agentFooter(
     instanceName: string,
     post: {
-      conversationId: string;
-      privateAnswer?: boolean;
       sessionId?: string | undefined;
       ambientRound?: boolean | undefined;
-    },
+      menuHint?: boolean;
+    } = {},
   ): Promise<AgentFooter> {
     const resolved = await resolveAgentName(instanceName);
-    const seenByOthers =
-      !post.privateAnswer && !isDirectMessageId(post.conversationId);
     return {
       uiBaseUrl,
       agentId: instanceName,
       label: agentFooterLabel(resolved === instanceName ? undefined : resolved),
       ...(post.sessionId ? { sessionId: post.sessionId } : {}),
       ...(post.ambientRound ? { ambientRound: post.ambientRound } : {}),
-      ...(seenByOthers ? { hint: commandMenuHint(brandShort) } : {}),
+      ...(post.menuHint ? { hint: commandMenuHint(brandShort) } : {}),
     };
   }
 
@@ -3704,11 +3728,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     );
     if ("error" in linked) return linked;
     const [base, { persona, sign, emoji }] = await Promise.all([
-      agentFooter(instanceName, {
-        conversationId: turn.channel,
-        privateAnswer: true,
-        sessionId: turn.sessionId,
-      }),
+      agentFooter(instanceName, { sessionId: turn.sessionId }),
       agentPersona(gw, instanceName, {
         id: turn.channel,
         teamId: turn.teamId,
@@ -6404,7 +6424,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return name ? escapeMrkdwn(name) : null;
   }
 
-  async function ownedRosterRoll(roster: RosterEntry[]): Promise<string> {
+  async function ownedRosterRoll(connected: RosterEntry[]): Promise<string> {
+    const roster = [
+      ...connected.filter((entry) => entry.isDefault),
+      ...connected.filter((entry) => !entry.isDefault),
+    ];
     const teamId = roster[0]?.teamId;
     const [owners, identities, botUserId] = await Promise.all([
       Promise.all(roster.map(ownerMention)),
@@ -9856,7 +9880,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in linked) return linked;
 
       const [base, { persona, sign, emoji }] = await Promise.all([
-        agentFooter(instanceName, { conversationId: target.id }),
+        agentFooter(instanceName),
         agentPersona(gw, instanceName, target),
       ]);
       const footer = { ...base, emoji };
@@ -10221,9 +10245,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
       const [base, { persona, sign, emoji }] = await Promise.all([
         agentFooter(instanceName, {
-          conversationId: target.id,
           sessionId: turn?.sessionId,
           ambientRound: turn?.ambient,
+          menuHint: takeMenuHint(instanceName, target.id, threadTs),
         }),
         agentPersona(gw, instanceName, target),
       ]);
@@ -10363,9 +10387,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
       const [base, { sign, emoji }] = await Promise.all([
         agentFooter(instanceName, {
-          conversationId: target.id,
           sessionId: footerSessionId(written) ?? undefined,
           ambientRound: footerMarksAmbientRound(written),
+          menuHint: footerCarriesHint(written, commandMenuHint(brandShort)),
         }),
         agentPersona(gw, instanceName, target),
       ]);
