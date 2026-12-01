@@ -7,7 +7,11 @@ import {
   type ConnectionDetail,
   connectionDetail,
 } from "../lib/connection-detail.js";
-import { damActsAsItself, isDamConnection } from "../lib/dam-connection.js";
+import {
+  damActsAsItself,
+  damActsAsYou,
+  isDamConnection,
+} from "../lib/dam-connection.js";
 
 export function ConnectionRowDetail({
   connection,
@@ -19,13 +23,18 @@ export function ConnectionRowDetail({
   actsAsItself?: boolean;
 }) {
   const detail = connectionDetail(connection);
-  const ownKey = actsAsItself === true && isDamConnection(connection);
-  const account = ownKey ? damActsAsItself(getBrand().name) : detail.account;
+  const held = isDamConnection(connection) ? actsAsItself : undefined;
+  const account =
+    held === undefined
+      ? detail.account
+      : held
+        ? damActsAsItself(getBrand().name)
+        : damActsAsYou(getBrand().name);
   const reach: ConnectionDetail["reach"] = grantAccess
     ? { text: grantAccess }
     : detail.reach;
   if (!account && !reach) return null;
-  const dam = isDamConnection(connection) && !ownKey;
+  const dam = held === false;
   return (
     <p
       className={cn(

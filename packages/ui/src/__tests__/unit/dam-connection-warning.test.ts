@@ -111,11 +111,17 @@ afterEach(() => {
   useStore.setState({ dialog: null });
 });
 
-function GrantProbe({ connection }: { connection: ConnectionView }) {
-  const { confirm } = useConfirmSharedConnection({
-    editors: [],
-    channels: [],
-  });
+function GrantProbe({
+  connection,
+  actsAsOwner,
+}: {
+  connection: ConnectionView;
+  actsAsOwner?: string;
+}) {
+  const { confirm } = useConfirmSharedConnection(
+    { editors: [], channels: [] },
+    actsAsOwner ?? null,
+  );
   useEffect(() => {
     void confirm({ name: connection.name, templateId: connection.templateId });
   }, [confirm, connection]);
@@ -216,11 +222,20 @@ describe("the warning in the channel-bind flow", () => {
 });
 
 describe("the confirmation before the grant", () => {
-  // TEST_SCENARIO: the warning carries no "don't show this again", because nothing would record that choice and the box would promise what the dialog cannot do. A question a storage key does guard keeps the box.
+  const ACTS_AS_OWNER =
+    "This agent holds the platform connection, so anyone who can drive it can act as you.";
+
+  // TEST_SCENARIO: an Agent the owner let act as them is given another Connection. The warning carries no "don't show this again", because nothing would record that choice and the box would promise what the dialog cannot do. A question a storage key does guard keeps the box.
   it("offers no dismiss box, and a dismissible question still does", () => {
-    render(createElement(GrantProbe, { connection: DAM }));
+    render(
+      createElement(GrantProbe, {
+        connection: GITHUB,
+        actsAsOwner: ACTS_AS_OWNER,
+      }),
+    );
     const undismissable = dialogText();
     expect(undismissable).not.toBeNull();
+    expect(undismissable!.body).toContain("act as you");
     expect(undismissable!.body).not.toContain(
       "dismissible-confirm-dont-show-again",
     );
@@ -233,19 +248,11 @@ describe("the confirmation before the grant", () => {
     act(() => useStore.getState().closeDialog(false));
   });
 
-  // TEST_SCENARIO: the Agent has no editors and no shared chat, so there is no audience to warn about — and the grant still asks, because the Connection itself is the thing being given away: the agent it is granted to acts as its owner.
-  it("asks before granting the Connection to an agent with no audience", () => {
+  // TEST_SCENARIO: the platform Connection is added to an Agent with no editors and no shared chat. The Agent gets it as itself, with a key that reads only itself, so nothing of the owner's is given away and the grant asks nothing; another Connection asks nothing either, as before.
+  it("asks nothing before adding the platform Connection, or any other, with no audience", () => {
     render(createElement(GrantProbe, { connection: DAM }));
-    const dialog = dialogText();
-    expect(dialog).not.toBeNull();
-    expect(dialog!.title).toBe("Let this agent act as you?");
-    expect(dialog!.body).toContain(getBrand().name);
-    expect(dialog!.body).toContain("act as you");
-    act(() => useStore.getState().closeDialog(false));
-  });
+    expect(dialogText()).toBeNull();
 
-  // TEST_SCENARIO: a Connection that is not the install's own asks nothing of its own when there is no audience to warn, as before.
-  it("asks nothing for another Connection with no audience", () => {
     render(createElement(GrantProbe, { connection: GITHUB }));
     expect(dialogText()).toBeNull();
   });

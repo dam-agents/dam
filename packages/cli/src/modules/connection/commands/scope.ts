@@ -206,10 +206,12 @@ export function buildScopeCommand(deps: {
         "read, --write the rule of every other tool, and --tool gives one tool its own\n" +
         "rule. A flag you leave out keeps that part.\n" +
         "\nOn the platform's own connection, --agent shows whether that agent calls the\n" +
-        "platform as you or as itself. --as-itself gives it a key of its own: it can\n" +
-        "read itself and change nothing, and the security log names it. --as-owner\n" +
-        "gives it your access again and revokes its key. Only you can set this, signed\n" +
-        "in with `dam login`: an API key, and so an agent, is refused.\n",
+        "platform as you or as itself. Every agent holds it as itself unless you chose\n" +
+        "otherwise, and `dam connection grant` gives it the same way. --as-itself\n" +
+        "gives an agent a key of its own: it can read itself and change nothing, and\n" +
+        "the security log names it. --as-owner gives it your access and revokes its\n" +
+        "key. Only you can set this, signed in with `dam login`: an API key, and so\n" +
+        "an agent, is refused.\n",
     )
     .action(async (ref: string, opts: ScopeOpts) => {
       const json = opts.json ?? false;

@@ -5,6 +5,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ConnectionRowDetail } from "../../modules/connections/components/connection-row-detail.js";
 import type { GrantDetails } from "../../modules/connections/components/default-accounts-callout.js";
 import type { ConnectionHolder } from "../../modules/connections/hooks/use-connection-holders.js";
 
@@ -398,6 +399,14 @@ describe("an Agent's platform connection", () => {
     render(panel(true));
     const line = byTestId(`catalog-connection-account-${DAM.id}`)!;
     expect(line.textContent).toMatch(/^Acts as itself on /);
+    expect(line.className).not.toContain("text-warning-fg");
+  });
+
+  // TEST_SCENARIO: the Connection is shown where no grant of this Agent is in view: on a card the Agent does not hold, or on the Connections page. The line says what an Agent that gets it does, acts as itself, in the normal colour; it does not say "Acts as you", which would read as if this Agent already did.
+  it("says agents act as themselves where the Agent does not hold it", () => {
+    render(createElement(ConnectionRowDetail, { connection: DAM }));
+    const line = byTestId(`catalog-connection-account-${DAM.id}`)!;
+    expect(line.textContent).toMatch(/^Agents act as themselves on /);
     expect(line.className).not.toContain("text-warning-fg");
   });
 
