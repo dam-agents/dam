@@ -33,7 +33,10 @@ interface Props extends ConnectionRowControls {
  * and how it was made, and which Agents hold it. Where an Agent's Connections are chosen, the header
  * also adds the sign-in or installation to that Agent, with what the Agent
  * reaches chosen first. Its rows are the connections made from it, each read
- * by what it reaches. A broken sign-in or installation shows what is wrong
+ * by what it reaches. Where the Agents holding it are known, on the
+ * Connections page, a card that no Agent holds and that has no rows says so;
+ * where an Agent's Connections are chosen, the header's own action says
+ * whether this Agent holds it. A broken sign-in or installation shows what is wrong
  * and the one fix on the header, in place of New connection, and its rows
  * turn grey and say they are paused until the fix is made.
  */
@@ -47,7 +50,7 @@ export function ParentConnectionBlock({
   const { templateById, onDelete, deletingId, maintenance, holders } = controls;
   const parentMaintenance = maintenance?.(parent);
   const parentGrant = controls.grant?.(parent);
-  const parentHolders = usedByOf(holders, parent.id) ?? [];
+  const parentHolders = usedByOf(holders, parent.id);
   const repair = parentRepair(parent, parentMaintenance);
   const signIn = githubCredentialKind(parent) === "sign-in";
   const appLabel = signIn
@@ -98,7 +101,7 @@ export function ParentConnectionBlock({
             <RetiredHostNote connection={parent} />
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
-            {parentHolders.length > 0 && (
+            {parentHolders && parentHolders.length > 0 && (
               <ConnectionUsedBy
                 connectionId={parent.id}
                 agents={parentHolders}
@@ -162,7 +165,7 @@ export function ParentConnectionBlock({
           ))}
         </div>
       ) : (
-        parentHolders.length === 0 && (
+        parentHolders?.length === 0 && (
           <NoChildrenRow parent={parent} broken={repair !== null} />
         )
       )}

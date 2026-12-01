@@ -248,9 +248,9 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
     );
   });
 
-  // TEST_SCENARIO: a sign-in no agent uses yet says in one grey row what to do: add it to an agent and choose there what that agent reaches. The row has no button of its own.
+  // TEST_SCENARIO: on the Connections page a sign-in no agent uses yet says in one grey row what to do: add it to an agent and choose there what that agent reaches. The row has no button of its own.
   it("says what an empty sign-in needs, with no second button", () => {
-    render([SIGN_IN]);
+    render([SIGN_IN], { holders: new Map() });
     const empty = byTestId(`connection-parent-empty-${SIGN_IN.id}`)!;
 
     expect(empty.textContent).toBe(
@@ -285,6 +285,22 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
     });
     expect(byTestId(`connection-used-by-${SIGN_IN.id}`)!.textContent).toContain(
       "1 agent",
+    );
+    expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: where an Agent's Connections are chosen, the Agents that hold a sign-in are not read, so the card never says that no agent uses it: its header says In this agent, or offers Add to agent, and that is all. Before, a sign-in the Agent held said In this agent above "No agent uses this sign-in yet".
+  it("never says no agent uses a sign-in where an agent's connections are chosen", () => {
+    const scopeFor = { id: "agent-1", name: "coder" };
+    render([SIGN_IN], { scopeFor, grantedIds: [SIGN_IN.id] });
+    expect(byTestId(`connection-parent-${SIGN_IN.id}`)!.textContent).toContain(
+      "In this agent",
+    );
+    expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)).toBeNull();
+
+    render([SIGN_IN], { scopeFor });
+    expect(byTestId(`catalog-add-${SIGN_IN.id}`)!.textContent).toContain(
+      "Add to agent",
     );
     expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)).toBeNull();
   });
@@ -417,7 +433,9 @@ describe("a broken GitHub card", RENDER_TIMEOUT, () => {
 
   // TEST_SCENARIO: a broken sign-in cannot be added to an agent until it is fixed, so its grey row does not tell the user to add it.
   it("does not ask to add a broken sign-in no agent uses", () => {
-    render([{ ...SIGN_IN, status: "expired" as const }]);
+    render([{ ...SIGN_IN, status: "expired" as const }], {
+      holders: new Map(),
+    });
 
     expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)!.textContent).toBe(
       "No agent uses this sign-in yet.",
