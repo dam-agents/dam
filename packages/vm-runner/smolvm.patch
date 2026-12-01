@@ -1,8 +1,8 @@
 diff --git i/Cargo.toml w/Cargo.toml
-index c3e1831..ce4ec11 100644
+index 6af5e81..a9bbef3 100644
 --- i/Cargo.toml
 +++ w/Cargo.toml
-@@ -98,7 +98,7 @@ axum = { version = "0.8", features = ["macros", "ws"] }
+@@ -106,7 +106,7 @@ axum = { version = "0.8", features = ["macros", "ws"] }
  # mTLS for the fleet serve API (control↔node). axum-server's rustls acceptor
  # does the TLS handshake + client-cert verification; rustls-pemfile parses the
  # CA/cert/key PEMs handed to us at enrollment.
@@ -12,7 +12,7 @@ index c3e1831..ce4ec11 100644
  http-body = "1"
  # Hijacked connections (attach, exec) of the Docker Engine API.
 diff --git i/src/agent/launcher.rs w/src/agent/launcher.rs
-index 8013336..7b59ec1 100644
+index f8a8a68..2c7630c 100644
 --- i/src/agent/launcher.rs
 +++ w/src/agent/launcher.rs
 @@ -35,6 +35,11 @@ use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ index 8013336..7b59ec1 100644
  /// Maximum number of CIDR entries held in the live egress allow-list.
  /// Protects the muxer's per-packet O(n) scan from unbounded growth when
  /// a host resolves to many IPs across many refresh cycles.
-@@ -2661,13 +2666,22 @@ pub fn launch_agent_vm(config: &LaunchConfig<'_>) -> Result<()> {
+@@ -2763,13 +2768,22 @@ pub fn launch_agent_vm(config: &LaunchConfig<'_>) -> Result<()> {
          if packed_layers_dir.is_some_and(|d| d.exists()) {
              env_strings.push(cstr("SMOLVM_PACKED_LAYERS=smolvm_layers:/packed_layers"));
          }
@@ -54,10 +54,10 @@ index 8013336..7b59ec1 100644
          argv.push(std::ptr::null());
  
 diff --git i/src/agent/manager.rs w/src/agent/manager.rs
-index 25d4e08..363d7ae 100644
+index bf5b27c..4f73a62 100644
 --- i/src/agent/manager.rs
 +++ w/src/agent/manager.rs
-@@ -177,6 +177,9 @@ fn open_overlay_disk_for_manager(
+@@ -183,6 +183,9 @@ fn open_overlay_disk_for_manager(
      format: DiskFormat,
      access: DiskAccess,
  ) -> Result<OverlayDisk> {
@@ -67,7 +67,7 @@ index 25d4e08..363d7ae 100644
      match (format, access) {
          (DiskFormat::Qcow2, _) => OverlayDisk::open_existing_with_format(path, format),
          (DiskFormat::Raw, DiskAccess::Observe) if path.exists() => {
-@@ -1775,6 +1778,17 @@ fn console_tail(console: &str, max: usize) -> String {
+@@ -2255,6 +2258,17 @@ fn console_tail(console: &str, max: usize) -> String {
          .to_string()
  }
  
@@ -85,7 +85,7 @@ index 25d4e08..363d7ae 100644
  impl AgentManager {
      /// Create a new agent manager with explicit paths (low-level).
      ///
-@@ -2966,7 +2980,9 @@ impl AgentManager {
+@@ -3760,7 +3774,9 @@ impl AgentManager {
          // A manager opened to observe a never-started machine has no disks to
          // boot from; creating them here would be creating them at a guessed
          // size. Launches go through a manager opened with the machine's sizes.
@@ -96,7 +96,7 @@ index 25d4e08..363d7ae 100644
              let mut inner = self.inner.lock();
              inner.state = AgentState::Stopped;
              return Err(Error::agent(
-@@ -2994,7 +3010,11 @@ impl AgentManager {
+@@ -3788,7 +3804,11 @@ impl AgentManager {
              let overlay_disk = &self.overlay_disk;
              std::thread::scope(|s| {
                  let storage_handle = s.spawn(|| storage_disk.ensure_formatted());
@@ -109,8 +109,8 @@ index 25d4e08..363d7ae 100644
                  if let Err(e) = storage_handle.join().unwrap_or_else(|_| {
                      Err(crate::Error::storage("format storage", "thread panicked"))
                  }) {
-@@ -3060,6 +3080,14 @@ impl AgentManager {
-         if let Err(error) = std::fs::write(&self.pid_file, identity) {
+@@ -3861,6 +3881,14 @@ impl AgentManager {
+         {
              tracing::warn!(pid, %error, "could not persist failed launch identity; retaining child handle");
          }
 +        // A launch that failed because its VMM was killed: the status word is read
@@ -124,17 +124,17 @@ index 25d4e08..363d7ae 100644
          process::stop_vm_process(pid, Duration::ZERO, process::VM_SIGKILL_TIMEOUT)?;
          if process::is_alive(pid) {
              return Err(Error::agent("abort launch", "VMM is still alive"));
-@@ -3890,6 +3918,9 @@ impl AgentManager {
+@@ -4909,6 +4937,9 @@ impl AgentManager {
              .map_err(|e| Error::agent("spawn boot subprocess", e.to_string()))?;
  
          let child_pid = child.id() as i32;
 +        // The pid may be one the kernel has just handed out again: whatever was
 +        // noted at it belongs to the process this spawn replaces.
 +        process::forget_exit_signal(child_pid);
-         // Register the detached VM PID for the serve supervisor's selective
-         // reaper. The boot subprocess owns its process group and is never
-         // `wait()`ed, so it would zombie on exit; the supervisor tick reaps it.
-@@ -5017,6 +5048,18 @@ mod tests {
+         #[cfg(target_os = "linux")]
+         if let Some(uid) = launch_uid {
+             process::record_vm_uid_launch(&registry, uid, child_pid);
+@@ -6380,6 +6411,18 @@ mod tests {
          assert!(!super::branchable_from(&record, None));
      }
  
@@ -154,24 +154,34 @@ index 25d4e08..363d7ae 100644
      fn egress_flow_summary_round_trips_through_its_file_and_goes_stale() {
          use super::*;
 diff --git i/src/embedded/handle.rs w/src/embedded/handle.rs
-index 69c3bec..6685af6 100644
+index 285f91e..e12270a 100644
 --- i/src/embedded/handle.rs
 +++ w/src/embedded/handle.rs
-@@ -85,6 +85,9 @@ impl VmHandle {
+@@ -83,6 +83,9 @@ impl VmHandle {
+     /// The runtime owns the startup lock and commits init_completed only after
+     /// every command succeeds, so another client cannot attach halfway through.
+     pub(crate) fn initialize_machine(&mut self, name: &str, record: &VmRecord) -> Result<()> {
++        if !crate::internal_boot::GUEST_AGENT.load(std::sync::atomic::Ordering::Relaxed) {
++            return Ok(());
++        }
+         let packed = record.source_smolmachine.is_some()
+             || record
+                 .image
+@@ -116,6 +119,9 @@ impl VmHandle {
          let Some(image) = record.image.as_deref() else {
              return Ok(());
          };
 +        if !crate::internal_boot::GUEST_AGENT.load(std::sync::atomic::Ordering::Relaxed) {
 +            return Ok(());
 +        }
-         self.pull_image(image, record.image_platform())?;
-         let client = self.client_mut()?;
-         let mut env = record.env.clone();
+         if !record.init_completed {
+             self.pull_image(image, record.image_platform())?;
+         }
 diff --git i/src/internal_boot.rs w/src/internal_boot.rs
-index 7827431..bc634c7 100644
+index 60f514b..64ffaa3 100644
 --- i/src/internal_boot.rs
 +++ w/src/internal_boot.rs
-@@ -71,6 +71,14 @@ fn open_boot_disk<K: DiskType>(path: &Path, size_gb: u64) -> crate::Result<VmDis
+@@ -114,6 +114,14 @@ fn open_boot_disk<K: DiskType>(path: &Path, size_gb: u64) -> crate::Result<VmDis
      }
  }
  
@@ -186,7 +196,7 @@ index 7827431..bc634c7 100644
  /// Run the boot subprocess.
  ///
  /// Reads the boot config from the given path, sets up libkrun, and calls
-@@ -637,25 +645,29 @@ pub fn run(config_path: PathBuf) -> crate::Result<()> {
+@@ -795,25 +803,29 @@ fn run_inner(config_path: PathBuf, token: Option<String>) -> crate::Result<()> {
      };
      proc_timing!("storage opened");
  
@@ -229,10 +239,10 @@ index 7827431..bc634c7 100644
  
      // CUDA-over-vsock opt-in, resolved once here at the boot-config boundary so
 diff --git i/src/process.rs w/src/process.rs
-index 786fb0f..8a29e1b 100644
+index 365cd93..c5342eb 100644
 --- i/src/process.rs
 +++ w/src/process.rs
-@@ -2484,6 +2484,7 @@ fn reap_vm_child(child: &VmChild, block: bool) -> Reap {
+@@ -2917,6 +2917,7 @@ fn reap_vm_child(child: &VmChild, block: bool) -> Reap {
          let mut status: libc::c_int = 0;
          let ret = unsafe { libc::waitpid(child.pid, &mut status, nohang) };
          if ret > 0 {
@@ -240,7 +250,7 @@ index 786fb0f..8a29e1b 100644
              if let Some(dir) = &child.machine_dir {
                  crate::vm_exit::record(
                      dir,
-@@ -2506,6 +2507,86 @@ fn reap_vm_child(child: &VmChild, block: bool) -> Reap {
+@@ -2939,6 +2940,86 @@ fn reap_vm_child(child: &VmChild, block: bool) -> Reap {
      }
  }
  
@@ -327,7 +337,7 @@ index 786fb0f..8a29e1b 100644
  /// The status of `pid` if it is a registered VM child: one the sweep already
  /// collected, or one reaped (and recorded) now. `None` means `pid` is not a
  /// VM child, or it is still running when `block` is false.
-@@ -2685,6 +2766,7 @@ pub fn try_wait(pid: Pid) -> Option<i32> {
+@@ -3122,6 +3203,7 @@ pub fn try_wait(pid: Pid) -> Option<i32> {
          let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
  
          if result == pid {
@@ -335,7 +345,7 @@ index 786fb0f..8a29e1b 100644
              // Process exited
              let exit_code = if libc::WIFEXITED(status) {
                  libc::WEXITSTATUS(status)
-@@ -2737,6 +2819,7 @@ pub fn wait(pid: Pid) -> i32 {
+@@ -3174,6 +3256,7 @@ pub fn wait(pid: Pid) -> i32 {
              return -1;
          }
  
@@ -343,7 +353,7 @@ index 786fb0f..8a29e1b 100644
          return if libc::WIFEXITED(status) {
              libc::WEXITSTATUS(status)
          } else if libc::WIFSIGNALED(status) {
-@@ -6262,6 +6345,95 @@ mod tests {
+@@ -7430,6 +7513,95 @@ mod tests {
          let _ = child.wait();
          assert!(!cmdline_contains(pid, &token), "a dead PID must not match");
      }

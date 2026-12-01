@@ -1,6 +1,6 @@
 dependencies:
 - name: clickstack
   repository: https://clickhouse.github.io/ClickStack-helm-charts
-  version: 3.5.0
-digest: sha256:5762c24c92c539db127507a9e0448b58bedeebdb4538730d2c7044e8961c99dc
-generated: "2026-11-16T10:18:25.633298+01:00"
+  version: 3.8.0
+digest: sha256:16b4b1df69376baeb9c3c9e7cecf8e05f3ba64f1cee258eed302c51ce4c4483c
+generated: "2026-12-01T11:45:45.995183+01:00"

@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       pi-acp:
-        specifier: 0.0.34
-        version: 0.0.34
+        specifier: 0.0.35
+        version: 0.0.35
 
 packages:
 
@@ -30,8 +30,8 @@ packages:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
 
-  pi-acp@0.0.34:
-    resolution: {integrity: sha512-MrCp37UbpUzkTkzTIMJQf1RYrT+kr4fgGDGFoLmBN26UupuCZp0XxVIY+7XYsMo3yDnzDeZUJ0jPyM3Si6Bkkg==}
+  pi-acp@0.0.35:
+    resolution: {integrity: sha512-JZAhYG9PRJ5HTyfQnkKHDTtzqnuPFMPWoANttrkByN+6l/j8wLSqzE/vUCkGWOdpLzLkFIE1VEyox91zyQinTQ==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -67,7 +67,7 @@ snapshots:
 
   path-key@3.1.1: {}
 
-  pi-acp@0.0.34:
+  pi-acp@0.0.35:
     dependencies:
       '@agentclientprotocol/sdk': 0.26.0(zod@3.25.76)
       cross-spawn: 7.0.6

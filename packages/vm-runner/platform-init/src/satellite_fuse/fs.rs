@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fuser::{
     AccessFlags, BsdFileFlags, FileAttr, FileHandle, FileType, Filesystem, FopenFlags, INodeNo,
-    InitFlags, KernelConfig, LockOwner, OpenAccMode, OpenFlags, RenameFlags, ReplyAttr,
+    InitFlags, KernelConfig, LockOwner, OpenAccMode, OpenFlags, Owner, RenameFlags, ReplyAttr,
     ReplyCreate, ReplyData, ReplyDirectory, ReplyDirectoryPlus, ReplyEmpty, ReplyEntry, ReplyOpen,
     ReplyStatfs, ReplyWrite, ReplyXattr, Request, TimeOrNow, WriteFlags,
 };
@@ -232,8 +232,8 @@ fn attr_of(number: u64, attrs: &Attrs, req: &Request) -> FileAttr {
         kind: attrs.kind.file_type(),
         perm: (attrs.mode & 0o777) as u16,
         nlink: if directories { 2 } else { 1 },
-        uid: req.uid(),
-        gid: req.gid(),
+        uid: req.uid().unwrap_or(u32::MAX),
+        gid: req.gid().unwrap_or(u32::MAX),
         rdev: 0,
         blksize: wire::BLOCK_SIZE,
         flags: 0,
@@ -254,8 +254,8 @@ fn local_attr(number: u64, kind: FileType, size: u64, perm: u16, req: &Request) 
         kind,
         perm,
         nlink: if kind == FileType::Directory { 2 } else { 1 },
-        uid: req.uid(),
-        gid: req.gid(),
+        uid: req.uid().unwrap_or(u32::MAX),
+        gid: req.gid().unwrap_or(u32::MAX),
         rdev: 0,
         blksize: wire::BLOCK_SIZE,
         flags: 0,
@@ -348,11 +348,14 @@ impl Filesystem for SatelliteFs {
         _chgtime: Option<SystemTime>,
         _bkuptime: Option<SystemTime>,
         _flags: Option<BsdFileFlags>,
+        _kill_suid_gid: bool,
         reply: ReplyAttr,
     ) {
         let found = caught("setattr", || {
             let node = self.node_of(ino.0, fh.map_or(0, |handle| handle.0))?;
-            if uid.is_some_and(|uid| uid != req.uid()) || gid.is_some_and(|gid| gid != req.gid()) {
+            if uid.is_some_and(|uid| req.uid() != Some(uid))
+                || gid.is_some_and(|gid| req.gid() != Some(gid))
+            {
                 return Err(Failure::NotPermitted);
             }
             // UNIT_BOUNDARY_DESCRIPTION: an entry the mount made itself, a directory just created, carries no device and inode until a lookup names them, and the channel refuses a change without them, so the identity is asked for first: `chmod` right after `mkdir` would otherwise be a 400.
@@ -430,7 +433,14 @@ impl Filesystem for SatelliteFs {
         }
     }
 
-    fn open(&self, _req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+    fn open(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        flags: OpenFlags,
+        _kill_suid_gid: bool,
+        reply: ReplyOpen,
+    ) {
         let found = caught("open", || {
             let node = self.node(ino.0)?;
             if node.path.is_empty() {
@@ -706,6 +716,8 @@ impl Filesystem for SatelliteFs {
         mode: u32,
         _umask: u32,
         flags: i32,
+        _kill_suid_gid: bool,
+        _owner: Owner,
         reply: ReplyCreate,
     ) {
         let found = caught("create", || {
@@ -752,6 +764,7 @@ impl Filesystem for SatelliteFs {
         name: &OsStr,
         mode: u32,
         _umask: u32,
+        _owner: Owner,
         reply: ReplyEntry,
     ) {
         let found = caught("mkdir", || {
@@ -805,6 +818,7 @@ impl Filesystem for SatelliteFs {
         parent: INodeNo,
         link_name: &OsStr,
         target: &Path,
+        _owner: Owner,
         reply: ReplyEntry,
     ) {
         trace!(
@@ -877,6 +891,7 @@ impl Filesystem for SatelliteFs {
         newparent: INodeNo,
         newname: &OsStr,
         flags: RenameFlags,
+        _owner: Option<Owner>,
         reply: ReplyEmpty,
     ) {
         // UNIT_BOUNDARY_DESCRIPTION: a rename that must not replace what it lands on, one that exchanges two names, and a whiteout are all answered as unimplemented rather than as a plain rename: `mv -n`, `mv -i` and `--backup` ask for the first, and a platform that overwrote anyway would destroy a file the Agent was told it would keep. The tools fall back to their own check and their own copy, which is correct rather than fast.
@@ -916,6 +931,7 @@ impl Filesystem for SatelliteFs {
         _mode: u32,
         _umask: u32,
         _rdev: u32,
+        _owner: Owner,
         reply: ReplyEntry,
     ) {
         reply.error(Failure::NotPermitted.errno());

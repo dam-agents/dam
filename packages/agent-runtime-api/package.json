@@ -11,7 +11,7 @@
     "./skill-tree": "./src/modules/skills/skill-tree.ts"
   },
   "dependencies": {
-    "@trpc/server": "^11.25.2",
+    "@trpc/server": "^11.31.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
