@@ -460,6 +460,7 @@ import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-ur
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
+import { grantPlatformDefaults } from "./modules/connections/sagas/platform-default-grants.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
 import { composeFeaturesForOwner } from "./modules/features/index.js";
 import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
@@ -3045,6 +3046,11 @@ export async function bootstrap() {
         );
       });
     });
+  await periodicJobs.register("platform-default-grants", 60 * 60_000, () =>
+    grantPlatformDefaults(() => agentsRepo.list(), connectionsServiceFor).then(
+      () => undefined,
+    ),
+  );
   await periodicJobs.register(
     "agent-legacy-disabled-cleanup",
     10 * 60_000,

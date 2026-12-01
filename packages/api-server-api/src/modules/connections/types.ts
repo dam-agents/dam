@@ -525,14 +525,20 @@ export interface ConnectionsService {
   deleteConnection(id: string): Promise<void>;
 
   getAgentConnections(agentId: string): Promise<AgentConnections>;
-  /** UNIT_BOUNDARY_DESCRIPTION: sets the Connections an Agent holds. With `scopes`, a Connection it names is held with that scope, new or held. A set never takes a scope away: a grant it does not name a scope for keeps the scope it has. */
+  /** UNIT_BOUNDARY_DESCRIPTION: sets the Connections an Agent holds. With `scopes`, a Connection it names is held with that scope, new or held. A set never takes a scope away: a grant it does not name a scope for keeps the scope it has. A grant of the platform Connection that the set adds is held as the Agent itself, unless `asOwner` names it, which only the platform's own provisioning and a child of an Agent that holds it as its owner pass; no API caller can. */
   setAgentConnections(
     agentId: string,
     connectionIds: string[],
     opts?: {
       scopes?: ReadonlyMap<string, GrantScope>;
+      asOwner?: ReadonlySet<string>;
     },
   ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the Connections, among those asked about, that an Agent holds with no scope of its own. A child created from the Agent holds the platform Connection as its owner only when its parent does. */
+  unscopedGrantsOf(
+    agentId: string,
+    connectionIds: readonly string[],
+  ): Promise<string[]>;
   /** UNIT_BOUNDARY_DESCRIPTION: the scopes an Agent holds its grants with, by Connection, for the Connections asked about; a grant with no scope of its own is absent. A child created from the Agent carries these on its grants of the same Connections, so it is never granted more than the Agent holds. */
   grantScopesOf(
     agentId: string,

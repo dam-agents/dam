@@ -1,3 +1,4 @@
+import { getLogger } from "../../core/logger.js";
 import {
   PROVIDER_TEMPLATE_IDS,
   type AgentDefaultProvider,
@@ -253,6 +254,8 @@ type ProvisionerConnections = Pick<
   | "validateGrantSet"
   | "setAgentConnections"
   | "grantScopesOf"
+  | "unscopedGrantsOf"
+  | "ensureDamConnection"
   | "defaultProviderConnections"
   | "listConnections"
 >;
@@ -337,10 +340,29 @@ export function connectionGrantProvisioner(
       if (sel.connectionIds.length)
         await connections.setAgentConnections(agentId, sel.connectionIds, {
           ...(sel.scopes ? { scopes: sel.scopes } : {}),
+          ...(sel.asOwner ? { asOwner: sel.asOwner } : {}),
         });
     },
-    inheritedScopes: (parentAgentId, connectionIds) =>
-      connections.grantScopesOf(parentAgentId, connectionIds),
+    async inherited(parentAgentId, connectionIds) {
+      return {
+        scopes: await connections.grantScopesOf(parentAgentId, connectionIds),
+        asOwner: await connections.unscopedGrantsOf(
+          parentAgentId,
+          connectionIds,
+        ),
+      };
+    },
+    async platformConnection() {
+      try {
+        return await connections.ensureDamConnection();
+      } catch (err) {
+        getLogger().warn(
+          { err },
+          "agents: no platform connection for a create",
+        );
+        return null;
+      }
+    },
     async providerHarnesses(connectionIds) {
       const wanted = new Set(connectionIds);
       return new Map(

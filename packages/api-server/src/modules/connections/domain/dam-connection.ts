@@ -25,6 +25,8 @@ export const DAM_SERVER_ENV = "DAM_SERVER";
 export const DAM_TOKEN_ENV = "DAM_TOKEN";
 
 export const DAM_KEY_INPUT = "apiKeyId";
+/* UNIT_BOUNDARY_DESCRIPTION: when the owner's Agents that existed before every Agent held the platform Connection were given it, each as itself. Once set, an Agent whose owner took the Connection away is not given it again. */
+export const PLATFORM_DEFAULTS_INPUT = "agentsDefaultedAt";
 
 const DAM_API_PATH = "/api/";
 const DAM_EGRESS_PATH = "/api/*";

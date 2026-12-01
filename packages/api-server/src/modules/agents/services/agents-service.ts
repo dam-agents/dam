@@ -804,13 +804,16 @@ export function createAgentsService(deps: {
       sel: {
         connectionIds: string[];
         scopes?: ReadonlyMap<string, GrantScope>;
+        asOwner?: ReadonlySet<string>;
       },
     ): Promise<void>;
-    /* UNIT_BOUNDARY_DESCRIPTION: the scopes the launching Agent holds its grants of these Connections with; a child carries them on its own grants. */
-    inheritedScopes(
+    /* UNIT_BOUNDARY_DESCRIPTION: how the launching Agent holds these Connections: the scopes of its scoped grants, which a child carries on its own grants, and the Connections it holds with no scope, so a child holds the platform Connection as its owner only when its launcher does. */
+    inherited(
       parentAgentId: string,
       connectionIds: readonly string[],
-    ): Promise<Map<string, GrantScope>>;
+    ): Promise<{ scopes: Map<string, GrantScope>; asOwner: string[] }>;
+    /* UNIT_BOUNDARY_DESCRIPTION: the owner's platform Connection, made if the owner has none yet, which every new Agent holds as itself; null on an install without one, or when it could not be made. */
+    platformConnection(): Promise<string | null>;
     /* UNIT_BOUNDARY_DESCRIPTION: the harnesses of the catalog each of the given model-provider Connections runs, in catalog order; a Connection that is no provider is absent. */
     providerHarnesses(
       connectionIds: readonly string[],
@@ -1827,15 +1830,41 @@ export function createAgentsService(deps: {
           message: "provider validation is unavailable",
         });
       }
-      const hasInitialGrants = grantSel.connectionIds.length > 0;
       /* UNIT_BOUNDARY_DESCRIPTION: a child holds a Connection its launcher holds with a scope of its own with the same scope, under a credential of the child's own. That credential can only be issued once the child exists, so the Agent is created without those grants and they are written after, with their scope: the child is never granted the Connection's own, wider credential, not even for a moment. */
-      const scopes =
-        launcher !== undefined && deps.grantProvisioner && hasInitialGrants
-          ? await deps.grantProvisioner.inheritedScopes(
+      const inherited =
+        launcher !== undefined &&
+        deps.grantProvisioner &&
+        grantSel.connectionIds.length > 0
+          ? await deps.grantProvisioner.inherited(
               launcher,
               grantSel.connectionIds,
             )
-          : new Map<string, GrantScope>();
+          : { scopes: new Map<string, GrantScope>(), asOwner: [] };
+      const scopes = inherited.scopes;
+      const asOwner = new Set([
+        ...inherited.asOwner,
+        ...(input.platformAsOwner ? grantSel.connectionIds : []),
+      ]);
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own that reads only itself. A create that names the Connection gets the same, unless the platform's provisioning or a launcher that holds it as its owner says otherwise. A child that keeps in step with its parent's Connections follows the parent instead, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      const platform =
+        deps.grantProvisioner && input.environmentOf === undefined
+          ? await deps.grantProvisioner.platformConnection()
+          : null;
+      let platformDefaulted = false;
+      if (
+        platform !== null &&
+        !asOwner.has(platform) &&
+        !scopes.has(platform)
+      ) {
+        if (grantSel.connectionIds.includes(platform)) {
+          scopes.set(platform, { kind: "platform", reach: "own" });
+        } else if (input.inheritance?.connectionsFrom !== "parent") {
+          grantSel.connectionIds.push(platform);
+          scopes.set(platform, { kind: "platform", reach: "own" });
+          platformDefaulted = true;
+        }
+      }
+      const hasInitialGrants = grantSel.connectionIds.length > 0;
       if (deps.grantProvisioner && hasInitialGrants) {
         const g = await deps.grantProvisioner.resolveSpecGrants(grantSel);
         const unscoped = g.grantedConnectionIds.filter((id) => !scopes.has(id));
@@ -1965,10 +1994,25 @@ export function createAgentsService(deps: {
       if (input.inheritance)
         await deps.inheritance?.record(infra.id, input.inheritance);
       if (deps.grantProvisioner && hasInitialGrants) {
-        await deps.grantProvisioner.applyAfterCreate(infra.id, {
-          ...grantSel,
-          ...(scopes.size > 0 ? { scopes } : {}),
-        });
+        const apply = (connectionIds: string[]) =>
+          deps.grantProvisioner!.applyAfterCreate(infra.id, {
+            ...grantSel,
+            connectionIds,
+            ...(scopes.size > 0 ? { scopes } : {}),
+            ...(asOwner.size > 0 ? { asOwner } : {}),
+          });
+        try {
+          await apply(grantSel.connectionIds);
+        } catch (err) {
+          /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection an Agent gets without asking must not cost the create: when the set fails with it, the Connections the create named are applied without it, and a failure of those is the create's own. */
+          if (!platformDefaulted) throw err;
+          getLogger().warn(
+            { err, agentId: infra.id },
+            "agents: a new agent did not get the platform connection as itself",
+          );
+          const named = grantSel.connectionIds.filter((id) => id !== platform);
+          if (named.length > 0) await apply(named);
+        }
       }
 
       let startModel: string | null = startsOnDefault?.model ?? null;
