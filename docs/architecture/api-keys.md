@@ -2,62 +2,75 @@
 
 Last verified: 2026-12-02
 
-## Overview
+An **API key** is a long-lived credential for a caller with no browser session: the `dam` CLI in a pipeline, a cron job, a Satellite's worker.
+A key acts for its owner and carries what it may do.
+A person makes one, and the platform issues one to an Agent that calls the platform as itself.
+The api-server checks a key on every call, as it checks a sign-in.
 
-An **API key** is a long-lived credential a person makes for a caller with no browser session: the `dam` CLI in a pipeline, a cron job, a Satellite's worker.
-It shares the `Authorization: Bearer` slot with Keycloak tokens and is marked by a `pk_` prefix; the bearer middleware dispatches by prefix and both paths yield one principal shape.
-The plaintext is shown once, and the database keeps only its hash.
-A key acts for its owner: it carries the owner's `sub`, what it may do, and optionally the Agent it belongs to.
-An **Agent's API key** belongs to one Agent and is issued only by the platform, as the derived credential of a scoped grant of the platform Connection ([connections](connections.md)); a call made with it is that Agent's call.
-A key never acts as a platform operator, and never as an Agent Editor ([agent-editors](agent-editors.md)).
+## How it works
 
-## What a key may do
+### What a key may do
 
-What a principal may do is a list of **access entries**.
-Each entry names an area of the API (agents, credentials, satellites), an action in it (read, operate, manage, serve) and a reach: every Agent, or a list of them.
+What a caller may do is a list of **access entries**.
+Each entry names an area of the API, an action in it, and a reach.
+The areas are agents, credentials and satellites.
+The actions are read, operate, manage and serve.
+The reach is every Agent, or a list of them.
 
-- Entries add up, and each keeps its own reach: a wider reach for one action never widens another.
-- Reading an area comes with operating or managing it.
-  Operating and managing are separate: a key that manages Agents does not run work in them.
-- A **scope** is the name of one area and action, such as `agents:operate`.
+Entries add up, and each keeps its own reach.
+A wider reach for one action never widens another.
+Reading an area comes with operating or managing it.
+Operating and managing are separate: a key that manages Agents does not run work in them.
+A signed-in person holds every entry on every Agent.
 
-A key is stored in one of two forms.
+### Two kinds of key
 
-- **Scopes and one agent binding**, the form of every key a person makes.
-  The key holds one entry for each scope, and the binding is the reach of every one of them.
-- **Entries of its own**, the form of an Agent's API key, which the platform writes from the Agent's grant of the platform Connection.
-  Each action can then have its own reach.
-  Such a key is stored with no scopes and an empty binding, so a server from before entries gives it nothing.
-  Today an Agent's key holds one entry, reading its Agent.
+A **person's key** is made in Settings or with `dam auth token create`.
+The person picks **scopes**, each the name of one area and action, and optionally the Agents the key is bound to.
+The key then holds one entry for each scope, and the binding is the reach of every one.
+A key that manages Agents or serves Satellites reaches every Agent, because that work spans the owner's Agents.
 
-A signed-in person holds every scope on every Agent.
+An **Agent's API key** belongs to one Agent, and a call made with it is that Agent's call.
+Only the platform issues one, as the derived credential of the Agent's grant of the platform Connection ([grant-scopes](grant-scopes.md#the-platform-connection)).
+It holds entries the platform writes, so each action can have its own reach.
+It reads its own Agent and nothing else.
+No person states entries: what an Agent's key may do follows its grant.
 
-## Gates
+### Gates
 
-A tRPC procedure is built on a gate that names the area and action it needs, and for some, that the need must reach every Agent.
-The gate refuses a principal with no entry that covers the need.
-Otherwise the procedure runs bound to the reach of the covering entries: the request context is the caller's, with those Agents as its binding.
-Code behind the gate, in routers and services alike, reads that binding and nothing else, so one call never mixes the reach of two actions.
-The relays to an Agent — its live sockets, the runtime's tRPC relay and the file import — ask whether the key operates that Agent.
+Every procedure of the API sits behind a gate that names the area and action it needs.
+Some gates also need the reach to be every Agent.
+The gate refuses a caller with no entry that covers the need.
+Otherwise the procedure runs bound to the reach of the covering entries.
+Code behind the gate reads that binding and nothing else, so one call never mixes the reach of two actions.
+The relays to an Agent ask whether the key operates that Agent: its live sockets, its runtime relay and its file routes.
+A part of the API that names no area and action sees only the Agents that every entry of the key reaches.
 
-A part of the API that names no area and action sees the Agents that every entry of the key reaches.
-That is the narrowest reach, so a surface that only reads the binding stays within every entry.
+Two kinds of procedure are closed to every key.
+Making and revoking keys needs an interactive sign-in, so a leaked key cannot make another.
+Operator actions need the operator role, which only a sign-in carries.
 
-Some procedures are not open to keys at all: making and revoking keys needs an interactive sign-in, so a leaked key cannot make another, and operator actions need the operator role, which only a sign-in carries.
+### Lifetime
 
-## Making a key
-
-A person makes a key in Settings or with `dam auth token create`, up to a fixed number of live keys, as scopes and one binding.
-Managing Agents and serving Satellites reach every Agent: management procedures span the owner's Agents, and a Satellite runs work queued by any Agent granted to it, so a narrower reach would not hold.
-A binding names only Agents the owner owns.
-No person states entries: what an Agent's key may do follows the Agent's grant, so changing it is changing the grant.
-
-## Lifetime
-
-A key outlives its owner's sign-in: the api-server asks the identity provider whether the owner still may act, keeps a yes a minute, and refuses an unanswered directory as unavailable (503, retryable).
-
-A key is checked when a request or connection opens, so every long-lived stream it opens — an HTTP subscription, the tRPC WebSocket, an agent relay — re-checks the key every few seconds and ends once it is revoked or expired.
-That re-check is a poll, since a revoke can land on another replica; its interval bounds how long a revoked key keeps a stream.
-
-Deleting an Agent drops it from the binding of every key and from every entry that names it, so a later same-named Agent is not covered.
+The plaintext of a key is shown once, and the platform keeps only its hash.
+A key outlives its owner's sign-in, so the api-server asks the identity provider whether the owner may still act.
+When the provider does not answer, the call fails as unavailable and retryable.
+Every long-lived stream re-checks its key while it runs, and ends once the key is revoked or expired.
+Deleting an Agent removes it from every key that names it, so a later Agent of the same name is not covered.
 A key that belongs to the deleted Agent is revoked with it.
+
+## Guarantees
+
+- A key never makes or revokes a key, and never acts as an operator or an [Agent Editor](agent-editors.md).
+- A wider reach for one action never widens another action.
+- Only the platform issues an Agent's key and writes its entries.
+- A procedure never sees more Agents than the entries that cover its need reach.
+- A revoked key loses its open streams at their next re-check.
+- A key never covers an Agent created after the one it named was deleted.
+
+## Related
+
+- [security-and-credentials](security-and-credentials.md): identities and the trust model.
+- [grant-scopes](grant-scopes.md): how an Agent gets a key of its own.
+- [cli](cli.md): the client that uses a key.
+- [satellites](satellites.md): the workers a key serves.
