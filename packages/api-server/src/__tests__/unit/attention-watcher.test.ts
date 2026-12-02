@@ -16,6 +16,7 @@ import { createSessionWatcher } from "../../modules/attention/services/session-w
 
 const CAPTURE_RETRY_MS = 15_000;
 const CAPTURE_DEBOUNCE_MS = 250;
+const RECONCILE_COALESCE_MS = 250;
 
 function session(
   sessionId: string,
@@ -402,7 +403,7 @@ describe("createSessionWatcher", () => {
 
     agents = [];
     watcher.agentsChanged();
-    await vi.advanceTimersByTimeAsync(CAPTURE_DEBOUNCE_MS);
+    await vi.advanceTimersByTimeAsync(RECONCILE_COALESCE_MS);
     expect(signals[0]?.aborted).toBe(true);
 
     watcher.stop();
@@ -413,7 +414,8 @@ describe("createSessionWatcher", () => {
    * (2,023 in production), one change notice each, spread over many event-loop
    * turns. Each re-list parses every agent, so one re-list per notice blocked
    * the loop for seconds and the leader missed its probes. The notices of one
-   * burst must cost one re-list, and it must still see the last state.
+   * burst must cost one re-list, and it must still see the last state; a steady
+   * stream of notices must not postpone that re-list past one window.
    */
   it("re-lists once for a burst of change notices", async () => {
     let agents = [agent("a1", "owner-1")];
@@ -450,8 +452,10 @@ describe("createSessionWatcher", () => {
       await flush();
     }
     agents = [agent("a1", "owner-1"), agent("a2", "owner-2")];
-    watcher.agentsChanged();
-    await vi.advanceTimersByTimeAsync(CAPTURE_DEBOUNCE_MS);
+    for (let at = 0; at < RECONCILE_COALESCE_MS; at += 50) {
+      watcher.agentsChanged();
+      await vi.advanceTimersByTimeAsync(50);
+    }
 
     expect(lists - before).toBe(1);
     expect(opened).toEqual(["a1", "a2"]);
