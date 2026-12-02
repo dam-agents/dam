@@ -49,6 +49,18 @@ A runner names the digests its running machines hold every minute, and a hold la
 A stopped machine holds nothing, so a hibernated agent never keeps an image a deploy retired.
 The budget bounds what the cache takes from the node's disk; it is not a quota.
 A fetch estimates the unpacked size before it starts, evicts until both budget and disk have room, and stops an image that inflates past its estimate.
+An image whose size cannot be read may unpack what is left under the budget, the ceiling and the disk reserve below, and is stopped there.
+
+Held trees can keep the cache over its budget, but never past its **ceiling**, half again the budget.
+A fetch is admitted only when the trees the cache holds, the fetches under way and the new tree together fit under the ceiling.
+It must also leave `imageCache.minFreePercent` of the node's filesystem free, counting the fetches under way.
+The kubelet evicts pods once that filesystem's free space falls under its own threshold, and evicting them frees nothing the cache wrote, so the share sits above that threshold.
+Both checks and the reservation happen at once, so two fetches of one service never count the same room.
+A tree still being deleted counts as free only once it is gone.
+The bounds count the bytes an image streams, not the blocks its files take.
+The services of other installs on the node do not see each other's fetches.
+The share's margin over the kubelet's threshold absorbs both.
+A fetch that fails either check, after evicting every tree nobody holds, is refused as out of capacity before it downloads anything.
 
 A runner exists only once its owner's agents need one, so the first machine on an image would otherwise wait out the fetch.
 The service therefore preloads the harness images the install ships, resolves their tags on every pass, and pins them against eviction.
@@ -97,6 +109,7 @@ A reference that would turn into an entry's name is refused, since it would bypa
 - A machine never boots from the registry when the cache cannot serve its image.
 - A tree is either whole under its name or not there.
 - Eviction never frees a tree a running machine boots from, and never a preloaded pin.
+- A fetch is admitted only if the cache stays under its ceiling and the node's disk keeps `imageCache.minFreePercent` free.
 - A private entry boots only for a machine whose own pull secrets reach it.
 
 ## Related

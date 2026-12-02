@@ -92,6 +92,7 @@ impl Fixture {
             hold_lease: HOLD_LEASE,
             hold_grace: Duration::ZERO,
             fetch_ceiling: None,
+            min_free_percent: 0,
         };
         tune(&mut config);
         ImageCache::open(config)
@@ -321,10 +322,11 @@ fn eviction_passes_over_an_entry_a_resolve_is_reading() {
 fn a_node_cache_past_its_ceiling_refuses_to_fetch() {
     let f = Fixture::new("ceiling", PUBLIC_CRANE);
     let cache = f.cache(|c| {
-        c.budget = 1;
-        c.fetch_ceiling = node_fetch_ceiling(1);
+        c.budget = 64 << 20;
+        c.fetch_ceiling = node_fetch_ceiling(64 << 20);
     });
     let held = digest_of(&cache, IMAGE);
+    weigh(&cache, &held, 100 << 20);
     let refused = cache.resolve("quay.io/x/other:1", &[]);
     let error = refused.resolved.unwrap_err();
     assert_eq!(failure_reason(&error), crate::api::REASON_OUT_OF_CAPACITY);
@@ -728,15 +730,15 @@ fn a_private_entry_is_checked_where_it_came_from() {
     assert!(!locked(&cache.memory).public.contains(&digest));
 }
 
-// TEST_SCENARIO: the node's fetch ceiling is what keeps runners that share its socket from filling the disk with trees nobody may evict. Fetches that start together must not each find the cache under its ceiling: a fetch reserves what its image is taken to unpack to for as long as it runs, and the next is refused, as a capacity problem, while the reserved bytes take the cache past the ceiling. The reservation is given back when the fetch ends.
+// TEST_SCENARIO: the node's fetch ceiling is what keeps runners that share its socket from filling the disk with trees nobody may evict. Fetches that start together must not each find the cache under its ceiling: a fetch reserves what its image is taken to unpack to for as long as it runs, and the next is refused, as a capacity problem, while the reserved bytes and its own would take the cache past the ceiling. The reservation is given back when the fetch ends.
 #[test]
 fn fetches_under_way_count_against_the_ceiling() {
     let f = Fixture::new("in-flight", PUBLIC_CRANE);
-    fs::write(f.dir.path().join("size"), "1000").unwrap();
+    fs::write(f.dir.path().join("size"), (15u64 << 20).to_string()).unwrap();
     fs::write(f.dir.path().join("hold-export"), "").unwrap();
     let cache = Arc::new(f.cache(|c| {
-        c.budget = 100;
-        c.fetch_ceiling = node_fetch_ceiling(100);
+        c.budget = 64 << 20;
+        c.fetch_ceiling = node_fetch_ceiling(64 << 20);
     }));
     let first = {
         let cache = cache.clone();
@@ -759,6 +761,211 @@ fn fetches_under_way_count_against_the_ceiling() {
     fs::remove_file(f.dir.path().join("hold-export")).unwrap();
     assert!(first.join().unwrap());
     assert_eq!(locked(&cache.memory).in_flight, 0);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: puts an entry of `bytes` under `digest` into what the cache has weighed, with no tree behind it, so a test sets what the cache holds without unpacking that much.
+fn weigh(cache: &ImageCache, digest: &str, bytes: u64) {
+    cache.measure();
+    let path = cache.digest_entry(digest);
+    locked(&cache.memory).entries.insert(
+        path.clone(),
+        Entry {
+            path,
+            size: bytes,
+            modified: SystemTime::now(),
+        },
+    );
+}
+
+// TEST_SCENARIO: the ceiling bounds the node disk that held trees take, so it counts the tree a fetch is about to unpack and not only what the cache holds and is fetching already. A cache at its budget admits a fetch that ends exactly at the ceiling and refuses one that would end a byte past it, as a capacity problem that reserves nothing.
+#[test]
+fn the_ceiling_counts_the_fetch_it_admits() {
+    let f = Fixture::new("ceiling-incoming", PUBLIC_CRANE);
+    let cache = f.cache(|c| {
+        c.budget = 1_000;
+        c.fetch_ceiling = node_fetch_ceiling(1_000);
+    });
+    weigh(&cache, &format!("sha256:{}", "e".repeat(64)), 1_000);
+
+    let refused = cache.admit(501).map(drop).unwrap_err();
+    assert_eq!(failure_reason(&refused), crate::api::REASON_OUT_OF_CAPACITY);
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+    let admitted = cache.admit(500).expect("a fetch that ends at the ceiling");
+    assert_eq!(locked(&cache.memory).in_flight, 500);
+    drop(admitted);
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+}
+
+// TEST_SCENARIO: the kubelet evicts pods once the node's filesystem has less free than its hard-eviction threshold, and evicting them frees nothing the cache wrote, so a fetch has to leave the cache's reserve free and not merely fit in what is free. A fetch that fits in the free space but would end inside the reserve is refused as a capacity problem; with no reserve the same fetch is admitted. The reserve is set a point of the disk past what the fetch would leave, so other writes during the test do not move the answer.
+#[test]
+fn a_fetch_must_leave_the_reserve_free() {
+    let f = Fixture::new("reserve", PUBLIC_CRANE);
+    let open = f.cache(|_| {});
+    let (free, size) = fetch::disk_space(open.dir()).expect("statvfs answers");
+    let need = free / 2;
+    drop(open.admit(need).expect("a fetch that fits with no reserve"));
+
+    let percent = (free - need) * 100 / size + 2;
+    assert!(
+        percent < 100,
+        "the test disk is too empty to place a reserve"
+    );
+    let cache = f.cache(|c| c.min_free_percent = percent);
+    let refused = cache.admit(need).map(drop).unwrap_err();
+    assert_eq!(failure_reason(&refused), crate::api::REASON_OUT_OF_CAPACITY);
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+}
+
+// TEST_SCENARIO: two fetches admitted at the same moment must not both be counted against one room. With room under the ceiling for one of them, and then with room on the disk for one of them, two admissions racing each other let exactly one through; the second is admitted once the first gives its reservation back.
+#[test]
+fn two_fetches_at_once_do_not_share_one_room() {
+    let race = |cache: &ImageCache, need: u64| {
+        let start = std::sync::Barrier::new(2);
+        let admitted = std::thread::scope(|s| {
+            let racers: Vec<_> = (0..2)
+                .map(|_| {
+                    s.spawn(|| {
+                        start.wait();
+                        cache.admit(need)
+                    })
+                })
+                .collect();
+            racers
+                .into_iter()
+                .map(|racer| racer.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            admitted.iter().filter(|a| a.is_ok()).count(),
+            1,
+            "both fetches were admitted on one room"
+        );
+        drop(admitted);
+        drop(
+            cache
+                .admit(need)
+                .expect("the room the first fetch gave back"),
+        );
+    };
+
+    let f = Fixture::new("race", PUBLIC_CRANE);
+    let ceiling = f.cache(|c| {
+        c.budget = 1_000;
+        c.fetch_ceiling = node_fetch_ceiling(1_000);
+    });
+    weigh(&ceiling, &format!("sha256:{}", "e".repeat(64)), 1_000);
+    race(&ceiling, 300);
+
+    let disk = f.cache(|_| {});
+    let (free, _) = fetch::disk_space(disk.dir()).expect("statvfs answers");
+    race(&disk, free / 10 * 6);
+}
+
+// TEST_SCENARIO: an image whose manifest cannot be read has no size to reserve, so it takes what is left under the ceiling, and its unpack is capped there: the ceiling holds without refusing an image that fits. One that unpacks past what is left is stopped, leaves no tree, and is refused as the node's capacity problem, not as a broken image; one that fits boots.
+#[test]
+fn an_image_of_unknown_size_takes_what_is_left_under_the_ceiling() {
+    let f = Fixture::new("unknown-size", PUBLIC_CRANE);
+    fs::write(f.dir.path().join("manifest"), "not a manifest").unwrap();
+    let cache = f.cache(|c| {
+        c.budget = 64 << 20;
+        c.fetch_ceiling = node_fetch_ceiling(64 << 20);
+    });
+    let held = format!("sha256:{}", "e".repeat(64));
+    fs::create_dir_all(cache.digest_entry(&held)).unwrap();
+    weigh(&cache, &held, 60 << 20);
+    cache.hold(&[held].into()).unwrap();
+
+    fs::write(f.dir.path().join("inflate"), (40u64 << 20).to_string()).unwrap();
+    let error = cache
+        .resolve("quay.io/x/large:1", &[])
+        .resolved
+        .unwrap_err();
+    assert_eq!(
+        failure_reason(&error),
+        crate::api::REASON_OUT_OF_CAPACITY,
+        "{error:#}"
+    );
+    assert_eq!(scratch_trees(&cache), 0);
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+
+    fs::write(f.dir.path().join("inflate"), (8u64 << 20).to_string()).unwrap();
+    assert!(cache.resolve("quay.io/x/small:1", &[]).resolved.is_ok());
+}
+
+// TEST_SCENARIO: an evicted tree is deleted on a thread of its own, and statvfs already reports the part of it that is gone, so counting the whole tree as free as well would lend the same bytes to two fetches. A fetch that fits only if the tree still being deleted is counted again is refused.
+#[test]
+fn space_still_being_deleted_is_not_lent_to_a_fetch() {
+    let f = Fixture::new("deleting", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    let (free, _) = fetch::disk_space(cache.dir()).expect("statvfs answers");
+    cache.reclaiming.store(free, Ordering::Relaxed);
+    let refused = cache.admit(free + free / 2).map(drop).unwrap_err();
+    assert_eq!(failure_reason(&refused), crate::api::REASON_OUT_OF_CAPACITY);
+}
+
+// TEST_SCENARIO: an unpack is never capped under UNPACK_MIN, so a fetch whose layers read smaller reserves that much too: the bytes it may write and the bytes it holds against the ceiling and the disk are the same, or several small images could each write past what they reserved.
+#[test]
+fn a_fetch_reserves_all_it_may_unpack() {
+    let f = Fixture::new("reserve-floor", PUBLIC_CRANE);
+    fs::write(f.dir.path().join("hold-export"), "").unwrap();
+    let cache = Arc::new(f.cache(|_| {}));
+    let fetch = {
+        let cache = cache.clone();
+        std::thread::spawn(move || cache.resolve(IMAGE, &[]).resolved.is_ok())
+    };
+    let started = Instant::now();
+    while f.calls("export") == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no fetch began"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(locked(&cache.memory).in_flight, UNPACK_MIN);
+    fs::remove_file(f.dir.path().join("hold-export")).unwrap();
+    assert!(fetch.join().unwrap());
+}
+
+// TEST_SCENARIO: fetches under way take room under the ceiling, and the next fetch evicts a tree nobody holds to get room of its own rather than be refused while that tree sits there, though the cache is inside its budget with it. Two fetches of 400 units are held mid-export beside an unheld tree of 500, under a ceiling of 1500: a third of 400 fits only once that tree is gone. A unit is 64 KiB, so a fetch is past the least any fetch reserves.
+#[test]
+fn a_fetch_evicts_past_the_budget_for_room_under_the_ceiling() {
+    let f = Fixture::new("ceiling-evicts", PUBLIC_CRANE);
+    const UNIT: u64 = 64 << 10;
+    fs::write(f.dir.path().join("size"), (100 * UNIT).to_string()).unwrap();
+    fs::write(f.dir.path().join("hold-export"), "").unwrap();
+    let cache = Arc::new(f.cache(|c| {
+        c.budget = 1_000 * UNIT as i64;
+        c.fetch_ceiling = node_fetch_ceiling(1_000 * UNIT as i64);
+    }));
+    let unheld = format!("sha256:{}", "e".repeat(64));
+    weigh(&cache, &unheld, 500 * UNIT);
+    let started = Instant::now();
+    let fetches: Vec<_> = ["a", "b", "c"]
+        .into_iter()
+        .enumerate()
+        .map(|(n, name)| {
+            let fetch = {
+                let cache = cache.clone();
+                std::thread::spawn(move || cache.resolve(&format!("quay.io/x/{name}:1"), &[]))
+            };
+            while f.calls("export") <= n {
+                assert!(
+                    started.elapsed() < Duration::from_secs(10),
+                    "fetch {name} never began: refused while a tree nobody holds was there to evict"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            fetch
+        })
+        .collect();
+    assert_eq!(locked(&cache.memory).in_flight, 1_200 * UNIT);
+    assert!(!locked(&cache.memory)
+        .entries
+        .contains_key(&cache.digest_entry(&unheld)));
+    fs::remove_file(f.dir.path().join("hold-export")).unwrap();
+    for fetch in fetches {
+        assert!(fetch.join().unwrap().resolved.is_ok());
+    }
 }
 
 // TEST_SCENARIO: a hold is how eviction knows a tree is in use, and every runner of the install on the node can make the service resolve any digest. A resolve that fails leaves nothing on disk and so holds nothing, or naming digests that do not exist would grow what the service remembers without bound.
