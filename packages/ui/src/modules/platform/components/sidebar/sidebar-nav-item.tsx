@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import {
   DropdownMenu,
@@ -24,7 +24,8 @@ export function sidebarItemTone(active: boolean): string {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: One sidebar entry, its icon and label, or the icon
  * alone with the label as a tooltip on the collapsed rail. An entry with links,
- * such as Help, opens a menu of those outside pages, each in a new tab, beside
+ * such as Help, opens on a click a menu of those outside pages, each in a new tab,
+ * and stays highlighted while the menu is open. The menu sits beside
  * the entry, its bottom edge level with the entry's.
  */
 export function SidebarNavItem({
@@ -35,13 +36,14 @@ export function SidebarNavItem({
   links,
   expanded,
 }: SidebarDestination & { expanded: boolean }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const button = (
     <button
       type="button"
       onClick={links ? undefined : navigate}
       aria-label={expanded ? undefined : label}
       aria-current={active ? "page" : undefined}
-      className={cn(SIDEBAR_ITEM, sidebarItemTone(active))}
+      className={cn(SIDEBAR_ITEM, sidebarItemTone(active || menuOpen))}
     >
       <Icon size={16} />
       {expanded && (
@@ -59,7 +61,7 @@ export function SidebarNavItem({
     );
   if (!links) return withTooltip(button);
   return (
-    <DropdownMenu>
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       {withTooltip(<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>)}
       <DropdownMenuContent side="right" align="end" className="min-w-48">
         {links.map((link) => (
