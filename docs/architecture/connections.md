@@ -25,6 +25,7 @@ A template may also ask for config inputs at connect time, which become extra en
 ### Connections and their credentials
 
 Every Connection has the same shape: an owner, its template, a name, the inputs, the credential state and the Contributions.
+A Connection made in an Agent's settings is granted to that Agent as it is made.
 The credential takes one of six modes: OAuth, client credentials, GitHub App, header, SigV4 key pair, or none.
 The secret itself sits in a Kubernetes Secret per Connection, mounted on the gateway pod and never in the machine.
 
@@ -70,6 +71,7 @@ Each kind travels on one rail.
 The three egress kinds become egress rules, which the gateway reads live on every request ([credential-gateway](credential-gateway.md)).
 The other kinds go over the runtime channel as part of the agent's desired state ([runtime-delivery](runtime-delivery.md)).
 A grant change reaches the agent without a restart.
+Removing a Connection takes it from every Agent it is granted to.
 
 The platform adds built-in Contributions to every agent: the platform MCP entry and the agent's display name.
 An agent that holds a shared knowledge base also gets one MCP entry for all of them ([knowledge-bases](knowledge-bases.md)).
