@@ -663,7 +663,10 @@ virtualization:
   # else the node runs, so a share of it would let the images eat space that
   # is not theirs. Keep it well under the disk it sits on. A fetch never
   # unpacks more than its image is taken to need, and the directory is closed
-  # to every host uid but root.
+  # to every host uid but root. Trees that running machines hold are never
+  # evicted, so the cache can pass `budget`, but never its ceiling of half
+  # again the budget: a fetch is admitted only if what the cache holds, the
+  # fetches under way and the new tree together stay under it.
   #
   # The service also preloads every enabled `harnessTemplates` image at
   # deploy time and every `preloadInterval` after, and pins them against
@@ -696,6 +699,17 @@ virtualization:
     # new root is normally a sibling of it, not the same one.
     legacyPath: ""
     budget: 20Gi
+    # The share of the cache directory's filesystem, in percent, that a fetch
+    # must leave free, counting the fetches under way. The kubelet evicts pods
+    # once that filesystem's free space falls under its hard-eviction
+    # threshold, and evicting them frees nothing the cache wrote, so keep this
+    # above the node's `nodefs.available`, and above `imagefs.available` when
+    # container images share the disk (as on OpenShift, where both live on
+    # /var and imagefs evicts at 15%). The five points over that cover what
+    # else grows while a fetch runs: pod logs, image pulls, and the blocks a
+    # tree takes beyond the bytes it streamed. A fetch that would end inside
+    # it is refused as out of capacity.
+    minFreePercent: 20
     preloadInterval: 5m
     # How the service resolves the registries it fetches from. `ClusterFirst`
     # puts every lookup through the cluster DNS pods, which its egress policy

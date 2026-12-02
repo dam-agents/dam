@@ -87,9 +87,12 @@ for refused in 'virtualization.imageCache.hostPath=' \
   'controller.gatewayEgress.extraCidrs[0]=::/00' \
   'virtualization.imageCache.peers[0].namespace=registry,virtualization.imageCache.peers[0].podLabels=app=registry,virtualization.imageCache.peers[0].ports[0]=443' \
   'controller.gatewayEgress.extraCidrs[0]=2001:::1/64' \
-  'virtualization.runner.seccomp=permissive'; do
+  'virtualization.runner.seccomp=permissive' \
+  'virtualization.imageCache.minFreePercent=100' \
+  'virtualization.imageCache.minFreePercent=-1' \
+  'virtualization.imageCache.minFreePercent=null'; do
   if helm template platform . "${COMMON[@]}" --set "$refused" >/dev/null 2>&1; then
-    echo "a render setting $refused succeeded, but it leaves the runners no image cache, no reachable registry or no seccomp filter" >&2
+    echo "a render setting $refused succeeded, but it leaves the runners no image cache, no reachable registry, no seccomp filter or no disk reserve the service starts with" >&2
     exit 1
   fi
 done

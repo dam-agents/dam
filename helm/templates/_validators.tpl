@@ -538,7 +538,8 @@ reopen every range the policy exists to close.
 Values the controller would otherwise take in and fail on later, one agent at a
 time: a DNS policy the image cache service does not take is refused by
 Kubernetes, and a seccomp mode smolvm does not know installs no filter. A budget
-that is not a positive quantity refuses every runner.
+that is not a positive quantity refuses every runner, and a free-space share that
+is not a percentage stops the image cache service on every node.
 */}}
 {{- define "platform.validate.vmValuesTheControllerCanUse" -}}
 {{- $v := .Values.virtualization -}}
@@ -559,6 +560,10 @@ that is not a positive quantity refuses every runner.
 {{- end -}}
 {{- if regexMatch `^0*(\.0*)?([eE][+-]?[0-9]+)?[A-Za-z]*$` $budget -}}
 {{- fail (printf "virtualization.imageCache.budget %q leaves the cached images no room at all, so no runner can fetch an image. Give it a positive size well under the disk it sits on." $budget) -}}
+{{- end -}}
+{{- $minFree := toString (($v.imageCache | default dict).minFreePercent) -}}
+{{- if not (regexMatch `^[0-9]{1,2}$` $minFree) -}}
+{{- fail (printf "virtualization.imageCache.minFreePercent %q is not a whole percentage from 0 to 99. It is the share of the cache directory's filesystem a fetch must leave free; keep it above the kubelet's hard-eviction threshold for that filesystem (nodefs.available, and imagefs.available when the two share a disk)." $minFree) -}}
 {{- end -}}
 {{- end -}}
 
