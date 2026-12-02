@@ -199,10 +199,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	// UNIT_BOUNDARY_DESCRIPTION: the custom resources there. Everything else — pods, machines, Secrets,
 	// UNIT_BOUNDARY_DESCRIPTION: nodes — is still Kubernetes, and is wired the same in both modes.
 	var dynFactory dynamicinformer.DynamicSharedInformerFactory
-	var agentInformer informers.GenericInformer
+	var agentInformer, budgetInformer informers.GenericInformer
 	if postgres == nil {
 		dynFactory = dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.Namespace, nil)
 		agentInformer = dynFactory.ForResource(reconciler.AgentsGVR)
+		budgetInformer = dynFactory.ForResource(reconciler.UserBudgetsGVR)
 	}
 
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
@@ -235,7 +236,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 				return postgres.AssertAbsorbed(ctx, absorbedStamp)
 			})
 	} else {
-		agentReconciler.WithAgentCache(agentInformer.Lister()).WithAgentCacheSynced(agentInformer.Informer().HasSynced)
+		agentReconciler.
+			WithBudgetCache(budgetInformer.Lister()).
+			WithBudgetCacheSynced(budgetInformer.Informer().HasSynced).
+			WithAgentCache(agentInformer.Lister()).
+			WithAgentCacheSynced(agentInformer.Informer().HasSynced)
 	}
 
 	var runnerInformer, runnerPodInformer, nodeInformer cache.SharedIndexInformer
