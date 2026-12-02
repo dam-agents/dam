@@ -3,13 +3,17 @@ boxes that share a row or a column get a straight line, any other pair one of th
 author picks the cells so that the line is clear, which is what keeps a picture from rearranging
 itself when a box is added somewhere else. The label goes where the layout kept room for it: above
 a straight line and clear of the zone borders in the gap, or on the lane of an elbow. */
-import { edgeShape } from "./layout.mjs";
+import { edgeLabelWidth, edgeShape } from "./layout.mjs";
 import { span } from "./spec.mjs";
 
 const CORNER = 8;
 
 function mid(a0, a1, b0, b1) {
   return (Math.max(a0, b0) + Math.min(a1, b1)) / 2;
+}
+
+function line(points) {
+  return { d: elbow(points), points };
 }
 
 function elbow(points) {
@@ -50,28 +54,36 @@ export function routeEdge(spec, edge, placed) {
     const [x1, x2] = [sideX(a, ltr), sideX(b, !ltr)];
     const adjacent = Math.abs((ltr ? bc[0] : bc[1]) - (ltr ? ac[1] : ac[0])) === 1;
     const free = adjacent ? placed.colFree(colGap, rowsShared) : [Math.min(x1, x2), Math.max(x1, x2)];
-    return { d: `M${x1} ${y} L${x2} ${y}`, label: { x: (free[0] + free[1]) / 2, y, place: "above" } };
+    return { ...line([[x1, y], [x2, y]]), label: { x: (free[0] + free[1]) / 2, y, place: "above" } };
   }
   if (shape === "v") {
     const x = mid(a.x, a.x + a.w, b.x, b.x + b.w) + fromOffset;
     const [y1, y2] = [sideY(a, down), sideY(b, !down)];
     const adjacent = Math.abs((down ? br[0] : br[1]) - (down ? ar[1] : ar[0])) === 1;
     const free = adjacent ? placed.rowFree(rowGap, colsShared) : [Math.min(y1, y2), Math.max(y1, y2)];
-    return { d: `M${x} ${y1} L${x} ${y2}`, label: { x, y: (free[0] + free[1]) / 2, place: "beside" } };
+    return { ...line([[x, y1], [x, y2]]), label: { x, y: (free[0] + free[1]) / 2, place: "beside" } };
   }
   if (shape === "hv") {
     const [x1, y1] = [sideX(a, ltr), a.y + a.h / 2 + fromOffset];
     const [x2, y2] = [b.x + b.w / 2 + toOffset, sideY(b, !down)];
-    return { d: elbow([[x1, y1], [x2, y1], [x2, y2]]), label: { x: (x1 + x2) / 2, y: y1, place: "above" } };
+    return { ...line([[x1, y1], [x2, y1], [x2, y2]]), label: { x: (x1 + x2) / 2, y: y1, place: "above" } };
   }
   if (shape === "vh") {
     const [x1, y1] = [a.x + a.w / 2 + fromOffset, sideY(a, down)];
     const [x2, y2] = [sideX(b, !ltr), b.y + b.h / 2 + toOffset];
-    return { d: elbow([[x1, y1], [x1, y2], [x2, y2]]), label: { x: (x1 + x2) / 2, y: y2, place: "above" } };
+    return { ...line([[x1, y1], [x1, y2], [x2, y2]]), label: { x: (x1 + x2) / 2, y: y2, place: "above" } };
   }
   const free = placed.colFree(colGap, rowsBetween);
   const lane = (free[0] + free[1]) / 2;
   const [x1, y1] = [sideX(a, ltr), a.y + a.h / 2 + fromOffset];
   const [x2, y2] = [sideX(b, !ltr), b.y + b.h / 2 + toOffset];
-  return { d: elbow([[x1, y1], [lane, y1], [lane, y2], [x2, y2]]), label: { x: lane, y: (y1 + y2) / 2, place: "on" } };
+  return { ...line([[x1, y1], [lane, y1], [lane, y2], [x2, y2]]), label: { x: lane, y: (y1 + y2) / 2, place: "on" } };
+}
+
+export function edgeLabelBox(edge, label) {
+  if (!edge.label) return edge.step ? { x: label.x - 12, y: label.y - 12, w: 24, h: 24 } : null;
+  const w = edgeLabelWidth(edge);
+  if (label.place === "beside") return { x: label.x + 8, y: label.y - (edge.sub ? 15 : 8), w, h: edge.sub ? 30 : 14 };
+  if (label.place === "on") return { x: label.x - w / 2 - 6, y: label.y - (edge.sub ? 19 : 11), w: w + 12, h: edge.sub ? 38 : 22 };
+  return { x: label.x - w / 2, y: label.y - 21, w, h: edge.sub ? 41 : 15 };
 }

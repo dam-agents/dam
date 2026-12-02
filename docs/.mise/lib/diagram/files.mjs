@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { collisionProblems } from "./collisions.mjs";
 import { MAX_WIDTH, render, THEMES } from "./render.mjs";
 import { specProblems } from "./spec.mjs";
 
@@ -29,7 +30,7 @@ export function loadDiagrams(dir = DIAGRAM_DIR) {
 
 export function pictures(diagram, options) {
   const out = [];
-  const problems = [];
+  const problems = collisionProblems(diagram.spec);
   for (const theme of Object.keys(THEMES)) {
     const { svg, width } = render(diagram.spec, theme, options);
     out.push({ file: `${diagram.name}.${theme}.svg`, svg });
