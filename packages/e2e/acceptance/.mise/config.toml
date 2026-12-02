@@ -1,14 +1,14 @@
 [task_config]
-includes = ["{{vars.repo_root}}/.mise/ts-package.toml", ".mise/tasks"]
+includes = ["../../../.mise/ts-package.toml", ".mise/tasks"]
 
 [tasks."check:tsc"]
 extends = "ts:check:tsc"
-sources = ["{src/**/*,playwright.config}.ts", "tsconfig.json", "{{vars.repo_root}}/packages/dev-config/tsconfig.base.json", "{{vars.repo_root}}/pnpm-lock.yaml"]
+sources = ["{src/**/*,playwright.config}.ts", "tsconfig.json", "{{env.PLATFORM_REPO_ROOT}}/packages/dev-config/tsconfig.base.json", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml"]
 
 [tasks."check:format"]
 extends = "ts:check:format"
 run = "pnpm exec prettier --check 'src/**/*.ts' 'playwright.config.ts'"
-sources = ["{src/**/*,playwright.config}.ts", "{{vars.repo_root}}/.prettierrc", "{{vars.repo_root}}/pnpm-lock.yaml"]
+sources = ["{src/**/*,playwright.config}.ts", "{{env.PLATFORM_REPO_ROOT}}/.prettierrc", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml"]
 
 [tasks."fix:format"]
 extends = "ts:fix:format"
@@ -32,7 +32,7 @@ outputs = [".features-gen/**/*"]
 [tasks."check:features"]
 description = "The feature files follow the writing rules: an example sits under a Rule, shows one action, keeps Given, When, Then in order and names no part of the screen; a journey names its surfaces"
 run = "node --test .mise/lib/feature-lint.test.mjs && node .mise/lib/feature-lint.mjs"
-sources = ["features/**/*.feature", ".mise/lib/feature-lint*.mjs", "{{vars.repo_root}}/pnpm-lock.yaml"]
+sources = ["features/**/*.feature", ".mise/lib/feature-lint*.mjs", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml"]
 outputs = []
 deny_net = true
 deny_write = true
