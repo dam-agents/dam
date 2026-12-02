@@ -1,10 +1,16 @@
 # VM runner
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
 The pods every Agent runs on: **one runner per owner**, each a single-replica Deployment in the agent namespace running smolvm and the platform's **vm-runner** agent.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
 The controller creates a runner the first time one of that owner's Agents reconciles, mints its token, asks cert-manager for its serving certificate, and removes it once the owner has no machines left.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/machine-and-runner.dark.svg">
+  <img src="../diagrams/machine-and-runner.light.svg" alt="One runner pod per owner holds a machine per agent; platform-init mounts the Machine Disk and starts agent-runtime, which runs the harness; the controller drives the runner's machine API, and the machine's only way out is its gateway">
+</picture>
+
 A runner belongs to an owner rather than to any one Agent, so no Agent can own it; the chart's runner ServiceAccount does, from the same namespace — an owner reference may not cross one — so uninstall and rollback collect the runners with it.
 The runner's claim is the one object left without an owner, like a StatefulSet's volume claims: it holds every machine disk of the owner, and one deletion of the account would otherwise take every user's disks at once.
 The controller strips the account's reference from a claim that still carries one, and nothing but the [orphan sweep](#runner-lifecycle) deletes a claim.

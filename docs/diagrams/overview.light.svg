@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 934 552" width="934" height="552" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">The platform at a glance</title><desc id="d">A person sends work to the api-server from the browser, Slack or the CLI. The api-server relays the conversation to the agent, which runs in its own machine on a VM runner. Everything the agent sends out goes through its gateway, which asks the api-server whether the call may go and adds the real credentials. The controller starts and sleeps machines.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="934" height="552" rx="14" fill="#f9f9f7"/>
+<rect x="215" y="24" width="190" height="460" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="227" y="16" width="84.28" height="16" fill="#f9f9f7"/>
+<text x="234" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">PLATFORM</text>
+<rect x="471" y="24" width="182" height="98" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="483" y="16" width="109.72" height="16" fill="#f9f9f7"/>
+<text x="490" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">GATEWAY POD</text>
+<rect x="471" y="148" width="182" height="98" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="483" y="140" width="90.89" height="16" fill="#f9f9f7"/>
+<text x="490" y="151.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">VM RUNNER</text>
+<path d="M175 77 L231 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="195" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">chat</text>
+<path d="M389 201 L487 201" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="438" y="193" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">prompts</text>
+<path d="M487 77 L389 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="438" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">check</text>
+<path d="M580 172 L580 106" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="590" y="139" font-size="12" font-weight="600" fill="#0b0b0b">all egress</text>
+<path d="M637 77 L748 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="700.5" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">allowed calls</text>
+<path d="M389 297 L554 297 Q562 297 562 289 L562 230" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="475.5" y="289" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">start, sleep</text>
+<rect x="24" y="48" width="151" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="40" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">You</text>
+<text x="40" y="92" font-size="12" fill="#5c5b57">Browser, Slack, CLI</text>
+<rect x="231" y="48" width="158" height="182" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="247" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<text x="247" y="92" font-size="12" fill="#5c5b57">Signs you in</text>
+<text x="247" y="109" font-size="12" fill="#5c5b57">Relays the chat</text>
+<text x="247" y="126" font-size="12" fill="#5c5b57">Decides what may</text>
+<text x="247" y="143" font-size="12" fill="#5c5b57">leave an agent</text>
+<rect x="231" y="268" width="158" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="247" y="293" font-size="14.5" font-weight="600" fill="#0b0b0b">controller</text>
+<text x="247" y="312" font-size="12" fill="#5c5b57">Starts, sleeps agents</text>
+<text x="233" y="362" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">ALSO IN THE INSTALL</text>
+<circle cx="239" cy="382" r="2.5" fill="#5c5b57"/>
+<text x="254" y="386" font-size="12" fill="#0b0b0b">Keycloak · sign-in</text>
+<circle cx="239" cy="406" r="2.5" fill="#5c5b57"/>
+<text x="254" y="410" font-size="12" fill="#0b0b0b">Postgres · data</text>
+<circle cx="239" cy="430" r="2.5" fill="#5c5b57"/>
+<text x="254" y="434" font-size="12" fill="#0b0b0b">Redis · queues</text>
+<circle cx="239" cy="454" r="2.5" fill="#5c5b57"/>
+<text x="254" y="458" font-size="12" fill="#0b0b0b">Object store · files</text>
+<rect x="487" y="48" width="150" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="503" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">gateway</text>
+<text x="503" y="92" font-size="12" fill="#5c5b57">Adds credentials</text>
+<rect x="487" y="172" width="150" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="503" y="197" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent machine</text>
+<text x="503" y="216" font-size="12" fill="#5c5b57">Harness and tools</text>
+<rect x="748" y="48" width="162" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="764" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Outside services</text>
+<text x="764" y="92" font-size="12" fill="#5c5b57">Models, GitHub, APIs</text>
+<path d="M24 508 H910" stroke="#d7d7cf"/>
+<rect x="24" y="522" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="40" y="531" font-size="11.5" fill="#5c5b57">Control plane</text>
+<rect x="144.6" y="522" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="160.6" y="531" font-size="11.5" fill="#5c5b57">Agent workspace</text>
+<rect x="287.39" y="522" width="9" height="9" rx="2" fill="#1baf7a"/>
+<text x="303.39" y="531" font-size="11.5" fill="#5c5b57">Credential boundary</text>
+</svg>
