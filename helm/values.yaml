@@ -1992,6 +1992,16 @@ controller:
   # has not answered for two minutes.
   healthPort: 8081
 
+  # -- How long the controller keeps its leader Lease through a control-plane
+  # stall. The leader gives up after `renewDeadline` without a renewal; a
+  # controller that is gone without releasing the Lease is replaced once
+  # `leaseDuration` has passed. A restart of the same pod and a rollout take
+  # the Lease at once either way. `leaseDuration` must be longer than
+  # `renewDeadline`, and `renewDeadline` longer than 2.4s.
+  leaderElection:
+    leaseDuration: 30s
+    renewDeadline: 20s
+
   db:
     # The controller's own login on the platform database, which it reads
     # definitions from and writes observations to once `agentStore.authority` is

@@ -4,18 +4,24 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/util/workqueue"
 
 	"errors"
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
+	"github.com/dam-agents/dam/packages/controller/pkg/config"
 	"github.com/dam-agents/dam/packages/controller/pkg/reconciler"
 	"net/http"
 	"net/http/httptest"
@@ -283,4 +289,43 @@ func TestHealthEndpoints(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("the custom-resource mode has no store and is unhealthy: %d", recorder.Code)
 	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the lease timings an install gets unless it sets its own, as the config package's own test holds them.
+const leaseDuration, leaseRenewDeadline = 30 * time.Second, 20 * time.Second
+
+// TEST_SCENARIO: a control-plane stall fails every lease call for 15 s, longer than the 10 s the controller once gave up after, as the etcd disk stall of 2026-12-02 held every API call. With the default timings the controller keeps leading through it, and the reconciles in flight are not cancelled by a restart.
+func TestTheLeaseOutlastsAControlPlaneStall(t *testing.T) {
+	cfg := &config.Config{LeaseName: "platform-controller", Namespace: "agents", PodName: "controller-0", LeaseDuration: leaseDuration, LeaseRenewDeadline: leaseRenewDeadline}
+	client := fake.NewClientset()
+	var stallEnds atomic.Int64
+	client.PrependReactor("*", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if time.Now().UnixNano() < stallEnds.Load() {
+			return true, nil, context.DeadlineExceeded
+		}
+		return false, nil, nil
+	})
+	leading := make(chan struct{})
+	le, err := leaderelection.NewLeaderElector(leaderElection(cfg, client.CoordinationV1(), func(context.Context) { close(leading) }))
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lost := make(chan struct{})
+	go func() {
+		le.Run(ctx)
+		close(lost)
+	}()
+	select {
+	case <-leading:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the controller never started leading")
+	}
+
+	stallEnds.Store(time.Now().Add(15 * time.Second).UnixNano())
+	select {
+	case <-lost:
+		t.Fatal("the controller lost its lease to the stall")
+	case <-time.After(18 * time.Second):
+	}
+	assert.True(t, le.IsLeader())
 }
