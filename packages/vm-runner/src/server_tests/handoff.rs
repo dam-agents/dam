@@ -191,6 +191,7 @@ async fn a_hand_off_keeps_the_trees_of_running_machines_held() {
                 hold_lease: Duration::from_secs(60),
                 hold_grace: Duration::ZERO,
                 fetch_ceiling: None,
+                min_free_percent: 0,
             }))
         });
         c.images = Some(cache.clone());

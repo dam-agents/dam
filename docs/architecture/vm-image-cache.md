@@ -1,6 +1,6 @@
 # VM image cache
 
-Last verified: 2026-10-23
+Last verified: 2026-12-02
 
 A machine may reach only its gateway, so its image is fetched for it and unpacked into a tree every machine of that image mounts read-only.
 That tree is never on the runner's claim: it lives in a **node cache**, a host directory the install's runners scheduled on the node share, so the same few harness images are fetched once per node rather than once per owner.
@@ -67,15 +67,19 @@ On common images the summed trailers came within 3% of what crane exports, so a 
 An uncompressed layer is its blob's size.
 Any other layer is taken at four times its compressed size, above the 2.2 to 3.2 that common images unpack to: a zstd layer, one whose registry refuses the ranged read or does not answer it within 20 seconds, and one whose trailer reads well below its blob, such as an eStargz footer.
 A failed read only falls back to that estimate and never fails the fetch.
-That size is also the most the fetch may unpack, with a floor of 16 MiB for a tiny image and the whole budget for one whose manifest cannot be read: the writer counts the stream between crane and tar and stops the fetch past it, so an image whose layers inflate is refused rather than fill the disk every machine on the node shares.
+That size is also the most the fetch may unpack, with a floor of 16 MiB for a tiny image, which the fetch also reserves, and for one whose manifest cannot be read what is left under the budget, the ceiling and the disk reserve below: the writer counts the stream between crane and tar and stops the fetch past it, so an image whose layers inflate is refused rather than fill the disk every machine on the node shares.
 A trailer counts only the last gzip member of its blob and holds its size mod 4 GiB, so a layer of several members or past 4 GiB can read short; a fetch stopped at a measured size is tried once more, reserved and capped at the larger of each layer's measured size and four times its blob.
 A runner holds the digests its running machines boot by naming them again every minute, and a hold lapses only once nobody names it — a runner that stopped has no machines left.
 A runner names every machine its runtime finds running from the moment it starts, so one that took the machines over in a hand-off or a restart holds their trees before the controller has sent it a spec.
 A stopped machine holds nothing, so a hibernated agent never keeps an image a deploy retired; its start fetches the tree again when it is gone, and holds it before it checks it is there.
-A hold only extends, so no runner can release what another holds, and only a tree on disk is held, so a resolve that fails holds nothing; past half again its budget, the service fetches nothing.
+A hold only extends, so no runner can release what another holds, and only a tree on disk is held, so a resolve that fails holds nothing.
 That budget is not a quota: it bounds what the cache takes from the node's disk, and once every tree it holds is pinned or held by a running machine, no pass ends inside it.
 The budget is therefore the pin plus what the install's machines concurrently run, and a budget below the pins alone is a configuration error the service says once, per figure, at an error; a preload pass then stops adding pins, because a pin cannot be evicted and the next one would only take more of the node's disk.
-Each fetch under way counts toward that ceiling at that unpacked size, so fetches that start together cannot each find the cache under it.
+Held trees can keep the cache over its budget, but never past its **ceiling**, half again the budget: a fetch is admitted only when the trees the cache holds, the fetches under way and the new tree together fit under it.
+It must also leave `imageCache.minFreePercent` of the node's filesystem free, counting the fetches under way, because the kubelet evicts pods once that filesystem's free space falls under its own threshold, and evicting them frees nothing the cache wrote.
+Both checks and the reservation happen at once, so two fetches of one service never count the same room, and a tree still being deleted counts as free only once it is gone.
+A fetch that fails either check, after evicting every tree nobody holds, is refused as out of capacity before it downloads anything.
+The bounds count the bytes an image streams, not the blocks its files take, and the services of other installs on the node do not see each other's fetches; the share's margin over the kubelet's threshold absorbs both.
 A service that restarts has forgotten every hold, so it evicts nothing until the runners have had time to name theirs again.
 
 **Nothing could fill that cache before an agent needed it.** A runner exists only once its owner's agents need one, so the first machine on an image, on every node after every deploy, would wait out the fetch with a user watching.
@@ -95,7 +99,7 @@ The check gates a boot, not a read.
 
 **What a runner may read on a node cache is not gated.** Its mount is the whole directory, so any runner of the install on the node — and any guest that escapes into one — reads every cached tree, other owners' private images included.
 The per-machine access check decides only what the service resolves and fetches for a caller.
-The socket cannot tell one runner from another either, since the service checks no peer credentials on it, so what a caller can make the service do is bounded instead of attributed: a hold names only trees on disk, at most a thousand per call, and once holds keep the cache past half again its budget, it refuses every fetch, as a capacity problem, and logs an error for the operator.
+The socket cannot tell one runner from another either, since the service checks no peer credentials on it, so what a caller can make the service do is bounded instead of attributed: a hold names only trees on disk, at most a thousand per call, and a fetch that would take the cache past half again its budget is refused, as a capacity problem, and logged as an error for the operator.
 
 **An install with no registry stages trees beside the cache's.** Local development has no registry for its own images, so the install stages each one as a tree with its launch record in the same node directory, named after the image reference (`image:stage-vm`), and a runner boots a staged tree before it asks the service.
 The install hands the staging the directory its own values derived, so an overlay or a `--set` that moves the root moves the staged trees with it.
