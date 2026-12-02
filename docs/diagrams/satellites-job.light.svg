@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 864 540" width="864" height="540" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">A tool call to a Satellite</title><desc id="d">The satellite worker long-polls the api-server over outbound HTTPS. An agent calls a Satellite's tool on its platform MCP server. The api-server checks that the Snapshot offers the tool and has room, stores a Job in Postgres, and answers with the result if it is quick or the job reference otherwise. The worker claims the Job, calls the tool, renews its lease while the tool runs, and reports the outcome. The api-server records it and wakes the agent with it.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="864" height="540" rx="14" fill="#f9f9f7"/>
+<path d="M72.87 82 V532" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M252 82 V532" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M385.55 82 V532" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M547.32 82 V532" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M749.02 82 V532" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<rect x="24" y="24" width="97.74" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="40" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent</text>
+<text x="40" y="68" font-size="12" fill="#5c5b57">Its harness</text>
+<rect x="197.18" y="24" width="109.63" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="213.18" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<rect x="334.81" y="24" width="101.49" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="350.81" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Postgres</text>
+<rect x="464.3" y="24" width="166.04" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="480.3" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">Satellite worker</text>
+<text x="480.3" y="68" font-size="12" fill="#5c5b57">On the user's machine</text>
+<rect x="658.34" y="24" width="181.36" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="674.34" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">The tool</text>
+<text x="674.34" y="68" font-size="12" fill="#5c5b57">MCP server or command</text>
+<path d="M547.32 122 H253" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="399.66" y="114" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">claim</text>
+<text x="399.66" y="137" font-size="11" text-anchor="middle" fill="#5c5b57">long-poll, outbound HTTPS</text>
+<path d="M72.87 171 H251" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="162.43" y="163" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">gpu_box__run</text>
+<rect x="195.54" y="185" width="112.91" height="48" rx="6" fill="#fcfcfb" stroke="#d7d7cf"/>
+<text x="252" y="204" font-size="12" text-anchor="middle" fill="#0b0b0b">offers the tool?</text>
+<text x="252" y="221" font-size="12" text-anchor="middle" fill="#0b0b0b">room left?</text>
+<path d="M252 265 H384.55" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="318.77" y="257" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">insert the Job</text>
+<path d="M252 299 H73.87" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="162.43" y="291" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">result, or gpu-box#7</text>
+<path d="M252 333 H546.32" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="399.66" y="325" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">the Job</text>
+<path d="M547.32 367 H748.02" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="648.17" y="359" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">call</text>
+<path d="M547.32 401 H253" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="399.66" y="393" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">heartbeat</text>
+<text x="399.66" y="416" font-size="11" text-anchor="middle" fill="#5c5b57">renews the lease</text>
+<path d="M749.02 450 H548.32" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="648.17" y="442" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">result</text>
+<path d="M547.32 484 H253" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="399.66" y="476" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">report</text>
+<path d="M252 518 H73.87" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="162.43" y="510" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">wake with the outcome</text>
+</svg>

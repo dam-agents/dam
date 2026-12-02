@@ -1,0 +1,56 @@
+{
+  "title": "A chat form travels inside the conversation",
+  "desc": "The web chat sends a prompt with the renderer capabilities to the agent-runtime, which passes it to the harness. The harness replies with an A2UI block. When the block fails the platform's check, the runtime asks the harness to send the whole reply again, and after two failed fixes it asks for plain text. The runtime streams the reply to the chat, which renders the surface. The user's answer goes back in the next prompt as a renderer message with the form's data model.",
+  "participants": [
+    {
+      "id": "chat",
+      "title": "Web chat",
+      "text": "Renders the surface",
+      "kind": "neutral",
+      "code": "packages/ui/src/modules/a2ui/lib/prompts.ts"
+    },
+    {
+      "id": "runtime",
+      "title": "agent-runtime",
+      "text": "Checks the reply",
+      "kind": "workspace",
+      "code": "packages/agent-runtime/src/modules/acp/services/acp-runtime/chat-form-checks.ts#export function createChatFormChecks("
+    },
+    {
+      "id": "harness",
+      "title": "Harness",
+      "kind": "workspace",
+      "external": true
+    }
+  ],
+  "messages": [
+    {
+      "from": "chat",
+      "to": "runtime",
+      "label": "prompt + capabilities",
+      "code": "packages/api-server-api/src/modules/chat-forms/capabilities.ts#export function chatFormCapabilities("
+    },
+    { "from": "runtime", "to": "harness", "label": "prompt" },
+    { "from": "harness", "to": "runtime", "label": "reply with an A2UI block", "dashed": true },
+    {
+      "frame": [
+        {
+          "label": "the block fails the check",
+          "messages": [
+            {
+              "from": "runtime",
+              "to": "harness",
+              "label": "fix prompt",
+              "sub": "after two fixes: plain text",
+              "code": "packages/api-server-api/src/modules/chat-forms/auto-check.ts#export function chatFormFixPrompt("
+            },
+            { "from": "harness", "to": "runtime", "label": "the whole reply again", "dashed": true }
+          ]
+        }
+      ]
+    },
+    { "from": "runtime", "to": "chat", "label": "reply", "dashed": true },
+    { "note": "the user fills the form in", "over": "chat" },
+    { "from": "chat", "to": "runtime", "label": "next prompt", "sub": "action + data model" }
+  ]
+}
