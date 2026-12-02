@@ -2,221 +2,150 @@
 
 Last verified: 2026-12-02
 
-The pods every Agent runs on: **one runner per owner**, each a single-replica Deployment in the agent namespace running smolvm and the platform's **vm-runner** agent.
+A **VM Runner** is the pod that runs one owner's agents, each as a microVM of its own.
+There is one runner per owner: the controller creates it when the owner's first Agent reconciles, and removes it once the owner has no Agents left.
+Inside it, smolvm boots the machines and the platform's `vm-runner` serves the machine API the controller drives.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
-The controller creates a runner the first time one of that owner's Agents reconciles, mints its token, asks cert-manager for its serving certificate, and removes it once the owner has no machines left.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/machine-and-runner.dark.svg">
   <img src="../diagrams/machine-and-runner.light.svg" alt="One runner pod per owner holds a machine per agent; platform-init mounts the Machine Disk and starts agent-runtime, which runs the harness; the controller drives the runner's machine API, and the machine's only way out is its gateway">
 </picture>
 
-A runner belongs to an owner rather than to any one Agent, so no Agent can own it; the chart's runner ServiceAccount does, from the same namespace — an owner reference may not cross one — so uninstall and rollback collect the runners with it.
-The runner's claim is the one object left without an owner, like a StatefulSet's volume claims: it holds every machine disk of the owner, and one deletion of the account would otherwise take every user's disks at once.
-The controller strips the account's reference from a claim that still carries one, and nothing but the [orphan sweep](#runner-lifecycle) deletes a claim.
-A rollback to a controller older than this rule stamps the reference back on every claim, so the risk returns until the next upgrade strips it again.
-After an uninstall, an operator removes the disks that are left by label: `kubectl delete pvc -n <agent namespace> -l app.kubernetes.io/component=vm-runner,app.kubernetes.io/instance=<release>`.
-The boundary is per owner, not per agent: one owner's machines share their runner, its disk and its credentials, so a guest that escapes its hypervisor reaches that owner's other sandboxes ([security-and-credentials](security-and-credentials.md)).
-Every VMM runs as the runner's uid, but smolvm confines each with Landlock to its machine's files, checks its syscalls against an allowlist, and serves the agent rootfs and image tree read-only, so no guest changes what its siblings boot.
-The install picks the allowlist's mode in `virtualization.runner.seccomp`: `enforce`, the default, kills the VMM on a call outside it, `audit` lets the call through and logs it, and `off` installs no filter.
-An audit record is a kernel one (`type=1326`), so it is in the node's audit log, or its kernel log where no auditd runs, and never in the runner's own log.
-The chart refuses any other mode, since smolvm reads one as `off`.
-The runner is the one long-lived workload in the agent namespace that asks for capabilities at all.
-Every runner pod runs in a user namespace (`hostUsers: false`): the runner and its VMMs are uid 0 in the pod and an unprivileged uid on the node, and the capabilities below hold only inside that namespace.
-smolvm enforces a machine's egress allowlist in the VMM, the very process an escaped guest would own, so without the namespace an escape would be root on the node.
-The runtime idmaps each of the pod's volumes, the node directories included, so the runner reads and writes them as it would as root, and a node whose filesystems cannot be idmapped cannot host a runner.
-A device is the exception: the runtime binds the node's /dev/kvm in with its owner unmapped, so the runner opens it only when its mode admits everyone, as systemd's own rule makes it.
-Every runner holds DAC_OVERRIDE, because its VMMs serve the image tree to their guests with the runner's own credentials and an image keeps some files from root.
-That one capability is every capability a runner adds, and every one the install's SCC has to allow: the runner unpacks no image, so it holds none of the CHOWN, FOWNER and FSETID that restoring an image's owners and modes costs.
-It holds no capability for its own OOM score either: lowering one below the score the kubelet gives the pod for its request takes `CAP_SYS_RESOURCE` in the kernel's initial user namespace, and the runner pod's own namespace (`hostUsers: false`) never is that one, so the score cannot move and the pod does not ask ([vm-memory](vm-memory.md)).
-The runner drops every other capability, cannot gain one through exec, and runs under the runtime's default seccomp profile.
-Only AppArmor stays unconfined, because the runtime's default profile keeps every guest from booting.
-A change to that shape changes the runner pod, so it rolls across owners like any other.
-The node's image cache service does every unpack, holding DAC_OVERRIDE, CHOWN, FOWNER and FSETID and nothing else, and its runners only read; a staged tree boots in place.
-That, the runner's own DAC_OVERRIDE above, and on OpenShift the SELinux type the node cache service and the release stager ([upgrades](vm-runner-upgrades.md)) pick for themselves ([vm-image-cache](vm-image-cache.md)), is the whole of what the install's SCC has to permit.
-Its own NetworkPolicy admits egress to the proxy and resolver ports of gateway pods carrying its owner's label, and nothing else: the runner dials nothing but its gateways.
-It admits no resolver: the runner fetches no image and reaches its gateways by ClusterIP, so it resolves no name, and port 53 open anywhere would be a two-way channel from an escaped guest to any host.
-It reaches the host's virtualization devices only as device-plugin resources, never as a privileged pod — so a cluster with no device plugin cannot run agents — and it stays off the ambient mesh, whose redirect would break the per-machine network.
-Its gates are not all kernel gates: a machine's egress allowlist is exactly the paired gateway's ClusterIP, or, on a runner outside the cluster, one gateway port on the host's loopback in place of any allowlist — the runner refuses to run a machine with neither, since smolvm reads an empty allowlist as no filter, or one that spans every address — and a guest's DNS, which smolvm's gateway relays whatever the allowlist says, is relayed only to the paired gateway's resolver, or, on a runner outside the cluster, nowhere.
-But smolvm enforces that allowlist in the very process an escaped guest would own, so the runner's own NetworkPolicy is the kernel gate on where an escaped guest goes, and each gateway's ingress policy, admitting only its paired agent and its owner's runner, the gate on whose credentials it reaches.
-So a gateway is never a container of the runner pod, where an escaped guest is root in the pod's user namespace.
-With the [owner gateway](credential-gateway.md#owner-gateway) on, a machine's allowlist is unchanged, still its agent's own gateway ClusterIP, but that Service maps onto the agent's slot on the owner's one gateway pod; the gateway's ingress policy is the owner's, admitting the runner on the agent port range, and the runner's egress names that pod on the same range.
-An escaped guest reaches every gateway of its owner either way, and no other owner's.
-Ingress is a NetworkPolicy, admitting the machine API and the published ports only from the api-server and the controller, and a token-less scrape port only from the platform's collector ([observability](observability.md#vm-runner)).
+## How it works
 
-vm-runner owns a machine API — one persistent microVM per Agent — and takes its orders from the controller over a TLS and token call: *ensure* (the machine's whole desired shape, restart revision and power state, sent in full on every reconcile), *status* (what the machine is doing, where it is published, and why it is not ready when it is not, with the end of its console when a boot failed or went quiet ([observability](observability.md#vm-runner))), *pressure*, how close the runner's own memory is to its limit ([vm-memory](vm-memory.md)), *image-cache*, whether the runner can reach the node's image cache service and what a machine of its own would be refused with, which is what lets the controller roll a runner that cannot reach it without waiting for its owner's agents ([vm-image-cache](vm-image-cache.md), [upgrades](vm-runner-upgrades.md)), *delete*, which cancels the machine's wait on an image fetch and waits a bounded time for a VMM call in flight — also one the runner gave up waiting for, and the runtime's own delete — before telling the controller to ask again, so a VMM stuck for good holds one thread however often the delete is retried; *release*, which names the runner release the pod's loader hands the machines to and reads back which one it runs ([upgrades](vm-runner-upgrades.md)), and *usage*, read-only: the claim's use, the memory admitted against the limit, the runner's CPU over the last minute, how often its limit held it back and its CPU pressure (the cgroup's pressure stall information, or that throttling where it is higher), and each machine's state, the memory figures a status carries for a running machine — its size, its measured use and whether it is still warming up — its CPU, its disk size and the blocks its files take and whether its guest is out of room, served to the token or to a usage capability the controller derives from it for the api-server, which opens no other route.
-The runner keeps only the latest ensure for each machine and one worker converging it, one whole action at a time, so a spec that arrives mid-action — a stop sent while a machine boots — replaces any not yet acted on and is honoured when that action returns.
-The usage read marks those per-machine memory figures, and a runner older than them leaves the mark out: the controller then reads each machine's status in turn, as it did before, so a runner is counted correctly until it is handed the release that adds them.
-A guest starting to answer changes nothing the cluster can watch, so the runner watches for it: a **health prober** asks each machine on its way up often, most in the first minute of its boot, and a steady one rarely, and a status is built from what it last heard rather than probing on the read.
-An ensure plans from that same record while it is no older than the prober's cadence for the machine, or is about a stopped or absent machine, which only an action changes; it looks again only at an older record, one holding a runtime error, or a machine being deleted.
-An ensure that reaches a runner already closing is refused, not stored.
-A live VMM reads as running, not stopped, whatever its guest is doing, and a probe never pings the guest, so only the prober's silence restarts it: the prober itself, within a minute after an answer, ten for slow boots and repeat stalls.
-Its memory stays counted meanwhile.
-That a guest has answered is also read from its machine's share, where its first answer leaves a record, so a runner restarted or [handed off](vm-runner-upgrades.md) restarts a guest that answered before it and then went quiet, as its predecessor would have.
-A failure stays on the status until an action succeeds or a spec arrives that needs none.
-Each status carries a version that moves whenever the status does, and a status read may name the version it last saw and wait, up to half a minute, for it to move.
-The controller holds one such long poll per Agent whose machine is running or on its way up, and a change only requeues the Agent, so the ordinary reconcile is the one place readiness is written.
-A ready machine's watch is what notices its guest going quiet or being restarted, since neither changes anything in the cluster.
-An Agent whose machine has not reached ready is also reconciled on the health poll, a minute, which is what carries a start that never completes to a failure.
-One whose machine the runner reports as failing is left to that poll alone, because the runner answers each failed attempt with a new status version and a watch would reconcile the Agent as fast as it fails.
-A settled agent is otherwise reconciled only when something changes.
-The drift sweep hands every agent to the queue every five minutes, which also restarts a watch the controller has lost, so a status change goes unnoticed at most until that agent's next sweep; the memory pass reads each owner's runner every 30 seconds for its memory counts ([vm-memory](vm-memory.md)), whether any agent reconciles or not.
-The runner's serving certificate is issued by cert-manager, for the runner's Service host alone, from a CA that signs runner certificates and nothing else, and the controller trusts the runner through that CA alone.
-It is not the gateways' MITM CA: that one signs leaves for hostnames taken from users' credential hosts, and a leaf naming a runner's host would let its key pass for that runner.
-Until it is issued the runner's pod cannot start and the controller cannot dial it, so the agent's reconcile waits for it as it waits for its gateway's leaf; the runner re-reads a renewed certificate in place, so a renewal reboots nothing.
-Each machine also gets a read-only **share** carrying the MITM CA, **platform-init**, the guest's init that mounts the agent's home from the disk before handing off to the image's own, so persistence is the platform's to guarantee for any image, the launch record of what the image runs (its command, env and working directory, readable by the guest's root alone), and, once the machine's guest has first answered, the record that its disk holds a home, which lets platform-init refuse a disk that has lost it ([vm storage](vm-storage.md#the-disk)); and **platform-runc**, which gives the containers the guest runs that CA ([agent-images](agent-images.md)).
-The init also mounts the Agent's granted files Satellites at `/mnt/sat`, served by threads of its own rather than by a process beside it: nothing an image's entrypoint exit kills can leave a mount that answers "Transport endpoint is not connected", and every image gets the mount.
-Until the platform grants a files Satellite the mount lists nothing, and the init asks the platform for the grant list every 30 s.
-The runner's claim holds the machine disks, the bookkeeping a restart rebuilds — each file of it replaced whole, never written in place, so a runner killed mid-write leaves the old one or the new — and the runtime's disk templates, expanded once per release rather than on every roll; the image directory is its own mount, read-only: the node cache ([persistence](persistence.md)).
-It publishes each guest's agent port on a port of the pod, on an address the runner is told (every interface of a pod's own network), and the agent's Service selects that runner and maps the agent port onto the one its machine publishes there.
-The selector reaches the runner only because the Service shares the agent namespace.
-**The Environment Link** joins one agent's machine to another's, whose platform-init serves SSH on the link itself, on any image, on the runner alone, with nothing through the api-server or the pod network: an owning agent to an [Environment](environments.md) it owns, and a driver to its own sub-agent ([invocations](invocations.md#spawning)).
-Each machine gets two vsock ports, the first two smolvm publishes, mapped to Unix sockets in its own smolvm directory, the one directory Landlock leaves its VMM: the dial port (6100) only dials out, to a socket the runner listens on, and the accept port (6101) only accepts, from a socket its VMM listens on.
-Every machine has both in that order, so the guest ports never move; the runner listens on a machine's dial socket only when the machine may dial, which every machine but an Environment may, and the guest's init listens on the accept port only when the machine names an agent it accepts from.
-The runner records each machine's part from `PLATFORM_ENVIRONMENT_OF` and `PLATFORM_LINK_FROM` (the one agent the machine accepts from, which the controller sets from the Agent's `linkFrom`) in a file beside its boot config, which the VMM reads to add its sockets, since smolvm's embedded start drops the published sockets of a record.
-A connection names the target machine on its first line; the runner joins it only when the target accepts from the calling machine, answers `ok` or a reason, logs it, and never connects the other way, so nothing in an Environment reaches its owning agent and nothing in a sub-agent reaches its driver.
-A pod restart stops every machine — they are its processes — so a runner told to stop, rather than to [hand off](vm-runner-upgrades.md), first stops each running machine the way a stop does, all at once and within a window its pod's termination grace covers, rather than leaving the pod's kill to cut their power; the controller's periodic sweep brings them back.
-A deleted runner pod is replaced at once, while the old one still runs that stop on the same claim, and the stop would reach the new runner's machines through the guest sockets both pods share; so a runner holds a lock on its claim for as long as its process lives, and a new one takes the claim, and only then serves, once the old process has exited.
+### The runner and its claim
 
-**The runtime is one Rust workspace; the controller is its only Go peer.** The runner, the image cache service and platform-init are built together into the runner image, from that workspace alone, against one smolvm release: a single pin names it, and the crate is built from that release's source while the image installs platform-init into the agent rootfs, as the init smolvm boots, and the disk template, so the two are always one version.
-platform-init is linked statically because it runs against the agent image's libc rather than the runner's.
-The runner and platform-init take the guest contract — where the share is mounted, where the disk goes, where the agent's home and the platform's own state live on it — from one shared source, so the side that writes a machine's share and the side that reads it cannot disagree.
-What outlives a runner release is versioned where it is kept: every disk is marked with the layout it is in, so a boot reads which layout a disk holds instead of guessing it, a disk in a layout newer than its platform-init knows fails the boot, and a mark an unclean stop emptied counts as no mark; a stored machine spec carries its shape's version, and one of another version reads as no spec, so the machine is reshaped from the controller's next ensure.
-The controller meets the runtime across boundaries no compiler checks: the machine API's messages and vocabulary of states and reasons, the runner's command line, and the two guest paths it also names in the agent's environment, the home and the CA file.
-Each is held in golden JSON documents beside the runner ([`packages/vm-runner/contract/`](../../packages/vm-runner/contract/)) that both sides' tests round-trip, so a rename on either side fails that side's own tests and neither reads the other's source.
-The command line has no defaults anyone relies on: the image sets the paths that are its own layout, and the controller sets everything it chose — the port range it also opens in the runner's NetworkPolicy, where it mounts the runner's state and credentials, and the budgets.
+For each owner the controller builds a Deployment, a volume claim, a Service, a NetworkPolicy, a token and a serving certificate.
+The claim holds every **Machine Disk** of that owner ([vm-storage](vm-storage.md)).
+The chart's runner ServiceAccount owns the runner objects, so an uninstall collects them.
+The claim is the one object left without an owner, so deleting that account cannot take every user's disks at once.
+After an uninstall, an operator deletes the leftover claims by their `vm-runner` component label.
+The serving certificate comes from a CA that signs runner certificates alone, and the controller trusts a runner through that CA only.
 
-**A change to the runner pod rolls across owners, not all at once**, and a new runner image need not roll the pod at all — unless that release declares a reboot key its pod does not run, which rolls it to reboot the machines (a pod whose own release declares no key takes it in place): [upgrades](vm-runner-upgrades.md) owns both.
-A roll whose new pod never becomes ready halts the fleet, and `rollout.stalledTimeout` bounds that halt, while another runner is ready on the new pod, so one owner's stall cannot freeze every owner's upgrade ([upgrades](vm-runner-upgrades.md#rolls) owns the bound and the refusal it may skip).
+### The machine API
 
-A machine may reach only its paired gateway, so the guest cannot fetch its own image: it is fetched for it, with the pull secrets a pod would list, into a node cache that unpacks each image once, evicting inside a stated budget and never freeing a tree a machine is still running from.
-Every machine of an image boots that one tree rather than extracting its own copy: an archive is unpacked again into each machine's disk, seconds of boot and a gigabyte of disk apiece for identical bytes.
-A tree is not enough on its own, because what a machine runs — the entrypoint, the environment, the directory it starts in — is named by the image and not carried by its files, so that is read with the tree and kept beside it — a staged tree carries the same record; a machine whose image names none is refused rather than booted to a filesystem with nothing running in it, and so is an image the cache cannot serve, which is never booted from the registry instead.
-The cache has exactly one writer, a per-node **image cache service**, and runners mount its node directory read-only ([vm-image-cache](vm-image-cache.md)).
-An install with no registry stages images in the same directory, and the runner boots from them: a tree with its launch record, which boots in place.
-A runner that is given no cache service, as a host runner is, boots only staged trees and fetches nothing.
-A `docker save` archive staged there is refused with a message to restage it as a tree, because no guest flattens one since platform-init became its init.
-A staged image is found by turning its reference into a file name, and the runner looks for one before it asks the cache, so a reference that would turn into a cache entry's name is refused: otherwise it would boot an entry the cache never checked the machine's credentials for.
+The controller calls the runner over TLS with the runner's token, one persistent machine per Agent:
 
-The guest is the agent's own image, booted as a VM and run as root: the VM is the isolation boundary, so the uid inside it buys nothing, and root is what bind-mounting the persisted paths, and running the container runtime, needs.
-Being a machine rather than a container, the guest can host what a pod cannot: a container runtime, or a whole cluster, runs inside it, on a root whose mounts platform-init leaves shared as a kubelet requires.
-Nothing supervises them — no service manager stands behind the image's init — so they start on demand and again after every stop; only what sits on a persisted path survives to be started.
-The image's entrypoint itself is supervised.
-smolvm launches a machine's workload once per boot, and platform-init, the first process of the workload's own PID namespace, cannot power the guest off, so it stays the entrypoint's parent: it reaps orphans, passes signals on, and when the entrypoint exits it says so on the machine's console, ends every process left in the namespace, and starts the entrypoint again on the same root and home, after a delay that doubles while it keeps failing.
-An agent that crashed is back in seconds instead of at the runner's ten-minute unhealthy restart.
-A stop signal ends the supervision instead.
-platform-init's refusals to boot, the steps of each boot with how long each took, each hand-off and each exit reach the console as kernel log lines, because its own log is on the disk the host never reads ([observability](observability.md#vm-runner)).
-A machine's egress allows one destination, the paired gateway, so the controller marks the address ranges a guest might itself hold — the private, carrier-grade-NAT and link-local ones — as local to it, and a client that honors that marking reaches them directly rather than through a gateway that could never route them.
-What a machine keeps across a stop is its storage disk on the runner's one claim: `HOME`, and the upper layer of its root for as long as its images share a root generation ([vm storage](vm-storage.md#the-disk) owns the rule).
-It is the machine's one disk.
-The guest's init is platform-init, not smolvm's guest agent: smolvm boots it from the agent root as PID 1, and it sets up the network, mounts the disk and the shares, boots the image on one overlay over the image tree (copied through a 4 MiB read-ahead rather than DAX-mapped, because the image's tools, Chrome and the harness binaries, read at about 10 MB/s through DAX and about 70 MB/s copied; each machine then keeps its own page cache of what it read, while every other share keeps DAX) and a per-boot layer that maps `agent` to uid 0 ([vm storage](vm-storage.md#the-disk)), and answers the runner's host side (ping, quiesced stop, memory onlining, an operator's `vm-runner exec`), so no container runtime and no second root stand between the VM and the image.
-An operator's command runs in the environment the image's entrypoint got, as a container's exec does, so it finds the image's tools on the image's `PATH` without a login shell.
-An image that ships `/sbin/openrc` opts in to its services: platform-init runs openrc's `sysinit`, `boot` and `default` runlevels before the entrypoint and openrc's `shutdown` on a stop, and starts the entrypoint in a cgroup of its own, so a restart of the entrypoint ends what it left and keeps the services.
-`sysinit`, `boot` and `default` run in the entrypoint's environment, of which openrc passes a service only what the image's openrc config names, and `shutdown` runs with `PATH` alone.
-The default image's `default` runlevel holds only `user.root`, openrc's stock service that starts the agent's own openrc services, its [Startup Items](agent-processes.md#startup-items), and its docker and k3s services are in none until the agent adds them ([agent images](agent-images.md#what-the-agent-gets)).
-That disk is made once, by the runner when it creates the machine: btrfs from the runner image's template, at its full size, under a UUID of its own, which the guest mounts compressed with zstd.
-A create whose disk cannot be made fails and leaves no machine, since smolvm would make a disk of its own at the next start.
-A new btrfs disk holds two subvolumes: `agent`, mounted as `HOME`, and `system`, the platform state and the root's layers.
-The home is then a tree btrfs can snapshot, send or put a quota on alone.
-The root's upper and work layers stay in one subvolume: btrfs refuses a rename between subvolumes, and overlayfs renames from the work layer into the upper layer.
-A disk from before that layout — ext4, or btrfs that holds `workspace/` at its top — fails its boot with one console line saying it predates the subvolume layout, and is never formatted or rewritten, so an operator can recover it.
-A machine the host took down says which taking down it was, under a reason of its own that the controller reads as a boot in progress: `MachineOOMKilled` for a VMM the kernel killed for memory, and `MachineSeccompKilled` for one a seccomp filter killed.
-The runner learns it where nothing else does — the VMM's own exit status, which it reaps itself, or the signal the runtime kept when its own sweep or a boot's monitor reaped the child instead, kept for a minute and offered to every reader waiting for that child, and only for a pid whose start time still matches the one its record kept, so a reused pid is never read as this machine's — and reports it until the guest answers again, so a kill reads as one restart with its reason rather than an agent that flaps.
-A kill during a boot or a grow is one of these deaths and not a boot that failed: the machine restarts with the reason, since the boot's own failure would otherwise be what the owner is told.
-A SIGKILL counts as the kernel's OOM killer's only when the runner's own cgroup counted an OOM kill, from `memory.events`' `oom_kill` line: one count is one victim, spent by the first SIGKILL the runner reports, and the tick reports in the order of the machine names so the same two deaths are blamed the same way on every runner, while a death a boot or a grow names is named by that action as it fails and can therefore spend a count ahead of a machine whose name sorts before it; a count that no machine of the runner explains within seconds credits nothing later, and a count is held for one machine alone when that machine's own boot or grow saw its VMM end by SIGKILL, which is the only evidence a hold is made of: the hold is taken at the moment the death is read, inside the runtime call and before the reboot replaces the pid, so a recovery that stops a machine and boots it whole outlives the window without losing the kill it was restarted for.
-A held credit is assigned in the same critical section that enforces the pool's window, so an unmatched count that aged out is never revived as a machine's memory death.
-A hold sits apart from the pool, cannot be spent by another machine, and does not take the room a kill counted since needs; a machine that is not the victim of a SIGKILL its own action saw — one an operator stopped, or one whose VMM exited on its own — holds nothing, so a stop never reserves a count the kernel meant for another machine, and a count no action's own death explains belongs to something the runner never saw and is dropped so it can neither be blamed on the next machine's death nor hold that room.
-The count a runner leaves behind is where the runner that replaces it starts, since a kill counted while one runner was exiting and the next had not sampled yet is still a machine's, and a cgroup the kernel recreated reads lower than that and starts afresh.
-An operator's `kill -9` on a VMM, and a signal from outside the kernel, then restart the machine with no memory reason, and the runner warns on its console instead; a record the loader left for a process that held the pid before it names no death of the VMM the machine runs now, because the record carries the start time the kernel gave the process it is about and the runner compares that against the start time its runtime wrote down when it booted this machine's VMM.
-The comparison is against that recorded identity and never against a look at the kernel, since a record is read after the process it names is gone and the kernel answers for a live process alone: a hand-off, a restart of the runner and a machine restarted at a pid the kernel handed out again therefore all decide the same way, and a predecessor's record is neither reported as this machine's death nor allowed to silence it.
-A record is claimed by renaming it to a name that carries the reader's sequence and the runner's own pid before it is read or removed, so two readers never share a path, and a claim left by a runner that exited before reporting it is adopted by the runner that replaces it: what tells an abandoned claim from one still being decided is the liveness of the runner the name ends with.
-A record with no start time is never taken as positive evidence while the VMM under its pid answers for itself, since an undated record cannot be told from a predecessor's and reading it would report a running machine as dead: liveness is the one thing that refuses such a record, and the two start times are what accept one.
-A kill is read from the loader's record of it when its VMM outlived the runner that booted it, since no runner is that process's parent ([vm-runner-upgrades](vm-runner-upgrades.md)).
-A runner with no cgroup to read falls back to the signal alone, since nothing else can tell those kills apart.
-A kill the runner is acting through is never reported by the reaper's round — its own stop, delete and start, including a runtime call whose wait the runner gave up on and which still holds the machine — so an agent its owner stopped, or one a restart rebooted, is not told it ran out of memory; a kill during a boot or a grow is named by that action's own failure instead, since the runner sent that VMM no signal.
-Each VMM also raises its own OOM score to the kernel's maximum as it boots, so a runner cgroup over its limit loses the machine that grew rather than the runner that holds every machine of its owner ([vm-memory](vm-memory.md)).
-A btrfs disk that does not mount fails the boot and stays as it is, since btrfs has no repair a boot may run unattended.
-A start never copies smolvm's template over a disk that already holds a filesystem — not even one whose first format stopped short of resizing it to the size asked for.
-A stop has platform-init send the workload SIGTERM and give it a few seconds, as a pod's container gets, then sync and freeze that disk, and a guest that does not confirm it did is powered off anyway, so a stop or a delete always ends the machine.
-An image with openrc gets a second window after that one: a stop that finds `openrc shutdown` running waits another five seconds before it kills what is left, because that shutdown is the supervisor's own child and a kill inside it would end the services whose `stop` had not come round yet.
-The window is shared by the whole shutdown, not one per service, so a slow service still spends what the services after it would have had.
-It makes a service's `stop_post` a better place for best-effort cleanup on a machine, and it is not a guarantee: cleanup that must always happen cannot be built on it ([#5339](https://github.com/dam-agents/dam/issues/5339)).
-The stop's own wait is thus at most twenty seconds of the forty the runner gives a stop when its pod goes away ([`STOP_ON_CLOSE`](../../packages/vm-runner/src/server.rs)).
-What follows that wait is not bounded by anything in this code: releasing the storage guard, syncing and freezing the disk, the ack, then the VMM's teardown, which alone may take five more seconds — so the whole stop fits the forty only if that work takes the fifteen that are left, and nothing here shows that it does.
-A start refuses a disk that a VMM which outlived even its kill still holds, since booting beside it would put two VMMs on one disk.
-A start finds the VMMs an existing disk still has by scanning the host's process table, and a scan that did not happen says nothing either way, so a start waits one out rather than reading it as a free machine: only a scan that saw every process of the runner's user can say the disk is free, and a wait that ends with no such scan fails the start and leaves the machine's lock and sockets where they are.
-smolvm forgets a machine before it removes the machine's directory, so a delete cut short between the two leaves the disk with no record.
-Every delete therefore asks the runtime, even about a machine it reads as absent, and removes a directory no record owns, and a create removes one before it makes the machine, so a machine created again under a name never boots on the home of the one deleted before it.
-That disk is also the only place a container runtime can keep its layers: the guest's root is an overlay, and overlayfs refuses an overlay as the upper layer of another, so a runtime whose data sits on the root never becomes ready, while under `HOME`, the one plain path of the disk the guest keeps, it runs the ordinary snapshotter and a pull stays a pull rather than a copy of every layer.
-The image's daemon configuration puts it there.
-Every change — env, MITM CA, restart revision, image or egress allowlist — is applied in place as a stop, an update of the machine's record and a start of the same machine, so the disk and port stay; a new size, a larger disk included, waits for the machine's next start ([vm-memory](vm-memory.md)), so a larger storage pool reboots no agent.
-A new MITM CA reaches every agent's leaf at once when the CA rotates, and every machine takes it at once too — a running one reboots onto it, since a guest still trusting only the old CA would fail every call its gateway now signs: smolvm reads what a machine boots and where it may send traffic from that record at every start.
-A new image is fetched before the old machine is touched, so a pull that fails leaves it running as it was.
-A stopped machine takes the change when it next starts.
-A start also checks that what the record names to boot is still on the host, and resolves the image again when it is not: the record holds a path, so a tree evicted or relaid under a stopped machine would otherwise fail every start it makes.
-Each runner has its own limits, so a machine is admitted against its owner's memory alone, counted by what the machines use, and against the memory the node has actually granted the runner pod — what the scheduler reserved for it, which is below its limit while an in-place resize waits ([vm-memory](vm-memory.md)).
-The controller resizes the pod's memory request in place to match, and its memory limit to the owner's pool; each boots with part of its memory and grows once up ([vm-memory](vm-memory.md)).
-It is admitted against its owner's claim too: on a claim past 90% used no machine is created or grown, and past 95% none is started or restarted ([vm storage](vm-storage.md#the-owners-claim)).
-Without in-place resize, or on a node that defers or refuses it, the request stays put and the controller reports it ([vm-memory](vm-memory.md)).
-The pod also requests ephemeral storage it never fills, unless the install sets its own: a node short of disk evicts first the pods over their request, and an evicted runner kills every machine of its owner.
-For the same reason it runs under a PriorityClass above the gateway pods', so a node under memory pressure takes a gateway pod first: an evicted runner costs its owner every agent they have at once.
-That class never preempts anything to place a runner — a full node waits for room rather than evicting a gateway or the platform's own control plane — so it is a class above the gateway pods, and above a control plane the chart leaves at no class, without being a lever to displace them.
-A runner pod created while its class does not exist is refused at admission, so an install that names a class of its own creates it first.
-The class is not part of what a roll compares, so setting one reboots no machine: a running runner keeps its pod and takes the new class when that pod is next rolled for another reason.
-The chart therefore renders its own class whether or not the install names one, since helm deletes an object it stops rendering and a runner Deployment keeps the class it was rolled with until then, and the class carries `helm.sh/resource-policy: keep`, so a rollback or an uninstall does not strand a running pod on a name that is gone.
-Its name carries the priority it sets: a class's value is immutable, so an install that changes `virtualization.runner.priority` renders a class of its own rather than an update Kubernetes refuses, and both that upgrade and a rollback between the two values apply.
-The class left behind stays under the keep policy, since a pod that outlives the change still names it, and a runner pod takes the new one at its next roll.
-The class orders eviction and preemption only: the kernel's OOM killer ignores it, so a runner over the memory its cgroup allows still dies with every machine of its owner ([vm-memory](vm-memory.md)).
+- **ensure** sends the machine's whole desired shape and power state, in full on every reconcile;
+- **status** says what the machine is doing and why it is not ready;
+- **delete** removes the machine and its disk;
+- **usage** and **pressure** report memory, CPU and storage ([vm-memory](vm-memory.md));
+- **release** and **image-cache** serve the [upgrades](vm-runner-upgrades.md).
 
-**A machine reaches the network without proxy settings.** In the cluster, smolvm relays every guest DNS query, whatever address it went to, to the gateway's resolver, which answers every public name with the gateway's address and never forwards or logs.
-A name no public resolver could answer — one label, or one under `svc`, `local` or `internal` — is refused instead, so a cluster inside the machine keeps its own Services; the install's own api-server Service is the one name answered, because the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) the Agent may hold names it.
-So any connection lands on the gateway, which routes TLS by SNI and HTTP by Host into the chains a CONNECT reaches, each checking egress before it dials a host of the agent's choosing ([security-and-credentials](security-and-credentials.md)).
+The runner keeps only the latest ensure for each machine, and one worker converges it one action at a time.
+A health prober asks each guest whether it answers, and a guest that stays quiet is restarted.
+The controller long-polls each running machine's status, so a change requeues its Agent at once.
+The messages and states of this API are golden JSON documents in [`packages/vm-runner/contract/`](../../packages/vm-runner/contract/), which the tests on both sides round-trip.
 
-## Install preflight
+### Inside a machine
 
-Running agents asks an operator to get several things right at once: a device plugin, the runner's identity, its memory limit, its egress ranges, the image budget.
-Each one gone wrong would otherwise surface only as an Agent that never becomes ready.
-So the chart refuses the values the controller cannot use, and the [controller](platform-topology.md#controller) checks the install against the cluster at startup and on a periodic pass: that a schedulable node in the runners' placement advertises the device resources, that the runner ServiceAccount exists, and that the values it hands each runner are usable.
-A **problem** is logged and named on every Agent whose runner is not ready.
+The guest is the agent's own image, booted as a VM and run as root, since the VM is the isolation boundary.
+A machine can host what a pod cannot, such as a container runtime or a whole cluster.
 
-What the check cannot see is said as a **warning**, logged only and never on an Agent — so silence on an Agent is not a pass:
+Each machine gets a read-only **share** with the MITM CA, the record of what the image runs, and **platform-init**.
+platform-init is the guest's init: it sets up the network, mounts the Machine Disk and boots the image on an overlay over the image tree.
+It then starts the image's entrypoint and supervises it, restarting it after a growing delay when it exits.
+Because the platform does the mounting, any image keeps its agent's home ([vm-storage](vm-storage.md)).
 
-- **Nodes it may not list.** Reading nodes needs a cluster-wide read-only grant the chart adds, which also feeds the node capacity in the operators' [pool metrics](observability.md#alerts); an install without it gets a log line instead of the device check, and pool metrics without node capacity.
-- **Egress that reaches the cluster.** The runner's egress ranges match in-cluster addresses too.
-  No portable API names the pod range, so the exceptions are never defaulted from the cluster; the controller instead checks the ones configured against an address it knows sits in each range — the API server's Service address and its own pod address.
-  Reaching one is only a warning, because an install may leave a range open on purpose.
-- **Taints.** Placement is checked against the node selector alone; the scheduler's own message on the runner pod says when a toleration is missing.
+A stop sends the workload SIGTERM, waits a few seconds, then syncs and freezes the disk.
+A guest that does not confirm is powered off anyway.
 
-## Runner lifecycle
+A change to the env, the MITM CA, the image or the egress allowlist restarts the same machine, keeping its disk and port.
+A new image is fetched before the old machine is touched, so a failed pull leaves it running.
+A new memory or disk size waits for the machine's next start.
 
-**One lock per owner.** An agent's reconcile builds its owner's runner and ensures its machine under the owner's lock, and the orphan sweep takes the same lock before it looks at that runner, so the two never interleave.
-The sweep removes a machine only when a fresh List of the owner's Agents and the controller's cache both fail to name it, and only while the controller's Agent store answers: a store that has not answered lately is no basis for collecting a machine, and the next sweep that reads the fleet decides again.
-That cache and the live List are the store's rows and its change feed, or the custom resources on an install that has not switched; on a switched install the per-Agent anchor ConfigMap is the durable record of a deletion the controller did not see.
-A sweep that finds it so only records the time: it goes once no sweep has seen an Agent for it in half an hour, since a fleet read can come back empty for a while, and an Agent's workspace has no backup.
-It removes the runner itself — its claim, and so every disk on it, with it — only when a fresh List of the owner's Agents and the controller's cache both show no Agent and the runner lists no machine.
-The Deployment is deleted only if it is still the one the sweep checked, by UID and version, and a refusal keeps everything else for the next sweep.
-A reconcile that finds any of the runner's objects still terminating from such a removal waits, and says so on the Agent, rather than building a runner on a claim that is going away.
-A runner that cannot be reached is kept while its owner has any Agent at all; once the owner has none for half an hour it is removed, but not its claim, which nobody could see into.
-The claim is marked as kept instead: a live read of the fleet can come back empty for a while — an install still on the custom resources shares the kinds with every other install on the cluster, and a store that has not answered reads empty too — so an owner who seems to have left is no proof that the disks are unused.
-The owner's next Agent builds its runner on that same claim, which drops the mark; a claim whose owner never comes back is left for an operator to find by the mark.
+### Images
 
-**Node loss and the claim.** A runner is one pod on a claim only one node may attach, so when the node it sits on goes, or has not reported ready for longer than the kubelet's eviction toleration, the pod left behind keeps the claim and its replacement waits on Multi-Attach for as long as that holds: every agent of that owner is down, and none of them is booting.
-A node that stops reporting ready for less than that is not a loss: it comes back with the pod, so its owners' agents keep reading as still starting and their wakes wait the node out.
-Nothing in the controller breaks that deadlock.
-Deleting a pod whose node may still run it would boot a second VMM on the same disks, which is unrecoverable, and the runner's own host lock holds one node only.
-An operator fences the node first and then clears it out of service, so the cluster drops the pod and the claim reaches a ready node ([node loss](../notes/vm-runner-node-loss.md)).
-Meanwhile each affected agent carries the reason, the Warning Events on it name the node for the operator, and the install's alerts fire on how many runner pods the cluster holds on a node it has lost ([observability](observability.md#alerts)).
+A machine can reach only its gateway, so it cannot fetch its own image.
+A per-node **image cache service** fetches and unpacks each image once, and every machine of that image boots the same tree read-only ([vm-image-cache](vm-image-cache.md)).
+An image that names nothing to run is refused, and so is one the cache cannot serve.
 
-**Credentials in place.** The runner re-reads its token file every few seconds and keeps the token it holds while the file is empty or unreadable, and the controller, refused, reads the token Secret once and tries again; a refusal that stands is reported as one, apart from an unreachable runner.
-Neither side rotates the token on its own, but one that changes — a Secret deleted and minted again — is honoured without restarting the pod.
+### Network
 
-**Deletes and waits.** Removing a deleted Agent's machine runs from a queue that retries with backoff, off the event path of the agent's own change, so a runner that is restarting delays the cleanup and holds up nothing else; what is still left after the retries is the sweep's.
-An agent whose runner is not ready is looked at again with a backoff up to a minute, and the controller watches the runner Deployments, so a runner's pod becoming ready requeues its owner's Agents at once.
-A reconcile reads the runner's Deployment and pods, the agent's StatefulSets, and which nodes are ready, from those watches and its own writes, not from the API server — node readiness included, since an agent whose runner is not ready asks for it on every retry, and on a lost node those retries add up across the owner's agents; a write or a resize sent from a copy that is behind fails on its resourceVersion and is decided again from a live read.
-A pod is force-rolled only after a live read, and the gateway that decides whether a machine the agent no longer runs stays up is read live.
-What an agent waits for is on its observations: a certificate cert-manager has not issued, with cert-manager's own account; a runner pod the scheduler cannot place, under a reason of its own that the api-server reads as a failed start ([agent-lifecycle](agent-lifecycle.md#wake)), except a new pod whose state claim is still being bound, which reads as still starting for its first three minutes; a runner pod on a node the cluster has lost, under a reason of its own, read as a failed start because no wait outgrows it; a runner the kernel OOM-killed, on every agent whose machine was holding memory on it at the kill, for the ten minutes after the kill, as still starting with that reason ([vm-memory](vm-memory.md)), unless that machine gives a reason of its own; a runner that cannot be reached, described without its in-cluster address.
-A reconcile that could not ensure the machine takes the Agent's readiness down with it.
-Hibernation does not wait for an unreachable runner: the gateway goes down anyway, readiness goes down, and the machine is stopped by the Agent's next reconcile.
-The Agent is published hibernated only once the runner reports the machine stopped, because a wake from hibernation trusts the first health check answer ([agent-lifecycle](agent-lifecycle.md#wake)).
-A machine the runner restarts reads `MachineRestarting` on `AgentPodReady` for the whole restart, and keeps it while the runner cannot be reached, because a relay holding a running agent trusts its health answer too, and the old guest answers until the restart stops it.
-The runner answers a stop before the guest is signalled, quiesced and powered off, so until the machine reads stopped the Agent is not ready and reads as pausing, and its reconcile watches the machine and publishes hibernation once it stops.
+A machine reaches the network with no proxy settings.
+Its egress allowlist is one address, its paired gateway's ClusterIP.
+smolvm relays every guest DNS query to the gateway's resolver, which answers each public name with the gateway's own address.
+Names no public resolver could answer are refused, so a cluster inside the machine keeps its own Services.
+The gateway then routes the connection by SNI or Host and checks egress before it dials ([credential-gateway](credential-gateway.md)).
+The private, carrier-grade-NAT and link-local ranges are marked local to the guest, so a client that honours the marking reaches them directly.
+
+The runner publishes each guest's agent port on a port of its pod, and the agent's Service maps onto it.
+Its NetworkPolicy admits callers only from the api-server, the controller and the metrics collector.
+
+### The Environment Link
+
+The runner joins one machine to another over vsock, with nothing through the pod network.
+An owning agent opens SSH into its [Environment](environments.md), and a driver into its own [sub-agent](invocations.md).
+The runner connects only in that direction, so nothing in the child reaches back.
+
+### Admission and placement
+
+A machine is admitted against its owner's memory pool ([vm-memory](vm-memory.md)) and against the owner's claim ([vm-storage](vm-storage.md#the-owners-claim)).
+An evicted runner stops every agent of its owner.
+So the runner pod runs under a PriorityClass above the gateway pods', set by `virtualization.runner.priority`, which never preempts anything to place a runner.
+
+### Install preflight
+
+The chart refuses values the controller cannot use.
+The controller checks the cluster at startup and periodically: a node with the virtualization devices, the runner ServiceAccount, and usable values.
+A **problem** is named on every Agent whose runner is not ready, and a **warning** is logged only.
+
+### Runner lifecycle
+
+An Agent's reconcile and the orphan sweep take the same per-owner lock, so they never interleave.
+The sweep removes a machine only when a fresh read of the owner's Agents and the controller's cache both fail to name it, and only while the Agent Store answers.
+It waits a grace period first, since a read of the fleet can come back empty for a while.
+It removes the runner and its claim only when the owner has no Agent and the runner lists no machine.
+An unreachable runner of an owner with no Agents is removed, but its claim is kept and marked for an operator.
+
+A runner told to stop first stops each running machine cleanly.
+A replacement pod serves only once the old process has exited, and a start refuses a disk that a surviving VMM still holds.
+
+When a runner's node is lost, its pod keeps the claim, and the replacement waits on the attach.
+The controller does not break that deadlock, because a second VMM on the same disks is unrecoverable.
+An operator fences the node and takes it out of service, and the claim moves to a ready node ([node loss](../notes/vm-runner-node-loss.md)).
+
+An Agent is published hibernated only once the runner reports its machine stopped, since a wake trusts the first health answer ([agent-lifecycle](agent-lifecycle.md)).
+A machine the kernel killed for memory, or a seccomp filter killed, restarts with a reason that says so.
+
+## Security
+
+The boundary between agents is per owner, not per agent.
+One owner's machines share their runner, its claim and its credentials, so a guest that escapes its hypervisor reaches that owner's other machines and no other owner's.
+
+- smolvm confines each VMM with Landlock to its own machine's files, checks its syscalls against an allowlist, and serves the agent root and image tree read-only.
+  `virtualization.runner.seccomp` sets that filter to `enforce` (the default), `audit` or `off`.
+- The runner pod runs in a user namespace: uid 0 in the pod is an unprivileged uid on the node.
+- The runner adds one capability, DAC_OVERRIDE, so its VMMs can serve image files that an image keeps from root.
+  It drops every other capability, cannot gain one through exec, and runs under the runtime's default seccomp profile.
+  AppArmor stays unconfined, because the runtime's default profile keeps every guest from booting.
+- The runner reaches `/dev/kvm` only as a device-plugin resource, never as a privileged pod, and stays off the ambient mesh.
+- smolvm enforces the egress allowlist in the very VMM an escaped guest would own.
+  So the kernel gates are the runner's NetworkPolicy, which admits egress only to its owner's gateway pods, and each gateway's ingress policy.
+  That policy admits only the gateway's own agent and its owner's runner.
+  A gateway is therefore never a container of the runner pod.
+- The runner resolves no name, so its policy opens no DNS port, which would be a channel out for an escaped guest.
+
+## Guarantees
+
+- In a cluster, each owner has exactly one runner pod, and it runs that owner's machines alone.
+- A runner pod adds no capability but DAC_OVERRIDE and never runs privileged.
+- A runner pod dials nothing but its own owner's gateways.
+- A machine's only network destination is its paired gateway.
+- A stop or a delete always ends the machine.
+- A stop keeps the Machine Disk: the home, and the root's changes while the image keeps its root generation.
+  Memory and processes are lost, so a wake is a fresh boot.
+- Two VMMs never boot from one disk.
+- Only the orphan sweep deletes a claim, and only when its owner has no Agent and its runner no machine.
+- A machine is never booted from the registry when the image cache cannot serve its image.
+- A failed image pull leaves the running machine as it was.
+
+## Related
+
+- [vm-host-runner](vm-host-runner.md): the one runner on a Mac.
+- [vm-runner-upgrades](vm-runner-upgrades.md): how a new runner reaches running machines.
+- [vm-storage](vm-storage.md): the Machine Disk and the owner's claim.
+- [vm-memory](vm-memory.md): the owner's memory pool and admission.
+- [vm-image-cache](vm-image-cache.md): how images reach a machine.
+- [agent-images](agent-images.md): what runs inside the machine.
