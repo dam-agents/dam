@@ -398,3 +398,29 @@ func TestAStartWaitingForTheNodeAfterItsWakeLapsedTakesTheGatewayDown(t *testing
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")))
 }
+
+// TEST_SCENARIO: the wake's activity lapsed while its start waited for the node with its gateway kept up, and the node grants the memory in the very pass that first sees the lapse. The kept gateway is no awake pair: nobody waits for that start any more, so the pass asks the runner for no start and takes the pair down.
+func TestALapsedWakeWhoseGatewayWasKeptStartsNoMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName("my-agent")), "precondition: the gateway is kept for the wait")
+	require.Equal(t, apiv1.ReasonAwaitingAllocation, readyCondition(t, r, "my-agent").Reason)
+
+	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
+	require.NoError(t, err)
+	u.SetAnnotations(agent.Annotations)
+	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, u, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	lapsed, err := FromCacheObject[apiv1.Agent](u)
+	require.NoError(t, err)
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
+
+	require.NoError(t, r.Reconcile(ctx, lapsed))
+	assert.False(t, node.spec("my-agent").Running, "no start is asked for")
+	assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")))
+}

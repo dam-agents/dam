@@ -527,6 +527,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		if machineRuns, err = r.pairAwake(ctx, name); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("reading gateway statefulset: %v", err))
 		}
+		// UNIT_BOUNDARY_DESCRIPTION: a gateway kept up for a start waiting for the node is no awake pair once the wake has lapsed: nobody waits for that start, and asking for it here would boot a machine nobody wants the moment the node grants. The pair is taken down before the runner is asked anything, so the machine is asked to stay stopped.
+		if machineRuns && readReason(agent.Status.Conditions, apiv1.ConditionReady) == apiv1.ReasonAwaitingAllocation {
+			if err := scaleAgentPairToZero(ctx, r.client, nil, owner, r.config.Namespace, name); err != nil {
+				return r.setError(ctx, name, fmt.Sprintf("scaling down the pair of a lapsed wake: %v", err))
+			}
+			machineRuns = false
+		}
 		pairAtRest = !machineRuns
 	}
 	machine, runnerReached, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, machineRuns)
