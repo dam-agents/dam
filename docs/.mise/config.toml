@@ -8,6 +8,15 @@ depends = [":check:*"]
 description = "Regenerate every docs projection"
 depends = [":fix:*"]
 
+[tasks."check:diagrams"]
+description = "Every picture in docs/diagrams matches its spec and fits a doc page"
+run = { task = "//docs:fix:diagrams", args = ["--check"] }
+sources = ["diagrams/*", ".mise/lib/diagram/*", ".mise/tasks/fix/diagrams"]
+outputs = []
+cache.enabled = true
+deny_net = true
+deny_write = true
+
 [tasks."check:adr-index"]
 description = "docs/adrs/index.md matches its regeneration from ADR frontmatter"
 run = { task = "//docs:fix:adr-index", args = ["--check"] }
