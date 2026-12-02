@@ -477,10 +477,10 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		}
 	}
 	if len(onIt) == 0 && !r.ownerGatewayOn(owner) {
-		// UNIT_BOUNDARY_DESCRIPTION: a refused owner with no agent on its owner gateway comes here on every reconcile of every one of its agents, so the nine deletes stop once they have found nothing for a quiet period, until this owner's gateway is applied again below or an agent of the owner is deleted.
-		if now := r.clockNow(); !gatewayDeletesSettled(&r.ownerGatewayGone, owner, now) {
+		// UNIT_BOUNDARY_DESCRIPTION: a refused owner with no agent on its owner gateway comes here on every reconcile of every one of its agents, so the nine deletes stop once two passes a quiet period apart have found nothing, until this owner's gateway is applied again below or an agent of the owner is deleted.
+		if !gatewayDeletesSettled(&r.ownerGatewayGone, owner) {
 			found, complete := r.deleteOwnerGateway(ctx, owner)
-			recordGatewayDeletes(&r.ownerGatewayGone, owner, found, complete, now)
+			recordGatewayDeletes(&r.ownerGatewayGone, owner, found, complete, r.clockNow())
 		}
 		return nil, nil
 	}
@@ -840,24 +840,30 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 	return found, complete
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how long a gateway's deletes must find nothing before they stop. A delete does not stop an issuance cert-manager already started, and that issuance writes the leaf Secret back after the delete; one in flight finishes in seconds, so deletes that keep finding nothing for this long have outlived it.
+// UNIT_BOUNDARY_DESCRIPTION: how far apart the two passes that find nothing must be before a gateway's deletes stop. A delete does not stop an issuance cert-manager already started, and that issuance writes the leaf Secret back after the delete; cert-manager gives an issuance ten seconds, so a pass this long after one that found the Certificate gone sees anything it wrote.
 const gatewayDeletesQuiet = time.Minute
 
-// UNIT_BOUNDARY_DESCRIPTION: records one pass of a gateway's deletes against its key: the time it last found something, so the quiet period starts again. A pass that could not confirm every delete forgets the key, so the next one sends them all again.
+// UNIT_BOUNDARY_DESCRIPTION: when a gateway's deletes first found nothing, and whether a later pass, at least the quiet period after it, found nothing too.
+type gatewayDeletesQuietSince struct {
+	since   time.Time
+	settled bool
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: records one pass of a gateway's deletes against its key. A pass that found something, or could not confirm every delete, forgets the key, so the deletes go on. The first pass that finds nothing starts the quiet period, and the deletes stop only after a pass at its end finds nothing too: anything written back in between is found and deleted by that pass, however long it comes after.
 func recordGatewayDeletes(marks *sync.Map, key string, found, complete bool, now time.Time) {
-	switch {
-	case !complete:
+	if found || !complete {
 		marks.Delete(key)
-	case found:
-		marks.Store(key, now)
-	default:
-		marks.LoadOrStore(key, now)
+		return
+	}
+	held, loaded := marks.LoadOrStore(key, gatewayDeletesQuietSince{since: now})
+	if quiet := held.(gatewayDeletesQuietSince); loaded && now.Sub(quiet.since) >= gatewayDeletesQuiet {
+		marks.Store(key, gatewayDeletesQuietSince{since: quiet.since, settled: true})
 	}
 }
 
-func gatewayDeletesSettled(marks *sync.Map, key string, now time.Time) bool {
-	since, ok := marks.Load(key)
-	return ok && now.Sub(since.(time.Time)) >= gatewayDeletesQuiet
+func gatewayDeletesSettled(marks *sync.Map, key string) bool {
+	held, ok := marks.Load(key)
+	return ok && held.(gatewayDeletesQuietSince).settled
 }
 
 const (
@@ -923,10 +929,9 @@ func (r *AgentReconciler) onOwnerGateway(ctx context.Context, name string) (bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is how the api-server knows the agent. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile.
-// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the seven deletes stop once they have found nothing for a quiet period. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
+// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the seven deletes stop once two passes a quiet period apart have found nothing. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
 func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
-	now := r.clockNow()
-	if gatewayDeletesSettled(&r.ownGatewayGone, name, now) {
+	if gatewayDeletesSettled(&r.ownGatewayGone, name) {
 		return
 	}
 	found, complete := false, true
@@ -954,7 +959,7 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 			complete = false
 		}
 	}
-	recordGatewayDeletes(&r.ownGatewayGone, name, found, complete, now)
+	recordGatewayDeletes(&r.ownGatewayGone, name, found, complete, r.clockNow())
 }
 
 func retargetedGatewayService(svc *corev1.Service, owner string, slot int) *corev1.Service {

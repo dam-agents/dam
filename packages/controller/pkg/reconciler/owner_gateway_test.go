@@ -2208,7 +2208,7 @@ func deletesSent(t *testing.T, r *AgentReconciler, step func()) []string {
 	return sent
 }
 
-// TEST_SCENARIO: a moved agent's own gateway deletes stop once they have found nothing for the quiet period, rather than running on every reconcile. A leaf Secret that cert-manager writes back after the delete, from an issuance already in flight, is deleted by a later pass and starts the quiet period again. A delete that fails is sent again, and a reconcile that puts the own gateway back (the owner gateway turned off) lets the next move remove it again, so a skipped delete never leaves a gateway that was written after it.
+// TEST_SCENARIO: a moved agent's own gateway deletes stop once two passes a quiet period apart have found nothing, rather than running on every reconcile. A leaf Secret that cert-manager writes back after the delete, from an issuance already in flight, is found by the next pass however late it comes, and that starts the count again. A delete that fails is sent again, and a reconcile that puts the own gateway back (the owner gateway turned off) lets the next move remove it again, so a skipped delete never leaves a gateway that was written after it.
 func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, agent := servedVMReconciler(t)
@@ -2217,21 +2217,23 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 	reconcile := func() { require.NoError(t, r.Reconcile(ctx, agent)) }
 	ownGateway := "statefulsets/" + GatewayName("my-agent")
 
-	// TEST_SCENARIO: a controller restart forgets the mark, so the deletes run again until they have found nothing for the quiet period.
+	// TEST_SCENARIO: a controller restart forgets the mark, so the deletes run again until two passes a quiet period apart find nothing.
 	r.ownGatewayGone.Delete("my-agent")
 	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first reconcile sends all seven")
 	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "inside the quiet period they are sent again")
 
 	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("my-agent"), Namespace: ns}}, metav1.CreateOptions{})
 	require.NoError(t, err, "cert-manager writes the leaf back from an issuance in flight")
-	now = now.Add(gatewayDeletesQuiet / 2)
+	// TEST_SCENARIO: the next reconcile comes long after the quiet period, as a drift resync does, and still finds the late leaf.
+	now = now.Add(5 * time.Minute)
 	assert.Contains(t, deletesSent(t, r, reconcile), "secrets/"+EnvoyLeafSecretName("my-agent"))
 	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, EnvoyLeafSecretName("my-agent"), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the late leaf is removed")
-	assert.NotEmpty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "finding it starts the quiet period again")
 
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first pass that finds nothing starts the quiet period")
 	now = now.Add(gatewayDeletesQuiet)
-	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "after a quiet period nothing is sent")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "a pass at its end confirms it")
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "after that nothing is sent")
 
 	r.ownGatewayGone.Delete("my-agent")
 	failed := false
@@ -2257,7 +2259,7 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err))
 }
 
-// TEST_SCENARIO: a refused owner with no agent on its owner gateway has that gateway deleted, and the deletes stop once they have found nothing for the quiet period. An owner admitted again gets its gateway written, and refused again with nobody on it, has it deleted again, so the mark never hides a gateway written after it.
+// TEST_SCENARIO: a refused owner with no agent on its owner gateway has that gateway deleted, and the deletes stop once two passes a quiet period apart have found nothing. An owner admitted again gets its gateway written, and refused again with nobody on it, has it deleted again, so the mark never hides a gateway written after it.
 func TestOwnerGateway_ARefusedOwnersGatewayDeletesStopOnceQuiet(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, _ := servedVMReconciler(t)
@@ -2276,9 +2278,10 @@ func TestOwnerGateway_ARefusedOwnersGatewayDeletesStopOnceQuiet(t *testing.T) {
 	r.ownerGatewayBudget = 1
 	assert.Len(t, deletesSent(t, r, render), 9, "the refusal removes the owner gateway")
 	require.False(t, r.ownerGatewayOn(testOwner))
-	assert.Len(t, deletesSent(t, r, render), 9, "inside the quiet period they are sent again")
+	assert.Len(t, deletesSent(t, r, render), 9, "the first pass that finds nothing starts the quiet period")
 	now = now.Add(gatewayDeletesQuiet)
-	assert.Empty(t, deletesSent(t, r, render), "after a quiet period nothing is sent")
+	assert.Len(t, deletesSent(t, r, render), 9, "a pass at its end confirms it")
+	assert.Empty(t, deletesSent(t, r, render), "after that nothing is sent")
 
 	r.ownerGatewayBudget = 0
 	render()
