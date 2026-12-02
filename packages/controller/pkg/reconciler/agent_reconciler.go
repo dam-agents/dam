@@ -669,7 +669,8 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		return err
 	}
 
-	if running {
+	// UNIT_BOUNDARY_DESCRIPTION: a machine kept up past its idle timeout, until the idle check decides on it, is published as the machine it is: the readiness a start cut short left behind would otherwise read as a boot in progress until the machine stops.
+	if running || machineRuns && !parked {
 		err = r.publishVMReadiness(ctx, agent, machine, runnerReached)
 		timer.mark("readiness")
 		return err
