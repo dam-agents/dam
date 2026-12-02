@@ -142,6 +142,7 @@ A custom MCP server with no auth has no Secret, so the gateway does not read its
 ## Related
 
 - [connection-presets](connection-presets.md): what each shipped template gives an agent.
+- [grant-scopes](grant-scopes.md): a grant's own scope and its derived credential.
 - [github-connections](github-connections.md): GitHub sign-ins, App installations and several accounts.
 - [credential-gateway](credential-gateway.md): how the gateway adds and signs credentials.
 - [runtime-delivery](runtime-delivery.md): how the runtime channel delivers Contributions.
