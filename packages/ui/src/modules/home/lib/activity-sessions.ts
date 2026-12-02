@@ -46,7 +46,6 @@ export interface FilterableSession {
   session: Parameters<typeof channelTypeOfSession>[0];
   working: boolean;
   unread: boolean;
-  needsApproval: boolean;
 }
 
 export function matchesActivityFilters(
@@ -56,8 +55,6 @@ export function matchesActivityFilters(
   if (!filters.channelTypes.has(channelTypeOfSession(item.session)))
     return false;
   switch (filters.state) {
-    case "needs-attention":
-      return item.needsApproval;
     case "in-progress":
       return item.working;
     case "unread":

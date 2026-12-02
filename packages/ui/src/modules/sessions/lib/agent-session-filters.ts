@@ -104,12 +104,11 @@ export function useAgentSessionFilter(
 
 const LIST_STATUS_OF: Record<StateFilter, SessionListNarrowing["status"]> = {
   any: undefined,
-  "needs-attention": undefined,
   "in-progress": "running",
   unread: "unread",
 };
 
-// UNIT_BOUNDARY_DESCRIPTION: the part of an Agent's session filter that its runtime can apply to the session list itself, so each page it sends holds matching Sessions only. Needs attention is not part of it: the runtime does not know which Sessions have an approval waiting, so the browser filters for it.
+// UNIT_BOUNDARY_DESCRIPTION: the part of an Agent's session filter that its runtime can apply to the session list itself, so each page it sends holds matching Sessions only.
 export function sessionListNarrowing(
   filter: ActivityFilters | undefined,
 ): SessionListNarrowing {
