@@ -968,3 +968,11 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# `idleScaleDown: 0` turns scale to zero off. YAML reads it as a number, which
+# `default` treats as unset, and the controller refuses an empty duration at
+# startup, so it has to reach the controller as "0".
+for off in "--set virtualization.runner.idleScaleDown=0" "--set-string virtualization.runner.idleScaleDown=0"; do
+  # shellcheck disable=SC2086
+  helm template platform . "${COMMON[@]}" $off | grep -q '\\"idleScaleDown\\":\\"0\\"' ||
+    { echo "$off did not render idleScaleDown as \"0\"" >&2; exit 1; }
+done
