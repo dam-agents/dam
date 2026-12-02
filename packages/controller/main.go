@@ -28,6 +28,7 @@ import (
 	"k8s.io/client-go/informers"
 	coreinformers "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
+	coordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/leaderelection"
@@ -147,29 +148,37 @@ func main() {
 		})
 	}
 
-	lock := &resourcelock.LeaseLock{
-		LeaseMeta: metav1.ObjectMeta{Name: cfg.LeaseName, Namespace: cfg.Namespace},
-		Client:    client.CoordinationV1(),
-		LockConfig: resourcelock.ResourceLockConfig{
-			Identity: cfg.PodName,
-		},
+	// UNIT_BOUNDARY_DESCRIPTION: the lease is renewed through a client of its own, whose rate limiter no backlog of reconciles can hold a renewal behind. Each call on it gives up within half the gap between the renew deadline and the lease's end: a leader that failed to renew still tries to release the lease, with one more call, before its workers stop, and that call must end before another candidate may take the lease.
+	leaseCfg := rest.CopyConfig(restCfg)
+	leaseCfg.Timeout = (cfg.LeaseDuration - cfg.LeaseRenewDeadline) / 2
+	leaseClient, err := kubernetes.NewForConfig(leaseCfg)
+	if err != nil {
+		slog.Error("creating the lease client", "error", err)
+		os.Exit(1)
 	}
+	leaderelection.RunOrDie(ctx, leaderElection(cfg, leaseClient.CoordinationV1(), func(ctx context.Context) {
+		run(ctx, client, dynClient, cfg, postgres, marker[agentstore.KeyAbsorbed], health)
+	}))
+}
 
-	leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
-		Lock:            lock,
-		LeaseDuration:   15 * time.Second,
-		RenewDeadline:   10 * time.Second,
-		RetryPeriod:     2 * time.Second,
+func leaderElection(cfg *config.Config, leases coordinationv1.CoordinationV1Interface, lead func(context.Context)) leaderelection.LeaderElectionConfig {
+	return leaderelection.LeaderElectionConfig{
+		Lock: &resourcelock.LeaseLock{
+			LeaseMeta:  metav1.ObjectMeta{Name: cfg.LeaseName, Namespace: cfg.Namespace},
+			Client:     leases,
+			LockConfig: resourcelock.ResourceLockConfig{Identity: cfg.PodName},
+		},
+		LeaseDuration:   cfg.LeaseDuration,
+		RenewDeadline:   cfg.LeaseRenewDeadline,
+		RetryPeriod:     config.LeaseRetryPeriod,
 		ReleaseOnCancel: true,
 		Callbacks: leaderelection.LeaderCallbacks{
-			OnStartedLeading: func(ctx context.Context) {
-				run(ctx, client, dynClient, cfg, postgres, marker[agentstore.KeyAbsorbed], health)
-			},
+			OnStartedLeading: lead,
 			OnStoppedLeading: func() {
 				slog.Info("lost leadership")
 			},
 		},
-	})
+	}
 }
 
 func logLevel() slog.Level {
