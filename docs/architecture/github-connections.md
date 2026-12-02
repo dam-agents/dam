@@ -4,8 +4,8 @@ Last verified: 2026-12-02
 
 GitHub reaches an agent through three kinds of [Connection](connections.md): a personal access token, a sign-in made through a GitHub App, and a GitHub App installation.
 A token is an ordinary Connection.
-A sign-in or an installation reaches far more than one agent should get, so each is a **parent** that no Agent holds.
-An Agent holds a Connection made from a parent instead, with its own scope and its own token.
+A sign-in or an installation reaches far more than one agent should get, so each is a **parent**, whose own credential no Agent gets.
+An Agent holds a parent through a grant with a scope, or holds a Connection made from it, each with its own token.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/github-connections-parents.dark.svg">
@@ -41,6 +41,17 @@ A key GitHub refuses marks the installation expired, and its Connections read pa
 Signing in again and rotating a key act on the parent.
 Removing a parent removes every Connection made from it.
 
+### A parent granted to an Agent
+
+An owner can also give an Agent the parent itself, with the scope on the grant ([grant-scopes](grant-scopes.md)).
+The scope is chosen as for a Connection made from the parent, and a grant with no scope reaches all the parent does.
+The grant names a **grant token**, its derived credential, made for that scope.
+For a sign-in, GitHub narrows it from the user token.
+For an installation, the platform mints it with the App's key.
+Grants with the same scope share one grant token.
+The parent's renewal renews every grant token, and a token that no grant names is removed.
+A grant token GitHub refuses marks only the Agents whose grants name it, and the owner sees that on each Agent's Connections.
+
 ### Several GitHub accounts
 
 `gh` reads one token env for github.com, so two GitHub Connections on one host cannot both use it.
@@ -71,16 +82,17 @@ Tokens and installations do not move; the user makes them again on the new host.
 
 ## Guarantees
 
-- No Agent holds a parent; a grant of one is refused.
+- No gateway gets a parent's own credential; a grant of a parent sends a token made for its scope.
 - Full access is never what a Connection gets by naming nothing.
 - A narrowed token never does more than the user could.
-- A refused scope fails one Connection and never falls back to a wider token.
+- A refused scope fails one Connection or one grant token and never falls back to a wider token.
 - A GitHub App's private key never leaves the api-server.
 - A token is never assumed valid on another host.
 
 ## Related
 
 - [connections](connections.md): the Connection model, addressing and default accounts.
+- [grant-scopes](grant-scopes.md): a grant's scope and its derived credential.
 - [connection-presets](connection-presets.md#app-preset-github-enterprise): the GitHub Enterprise preset.
 - [credential-gateway](credential-gateway.md): how the gateway adds the token on each GitHub host.
 - [skills](skills.md): skill sources read through the agent's GitHub token.
