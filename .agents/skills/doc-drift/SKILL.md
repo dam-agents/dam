@@ -67,7 +67,8 @@ It holds findings only, a verdict, drift entries and possible-drift questions, a
 
 ## Guidelines
 
-- **The documentation guidelines and the architecture style guide are the sole rulebook.** Invent no rules; don't flag what they don't forbid. Length, sentence length, the opening and Mermaid are `check:doc-style`'s, not this skill's.
+- **The documentation guidelines and the architecture style guide are the sole rulebook.** Invent no rules; don't flag what they don't forbid.
+  Length, sentence length, the opening and Mermaid are `check:doc-style`'s, not this skill's.
 - **Trivial changes are exempt**: README typos, comment-only edits, dependency bumps without behavior change, lint fixes, test-only changes.
   Don't report them.
 - **One pass with adr-policy.** On a PR touching `docs/adrs/`, the code-review agent runs both skills together.
