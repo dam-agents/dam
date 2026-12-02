@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Where a grant's Contributions go</title><desc id="d">Granting a Connection to an Agent produces Contributions on two rails. The egress kinds become egress rules that the gateway checks on every request, and the gateway adds the credential there. The other kinds go to the machine over the runtime channel as part of the agent's desired state.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="760" height="300" rx="14" fill="#0d0d0d"/>
+<rect x="24" y="24" width="443" height="208" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="84.28" height="16" fill="#0d0d0d"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">PLATFORM</text>
+<rect x="554" y="24" width="182" height="98" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="566" y="16" width="109.72" height="16" fill="#0d0d0d"/>
+<text x="573" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">GATEWAY POD</text>
+<rect x="554" y="134" width="182" height="98" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="566" y="126" width="73.32" height="16" fill="#0d0d0d"/>
+<text x="573" y="137.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">MACHINE</text>
+<path d="M190 77 L288 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="239" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">egress kinds</text>
+<path d="M190 187 L288 187" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="239" y="179" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">env, file,</text>
+<text x="239" y="204" font-size="11" text-anchor="middle" fill="#b5b4aa">MCP entry, skill</text>
+<path d="M570 77 L451 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="510.5" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">check</text>
+<text x="510.5" y="94" font-size="11" text-anchor="middle" fill="#b5b4aa">every request</text>
+<path d="M451 187 L570 187" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="510.5" y="179" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">push</text>
+<rect x="40" y="48" width="150" height="168" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Grant</text>
+<text x="56" y="92" font-size="12" fill="#b5b4aa">One Connection</text>
+<text x="56" y="109" font-size="12" fill="#b5b4aa">on one Agent</text>
+<rect x="288" y="48" width="163" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="304" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Egress rules</text>
+<text x="304" y="92" font-size="12" fill="#b5b4aa">Hosts it may reach</text>
+<rect x="288" y="158" width="163" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="304" y="183" font-size="14.5" font-weight="600" fill="#f0efec">Runtime channel</text>
+<text x="304" y="202" font-size="12" fill="#b5b4aa">Desired state</text>
+<rect x="570" y="48" width="150" height="58" rx="10" fill="#192d25" stroke="#199e70" stroke-width="1.25"/>
+<text x="586" y="73" font-size="14.5" font-weight="600" fill="#f0efec">gateway</text>
+<text x="586" y="92" font-size="12" fill="#b5b4aa">Adds the credential</text>
+<rect x="570" y="158" width="150" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="586" y="183" font-size="14.5" font-weight="600" fill="#f0efec">agent-runtime</text>
+<text x="586" y="202" font-size="12" fill="#b5b4aa">Placeholders only</text>
+<path d="M24 256 H736" stroke="#484843"/>
+<rect x="24" y="270" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="279" font-size="11.5" fill="#b5b4aa">Control plane</text>
+<rect x="144.6" y="270" width="9" height="9" rx="2" fill="#199e70"/>
+<text x="160.6" y="279" font-size="11.5" fill="#b5b4aa">Credential boundary</text>
+<rect x="304.57" y="270" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="320.57" y="279" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+</svg>
