@@ -11,7 +11,7 @@ import {
   toolCallCardCopy,
 } from "../../modules/approvals/lib/tool-call-card-copy.js";
 
-// TEST_OVERVIEW: a held tool call shows as one card that reads as what it will do, the same in the chat and on Home. A Slack post, a thread reply, a scheduled message and a draft each have their own title ("Standup writer wants to post in #launch-team"), the account the call acts as, stamps for when and how it goes out, buttons that name the action ("Post" / "Don't post") and the line shown after the answer. A tool with no renderer says it wants to use the tool, lists its arguments as names and values and keeps "Allow once" / "Deny". The card counts down to the refusal from the approval's `expiresAt`, and keeps the Connection, the exact tool and the raw arguments behind "Details".
+// TEST_OVERVIEW: a held tool call shows as one card that reads as what it will do, the same in the chat and on Home. A Slack post, a thread reply, a scheduled message and a draft each have their own title ("Standup writer wants to post in #launch-team"), the account the call acts as, stamps for when and how it goes out, the "Allow once" / "Deny" buttons every approval uses, and the line shown after the answer. A tool with no renderer says it wants to use the tool and lists its arguments as names and values. The card counts down to the refusal from the approval's `expiresAt`, and keeps the Connection, the exact tool and the raw arguments behind "Details".
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactElement }) => children,
@@ -110,11 +110,11 @@ describe("the card of a Slack message", () => {
     expect(copy.subtitle).toBe("As you, Tomáš Weiss (apoco)");
     expect(copy.stamps).toEqual(["Goes out now"]);
     expect(copy.allow).toEqual({
-      label: "Post",
+      label: "Allow once",
       done: "Posted in #launch-team as you",
     });
     expect(copy.deny).toEqual({
-      label: "Don't post",
+      label: "Deny",
       done: "Not posted. Standup writer was told.",
     });
   });
@@ -153,11 +153,11 @@ describe("the card of a Slack message", () => {
     expect(copy.stamps).toEqual([`Goes out ${when}`, "In a thread"]);
     expect(when).not.toBe("");
     expect(copy.allow).toEqual({
-      label: "Schedule",
+      label: "Allow once",
       done: `Scheduled for ${when} in a thread in #launch-team`,
     });
     expect(copy.deny).toEqual({
-      label: "Don't schedule",
+      label: "Deny",
       done: "Not scheduled. Standup writer was told.",
     });
   });
@@ -171,11 +171,11 @@ describe("the card of a Slack message", () => {
     const copy = toolCallCardCopy(draft, OWNER);
     expect(copy.stamps).toEqual(["Saved as a draft, not sent"]);
     expect(copy.allow).toEqual({
-      label: "Save draft",
+      label: "Allow once",
       done: "Saved as a draft in #launch-team",
     });
     expect(copy.deny).toEqual({
-      label: "Don't save",
+      label: "Deny",
       done: "Not saved. Standup writer was told.",
     });
   });
@@ -225,7 +225,7 @@ describe("the card of a Slack message", () => {
     );
     const copy = toolCallCardCopy(shapeless, OWNER);
     expect(copy.stamps).toEqual([]);
-    expect(copy.allow).toEqual({ label: "Post", done: "Posted as you" });
+    expect(copy.allow).toEqual({ label: "Allow once", done: "Posted as you" });
   });
 });
 
@@ -320,8 +320,8 @@ describe("the card on the page", () => {
     expect(markup).toContain("Refused in");
     expect(markup).toContain(">Tomáš Weiss (apoco)</span>");
     expect(markup).toContain('<strong class="font-semibold">Standup</strong>');
-    expect(markup).toContain(">Post</button>");
-    expect(markup).toContain(">Don&#x27;t post</button>");
+    expect(markup).toContain(">Allow once</button>");
+    expect(markup).toContain(">Deny</button>");
     expect(markup).toContain("Details");
     expect(markup).not.toContain("slack_send_message");
     expect(markup).not.toContain("C07LAUNCH");

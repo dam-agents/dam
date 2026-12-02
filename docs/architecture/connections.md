@@ -160,7 +160,7 @@ A Connection still in needs approval when the feature is turned off keeps its ma
 The CLI sets one Agent's access with `scope --agent`, the mode with `--mode`, and lists the tools with each one's rule with `dam connection tools` ([cli](cli.md)).
 
 The gateway refuses a blocked tool, and holds a tool that asks as a tool-call approval (below) that shows the call where network approvals show; approve once sends it, and deny once or no answer within the hold window refuses it.
-A Template may render its own tool calls on that approval: the Slack Account shows a call that posts, replies in a thread, schedules a message or saves a draft as the message itself, with who wants to post where and as whom, the text under the owner's name with Slack's formatting, and buttons that name the action, such as Post and Don't post.
+A Template may render its own tool calls on that approval: the Slack Account shows a call that posts, replies in a thread, schedules a message or saves a draft as the message itself, with who wants to post where and as whom, the text under the owner's name with Slack's formatting, and the same Allow once and Deny as every other approval, with the action named in the title.
 The text is built from Slack's marks and never set as HTML, so a message that carries HTML shows it as text.
 A link whose label is not its own address shows the real address after it, whole when it is short, else its host, so a label cannot hide where the link goes.
 A mention or a channel reference shows the Slack id it notifies, never the label written beside it.
