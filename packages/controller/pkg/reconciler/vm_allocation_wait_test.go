@@ -73,15 +73,22 @@ func TestAStartWaitingForTheNodeAsksForWhatTheRunnerItselfHolds(t *testing.T) {
 		"the ask covers what the runner holds beside the start")
 }
 
-// TEST_SCENARIO: the runner admitted the start and boots it, but keeps the reason the refusal before it left until the boot completes, so the start still reads as waiting. The runner's count already holds that boot, so the ask does not count it a second time beside the start.
+// TEST_SCENARIO: the runner admitted the start and boots it, but keeps the reason of the refusal before it until the boot completes, while a second start of the owner still waits for the node. The boot is in the runner's count, and the controller holds it too rather than read it as waiting, so the ask raised for the waiting start counts the boot once. The node has granted more than the ask, so the plain request is what the demand sizes, where a second count of the boot would show.
 func TestAStartTheRunnerIsBootingIsNotCountedTwice(t *testing.T) {
 	ctx, r, node, agent := aStartBesideMemoryTheControllerDoesNotCount(t)
+	require.NoError(t, r.client.CoreV1().Pods("test-agents").Delete(ctx, r.runnerName(testOwner)+"-abc", metav1.DeleteOptions{}))
+	createRunnerPod(t, r,
+		corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("8Gi")}, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")}},
+		corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: vmRunnerComponent, AllocatedResources: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("8Gi")}}}},
+		"pod-1")
+	peerVMAgent(t, r, "waiter", "4Gi", "20Gi", true)
+	r.vmAnswers.Store("waiter", vmrunner.ReasonAwaitingAllocation)
 	start := r.accountedMemoryMiB(ctx, testOwner, "my-agent")
 	node.usage.Memory.CommittedMiB = int64(900 + start)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStarting, Reason: vmrunner.ReasonAwaitingAllocation, Port: 31000})
 
 	require.NoError(t, r.Reconcile(ctx, agent))
-	assert.Equal(t, askFor(r, 900+start), runnerPodRequest(t, r))
+	assert.Equal(t, askFor(r, 900+start+r.accountedMemoryMiB(ctx, testOwner, "waiter")), runnerPodRequest(t, r))
 }
 
 // TEST_SCENARIO: the runner's count moves by a few MiB between the retries of a waiting start, across a step of the request. The ask the wait raised does not fall back for it: the stepped ask has no hysteresis of its own, so it would resize the pod on every retry.
