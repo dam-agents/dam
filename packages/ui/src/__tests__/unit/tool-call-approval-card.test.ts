@@ -101,7 +101,7 @@ const titleOf = (payload: McpToolCallPayload, context = OWNER) => {
 const POST = { channel_id: "C07LAUNCH", message: "Hi" };
 
 describe("the card of a Slack message", () => {
-  // TEST_SCENARIO: a post says who wants to post where, as which account, that it goes out now, and names the action on both buttons and in the line after the answer.
+  // TEST_SCENARIO: a post says who wants to post where, as which account, that it goes out now, and names the action in the line after the answer, while its buttons stay Allow once and Deny.
   it("reads a post as the message it sends", () => {
     const copy = toolCallCardCopy(slackCall("slack_send_message", POST), OWNER);
     expect(titleOf(slackCall("slack_send_message", POST))).toBe(
@@ -138,7 +138,7 @@ describe("the card of a Slack message", () => {
     expect(copy.allow.done).toBe("Posted in a thread in #launch-team as you");
   });
 
-  // TEST_SCENARIO: a scheduled reply says when it goes out, in its stamp and in the line after the answer, and its buttons say schedule.
+  // TEST_SCENARIO: a scheduled reply says when it goes out, in its stamp and in the line after the answer.
   it("says when a scheduled message goes out", () => {
     const scheduled = slackCall("slack_schedule_message", {
       ...POST,
@@ -162,7 +162,7 @@ describe("the card of a Slack message", () => {
     });
   });
 
-  // TEST_SCENARIO: a draft says it is saved as a draft and not sent, and its buttons say save.
+  // TEST_SCENARIO: a draft says it is saved as a draft and not sent, in its stamp and in the line after the answer.
   it("says a draft is saved, not sent", () => {
     const draft = slackCall("slack_send_message_draft", POST);
     expect(titleOf(draft)).toBe(
@@ -305,7 +305,7 @@ describe("the card on the page", () => {
       }),
     );
 
-  // TEST_SCENARIO: a Slack post shows its title, the message under the account name with its marks, the countdown and the named buttons; the tool name and raw arguments stay closed behind Details.
+  // TEST_SCENARIO: a Slack post shows its title, the message under the account name with its marks, the countdown and the Allow once and Deny buttons; the tool name and raw arguments stay closed behind Details.
   it("shows a Slack post as the message", () => {
     const markup = render(
       slackCall("slack_send_message", {
