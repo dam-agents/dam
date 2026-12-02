@@ -1102,13 +1102,20 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 		}
 		scaled := !running || (existing.Spec.Replicas != nil && *existing.Spec.Replicas == 1)
 		if scaled && existing.Annotations[annStatefulSetTemplate] == hash {
-			if !r.anchors || len(desired.OwnerReferences) == 0 {
+			// UNIT_BOUNDARY_DESCRIPTION: the revision history limit is outside the template hash, so it is adopted here: an awake gateway keeps its template on purpose and would otherwise take the limit only at its next template change. It is compared only when rendered, since the API server defaults a nil limit to 10 and a nil render would update forever. It is not part of the pod template, so writing it restarts nothing, and the StatefulSet controller never prunes the revisions a rollout uses.
+			adoptOwner := r.anchors && len(desired.OwnerReferences) > 0 &&
+				!slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID })
+			history := desired.Spec.RevisionHistoryLimit
+			adoptHistory := history != nil && (existing.Spec.RevisionHistoryLimit == nil || *existing.Spec.RevisionHistoryLimit != *history)
+			if !adoptOwner && !adoptHistory {
 				return nil
 			}
-			if slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID }) {
-				return nil
+			if adoptOwner {
+				existing.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
 			}
-			existing.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
+			if adoptHistory {
+				existing.Spec.RevisionHistoryLimit = history
+			}
 			updated, err := r.client.AppsV1().StatefulSets(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
 			if err == nil && r.statefulSets != nil {
 				r.statefulSets.Mutation(updated)
@@ -1120,6 +1127,7 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 			existing.Spec.Replicas = &one
 		}
 		existing.Spec.Template = template
+		existing.Spec.RevisionHistoryLimit = desired.Spec.RevisionHistoryLimit
 		existing.Spec.UpdateStrategy = desired.Spec.UpdateStrategy
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, annStatefulSetTemplate, hash)
 		updated, err := r.client.AppsV1().StatefulSets(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
