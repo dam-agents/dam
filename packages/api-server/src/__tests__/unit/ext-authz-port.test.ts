@@ -85,6 +85,7 @@ describe("ext-authz gRPC Check: requested port and scheme", () => {
       spend: {
         callStarted: async () => {},
         record: async () => {},
+        recordPlatformSearch: async () => {},
         settleUnrecordedCalls: async () => {},
         bookStampedCalls: async () => {},
       },

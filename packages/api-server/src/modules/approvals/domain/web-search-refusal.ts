@@ -1,4 +1,7 @@
-import { PLATFORM_REFUSAL_HEADER } from "api-server-api";
+import {
+  PLATFORM_OUTBOUND_MCP_SERVER,
+  PLATFORM_REFUSAL_HEADER,
+} from "api-server-api";
 import type { ModelEndpoint } from "./web-search-request.js";
 
 export interface WebSearchRefusal {
@@ -17,10 +20,8 @@ export type WebSearchRefusalReason =
 const STILL_ON =
   "Web search is not turned off for this agent: a later search is asked about again.";
 
-export function webSearchRefusalText(reason: WebSearchRefusalReason): string {
-  const lead =
-    "The web search was refused by the platform's egress gateway, not by the search provider.";
-  const why = {
+function whyRefused(reason: WebSearchRefusalReason): string {
+  return {
     denied: `The agent's owner denied this one search. ${STILL_ON}`,
     rule: "The agent's web search rule denies every search. The agent's owner can change this under Web search in the agent's Network settings.",
     unattended:
@@ -31,9 +32,28 @@ export function webSearchRefusalText(reason: WebSearchRefusalReason): string {
     released:
       "The person who asked chose in Slack not to wait for the owner's answer. The search was not denied: it still waits for the agent's owner, and the person who asked can ask again once the owner allows it.",
   }[reason];
-  const next =
-    "Find the information another way, for example by fetching a page you know.";
-  return `${lead} ${why} ${next}`;
+}
+
+const FIND_ANOTHER_WAY =
+  "Find the information another way, for example by fetching a page you know.";
+
+export function webSearchRefusalText(reason: WebSearchRefusalReason): string {
+  const lead =
+    "The web search was refused by the platform's egress gateway, not by the search provider.";
+  return `${lead} ${whyRefused(reason)} ${FIND_ANOTHER_WAY}`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what a native web search is answered with on an install with a search key, where an agent with web search control on searches only through the platform's own tool. It names the tool, so an agent whose harness still has a built-in search, as one on an older image has, moves to the tool on its own.
+export function platformToolRefusalText(): string {
+  return `The web search was refused by the platform's egress gateway, not by the search provider. This agent searches the web through the platform's own search tool: \`web_search\` of the \`${PLATFORM_OUTBOUND_MCP_SERVER}\` MCP server. Run this search with that tool; it asks the agent's owner when an approval is needed.`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what the platform's own search tool tells the agent when its search is refused: the same reason a refused Messages search gives, without the gateway, which a tool call never passes.
+export function platformSearchRefusalText(
+  reason: WebSearchRefusalReason,
+): string {
+  const lead = "The platform refused this web search, and it did not run.";
+  return `${lead} ${whyRefused(reason)} ${FIND_ANOTHER_WAY}`;
 }
 
 function messageBody(model: string, query: string | null, text: string) {
@@ -132,9 +152,12 @@ export function refusedWebSearch(input: {
   stream: boolean;
   model: string;
   query: string | null;
-  reason: WebSearchRefusalReason;
+  reason: WebSearchRefusalReason | "platform-tool";
 }): WebSearchRefusal {
-  const text = webSearchRefusalText(input.reason);
+  const text =
+    input.reason === "platform-tool"
+      ? platformToolRefusalText()
+      : webSearchRefusalText(input.reason);
   if (input.endpoint !== "messages")
     return {
       status: 403,

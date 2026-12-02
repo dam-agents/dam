@@ -27,6 +27,7 @@ export async function durableOrOnce<E>(
 export interface OutcomeWording {
   pastTense: string;
   onceLine: string;
+  slackPostLine: string;
   spendLimitLine?: string;
   webSearchRuleLine: string;
   expiredEffect: string;
@@ -61,6 +62,8 @@ export function printOutcomeAndExit(
         process.stdout.write(
           `${wording.pastTense} — the proposed egress rule was not written.\n`,
         );
+      } else if (outcome.type === "slack_post") {
+        process.stdout.write(`${wording.slackPostLine}\n`);
       } else if (opts.once || outcome.type === "mcp_tool_call") {
         process.stdout.write(`${wording.onceLine}\n`);
       } else {

@@ -51,6 +51,7 @@ export function makeFakeApprovalsRepo(): FakeRepo {
           r.payload.kind === "web_search" &&
           r.payload.key === key,
       ) ?? null,
+    findActivePendingSlackPost: async () => null,
     findActivePendingMcpToolCall: async ({ agentId, key }) =>
       rows.find(
         (r) =>
@@ -75,7 +76,8 @@ export function makeFakeApprovalsRepo(): FakeRepo {
         return (
           shaped &&
           r.agentId === target.agentId &&
-          (r.resolvedAt?.getTime() ?? 0) > target.answeredSince.getTime()
+          (r.resolvedAt?.getTime() ?? 0) > target.answeredSince.getTime() &&
+          (!target.unexpired || r.expiresAt > new Date())
         );
       };
       const row = rows
@@ -85,6 +87,23 @@ export function makeFakeApprovalsRepo(): FakeRepo {
             r.verdict === "allow_once" &&
             r.deliveredAt === null &&
             sameShape(r),
+        )
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+      if (!row) return null;
+      row.deliveredAt = new Date();
+      return row.id;
+    },
+    consumeDenyOnce: async ({ agentId, key }) => {
+      const row = rows
+        .filter(
+          (r) =>
+            r.status === "resolved" &&
+            r.verdict === "deny_once" &&
+            r.deliveredAt === null &&
+            r.agentId === agentId &&
+            r.payload.kind === "web_search" &&
+            r.payload.key === key &&
+            r.expiresAt > new Date(),
         )
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
       if (!row) return null;

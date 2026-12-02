@@ -28,9 +28,9 @@ In a Claude Code on the web session, also use [`ccweb`](.agents/skills/ccweb/SKI
 
 ## System Architecture (what this system is)
 
-Start from [`docs/architecture.md`](docs/architecture.md) to understand the system, and read a subsystem's architecture page before changing its behavior: the architecture pages are the source of truth, so don't infer the architecture from the code alone.
+Start from [`docs/architecture.md`](docs/architecture.md) to understand the system, and read a subsystem's architecture page before changing its behavior: the pages say what each subsystem is for and the rules that must keep holding, so don't infer the architecture from the code alone; the code and its tests hold the detail.
 
-ADRs (`docs/adrs/`) are human-first decision history; the agent-facing source of truth is the architecture docs.
+ADRs (`docs/adrs/`) are human-first decision history; for agents, the architecture pages are the source of truth for concepts and rules, and the code for the detail.
 Agents read ADRs only when authoring a new ADR (via the `/adr` skill) or recompiling docs.
 Never link or reference an ADR from code or documentation.
 

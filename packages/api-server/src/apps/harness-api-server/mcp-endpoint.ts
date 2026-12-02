@@ -110,6 +110,10 @@ import { registerConnectionSecretTool } from "../../modules/connections/mcp-tool
 import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
 import { registerEgressProposalTool } from "../../modules/approvals/mcp-tools.js";
 import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
+import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
+import { outsidePostAnswer } from "./outside-post-answer.js";
+import { registerWebSearchTool } from "../../modules/web-search/mcp-tools.js";
+import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
 import type { ChatFormPreferences } from "api-server-api/chat-forms";
 
 function resolveWorkspacePath(input: string): string {
@@ -260,6 +264,8 @@ export interface McpSessionDeps {
   mountInstructions?: string | null;
   secretRequests?: AgentSecretRequests;
   egressProposals?: EgressProposals;
+  outsidePostRequests?: OutsidePostRequests;
+  webSearch?: AgentWebSearch | null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the tools read an attachment from the Agent's home and ask its runtime about Sessions, so the budget covers a large file's read rather than a bare round trip.
@@ -469,7 +475,7 @@ export function createMcpSession(
 
   server.tool(
     "describe_channel",
-    "Describe a channel on this agent. Returns { chats: [{ id, title }] } listing the conversations this agent is connected to, the only ones it may post into (a Slack direct message aside, see post). Use the id as chatId in post or start_thread. A post into any other conversation is refused, also when the bot or your owner is in it.",
+    "Describe a channel on this agent. Returns { chats: [{ id, title }] } listing the conversations this agent is connected to, the only ones it may post into (a Slack direct message aside, see post). Use the id as chatId in post or start_thread. A conversation marked post-only takes only post and edit_post: nobody there can reach you, and it is never the default chat, so name it by its id. A post into any other Slack conversation is not made: it waits for your owner's approval, also when the bot or your owner is in that conversation (see post).",
     { channel: z.enum([ChannelType.Slack, ChannelType.Telegram]) },
     async ({ channel }) => {
       const chats = await deps.channelManager.listConversations(
@@ -568,6 +574,14 @@ export function createMcpSession(
     if (loaded && "error" in loaded) return errorResult(loaded.error);
     const resolved = loaded?.resolved;
     const attachmentAudit = loaded?.audit;
+    const waiting =
+      channel === ChannelType.Slack && text.trim() !== ""
+        ? await deps.outsidePostRequests?.waitingFor(text)
+        : null;
+    if (waiting && waiting.conversationId !== chatId)
+      return errorResult(
+        `Not posted. This same message waits for your owner's approval to be posted into ${waiting.conversationId}, so it is not posted into another conversation instead. Say that the post waits for approval.`,
+      );
     const result = await deps.channelManager.postMessage(
       agentId,
       channel,
@@ -608,7 +622,24 @@ export function createMcpSession(
         ...sendFailureAudit(result),
       },
     });
-    if ("error" in result) return errorResult(result.error);
+    if ("error" in result) {
+      const outside = "outside" in result ? result.outside : undefined;
+      if (!outside || !deps.outsidePostRequests)
+        return errorResult(result.error);
+      if (resolved || card)
+        return errorResult(
+          `${outside.label ?? outside.conversationId} is not a conversation ` +
+            "you are connected to. Your owner can approve one post there, " +
+            "but only a post of plain text: send it again without the " +
+            "attachment and without blocks, or say that you could not post it",
+        );
+      return errorResult(
+        outsidePostAnswer(
+          outside,
+          await deps.outsidePostRequests.request({ ...outside, text }),
+        ),
+      );
+    }
     const sent = namePost("Message sent", result);
     const answers = POST_ANSWERS[channel];
     if (attachmentError)
@@ -619,7 +650,7 @@ export function createMcpSession(
   };
 
   const POST_DESCRIPTION =
-    "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path. 50 MB cap.";
+    "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). A Slack post into a conversation you are not connected to is not made: it waits for your owner's approval, and the platform posts it for you if they approve. Ask for such a post only when a person asked you to post there; never post there, or anywhere else, because your own conversation could not be reached. Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path. 50 MB cap.";
 
   server.tool("post", POST_DESCRIPTION, postInput, postMessage);
 
@@ -1959,6 +1990,23 @@ export function createMcpSession(
   if (deps.egressProposals)
     registerEgressProposalTool(server, { proposals: deps.egressProposals });
 
+  if (deps.webSearch)
+    registerWebSearchTool(server, {
+      webSearch: deps.webSearch,
+      sessionId: async () => {
+        const ref = deps.sessionRef;
+        if (!ref) return null;
+        const { sessionId } = await runtimeClient.sessions.byRef.query(
+          { ref },
+          { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
+        );
+        if (sessionId === null)
+          throw new Error("the runtime knows no Session for this reference");
+        return sessionId;
+      },
+      ...(deps.requestSignal ? { requestSignal: deps.requestSignal } : {}),
+    });
+
   if (deps.environments)
     registerEnvironmentTools(server, {
       environments: deps.environments,
@@ -2041,6 +2089,12 @@ export interface MountMcpDeps {
     agentId: string,
   ) => AgentSecretRequests;
   egressProposalsFor?: (owner: string, agentId: string) => EgressProposals;
+  outsidePostRequestsFor?: (
+    owner: string,
+    agentId: string,
+  ) => OutsidePostRequests;
+  // UNIT_BOUNDARY_DESCRIPTION: the agent's platform search, or null when the agent gets no search tool: its web search control is off. An install with no search key leaves this out.
+  webSearchFor?: (agentId: string) => Promise<AgentWebSearch | null>;
 }
 
 async function mountInstructionsFor(
@@ -2093,6 +2147,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       grantedSatellites,
       environments,
       keptSubAgents,
+      webSearch,
     ] = await Promise.all([
       deps.carriesInspectorRole(verified.owner),
       deps.readsChannelHistory(agentId).catch((err: unknown) => {
@@ -2132,6 +2187,15 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         );
         return false;
       }),
+      Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
+        (err: unknown) => {
+          console.error(
+            `[web-search] could not read ${agentId}'s web search control; serving the session without web_search`,
+            err,
+          );
+          return null;
+        },
+      ),
     ]);
     const sessionRef = c.req.header(SESSION_REF_HEADER);
     const mounts = await mountInstructionsFor(agentId, verified.owner, deps);
@@ -2189,7 +2253,14 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       ...(deps.egressProposalsFor && {
         egressProposals: deps.egressProposalsFor(verified.owner, agentId),
       }),
+      ...(deps.outsidePostRequestsFor && {
+        outsidePostRequests: deps.outsidePostRequestsFor(
+          verified.owner,
+          agentId,
+        ),
+      }),
       mountInstructions: mounts,
+      webSearch,
       satellites:
         deps.satelliteOps && grantedSatellites.length > 0
           ? {

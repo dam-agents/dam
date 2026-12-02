@@ -4,6 +4,7 @@ import type {
   ApprovalView,
   ApprovalsService,
   EgressRuleSource,
+  SlackPostPayload,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
@@ -76,8 +77,19 @@ export interface WrapperFrameSender {
   send(agentId: string, frame: string): Promise<void>;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: posts the message of an approved post outside the Agent's connected conversations, as the Agent, into the conversation the approval names.
+export interface ApprovedPostSender {
+  send(post: {
+    agentId: string;
+    conversationId: string;
+    teamId: string;
+    text: string;
+  }): Promise<{ ok: true } | { error: string }>;
+}
+
 interface CreateApprovalsServiceDeps {
   repo: ApprovalsRepository;
+  approvedPostSender?: ApprovedPostSender;
   egressRuleWriter: EgressRuleWriter;
   webSearchRuleWriter: WebSearchRuleWriter;
   wrapperFrameSender: WrapperFrameSender;
@@ -273,6 +285,8 @@ export function createApprovalsService(
       }
       if (!row || row.status !== "pending") return NOT_ACTIONABLE;
       if (row.payload.kind === "egress_proposal") return NOT_ACTIONABLE;
+      if (row.payload.kind === "slack_post")
+        return sendApprovedPost(deps, row, row.payload);
       if (row.type === "mcp_tool_call" && row.expiresAt <= new Date())
         return NOT_ACTIONABLE;
       if (
@@ -291,7 +305,11 @@ export function createApprovalsService(
         return answerSpendQuestion(deps, row, "allow");
       }
       if (!row || row.status === "resolved") return NOT_ACTIONABLE;
-      if (row.payload.kind === "mcp_tool_call") return NOT_ACTIONABLE;
+      if (
+        row.payload.kind === "mcp_tool_call" ||
+        row.payload.kind === "slack_post"
+      )
+        return NOT_ACTIONABLE;
       if (row.payload.kind === "web_search") {
         return writeWebSearchRuleAndResolve(deps, row, "allow");
       }
@@ -369,7 +387,11 @@ export function createApprovalsService(
       const row = await loadOwned(deps, id);
       if (row?.type === "spend_limit") refuseSpendDeny();
       if (!row || row.status === "resolved") return NOT_ACTIONABLE;
-      if (row.payload.kind === "mcp_tool_call") return NOT_ACTIONABLE;
+      if (
+        row.payload.kind === "mcp_tool_call" ||
+        row.payload.kind === "slack_post"
+      )
+        return NOT_ACTIONABLE;
       if (row.payload.kind === "egress_proposal") {
         return declineProposal(deps, row);
       }
@@ -418,7 +440,8 @@ async function dismissOne(
   if (
     row.type === "ext_authz" ||
     row.type === "web_search" ||
-    row.type === "mcp_tool_call"
+    row.type === "mcp_tool_call" ||
+    row.type === "slack_post"
   ) {
     return resolveOnce(deps, row, "deny_once", "deny");
   }
@@ -468,6 +491,53 @@ async function answerSpendQuestion(
   return casWon
     ? { outcome: "applied", type: row.type, rule: null }
     : NOT_ACTIONABLE;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: approve once of a post outside the Agent's connected conversations. The verdict is written first, so two answers never post the message twice, and the platform then posts the text the approval kept. When Slack does not take the post, the approval stays answered and the person who approved is told that nothing was posted.
+async function sendApprovedPost(
+  deps: CreateApprovalsServiceDeps,
+  row: PendingApprovalRow,
+  payload: SlackPostPayload,
+): Promise<ApprovalActionOutcome> {
+  const sender = deps.approvedPostSender;
+  if (!sender || payload.text === undefined || row.expiresAt <= new Date())
+    return NOT_ACTIONABLE;
+  const casWon = await deps.repo.resolvePending(
+    row.id,
+    "allow_once",
+    deps.actor,
+    { markDelivered: true },
+  );
+  if (!casWon) return NOT_ACTIONABLE;
+  emitResolved(row, "allow_once");
+  auditVerdict(deps, row, "allow", {
+    verdict: "allow_once",
+    ruleWritten: false,
+  });
+  const sent = await sender.send({
+    agentId: row.agentId,
+    conversationId: payload.conversationId,
+    teamId: payload.teamId,
+    text: payload.text,
+  });
+  if ("error" in sent) {
+    securityLog("warn", "approval.outside_post_failed", {
+      category: "approval",
+      actor: deps.actor,
+      actorKind: "user",
+      surface: "slack",
+      agentId: row.agentId,
+      correlationId: row.id,
+      result: "failure",
+      reason: sent.error,
+      detail: { conversationId: payload.conversationId },
+    });
+    throw new TRPCError({
+      code: "BAD_GATEWAY",
+      message: `You approved the post, but it was not posted: ${sent.error}`,
+    });
+  }
+  return { outcome: "applied", type: row.type, rule: null };
 }
 
 async function resolveOnce(

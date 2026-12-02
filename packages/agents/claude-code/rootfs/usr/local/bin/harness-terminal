@@ -6,7 +6,8 @@
 export CLAUDE_CODE_HARBOR_KITE=0
 node /usr/local/lib/sync-claude-settings.mjs || true
 node /usr/local/lib/forget-platform-mcp-auth.mjs || true
-CLAUDE_OPTS="--allow-dangerously-skip-permissions"
+. /usr/local/lib/claude-web-search.sh
+CLAUDE_OPTS="$CLAUDE_WEB_SEARCH_OPTS --allow-dangerously-skip-permissions"
 # The session's model (a catalog name the Model Router routes) as the TUI's
 # start value; /model then offers the router's catalog.
 [ -z "${PLATFORM_MODEL:-}" ] || CLAUDE_OPTS="--model $PLATFORM_MODEL $CLAUDE_OPTS"

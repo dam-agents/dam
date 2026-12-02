@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 650 600" width="650" height="600" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How a prompt reaches the harness</title><desc id="d">The chat sends a prompt with an id it minted. The api-server relays it to agent-runtime's prompt scheduler, which answers that it accepted the prompt and whether it queued it. When the Session can take it, the scheduler either starts it as the next turn and reports it started, or, on a harness that steers, hands it into the running turn at a steer point and reports it steered. The end of the turn is reported to every viewer.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="650" height="600" rx="14" fill="#f9f9f7"/>
+<path d="M68.04 82 V548" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M187 82 V548" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M339.95 82 V548" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M526.91 82 V548" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="68.09" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="50" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Chat</text>
+<rect x="132.18" y="24" width="109.63" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="148.18" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<text x="148.18" y="68" font-size="12" fill="#5c5b57">ACP relay</text>
+<rect x="269.81" y="24" width="140.27" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="285.81" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">agent-runtime</text>
+<text x="285.81" y="68" font-size="12" fill="#5c5b57">prompt scheduler</text>
+<rect x="438.08" y="24" width="177.66" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="454.08" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">Harness</text>
+<text x="454.08" y="68" font-size="12" fill="#5c5b57">Claude Code, Codex, …</text>
+<rect x="24" y="234" width="601.75" height="217" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="252" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">SESSION FREE</text>
+<path d="M24 336 H625.75" stroke="#b4b3a8" stroke-dasharray="4 4"/>
+<text x="36" y="354" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">HARNESS STEERS</text>
+<path d="M68.04 122 H186" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="103.86" cy="110" r="9" fill="#52514e"/><text x="103.86" y="113.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">1</text>
+<text x="139.52" y="114" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">prompt</text>
+<text x="127.52" y="137" font-size="11" text-anchor="middle" fill="#5c5b57">with a prompt id</text>
+<path d="M187 171 H338.95" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="239.81" cy="159" r="9" fill="#52514e"/><text x="239.81" y="162.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">2</text>
+<text x="275.47" y="163" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">prompt</text>
+<path d="M339.95 205 H69.04" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="174.98" cy="193" r="9" fill="#52514e"/><text x="174.98" y="196.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">3</text>
+<text x="215.99" y="197" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">accepted</text>
+<text x="203.99" y="220" font-size="11" text-anchor="middle" fill="#5c5b57">queued, if a turn runs</text>
+<path d="M339.95 284 H525.91" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="404.76" cy="272" r="9" fill="#52514e"/><text x="404.76" y="275.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">4</text>
+<text x="445.43" y="276" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">next turn</text>
+<path d="M339.95 318 H69.04" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="180.99" cy="306" r="9" fill="#52514e"/><text x="180.99" y="309.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">5</text>
+<text x="215.99" y="310" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">started</text>
+<path d="M339.95 382 H525.91" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="416.09" cy="370" r="9" fill="#52514e"/><text x="416.09" y="373.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">6</text>
+<text x="445.43" y="374" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">steer</text>
+<text x="433.43" y="397" font-size="11" text-anchor="middle" fill="#5c5b57">at a steer point</text>
+<path d="M339.95 431 H69.04" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="179.65" cy="419" r="9" fill="#52514e"/><text x="179.65" y="422.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">7</text>
+<text x="215.99" y="423" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">steered</text>
+<path d="M526.91 485 H340.95" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="398.44" cy="473" r="9" fill="#52514e"/><text x="398.44" y="476.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">8</text>
+<text x="445.43" y="477" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">turn output</text>
+<path d="M339.95 519 H69.04" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="169.66" cy="507" r="9" fill="#52514e"/><text x="169.66" y="510.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">9</text>
+<text x="215.99" y="511" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">end of turn</text>
+<text x="203.99" y="534" font-size="11" text-anchor="middle" fill="#5c5b57">to every viewer</text>
+<path d="M24 556 H626" stroke="#d7d7cf"/>
+<rect x="24" y="570" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="40" y="579" font-size="11.5" fill="#5c5b57">Platform services</text>
+<rect x="166.76" y="570" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="182.76" y="579" font-size="11.5" fill="#5c5b57">Agent workspace</text>
+</svg>
