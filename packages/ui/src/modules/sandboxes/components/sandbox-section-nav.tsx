@@ -59,7 +59,7 @@ export const SECTIONS: SectionEntry[] = [
     section: "channels",
     title: "Channels",
     description:
-      "Channels let people message this agent from Slack or Telegram.",
+      "Channels let others message this agent.",
   },
   {
     section: "chat-forms",
