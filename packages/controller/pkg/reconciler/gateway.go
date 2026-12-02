@@ -35,6 +35,7 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 	if hibernated {
 		replicas = 0
 	}
+	revisionHistoryLimit := int32(0)
 
 	gatewayName := GatewayName(agentName)
 	labels := map[string]string{
@@ -86,9 +87,10 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 			OwnerReferences: []metav1.OwnerReference{ownerRef},
 		},
 		Spec: appsv1.StatefulSetSpec{
-			Replicas:    &replicas,
-			ServiceName: gatewayName,
-			Selector:    &metav1.LabelSelector{MatchLabels: labels},
+			Replicas:             &replicas,
+			RevisionHistoryLimit: &revisionHistoryLimit,
+			ServiceName:          gatewayName,
+			Selector:             &metav1.LabelSelector{MatchLabels: labels},
 			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
 				Type: appsv1.RollingUpdateStatefulSetStrategyType,
 				RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
