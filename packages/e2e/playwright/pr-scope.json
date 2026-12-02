@@ -36,6 +36,12 @@
     "27-vm-boot-matrix": [
       "packages/vm-runner",
       "packages/controller/pkg/reconciler/vm_*"
+    ],
+    "30-runner-scale-to-zero": [
+      "helm/values-e2e.yaml",
+      "packages/controller/pkg/reconciler/vm_*",
+      "packages/ui/src/modules/agents/lib",
+      "packages/vm-runner"
     ]
   },
   "lanes": {

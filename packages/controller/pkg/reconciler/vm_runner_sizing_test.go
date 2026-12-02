@@ -1191,7 +1191,7 @@ func TestTheRunnerPodIsCreatedWithItsCPULimit(t *testing.T) {
 	r.config.VM.Runner.Resources = &corev1.ResourceRequirements{
 		Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("12")},
 	}
-	require.NoError(t, r.applyRunnerDeployment(context.Background(), testOwner, r.runnerOwnerRef(context.Background()), true))
+	require.NoError(t, r.applyRunnerDeployment(context.Background(), testOwner, r.runnerOwnerRef(context.Background()), true, nil))
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	res := dep.Spec.Template.Spec.Containers[0].Resources
@@ -1213,7 +1213,7 @@ func TestARunnerIsCreatedWithItsCPURequestWithinTheOwnersPool(t *testing.T) {
 	applyUserBudget(t, r, testOwner, apiv1.UserBudgetSpec{CPU: new(resource.MustParse("1"))})
 	r.refreshVMPool(ctx, testOwner)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	res := dep.Spec.Template.Spec.Containers[0].Resources
@@ -1232,7 +1232,7 @@ func TestAMemoryOnlyInstallStillGetsACreationCPUBound(t *testing.T) {
 		Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
 	}
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	limit, ok := dep.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceCPU]
@@ -1251,7 +1251,7 @@ func TestAZeroWarmUpFloorStillGetsACreationCPUBound(t *testing.T) {
 		Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
 	}
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	limit, ok := dep.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceCPU]
@@ -1263,7 +1263,7 @@ func TestAZeroWarmUpFloorStillGetsACreationCPUBound(t *testing.T) {
 func TestTheRunnerCarriesThePriorityClassTheChartGivesIt(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, vmAgentCR())
 	r.config.VM.Runner.PriorityClassName = "platform-vm-runner-priority"
-	require.NoError(t, r.applyRunnerDeployment(context.Background(), testOwner, r.runnerOwnerRef(context.Background()), true))
+	require.NoError(t, r.applyRunnerDeployment(context.Background(), testOwner, r.runnerOwnerRef(context.Background()), true, nil))
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "platform-vm-runner-priority", dep.Spec.Template.Spec.PriorityClassName)

@@ -588,6 +588,18 @@ virtualization:
     # pool cannot be read. It is the install's figure, not the Agent's: no agent
     # has a size of its own, and a runner pod's machines are half the pool.
     machineMemoryMiB: 2048
+    # How long after an owner's last agent activity, with every agent of that
+    # owner asleep and every machine stopped, their runner pod is scaled to
+    # zero. A runner with no machine running holds a pod slot, its requests
+    # and its reserve on a node for nothing. Its claim (every agent's home),
+    # its credentials and its Service stay. The next wake, schedule fire, new
+    # agent or agent delete scales the pod up again; that cold wake costs the
+    # pod's start, a few seconds, plus the images the node it lands on has not
+    # cached. The controller prefers the node the runner last ran on, and
+    # sizes the new pod for the machines it is about to host, so the first
+    # machine waits for no resize. `0` keeps every runner pod up for as long
+    # as its owner exists.
+    idleScaleDown: 48h
   # One gateway pod per owner serves every Agent of that owner, each on
   # ports of its own behind the agent's own gateway Service, so a wake starts
   # no gateway pod. Off: each Agent keeps a gateway pod of its own, which

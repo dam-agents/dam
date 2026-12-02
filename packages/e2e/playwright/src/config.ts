@@ -29,3 +29,9 @@ export const assistantOwnerUser = {
   username: process.env.PLATFORM_E2E_ASSISTANT_OWNER_USERNAME ?? "dammy-owner",
   password: process.env.PLATFORM_E2E_ASSISTANT_PASSWORD ?? "dammy-e2e",
 };
+
+/* UNIT_BOUNDARY_DESCRIPTION: the account 30-runner-scale-to-zero.spec.ts signs in as, which no other spec uses: the controller scales an owner's VM runner to zero only once every Agent of that owner has been asleep for the install's idleScaleDown, so the spec needs an owner whose Agents are its own. */
+export const scaleToZeroUser = {
+  username: process.env.PLATFORM_E2E_SCALE_ZERO_USERNAME ?? "dammy-scale",
+  password: process.env.PLATFORM_E2E_SCALE_ZERO_PASSWORD ?? "dammy-e2e",
+};

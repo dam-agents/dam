@@ -33,6 +33,7 @@ Every other state still halts the roll: a pod the scheduler cannot place, since 
 The node is read through the node read grant the chart adds; an install without it cannot tell a lost node, so a pod stuck terminating halts the roll there.
 A runner whose pod is unchanged is not rolled — unless its runner holds the configured release as one whose machines must reboot onto it, which rolls the pod with a revised template ([below](#hand-offs)) — but labels or owner references that drifted on it are put back without touching the pod.
 A new owner's runner is created at once, since there is nothing of theirs to protect.
+A runner [scaled to zero](vm-runner-scale-to-zero.md) is not rolled either: its next start renders the pod fresh, on the configured release.
 A changed runner also waits for its owner's agents to be idle, since a roll ends the turn an agent is in.
 Before it takes a place in the roll, the controller asks each of the owner's ready machines whether its runtime's status probe says idle, all at once, and an agent that does not answer counts as idle, since a machine the roll reboots comes back: the idle checker never takes a silence that way.
 A runner with a busy agent holds no place, so other owners roll meanwhile, and the next pass offers it again.
