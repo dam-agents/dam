@@ -122,6 +122,11 @@ type AgentReconciler struct {
 	clock              func() time.Time
 	ownerGatewayBudget int
 	ownerProbeClient   *http.Client
+
+	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as when its deletes started finding nothing, and an owner gateway's previous-layout files (by gateway name). Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
+	ownGatewayGone              sync.Map
+	ownerGatewayGone            sync.Map
+	legacyOwnerGatewayFilesGone sync.Map
 }
 
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, cfg *config.Config) *AgentReconciler {
@@ -344,6 +349,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	}
 	ownerGatewayOn := r.ownerGatewayOn(owner)
 	moved := onOwnerGateway && ownerGatewayOn
+	if !moved {
+		r.ownGatewayGone.Delete(name)
+	}
 	ownGateway := func(apply func() error) func() error {
 		if moved {
 			return func() error { return nil }
@@ -914,6 +922,9 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	r.ownerGatewayAnswered.Delete(name)
 	r.ownerGatewayLegacyRevisions.Delete(name)
 	r.ownerGatewayEpochs.Delete(name)
+	r.ownGatewayGone.Delete(name)
+	r.ownerGatewayGone.Delete(owner)
+	r.legacyOwnerGatewayFilesGone.Delete(ownerGatewayName(r.config.ReleaseName, owner))
 
 	r.clearParkedRetry(name)
 	r.memoryWaitWrites.Delete(name)

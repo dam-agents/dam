@@ -110,6 +110,8 @@ import { registerConnectionSecretTool } from "../../modules/connections/mcp-tool
 import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
 import { registerEgressProposalTool } from "../../modules/approvals/mcp-tools.js";
 import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
+import { registerWebSearchTool } from "../../modules/web-search/mcp-tools.js";
+import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
 import type { ChatFormPreferences } from "api-server-api/chat-forms";
 
 function resolveWorkspacePath(input: string): string {
@@ -260,6 +262,7 @@ export interface McpSessionDeps {
   mountInstructions?: string | null;
   secretRequests?: AgentSecretRequests;
   egressProposals?: EgressProposals;
+  webSearch?: AgentWebSearch | null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the tools read an attachment from the Agent's home and ask its runtime about Sessions, so the budget covers a large file's read rather than a bare round trip.
@@ -1959,6 +1962,23 @@ export function createMcpSession(
   if (deps.egressProposals)
     registerEgressProposalTool(server, { proposals: deps.egressProposals });
 
+  if (deps.webSearch)
+    registerWebSearchTool(server, {
+      webSearch: deps.webSearch,
+      sessionId: async () => {
+        const ref = deps.sessionRef;
+        if (!ref) return null;
+        const { sessionId } = await runtimeClient.sessions.byRef.query(
+          { ref },
+          { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
+        );
+        if (sessionId === null)
+          throw new Error("the runtime knows no Session for this reference");
+        return sessionId;
+      },
+      ...(deps.requestSignal ? { requestSignal: deps.requestSignal } : {}),
+    });
+
   if (deps.environments)
     registerEnvironmentTools(server, {
       environments: deps.environments,
@@ -2041,6 +2061,8 @@ export interface MountMcpDeps {
     agentId: string,
   ) => AgentSecretRequests;
   egressProposalsFor?: (owner: string, agentId: string) => EgressProposals;
+  // UNIT_BOUNDARY_DESCRIPTION: the agent's platform search, or null when the agent gets no search tool: its web search control is off. An install with no search key leaves this out.
+  webSearchFor?: (agentId: string) => Promise<AgentWebSearch | null>;
 }
 
 async function mountInstructionsFor(
@@ -2093,6 +2115,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       grantedSatellites,
       environments,
       keptSubAgents,
+      webSearch,
     ] = await Promise.all([
       deps.carriesInspectorRole(verified.owner),
       deps.readsChannelHistory(agentId).catch((err: unknown) => {
@@ -2132,6 +2155,15 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         );
         return false;
       }),
+      Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
+        (err: unknown) => {
+          console.error(
+            `[web-search] could not read ${agentId}'s web search control; serving the session without web_search`,
+            err,
+          );
+          return null;
+        },
+      ),
     ]);
     const sessionRef = c.req.header(SESSION_REF_HEADER);
     const mounts = await mountInstructionsFor(agentId, verified.owner, deps);
@@ -2190,6 +2222,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         egressProposals: deps.egressProposalsFor(verified.owner, agentId),
       }),
       mountInstructions: mounts,
+      webSearch,
       satellites:
         deps.satelliteOps && grantedSatellites.length > 0
           ? {

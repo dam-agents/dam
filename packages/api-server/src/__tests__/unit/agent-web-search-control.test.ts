@@ -1,8 +1,9 @@
-// TEST_OVERVIEW: web search control as an Agent setting. It is off on a new agent, the owner turns it on and off in the agent's settings, and it reaches the controller on the Agent's spec, which renders the gateway from it. A child that an agent with control launches, a sub-agent or an Environment, has a gateway of its own, so it carries the control too. The agent's machine learns of the setting from the PLATFORM_WEB_SEARCH_CONTROL env var, so a harness there stops asking about a search the gateway already asks about.
+// TEST_OVERVIEW: web search control as an Agent setting. It is off on a new agent, the owner turns it on and off in the agent's settings, and it reaches the controller on the Agent's spec, which renders the gateway from it. A child that an agent with control launches, a sub-agent or an Environment, has a gateway of its own, so it carries the control too. The agent's machine learns of the setting from the PLATFORM_WEB_SEARCH_CONTROL env var, so a harness there stops asking about a search the gateway already asks about, and on an install with a search key from PLATFORM_WEB_SEARCH_TOOL, so a harness there starts without its built-in search.
 import { describe, expect, it } from "vitest";
 import {
   createBuiltinContributions,
   WEB_SEARCH_CONTROL_ENV,
+  WEB_SEARCH_TOOL_ENV,
 } from "../../modules/runtime-delivery/services/builtin-contributions.js";
 import { createWebSearchGatePorts } from "../../modules/web-search/compose.js";
 import { stubAgentsService } from "../helpers/agents-service-stub.js";
@@ -50,30 +51,45 @@ describe("an agent's web search control", () => {
     },
   );
 
-  // TEST_SCENARIO: an agent with control on gets PLATFORM_WEB_SEARCH_CONTROL=1 in the env of every harness, and an agent with control off gets no such variable, so its harness asks about a search as before.
+  // TEST_SCENARIO: an agent with control on gets PLATFORM_WEB_SEARCH_CONTROL=1 in the env of every harness, and an agent with control off gets no such variable, so its harness asks about a search as before. On an install with a search key, the agent with control on also gets PLATFORM_WEB_SEARCH_TOOL=1, so its harness starts without a built-in search; the key alone, with control off, changes nothing.
   it.each([
     [
       true,
+      false,
       [{ kind: "env", name: "PLATFORM_WEB_SEARCH_CONTROL", placeholder: "1" }],
     ],
-    [false, []],
-  ])("with control %s the machine's env carries %j", (control, env) => {
-    const builtin = createBuiltinContributions({
-      harnessServerUrl: "http://harness:4001",
-      telemetryEnv: () => [],
-    });
-    expect(
-      builtin
-        .for("agent-1", {
-          agentName: null,
-          webSearchControl: control,
-          sharedKnowledgeBases: false,
-          harnesses: [],
-        })
-        .filter((c) => c.kind === "env"),
-    ).toEqual(env);
-    expect(WEB_SEARCH_CONTROL_ENV).toBe("PLATFORM_WEB_SEARCH_CONTROL");
-  });
+    [
+      true,
+      true,
+      [
+        { kind: "env", name: "PLATFORM_WEB_SEARCH_CONTROL", placeholder: "1" },
+        { kind: "env", name: "PLATFORM_WEB_SEARCH_TOOL", placeholder: "1" },
+      ],
+    ],
+    [false, false, []],
+    [false, true, []],
+  ])(
+    "with control %s and a search key %s the machine's env carries %j",
+    (control, platformWebSearch, env) => {
+      const builtin = createBuiltinContributions({
+        harnessServerUrl: "http://harness:4001",
+        telemetryEnv: () => [],
+        platformWebSearch,
+      });
+      expect(
+        builtin
+          .for("agent-1", {
+            agentName: null,
+            webSearchControl: control,
+            sharedKnowledgeBases: false,
+            harnesses: [],
+          })
+          .filter((c) => c.kind === "env"),
+      ).toEqual(env);
+      expect(WEB_SEARCH_CONTROL_ENV).toBe("PLATFORM_WEB_SEARCH_CONTROL");
+      expect(WEB_SEARCH_TOOL_ENV).toBe("PLATFORM_WEB_SEARCH_TOOL");
+    },
+  );
 
   // TEST_SCENARIO: the switch changes what the state builder reads, so each turn of it pushes the agent's runtime state, and a running harness restarts on the new env without a pod roll.
   it.each([true, false])(

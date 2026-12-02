@@ -45,6 +45,7 @@ function makeService(rows: PendingApprovalRow[]) {
     findActivePendingWebSearch: async () => null,
     findActivePendingMcpToolCall: async () => null,
     consumeAllowOnce: async () => null,
+    consumeDenyOnce: async () => null,
     listPendingForOwner: async () => rows,
     listPendingForInstance: async () => rows,
     resolvePending: async (id, verdict, decidedBy) => {

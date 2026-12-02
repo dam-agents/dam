@@ -222,6 +222,7 @@ export function childRulesGroupCopy(
 export function approvalReason(approval: ApprovalView): string | null {
   return match(approval.payload)
     .with({ kind: "egress_proposal" }, (payload) => payload.reason)
+    .with({ kind: "web_search", platform: true }, () => null)
     .with({ kind: "web_search" }, () => WEB_SEARCH_FOLLOW_UP_NOTE)
     .with({ kind: "mcp_tool_call" }, () => MCP_TOOL_CALL_ONCE_NOTE)
     .otherwise(() => null);

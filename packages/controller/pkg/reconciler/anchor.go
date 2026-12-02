@@ -172,6 +172,8 @@ func (r *AgentReconciler) deleteByAnchor(ctx context.Context, name string) error
 		return fmt.Errorf("deleting the anchor of %s: %w", name, err)
 	}
 	r.forgetAgent(name)
+	r.ownerGatewayGone.Delete(owner)
+	r.legacyOwnerGatewayFilesGone.Delete(ownerGatewayName(r.config.ReleaseName, owner))
 	slog.Info("deleted agent cleanup: anchor removed", "agent", name, "owner", owner, "incarnation", incarnation)
 	return nil
 }
@@ -187,6 +189,7 @@ func (r *AgentReconciler) forgetAgent(name string) {
 	r.ownerGatewayAnswered.Delete(name)
 	r.ownerGatewayLegacyRevisions.Delete(name)
 	r.ownerGatewayEpochs.Delete(name)
+	r.ownGatewayGone.Delete(name)
 	r.clearParkedRetry(name)
 	r.memoryWaitWrites.Delete(name)
 	unresolvedGrants.forget(name)

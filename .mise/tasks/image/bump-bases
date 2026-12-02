@@ -1,33 +1,47 @@
 #!/usr/bin/env -S usage bash
-#MISE description="Re-pin every image:pack base (a tag@digest base_image_* var in the root config) to the digest its tag names now"
+#MISE description="Re-pin every tag@digest image pin (the image:pack bases' base_image_* vars in the root config, the chart's runtime images in helm/values.yaml) to the digest its tag names now"
 #USAGE flag "--check" help="Change nothing: print each stale pin as '<var> <tag> <pinned> <current>' and exit 1 if there is one"
 # The images image:pack builds take their base by tag and digest, so an image's
 # source sha names its whole content and image:resolve can reuse it. Base
 # updates therefore land as commits: this task writes them, and security.yml,
 # in CI/CD's nightly run, checks for them with --check. A base pinned by tag
 # alone is left as it is.
+# A chart image pinned by tag and digest (the HI postgres and valkey) moves the
+# same way, so its pods roll onto the new build instead of keeping the one each
+# node pulled first. Its var is its path in the values.
 #
-# By path too, with crane on PATH.
+# By path too, with crane on PATH and yq for the values.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
 cfg=.mise/config.toml
+values=helm/values.yaml
 pin_re='^(base_image_[a-z0-9_]+) = "([a-z0-9.-]+\.[a-z]+/[a-z0-9/._-]+:[A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})"$'
+ref_re='^([a-z0-9.-]+\.[a-z]+/[a-z0-9/._-]+:[A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})$'
 # Nothing is printed or written until every tag resolved, so a registry error
 # never reads as a partial list.
 stale=()
+check() {
+  local current
+  current="$(crane digest "$3")"
+  [ "$current" = "$4" ] || stale+=("$2 $3 $4 $current $1")
+}
 while IFS= read -r line; do
   [[ "$line" =~ $pin_re ]] || continue
-  var="${BASH_REMATCH[1]}" tag="${BASH_REMATCH[2]}" pinned="${BASH_REMATCH[3]}"
-  current="$(crane digest "$tag")"
-  [ "$current" = "$pinned" ] || stale+=("$var $tag $pinned $current")
+  check "$cfg" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
 done < "$cfg"
+# Captured first: a yq failure in a process substitution would read as no pins.
+refs="$(yq -r '.. | select(tag == "!!str" and test("@sha256:")) | (path | join(".")) + "\t" + .' "$values")"
+while IFS=$'\t' read -r var ref; do
+  [[ "$ref" =~ $ref_re ]] || continue
+  check "$values" "$var" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+done <<< "$refs"
 for s in ${stale[@]+"${stale[@]}"}; do
-  read -r var tag pinned current <<< "$s"
+  read -r var tag pinned current file <<< "$s"
   if [ "${usage_check:-false}" = true ]; then
-    echo "$s"
+    echo "$var $tag $pinned $current"
   else
-    sed -i.bak "s|^$var = \"$tag@$pinned\"$|$var = \"$tag@$current\"|" "$cfg" && rm -f "$cfg.bak"
+    sed -i.bak "s|$tag@$pinned|$tag@$current|" "$file" && rm -f "$file.bak"
     echo "$var: $tag -> $current"
   fi
 done

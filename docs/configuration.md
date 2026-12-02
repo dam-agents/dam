@@ -299,6 +299,22 @@ In a direct chat the instance answers every message; in a group it answers messa
 Every turn runs under the instance's own credentials, and `/unbind` in the chat disconnects it (the owner can also disconnect it from the web UI).
 Messages in unconnected group chats are ignored.
 
+## Web search
+
+An agent with Web search control on can search the web through the platform's own `web_search` tool, which the api-server runs on one search key for the whole install.
+The search provider is [Tavily](https://tavily.com).
+
+1. Create an API key in the Tavily dashboard.
+2. Deploy with the key: `--set=apiServer.webSearch.apiKey=<key>`.
+
+The key stays in the api-server: no agent machine holds it.
+The query text of each search that the agent's rule or its owner allowed goes to Tavily, and nothing else does.
+With no key, no agent gets the tool, and Web search control holds only the searches described in [Web search control](architecture/web-search-control.md).
+
+Each search is written to spend at `apiServer.webSearch.pricePerSearch` dollars.
+The default, `0.008`, is Tavily's public pay-as-you-go price of one basic search; set your plan's price per credit, or `0` to record the searches at no cost.
+The key has no quota per user: the searches count toward the owner's spend, and a spend limit does not stop a search.
+
 ## Development mode
 
 ```sh
