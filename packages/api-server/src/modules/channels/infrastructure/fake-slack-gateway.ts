@@ -604,6 +604,8 @@ export function createFakeSlackGateway(): FakeSlackGateway {
         command,
         async (response) => {
           ackText = response?.text ?? "";
+          if (response?.blocks)
+            commandMessage = { text: response.text, blocks: response.blocks };
         },
         async (text, blocks) => {
           if (blocks) {

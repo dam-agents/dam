@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-01
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -19,39 +19,12 @@ Three rules carry the security model:
 
 Workspace contents are explicitly outside the trust boundary — see the security note on [persistence](persistence.md).
 
-## Diagram
+## Trust boundaries and identities
 
-```mermaid
-flowchart LR
-  browser[browser]
-
-  subgraph platform[Platform plane]
-    api-server
-    controller
-    keycloak[Keycloak]
-  end
-
-  subgraph machine[Machine]
-    agent-runtime
-  end
-
-  subgraph gatewaypod[Gateway pod]
-    envoy[Envoy]
-  end
-
-  external[external services]
-
-  browser -->|user JWT| api-server
-  api-server -->|JWKS validate| keycloak
-
-  api-server -->|write K8s Secrets<br/>agent-platform.ai/owner=sub| gatewaypod
-  controller -->|render bootstrap + leaf cert<br/>list owner Secrets| gatewaypod
-  controller -->|render the machine on its runner<br/>+ the gateway + per-pair NetworkPolicies<br/>+ harness/ext-authz AuthorizationPolicies| machine
-
-  agent-runtime -->|every name resolves to<br/>&lt;agent&gt;-gateway| envoy
-  envoy -->|ext_authz Check| api-server
-  envoy -->|inject credentials| external
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/trust-and-identities.dark.svg">
+  <img src="../diagrams/trust-and-identities.light.svg" alt="The trust zones: people outside, the trusted platform, the gateway pod holding one owner's Secrets, the runner pod holding none, and the identity each call carries">
+</picture>
 
 The credential boundary is the gateway pod: K8s Secrets are mounted there alone, and the machine has no route to a host of its own choosing other than through its gateway.
 Enforcement is layered:

@@ -405,22 +405,6 @@ export function channelBlockLinkButtons(
   return found(blocks);
 }
 
-export function channelBlockInteractive(
-  blocks: readonly ChannelBlock[],
-): string[] {
-  const found = (node: unknown): string[] => {
-    if (Array.isArray(node)) return node.flatMap(found);
-    if (!isRecord(node)) return [];
-    if (isButton(node) && !isLinkButton(node))
-      return [`the button "${textOf(node.text)}"`];
-    return [
-      ...(isField(node) ? [`a "${String(node.type)}" element`] : []),
-      ...Object.values(node).flatMap(found),
-    ];
-  };
-  return found(blocks);
-}
-
 function nestedBlocks(block: Json): unknown[] {
   switch (block.type) {
     case "layout":

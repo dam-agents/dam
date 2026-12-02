@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-12-01
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -8,6 +8,11 @@ The credential gateway is the Envoy proxy in each Agent's gateway pod, or, for a
 This page owns the mechanics of that path — how a host gets an intercepting chain, how credentials are injected, how requests are signed, and what keeps the gateway bootable when a Secret goes bad.
 The trust model it enforces — who holds credentials, the machine and mesh boundaries, and the ext_authz HITL gate every forwarded request passes — lives on [security-and-credentials](security-and-credentials.md).
 Model calls reach it through the agent-side [Model Router](harness-config.md#the-model-router), which sends each call with the target Connection's placeholder in the header the Connection claims here and holds no credential.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/credential-injection.dark.svg">
+  <img src="../diagrams/credential-injection.light.svg" alt="A request leaves the machine with a placeholder; the gateway ends its TLS, asks the api-server whether it may go, adds the real credential from the Secret mounted on the gateway pod, and forwards it">
+</picture>
 
 ## Envoy credential injection
 

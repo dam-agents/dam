@@ -1,6 +1,6 @@
 # Platform topology
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -10,30 +10,10 @@ The controller and api-server never talk to each other directly — they coordin
 
 ## Diagram
 
-```mermaid
-flowchart LR
-  browser[browser]
-  api-server[api-server]
-  controller[controller]
-  subgraph runner[vm-runner pod]
-    agent-runtime[agent-runtime machine]
-  end
-  gateway[gateway pod]
-  k8s-api[(K8s API)]
-  store[(Agent Store)]
-
-  browser -->|HTTP + WS: tRPC, ACP| api-server
-  api-server -->|ACP relay / WS| agent-runtime
-  api-server -->|tRPC proxy| agent-runtime
-  agent-runtime -->|hello / MCP| api-server
-  agent-runtime -->|HTTPS_PROXY| gateway
-  gateway -->|ext_authz Check| api-server
-  api-server -->|write definitions, budgets| store
-  api-server -->|REST| k8s-api
-  controller -->|rows + change feed| store
-  controller -->|render| k8s-api
-  controller -->|machine API| runner
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/overview.dark.svg">
+  <img src="../diagrams/overview.light.svg" alt="The api-server, the controller, the gateway pod and the agent machine on its VM runner, and the calls between them">
+</picture>
 
 ## Components
 
@@ -156,6 +136,9 @@ Its responsibilities are:
   A bundle file colliding with an existing directory rejects the import before workspace changes, naming the paths.
   Merging is not transactional against concurrent workspace writes or I/O failures.
   One import per agent at a time; a boot sweeper reclaims staging dirs orphaned by crashes (see [persistence](persistence.md)).
+- Accept a raw file upload on the harness port — one file, the request body itself, from a chat attachment or the Files panel.
+  It is streamed into a staging directory on the agent's disk and renamed into its path, so a file of gigabytes is never held in memory, base64-encoded or sent as one relay message.
+  The cap is 5 GiB, the same as a folder import; a file over it, larger than the free disk, or already at the path without overwrite is refused before the body is read, and a body cut short leaves only staging the boot sweeper reclaims.
 - Answer its health check (what makes the Agent Ready) once its channels are composed; the pod service, the default harness, image-skill reconcile, sshd and [display stack](browser-panel.md#the-display) start after it or on first use.
 - Keep the agent alive under memory pressure and recover from it: near the machine's own memory, SIGKILL the largest tool process under the harness, sparing the harness and any conversation process its manifest names, so the agent is not OOM-killed whole; when the harness stays up but answers that it lost a session, as after its conversation process died, load the session back into the harness on its next prompt; and mark each running turn on the agent's disk so the next boot resumes a turn an out-of-memory kill or eviction cut short.
   See [agent-lifecycle](agent-lifecycle.md).
@@ -231,6 +214,16 @@ An Agent's chat also reaches the Agent's settings and its skills, schedules and 
 
 ## Protocols
 
+The install has two doors to the outside: people and tools reach the api-server, and an agent reaches the internet only through its gateway.
+Nothing outside calls into the install: the api-server opens its own connections to Slack and Telegram, and satellites poll it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/integrations.dark.svg">
+  <img src="../diagrams/integrations.light.svg" alt="The two doors: the browser, the CLI and satellites call the api-server, which opens its own connections to Slack, Telegram and token endpoints; the agent machine reaches model providers, GitHub, MCP servers and S3 storage only through its gateway">
+</picture>
+
+The table lists every edge.
+
 | Edge                                                                                        | Protocol                           | Purpose                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ui → api-server (`<rel>-apiserver`)                                                         | tRPC over WebSocket                | Resource CRUD, permission flows, terms acceptance, and the live-events subscription (server-pushed cache invalidation)                                                                                                                                                                                                                                                                                          |
@@ -245,6 +238,7 @@ An Agent's chat also reaches the Agent's settings and its skills, schedules and 
 | api-server → agent-runtime                                                                  | HTTP (tRPC, direct)                | A channel worker writing an inbound attachment into the workspace. Not the proxy: no bearer, so the runner's NetworkPolicy is the whole gate, and a woken agent becomes a precondition for building that turn's prompt                                                                                                                                                                                          |
 | api-server → agent-runtime                                                                  | HTTP (status read)                 | Passive read of the runtime's status surface for session-reported background work; never wakes an agent or defers hibernation                                                                                                                                                                                                                                                                                   |
 | ui → api-server → agent-runtime, cli → api-server → agent-runtime                           | HTTP (multipart, streamed)         | Bundled file import (UI bulk, CLI `dam import`)                                                                                                                                                                                                                                                                                                                                                                 |
+| ui → api-server → agent-runtime                                                             | HTTP (raw body, streamed)          | One file from a chat attachment or the Files panel, up to 5 GiB, admitted as the runtime's `files.upload` is. An agent whose runtime predates it answers 404, and the UI then sends a file of up to 50 MB over the tRPC relay as before                                                                                                                                                                         |
 | agent-runtime → api-server (`<rel>-apiserver-harness`, via paired gateway → Istio waypoint) | HTTP                               | MCP tool access, runtime-channel `hello`, and the knowledge-base publish handshake — the runtime requests a publish (work order out) and reports completion                                                                                                                                                                                                                                                     |
 | agent-runtime → object store (via paired gateway)                                           | HTTPS (presigned PUT)              | Knowledge-base snapshot uploads. The agent holds no object-store credential: it can only write the specific keys the api-server signed for it, and only until those links expire                                                                                                                                                                                                                                |
 | gateway → api-server (`<rel>-extauthz-<id>`)                                                | gRPC                               | HITL ext_authz Check; the per-agent Service names the Agent, admitted from the agent namespace                                                                                                                                                                                                                                                                                                                  |

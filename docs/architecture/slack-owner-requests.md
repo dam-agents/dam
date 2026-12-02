@@ -27,7 +27,7 @@ A running agent keeps its prompt wait until it next starts or wakes, because the
 
 An **addressed Slack turn** is a turn that a person's message started and that shows the working status: a mention, a message in a DM, a whisper thread in a DM, or the nudge after an undelivered reply to such a turn.
 There, a person can end the wait with the "Don't wait" button on the thread's line, in every workspace, whether or not Slack shows its own Stop.
-Ambient rounds, replies in an agent's own thread, a whisper sent with its message, and turns that a bot, an app or an agent started are not addressed: nobody there can end a wait, so their requests keep the refusal of [channel turns](channel-turns.md).
+Ambient rounds, replies in an agent's own thread, and turns that a bot, an app or an agent started are not addressed: nobody there can end a wait, so their requests keep the refusal of [channel turns](channel-turns.md).
 
 Turn attendance counts three things per agent, across api-server replicas: every open channel turn with its kind (Slack, Telegram or an artifact's viewer), the addressed Slack turns, and the Slack turns whose person pressed "Don't wait".
 A press moves its turn from the addressed count to the released count, and the move is confirmed before the release goes out, so the agent's next request already finds the turn released.
