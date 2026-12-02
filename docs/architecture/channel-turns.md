@@ -107,6 +107,7 @@ When a call does not name its thread and two turns run at once, the worker refus
 An in-app artifact link in a post becomes the artifact's share URL, and a private artifact's link is refused.
 
 On Slack an Agent posts only into conversations bound to it, and answers the turn in front of it in its own channel.
+Elsewhere, a post waits for the owner's approval ([slack-outbound-reach](slack-outbound-reach.md)).
 It may open a DM only with its owner, the person in a bound 1:1 DM, or a member of a bound channel.
 On Telegram it posts only to the chats bound to it.
 
@@ -114,8 +115,7 @@ On Telegram it posts only to the chats bound to it.
 
 Every post the bot makes ends with an **Agent Footer**: a link to the Agent's [Public Agent Page](public-agent-page.md), carrying the Agent id and, on a reply, the session.
 The URL is the wire format: the platform reads the Agent and session back from it.
-The label is presentation, so it can change freely, and nothing parses it.
-Keeping the two apart is an invariant: a reworded label must never unname an Agent in history.
+Nothing parses the label, so a reworded label never unnames an Agent in history.
 
 An Agent's owner deletes one of its posts with `/dam delete <message link>`, confirmed in a Slack dialog.
 The platform reads the footer back to check the post is the Agent's, deletes the text and its files, and tells the reply's session.

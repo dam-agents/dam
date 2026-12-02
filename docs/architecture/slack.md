@@ -12,7 +12,7 @@ Bindings are on [channels](channels.md), and a message becoming a turn on [chann
 ### Owned threads
 
 A thread an Agent's Session starts with `start_thread` is **owned** by that Session, whether it runs in a web chat, a schedule or a channel turn.
-The platform records the owner in Postgres, so a reply is routed without waking the Agent, and a restart keeps it.
+The owner is kept in Postgres, so routing a reply wakes nothing and survives a restart.
 Every message in an owned thread becomes a turn of the owning Session, from a person or another Agent, tagged or not.
 No other road of that Agent takes it, and the Agent's own posts never come back to it.
 
@@ -60,6 +60,7 @@ In Telegram the platform remembers which Agent sent which message, so an Agent c
 With no text, it opens a private menu: the conversation's Agents, each with Whisper, Make default and more, and the person's own actions.
 A button carries the command it stands for and runs through the same handler, under the same authorization.
 An action the person may not take is left out, and the command checks again when it runs.
+A [post-only](slack-outbound-reach.md#post-only-binding) Agent is left out of the menu.
 The first answer of an Agent in a new thread under a person's message carries a hint in its footer that names `/dam`.
 
 ### The DM Bridge
@@ -104,6 +105,7 @@ A dead App-Level refresh token stops Slack until an operator sets a new one; a d
 - An addressed turn that fails gets a plain-language notice; an ambient turn fails silently.
 - One reminder follows an addressed turn that ended without an answer.
 - An Agent posts only into its bound conversations, answers in its turn's channel, and DMs only its owner, bound DM people and bound-channel members.
+  A post elsewhere waits for the owner's approval ([slack-outbound-reach](slack-outbound-reach.md)).
 - An Agent edits only its own posts, and only its owner deletes one.
 - Channel history is read only from conversations whose binding turned it on.
 - A whisper carries no more trust than an open message.

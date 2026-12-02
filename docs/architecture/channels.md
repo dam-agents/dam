@@ -35,6 +35,7 @@ A binding is the Agent, the Slack workspace and the conversation together, and i
 A Slack conversation is a channel, a group DM or a 1:1 DM; all three bind the same way.
 A binding also names the **profile** its turns run on, chosen when it is made ([harness-config](harness-config.md)).
 Deleting an Agent releases all its bindings; a disconnect releases one.
+A Slack binding can also be **post-only**: nobody there reaches the Agent ([slack-outbound-reach](slack-outbound-reach.md)).
 
 A Telegram chat binds to exactly one Agent, forum topics included.
 
@@ -127,7 +128,7 @@ A platform notice that reaches nobody in Slack goes to each private chat the own
 
 - Anyone the messenger admits to a bound conversation can drive its Agent; the binding is the consent.
 - No turn resolves a sender's platform identity, and an identity link never admits a turn.
-- An Agent posts in Slack only to conversations bound to it, apart from answering the turn in front of it.
+- An Agent posts in Slack only to conversations bound to it, apart from answering the turn in front of it and a post its owner approved ([slack-outbound-reach](slack-outbound-reach.md)).
 - A conversation holds an Agent at most once, and a Telegram chat holds one Agent.
 - Releasing the default never promotes another Agent.
 - An Agent's own post never starts a turn for that Agent.
