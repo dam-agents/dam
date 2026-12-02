@@ -19,7 +19,7 @@ export const agentsKeys = {
   listWithChannels: () => [...agentsKeys.root, "list-with-channels"] as const,
 };
 
-export interface AgentsData {
+interface AgentsData {
   list: readonly AgentView[];
   shared: readonly AgentView[];
 }

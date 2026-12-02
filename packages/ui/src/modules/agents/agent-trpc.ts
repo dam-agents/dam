@@ -2,27 +2,29 @@ import {
   createTRPCClient,
   createWSClient,
   httpBatchLink,
-  type TRPCWebSocketClient,
   wsLink,
 } from "@trpc/client";
 import type { AppRouter } from "agent-runtime-api";
 
 import { getAccessToken } from "../../auth.js";
-import { queryClient } from "../../query-client.js";
 import { useStore } from "../../store.js";
-import { type AgentsData, agentsKeys } from "./api/queries.js";
+import type { AgentState } from "../../types.js";
+import { cachedAgent } from "./api/queries.js";
 import { isAccessRevokedClose } from "./lib/access-revoked.js";
 import { relayBackoff } from "./lib/relay-backoff.js";
 
 const IDLE_CLOSE_MS = 30_000;
 
-type AgentTrpcClient = ReturnType<typeof createTRPCClient<AppRouter>>;
+/* UNIT_BOUNDARY_DESCRIPTION: the states in which the browser shows an Agent
+ * coming up, as `useOperableState` reads them. The relay is retried quickly
+ * only in these, so an Agent that is down for any other reason keeps the slow
+ * backoff that #4219 added. */
+const AGENT_COMING_UP: ReadonlySet<AgentState> = new Set([
+  "starting",
+  "preparing_workspace",
+]);
 
-interface AgentRelay {
-  client: AgentTrpcClient;
-  wsClient: TRPCWebSocketClient;
-  backoff: ReturnType<typeof relayBackoff>;
-}
+type AgentTrpcClient = ReturnType<typeof createTRPCClient<AppRouter>>;
 
 function isAbnormalClose(code: number | undefined): boolean {
   return code !== undefined && code !== 1000 && code !== 1005;
@@ -37,8 +39,12 @@ async function agentTrpcUrl(agentId: string): Promise<string> {
   );
 }
 
-function createAgentTrpc(agentId: string): AgentRelay {
-  const backoff = relayBackoff();
+function createAgentTrpc(agentId: string): AgentTrpcClient {
+  const waking = () => {
+    const state = cachedAgent(agentId)?.state;
+    return state !== undefined && AGENT_COMING_UP.has(state);
+  };
+  const backoff = relayBackoff({ waking });
   const wsClient = createWSClient({
     url: () => agentTrpcUrl(agentId),
     lazy: { enabled: true, closeMs: IDLE_CLOSE_MS },
@@ -52,65 +58,25 @@ function createAgentTrpc(agentId: string): AgentRelay {
     onClose: (cause) => {
       backoff.onClose();
       if (isAccessRevokedClose(cause?.code)) {
-        forgetAgentRelay(agentId, wsClient);
+        forgetAgentTrpc(agentId, client);
         queueMicrotask(() => void wsClient.close());
         return;
       }
-      if (
-        isAbnormalClose(cause?.code) &&
-        relays.get(agentId)?.wsClient === wsClient
-      )
+      if (isAbnormalClose(cause?.code))
         useStore.getState().markAgentUnreachable(agentId);
     },
   });
   const client = createTRPCClient<AppRouter>({
     links: [wsLink({ client: wsClient })],
   });
-  return { client, wsClient, backoff };
+  return client;
 }
 
-function forgetAgentRelay(
-  agentId: string,
-  wsClient: TRPCWebSocketClient,
-): void {
-  if (relays.get(agentId)?.wsClient === wsClient) relays.delete(agentId);
+function forgetAgentTrpc(agentId: string, client: AgentTrpcClient): void {
+  if (clients.get(agentId) === client) clients.delete(agentId);
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: an agent whose relay backs off while the agent is
- * unreachable reconnects as soon as the browser learns it runs. The
- * @trpc/client in use has no way to cut a pending retry delay: a closed socket
- * is retried after `retryDelayMs`, and every request waits on that sleep. So
- * the relay is closed and dropped here, and the next request builds a client
- * with a fresh backoff that connects at once. The agents list is where the
- * browser learns the agent runs, and it learns it before it renders, so a
- * watch opened in the same update already finds the new relay. */
-function reconnectAgentTrpc(agentId: string): void {
-  const relay = relays.get(agentId);
-  if (!relay?.backoff.inBackoff()) return;
-  relays.delete(agentId);
-  void relay.wsClient.close();
-}
-
-let watchingWakes = false;
-
-function watchAgentWakes(): void {
-  if (watchingWakes) return;
-  watchingWakes = true;
-  let running: ReadonlySet<string> = new Set();
-  queryClient.getQueryCache().subscribe((event) => {
-    if (event.query.queryKey[0] !== agentsKeys.root[0]) return;
-    const data = event.query.state.data as AgentsData | undefined;
-    const next = new Set(
-      [...(data?.list ?? []), ...(data?.shared ?? [])]
-        .filter((agent) => agent.state === "running")
-        .map((agent) => agent.id),
-    );
-    for (const id of next) if (!running.has(id)) reconnectAgentTrpc(id);
-    running = next;
-  });
-}
-
-const relays = new Map<string, AgentRelay>();
+const clients = new Map<string, AgentTrpcClient>();
 const httpClients = new Map<string, AgentTrpcClient>();
 
 export function agentTrpcHttp(agentId: string): AgentTrpcClient {
@@ -132,11 +98,10 @@ export function agentTrpcHttp(agentId: string): AgentTrpcClient {
 }
 
 export function agentTrpc(agentId: string): AgentTrpcClient {
-  let relay = relays.get(agentId);
-  if (!relay) {
-    relay = createAgentTrpc(agentId);
-    relays.set(agentId, relay);
-    watchAgentWakes();
+  let client = clients.get(agentId);
+  if (!client) {
+    client = createAgentTrpc(agentId);
+    clients.set(agentId, client);
   }
-  return relay.client;
+  return client;
 }
