@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -181,11 +182,21 @@ func (r *AgentReconciler) dropRunnerPresize(ctx context.Context, owner string) {
 		return
 	}
 	shrunk := dep.DeepCopy()
-	// UNIT_BOUNDARY_DESCRIPTION: the limit is the owner's pool as it reads now, not the one the pod was sized against: where the install sets no memory request the floor is that limit, so a pool lowered since the wake is what lets the pod fit.
-	if pool, err := r.vmPoolOf(ctx, owner); err == nil && pool.memory != nil {
+	// UNIT_BOUNDARY_DESCRIPTION: the limit is the owner's pool as it reads now, or the install's where the owner sets none, not the one the pod was sized against: where the install sets no memory request the floor is that limit, so a pool lowered since the wake is what lets the pod fit.
+	pool, err := r.vmPoolOf(ctx, owner)
+	if err != nil {
+		return
+	}
+	limit := pool.memory
+	if limit == nil && r.config.VM.Runner.Resources != nil {
+		if q, ok := r.config.VM.Runner.Resources.Limits[corev1.ResourceMemory]; ok {
+			limit = &q
+		}
+	}
+	if limit != nil {
 		for i := range shrunk.Spec.Template.Spec.Containers {
 			if c := &shrunk.Spec.Template.Spec.Containers[i]; c.Name == vmRunnerComponent && c.Resources.Limits != nil {
-				c.Resources.Limits[corev1.ResourceMemory] = *pool.memory
+				c.Resources.Limits[corev1.ResourceMemory] = *limit
 			}
 		}
 	}
@@ -202,4 +213,48 @@ func (r *AgentReconciler) dropRunnerPresize(ctx context.Context, owner string) {
 		r.runnerDeploys.Mutation(updated)
 	}
 	slog.Info("vm runner: no node has room for the pre-sized runner pod, it starts at the install's request instead", "owner", owner)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the pods a runner still had when it was scaled up from zero, by identity, under the Deployment it was. The Deployment deletes such a pod only after the scale-up is written, and the runner inside takes work until it is signalled, so the Deployment's ready count can name it while it is about to stop; a template the wake left unchanged keeps it in the very ReplicaSet the Deployment counts as current. Identity is the one thing a replacement never shares.
+type runnerWake struct {
+	deployment types.UID
+	retired    map[types.UID]bool
+}
+
+func (r *AgentReconciler) fenceRetiredRunnerPods(owner string, deployment types.UID, pods []corev1.Pod) {
+	retired := map[types.UID]bool{}
+	for i := range pods {
+		if pods[i].Status.Phase != corev1.PodSucceeded && pods[i].Status.Phase != corev1.PodFailed {
+			retired[pods[i].UID] = true
+		}
+	}
+	if len(retired) == 0 {
+		r.runnerWakes.Delete(owner)
+		return
+	}
+	r.runnerWakes.Store(owner, runnerWake{deployment: deployment, retired: retired})
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a runner the controller scaled up from zero has a ready pod that is not one it had before, so no start is sent to a pod about to stop. A runner of another identity — deleted and created again since — owes nothing to the fence, and the fence goes once a new pod is ready.
+func (r *AgentReconciler) runnerPastWake(ctx context.Context, owner string, dep *appsv1.Deployment) bool {
+	held, ok := r.runnerWakes.Load(owner)
+	if !ok {
+		return true
+	}
+	wake := held.(runnerWake)
+	if wake.deployment != dep.UID {
+		r.runnerWakes.Delete(owner)
+		return true
+	}
+	pods, err := r.runnerPods(ctx, owner, true)
+	if err != nil {
+		return false
+	}
+	for i := range pods {
+		if pods[i].DeletionTimestamp == nil && !wake.retired[pods[i].UID] && isPodReady(pods[i]) {
+			r.runnerWakes.Delete(owner)
+			return true
+		}
+	}
+	return false
 }

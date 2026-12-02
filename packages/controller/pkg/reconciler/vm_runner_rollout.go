@@ -220,6 +220,10 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 
 // UNIT_BOUNDARY_DESCRIPTION: a runner that was scaled to zero has no pod to reboot, so the next start writes the pod the controller renders now, at once and outside the roll's width: the machines it will boot are not running, so no turn is ended and no owner waits for a place. The annotations of a roll, a hand-off or a scale-down describe a pod that no longer exists and are dropped; the rest of the Deployment's own state stays. The node it last ran on is preferred and the pod is sized for the demand, so the wake neither pulls the image cache again nor waits for a resize. Writing the rendered image also means the new pod boots the configured release, which is why no hand-off follows it.
 func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string, rendered, existing *appsv1.Deployment, hash string, up runnerDemand) error {
+	retired, err := r.runnerPods(ctx, owner, false)
+	if err != nil {
+		return fmt.Errorf("listing the pods a scaled-down runner may still have: %w", err)
+	}
 	// UNIT_BOUNDARY_DESCRIPTION: a conflict retries the roll with the rendered Deployment, which it hashes again, so the size and node written here go on a copy.
 	dep := rendered.DeepCopy()
 	dep.Annotations = map[string]string{}
@@ -242,7 +246,7 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 		r.runnerDeploys.Mutation(updated)
 	}
 	r.resetRunnerRollView()
-	r.runnerWakes.Store(owner, updated.Generation)
+	r.fenceRetiredRunnerPods(owner, updated.UID, retired)
 	slog.Info("vm runner: scaling the owner's runner up from zero", "owner", owner, "node", existing.Annotations[annRunnerLastNode], "machines", up.memoryMiB)
 	return nil
 }

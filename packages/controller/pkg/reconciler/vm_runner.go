@@ -215,13 +215,8 @@ func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string, up *ru
 		return client, false, depErr
 	}
 	ready := depErr == nil && dep.Status.ReadyReplicas > 0
-	// UNIT_BOUNDARY_DESCRIPTION: a runner scaled up from zero may still count the pod it had before as ready: the Deployment deletes that pod only after the scale-up is written, and until the runner inside it gets its signal it takes work, so a start sent there would boot a machine on a pod about to stop. Until the Deployment has seen the scale-up and counts a pod of the new template, the runner is still starting.
-	if wake, ok := r.runnerWakes.Load(owner); ok && ready {
-		if dep.Status.ObservedGeneration < wake.(int64) || dep.Status.UpdatedReplicas == 0 {
-			ready = false
-		} else {
-			r.runnerWakes.Delete(owner)
-		}
+	if ready {
+		ready = r.runnerPastWake(ctx, owner, dep)
 	}
 	return client, ready, nil
 }
@@ -910,6 +905,7 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 	r.runnerMu.Unlock()
 	r.ownerless.Delete(owner)
 	r.usageSecrets.Delete(owner)
+	r.runnerWakes.Delete(owner)
 	slog.Info("removed the VM runner of an owner with no vm agents left", "owner", owner)
 	return true
 }

@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 
@@ -389,6 +390,27 @@ func TestAPreSizedRunnerNoNodeFitsFallsBackToTheInstallRequest(t *testing.T) {
 
 // TEST_SCENARIO: where the install sets no memory request the pod's request is its limit, the owner's pool, so a pod pre-sized at the pool no node has room for fits only once the pool is lowered. The fallback must render the pool as it reads now, or the pending pod keeps the request it was created with and the wake never ends.
 func TestAPendingRunnerTakesTheLoweredPoolAsItsRequest(t *testing.T) {
+	t.Run("an owner without a memory pool takes the install's limit", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, _, _ := setupVMReconciler(t, agent)
+		r.config.VM.Runner.Resources = &corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("8Gi")},
+		}
+		require.NoError(t, r.Reconcile(ctx, agent))
+		editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+			res := &dep.Spec.Template.Spec.Containers[0].Resources
+			res.Limits[corev1.ResourceMemory] = resource.MustParse("16Gi")
+			res.Requests[corev1.ResourceMemory] = resource.MustParse("16Gi")
+		})
+		r.vmPools.Store(testOwner, vmPool{})
+
+		r.dropRunnerPresize(ctx, testOwner)
+
+		res := getRunnerDeployment(t, r).Spec.Template.Spec.Containers[0].Resources
+		assert.Equal(t, "8Gi", res.Limits.Memory().String())
+		assert.Equal(t, "8Gi", res.Requests.Memory().String())
+	})
 	ctx := context.Background()
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
@@ -411,29 +433,60 @@ func TestAPendingRunnerTakesTheLoweredPoolAsItsRequest(t *testing.T) {
 	assert.Equal(t, "8Gi", res.Requests.Memory().String())
 }
 
-// TEST_SCENARIO: right after a scale-up from zero the Deployment can still count the pod it had before as ready, since that pod is deleted only after the scale-up is written and takes work until its runner is signalled. A start sent then would boot a machine on a pod about to stop, so the runner counts as still starting until the Deployment has seen the scale-up and counts a pod of the new template.
+// TEST_SCENARIO: right after a scale-up from zero the Deployment can still count the pod it had before as ready — the pod is deleted only after the scale-up is written, and a wake that renders the same template keeps it in the current ReplicaSet — and that pod takes work until its runner is signalled. A start sent then would boot a machine on a pod about to stop, so the runner counts as still starting until a pod it did not have before is ready.
 func TestAScaledUpRunnerIsNotReadyOnThePodItHadBefore(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
-		dep.Generation = 7
-		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: 6, ReadyReplicas: 1, UpdatedReplicas: 0}
+	readyPod := func(name, uid string) {
+		_, err := r.client.CoreV1().Pods("test-agents").Create(ctx, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-agents", UID: types.UID(uid), Labels: vmRunnerSelector(testOwner)},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.1", Conditions: []corev1.PodCondition{{
+				Type: corev1.PodReady, Status: corev1.ConditionTrue,
+			}}},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	readyPod("old", "old-uid")
+	existing := editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+		dep.Spec.Replicas = new(int32(0))
 	})
+	require.NoError(t, r.startRunnerFromZero(ctx, testOwner, existing.DeepCopy(), existing, "hash", runnerDemand{}))
 	r.runnerDeploys = nil
-	r.runnerWakes.Store(testOwner, int64(7))
+	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+		dep.Status = appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1}
+	})
 
 	_, ready, err := r.ensureRunner(ctx, testOwner, &runnerDemand{})
 	require.NoError(t, err)
 	assert.False(t, ready, "the pod from before the scale-up was taken for the runner")
 
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
-		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: 7, ReadyReplicas: 1, UpdatedReplicas: 1}
-	})
+	readyPod("new", "new-uid")
 	_, ready, err = r.ensureRunner(ctx, testOwner, &runnerDemand{})
 	require.NoError(t, err)
 	assert.True(t, ready, "the new pod was not taken for the runner")
 	_, fenced := r.runnerWakes.Load(testOwner)
 	assert.False(t, fenced, "the fence outlived the scale-up it was for")
+}
+
+// TEST_SCENARIO: a fence belongs to the Deployment it was set for. A runner removed and built again for the same owner is another Deployment, and a fence left from the first must not hold its ready pod back forever.
+func TestARecreatedRunnerIgnoresAnOldFence(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+		dep.UID = "second-runner"
+		dep.Status = appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1}
+	})
+	r.runnerDeploys = nil
+	r.runnerWakes.Store(testOwner, runnerWake{deployment: "first-runner", retired: map[types.UID]bool{"old-uid": true}})
+
+	_, ready, err := r.ensureRunner(ctx, testOwner, &runnerDemand{})
+
+	require.NoError(t, err)
+	assert.True(t, ready)
+	_, fenced := r.runnerWakes.Load(testOwner)
+	assert.False(t, fenced)
 }
