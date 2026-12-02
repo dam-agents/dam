@@ -88,6 +88,7 @@ The idle checker hibernates an Agent only when two independent checks agree it i
    A probe that gets no answer never permits hibernation on its own while the runner reports the machine running.
 
 The checker also leaves alone a machine a [runner roll](vm-runner-upgrades.md) waits on, and an [Invocation](invocations.md) target still parked for room.
+Until the checker decides, a machine past its idle timeout keeps running and keeps publishing its own readiness.
 
 ### What counts as activity
 
