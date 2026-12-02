@@ -1,0 +1,82 @@
+# 02 — A message being steered stays on the page
+
+**Depends on:** 01-steered-send-confirmed
+**Part of:** A sent message still shows "Sending" after the agent has replied to it — see [README](./README.md)
+
+## Context
+
+A queued message disappears from the page while its steer is out: the scheduler stops listing it when the steer starts, the chat already gave its local copy away to the queue row, and nothing shows it until the steered echo arrives (2.0 s measured on the page in one run, about 3.5 s from the notices of another).
+A straight-in steer has a second gap: its sender gets no notice until the harness takes the message, so a steer round trip longer than the chat's 60 s delivery wait can end in a false "Not delivered" (from the code; not reproduced).
+This slice keeps a steer in flight in the queue every viewer sees, marked `steering`, and accepts a straight-in steer at once as queued (D3, D4).
+The queue row of such a message says "Sending" and has no controls (D5).
+
+## Implementation plan
+
+Apply `/typescript-engineering` to the contract and the runtime, and `/react-ui-engineering` to the UI.
+
+**Contract.**
+
+1. In `packages/api-server-api/src/modules/acp/types.ts`, add an optional boolean `steering` to `queuedPromptSchema`, beside `starting`: the prompt is part of a steer in flight.
+   Keep it optional, so a runtime and a UI of different versions still parse each other's items.
+
+**Runtime** (`packages/agent-runtime/src/modules/acp/services/acp-runtime/`).
+
+2. In `prompt-scheduler.ts`, give viewers a listing that puts the members of the steer in flight first, then the queue as `snapshot()` lists it today.
+   The members are `steeringBatches.get(lead) ?? [lead]` for the lead in `steering.get(sessionId)`, not the lead itself, which can be a merged frame.
+   Each member is listed as `snapshot()` lists a queued entry, with `steering: true` and `editable: false`.
+   The scheduler's own checks keep counting the queue alone: `hasWork`, `anyWork`, and the turn-end `nextPromptWaiting` in `acp-runtime.ts` (`promptScheduler.snapshot(sid).length > 0`) keep their meaning.
+   Use the new listing in `announceQueue` and in `queueOf` (the queue a session load returns, `session-bootstrap.ts`) in `acp-runtime.ts`.
+3. Announce the queue on every change of the steer in flight, after the change:
+   - when a steer starts: once `beginSteer` has set `steering`, so the members are listed as steering.
+     Today `steerFromQueue` announces before `beginSteer` sets `steering`, so that announcement would still miss the batch; move it after `beginSteer`, or announce inside `beginSteer` and drop the earlier one, so each start announces once.
+     This also covers `submitSteerOnly` and `submit`, which call `beginSteer` directly.
+   - when a steer is injected: in `settleSteer`, after every member has joined the turn (`joinTurn`, which sends the steered notice and writes the steered echo through `onSteered`), so the row leaves the list after the echo reached every viewer.
+     Check that the echo fan-out (`session-transcript.ts`, `appendEcho` → `fanOut`) sends synchronously; if it does not, announce after it.
+   - when a steer is refused: `enqueue` already announces each member back at the head of the queue; check that `steering` is already deleted by then, so they are listed as plain queued prompts again.
+   - when the queue is dropped: `dropQueue` already deletes `steering` before it announces.
+4. In `submit`, on the straight-in path (`!queues.get(sessionId)?.length && canSteerNow(submission)`), set `submission.queuedAt` to now and send `notifyAccepted(submission, true)` before `beginSteer`, as the queued path accepts after `enqueue`.
+   The queued acceptance must reach the sender before the steered one: a steered notice followed by a queued one makes the chat mark the message queued again and hide it.
+   Setting `queuedAt` is required, not cosmetic: `onSteered` in `acp-runtime.ts` passes the sender's channel as the echo's originator only when `queuedAt` is unset, and `appendEcho` skips the originator.
+   Once the chat sees the prompt listed it drops its local copy, so the sender needs the echo like every other viewer.
+   Leave `submitSteerOnly` without an acceptance: a steer-only entry answers its sender in its own way.
+5. Check the interrupt-and-continue path (`interrupt-steers.ts`): it settles through `resolveSteer` → `settleSteer`, so the listing covers the window between the cancel and the harness taking the new prompt.
+6. Update the existing runtime tests that pin the old notices of a straight-in steer or the old queue lists, and list each one in the PR's "Gates you changed".
+   Expect, under `packages/agent-runtime/src/`, `__tests__/unit/prompt-scheduler-steer-wait.test.ts` and `__tests__/unit/prompt-scheduler-refused-queue.test.ts`, and in `modules/acp/services/acp-runtime/__tests__/` `acp-runtime-steer-points.test.ts`, `acp-runtime-steer-not-taken.test.ts` and `acp-runtime-senders.test.ts`; add no new tests (D6).
+
+**UI** (`packages/ui`).
+
+7. In `src/modules/sessions/components/queued-prompts.tsx`, `QueuedPromptItem`: when `item?.steering === true`, the indicator shows the `Spinner` (size 12, as the `send-unconfirmed` line in `chat-message.tsx`) and "Sending" in place of the `Time` icon and "Queued", and keeps the "· sender" suffix.
+   Keep `data-testid="prompt-queued-indicator"` on the indicator.
+   `target` is already `null` for an item that is not editable, so the row shows no Send now, Edit or Remove.
+   `QueuedPrompts` already lists every item that is not `starting`, so a steering item is shown with no change there.
+8. Check, and change only if needed, the code that reads the queue items:
+   - `withoutQueuedSends` in `src/modules/acp/session-projection.ts`: a steering item is not `starting`, so it counts as queued and the chat's local copy gives way to the row, as for a queued item.
+   - `sendWaits` and `conversationEmpty` (`session-projection.ts`), `queueClear` in `src/modules/sessions/hooks/use-take-back.ts`, `queueWaiting` in `src/modules/sessions/hooks/use-acp-session.ts`: each counts a steering item as waiting work, which is right.
+9. Run `mise run //packages/ui:fix` and `mise run check:comment-types`.
+
+**Docs.**
+
+10. In `docs/architecture/sessions.md`, following [the documentation guidelines](../../guidelines/documentation-guidelines.md) with one sentence per line (`mise run fix:markdown`):
+    - in the fates paragraph, "every viewer sees each change and can edit or remove a prompt until it starts" becomes "until it starts or its steer begins";
+    - in the steering section, after "A refused steer queues again at the head, …", say that while a steer is out its prompts stay in the queue every viewer sees, marked steering, which nobody can change, until the harness takes them or refuses them; and that a prompt steered the moment it arrives is accepted at once as queued, as one that waits for a steer point is, so its sender never waits on the harness for an acceptance;
+    - bump `Last verified`.
+
+## Acceptance criteria
+
+- [ ] From the start of a steer until it settles, every `platform/queueChanged` lists its prompts with `steering: true` and `editable: false`, ahead of the queue.
+- [ ] An injected steer leaves the list in the first `queueChanged` after its steered echo; a refused steer comes back as plain queued prompts at the head.
+- [ ] A straight-in steer sends its sender `promptAccepted {queued: true}` when the steer starts and `promptAccepted {steered: true}` when the harness takes it, and every viewer, its sender included, gets its steered echo.
+- [ ] `platform/updateQueued`, `platform/removeQueued` and `platform/steerQueued` still refuse a prompt whose steer is out, as "no longer queued".
+- [ ] A session load during a steer returns the steering prompts in its queue.
+- [ ] `hasWork`, `anyWork` and the turn-end `nextPromptWaiting` behave as before.
+- [ ] The queue row of a steering prompt shows a spinner and "Sending", with no Send now, Edit or Remove; a queued row is unchanged.
+- [ ] `docs/architecture/sessions.md` says the above, with a new `Last verified` date.
+- [ ] `mise run //packages/agent-runtime:test`, `mise run //packages/ui:test` and `mise run check` pass.
+
+## Smoke test
+
+1. Run `mise run //packages/agent-runtime:test` and `mise run //packages/ui:test`.
+2. Run the README's whole-feature smoke test, steps 1 to 6.
+   Step 4 proves the straight-in path, step 5 the queued-then-steered path, step 6 that an idle send is unchanged.
+
+The implementing agent runs these steps, then prints a short manual guide so the user can repeat steps 4 and 5 of the whole-feature smoke test by hand.
