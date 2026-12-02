@@ -2,7 +2,7 @@
 name: backfill-features
 description: Write the acceptance suite's feature files for one capability the product already has, from its architecture page, as Rules with concrete Examples that run on every pull request, and retire the e2e specs they cover.
   Use when asked to backfill, cover or specify an existing capability in Gherkin, or to move an e2e spec of product behaviour into the acceptance suite — "backfill connections", "write the feature files for schedules".
-  Not for new behaviour: a change the product does not have yet takes an Example Map in grilling and a spec pull request (docs/guidelines/acceptance-criteria.md).
+  Not for new behaviour: a change the product does not have yet takes a spec pull request, grilled with the person who asked (docs/guidelines/acceptance-criteria.md).
 ---
 
 # Backfill feature files

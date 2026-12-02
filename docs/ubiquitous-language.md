@@ -539,8 +539,8 @@ How the product's behaviour is specified and checked: the acceptance suite in `p
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Rule             | One sentence that states a behaviour of the product in general, such as "Only the agent's owner can change its setup"; a feature file holds its Examples under it     |
 | Example          | One concrete case of a Rule in Given/When/Then form, with named people, names and values and one action; it runs on every pull request and stays as a regression test |
-| Example Map      | An issue's draft of a change to the spec: its Rules, their Examples and the open Questions, written in grilling before anyone builds the change                       |
-| Question         | Something an Example Map leaves undecided; an issue with an open Question is not ready, since its Examples would encode a guess                                       |
+| Example Map      | A change's Rules, Examples and open Questions, worked out in grilling while its spec pull request is written; an issue carries none                                   |
+| Question         | Something an Example Map leaves undecided, listed in the spec pull request's body; it is not approved while one is open                                               |
 | Feature File     | A capability's Gherkin file of Rules and Examples under `features/`; the feature files together are the spec of what the product does                                 |
 | Journey          | A user's story across several actions, a Gherkin scenario in `features/journeys/` built from the Examples' steps and run only on the surfaces it names                |
 | Driver           | The test code that performs a step's action and observation through one public interface, split by capability; a step definition is one call into it                  |

@@ -76,8 +76,9 @@ Keep it short, and make it say what is wanted.
 
 ## Acceptance criteria
 
-A feature carries an Example Map — Rules, concrete Examples and open Questions — and a bug the Example that reproduces it, in a `## Done when` section, in the format of [acceptance-criteria.md](acceptance-criteria.md).
-The map comes out of grilling with the person who asked, so an issue filed before its grilling has none yet, and the templates below do not ask for one.
+An issue carries no spec: no acceptance criteria, Rules or Examples, and the templates below do not ask for them.
+It states the problem and the goal, so a person or an agent can file it fast.
+The developer who picks it up writes the spec in a pull request, in grilling with the person who asked ([acceptance-criteria.md](acceptance-criteria.md)).
 A task and a research task keep a plain **Done when** that names the end state.
 
 ## Attribution
