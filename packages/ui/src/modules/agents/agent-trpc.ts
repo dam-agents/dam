@@ -17,12 +17,37 @@ const IDLE_CLOSE_MS = 30_000;
 
 /* UNIT_BOUNDARY_DESCRIPTION: the states in which the browser shows an Agent
  * coming up, as `useOperableState` reads them. The relay is retried quickly
- * only in these, so an Agent that is down for any other reason keeps the slow
- * backoff that #4219 added. */
+ * only while a wake may be landing, so an Agent that is down for any other
+ * reason keeps the slow backoff that #4219 added. */
 const AGENT_COMING_UP: ReadonlySet<AgentState> = new Set([
   "starting",
   "preparing_workspace",
 ]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: how long after the browser last showed an Agent
+ * coming up its relay is still retried every second. The agents list flips to
+ * `running` a second or two before the relay is accepted, so a retry scheduled
+ * right after the flip would otherwise wait out the grown delay, e.g. 16 s
+ * after four churn closes. The grace is measured from that last coming-up
+ * read and is capped at 30 s, which is past any wake that is still landing, so
+ * an Agent that is running but unreachable goes back to the grown delay and
+ * does not keep an attempt per second. */
+const WAKE_GRACE_MS = 30_000;
+
+const comingUpUntil = new Map<string, number>();
+
+function agentWaking(agentId: string): boolean {
+  const state = cachedAgent(agentId)?.state;
+  if (state !== undefined && AGENT_COMING_UP.has(state)) {
+    comingUpUntil.set(agentId, Date.now() + WAKE_GRACE_MS);
+    return true;
+  }
+  const until = comingUpUntil.get(agentId);
+  if (until === undefined) return false;
+  if (Date.now() < until) return true;
+  comingUpUntil.delete(agentId);
+  return false;
+}
 
 type AgentTrpcClient = ReturnType<typeof createTRPCClient<AppRouter>>;
 
@@ -40,11 +65,7 @@ async function agentTrpcUrl(agentId: string): Promise<string> {
 }
 
 function createAgentTrpc(agentId: string): AgentTrpcClient {
-  const waking = () => {
-    const state = cachedAgent(agentId)?.state;
-    return state !== undefined && AGENT_COMING_UP.has(state);
-  };
-  const backoff = relayBackoff({ waking });
+  const backoff = relayBackoff({ waking: () => agentWaking(agentId) });
   const wsClient = createWSClient({
     url: () => agentTrpcUrl(agentId),
     lazy: { enabled: true, closeMs: IDLE_CLOSE_MS },

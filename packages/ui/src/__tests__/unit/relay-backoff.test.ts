@@ -217,4 +217,57 @@ describe("a relay reconnecting", () => {
     expect(received).toEqual([{ hello: 1 }]);
     stop();
   });
+
+  // TEST_SCENARIO: four churn closes have grown the delay to 16 s and the agents list flips from starting to running just before the api-server rejects the next attempt; the retries must stay at a second while the wake may still be landing, the watch must receive what the agent answers, and once the grace is over and the agent is still unreachable the grown delay is back.
+  it("retries within a second right after the agent stops coming up", async () => {
+    const agentId = "flip-1";
+    setAgents([{ id: agentId, state: "starting" }]);
+    const received: unknown[] = [];
+    const stop = watch(agentId, (data) => received.push(data));
+    await tick();
+
+    for (const expected of [2, 3, 4]) {
+      const current = socketsOf(agentId);
+      current[current.length - 1]!.serverClose(1011);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await tick();
+      expect(socketsOf(agentId)).toHaveLength(expected);
+    }
+
+    const flippedAt = Date.now();
+    setAgents([{ id: agentId, state: "running" }]);
+    const opened = socketsOf(agentId);
+    opened[opened.length - 1]!.serverClose(1011);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await tick();
+    expect(socketsOf(agentId)).toHaveLength(5);
+
+    const retried = socketsOf(agentId)[4]!;
+    const request = retried.sent.find(
+      (frame) => frame.method === "subscription",
+    )!;
+    retried.receive({ id: request.id, result: { type: "started" } });
+    retried.receive({
+      id: request.id,
+      result: { type: "data", data: { hello: 2 } },
+    });
+    await tick();
+    expect(received).toEqual([{ hello: 2 }]);
+
+    while (Date.now() < flippedAt + 28_000) {
+      const current = socketsOf(agentId);
+      current[current.length - 1]!.serverClose(1011);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await tick();
+      expect(socketsOf(agentId)).toHaveLength(current.length + 1);
+    }
+
+    const reached = socketsOf(agentId).length;
+    await vi.advanceTimersByTimeAsync(4_000);
+    socketsOf(agentId)[reached - 1]!.serverClose(1011);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await tick();
+    expect(socketsOf(agentId)).toHaveLength(reached);
+    stop();
+  });
 });
