@@ -44,12 +44,12 @@ ADRs are human-first, so no check 1–6 may depend on an ADR's content or existe
 1. **Architecture-page drift**: code in the diff alters a subsystem's behavior or responsibility (subsystems listed in [`docs/architecture.md`](../../../docs/architecture.md)) → its page under `docs/architecture/` must change in the same PR.
 2. **`Last verified:` staleness**: every architecture page edited in the diff has its `Last verified: YYYY-MM-DD` header bumped to the PR date.
 3. **ADR reference leak**: a page in the diff contains an ADR link, an `ADR-NNN` mention, or a `Motivated by:` section (the guidelines forbid ADR references).
-4. **Volatile content leak**: a page edit *adds* exact package names, file paths, a Helm template tree, or library-level choices below framework level (forbidden); link out instead.
+4. **Volatile content leak**: a page edit *adds* what the [style guide](../../../docs/guidelines/architecture-style-guide.md#what-a-page-leaves-out) leaves out — names of fields, functions, files or packages, tuning numbers, error messages, history; say it in the concept's words instead, or drop it.
 5. **New subsystem without a page**: the diff adds a long-lived component (controller, daemon, gateway, …) without a new `docs/architecture/` page linked from the landing page.
 6. **Cross-reference rot**: only when the diff moves, renames or deletes an architecture page, inbound links from other architecture pages and `docs/architecture.md` must be updated.
    Links from outside `docs/architecture/` are out of scope.
 7. **ADR state-change impact** (the sole ADR-anchored check): the diff flips an accepted ADR to `deprecated` or supersedes it (a new ADR whose `supersedes` points at a live record) → the page named by that ADR's `subsystem` may still describe the old state.
-   The size cap only catches rot on growth, and a superseded decision rots a page at unchanged size, so nothing else catches this.
+   A superseded decision rots a page without any edit to it, so no style check catches this.
    Flag the page ⚠️ **possible drift**, "an ADR it derives from changed state; needs a re-fold look": never ❌, never a prescribed edit.
    No ADR status change → no output.
 
@@ -67,7 +67,7 @@ It holds findings only, a verdict, drift entries and possible-drift questions, a
 
 ## Guidelines
 
-- **The documentation guidelines are the sole rulebook.** Invent no rules; don't flag what they don't forbid (e.g. short pages: there is no length cap).
+- **The documentation guidelines and the architecture style guide are the sole rulebook.** Invent no rules; don't flag what they don't forbid. Length, sentence length, the opening and Mermaid are `check:doc-style`'s, not this skill's.
 - **Trivial changes are exempt**: README typos, comment-only edits, dependency bumps without behavior change, lint fixes, test-only changes.
   Don't report them.
 - **One pass with adr-policy.** On a PR touching `docs/adrs/`, the code-review agent runs both skills together.
