@@ -865,6 +865,36 @@ it("offers no retry while an open is in flight", () => {
   expect(retryButton(el)).toBeUndefined();
 });
 
+// TEST_SCENARIO: an open in flight is an ordinary switch between Sessions, so the header says Connecting, the Agent named in its title, only once the open takes longer than 400 ms; a quick open shows nothing.
+it("says Connecting in the header only once an open takes 400 ms", () => {
+  vi.useFakeTimers();
+  try {
+    fake.connectionState = "idle";
+    fake.loadingSession = true;
+    const el = openChat("running", true);
+    const badge = () =>
+      el.querySelector<HTMLElement>('[data-testid="agent-channel-badge"]');
+    expect(badge()).toBeNull();
+    act(() => vi.advanceTimersByTime(399));
+    expect(badge()).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(badge()?.textContent).toBe("Connecting");
+    expect(badge()?.dataset.state).toBe("connecting");
+    expect(badge()?.getAttribute("role")).toBe("status");
+    expect(badge()?.title).toBe("Connecting to Code Guardian…");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// TEST_SCENARIO: a dropped channel is the floating banner's, with its Retry, so the header adds no badge saying the same beside it.
+it("leaves a drop to the banner alone", () => {
+  fake.connectionState = "reconnecting";
+  const el = openChat("running", true);
+  expect(notice(el)).not.toBeNull();
+  expect(el.querySelector('[data-testid="agent-channel-badge"]')).toBeNull();
+});
+
 // TEST_SCENARIO: a recovery whose session reload fails leaves the chat on the reloading state with nothing running, so the retry must be there again.
 it("offers a retry after a failed reload", () => {
   fake.connectionState = "reloading";

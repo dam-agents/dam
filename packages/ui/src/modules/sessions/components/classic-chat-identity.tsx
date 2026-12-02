@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-
 import type { AgentView } from "../../../types.js";
 import { SharedAgentBadge } from "../../agents/components/shared-badge.js";
 import { isSharedAgent } from "../../agents/lib/agent-editors.js";
@@ -9,9 +7,7 @@ import { AgentMenu, type AgentMenuToggle } from "./agent-menu.js";
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The start of the chat's header, as the design's
  * chat refresh draws it: the agent menu on the Agent's avatar and name, and
- * the Shared badge of a Shared Agent, then a status the chat passes, such as
- * the spinner of a channel still opening. Before the Agent loads, its name
- * alone.
+ * the Shared badge of a Shared Agent. Before the Agent loads, its name alone.
  */
 export function ClassicChatIdentity({
   agent,
@@ -22,7 +18,6 @@ export function ClassicChatIdentity({
   processes,
   changes,
   onOpenSettings,
-  status = null,
 }: {
   agent: AgentView | null;
   name: string | null;
@@ -32,7 +27,6 @@ export function ClassicChatIdentity({
   processes: AgentMenuToggle | null;
   changes: (() => void) | null;
   onOpenSettings: (section: SandboxSection) => void;
-  status?: ReactNode;
 }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
@@ -56,7 +50,6 @@ export function ClassicChatIdentity({
           <SharedAgentBadge access={agent.access} />
         </span>
       )}
-      {status}
     </div>
   );
 }

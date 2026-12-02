@@ -47,7 +47,6 @@ import {
   useIsAgentInaccessible,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
-import { AgentConnectingIndicator } from "../../agents/components/agent-connecting-indicator.js";
 import { AgentInaccessibleOverlay } from "../../agents/components/agent-inaccessible-overlay.js";
 import { AgentReconnectingNotice } from "../../agents/components/agent-reconnecting-notice.js";
 import {
@@ -132,6 +131,7 @@ import {
   useHarnessCatalogModels,
   useProviderConnections,
 } from "../api/session-pair.js";
+import { AgentConnectingBadge } from "../components/agent-channel-badge.js";
 import { BackgroundWorkIndicator } from "../components/background-work-indicator.js";
 import { ChatColumn } from "../components/chat-column.js";
 import { ChatInputArea } from "../components/chat-input-area.js";
@@ -1431,14 +1431,6 @@ export function ChatView() {
           <ClassicChatIdentity
             agent={agentView}
             name={selectedAgentName}
-            status={
-              channelOpening ? (
-                <AgentConnectingIndicator
-                  key={sessionId ?? "new"}
-                  name={selectedAgentName ?? "the agent"}
-                />
-              ) : null
-            }
             artifacts={{
               open: artifactsSectionOpen,
               onToggle: () => toggleSection("artifacts"),
@@ -1500,6 +1492,8 @@ export function ChatView() {
               busy={busy}
               sessionId={sessionId}
               processesEnabled={processesEnabled}
+              channelOpening={channelOpening}
+              agentName={selectedAgentName ?? "the agent"}
             />
           </>
         }
@@ -1575,17 +1569,24 @@ function ChatHeaderStatus({
   busy,
   sessionId,
   processesEnabled,
+  channelOpening,
+  agentName,
 }: {
   selectedAgent: string | null;
   agent: AgentView | null;
   busy: boolean;
   sessionId: string | null;
   processesEnabled: boolean;
+  channelOpening: boolean;
+  agentName: string;
 }) {
   const backgroundWork = useSessionBackgroundWork(selectedAgent, sessionId);
   return (
     <>
       {!processesEnabled && <BackgroundWorkIndicator items={backgroundWork} />}
+      {channelOpening && (
+        <AgentConnectingBadge key={sessionId ?? "new"} name={agentName} />
+      )}
       <ImportInProgressBadge agentId={selectedAgent} />
       {agent && <GatewayFailureBadge agent={agent} />}
       {!busy && agent && (
