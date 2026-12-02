@@ -179,6 +179,15 @@ jq -e -s '
   | ($pods | map(.volumes[]) | map(select(.name == "image-cache")) | .[0].hostPath.path) as $cacheDir
   | $cacheDir == "/var/lib/platform-images/default/platform" and $runnerDir == $cacheDir' <<<"$cache" >/dev/null ||
   { echo "the cache directory is not this install's own root subdirectory, or a runner is pointed at another: $cache" >&2; exit 1; }
+# A DaemonSet pod that is replaced frees its slot first, and on a node at its pod
+# limit a Pending runner pod takes it unless the DaemonSet's class is above the
+# runners': the stager's upgrade failed that way. So every DaemonSet runs at
+# the node-critical class, and there are the two this render expects.
+jq -e -s '
+  map(select(.kind == "DaemonSet")) as $ds
+  | ($ds | map(.metadata.name) | sort) == ["platform-vm-image-cache", "platform-vm-runner-releases"]
+  and all($ds[]; .spec.template.spec.priorityClassName == "system-node-critical")' <<<"$cache" >/dev/null ||
+  { echo "a DaemonSet runs below the node-critical class, or the chart renders another DaemonSet this check does not know" >&2; exit 1; }
 # One segment each for namespace and release name, so the two installs a dash
 # join would merge keep their own directories: namespace `a-b` with release `c`
 # and namespace `a` with release `b-c` both derived `a-b-c`.
