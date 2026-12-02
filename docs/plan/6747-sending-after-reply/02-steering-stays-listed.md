@@ -9,7 +9,7 @@ A queued message disappears from the page while its steer is out: the scheduler 
 A straight-in steer has a second gap: its sender gets no notice until the harness takes the message, so a steer round trip longer than the chat's 60 s delivery wait can end in a false "Not delivered" (from the code; not reproduced).
 The late steered notice restores the message, but the person can send it again before that.
 This slice keeps a steer in flight in the queue every viewer sees, marked `steering`, and accepts a straight-in steer at once as queued (D3, D4).
-The queue row of such a message says "Sending" and has no controls (D5).
+The queue row of such a message says "Up next" and has no controls (D5).
 
 ## Implementation plan
 
@@ -52,9 +52,8 @@ Apply `/typescript-engineering` to the contract and the runtime, and `/react-ui-
 
 **UI** (`packages/ui`).
 
-7. In `src/modules/sessions/components/queued-prompts.tsx`, `QueuedPromptItem`: when `item?.steering === true`, the indicator shows the `Spinner` (size 12, as the `send-unconfirmed` line in `chat-message.tsx`) and "Sending" in place of the `Time` icon and "Queued", and keeps the "· sender" suffix.
-   Take the word from `UNCONFIRMED_LABEL.sending` in `chat-message.tsx` (export it), so the chat has one copy of it.
-   Give the spinner and the label the `anim-in-late` class, as the `send-unconfirmed` line has, so they fade in after one second (D5).
+7. In `src/modules/sessions/components/queued-prompts.tsx`, `QueuedPromptItem`: when `item?.steering === true`, the indicator keeps the `Time` icon and says "Up next" in place of "Queued", and keeps the "· sender" suffix ("Up next · Alice") (D5).
+   It shows the label at once, with no spinner and no fade-in.
    Keep `data-testid="prompt-queued-indicator"` on the indicator, and keep the indicator's hover reveal on wide screens as it is.
    Rename the component's local `steering` (the session's `sessionSteering`, which picks the Send now tooltip) to `sessionSteering`, so it does not read as the item's new `steering`.
    `target` is already `null` for an item that is not editable, so the row shows no Send now, Edit or Remove.
@@ -72,8 +71,8 @@ Apply `/typescript-engineering` to the contract and the runtime, and `/react-ui-
 
 10. In `docs/architecture/sessions.md`, following [the documentation guidelines](../../guidelines/documentation-guidelines.md) with one sentence per line (`mise run fix:markdown`):
     - in the fates paragraph, "every viewer sees each change and can edit or remove a prompt until it starts" becomes "until it starts or its steer begins";
-    - in the steering section, after "A refused steer queues again at the head, …", say that while a steer is out its prompts stay in the queue every viewer sees, marked steering, which nobody can change, until the harness takes them or refuses them; and that a prompt steered the moment it arrives is accepted at once as queued, as one that waits for a steer point is, so its sender never waits on the harness for an acceptance;
-    - in the delivery section, the bullet that says the person's message says it is **sending** until the acceptance arrives: add that a prompt whose steer is out also says sending in the queue, because the agent has not read it yet although the runtime accepted it;
+    - in the steering section, after "A refused steer queues again at the head, …", say that while a steer is out its prompts stay in the queue every viewer sees, marked steering, which nobody can change, until the harness takes them or refuses them, and that the chat shows them as **up next**; and that a prompt steered the moment it arrives is accepted at once as queued, as one that waits for a steer point is, so its sender never waits on the harness for an acceptance;
+    - leave the delivery section's **sending** as it is: it still means a message the runtime does not have yet;
     - bump `Last verified`.
 
 **Left as is.**
@@ -90,7 +89,7 @@ The window is short and the "Not delivered" half is older than this feature, so 
 - [ ] `platform/updateQueued`, `platform/removeQueued` and `platform/steerQueued` still refuse a prompt whose steer is out, as "no longer queued".
 - [ ] A session load during a steer returns the steering prompts in its queue.
 - [ ] `hasWork`, `anyWork` and the turn-end `nextPromptWaiting` behave as before.
-- [ ] The queue row of a steering prompt shows a spinner and "Sending" after one second, with no Send now, Edit or Remove; a queued row is unchanged.
+- [ ] The queue row of a steering prompt shows the clock and "Up next" (with "· sender" for another person's message), with no Send now, Edit or Remove; a queued row is unchanged.
 - [ ] An editor open on a queued row closes with the "Already sent" toast when the row's steer starts.
 - [ ] `docs/architecture/sessions.md` says the above, with a new `Last verified` date.
 - [ ] `mise run //packages/agent-runtime:test`, `mise run //packages/ui:test` and `mise run check` pass.

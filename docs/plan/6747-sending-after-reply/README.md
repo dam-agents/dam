@@ -90,8 +90,8 @@ Slice 02 needs both sides: a new runtime with an old UI still works, because the
 
 ## Decisions
 
-D1 is Petr's choice on 2026-12-02, after the reproduction.
-D2 to D5 are this plan's proposals; change them before the implementation starts if they are wrong.
+D1 and D5 are Petr's choices on 2026-12-02: D1 after the reproduction, D5 after the plan review.
+D2 to D4 are this plan's proposals; change them before the implementation starts if they are wrong.
 D6 follows Petr's standing rule on tests.
 
 - **D1 — Both defects in one PR.** The vanishing message is folded in as slice 02, because it causes the same distrust as the issue: the person cannot see that their message is on its way.
@@ -102,15 +102,18 @@ D6 follows Petr's standing rule on tests.
   This also ends the risk of a false "Not delivered" during a long steer round trip.
 - **D4 — The queue lists a steer in flight.** Its prompts stay in the `queueChanged` items, marked `steering: true` and not editable, until the steer settles.
   The scheduler's own checks keep counting its queue alone; only what viewers get changes.
-- **D5 — A steering row says "Sending".** The row keeps the message and its sender, shows a spinner and "Sending" in place of the clock and "Queued", and has no Send now, Edit or Remove.
-  The runtime has accepted the message, but the agent has not read it yet, so "Sending" is true for the person.
-  Today the sessions page uses "sending" only for the time before the acceptance; slice 02 rewords that line.
-  The spinner and the label fade in after one second, as the chat's own "Sending" does, so a steer that the harness takes at once shows no spinner.
+- **D5 — A steering row says "Up next".** The row keeps the message, its sender and the clock icon, says "Up next" in place of "Queued" ("Up next · Alice" for another person's message), and has no Send now, Edit or Remove.
+  "Up next" says that the agent reads the message next, and that nobody can change it any more.
+  It is true for every wait: a steer can take 82 ms, or minutes on Pi and Codex when it starts during a command (after the one-minute steer wait, or after Send now), because the command runs to its end first.
+  The label shows at once, with no spinner and no fade-in.
+  Alternative not taken: a spinner and "Sending".
+  A spinner that says "Sending" for minutes looks like a network fault, so the person can send the message again, which is the distrust this issue is about.
+  It would also give "sending" a second meaning; the chat and the sessions page keep it for a message the runtime does not have yet.
   The indicator keeps the queue row's reveal: always shown on a narrow screen, and only on hover or focus on a wide one.
   So on a desktop a steering row looks like a queued row until the person points at it; the message stays on the page, which is the goal of slice 02.
   No Figma frame shows this row: on 2026-12-02 neither the DAM-DEV file nor the DAM JAM file had a queued message, a "Sending" line or a steering state.
   The nearest frame, "Chat: agent is working" on the DAM-DEV #6702 page, shows only the composer's "Queue a message…" placeholder.
-  So D5 builds the state only from parts the chat already has, and stays open for a designer to change.
+  So D5 builds the state only from parts the chat already has, and a designer can still change it.
 - **D6 — No new tests.** Verification is the existing suites, the gates that slice 02 changes, and the manual smoke test on a steering harness.
   The e2e mock harness does not steer, so the e2e suite does not reach either path.
 
@@ -138,11 +141,12 @@ On the local cluster ([`cluster-ops`](../../../.agents/skills/cluster-ops/SKILL.
    The message went straight in when the first `queueChanged` that lists it already marks it `steering: true`.
    When that first listing has no `steering`, it was queued first: send another message until one goes straight in.
    Expect: `promptAccepted {queued: true}` and a `queueChanged` that lists the message with `steering: true`, then `promptAccepted {steered: true}`, then a `queueChanged` without it.
-   The message shows in the queue with a spinner and "Sending", then in the conversation with no "Sending" under it, and the agent's reply continues below it.
+   The message shows in the queue as "Up next" while the harness has not read it, then in the conversation with no "Sending" under it, and the agent's reply continues below it.
+   A fast steer shows "Up next" for too short a time to see; the notices still prove the order.
    On a wide screen, the queue row shows its status only while the pointer is on it, here and in step 5.
 5. Queued, then steered: send "Run `sleep 25; echo long` as one tool call, then `sleep 2; echo short`, then reply with both outputs."
    During the `sleep 25`, send a short message.
-   Expect: the queue row says "Queued" with its controls; when the command ends, the row says "Sending" with no controls; then the message moves into the conversation.
+   Expect: the queue row says "Queued" with its controls; when the command ends, the row says "Up next" with no controls; then the message moves into the conversation.
    Sample the page every 100 ms: the message text is on the page at every sample from the send to the end of the turn.
    Run it once more, and during the `sleep 25` click Edit on the queued row and leave the editor open.
    Expect: when the command ends, the editor closes and the toast says "Already sent — it can no longer be changed."
