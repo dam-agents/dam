@@ -15,7 +15,8 @@ render=$(helm template platform . --namespace default --set terms.version=test -
   --set clickstack.enabled=true | yq -o=json)
 # Exempt, because nothing the chart renders can reach their pod spec:
 # - HyperDX (`<release>-clickstack-app`): the ClickStack subchart has no value
-#   for it; installs patch it in a post-render until it does.
+#   for it. dam-ops#296 turns them off in a post-render until dam#7063 takes
+#   the per-agent Services out of the release namespace.
 # - ClickHouse and Keeper: the ClickHouse operator's `podTemplate` has no
 #   such field, so their custom resources cannot ask for it.
 # Not rendered here, and with no subchart value either: ClickStack's
