@@ -18,7 +18,7 @@ import { useCreateDefaultAgent } from "../hooks/use-create-default-agent.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The + of the sidebar's Agents section. It opens a
- * menu with two ways to start, a blank agent or a starter kit, so no agent is
+ * menu with two ways to start, a general agent or a starter kit, so no agent is
  * created before the user picks one.
  */
 export function CreateAgentMenu({ onChoose }: { onChoose?: () => void }) {
@@ -66,7 +66,7 @@ export function CreateAgentMenu({ onChoose }: { onChoose?: () => void }) {
         >
           <Add size={16} className="mt-0.5 shrink-0" aria-hidden />
           <MenuItemText
-            label="Blank agent"
+            label="General agent"
             caption="Start empty and set it up later"
           />
         </DropdownMenuItem>
