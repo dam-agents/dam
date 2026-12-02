@@ -51,6 +51,7 @@ export function makeFakeApprovalsRepo(): FakeRepo {
           r.payload.kind === "web_search" &&
           r.payload.key === key,
       ) ?? null,
+    findActivePendingSlackPost: async () => null,
     findActivePendingMcpToolCall: async ({ agentId, key }) =>
       rows.find(
         (r) =>

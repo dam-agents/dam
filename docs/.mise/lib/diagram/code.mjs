@@ -7,6 +7,7 @@ prove that the picture is right: that stays with whoever reviews the change. */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 
+import { sequenceCodeThings, isSequence } from "./sequence.mjs";
 import { span } from "./spec.mjs";
 
 function referenceProblem(repoRoot, reference) {
@@ -32,6 +33,16 @@ function zonesAround(spec, node) {
 
 export function codeProblems(spec, repoRoot) {
   const problems = [];
+  if (isSequence(spec)) {
+    for (const { what, thing, needs } of sequenceCodeThings(spec)) {
+      for (const reference of thing.code === undefined ? [] : [thing.code].flat()) {
+        const problem = referenceProblem(repoRoot, reference);
+        if (problem) problems.push(`${what}: ${problem}`);
+      }
+      if (needs && thing.code === undefined) problems.push(`${what}: names no code (add "code", or "external": true for what is not ours)`);
+    }
+    return problems;
+  }
   const things = [
     ...Object.entries(spec.nodes).map(([id, node]) => ({ what: `box "${id}"`, thing: node })),
     ...(spec.edges ?? []).map((edge) => ({ what: `arrow ${edge.from} -> ${edge.to}`, thing: edge })),

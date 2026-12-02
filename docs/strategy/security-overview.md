@@ -8,15 +8,6 @@ So we build real walls around it, and we never assume good behaviour.
 
 ## Layers of defense
 
-```mermaid
-flowchart LR
-  L1["<b>Identity</b><br/>SPIFFE cert via Istio mesh"]
-  L2["<b>Boundary</b><br/>Agent isolated in its own microVM"]
-  L3["<b>Network</b><br/>NetworkPolicy + AuthorizationPolicy"]
-  L4["<b>Credentials</b><br/>Injected on egress"]
-  L1 ~~~ L2 ~~~ L3 ~~~ L4
-```
-
 - **Identity.** Some calls go *back into* the platform on the agent's behalf — the gateway pod talks to the api-server's harness (the channel the agent's LLM uses) and to a per-instance `ext-authz` service that approves outgoing requests.
   The harness has to be authorized: only the gateway from the matching instance is allowed in.
   Istio's identity service (`istiod`) gives each gateway pod a digital ID card — a SPIFFE certificate, signed by the cluster and impossible to forge.

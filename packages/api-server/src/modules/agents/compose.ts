@@ -52,6 +52,7 @@ import {
   deleteChannelsByAgentIds,
   findSlackBindingsByChannelId,
   claimSlackDefaultIfVacantTx,
+  handSlackDefaultToFirstReachableTx,
   upsertChannelTx,
   listChannelsByAgentTx,
 } from "./infrastructure/channel-bindings-repository.js";
@@ -173,6 +174,7 @@ export function composeAgentsModule(deps: {
         listByAgent: (tx, agentId) => listChannelsByAgentTx(tx, owner, agentId),
         claimDefaultIfVacant: (tx, agentId, slackChannelId) =>
           claimSlackDefaultIfVacantTx(tx, owner, agentId, slackChannelId),
+        handDefaultToFirstReachable: handSlackDefaultToFirstReachableTx,
       },
       findSlackBindings: findSlackBindingsByChannelId(deps.db),
       resolveSlackWorkspace: deps.resolveSlackWorkspace,

@@ -42,6 +42,14 @@ export function buildSlackConnectCommand(deps: {
     )
     .option("--no-history", "turn channel history off")
     .option(
+      "--post-only",
+      "post only: the agent may post and edit its posts there; nobody in the channel can talk to it, and it reads nothing",
+    )
+    .option(
+      "--no-post-only",
+      "turn post only off: people in the channel can talk to the agent",
+    )
+    .option(
       "--server <url>",
       "override the configured server URL for this call",
     )
@@ -54,8 +62,10 @@ export function buildSlackConnectCommand(deps: {
         "  dam channel slack connect my-agent --channel-id C0123ABCD --ambient\n" +
         "  dam channel slack connect my-agent --channel-id C0123ABCD --history\n" +
         "  dam channel slack connect my-agent --channel-id C0123ABCD --no-ambient\n" +
+        "  dam channel slack connect my-agent --channel-id C0123ABCD --post-only\n" +
         "\nConnecting again changes only the modes you name; a mode you leave out keeps its setting.\n" +
-        "Turning channel history on for a channel already connected needs you and the bot in it.\n",
+        "Turning channel history on for a channel already connected needs you and the bot in it.\n" +
+        "A post-only channel is never ambient and has no channel history.\n",
     )
     .action(
       async (
@@ -64,6 +74,7 @@ export function buildSlackConnectCommand(deps: {
           channelId: string;
           ambient?: boolean;
           history?: boolean;
+          postOnly?: boolean;
           server?: string;
           json?: boolean;
         },
@@ -82,6 +93,23 @@ export function buildSlackConnectCommand(deps: {
           host,
         );
 
+        const existing = agent.channels.find(
+          (c) => c.type === ChannelType.Slack && c.slackChannelId === channelId,
+        );
+        const staysPostOnly =
+          opts.postOnly === undefined && existing?.postOnly === true;
+        if (
+          (opts.postOnly === true || staysPostOnly) &&
+          (opts.ambient === true || opts.history === true)
+        ) {
+          process.stderr.write(
+            staysPostOnly
+              ? "error: this channel is post-only for the agent, and a post-only channel reads nothing: pass --no-post-only with --ambient or --history to let people talk to the agent there\n"
+              : "error: --post-only cannot be combined with --ambient or --history: a post-only channel reads nothing\n",
+          );
+          process.exit(EXIT_INVALID_INPUT);
+        }
+
         const svc = deps.createChannelService(host);
         const available = await svc.available();
         exitOnServiceError(available, host);
@@ -93,6 +121,7 @@ export function buildSlackConnectCommand(deps: {
         const res = await svc.connectSlack(agent.id, channelId, {
           ambient: opts.ambient,
           history: opts.history,
+          postOnly: opts.postOnly,
         });
         exitOnServiceError(res, host, describeChannelError);
 
@@ -111,7 +140,16 @@ export function buildSlackConnectCommand(deps: {
           );
           process.exit(EXIT_RUNTIME_FAILURE);
         }
+        if (opts.postOnly === true && !slackCh?.postOnly) {
+          process.stderr.write(
+            "error: this server does not support post-only channels — the channel is connected, and everyone in it can talk to the agent\n",
+          );
+          process.exit(EXIT_RUNTIME_FAILURE);
+        }
         const modes = [
+          ...(opts.postOnly !== undefined
+            ? [`post only ${opts.postOnly ? "on" : "off"}`]
+            : []),
           ...(opts.ambient !== undefined
             ? [`ambient ${opts.ambient ? "on" : "off"}`]
             : []),
@@ -139,7 +177,9 @@ export function buildSlackConnectCommand(deps: {
             );
           }
           process.stderr.write(
-            "note: everyone in the channel drives this agent under its credentials; your Terms-of-Use acceptance covers every turn\n",
+            slackCh?.postOnly
+              ? "note: the agent may post new messages in this channel and edit them; nobody there can talk to it, and it posts there only when its task names this channel\n"
+              : "note: everyone in the channel drives this agent under its credentials; your Terms-of-Use acceptance covers every turn\n",
           );
         }
         const bound = res.value.filter(

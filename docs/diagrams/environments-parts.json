@@ -1,0 +1,125 @@
+{
+  "title": "An Environment and who reaches it",
+  "desc": "The Owning Agent reaches its Environment over SSH on the Environment Link, which their VM runner joins. Visitors and other agents reach an Environment's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the environments domain.",
+  "zones": [
+    {
+      "label": "Platform",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "label": "Gateway pod",
+      "col": 1,
+      "row": 1
+    },
+    {
+      "label": "VM runner \u00b7 one per owner",
+      "col": 2,
+      "row": [
+        0,
+        1
+      ]
+    }
+  ],
+  "nodes": {
+    "visitor": {
+      "col": 0,
+      "row": 0,
+      "title": "Visitor",
+      "text": [
+        "A person's browser",
+        "or OAuth client"
+      ],
+      "external": true
+    },
+    "gate": {
+      "col": 1,
+      "row": 0,
+      "kind": "control",
+      "title": "api-server gate",
+      "text": [
+        "Checks who may open it",
+        "Relays to a declared port"
+      ],
+      "code": "packages/api-server/src/modules/environments/gate/environment-gate.ts#export function createEnvironmentGate("
+    },
+    "gateway": {
+      "col": 1,
+      "row": 1,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "Adds the Agent Key",
+      "code": "packages/controller/pkg/reconciler/envoy.go#func agentKeyChain("
+    },
+    "env": {
+      "col": 2,
+      "row": 0,
+      "kind": "workspace",
+      "title": "Environment",
+      "text": [
+        "The app and its endpoints",
+        "No harness"
+      ],
+      "code": "packages/agent-runtime/src/modules/environment-forward.ts#export function createEnvironmentForward("
+    },
+    "owner": {
+      "col": 2,
+      "row": 1,
+      "kind": "workspace",
+      "title": "Owning Agent",
+      "text": [
+        "Creates and controls it",
+        "Opens it as itself"
+      ],
+      "code": "packages/agents/base/rootfs/usr/local/bin/platform-env"
+    }
+  },
+  "edges": [
+    {
+      "from": "visitor",
+      "to": "gate",
+      "label": "opens an address",
+      "code": "packages/api-server/src/modules/environments/gate/front-door.ts#export function createEnvironmentFrontDoor("
+    },
+    {
+      "from": "gate",
+      "to": "env",
+      "label": "relays",
+      "code": "packages/agent-runtime/src/modules/environment-forward.ts#FORWARD_PREFIX"
+    },
+    {
+      "from": "owner",
+      "to": "gateway",
+      "label": "HTTP to an address",
+      "code": "packages/controller/pkg/reconciler/vm_agent.go#gatewayIP + \"/32\""
+    },
+    {
+      "from": "gateway",
+      "to": "gate",
+      "label": "with the key",
+      "code": "packages/controller/pkg/reconciler/envoy.go#const agentKeyHeader = \"x-platform-agent-key\"",
+      "offset": 40
+    },
+    {
+      "from": "owner",
+      "to": "env",
+      "label": "ssh env-<name>",
+      "sub": "one-way link",
+      "code": "packages/vm-runner/src/link.rs#pub fn accepts("
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "boundary",
+      "label": "Holds the owner's Secrets"
+    },
+    {
+      "kind": "workspace",
+      "label": "Runs for one owner"
+    }
+  ]
+}

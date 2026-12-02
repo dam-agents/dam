@@ -80,7 +80,10 @@ export async function upsertChannelTx(
     .update(channels)
     .set({
       owner,
-      config: sql`(${channels.config} - 'ambient' - 'history') || ${JSON.stringify(config)}::jsonb`,
+      config:
+        config.postOnly === true
+          ? sql`(${channels.config} - 'ambient' - 'history' - 'postOnly' - 'default') || ${JSON.stringify(config)}::jsonb`
+          : sql`(${channels.config} - 'ambient' - 'history' - 'postOnly') || ${JSON.stringify(config)}::jsonb`,
     })
     .where(
       and(
@@ -163,6 +166,7 @@ export interface SlackBindingRow {
   ambient: boolean;
   history: boolean;
   isDefault: boolean;
+  postOnly: boolean;
 }
 
 const slackChannelIs = (slackChannelId: string) =>
@@ -181,6 +185,7 @@ export function findSlackBindingsByChannelId(db: Db) {
         ambient: sql<string | null>`${channels.config}->>'ambient'`,
         history: sql<string | null>`${channels.config}->>'history'`,
         isDefault: sql<string | null>`${channels.config}->>'default'`,
+        postOnly: sql<string | null>`${channels.config}->>'postOnly'`,
         createdAt: channels.createdAt,
       })
       .from(channels)
@@ -193,6 +198,7 @@ export function findSlackBindingsByChannelId(db: Db) {
       ambient: row.ambient === "true",
       history: row.history === "true",
       isDefault: row.isDefault === "true",
+      postOnly: row.postOnly === "true",
     }));
   };
 }
@@ -352,6 +358,35 @@ export function claimSlackDefaultIfVacantTx(
   return claimDefault(tx, owner, agentId, slackChannelId);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: gives a conversation's vacant default to the
+ * Agent that was connected there first among those people can reach, of any
+ * owner. A binding that turns post-only gives its default up, and without
+ * this a plain mention there would reach no one while other Agents are
+ * connected. Returns the Agent that took it, or null when none is reachable
+ * or the conversation has a default already. */
+export async function handSlackDefaultToFirstReachableTx(
+  tx: Tx,
+  slackChannelId: string,
+): Promise<string | null> {
+  try {
+    const taken = await tx
+      .update(channels)
+      .set({ config: MARK_DEFAULT })
+      .where(
+        and(
+          slackChannelIs(slackChannelId),
+          noDefaultYet(slackChannelId),
+          sql`${channels.agentId} = (SELECT r.agent_id FROM ${channels} r WHERE r.type = ${ChannelType.Slack} AND r.config->>'slackChannelId' = ${slackChannelId} AND coalesce(r.config->>'postOnly', '') <> 'true' ORDER BY r.created_at, r.agent_id LIMIT 1)`,
+        ),
+      )
+      .returning({ agentId: channels.agentId });
+    return taken[0]?.agentId ?? null;
+  } catch (e) {
+    if (isSlackDefaultUniqueViolation(e)) return null;
+    throw e;
+  }
+}
+
 class NoSuchBinding extends Error {}
 
 export function setSlackChannelDefault(db: Db) {
@@ -385,6 +420,7 @@ export interface SlackBoundConversation {
   teamId: string;
   customEmoji?: string[] | null;
   history?: true;
+  postOnly?: true;
 }
 
 type SlackBoundConversationConfig = {
@@ -392,6 +428,7 @@ type SlackBoundConversationConfig = {
   teamId?: string;
   customEmoji?: string[] | null;
   history?: boolean;
+  postOnly?: boolean;
 };
 
 export function findSlackChannelsByAgent(db: Db) {
@@ -414,6 +451,7 @@ export function findSlackChannelsByAgent(db: Db) {
         teamId: c.teamId ?? "",
         ...(c.customEmoji ? { customEmoji: c.customEmoji } : {}),
         ...(c.history === true ? { history: true as const } : {}),
+        ...(c.postOnly === true ? { postOnly: true as const } : {}),
       }));
   };
 }
