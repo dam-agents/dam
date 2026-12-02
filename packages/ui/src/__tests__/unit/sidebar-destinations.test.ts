@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: The sidebar's Home, Artifacts and Starter kits entries behave alike: each opens its own page and shows as current while that page is shown, rather than one opening a page, one a side panel and one a dialog.
+// TEST_OVERVIEW: The sidebar's Home, Artifacts and Starter kits entries behave alike: each opens its own page and shows as current while that page is shown, rather than one opening a page, one a side panel and one a dialog. Help, at the foot, gathers the install's outside help pages, the documentation and the community channel, in one menu.
 import { beforeEach, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -38,9 +38,40 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-// TEST_SCENARIO: an install that sets no documentation site has no Documentation entry, rather than one that opens nothing.
-it("leaves Documentation out when the install sets no documentation site", () => {
-  fakeLinks.current = { ...CHART_DEFAULT_LINKS, docs: null };
+// TEST_SCENARIO: Help offers the documentation and the community channel side by side, each opening the install's own page.
+it("offers Documentation and Ask the community under Help", () => {
+  fakeLinks.current = {
+    ...CHART_DEFAULT_LINKS,
+    community: "https://chat.example.com/community",
+  };
+  const [help, settings] = useSidebarDestinations().secondary;
+  expect(help?.label).toBe("Help");
+  expect(help?.links).toEqual([
+    { label: "Documentation", href: "https://dam-agents.github.io/docs/" },
+    { label: "Ask the community", href: "https://chat.example.com/community" },
+  ]);
+  expect(settings?.label).toBe("Settings");
+});
+
+// TEST_SCENARIO: an install that sets only one of the two links keeps Help with that one, rather than an entry that opens nothing.
+it("keeps Help with only the link the install sets", () => {
+  fakeLinks.current = { ...CHART_DEFAULT_LINKS, community: null };
+  expect(useSidebarDestinations().secondary[0]?.links).toEqual([
+    { label: "Documentation", href: "https://dam-agents.github.io/docs/" },
+  ]);
+  fakeLinks.current = {
+    ...CHART_DEFAULT_LINKS,
+    docs: null,
+    community: "https://chat.example.com/community",
+  };
+  expect(useSidebarDestinations().secondary[0]?.links).toEqual([
+    { label: "Ask the community", href: "https://chat.example.com/community" },
+  ]);
+});
+
+// TEST_SCENARIO: an install that sets neither a documentation site nor a community channel has no Help entry, rather than one that opens an empty menu.
+it("leaves Help out when the install sets neither link", () => {
+  fakeLinks.current = { ...CHART_DEFAULT_LINKS, docs: null, community: null };
   expect(useSidebarDestinations().secondary.map((d) => d.label)).toEqual([
     "Settings",
   ]);

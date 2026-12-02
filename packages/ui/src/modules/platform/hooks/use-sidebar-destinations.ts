@@ -1,20 +1,27 @@
 import {
-  Book,
   type CarbonIconType,
   Gift,
+  Help,
   Home,
   Settings,
 } from "@carbon/icons-react";
 
 import { useStore } from "../../../store.js";
 import { ArtifactIcon } from "../../artifacts/lib/artifact-icon.js";
-import { useDocsUrl } from "../../links/api/queries.js";
+import { useCommunityUrl, useDocsUrl } from "../../links/api/queries.js";
+
+export interface SidebarLink {
+  label: string;
+  href: string;
+}
 
 export interface SidebarDestination {
   label: string;
   icon: CarbonIconType;
   active: boolean;
   navigate: () => void;
+  /** UNIT_BOUNDARY_DESCRIPTION: outside pages the entry offers in a menu instead of opening a page of the app itself. */
+  links?: SidebarLink[];
 }
 
 export function useSidebarDestinations() {
@@ -22,6 +29,7 @@ export function useSidebarDestinations() {
   const setView = useStore((s) => s.setView);
   const navigateToSettings = useStore((s) => s.navigateToSettings);
   const docsUrl = useDocsUrl("home");
+  const communityUrl = useCommunityUrl();
 
   const home: SidebarDestination = {
     label: "Home",
@@ -41,13 +49,20 @@ export function useSidebarDestinations() {
     active: view === "starter-kits" || view === "starter-kit",
     navigate: () => setView("starter-kits"),
   };
-  const docs: SidebarDestination[] = docsUrl
+  const helpLinks: SidebarLink[] = [
+    ...(docsUrl ? [{ label: "Documentation", href: docsUrl }] : []),
+    ...(communityUrl
+      ? [{ label: "Ask the community", href: communityUrl }]
+      : []),
+  ];
+  const help: SidebarDestination[] = helpLinks.length
     ? [
         {
-          label: "Documentation",
-          icon: Book,
+          label: "Help",
+          icon: Help,
           active: false,
-          navigate: () => window.open(docsUrl, "_blank", "noopener,noreferrer"),
+          navigate: () => {},
+          links: helpLinks,
         },
       ]
     : [];
@@ -61,6 +76,6 @@ export function useSidebarDestinations() {
   return {
     home,
     primary: [home, artifacts, starterKits],
-    secondary: [...docs, settings],
+    secondary: [...help, settings],
   };
 }

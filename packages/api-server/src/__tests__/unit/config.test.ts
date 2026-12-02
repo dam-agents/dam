@@ -346,6 +346,7 @@ describe("loadConfig — outbound links", () => {
     docs: "LINKS_DOCS",
     computeRequest: "LINKS_COMPUTE_REQUEST",
     slackInstallRequest: "LINKS_SLACK_INSTALL_REQUEST",
+    community: "LINKS_COMMUNITY",
   } as const;
   const managed = [...Object.keys(REQUIRED_ENV), ...Object.values(LINKS_ENV)];
   const saved: Record<string, string | undefined> = {};
@@ -382,6 +383,7 @@ describe("loadConfig — outbound links", () => {
       computeRequest:
         "https://ibm-research.slack.com/archives/C0B3F03NB24/p1788879773235759",
       slackInstallRequest: null,
+      community: null,
     });
   });
 
@@ -391,6 +393,7 @@ describe("loadConfig — outbound links", () => {
       docs: null,
       computeRequest: null,
       slackInstallRequest: null,
+      community: null,
     });
   });
 });
