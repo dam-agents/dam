@@ -34,6 +34,8 @@ type runnerDemand struct {
 	vCPUs        int
 	heldMiB      int
 	nextStartMiB int
+	// UNIT_BOUNDARY_DESCRIPTION: the starts counted as waiting that the runner already boots: it keeps the reason of the refusal before an admitted start until the boot completes, and counts the boot among what its machines commit.
+	bootingWaitMiB int
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a vm agent has no size of its own: every machine may grow to half of what its owner's runner hands out — their pool, from their UserBudget's `memory`, else the install's runner limit — so one agent can use most of the pool while a runaway guest meets its own OOM killer before the machine's growth has the kernel kill a machine of the pool. The host runner admits against a share of the Mac's memory that the controller never learns, not against the chart's pod limit, so there a machine takes the install's `machineMemoryMiB` instead, and so does a machine whose pool cannot be read.
@@ -105,6 +107,9 @@ func (r *AgentReconciler) runnerDemand(ctx context.Context, owner string, self *
 		// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node holds nothing, so it is what one more machine costs and never part of what the machines hold. The smallest one is the figure, since a request cut down to admit one start should ask for the cheapest one that can go.
 		if waiting && (d.nextStartMiB == 0 || counted < d.nextStartMiB) {
 			d.nextStartMiB = counted
+		}
+		if waiting && holdsMemory(r.liveMachine(a.Name).State) {
+			d.bootingWaitMiB += counted
 		}
 		// UNIT_BOUNDARY_DESCRIPTION: only a start this pass is making holds nothing of its own: it has no answer yet, and its room is what the request has to grow by. A machine the runner has already answered for is a holder, the one this reconcile is about included, since a reconcile runs for a running machine as well as for a cold start — leaving that one out would size the same owner's pod differently for each of its agents.
 		if !refused && !waiting && (!(ownStart && a.Name == self.Name) || r.holdsOrIsAboutTo(a)) {

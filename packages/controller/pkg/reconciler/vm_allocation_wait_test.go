@@ -63,7 +63,49 @@ func TestAWaitTheControllerUndercountsStillReclaimsAfterOneGrace(t *testing.T) {
 
 // TEST_SCENARIO: the runner holds memory the controller does not count: a machine whose Agent was deleted while its start was in flight, booted after the delete, as it happened in CI, or a sibling the runner holds at its warm-up floor while the controller counts its use. The start waits for the node, and the ask is sized from the larger of the two counts, so the node is asked for room the runner will admit the start against rather than for a grant it refuses for ever.
 func TestAStartWaitingForTheNodeAsksForWhatTheRunnerItselfHolds(t *testing.T) {
-	ctx := t.Context()
+	ctx, r, node, agent := aStartBesideMemoryTheControllerDoesNotCount(t)
+	node.usage.Memory.CommittedMiB = 900
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, apiv1.ReasonAwaitingAllocation, readyCondition(t, r, "my-agent").Reason)
+	assert.Equal(t, askFor(r, 900+r.accountedMemoryMiB(ctx, testOwner, "my-agent")), runnerPodRequest(t, r),
+		"the ask covers what the runner holds beside the start")
+}
+
+// TEST_SCENARIO: the runner admitted the start and boots it, but keeps the reason the refusal before it left until the boot completes, so the start still reads as waiting. The runner's count already holds that boot, so the ask does not count it a second time beside the start.
+func TestAStartTheRunnerIsBootingIsNotCountedTwice(t *testing.T) {
+	ctx, r, node, agent := aStartBesideMemoryTheControllerDoesNotCount(t)
+	start := r.accountedMemoryMiB(ctx, testOwner, "my-agent")
+	node.usage.Memory.CommittedMiB = int64(900 + start)
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStarting, Reason: vmrunner.ReasonAwaitingAllocation, Port: 31000})
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, askFor(r, 900+start), runnerPodRequest(t, r))
+}
+
+// TEST_SCENARIO: the runner's count moves by a few MiB between the retries of a waiting start, across a step of the request. The ask the wait raised does not fall back for it: the stepped ask has no hysteresis of its own, so it would resize the pod on every retry.
+func TestAWaitingStartsAskDoesNotFallWithTheRunnersCount(t *testing.T) {
+	ctx, r, node, agent := aStartBesideMemoryTheControllerDoesNotCount(t)
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
+	node.usage.Memory.CommittedMiB = 1030
+	require.NoError(t, r.Reconcile(ctx, agent))
+	raised := runnerPodRequest(t, r)
+	require.Equal(t, askFor(r, 1030+r.accountedMemoryMiB(ctx, testOwner, "my-agent")), raised, "precondition: the wait raised the ask")
+
+	node.usage.Memory.CommittedMiB = 1000
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, raised, runnerPodRequest(t, r))
+
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Port: 31000, Ready: true})
+	require.NoError(t, r.Reconcile(ctx, agent))
+	_, kept := r.waitRaises.Load(testOwner)
+	assert.False(t, kept, "a pass with no start waiting forgets the raise")
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one agent of the owner, a pod granted 1536Mi of a 16Gi pool on a node that resizes in place, and a runner whose own count the test sets: the state a start waiting beside memory the controller does not count begins from.
+func aStartBesideMemoryTheControllerDoesNotCount(t *testing.T) (context.Context, *AgentReconciler, *fakeNode, *apiv1.Agent) {
+	t.Helper()
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
 	r.config.VM.Runner.BootMiB = 1024
@@ -74,14 +116,11 @@ func TestAStartWaitingForTheNodeAsksForWhatTheRunnerItselfHolds(t *testing.T) {
 	clusterResizesPods(r, true)
 	r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 	runnerPod(t, r, "1536Mi", "16Gi")
-	node.usage.Memory.CommittedMiB = 900
-	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
+	return t.Context(), r, node, agent
+}
 
-	require.NoError(t, r.Reconcile(ctx, agent))
-	require.Equal(t, apiv1.ReasonAwaitingAllocation, readyCondition(t, r, "my-agent").Reason)
-	start := r.accountedMemoryMiB(ctx, testOwner, "my-agent")
-	assert.Equal(t, resource.NewQuantity(int64(roundedMiB(900+start+r.config.VM.Runner.ReserveMiB))<<20, resource.BinarySI).String(), runnerPodRequest(t, r),
-		"the ask covers what the runner holds beside the start")
+func askFor(r *AgentReconciler, mib int) string {
+	return resource.NewQuantity(int64(roundedMiB(mib+r.config.VM.Runner.ReserveMiB))<<20, resource.BinarySI).String()
 }
 
 // TEST_SCENARIO: a start that stops waiting ends its clock, so the next start of the same agent waits its own grace before anything is reclaimed for it.

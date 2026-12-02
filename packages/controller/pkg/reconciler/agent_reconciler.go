@@ -79,6 +79,7 @@ type AgentReconciler struct {
 	vmLive                sync.Map
 	vmAnswers             sync.Map
 	grantHolds            sync.Map
+	waitRaises            sync.Map
 	holdHeld              sync.Map
 	grantProbes           sync.Map
 	noNodeResize          sync.Map
