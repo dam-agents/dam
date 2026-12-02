@@ -980,9 +980,15 @@ clickstack:
     # default. Only applied when the exporter creates the tables — changing it later
     # requires ALTER TABLE ... MODIFY TTL by hand.
     ttl: 720h
+    # Cap of each ClickHouse exporter queue, in encoded bytes, counting data in
+    # flight and being retried. There is one queue per signal (logs, traces,
+    # metrics), and the heap copy is larger than the encoded size. Past it the
+    # exporter drops new data instead of holding it. Three queues must stay well
+    # under the memory_limiter's soft limit, 55% of resources.limits.memory.
+    sendingQueueBytes: 67108864
     # The memory_limiter processor refuses OTLP ingest above its soft limit,
     # which upstream defines as limit_percentage minus spike_limit_percentage
-    # of this limit — 55% with the values in templates/clickstack/collector.yaml.
+    # of this limit — 55% with the values in templates/clickstack/collector-config.yaml.
     # At 512Mi that put refusal at 281Mi with the collector idling at 387Mi,
     # which is how it accumulated 99 SIGKILLs. At 1Gi the soft limit is 563Mi.
     resources:
