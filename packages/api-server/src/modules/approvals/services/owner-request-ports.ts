@@ -308,7 +308,9 @@ export function createOwnerRequestPorts(deps: {
           row.payload.kind === "web_search"
             ? {
                 query: row.payload.query,
-                followUps: WEB_SEARCH_FOLLOW_UP_QUERIES,
+                followUps: row.payload.platform
+                  ? 0
+                  : WEB_SEARCH_FOLLOW_UP_QUERIES,
               }
             : null,
         from: fromOf(row),

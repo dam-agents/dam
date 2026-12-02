@@ -14,7 +14,7 @@
     "apply_chart_crds": true,
     "kvm": true,
     "host_dirs": ["/var/lib/platform-vm-images", "/var/lib/platform-vm-runner-releases"],
-    "environment_bridge": { "image": "mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.0", "port": 4400 },
+    "environment_bridge": { "image": "mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2", "port": 4400 },
     "channels": {
       "main": { "tag": "^0\\.0\\.0-main\\.[0-9]+$", "order": "numeric-suffix" },
       "release": { "tag": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "order": "semver" }

@@ -1,0 +1,100 @@
+{
+  "title": "Channels: Slack and Telegram reach an Agent",
+  "desc": "Slack and Telegram reach the channel workers, which run in one api-server replica over connections the api-server opened itself. A worker finds the conversation's binding in Postgres and relays the message to the agent's harness as an ACP prompt. The agent answers by calling a tool on its per-Agent MCP endpoint, which hands the post back to the worker for its messenger.",
+  "zones": [
+    { "label": "Messengers", "col": 0, "row": [0, 1] },
+    { "label": "Platform", "col": [1, 2], "row": [0, 2] },
+    { "label": "Agent machine", "col": 3, "row": [0, 1] }
+  ],
+  "nodes": {
+    "slack": {
+      "col": 0,
+      "row": 0,
+      "title": "Slack",
+      "text": "Socket Mode",
+      "external": true
+    },
+    "telegram": {
+      "col": 0,
+      "row": 1,
+      "title": "Telegram",
+      "text": "Long poll",
+      "external": true
+    },
+    "workers": {
+      "col": 1,
+      "row": [0, 1],
+      "kind": "control",
+      "title": "Channel workers",
+      "text": ["Slack worker", "Telegram worker", "Run on one replica"],
+      "code": "packages/api-server/src/modules/channels/services/channel-manager.ts#export function createChannelManager"
+    },
+    "bindings": {
+      "col": 1,
+      "row": 2,
+      "kind": "control",
+      "title": "Bindings",
+      "text": "Postgres",
+      "code": "packages/db/src/schema.ts#export const channels = pgTable("
+    },
+    "relay": {
+      "col": 2,
+      "row": 0,
+      "kind": "control",
+      "title": "ACP relay",
+      "text": "Inbound turns",
+      "code": "packages/api-server/src/apps/api-server/agent-proxies/acp-relay.ts#export function createAcpRelay("
+    },
+    "mcp": {
+      "col": 2,
+      "row": 1,
+      "kind": "control",
+      "title": "MCP endpoint",
+      "text": "Per Agent",
+      "code": "packages/api-server/src/apps/harness-api-server/mcp-endpoint.ts#export function mountMcpRoutes"
+    },
+    "harness": {
+      "col": 3,
+      "row": [0, 1],
+      "kind": "workspace",
+      "title": "Harness",
+      "text": ["Answers only", "by tool calls"],
+      "code": "packages/agent-runtime"
+    }
+  },
+  "edges": [
+    {
+      "from": "slack",
+      "to": "workers",
+      "label": "events",
+      "both": true,
+      "code": "packages/api-server/src/modules/channels/infrastructure/slack.ts#export function createSlackWorker("
+    },
+    {
+      "from": "telegram",
+      "to": "workers",
+      "label": "updates",
+      "both": true,
+      "code": "packages/api-server/src/modules/channels/infrastructure/telegram.ts#export function createTelegramWorker("
+    },
+    { "from": "workers", "to": "bindings", "label": "resolve" },
+    { "from": "workers", "to": "relay", "label": "turn" },
+    {
+      "from": "relay",
+      "to": "harness",
+      "label": "prompt",
+      "code": "packages/api-server/src/apps/api-server/agent-proxies/acp-relay.ts#export function createAcpRelay("
+    },
+    {
+      "from": "harness",
+      "to": "mcp",
+      "label": "reply, post",
+      "code": "packages/api-server/src/apps/harness-api-server/mcp-endpoint.ts#export function mountMcpRoutes"
+    },
+    { "from": "mcp", "to": "workers", "label": "post" }
+  ],
+  "legend": [
+    { "kind": "control", "label": "Platform services" },
+    { "kind": "workspace", "label": "Agent workspace" }
+  ]
+}

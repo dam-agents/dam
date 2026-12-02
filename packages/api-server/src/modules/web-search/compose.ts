@@ -1,5 +1,7 @@
 import type { Db } from "db";
 import type { WebSearchService } from "api-server-api";
+import type { WebSearchProvider } from "./domain/search-provider.js";
+import { createTavilySearch } from "./infrastructure/tavily-search.js";
 import { createWebSearchRepository } from "./infrastructure/web-search-repository.js";
 import {
   createWebSearchService,
@@ -55,3 +57,15 @@ export function createWebSearchCleanupHook(
 export function listWebSearchRuleAgentIds(db: Db): Promise<string[]> {
   return createWebSearchRepository(db).listAgentIds();
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: the search provider of an install, or null on an install with no search key, where no agent gets the platform's search tool.
+export function composeWebSearchProvider(
+  apiKey: string | null,
+): WebSearchProvider | null {
+  return apiKey ? createTavilySearch({ apiKey }) : null;
+}
+
+export {
+  createAgentWebSearch,
+  UNKNOWN_SEARCHING_AGENT,
+} from "./services/platform-search.js";

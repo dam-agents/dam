@@ -122,6 +122,14 @@ The poller asks OpenAI's backend for turn prices only for a Codex login (`codex 
 The provider's `OPENAI_API_KEY` is not a login, so the poller stays idle and sends nothing.
 After a `codex login` in the terminal, it polls `chatgpt.com`, which the gateway holds for egress approval like any new host.
 
+## Web search
+
+Codex's built-in web search is a hosted tool: Codex declares it in every model call, and the provider runs the search inside its reply.
+An agent with [web search control](../../../docs/architecture/web-search-control.md#provider-search-that-cannot-wait) on cannot use it, because no approval can hold such a search and the agent's gateway refuses a call that declares it.
+So [`codex-web-search.sh`](rootfs/usr/local/lib/codex-web-search.sh), which `codex-app-server` and `harness-terminal` source, passes `-c web_search="disabled"` when `PLATFORM_WEB_SEARCH_CONTROL` is set, and Codex leaves the tool out.
+With the variable unset the scripts add no flag, and Codex searches as it does by default.
+On an install with a search key, such an agent searches through the platform's own `web_search` tool instead, which every harness gets from the platform MCP server.
+
 ## Harness scripts
 
 | Script                                                      | Runs                              | Purpose                                                                                                                                 |

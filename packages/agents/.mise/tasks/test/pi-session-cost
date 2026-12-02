@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Pi on a LiteLLM proxy prices a call at the model vendor's list price and exports it as a pi.api_request log record for the session"
-//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/**", ".mise/tasks/test/pi-session-cost", "../../pnpm-lock.yaml"]
+//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/**", ".mise/tasks/test/pi-session-cost", "../../pnpm-lock.yaml", "!**/node_modules/**"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

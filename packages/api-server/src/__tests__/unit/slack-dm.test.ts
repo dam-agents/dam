@@ -198,13 +198,14 @@ describe("slack 1:1 DM", () => {
     });
   });
 
-  it("unbound DM: points at /dam bind and relays nothing", async () => {
+  it("unbound DM: offers Get started and relays nothing", async () => {
     const h = harness({ binding: null });
     await h.directMessage("anyone home?");
 
     const joined = h.texts().join("\n");
     expect(joined).toContain("isn't connected");
-    expect(joined).toContain("/dam bind");
+    expect(joined).toContain("Get started");
+    expect([...h.pendingMap.values()]).toMatchObject([{ intent: "onboard" }]);
     expect(h.turnEvents()).toHaveLength(0);
     expect(h.prompts).toHaveLength(0);
   });
@@ -234,13 +235,14 @@ describe("slack group DM (mpim)", () => {
     expect(String(h.prompts[0])).toContain(`<@${USER}>: `);
   });
 
-  it("unbound group DM: points at /dam bind with group wording", async () => {
+  it("unbound group DM: offers the bind link with group wording", async () => {
     const h = harness({ binding: null });
     await h.groupMention("hey <@BOT>");
 
     const joined = h.texts().join("\n");
     expect(joined).toContain("group");
-    expect(joined).toContain("/dam bind");
+    expect(joined).toContain("Connect one of your agents");
+    expect([...h.pendingMap.values()]).toMatchObject([{ intent: "bind" }]);
     expect(h.turnEvents()).toHaveLength(0);
   });
 });

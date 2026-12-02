@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
 import { composeLoginTestimonialsModule } from "./modules/login-testimonials/index.js";
@@ -14,7 +15,10 @@ import {
   type InvocationCancelEventPayload,
   workspaceMutationEventKinds,
 } from "agent-runtime-api";
-import { CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID } from "api-server-api";
+import {
+  ChannelType,
+  CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+} from "api-server-api";
 import {
   createAgentInformer,
   createApi,
@@ -131,6 +135,7 @@ import { isStoreUnavailable } from "./modules/artifacts/infrastructure/store-una
 import { createPostgresState } from "@chat-adapter/state-pg";
 import {
   createSlackWorker,
+  PENDING_DM_TTL_MS,
   type ChannelRegistry,
   type SlackDmBridgePort,
   type SlackOAuthPending,
@@ -156,7 +161,11 @@ import {
   type ChannelRpcRequest,
 } from "./modules/channels/services/channel-manager.js";
 import { createIdentityLinkService } from "./modules/channels/services/identity-link-service.js";
-import { createSlackDmRevoker } from "./modules/channels/services/slack-dm-bridge-service.js";
+import {
+  createSlackDmBridgeService,
+  createSlackDmRevoker,
+  greetingOutcome,
+} from "./modules/channels/services/slack-dm-bridge-service.js";
 import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import {
   findIdentityByExternalUser,
@@ -378,6 +387,7 @@ import { composeAgentKeys } from "./modules/agent-keys/index.js";
 import {
   composeApprovalsSystem,
   composeEgressProposals,
+  composeOutsidePostRequests,
   composeChildEgressRequests,
   childEgressWaiting,
   startChildEgressAnsweredSaga,
@@ -423,6 +433,9 @@ import {
   createWebSearchGatePorts,
   listWebSearchRuleAgentIds,
   createWebSearchRuleWriter,
+  composeWebSearchProvider,
+  createAgentWebSearch,
+  UNKNOWN_SEARCHING_AGENT,
 } from "./modules/web-search/compose.js";
 import {
   composeConnectionsAtBoot,
@@ -1090,6 +1103,7 @@ export async function bootstrap() {
     resolveOwner: resolveAgentOwner,
     resolveAgentName,
     resolveWebSearchControl,
+    platformWebSearch: config.webSearchApiKey !== null,
     resolveEvent: async (agentId, event) => {
       const paired = await resolveInitializationPair(agentId, event);
       const released = paired && (await holdForEgress(agentId, paired));
@@ -1857,6 +1871,7 @@ export async function bootstrap() {
     redis: sharedRedis,
     meter: metrics.getMeter("platform-apiserver"),
     priceOverrides: config.spendPriceOverrides,
+    platformSearchDollars: config.webSearchPricePerSearch,
     owners: {
       ownerOf: async (agentId) =>
         (await agentsRepo.resolveIdentity(agentId))?.owner ?? null,
@@ -1970,14 +1985,26 @@ export async function bootstrap() {
   const channelRegistry: ChannelRegistry = {
     resolveSlackBindings: async (slackChannelId) => {
       const rows = await findSlackBindingsByChannelId(db)(slackChannelId);
-      return rows.map((row) => ({
-        instanceName: row.agentId,
-        owner: row.owner,
-        teamId: row.teamId,
-        ambient: row.ambient,
-        history: row.history,
-        isDefault: row.isDefault,
-      }));
+      return rows
+        .filter((row) => !row.postOnly)
+        .map((row) => ({
+          instanceName: row.agentId,
+          owner: row.owner,
+          teamId: row.teamId,
+          ambient: row.ambient,
+          history: row.history,
+          isDefault: row.isDefault,
+        }));
+    },
+    resolveSlackPostOnly: async (slackChannelId) => {
+      const rows = await findSlackBindingsByChannelId(db)(slackChannelId);
+      return rows
+        .filter((row) => row.postOnly)
+        .map((row) => ({
+          instanceName: row.agentId,
+          owner: row.owner,
+          teamId: row.teamId,
+        }));
     },
     resolveSlackChannelsByInstance: findSlackChannelsByAgent(db),
   };
@@ -2115,6 +2142,7 @@ export async function bootstrap() {
         })
       : null;
   void agentIcons?.warm();
+  const webSearchProvider = composeWebSearchProvider(config.webSearchApiKey);
 
   const artifactLibraryFor: ArtifactLibraryFor = (owner, surface, opts) =>
     composeArtifactLibraryForOwner({
@@ -2289,6 +2317,12 @@ export async function bootstrap() {
         channelRegistry,
         unbindSlackChannel: deleteSlackChannelBinding(db),
         dmBridges,
+        pendingDmMessages: createRedisTtlStore(
+          sharedRedis,
+          "slack:pending-dm",
+          PENDING_DM_TTL_MS,
+        ),
+        dmPairing: (input) => slackDm.pairOnInbound(input),
         setSlackChannelAmbient: setSlackChannelAmbient(db),
         setSlackChannelHistory: setSlackChannelHistory(db),
         agentsFor: (owner) => harnessAgentsServiceFor(owner),
@@ -2391,6 +2425,63 @@ export async function bootstrap() {
     isLeader: () => leaderLease.isRunning("channels"),
   });
 
+  /* UNIT_BOUNDARY_DESCRIPTION: The Slack DM Bridge: it pairs a person's own
+   * Slack account and binds one of their Agents to their 1:1 DM with the bot,
+   * when they ask in the web app or when they write to the bot first. Every
+   * Slack call goes through the channel manager, so whichever replica serves
+   * the request, the leader's socket makes it, and everything it settles is
+   * written through one repository whose record outlives what it created. */
+  const slackDm = createSlackDmBridgeService({
+    trustedWorkspaces: config.slackEmailPairingWorkspaces,
+    slackConfigured:
+      channelManager.availableChannels()[ChannelType.Slack] === true,
+    activeWorkspaces: async () =>
+      (await listSlackInstalls(db)())
+        .filter((install) => install.credentialState === "active")
+        .map((install) => ({
+          teamId: install.teamId,
+          enterpriseId: install.enterpriseId,
+        })),
+    grantedScopes: (teamId) => channelManager.slackGrantedScopes(teamId),
+    verifiedEmailOf: (sub) => userDirectory.resolveVerifiedEmailBySub(sub),
+    linksOf: (sub) => findExternalLinksByIdentity(db)("slack", sub),
+    lookupUserByEmail: (email, teamId) =>
+      channelManager.slackEmailUserByEmail(email, teamId),
+    openDirectMessage: async (slackUserId, teamId) => {
+      const opened = await channelManager.slackOpenDirectMessage(
+        slackUserId,
+        teamId,
+      );
+      if (opened.kind !== "found" || !opened.channelId)
+        throw new Error("Slack returned no conversation id");
+      return opened.channelId;
+    },
+    conversationInfo: (channelId, teamId) =>
+      channelManager.slackConversationInfo(channelId, teamId),
+    agentOf: async (agentId, sub) => {
+      const agent = await agentsRepo.get(agentId, sub);
+      return agent ? { id: agent.id, name: agent.name } : null;
+    },
+    linkedOwnerOf: (slackUserId) =>
+      identityLinkService.resolve("slack", slackUserId),
+    ownerByEmail: (email) => userDirectory.resolveByEmail(email),
+    assistantOf: async (sub) => {
+      const row = await assistantsRepo.find(sub);
+      if (row?.state !== "ready") return null;
+      return (await agentsRepo.get(row.agentId, sub)) ? row.agentId : null;
+    },
+    bridges: slackDmBridges,
+    announceEmailLink: (slackUserId, sub) =>
+      identityLinkService.announceLink("slack", slackUserId, sub),
+    postHello: (agentId, slackChannelId, text) =>
+      greetingOutcome(() =>
+        channelManager.postMessage(agentId, ChannelType.Slack, text, {
+          conversationId: slackChannelId,
+        }),
+      ),
+    brandShort: config.brand.short,
+  });
+
   const resourceAlerts = composeResourceAlerts({
     db,
     notify: (ownerSub, text) =>
@@ -2483,6 +2574,7 @@ export async function bootstrap() {
     wakeSaga: approvalsWakeSaga,
     ownerRequests: approvalsOwnerRequests,
     heldPrompts: approvalsHeldPrompts,
+    platformSearchHold,
   } = composeApprovalsSystem({
     db,
     bus: redisBus,
@@ -2523,6 +2615,7 @@ export async function bootstrap() {
             sessionId,
           ) === "scheduled",
       },
+      platformSearch: config.webSearchApiKey !== null,
     },
     wrapperFrameSender,
     holdSeconds: config.approvalHoldSeconds,
@@ -3202,6 +3295,7 @@ export async function bootstrap() {
     outboxRepo: runtimeDelivery.outboxRepo,
     channelManager,
     identityLinkService,
+    slackDm,
     pendingSlackOAuthFlows,
     pendingTelegramOAuthFlows,
     pendingSlackInstalls,
@@ -3324,6 +3418,49 @@ export async function bootstrap() {
         agentId,
         ownerSub: owner,
       }),
+    outsidePostRequestsFor: (owner: string, agentId: string) =>
+      composeOutsidePostRequests({ db, agentId, ownerSub: owner }),
+    ...(webSearchProvider
+      ? {
+          webSearchFor: async (agentId: string) => {
+            const agent = await agentsRepo.get(agentId);
+            if (agent?.spec.webSearchControl !== true) return null;
+            return createAgentWebSearch({
+              provider: webSearchProvider,
+              recordSearch: ({ sessionId }) => {
+                void payerOf(agentId)
+                  .then((payer) =>
+                    spend.ingest.recordPlatformSearch({
+                      searchId: randomUUID(),
+                      agentId,
+                      payer,
+                      sessionId,
+                      at: new Date(),
+                    }),
+                  )
+                  .catch((err: unknown) => {
+                    getLogger().warn(
+                      { agentId, reason: formatError(err) },
+                      "web_search.spend_failed",
+                    );
+                  });
+              },
+              gate: {
+                decide: async (request) => {
+                  const identity = await egressIdentity.resolve(agentId);
+                  return identity
+                    ? platformSearchHold.decide({
+                        agentId,
+                        identity,
+                        ...request,
+                      })
+                    : { kind: "refuse", text: UNKNOWN_SEARCHING_AGENT };
+                },
+              },
+            });
+          },
+        }
+      : {}),
     satellitesBoot,
     secretStore,
     spendHold,

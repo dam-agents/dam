@@ -1,9 +1,12 @@
+import { Spinner } from "@/components/ui/spinner";
+
 import { getBrand } from "../../../brand.js";
 import type { BindPickerCopy } from "../../agents/components/bind/agent-bind-picker.js";
 import {
   readCallbackErrorFromSearch,
   readFlowIdFromSearch,
 } from "../../agents/components/bind/bind-flow.js";
+import { BindPage } from "../../agents/components/bind/bind-page.js";
 import { ChannelBindView } from "../../agents/components/bind/channel-bind-view.js";
 import { isSlackDirectMessageId } from "../../sandboxes/lib/shared-channels.js";
 import { useFlowOpened } from "../../usage/lib/ui-telemetry.js";
@@ -11,6 +14,7 @@ import { useBindSlackChannel } from "../api/mutations.js";
 import { useSlackBindFlow } from "../api/queries.js";
 import { bindErrorCopy, callbackErrorCopy } from "../lib/bind-flow.js";
 import { SlackBindSuccess } from "./slack-bind-success.js";
+import { SlackOnboardView } from "./slack-onboard-view.js";
 
 const flowId = readFlowIdFromSearch(window.location.search);
 const callbackError = readCallbackErrorFromSearch(window.location.search);
@@ -20,7 +24,7 @@ export function SlackBindView() {
   const bind = useBindSlackChannel();
   useFlowOpened("connect_slack");
   const flow = useSlackBindFlow(flowId);
-  return (
+  const picker = (
     <ChannelBindView
       messenger="slack"
       flowId={flowId}
@@ -32,11 +36,12 @@ export function SlackBindView() {
       }}
       flow={flow}
       bind={bind}
-      bound={(agent, result, flow) => ({
+      bound={(agent, result, flow, postOnly) => ({
         agentId: agent.id,
         agentName: agent.name,
         slackChannelId: result.slackChannelId,
         channelTitle: flow?.name ?? result.channelTitle,
+        postOnly,
       })}
       success={(bound) => <SlackBindSuccess {...bound} />}
       pickerCopy={pickerCopy}
@@ -44,12 +49,36 @@ export function SlackBindView() {
       errorCopy={(code) => bindErrorCopy(code, brandShort)}
     />
   );
+  /* UNIT_BOUNDARY_DESCRIPTION: until the link is read, nothing on the page can bind: an onboarding link may bind at once, and a picker shown meanwhile would race it. */
+  if (flowId && !callbackError && flow.isPending)
+    return (
+      <BindPage messenger="slack" title="Checking your link" narrow>
+        <Spinner />
+      </BindPage>
+    );
+  return flowId && flow.data?.onboard ? (
+    <SlackOnboardView
+      flowId={flowId}
+      sameAccount={flow.data.sameAccount === true}
+      picker={picker}
+    />
+  ) : (
+    picker
+  );
 }
+
+const SHARED_CONSENT =
+  "Everyone in the channel will be able to use the agent. Turns run under the agent's own connected accounts and API tokens, and your acceptance of the Terms of Use covers every turn.";
+
+const CHAT_CONSENT =
+  "Turns run under the agent's own connected accounts and API tokens, and your acceptance of the Terms of Use covers every turn.";
 
 function pickerCopy(
   flow: { slackChannelId: string; name?: string } | null | undefined,
 ): BindPickerCopy {
   const channelName = flow?.name;
+  const channel = channelName ? `#${channelName}` : "this channel";
+  const offersModes = !!flow && !isSlackDirectMessageId(flow.slackChannelId);
   return {
     messenger: "slack",
     title: channelName
@@ -59,9 +88,24 @@ function pickerCopy(
       "Choose which agent to add to this channel. You can add more agents to the same channel later.",
     emptySubtitle:
       "You don't own any agents yet. Create one to add it to this channel.",
-    consent:
-      "Everyone in the channel will be able to use the agent. Turns run under the agent's own connected accounts and API tokens, and your acceptance of the Terms of Use covers every turn.",
+    consent: offersModes ? CHAT_CONSENT : SHARED_CONSENT,
     action: "Add to channel",
+    ...(offersModes
+      ? {
+          pickedAction: (agentName: string) => `Add ${agentName} to ${channel}`,
+          modes: (agentName: string | null) => ({
+            heading: `How ${agentName ?? "the agent"} works in ${channel}`,
+            chat: {
+              label: "Anyone can chat with it",
+              description: `People in ${channel} can talk to ${agentName ?? "the agent"}.`,
+            },
+            postOnly: {
+              label: "It only posts here",
+              description: "Nobody can talk to it, and it reads nothing.",
+            },
+          }),
+        }
+      : {}),
     audience: !flow
       ? { kind: "unknown-conversation" }
       : isSlackDirectMessageId(flow.slackChannelId)

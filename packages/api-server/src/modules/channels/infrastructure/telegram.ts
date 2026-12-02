@@ -30,7 +30,7 @@ import {
   type AgentsService,
   type SessionChoiceSlots,
 } from "api-server-api";
-import { TelegramConversationAdapter } from "./telegram-conversation-adapter.js";
+import { TelegramAdapter } from "@chat-adapter/telegram";
 import {
   linkOutboundArtifacts,
   type LinkOutboundArtifacts,
@@ -724,7 +724,7 @@ export function createTelegramWorker(deps: {
 
   let bot: {
     chat: Chat;
-    adapter: TelegramConversationAdapter;
+    adapter: TelegramAdapter;
   } | null = null;
   let username: string | null = deps.configuredBotUsername ?? null;
   const lastThread = new Map<string, Thread>();
@@ -1111,7 +1111,7 @@ export function createTelegramWorker(deps: {
 
     async start() {
       if (bot) return;
-      let adapter: TelegramConversationAdapter | null = null;
+      let adapter: TelegramAdapter | null = null;
       try {
         const identity = await fetchTelegramBotIdentity(botToken);
         if (identity?.username) {
@@ -1136,7 +1136,7 @@ export function createTelegramWorker(deps: {
           deps.isChatAdmin ??
           ((chatId: string, userId: string) =>
             isTelegramChatAdmin(botToken, chatId, userId));
-        const polling = new TelegramConversationAdapter({
+        const polling = new TelegramAdapter({
           botToken,
           mode: "polling",
           mentionOnReply: true,

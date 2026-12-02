@@ -154,6 +154,7 @@ export const agentConnectSlackInputSchema = z.object({
   slackChannelId: z.string().min(1),
   ambient: z.boolean().optional(),
   history: z.boolean().optional(),
+  postOnly: z.boolean().optional(),
   customEmoji: z
     .array(
       z
@@ -189,4 +190,5 @@ export const agentPeekBindFlowInputSchema = z.object({
 export const agentBindSlackChannelInputSchema = z.object({
   agentId: z.string().min(1),
   flowId: z.string().min(1),
+  postOnly: z.boolean().optional(),
 });

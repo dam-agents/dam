@@ -36,6 +36,7 @@ import {
   type UpgradeAgentError,
   type SessionChoiceSlots,
   ChannelType,
+  isSlackDirectMessageId,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import { match } from "ts-pattern";
@@ -380,8 +381,16 @@ export interface SlackBindingPort {
     slackUserId: string;
     keycloakSub: string;
     channelTitle?: string;
+    onboard?: boolean;
   } | null>;
   consumeFlow(flowId: string): Promise<void>;
+  isAssistant(agentId: string): Promise<boolean>;
+  ownsSlackAccount(
+    keycloakSub: string,
+    teamId: string,
+    slackUserId: string,
+  ): Promise<boolean>;
+  welcome(agentId: string, teamId: string, dmChannelId: string): Promise<void>;
   postMessage(
     agentId: string,
     slackChannelId: string,
@@ -404,9 +413,12 @@ function slackConnectNotice(notice: {
   connectedBy: string;
   conversationDefault: ConversationDefault;
   brand: { name: string; short: string };
+  postOnly?: boolean;
 }): string {
   const { agentName, brand, conversationDefault } = notice;
   const name = `**${agentName}**`;
+  if (notice.postOnly)
+    return `${name}, owned by <@${notice.connectedBy}>, can now post here. It only posts: it does not read this conversation, and messages here do not reach it.`;
   if (notice.slackChannelId.startsWith("D"))
     return conversationDefault.isDefault
       ? `This DM is now connected to ${name}. Message it here, no mention needed.`
@@ -423,6 +435,76 @@ function slackConnectNotice(notice: {
   ].join("\n\n");
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what a conversation is told when a connected
+ * Agent turns post-only or back. The people there were told one thing when it
+ * was connected, and the change makes that untrue: they can no longer talk to
+ * it, or they now can. When the Agent held the conversation's default, the
+ * notice also says who answers a plain mention now. */
+function slackModeChangeNotice(notice: {
+  agentName: string;
+  postOnly: boolean;
+  gaveUpDefault: boolean;
+  conversationDefault: ConversationDefault;
+  brand: { name: string; short: string };
+}): string {
+  const { agentName, brand, conversationDefault } = notice;
+  const name = `**${agentName}**`;
+  if (!notice.postOnly)
+    return [
+      `${name} can now be talked to here. Everyone here can use it.`,
+      conversationDefault.isDefault
+        ? `Send \`@${brand.name}\` to talk to it.`
+        : `Send \`@${brand.name} ${agentName}\` to talk to it.`,
+    ].join("\n\n");
+  const onlyPosts = `${name} now only posts here. It does not read this conversation, and messages here do not reach it.`;
+  if (!notice.gaveUpDefault) return onlyPosts;
+  const takenBy = conversationDefault.isDefault
+    ? null
+    : conversationDefault.defaultName;
+  return [
+    onlyPosts,
+    takenBy
+      ? `It was the default agent here. \`@${brand.name}\` with no name now goes to ${takenBy}.`
+      : `It was the default agent here, so \`@${brand.name}\` with no name now reaches no one until an agent's owner runs \`/${brand.short} default <agent>\`.`,
+  ].join("\n\n");
+}
+
+async function announceSlackModeChange(
+  binding: SlackBindingPort,
+  actor: string | null,
+  change: {
+    agentId: string;
+    agentName: string;
+    slackChannelId: string;
+    postOnly: boolean;
+    gaveUpDefault: boolean;
+    conversationDefault: ConversationDefault;
+  },
+): Promise<void> {
+  let failure: string;
+  try {
+    const post = await binding.postMessage(
+      change.agentId,
+      change.slackChannelId,
+      slackModeChangeNotice({ ...change, brand: binding.brand }),
+    );
+    if (!("error" in post)) return;
+    failure = post.error;
+  } catch (e) {
+    failure = e instanceof Error ? e.message : String(e);
+  }
+  securityLog("warn", "channel.mode_change.notify_failed", {
+    category: "channel",
+    actor,
+    actorKind: "user",
+    surface: "slack",
+    agentId: change.agentId,
+    result: "failure",
+    reason: failure,
+    detail: { slackChannelId: change.slackChannelId },
+  });
+}
+
 async function announceSlackConnect(
   binding: SlackBindingPort,
   actor: string | null,
@@ -431,6 +513,7 @@ async function announceSlackConnect(
     agentName: string;
     slackChannelId: string;
     connectedBy: string;
+    postOnly?: boolean;
   },
   readDefault: ConversationDefaultReader,
 ): Promise<void> {
@@ -477,13 +560,16 @@ export function executeSlackBind(deps: {
     agentId: string,
     slackChannelId: string,
     teamId: string,
+    postOnly: boolean,
   ) => Promise<SlackConnectResult>;
   binding: SlackBindingPort;
 }) {
   return async (
     agentId: string,
     flowId: string,
+    modes?: Pick<SlackBindingModes, "postOnly">,
   ): Promise<BindSlackChannelResult> => {
+    const postOnly = modes?.postOnly === true;
     const flow = await deps.binding.peekFlow(flowId);
     if (!flow) return err({ type: "FlowInvalid" as const });
 
@@ -510,6 +596,7 @@ export function executeSlackBind(deps: {
       agentId,
       flow.slackChannelId,
       flow.teamId,
+      postOnly,
     );
     if (!connected.ok) {
       switch (connected.error.type) {
@@ -540,20 +627,46 @@ export function executeSlackBind(deps: {
       detail: {
         slackChannelId: flow.slackChannelId,
         slackUserId: flow.slackUserId,
+        postOnly,
       },
     });
 
-    await announceSlackConnect(
-      deps.binding,
-      deps.owner ?? null,
-      {
-        agentId,
-        agentName: agent.name,
-        slackChannelId: flow.slackChannelId,
-        connectedBy: flow.slackUserId,
-      },
-      deps.readDefault,
-    );
+    /* UNIT_BOUNDARY_DESCRIPTION: a DM's "Get started" that connected the
+     * person's assistant ends in its greeting rather than the connect notice;
+     * another Agent picked on the same link gets the ordinary notice. The
+     * greeting is best effort: the binding stands either way. */
+    if (
+      flow.onboard &&
+      isSlackDirectMessageId(flow.slackChannelId) &&
+      (await deps.binding.isAssistant(agentId))
+    )
+      await deps.binding
+        .welcome(agentId, flow.teamId, flow.slackChannelId)
+        .catch((e: unknown) =>
+          securityLog("warn", "channel.chat_bound.notify_failed", {
+            category: "channel",
+            actor: deps.owner ?? null,
+            actorKind: "user",
+            surface: "slack",
+            agentId,
+            result: "failure",
+            reason: e instanceof Error ? e.message : String(e),
+            detail: { slackChannelId: flow.slackChannelId },
+          }),
+        );
+    else
+      await announceSlackConnect(
+        deps.binding,
+        deps.owner ?? null,
+        {
+          agentId,
+          agentName: agent.name,
+          slackChannelId: flow.slackChannelId,
+          connectedBy: flow.slackUserId,
+          postOnly,
+        },
+        deps.readDefault,
+      );
 
     return ok({
       slackChannelId: flow.slackChannelId,
@@ -731,6 +844,10 @@ export function createAgentsService(deps: {
       agentId: string,
       slackChannelId: string,
     ) => Promise<boolean>;
+    handDefaultToFirstReachable?: (
+      tx: Tx,
+      slackChannelId: string,
+    ) => Promise<string | null>;
   };
   resolveSlackWorkspace: (
     slackChannelId: string,
@@ -753,6 +870,7 @@ export function createAgentsService(deps: {
       ambient: boolean;
       history: boolean;
       isDefault: boolean;
+      postOnly: boolean;
     }[]
   >;
   telegramBinding?: TelegramBindingPort;
@@ -1156,8 +1274,13 @@ export function createAgentsService(deps: {
     if (workspace.kind !== "resolved")
       return err(unresolvedWorkspace(workspace));
 
-    const requestedAmbient = modes.ambient ?? existing?.ambient ?? false;
-    const requestedHistory = modes.history ?? existing?.history ?? false;
+    const requestedPostOnly = modes.postOnly ?? existing?.postOnly ?? false;
+    const requestedAmbient =
+      !requestedPostOnly && (modes.ambient ?? existing?.ambient ?? false);
+    const requestedHistory =
+      !requestedPostOnly && (modes.history ?? existing?.history ?? false);
+    const becomesReachable =
+      !requestedPostOnly && (!existing || existing.postOnly);
 
     const txResult = await deps.unitOfWork(async (tx) => {
       try {
@@ -1167,6 +1290,7 @@ export function createAgentsService(deps: {
           ...(workspace.teamId ? { teamId: workspace.teamId } : {}),
           ...(requestedAmbient ? { ambient: true } : {}),
           ...(requestedHistory ? { history: true } : {}),
+          ...(requestedPostOnly ? { postOnly: true } : {}),
           ...(customEmoji !== undefined ? { customEmoji } : {}),
         });
       } catch (e) {
@@ -1175,18 +1299,33 @@ export function createAgentsService(deps: {
         }
         throw e;
       }
-      const claimedDefault = existing
-        ? false
-        : await deps.channelsTxRepo.claimDefaultIfVacant(
-            tx,
-            id,
-            slackChannelId,
-          );
+      const claimedDefault = becomesReachable
+        ? await deps.channelsTxRepo.claimDefaultIfVacant(tx, id, slackChannelId)
+        : false;
+      const defaultTakenBy =
+        requestedPostOnly && existing?.isDefault
+          ? ((await deps.channelsTxRepo.handDefaultToFirstReachable?.(
+              tx,
+              slackChannelId,
+            )) ?? null)
+          : null;
       const channels = await deps.channelsTxRepo.listByAgent(tx, id);
-      return ok({ channels, claimedDefault });
+      return ok({ channels, claimedDefault, defaultTakenBy });
     });
 
     if (!txResult.ok) return txResult;
+
+    if (txResult.value.defaultTakenBy) {
+      securityLog("info", "channel.default_changed", {
+        category: "authz-list",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        surface: "slack",
+        agentId: txResult.value.defaultTakenBy,
+        result: "success",
+        detail: { slackChannelId, basis: "holder-turned-post-only" },
+      });
+    }
 
     if (txResult.value.claimedDefault) {
       securityLog("info", "channel.default_changed", {
@@ -1232,6 +1371,28 @@ export function createAgentsService(deps: {
         detail: { slackChannelId, history: requestedHistory },
       });
     }
+
+    const wasPostOnly = existing?.postOnly === true;
+    if (wasPostOnly !== requestedPostOnly) {
+      securityLog("info", "channel.post_only_toggled", {
+        category: "authz-list",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        surface: "slack",
+        agentId: id,
+        result: "success",
+        detail: { slackChannelId, postOnly: requestedPostOnly },
+      });
+    }
+    if (existing && wasPostOnly !== requestedPostOnly && deps.slackBinding)
+      void announceSlackModeChange(deps.slackBinding, deps.actor ?? null, {
+        agentId: id,
+        agentName: infra.name,
+        slackChannelId,
+        postOnly: requestedPostOnly,
+        gaveUpDefault: requestedPostOnly && existing.isDefault,
+        conversationDefault: await readConversationDefault(id, slackChannelId),
+      });
 
     const boundChannels = txResult.value.channels;
     const [status, channelLabels, templateUpdate] = await Promise.all([
@@ -2190,6 +2351,7 @@ export function createAgentsService(deps: {
             agentName: connected.value.name,
             slackChannelId,
             connectedBy: connector.value,
+            postOnly: modes?.postOnly === true,
           },
           readConversationDefault,
         );
@@ -2218,6 +2380,7 @@ export function createAgentsService(deps: {
               agentName: agent.name,
               slackChannelId,
               connectedBy: connector.value,
+              postOnly: own.postOnly,
             },
             readConversationDefault,
           );
@@ -2310,6 +2473,16 @@ export function createAgentsService(deps: {
       const flow = await binding.peekFlow(flowId);
       if (!flow) return null;
       if (!deps.owner || flow.keycloakSub !== deps.owner) return null;
+      if (flow.onboard)
+        return {
+          slackChannelId: flow.slackChannelId,
+          onboard: true,
+          sameAccount: await binding.ownsSlackAccount(
+            deps.owner,
+            flow.teamId,
+            flow.slackUserId,
+          ),
+        };
       if (flow.channelTitle)
         return {
           slackChannelId: flow.slackChannelId,
@@ -2346,7 +2519,7 @@ export function createAgentsService(deps: {
       };
     },
 
-    async bindSlackChannel(agentId, flowId) {
+    async bindSlackChannel(agentId, flowId, modes) {
       const binding = deps.slackBinding;
       if (!binding) return err({ type: "FlowInvalid" as const });
       return executeSlackBind({
@@ -2354,10 +2527,15 @@ export function createAgentsService(deps: {
         getAgent: namedAgent,
         findChannelBindings: deps.findSlackBindings,
         readDefault: readConversationDefault,
-        connectShared: (id, slackChannelId, teamId) =>
-          connectSlackImpl(id, slackChannelId, {}, teamId),
+        connectShared: (id, slackChannelId, teamId, postOnly) =>
+          connectSlackImpl(
+            id,
+            slackChannelId,
+            postOnly ? { postOnly: true } : {},
+            teamId,
+          ),
         binding,
-      })(agentId, flowId);
+      })(agentId, flowId, modes);
     },
   };
 }

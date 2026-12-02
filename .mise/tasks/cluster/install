@@ -535,15 +535,14 @@ fi
 # only once its chart is applied: the Istio charts install one after another,
 # each waiting for its pods, and Keycloak waits on Postgres. The chart's
 # dependencies are resolved into charts/ (gitignored) here, first: rendering
-# needs them even with clickstack.enabled=false, and the build refreshes both
-# repositories. Best effort: the kubelet still pulls whatever this misses.
-ISTIO_VERSION="1.31.4"
+# needs them even with clickstack.enabled=false. Best effort: the kubelet
+# still pulls whatever this misses.
+ISTIO_VERSION="1.32.0"
 # Istio publishes its charts here from 1.31 on; the GCS bucket stops at 1.30
 # and is being retired. --force-update repoints an `istio` repo a machine
 # already has registered at the old URL.
 helm repo add --force-update istio https://blob.istio.io/istio-release/charts >/dev/null 2>&1 || true
-helm repo add clickstack https://clickhouse.github.io/ClickStack-helm-charts >/dev/null 2>&1 || true
-helm dependency build helm
+helm/.mise/deps
 prepull_images() {
   local images
   images=$(
@@ -1136,7 +1135,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: watchdog
-              image: mirror.gcr.io/alpine/k8s:1.37.1
+              image: mirror.gcr.io/alpine/k8s:1.37.2
               command:
                 - sh
                 - -c
@@ -1242,9 +1241,12 @@ fi
 # The two operator charts install directly, not through the clickstack-operators umbrella
 # chart: its latest (1.1.0) pins them at 0.0.7 and 1.7.0, whose RBAC newer operator
 # images outgrow. The MongoDB agent stays on the 108 line, which still runs the
-# MongoDB 5.0 the clickstack subchart deploys: the 109 line 1.13 defaults to
-# dropped 5.0. Move it with that MongoDB version.
-# The 1.15.0 chart runs its own 1.15.0 operator image, so the dated
+# MongoDB 5.0 helm/values.yaml pins (clickstack.mongodb.spec.version): the 109
+# line 1.13 defaults to dropped 5.0. Move it with that MongoDB version. The
+# readiness probe and post-start hook versions are the chart's defaults,
+# spelled out so image:resolve list-third-party names every image the
+# operator starts: move them with the chart.
+# The 1.16.0 chart runs its own 1.16.0 operator image, so the dated
 # operator.version override this install carried while the chart lagged is gone.
 if [ -n "${CLICKSTACK:-}" ]; then
   echo "Installing ClickStack operators (ClickHouse + MongoDB)..."
@@ -1262,10 +1264,12 @@ if [ -n "${CLICKSTACK:-}" ]; then
     --set manager.image.tag=v0.0.8
   helm upgrade --install mongodb-operator mongodb-kubernetes \
     --repo https://mongodb.github.io/helm-charts \
-    --version 1.15.0 --namespace clickstack-operators --wait --timeout 5m \
+    --version 1.16.0 --namespace clickstack-operators --wait --timeout 5m \
     --take-ownership \
     --set registry.operator=quay.io/dam-agents \
-    --set community.agent.version=108.0.27.9091-1 \
+    --set community.agent.version=108.0.28.9122-1 \
+    --set readinessProbe.version=1.0.24 \
+    --set versionUpgradeHook.version=1.0.10 \
     --set operator.watchNamespace="$CLUSTER_NAMESPACE" \
     --set 'operator.watchedResources={mongodbcommunity}'
   kubectl wait --for=condition=Established --timeout=120s \

@@ -174,6 +174,8 @@ const damConnectionTemplate = "dam"
 
 var meteredProviderTemplates = []string{"anthropic", "anthropic-oauth", "openai", "ibm-litellm", "curve-bender", "curve-bender-deployment", "bob", "bedrock"}
 
+var liteLLMProviderTemplates = []string{"ibm-litellm", "curve-bender", "curve-bender-deployment"}
+
 func (c envoyHostChain) MeteredConnectionTemplates() map[string]string {
 	out := map[string]string{}
 	add := func(id, templateID string) {
@@ -1119,11 +1121,14 @@ func checkBodyRevMark(s corev1.Secret) string {
 
 func envoyGatewayRev(cfg *config.Config, secrets []corev1.Secret, l7Hosts []string, choices gatewayChoices) string {
 	rev := envoySecretsRev(secrets, l7Hosts)
-	if cfg.GatewayUpstreamTrustBundle == "" && choices == (gatewayChoices{}) {
+	if cfg.GatewayUpstreamTrustBundle == "" && choices == (gatewayChoices{}) && !cfg.GatewayAccessLog {
 		return rev
 	}
 	if cfg.GatewayUpstreamTrustBundle != "" {
 		rev += "\ntrust=" + cfg.GatewayUpstreamTrustBundle
+	}
+	if cfg.GatewayAccessLog {
+		rev += "\naccess-log"
 	}
 	if choices.RequireAddress {
 		rev += "\nrequire-connection-address"

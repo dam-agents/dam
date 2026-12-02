@@ -12,6 +12,7 @@ import {
   isFiltered,
   parseActivityFilters,
   serializeActivityFilters,
+  sessionChannelTypesFor,
   type StateFilter,
 } from "../../home/lib/activity-filter.js";
 import type { SessionListNarrowing } from "../api/keys.js";
@@ -116,8 +117,8 @@ export function sessionListNarrowing(
   const status = LIST_STATUS_OF[filter.state];
   return {
     ...(filter.channelTypes.size < CHANNEL_TYPES.length && {
-      channelTypes: CHANNEL_TYPES.filter((type) =>
-        filter.channelTypes.has(type),
+      channelTypes: sessionChannelTypesFor(
+        CHANNEL_TYPES.filter((type) => filter.channelTypes.has(type)),
       ),
     }),
     ...(status && { status }),

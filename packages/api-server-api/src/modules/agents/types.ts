@@ -107,9 +107,14 @@ export interface SlackLoopGuardDrops {
   recent: SlackLoopGuardDrop[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: `postOnly` is a binding the Agent only posts
+ * through: it may post and edit its posts there, and nobody in the conversation
+ * can reach it. Such a binding reads nothing, so it is never ambient, never
+ * reads channel history and never holds the conversation's default. */
 export interface SlackBindingModes {
   ambient?: boolean | undefined;
   history?: boolean | undefined;
+  postOnly?: boolean | undefined;
 }
 
 export interface SlackChannel extends Channel {
@@ -119,6 +124,7 @@ export interface SlackChannel extends Channel {
   label?: SlackConversationLabel;
   ambient?: boolean;
   history?: boolean;
+  postOnly?: boolean;
   default?: boolean;
   customEmoji?: string[] | null;
   loopGuard?: SlackLoopGuardDrops;
@@ -431,10 +437,16 @@ export interface AgentsService {
   bindSlackChannel: (
     agentId: string,
     flowId: string,
+    modes?: Pick<SlackBindingModes, "postOnly">,
   ) => Promise<BindSlackChannelResult>;
-  peekSlackBindFlow: (
-    flowId: string,
-  ) => Promise<{ slackChannelId: string; name?: string } | null>;
+  peekSlackBindFlow: (flowId: string) => Promise<{
+    slackChannelId: string;
+    name?: string;
+    onboard?: true;
+    /* UNIT_BOUNDARY_DESCRIPTION: the signed-in account is, by the DM Bridge's
+     * mailbox proof, the Slack person the link was issued for. */
+    sameAccount?: boolean;
+  } | null>;
   peekTelegramBindFlow: (
     flowId: string,
   ) => Promise<{ chatTitle: string | null; direct: boolean } | null>;

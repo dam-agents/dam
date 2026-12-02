@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 766 478" width="766" height="478" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How usage tracking records and serves activity</title><desc id="d">Other modules of the api-server raise domain events as people work. The usage sagas turn them into rows, and pseudonymize every user id before it reaches Postgres. Postgres holds the activity log and the usage views. The api-server's usage routes read the views for an inspector, and an external analytics consumer reads the passthrough views directly as a member of a read-only group role. The web UI reports its own views, clicks and friction to a separate log, when an install turns UI telemetry on.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="766" height="478" rx="14" fill="#0d0d0d"/>
+<rect x="24" y="24" width="230" height="302" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="92.53" height="16" fill="#0d0d0d"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">API-SERVER</text>
+<path d="M139 106 L139 132" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="149" y="123" font-size="12" font-weight="600" fill="#f0efec">events</text>
+<path d="M376 106 L376 132" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="386" y="123" font-size="12" font-weight="600" fill="#f0efec">UI events</text>
+<path d="M238 181 L298 181" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="276" y="173" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">rows</text>
+<path d="M376 230 L376 273 Q376 281 368 281 L238 281" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="307" y="273" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">usage views</text>
+<path d="M454 181 L555 181" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="504.5" y="173" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">passthroughs</text>
+<path d="M139 310 L139 352" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="149" y="343" font-size="12" font-weight="600" fill="#f0efec">report</text>
+<rect x="40" y="48" width="198" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Other modules</text>
+<text x="56" y="92" font-size="12" fill="#b5b4aa">Raise domain events</text>
+<rect x="40" y="132" width="198" height="98" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="56" y="157" font-size="14.5" font-weight="600" fill="#f0efec">Usage sagas</text>
+<text x="56" y="176" font-size="12" fill="#b5b4aa">One row per event</text>
+<rect x="56" y="190" width="166" height="28" rx="7" fill="#1a1a19" stroke="#484843"/>
+<g fill="none" stroke="#b5b4aa" stroke-width="1.3" stroke-linecap="round"><circle cx="70" cy="204" r="3.6"/><path d="M73.6 204 h8 m-2.4 0 v3.2"/></g>
+<text x="89" y="208" font-size="11.5" fill="#f0efec">Every user id hashed</text>
+<rect x="40" y="252" width="198" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="56" y="277" font-size="14.5" font-weight="600" fill="#f0efec">Usage routes</text>
+<text x="56" y="296" font-size="12" fill="#b5b4aa">Report and views</text>
+<rect x="298" y="132" width="156" height="98" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="314" y="157" font-size="14.5" font-weight="600" fill="#f0efec">Postgres</text>
+<text x="314" y="176" font-size="12" fill="#b5b4aa">Activity log,</text>
+<text x="314" y="193" font-size="12" fill="#b5b4aa">UI events,</text>
+<text x="314" y="210" font-size="12" fill="#b5b4aa">usage views</text>
+<rect x="555" y="132" width="187" height="98" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="571" y="157" font-size="14.5" font-weight="600" fill="#f0efec">Analytics consumer</text>
+<text x="571" y="176" font-size="12" fill="#b5b4aa">Read-only group role</text>
+<rect x="40" y="352" width="198" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="377" font-size="14.5" font-weight="600" fill="#f0efec">Inspector</text>
+<text x="56" y="396" font-size="12" fill="#b5b4aa">Inspector realm role</text>
+<rect x="298" y="48" width="156" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="314" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Web UI</text>
+<text x="314" y="92" font-size="12" fill="#b5b4aa">Views, clicks, friction</text>
+<path d="M24 434 H742" stroke="#484843"/>
+<rect x="24" y="448" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="457" font-size="11.5" fill="#b5b4aa">Platform services</text>
+</svg>

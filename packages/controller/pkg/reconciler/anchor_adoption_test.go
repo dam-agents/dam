@@ -75,9 +75,9 @@ func TestTheAnchorPassHandsChildrenToTheAnchor(t *testing.T) {
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
 
-	pending, err := r.EnsureAnchors(ctx, func(string) {})
+	retry, err := r.EnsureAnchors(ctx, func(string) {}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 0, pending)
+	assert.Empty(t, retry)
 
 	anchor, err := client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, anchorName("my-agent"), metav1.GetOptions{})
 	require.NoError(t, err)
