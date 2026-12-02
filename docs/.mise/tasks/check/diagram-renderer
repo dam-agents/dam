@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { codeProblems } from "../../lib/diagram/code.mjs";
+import { collisionProblems } from "../../lib/diagram/collisions.mjs";
 import { pictures } from "../../lib/diagram/files.mjs";
 import { edgeLabelWidth, layout } from "../../lib/diagram/layout.mjs";
 import { render } from "../../lib/diagram/render.mjs";
@@ -117,6 +118,38 @@ describe("spec", () => {
 
   it("accepts a spec with no mistake", () => {
     assert.deepEqual(specProblems(base()), []);
+  });
+});
+
+describe("collisions", () => {
+  const three = () => {
+    const spec = base();
+    spec.nodes.c = { col: 2, row: 0, title: "third", external: true };
+    return spec;
+  };
+
+  // TEST_SCENARIO: An arrow is drawn straight, never around what is in its way. One that would run through a box it does not end at must be refused with both names.
+  it("refuses an arrow through a box", () => {
+    const spec = three();
+    spec.edges = [{ from: "a", to: "c" }];
+    assert.deepEqual(collisionProblems(spec), ['arrow a -> c runs through box "b"']);
+  });
+
+  // TEST_SCENARIO: A zone's name is drawn on its border. An arrow that leaves the zone through the name hides it, and must be refused; moved aside with an offset it passes.
+  it("refuses an arrow through a zone's name, and accepts it moved aside", () => {
+    const spec = base();
+    spec.zones = [{ label: "A long zone name", col: 0, row: 1 }];
+    spec.nodes.a.row = 1;
+    spec.nodes.b = { col: 0, row: 0, title: "callee above", external: true };
+    spec.edges = [{ from: "a", to: "b" }];
+    assert.deepEqual(collisionProblems(spec), ['arrow a -> b runs through the name of zone "A long zone name"']);
+    spec.edges[0].offset = 70;
+    assert.deepEqual(collisionProblems(spec), []);
+  });
+
+  // TEST_SCENARIO: Two boxes joined by one labelled arrow have nothing in the way. The check must find nothing, or it would refuse pictures that are right.
+  it("passes a picture with nothing in the way", () => {
+    assert.deepEqual(collisionProblems(base()), []);
   });
 });
 
