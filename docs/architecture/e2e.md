@@ -49,7 +49,8 @@ A few reach into the machine itself:
 - the browser tabs spec drives the agent's own browser;
 - the boot matrix breaks a machine's boot the ways a host failure does, at the boot steps platform-init reports;
 - the storage trim spec measures the owner's claim under a machine, and checks that a guest held at its share is refused its next write;
-- the runner release spec rolls a live machine onto another runner release and back, with the chart's own upgrade.
+- the runner release spec rolls a live machine onto another runner release and back, with the chart's own upgrade;
+- the scale-to-zero spec waits for an idle runner to go to zero, wakes it from the chat, and deletes an Agent while it is at zero.
 
 The spec that deletes a user's VM runner runs after the rest of the suite, since that runner runs every machine of that user.
 The runner release spec runs last of all, because a runner roll restarts every machine its owner has.

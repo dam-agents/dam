@@ -59,7 +59,7 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	if err != nil {
 		return err
 	}
-	if dep.DeletionTimestamp != nil || dep.Annotations[annRunnerTemplate] != hash {
+	if dep.DeletionTimestamp != nil || runnerScaledDown(dep) || dep.Annotations[annRunnerTemplate] != hash {
 		return nil
 	}
 	if runnerReleaseOf(dep) == release {

@@ -73,7 +73,7 @@ func TestAnUnreadUserBudgetRefusesEverySizeItCannotUndo(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err), "a claim was built at the install's 100Gi and can never come down to the owner's 12Gi")
 
 	require.NoError(t, r.client.AppsV1().Deployments("test-agents").Delete(ctx, r.runnerName(testOwner), metav1.DeleteOptions{}))
-	require.ErrorIs(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true), errVMPoolUnread)
+	require.ErrorIs(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil), errVMPoolUnread)
 	_, err = r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "a runner was built at the install's default limit")
 
@@ -113,7 +113,7 @@ func TestAnUnreadUserBudgetLeavesTheRunnerItHasAlone(t *testing.T) {
 		Memory:  new(resource.MustParse("4Gi")),
 	})
 	require.NoError(t, r.applyRunnerPVC(ctx, testOwner))
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	before, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	require.Equal(t, "4Gi", before.Spec.Template.Spec.Containers[0].Resources.Limits.Memory().String())
@@ -127,7 +127,7 @@ func TestAnUnreadUserBudgetLeavesTheRunnerItHasAlone(t *testing.T) {
 	})
 	r.vmPools.Delete(testOwner)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	after, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "4Gi", after.Spec.Template.Spec.Containers[0].Resources.Limits.Memory().String(),
@@ -152,7 +152,7 @@ func TestAnUnreadUserBudgetStillStopsAMachine(t *testing.T) {
 		Memory:  new(resource.MustParse("4Gi")),
 	})
 	require.NoError(t, r.applyRunnerPVC(ctx, testOwner))
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	unread := true
 	r.dynamic.(*dynfake.FakeDynamicClient).PrependReactor("get", "userbudgets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		if !unread {
@@ -191,7 +191,7 @@ func TestAnUnreadUserBudgetStillRefusesToSizeARunningMachine(t *testing.T) {
 		Memory:  new(resource.MustParse("4Gi")),
 	})
 	require.NoError(t, r.applyRunnerPVC(ctx, testOwner))
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	up := int32(1)
 	_, err := r.client.AppsV1().StatefulSets("test-agents").Create(ctx, &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: GatewayName(agent.Name), Namespace: "test-agents"},
