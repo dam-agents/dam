@@ -1,4 +1,4 @@
-import type { Scope } from "api-server-api";
+import type { AccessEntry, Scope } from "api-server-api";
 import { err, ok, type Result } from "../../../core/result.js";
 import type { ApiKeyRow } from "../domain/types.js";
 
@@ -7,6 +7,7 @@ export interface ValidatedApiKey {
   ownerSub: string;
   scopes: readonly Scope[];
   agentIds: readonly string[] | "*";
+  access?: readonly AccessEntry[];
   agentId?: string;
 }
 
@@ -41,6 +42,7 @@ export function createApiKeyValidator(
       ownerSub: row.ownerSub,
       scopes: row.scopes,
       agentIds: row.agentIds === null ? "*" : row.agentIds,
+      ...(row.access === null ? {} : { access: row.access }),
       ...(row.agentId === null ? {} : { agentId: row.agentId }),
     });
   };

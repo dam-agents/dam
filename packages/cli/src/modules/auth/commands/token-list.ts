@@ -6,6 +6,7 @@ import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
 } from "../../shared/exit-codes.js";
+import { accessColumns } from "../domain/key-access.js";
 
 export interface TokenListCommandDeps {
   configService: ConfigService;
@@ -39,12 +40,11 @@ export function buildTokenListCommand(deps: TokenListCommandDeps): Command {
           return;
         }
         for (const k of keys) {
-          const binding = k.agentIds === "*" ? "*" : k.agentIds.join(",");
           const exp = k.expiresAt ? `exp=${k.expiresAt}` : "exp=never";
           const last = k.lastUsedAt ? `last=${k.lastUsedAt}` : "last=never";
           const owner = k.agentId ? `\tbelongs-to=${k.agentId}` : "";
           process.stdout.write(
-            `${k.id}\t${k.name}\t[${k.scopes.join(",")}]\tagents=${binding}${owner}\t${exp}\t${last}\n`,
+            `${k.id}\t${k.name}\t${accessColumns(k.access)}${owner}\t${exp}\t${last}\n`,
           );
         }
       } catch (err) {

@@ -1307,6 +1307,8 @@ export const apiKeys = pgTable(
     scopes: text("scopes").array().notNull(),
     agentIds: text("agent_ids").array(),
     agentId: text("agent_id"),
+    /* UNIT_BOUNDARY_DESCRIPTION: what the key may do, as access entries that each state an area, an action and a reach. Null: the key holds one entry for each of `scopes`, with `agent_ids` as the reach of all of them. A key that states entries has empty `scopes` and `agent_ids`, so a reader that knows only those two gives it nothing. */
+    access: jsonb("access"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()

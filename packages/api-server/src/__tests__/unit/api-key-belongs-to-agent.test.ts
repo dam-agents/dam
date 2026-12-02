@@ -51,6 +51,7 @@ const keyRow = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   scopes: READ,
   agentIds: [AGENT],
   agentId: AGENT,
+  access: null,
   expiresAt: null,
   createdAt: new Date(0),
   lastUsedAt: null,
@@ -179,8 +180,8 @@ describe("issuing a key that belongs to an Agent", () => {
     return { issue, rows, revoked };
   }
 
-  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent, is bound to it alone and reads it and nothing else, so an Agent that holds it can neither reach another Agent nor change anything.
-  it("issues a key bound to the Agent alone, with the read scope only", async () => {
+  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent and holds one access entry, reading that Agent and nothing else, so an Agent that holds it can neither reach another Agent nor change anything. It carries no scopes and an empty binding, so a server that reads only those gives it nothing.
+  it("issues a key that reads the Agent alone", async () => {
     const { issue, rows } = issuer();
     const issued = await issue.issue({
       ownerSub: OWNER,
@@ -194,8 +195,9 @@ describe("issuing a key that belongs to an Agent", () => {
     expect(rows[0]).toMatchObject({
       ownerSub: OWNER,
       agentId: AGENT,
-      agentIds: [AGENT],
-      scopes: ["agents:read"],
+      agentIds: [],
+      scopes: [],
+      access: [{ area: "agents", action: "read", reach: [AGENT] }],
       expiresAt: null,
     });
   });
