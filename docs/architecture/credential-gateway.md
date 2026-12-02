@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -8,6 +8,11 @@ The credential gateway is the Envoy proxy in each Agent's gateway pod, or, for a
 This page owns the mechanics of that path — how a host gets an intercepting chain, how credentials are injected, how requests are signed, and what keeps the gateway bootable when a Secret goes bad.
 The trust model it enforces — who holds credentials, the machine and mesh boundaries, and the ext_authz HITL gate every forwarded request passes — lives on [security-and-credentials](security-and-credentials.md).
 Model calls reach it through the agent-side [Model Router](harness-config.md#the-model-router), which sends each call with the target Connection's placeholder in the header the Connection claims here and holds no credential.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/credential-injection.dark.svg">
+  <img src="../diagrams/credential-injection.light.svg" alt="A request leaves the machine with a placeholder; the gateway ends its TLS, asks the api-server whether it may go, adds the real credential from the Secret mounted on the gateway pod, and forwards it">
+</picture>
 
 ## Envoy credential injection
 
@@ -109,8 +114,9 @@ A chain whose credentials are host-wide keeps the raw path, since an API that ad
 A rewrite route keeps its plain prefix: it adds only the rewrite.
 
 **Model-provider chains.** A chain whose credential comes from a model-provider Connection also carries the spend meter, directly after the address step and before the gate.
-On such a chain the gateway gives each call an id the agent cannot set, removes the request's compression offer so that the reply stays readable, reads the usage in the reply without changing it, records the session and harness that the Model Router stamped, and sends a spend record per call to the api-server.
+On such a chain the gateway gives each call an id the agent cannot set, sends that id to a LiteLLM proxy as `x-litellm-call-id`, removes the request's compression offer so that the reply stays readable, reads the usage in the reply without changing it, records the session and harness that the Model Router stamped, and sends a spend record per call to the api-server.
 On every chain, the gateway removes that stamp before the request leaves.
+A model call on such a chain may send nothing for 10 minutes before the gateway ends it, and so may every CONNECT tunnel of a gateway that has such a chain, unless a chain with upgrades gives the tunnels its 4 hours; other chains keep Envoy's 5 minutes.
 The depth is on [spend-limits](spend-limits.md).
 For an agent with web search control on, such a chain also sends each request's whole body with its check, and refuses a body too long to send whole ([web-search-control](web-search-control.md#the-gateway)).
 
@@ -205,8 +211,10 @@ An agent's listener accepts only connections from outside the pod.
 The agents share the pod's loopback and its own address, so a dial through a sibling's forward proxy to either would otherwise enter that listener, checked as the sibling.
 A change to one agent replaces only its own listener, which drains only its own connections; a file that does not load leaves the last good one serving.
 The whole set, its credentials and its leaf file source live in one Secret of 1 MiB; an owner past it is refused with that reason, and its agents go back to their own gateways as they do with the flag off.
-The refusal holds until what the owner's agents render changes (agents, grants, credentials, promoted hosts, Service addresses), so a refused owner is not re-rendered on every reconcile.
+The refusal holds until what decides the owner's size changes (agents, grants, a credential value of another length, promoted hosts, Service addresses), so a refused owner is not re-rendered on every reconcile, nor when a connection only refreshes its token at the same length.
 It is also re-checked on the first reconcile after ten minutes, so an owner that would now fit is admitted without waiting for its agents to change.
+A refused render queues no reconcile of the owner's agents.
+Once no agent is left on a refused owner's gateway it is deleted, and the deletes stop once two passes at least a minute apart find nothing, so a leaf that a cert-manager issuance already in flight writes back is still removed; one pass every 30 minutes then confirms it again.
 
 **Harness guard.** The mesh sees one principal for all of the owner's agents, so it cannot keep one agent off a sibling's harness paths.
 Each agent's listener sends the harness authority, by CONNECT or plain HTTP, into a guard that admits only that agent's own path prefix, normalizing the path and refusing escaped slashes first, and refuses anything else with a 403.

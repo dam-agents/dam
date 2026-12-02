@@ -2,5 +2,13 @@
 [settings]
 experimental = true
 minimum_release_age = "7d"
+# Exceptions to the floor, by tool, each dropped on its date:
+# - claude-agent-acp 0.112.0 (2026-11-24 18:16 UTC), by the owner's decision
+#   of 2026-12-01; it fixes no known vulnerability. Drop on 2026-12-02.
+# - python, for python-build-standalone 20261124 (2026-11-24 18:24 UTC),
+#   whose pip 26.3 vendors msgpack 1.2.4 and urllib3 2.8.0
+#   (CVE-2026-114613, GHSA-6v7p-g79w-8964, CVE-2026-97687, CVE-2026-97688,
+#   CVE-2026-97689). Drop on 2026-12-02.
+minimum_release_age_excludes = ["npm:@agentclientprotocol/claude-agent-acp", "python"]
 npm.package_manager = "npm"
 python.compile = false

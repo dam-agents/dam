@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that the bob acp preload hides the file's platform MCP entry from Bob's reads of mcp.json, restores it in Bob's writes, leaves every other file alone, says so when it cannot hide the entry, and is loaded by harness-chat alone"
 //MISE sources=["bob/rootfs/usr/local/lib/bob-mcp-file.mjs", "bob/rootfs/usr/local/lib/bob-preload-lib.mjs", "bob/rootfs/usr/local/bin/harness-chat", "bob/rootfs/usr/local/bin/harness-terminal", "bob/rootfs/app/bob-settings.mjs", ".mise/tasks/test/bob-mcp-file"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";

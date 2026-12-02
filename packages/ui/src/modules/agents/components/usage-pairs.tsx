@@ -3,7 +3,13 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { formatBytes } from "../../../lib/format-size.js";
 import type { AgentUsage } from "../utils/sandbox-subtitle.js";
 
-export function UsagePairs({ usage }: { usage: AgentUsage }) {
+export function UsagePairs({
+  usage,
+  plain = false,
+}: {
+  usage: AgentUsage;
+  plain?: boolean;
+}) {
   return (
     <>
       {usage.memoryBytes !== null && (
@@ -11,6 +17,7 @@ export function UsagePairs({ usage }: { usage: AgentUsage }) {
           word="memory"
           what="Memory used by this agent"
           bytes={usage.memoryBytes}
+          plain={plain}
         />
       )}
       {usage.storageBytes !== null && (
@@ -18,6 +25,7 @@ export function UsagePairs({ usage }: { usage: AgentUsage }) {
           word="storage"
           what="Storage used by this agent"
           bytes={usage.storageBytes}
+          plain={plain}
         />
       )}
     </>
@@ -28,12 +36,20 @@ function UsagePair({
   word,
   what,
   bytes,
+  plain,
 }: {
   word: string;
   what: string;
   bytes: number;
+  plain: boolean;
 }) {
   const amount = formatBytes(bytes);
+  if (plain)
+    return (
+      <span title={what} className="tabular-nums">
+        {amount} {word}
+      </span>
+    );
   return (
     <Tooltip side="top" content={what}>
       <span

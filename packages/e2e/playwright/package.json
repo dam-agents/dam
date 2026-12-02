@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@playwright/test": "^1.65.0",
-    "@trpc/client": "^11.25.2",
-    "@trpc/server": "^11.25.2",
+    "@playwright/test": "^1.65.1",
+    "@trpc/client": "^11.31.0",
+    "@trpc/server": "^11.31.0",
     "api-server-api": "workspace:*",
     "platform-ui": "workspace:*"
   },

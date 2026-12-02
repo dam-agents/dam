@@ -1,4 +1,5 @@
-// TEST_OVERVIEW: web search control at the ext_authz gate. For an agent with control on, a model call that declares a native web search tool waits as a web search approval; allow sends it on, deny answers it with a failed search. The agent's web search rule answers without asking, and only that rule: an egress rule that allows every host does not allow a search. A scheduled or channel run nobody attends refuses the search at once and leaves the approval for the owner. A retry of the same search joins the waiting approval, a different search files its own, and a body the gateway did not read, or cannot read, is refused rather than passed. An agent with control off is gated as before.
+// TEST_OVERVIEW: web search control at the ext_authz gate. For an agent with control on, a model call that declares a native web search tool waits as a web search approval; allow sends it on, deny answers it with a failed search. The agent's web search rule answers without asking, and only that rule: an egress rule that allows every host does not allow a search. A scheduled or channel run nobody attends refuses the search at once and leaves the approval for the owner. A retry of the same search joins the waiting approval, a different search files its own, and a body the gateway did not read, or cannot read, is refused rather than passed. A call that asks the provider for a search no approval can hold, as Codex's hosted search is, is refused whatever the rule says. On an install with a search key the gate holds no search: a Messages search is refused in favour of the platform's own search tool. An agent with control off is gated as before.
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createWebSearchGate } from "../../modules/approvals/services/web-search-gate.js";
@@ -61,6 +62,8 @@ interface WorldOptions {
   rule?: "allow" | "deny" | null;
   channelTurn?: boolean;
   scheduled?: boolean;
+  outlivesClient?: boolean;
+  platformSearch?: boolean;
   identity?: {
     ownerSub: string;
     agentId: string;
@@ -114,6 +117,10 @@ function world(options: WorldOptions = {}) {
         },
       },
       sessions: { isScheduled: async () => options.scheduled === true },
+      ...(options.platformSearch ? { platformSearch: true } : {}),
+      ...(options.outlivesClient === undefined
+        ? {}
+        : { allowOnceOutlivesClient: async () => options.outlivesClient! }),
     }),
   });
   const call = (body: ModelCallBody | undefined, path = "/v1/messages") =>
@@ -170,6 +177,67 @@ describe("web search control at the gate", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  // TEST_SCENARIO: Codex declares the Responses API's hosted search tool in every model call, and the provider runs that search inside its reply, where no approval can hold it. With control on the gate refuses the whole call with an answer a harness does not retry, which says how to turn the built-in search off. It refuses whatever the agent's rule says, files no approval, and does the same for the Chat Completions search options.
+  it.each([
+    [
+      "the Responses hosted tool",
+      "/v1/responses",
+      { model: "m", input: "hi", tools: [{ type: "web_search" }] },
+    ],
+    [
+      "the Chat Completions search options",
+      "/v1/chat/completions",
+      { model: "m", messages: [], web_search_options: {} },
+    ],
+  ])("refuses a provider search: %s", async (_name, path, request) => {
+    for (const rule of [null, "allow", "deny"] as const) {
+      const w = world({ rule });
+      const decision = await w.call(bodyOf(request), path);
+      expect(decision).toMatchObject({
+        verdict: "refuse",
+        response: { status: 400 },
+      });
+      const { response } = decision as {
+        response: { headers: Record<string, string>; body: string };
+      };
+      expect(response.headers["x-should-retry"]).toBe("false");
+      expect(response.headers["x-platform-refusal"]).toBe("web-search");
+      expect(response.body).toContain('web_search = "disabled"');
+      expect(w.repo.inserts).toBe(0);
+      expect(w.ruleReads).toEqual([]);
+    }
+  });
+
+  // TEST_SCENARIO: a batch made from an uploaded file runs requests the gate never read, since the upload passed as a file. With control on the gate refuses to create such a batch; a Messages batch carries its requests in its own body and is read as before, and a call that only reads or cancels a batch passes.
+  it("refuses a batch made from an uploaded file", async () => {
+    const w = world();
+    const batch = bodyOf({
+      input_file_id: "file-1",
+      endpoint: "/v1/responses",
+    });
+    const decision = await w.call(batch, "/v1/batches");
+    expect(decision).toMatchObject({
+      verdict: "refuse",
+      response: { status: 400 },
+    });
+    expect(
+      (decision as { response: { body: string } }).response.body,
+    ).toContain("batch");
+    expect(await w.call(bodyOf({}), "/v1/batches/b1/cancel")).toBe("allow");
+    expect(w.repo.inserts).toBe(0);
+  });
+
+  // TEST_SCENARIO: with control off, a provider search passes as it did before, on every API.
+  it("passes a provider search on an agent with control off", async () => {
+    const w = world({ control: false });
+    expect(
+      await w.call(
+        bodyOf({ model: "m", input: "hi", tools: [{ type: "web_search" }] }),
+        "/v1/responses",
+      ),
+    ).toBe("allow");
   });
 
   // TEST_SCENARIO: with control off, a search goes on to the gate's other checks as it did before, and no approval is filed.
@@ -229,6 +297,61 @@ describe("web search control at the gate", () => {
     await flushMicrotasks();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(refusedText(await inflight)).toContain("in time");
+  });
+
+  // TEST_SCENARIO: on an install with a search key, an agent with control on searches through the platform's own tool. A Messages search is then never held: whatever the agent's rule says, it is answered as a failed search whose text names the tool, so a harness that still has a built-in search moves to the tool, and no approval is filed. A model call with no search passes as before.
+  it("refuses a Messages search in favour of the platform tool on an install with a search key", async () => {
+    for (const rule of [null, "allow", "deny"] as const) {
+      const w = world({ platformSearch: true, rule });
+      const decision = await w.call(searchBody("dam agents"));
+      expect(decision).toMatchObject({
+        verdict: "refuse",
+        basis: "web-search",
+      });
+      expect(refusedText(decision)).toContain(
+        "`web_search` of the `platform-outbound` MCP server",
+      );
+      expect(w.repo.inserts).toBe(0);
+      expect(w.ruleReads).toEqual([]);
+    }
+    expect(await world({ platformSearch: true }).call(chatTurn)).toBe("allow");
+  });
+
+  // TEST_SCENARIO: an approve once that no held call took is left over, for example when the harness gave up before the owner answered. For an owner whose approve once outlives the client, the same search sent again uses it up and passes. For any other owner a Messages search does not: it asks again. Only a platform search takes a late approve once for every owner.
+  it("uses a leftover approve once only for an owner whose approve once outlives the client", async () => {
+    const leftover = (w: ReturnType<typeof world>) => {
+      w.repo.setInitial({
+        id: "approved-earlier",
+        type: "web_search",
+        agentId: "agent-1",
+        ownerSub: "user-1",
+        sessionId: null,
+        payload: {
+          kind: "web_search",
+          query: "dam agents",
+          key: `query:${createHash("sha256").update("dam agents").digest("hex")}`,
+        },
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 30_000),
+        resolvedAt: new Date(),
+        verdict: "allow_once",
+        decidedBy: "user-1",
+        status: "resolved",
+        deliveredAt: null,
+      });
+    };
+
+    const outlives = world({ outlivesClient: true });
+    leftover(outlives);
+    expect(await outlives.call(searchBody("dam agents"))).toBe("allow");
+    expect(outlives.repo.inserts).toBe(0);
+
+    const other = world({ outlivesClient: false });
+    leftover(other);
+    void other.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    expect(other.repo.inserts).toBe(1);
+    expect(other.repo.rows[0]!.deliveredAt).toBeNull();
   });
 
   // TEST_SCENARIO: a retry of the same search joins the approval already waiting, and a search for another query files one of its own.
@@ -329,13 +452,21 @@ describe("web search control at the gate", () => {
     expect(await w.call({ sent: false, declared: false })).toBe("allow");
   });
 
-  // TEST_SCENARIO: a Messages body that is not strict JSON is refused, since a provider might read a tool in it; on another endpoint, such as a file upload, it passes; a body read only in part is refused like an unreadable one.
-  it("refuses an unreadable Messages body", async () => {
+  // TEST_SCENARIO: a body that is not strict JSON is refused on the Messages, Responses and Chat Completions endpoints, under any spelling of their paths, since a provider might read a search tool in it; on another endpoint, such as a file upload, it passes; a body read only in part is refused like an unreadable one.
+  it("refuses an unreadable body on a model endpoint", async () => {
     const w = world();
-    const unreadable = bodyOf('{"tools":[],"tools":[]}');
-    expect(await w.call(unreadable)).toMatchObject({
-      response: { status: 400 },
-    });
+    const unreadable = bodyOf('{"tools":[],"tools":[{"type":"web_search"}]}');
+    for (const path of [
+      "/v1/messages",
+      "/v1/responses",
+      "/v1/responses/compact",
+      "/v1/chat/completions",
+      "/v1//Chat/Completions/",
+      "/openai/v1/respons%65s?api-version=1",
+    ])
+      expect(await w.call(unreadable, path)).toMatchObject({
+        response: { status: 400 },
+      });
     expect(await w.call(unreadable, "/v1/files")).toBe("allow");
     expect(
       await w.call({

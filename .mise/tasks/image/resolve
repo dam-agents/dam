@@ -82,6 +82,10 @@ PINNED_TAGS="keycloak vm-runner $AGENTS $WORKLOADS"
 
 # Every non-empty `image`/`*Image` string and repository+tag/digest pair in the
 # chart values, plus the mirror's copies. Our own images have no tag there.
+# Plus the images the MongoDB operator starts for ClickStack's database: the
+# server at the version the values pin, with the operator's default ubi8 image
+# type, and the agent, readiness probe and post-start hook at the versions
+# cluster:install sets on the operator.
 # Ceiling: images only cluster:install deploys (the dev cluster's add-ons) are
 # not listed.
 third_party() {
@@ -91,6 +95,12 @@ third_party() {
       (select((.repository // "") != "" and (.tag // "") != "") | .repository + ":" + .tag),
       (select((.repository // "") != "" and (.digest // "") != "") | .repository + "@" + .digest))' helm/values.yaml helm/extra/kvm-device-plugin.yaml
     sed -n '/^MIRRORS="/,/^"$/{/:/s|.*/|'"$IMAGE_PREFIX"'/|p;}' .mise/tasks/image/mirror
+    yq -r '"quay.io/mongodb/mongodb-community-server:" + .clickstack.mongodb.spec.version + "-ubi8"' helm/values.yaml
+    sed -nE \
+      -e 's#.*--set community\.agent\.version=([^ ]+).*#quay.io/mongodb/mongodb-agent:\1#p' \
+      -e 's#.*--set readinessProbe\.version=([^ ]+).*#quay.io/mongodb/mongodb-kubernetes-readinessprobe:\1#p' \
+      -e 's#.*--set versionUpgradeHook\.version=([^ ]+).*#quay.io/mongodb/mongodb-kubernetes-operator-version-upgrade-post-start-hook:\1#p' \
+      .mise/tasks/cluster/install
   } | sort -u
 }
 
@@ -257,6 +267,10 @@ self_check() {
   has "$(third_party)" mirror.gcr.io/envoyproxy/envoy:
   has "$(third_party)" ghcr.io/squat/generic-device-plugin@sha256:
   has "$(third_party)" "$IMAGE_PREFIX/clickhouse-operator:"
+  has "$(third_party)" quay.io/mongodb/mongodb-community-server:
+  has "$(third_party)" quay.io/mongodb/mongodb-agent:
+  has "$(third_party)" quay.io/mongodb/mongodb-kubernetes-readinessprobe:
+  has "$(third_party)" quay.io/mongodb/mongodb-kubernetes-operator-version-upgrade-post-start-hook:
   case "$(third_party)" in *"$IMAGE_PREFIX/controller"*) echo "FAIL: own image in third_party" >&2; f=1 ;; esac
   case "$(third_party | grep -vE '^[^[:space:]]+[:@][^[:space:]]+$' || true)" in ?*) echo "FAIL: third_party lists a line that is no image ref" >&2; f=1 ;; esac
   has "$(effective_paths nous)" packages/agents/base

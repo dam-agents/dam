@@ -1,6 +1,6 @@
 # Slack message edits
 
-Last verified: 2026-11-11
+Last verified: 2026-12-01
 
 What happens when someone edits a Slack message an Agent was sent or has read, and how an Agent changes a post of its own.
 What a channel turn is lives on [channel-turns](channel-turns.md), threads a Session owns on [slack-threads](slack-threads.md), and which outcomes are guaranteed on [slack-guarantees](slack-guarantees.md).
@@ -95,7 +95,6 @@ An edit notifies no one, so an Agent that needs people to see the final state al
 - **Files.** A post that carries a file keeps it through an edit, or gets the file the edit carries in its place, and the replaced files are deleted, a file posted apart from the text included.
   When Slack refuses the edit, the new file is deleted; when its answer is lost, the new file stays, since it may already show on the post.
   Slack shares a file without naming its message and takes no metadata with it, so the platform reads the post's `ts` back from the file and marks the post by an edit right after.
-  A private answer to a whisper has no reference to name.
 - **A limit.** Slack takes about fifty edits a minute for a whole workspace, shared by every Agent there.
   The platform admits a little less per workspace and a smaller share per Agent, so one Agent cannot use up the others', and refuses the rest with the time to wait; it queues nothing.
   The limit is asked before the post is read back, so an edit that will be refused reads nothing from Slack.

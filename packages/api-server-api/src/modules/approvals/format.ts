@@ -6,6 +6,15 @@ import type {
   ApprovalPayload,
 } from "./types.js";
 
+const PREVIEW_MAX = 80;
+
+function preview(text: string): string {
+  const chars = [...text.replace(/\s+/g, " ").trim()];
+  return chars.length > PREVIEW_MAX
+    ? `${chars.slice(0, PREVIEW_MAX - 1).join("")}…`
+    : chars.join("");
+}
+
 export function describeApprovalPayload(payload: ApprovalPayload): {
   title: string;
   subtitle: string;
@@ -51,6 +60,12 @@ export function describeApprovalPayload(payload: ApprovalPayload): {
           : payload.viaAgentId
             ? `via ${payload.viaAgentId}`
             : "",
+    };
+  }
+  if (payload.kind === "slack_post") {
+    return {
+      title: `Post to ${payload.targetLabel ?? payload.conversationId}`,
+      subtitle: preview(payload.text ?? ""),
     };
   }
   if (payload.kind === "spend_limit") {

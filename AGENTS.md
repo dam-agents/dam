@@ -105,4 +105,6 @@ The codename `platform` is permanent; user-visible brand flows through Helm `bra
 
 ## Worktrees
 
-Use `.worktrees/` for git worktrees.
+Put git worktrees in a directory beside the checkout, not inside it: `<checkout>.worktrees/<name>`, e.g. `git worktree add "$(git rev-parse --show-toplevel).worktrees/<name>" -b <branch>`.
+The reason: mise keys a task's result relative to the outermost config root, so a worktree nested in the checkout does not share the checkout's task cache.
+An existing `.worktrees/<name>` moves with `git worktree move .worktrees/<name> "$(git rev-parse --show-toplevel).worktrees/<name>"`.

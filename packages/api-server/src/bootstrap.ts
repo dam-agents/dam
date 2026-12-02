@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
 import { composeLoginTestimonialsModule } from "./modules/login-testimonials/index.js";
@@ -386,6 +387,7 @@ import { composeAgentKeys } from "./modules/agent-keys/index.js";
 import {
   composeApprovalsSystem,
   composeEgressProposals,
+  composeOutsidePostRequests,
   composeChildEgressRequests,
   childEgressWaiting,
   startChildEgressAnsweredSaga,
@@ -431,6 +433,9 @@ import {
   createWebSearchGatePorts,
   listWebSearchRuleAgentIds,
   createWebSearchRuleWriter,
+  composeWebSearchProvider,
+  createAgentWebSearch,
+  UNKNOWN_SEARCHING_AGENT,
 } from "./modules/web-search/compose.js";
 import {
   composeConnectionsAtBoot,
@@ -1098,6 +1103,7 @@ export async function bootstrap() {
     resolveOwner: resolveAgentOwner,
     resolveAgentName,
     resolveWebSearchControl,
+    platformWebSearch: config.webSearchApiKey !== null,
     resolveEvent: async (agentId, event) => {
       const paired = await resolveInitializationPair(agentId, event);
       const released = paired && (await holdForEgress(agentId, paired));
@@ -1854,6 +1860,7 @@ export async function bootstrap() {
     redis: sharedRedis,
     meter: metrics.getMeter("platform-apiserver"),
     priceOverrides: config.spendPriceOverrides,
+    platformSearchDollars: config.webSearchPricePerSearch,
     owners: {
       ownerOf: async (agentId) =>
         (await agentsRepo.resolveIdentity(agentId))?.owner ?? null,
@@ -1967,14 +1974,26 @@ export async function bootstrap() {
   const channelRegistry: ChannelRegistry = {
     resolveSlackBindings: async (slackChannelId) => {
       const rows = await findSlackBindingsByChannelId(db)(slackChannelId);
-      return rows.map((row) => ({
-        instanceName: row.agentId,
-        owner: row.owner,
-        teamId: row.teamId,
-        ambient: row.ambient,
-        history: row.history,
-        isDefault: row.isDefault,
-      }));
+      return rows
+        .filter((row) => !row.postOnly)
+        .map((row) => ({
+          instanceName: row.agentId,
+          owner: row.owner,
+          teamId: row.teamId,
+          ambient: row.ambient,
+          history: row.history,
+          isDefault: row.isDefault,
+        }));
+    },
+    resolveSlackPostOnly: async (slackChannelId) => {
+      const rows = await findSlackBindingsByChannelId(db)(slackChannelId);
+      return rows
+        .filter((row) => row.postOnly)
+        .map((row) => ({
+          instanceName: row.agentId,
+          owner: row.owner,
+          teamId: row.teamId,
+        }));
     },
     resolveSlackChannelsByInstance: findSlackChannelsByAgent(db),
   };
@@ -2112,6 +2131,7 @@ export async function bootstrap() {
         })
       : null;
   void agentIcons?.warm();
+  const webSearchProvider = composeWebSearchProvider(config.webSearchApiKey);
 
   const artifactLibraryFor: ArtifactLibraryFor = (owner, surface, opts) =>
     composeArtifactLibraryForOwner({
@@ -2543,6 +2563,7 @@ export async function bootstrap() {
     wakeSaga: approvalsWakeSaga,
     ownerRequests: approvalsOwnerRequests,
     heldPrompts: approvalsHeldPrompts,
+    platformSearchHold,
   } = composeApprovalsSystem({
     db,
     bus: redisBus,
@@ -2583,6 +2604,7 @@ export async function bootstrap() {
             sessionId,
           ) === "scheduled",
       },
+      platformSearch: config.webSearchApiKey !== null,
     },
     wrapperFrameSender,
     holdSeconds: config.approvalHoldSeconds,
@@ -3384,6 +3406,49 @@ export async function bootstrap() {
         agentId,
         ownerSub: owner,
       }),
+    outsidePostRequestsFor: (owner: string, agentId: string) =>
+      composeOutsidePostRequests({ db, agentId, ownerSub: owner }),
+    ...(webSearchProvider
+      ? {
+          webSearchFor: async (agentId: string) => {
+            const agent = await agentsRepo.get(agentId);
+            if (agent?.spec.webSearchControl !== true) return null;
+            return createAgentWebSearch({
+              provider: webSearchProvider,
+              recordSearch: ({ sessionId }) => {
+                void payerOf(agentId)
+                  .then((payer) =>
+                    spend.ingest.recordPlatformSearch({
+                      searchId: randomUUID(),
+                      agentId,
+                      payer,
+                      sessionId,
+                      at: new Date(),
+                    }),
+                  )
+                  .catch((err: unknown) => {
+                    getLogger().warn(
+                      { agentId, reason: formatError(err) },
+                      "web_search.spend_failed",
+                    );
+                  });
+              },
+              gate: {
+                decide: async (request) => {
+                  const identity = await egressIdentity.resolve(agentId);
+                  return identity
+                    ? platformSearchHold.decide({
+                        agentId,
+                        identity,
+                        ...request,
+                      })
+                    : { kind: "refuse", text: UNKNOWN_SEARCHING_AGENT };
+                },
+              },
+            });
+          },
+        }
+      : {}),
     satellitesBoot,
     secretStore,
     spendHold,

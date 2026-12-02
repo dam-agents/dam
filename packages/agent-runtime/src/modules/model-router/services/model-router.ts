@@ -35,6 +35,7 @@ import { processClassifierName } from "../domain/harness-env.js";
 import {
   isAuxiliaryCall,
   isSideCall,
+  requestClassOf,
   SESSION_HEADER,
   type SessionHandle,
 } from "../domain/session-of.js";
@@ -81,6 +82,7 @@ export interface ModelCallRecord {
   dialect: ModelDialect;
   harness: string;
   session: string | null;
+  requestClass: string | null;
   stream: boolean;
   status: number;
   startedAt: string;
@@ -479,6 +481,7 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
         dialect,
         harness,
         session: booked,
+        requestClass: requestClassOf(req),
         stream,
         status,
         startedAt: startedAt.toISOString(),
@@ -502,11 +505,12 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
       null;
     let upstreamStatus = 499;
     let upstreamBroke = false;
-    const brokeUpstream = (reason: string): void => {
+    const brokeUpstream = (err: Error): void => {
       if (ac.signal.aborted || upstreamBroke) return;
       upstreamBroke = true;
+      const cause = err.cause instanceof Error ? `: ${err.cause.message}` : "";
       deps.log(
-        `[model-router] ${harness} ${entry.alias}/${entry.upstreamId} (${dialect}): upstream stream broke (${reason})`,
+        `[model-router] ${harness} ${entry.alias}/${entry.upstreamId} (${dialect}): upstream stream broke (${err.message}${cause})`,
       );
     };
     res.on("close", () => {
@@ -641,7 +645,7 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
       onceSent(() => record(upstream.status, scanner.usage()));
       const source = Readable.fromWeb(upstream.body as never);
       source.on("error", (err: Error) => {
-        brokeUpstream(err.message);
+        brokeUpstream(err);
         res.destroy();
       });
       source
@@ -654,7 +658,7 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     try {
       text = await upstream.text();
     } catch (err) {
-      brokeUpstream((err as Error).message);
+      brokeUpstream(err as Error);
       res.destroy();
       return;
     }
@@ -748,6 +752,7 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
         dialect: "anthropic-messages",
         harness,
         session: booked,
+        requestClass: requestClassOf(req),
         stream: route.path.endsWith("stream"),
         status,
         startedAt: startedAt.toISOString(),

@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -19,39 +19,12 @@ Three rules carry the security model:
 
 Workspace contents are explicitly outside the trust boundary — see the security note on [persistence](persistence.md).
 
-## Diagram
+## Trust boundaries and identities
 
-```mermaid
-flowchart LR
-  browser[browser]
-
-  subgraph platform[Platform plane]
-    api-server
-    controller
-    keycloak[Keycloak]
-  end
-
-  subgraph machine[Machine]
-    agent-runtime
-  end
-
-  subgraph gatewaypod[Gateway pod]
-    envoy[Envoy]
-  end
-
-  external[external services]
-
-  browser -->|user JWT| api-server
-  api-server -->|JWKS validate| keycloak
-
-  api-server -->|write K8s Secrets<br/>agent-platform.ai/owner=sub| gatewaypod
-  controller -->|render bootstrap + leaf cert<br/>list owner Secrets| gatewaypod
-  controller -->|render the machine on its runner<br/>+ the gateway + per-pair NetworkPolicies<br/>+ harness/ext-authz AuthorizationPolicies| machine
-
-  agent-runtime -->|every name resolves to<br/>&lt;agent&gt;-gateway| envoy
-  envoy -->|ext_authz Check| api-server
-  envoy -->|inject credentials| external
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/trust-and-identities.dark.svg">
+  <img src="../diagrams/trust-and-identities.light.svg" alt="The trust zones: people outside, the trusted platform, the gateway pod holding one owner's Secrets, the runner pod holding none, and the identity each call carries">
+</picture>
 
 The credential boundary is the gateway pod: K8s Secrets are mounted there alone, and the machine has no route to a host of its own choosing other than through its gateway.
 Enforcement is layered:
@@ -303,7 +276,7 @@ A rule that allows the request decides first, so the override is read only when 
 **Spend limits.** On a metered model call, the gate also checks the payer's spend limits, after identity and before the rules ([spend-limits](spend-limits.md#limits)).
 At a limit it refuses at once, with a response shaped for the call's API path instead of the bare 403, and files a spend-limit question instead of an egress approval; it never holds such a call.
 
-**Web search.** With web search control on, the gate then holds a model call that declares a web search tool, under its own rule ([web-search-control](web-search-control.md)).
+**Web search.** With web search control on, the gate then holds a model call that declares a web search tool, under its own rule, and refuses one that asks the provider for a search no approval can hold ([web-search-control](web-search-control.md)).
 
 **Tool calls.** The [tool access step](connections.md#connection) holds an MCP call of a tool whose rule for the Agent is ask as a tool-call approval, before any egress rule; it takes approve once and deny once only.
 
@@ -328,6 +301,9 @@ A connection to a private upstream (an in-house API, a cluster's API server) nee
 
 **Unattended requests are refused, not held.** Holding is only worth doing where a verdict can be made, so a channel turn with nobody attached records the request and denies at once; the record stays actionable on Home, and a permanent verdict there writes the rule the agent's next attempt meets.
 An addressed Slack turn of an owner who can get cards holds instead, and an approve once outlives the client that asked: [owner requests in Slack](slack-owner-requests.md) owns this decision, its routes and how long a hold waits.
+
+**The install's search key.** An install may hold one key of a search provider, in the api-server's credentials Secret; no agent machine and no gateway holds it.
+The api-server uses it for the platform's own search tool, and sends the provider only the query text of a search that the agent's web search rule or its owner allowed ([web search control](web-search-control.md#platform-search)).
 
 **Egress Aliasing.** An Invocation target without detached egress has no egress identity: before any decision, the gate resolves the calling agent to its driver — recursively for chained Invocations, up to the root non-target agent — and runs rule match, hold, and approval against the driver.
 **Detached egress.** A driver may instead launch a child with egress of its own, open or scoped ([invocations](invocations.md#spawning)); the gate decides under the nearest such child up the chain, the caller first; only the owner widens a child past what its driver may give it.

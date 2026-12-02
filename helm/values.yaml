@@ -765,7 +765,11 @@ postgres:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: registry.access.redhat.com/hi/postgresql:18
+  # Tag and digest: Red Hat rebuilds an HI tag almost daily, and a node runs the
+  # build it pulled first until the reference changes. `mise run
+  # image:bump-bases` re-pins it, and the nightly "Base image pins are behind"
+  # issue says when it is due.
+  image: registry.access.redhat.com/hi/postgresql:18@sha256:82aa15b3d6a770eac08bdb9ce9fd786527ddef4b3340b7758339136d95a7766e
 
   # -- Four Postgres login roles: one per service, the controller's, plus a
   # dedicated SUPERUSER for DBA work. The app roles are NOSUPERUSER and own only
@@ -894,7 +898,8 @@ redis:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: registry.access.redhat.com/hi/valkey:9.0
+  # Tag and digest, like postgres.image.
+  image: registry.access.redhat.com/hi/valkey:9.0@sha256:8ec03397aef24a08ed708b9f116f96d5a32a98d960f9d757a45ac76b820fac4c
   port: 6379
   storage: 1Gi
   storageClass: ""
@@ -917,7 +922,7 @@ seaweedfs:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: mirror.gcr.io/chrislusf/seaweedfs:4.53
+  image: mirror.gcr.io/chrislusf/seaweedfs:4.55
   # -- S3 identity of the api-server. Secret key auto-generated on first
   # install if null, persisted across upgrades in a Secret.
   accessKeyId: platform
@@ -992,18 +997,31 @@ clickstack:
   # Third-party images pinned to the quay.io/dam-agents mirror. Their upstreams
   # are registered in .mise/tasks/image/mirror, which CI runs on every main push
   # — bump a tag here and add the matching line there.
-  # Production must override clickstack.hyperdx.secrets.* (placeholders by default).
+  # Production must override clickstack.clickstack.secrets.* (placeholders by
+  # default); the chart still honors the hyperdx key it replaced.
 
   otel-collector:
     enabled: false # we run our own collector (above)
 
-  hyperdx:
+  clickstack:
     deployment:
       image:
         repository: quay.io/dam-agents/hyperdx
-        tag: "2.43.1"
+        tag: "2.47.0"
       waitForMongodb:
         image: "quay.io/dam-agents/busybox:1.38.0"
+
+  mongodb:
+    spec:
+      # Overrides the subchart's default (5.0.32), so the server version is a
+      # pin of ours. The operator runs quay.io/mongodb/mongodb-community-server:
+      # <version>-ubi8, and its agent line must still run this major: see
+      # community.agent.version in .mise/tasks/cluster/install. A major
+      # upgrade goes one major at a time, featureCompatibilityVersion between.
+      # Exception to the 7-day floor: 5.0.35 (2026-12-02) clears the 2
+      # critical and 114 of the 120 high findings of 5.0.32. Drop this note
+      # on 2026-12-09.
+      version: "5.0.35"
 
   clickhouse:
     # Without an explicit image the operator injects its built-in default
@@ -1014,13 +1032,13 @@ clickstack:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-keeper
-            tag: "26.8.36.3-alpine"
+            tag: "26.8.37.168-alpine"
     cluster:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-server
-            tag: "26.8.36.3-alpine"
+            tag: "26.8.37.168-alpine"
         dataVolumeClaimSpec:
           resources:
             requests:
@@ -1045,10 +1063,11 @@ keycloak:
     tag: "" # @ci-pin keycloak-image-tag
     pullPolicy: IfNotPresent
   # Named by the tool release and the Keycloak line it supports, not by the
-  # mutable latest-26.5.5 it duplicates byte for byte: the newest tag adorsys
-  # publishes, frozen since 2026-05-22, so its 644 base-OS findings wait on an
-  # upstream rebuild.
-  configCliImage: quay.io/adorsys/keycloak-config-cli:6.5.1-26.5.5
+  # mutable latest-26.8.1 it duplicates byte for byte. Exception to the 7-day
+  # floor: 6.6.0 (2026-11-24 14:43 UTC) clears 58 high and critical findings
+  # of the 6.5.1 build (CVE-2026-109518, CVE-2026-111497, CVE-2026-111943,
+  # among others). Drop this note on 2026-12-02.
+  configCliImage: quay.io/adorsys/keycloak-config-cli:6.6.0-26.8.1
   port: 8080
 
   # -- Additional Keycloak server features. The chart always enables a required
@@ -1424,6 +1443,19 @@ apiServer:
   # named by a hash, never by the agent name. Leave empty and Slack replies
   # still carry the agent's name, with the app's own icon.
   imgbbApiKey: ""
+  webSearch:
+    # -- Search key of the install (Tavily, https://tavily.com). With a key,
+    # an agent with Web search control on searches through the platform's own
+    # `web_search` tool: the api-server sends the query text to the search
+    # provider on this one key, for every such agent, after the agent's rule
+    # or its owner allowed the search. Leave empty and no agent gets the tool.
+    apiKey: ""
+    # -- Price of one platform search in dollars, as each search is written
+    # to spend. The default is Tavily's public pay-as-you-go price of one
+    # basic search: one API credit at $0.008 (https://tavily.com/pricing, read
+    # 2026-12-01). Set your plan's price per credit here; 0 records the
+    # searches at no cost.
+    pricePerSearch: 0.008
   # -- Activity tracking saga: when enabled, the api-server captures user
   # logins and channel turns into the `activity_events` table for the
   # usage reporting endpoints. Disable to stop all writes (the read

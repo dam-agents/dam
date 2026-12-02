@@ -339,6 +339,7 @@ function fitThinkingBudget(body: Json, maxTokens: number): Json {
 
 export function ensureStreamUsage(body: Json, dialect: ModelDialect): Json {
   if (dialect !== "openai-chat" || body.stream !== true) return body;
-  if (isObject(body.stream_options)) return body;
-  return { ...body, stream_options: { include_usage: true } };
+  const options = isObject(body.stream_options) ? body.stream_options : {};
+  if (options.include_usage === true) return body;
+  return { ...body, stream_options: { ...options, include_usage: true } };
 }

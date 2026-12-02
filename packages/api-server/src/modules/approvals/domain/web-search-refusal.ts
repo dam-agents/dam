@@ -1,5 +1,8 @@
-import { PLATFORM_REFUSAL_HEADER } from "api-server-api";
-import type { MessagesEndpoint } from "./web-search-request.js";
+import {
+  PLATFORM_OUTBOUND_MCP_SERVER,
+  PLATFORM_REFUSAL_HEADER,
+} from "api-server-api";
+import type { ModelEndpoint } from "./web-search-request.js";
 
 export interface WebSearchRefusal {
   readonly status: number;
@@ -17,10 +20,8 @@ export type WebSearchRefusalReason =
 const STILL_ON =
   "Web search is not turned off for this agent: a later search is asked about again.";
 
-export function webSearchRefusalText(reason: WebSearchRefusalReason): string {
-  const lead =
-    "The web search was refused by the platform's egress gateway, not by the search provider.";
-  const why = {
+function whyRefused(reason: WebSearchRefusalReason): string {
+  return {
     denied: `The agent's owner denied this one search. ${STILL_ON}`,
     rule: "The agent's web search rule denies every search. The agent's owner can change this under Web search in the agent's Network settings.",
     unattended:
@@ -31,9 +32,28 @@ export function webSearchRefusalText(reason: WebSearchRefusalReason): string {
     released:
       "The person who asked chose in Slack not to wait for the owner's answer. The search was not denied: it still waits for the agent's owner, and the person who asked can ask again once the owner allows it.",
   }[reason];
-  const next =
-    "Find the information another way, for example by fetching a page you know.";
-  return `${lead} ${why} ${next}`;
+}
+
+const FIND_ANOTHER_WAY =
+  "Find the information another way, for example by fetching a page you know.";
+
+export function webSearchRefusalText(reason: WebSearchRefusalReason): string {
+  const lead =
+    "The web search was refused by the platform's egress gateway, not by the search provider.";
+  return `${lead} ${whyRefused(reason)} ${FIND_ANOTHER_WAY}`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what a native web search is answered with on an install with a search key, where an agent with web search control on searches only through the platform's own tool. It names the tool, so an agent whose harness still has a built-in search, as one on an older image has, moves to the tool on its own.
+export function platformToolRefusalText(): string {
+  return `The web search was refused by the platform's egress gateway, not by the search provider. This agent searches the web through the platform's own search tool: \`web_search\` of the \`${PLATFORM_OUTBOUND_MCP_SERVER}\` MCP server. Run this search with that tool; it asks the agent's owner when an approval is needed.`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what the platform's own search tool tells the agent when its search is refused: the same reason a refused Messages search gives, without the gateway, which a tool call never passes.
+export function platformSearchRefusalText(
+  reason: WebSearchRefusalReason,
+): string {
+  const lead = "The platform refused this web search, and it did not run.";
+  return `${lead} ${whyRefused(reason)} ${FIND_ANOTHER_WAY}`;
 }
 
 function messageBody(model: string, query: string | null, text: string) {
@@ -128,13 +148,16 @@ function eventStream(model: string, query: string | null, text: string) {
 
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a refused web search. On the endpoint that creates a message it is a successful reply in the Messages API's own shape whose search failed as unavailable, streamed when the call streams, so the agent reads a failed search and keeps working; a refused model call would end its session. Any other endpoint gets a plain 403 that names the gateway.
 export function refusedWebSearch(input: {
-  endpoint: MessagesEndpoint;
+  endpoint: ModelEndpoint;
   stream: boolean;
   model: string;
   query: string | null;
-  reason: WebSearchRefusalReason;
+  reason: WebSearchRefusalReason | "platform-tool";
 }): WebSearchRefusal {
-  const text = webSearchRefusalText(input.reason);
+  const text =
+    input.reason === "platform-tool"
+      ? platformToolRefusalText()
+      : webSearchRefusalText(input.reason);
   if (input.endpoint !== "messages")
     return {
       status: 403,
@@ -177,7 +200,7 @@ export function bodyNotReadRefusal(): WebSearchRefusal {
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a Messages call whose body is not one strict JSON document: the gateway cannot tell whether it declares web search, and a provider might read it another way, so it is refused rather than passed.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a call of the Messages, Responses or Chat Completions API whose body is not one strict JSON document: the gateway cannot tell whether it declares web search, and a provider might read it another way, so it is refused rather than passed.
 export function unreadableBodyRefusal(): WebSearchRefusal {
   return {
     status: 400,
@@ -186,6 +209,32 @@ export function unreadableBodyRefusal(): WebSearchRefusal {
       "x-should-retry": "false",
       [PLATFORM_REFUSAL_HEADER]: "web-search",
     },
-    body: "The platform's egress gateway refused this model request, not the provider: web search control is on for this agent, and the gateway reads a Messages request only as one plain JSON document in UTF-8, with no repeated key and no compression.",
+    body: "The platform's egress gateway refused this model request, not the provider: web search control is on for this agent, and the gateway reads a model request only as one plain JSON document in UTF-8, with no repeated key and no compression.",
+  };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a model call that asks the provider for a web search in a shape the gateway cannot hold, while web search control is on: the Responses API's hosted search tool or the Chat Completions search options. The provider would run that search inside its reply, with a query nobody saw, so the whole call is refused, whatever the agent's web search rule says. The text names the two ways out, because a harness that declares the tool in every call, as Codex does, fails every turn until one is taken. The status is one a harness does not retry.
+export function providerSearchRefusal(): WebSearchRefusal {
+  return {
+    status: 400,
+    headers: {
+      "content-type": "text/plain",
+      "x-should-retry": "false",
+      [PLATFORM_REFUSAL_HEADER]: "web-search",
+    },
+    body: "The platform's egress gateway refused this model request, not the provider: web search control is on for this agent, and the request asks the model provider to run a web search (a `web_search` tool or `web_search_options`). The platform cannot hold such a search for the owner's approval. Turn the harness's built-in web search off (in Codex, `web_search = \"disabled\"`), or the agent's owner turns Web search control off in the agent's Network settings.",
+  };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a call that creates a batch from an uploaded file while web search control is on. The batch's requests are lines of that file, which passed the gateway as an upload the gate does not read, so a search in them could not be seen; the batch is refused rather than run unchecked.
+export function fileBatchRefusal(): WebSearchRefusal {
+  return {
+    status: 400,
+    headers: {
+      "content-type": "text/plain",
+      "x-should-retry": "false",
+      [PLATFORM_REFUSAL_HEADER]: "web-search",
+    },
+    body: "The platform's egress gateway refused this batch, not the provider: web search control is on for this agent, and the gateway cannot read the requests of a batch made from an uploaded file, so it cannot tell whether they ask for a web search. Send the requests one by one, or the agent's owner turns Web search control off in the agent's Network settings.",
   };
 }

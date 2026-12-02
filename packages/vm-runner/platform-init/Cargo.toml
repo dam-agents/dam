@@ -37,8 +37,12 @@ smolvm-protocol = { path = "../.smolvm/crates/smolvm-protocol" }
 # with sftp, on ring, the one crypto backend the runner already builds, so no
 # second C library joins the static link. No RSA: the dialer's link key is
 # ed25519. tokio is already in the lock by way of the runner.
+# Exception to the 7-day release floor: Cargo.lock takes curve25519-dalek
+# 5.1.0 (2026-11-29), which russh reaches through ed25519-dalek, because it
+# fixes RUSTSEC-2026-0620. The floor passes on 2026-12-06; drop this comment
+# then.
 russh = { version = "0.65", default-features = false, features = ["ring"] }
-russh-sftp = "3"
+russh-sftp = "4"
 rand = { version = "0.10", features = ["thread_rng"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "fs", "time", "sync"] }
 
@@ -51,9 +55,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 # never call getaddrinfo. base64 spells the bytes of a read or a write inside the
 # JSON body, and is already in the lock by way of the runner.
 [target.'cfg(target_os = "linux")'.dependencies]
-fuser = "0.18"
+fuser = "0.19"
 reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
-base64 = "0.22"
+base64 = "0.23"
 
 [lints.clippy]
 all = "deny"

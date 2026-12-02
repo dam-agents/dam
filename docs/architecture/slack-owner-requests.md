@@ -1,6 +1,6 @@
 # Owner requests in Slack
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 When an agent needs its owner's decision on a request nobody has allowed, the owner should be able to answer where the request was made.
 This page owns how the three gates of [HITL ext_authz](security-and-credentials.md#hitl-ext_authz) decide between holding and refusing a request, how a held request reaches its owner, and how long it waits.
@@ -27,7 +27,7 @@ A running agent keeps its prompt wait until it next starts or wakes, because the
 
 An **addressed Slack turn** is a turn that a person's message started and that shows the working status: a mention, a message in a DM, a whisper thread in a DM, or the nudge after an undelivered reply to such a turn.
 There, a person can end the wait with the "Don't wait" button on the thread's line, in every workspace, whether or not Slack shows its own Stop.
-Ambient rounds, replies in an agent's own thread, a whisper sent with its message, and turns that a bot, an app or an agent started are not addressed: nobody there can end a wait, so their requests keep the refusal of [channel turns](channel-turns.md).
+Ambient rounds, replies in an agent's own thread, and turns that a bot, an app or an agent started are not addressed: nobody there can end a wait, so their requests keep the refusal of [channel turns](channel-turns.md).
 
 Turn attendance counts three things per agent, across api-server replicas: every open channel turn with its kind (Slack, Telegram or an artifact's viewer), the addressed Slack turns, and the Slack turns whose person pressed "Don't wait".
 A press moves its turn from the addressed count to the released count, and the move is confirmed before the release goes out, so the agent's next request already finds the turn released.
@@ -215,6 +215,7 @@ Once settled, the row shows its outcome instead of its buttons.
 
 On a turn card, each held network request or web search is a row of its own: the request without its query string, then the query string or the search as plain text cut at about 200 characters, because a query can carry data out.
 While it waits, the row offers the web's verdicts in Slack's words: Allow once, Deny, "Always allow this path" when it has a real path, "Allow whole host" and "Always deny…"; a web search offers Allow once, Deny, "Always allow web search" and "Always deny web search…".
+A web search that the model provider runs also says how many more queries an allowed search may run; a search of the platform's own search tool runs one query and says nothing more.
 A turn card that names one thread and shows at least two waiting network or web-search rows also offers "Allow all once" and "Deny all", which answer those rows only; an MCP call keeps waiting for its own click.
 
 On a background card, every network request to one host from one source shares one row, and every web search of one source shares another; a source is the agent itself, one sub-agent or one Environment, because a row names one source and its rule buttons write rules for all of its requests.

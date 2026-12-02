@@ -1,6 +1,6 @@
 # Channel turns
 
-Last verified: 2026-11-27
+Last verified: 2026-12-01
 
 What happens when a channel message becomes an agent turn: the inbound relay from messenger to ACP session, the outbound tools the agent answers with, the liveness watch on a running relay, and the recovery that rescues an undelivered answer.
 What a channel *is* — bindings, adapters, topology, identity — lives on [channels](channels.md).
@@ -135,7 +135,7 @@ A few observations the diagram glosses over:
   The one place several top-level messages still merge is a 1:1 DM, where no tag is needed and a thought really does arrive in pieces — there the queue is per sender, and a turn carrying several of them gives each its own reply target, so a reply naming none is refused.
   On Telegram the conversation is the chat.
 - **A session key is adapter-specific.** Slack pairs the conversation with the thread; Telegram uses the conversation (chat plus optional forum topic).
-  A reply in a supergroup is not a conversation of its own: Telegram marks it with a thread id too, which the worker drops on arrival, so the reply lands in its chat's session and is answered in the chat.
+  A reply in a supergroup is not a conversation of its own: Telegram marks it with a thread id too, which counts only in a forum topic, so the reply lands in its chat's session and is answered in the chat.
   Slack's pairing is what isolates an Agent's bindings from each other — a thread id is unique only inside its conversation, so a bare one would cross channels.
   Nothing in a store guards the key: Slack serializes turns per (Agent, session key) across the session match and the prompt, so concurrent first messages cannot mint duplicate sessions.
   On Slack, outside a 1:1 DM the addressed queue is keyed the same way, so an addressed turn and a read-along one landing in the same thread arrive through separate queues: the per-key serialization still runs them one at a time, but nothing fixes which goes first.
@@ -223,7 +223,7 @@ Outbound is initiated by the agent process.
 The harness calls a tool on the api-server's per-Agent MCP endpoint, the endpoint authenticates the call, and the channel manager routes the message back through the right worker.
 
 Slack posts use standard Markdown.
-Replies, private whispers and top-level posts share one renderer, which moves compact Slack-style fences onto their own lines.
+Replies and top-level posts share one renderer, which moves compact Slack-style fences onto their own lines.
 A fence that ends a line moves to the next line.
 Text after an opening fence moves below it, unless the text is one lowercase language word.
 The renderer works line by line, so a fence pair inside one line of prose stays as it is; tools request separate fence lines.
@@ -270,7 +270,7 @@ What the agent sees:
   Slack only.
 - **Slack turn tools** — `reply`, `react`, and `hand_off_to_agent` — are how an Agent disposes of the turn it is handling.
   A reply may additionally surface in the channel (Slack's native "also send to channel"), off by default, and may carry one file, as `post` can.
-  Like `post`, a reply's result names its conversation and `ts`, so the agent can `react` to it; a shared file's post names it as `post` does, and a private reply to a whisper, which only its sender sees, names none.
+  Like `post`, a reply's result names its conversation and `ts`, so the agent can `react` to it; a shared file's post names it as `post` does.
   A message with a file is **one post**: the file is shared with the Agent's text and its footer on it, so the picture sits on the answer it belongs to rather than in a bare post of its own.
   Slack's file share refuses a `markdown` block, so the text rides on it as mrkdwn `section` blocks converted from the Agent's Markdown.
   Where one post cannot carry it — the reply also goes to the channel, the message turns link or media previews off, the text is too long for one post, or Slack refuses the share with the text on it — the text is posted first and the file shared after it, so an upload the workspace refuses still leaves the answer delivered, and is reported beside a success rather than as a failed post.
@@ -280,10 +280,8 @@ What the agent sees:
   A single machine multiplexes every thread over one harness process and one outbound MCP identity, so a `reply` or `react` call that does not name its target carries nothing to tell concurrent turns apart (a hand-off always names its thread): where the candidates disagree the worker **refuses and asks for the injected id** rather than guess — posting one thread's reply into another is the failure worth preventing.
   Where there is no candidate at all, because the turn finished or its lost relay aged out of the lingering record, the call is refused the same way rather than aimed at the thread the Agent used last; one that names its thread still lands.
   A call targeting a turn posts into that turn's own conversation, not whatever the Agent is bound to at call time, so a mid-turn rebind cannot redirect an in-flight reply.
-- **A whisper is answered privately.** Its prompt marks the message as whispered — by whom, from where — and tells the Agent to keep it out of anything others can read, in that turn or a later one ([channels](channels.md)).
-  A whisper sent with its message is not a message in the channel, so `reply` reaches the whisperer as an ephemeral there, footed like any reply; `react`, a file and also-send-to-channel are refused, and no working status is shown.
-  The platform's own notices on it — failure copy, a still-starting note — are ephemeral too, and a recovery nudge's answer takes the same private path.
-  A whisper thread in a DM delivers like any DM thread.
+- **A whisper is answered in its DM thread.** Its prompt marks the message as whispered — by whom, from where — and tells the Agent to keep it out of anything others can read, in that turn or a later one ([channels](channels.md)).
+  A whisper thread in a DM delivers like any DM thread; the message of `/platform whisper <agent> "message"` is the question the bot posted there, so the answer goes under it.
   No whisper can be handed to a peer, which would answer it in public.
 - **An Agent can hand its turn to a peer.** In a conversation holding several Agents, `hand_off_to_agent` gives the message to another Agent connected there — the default Agent acting as a router, or an Agent that was named but is the wrong one.
   The receiving Agent picks it up as its own turn and answers in the thread itself; the handing Agent posts nothing and its turn ends, counted as deliberately disposed of rather than unanswered.
@@ -297,7 +295,7 @@ What the agent sees:
   On Slack it always names the turn it ends, for the same reason a hand-off does; Telegram has no thread id to pass, so the name is required by the Slack worker rather than the tool.
   An unnamed call while any Slack turn is live, and one naming a turn the Agent is not running, are both refused: answering them as though a turn had been declined would record nothing, and the turn would then be repaired as undelivered — posting the very answer the Agent chose to withhold.
 - **Slack reach is the bound conversations.** A bound Agent posts into a channel only when that channel is bound to it: the binding is the channel's consent.
-  A channel its owner is in, or one the bot happens to be in, is not enough, since the people there never connected the Agent; `describe_channel` lists the bound conversations alone, and any other channel is refused as a target, with a refusal that tells the Agent not to post elsewhere instead.
+  A channel its owner is in, or one the bot happens to be in, is not enough, since the people there never connected the Agent; `describe_channel` lists the bound conversations alone, and any other channel is refused, or the post waits for the owner's approval ([reach](slack-outbound-reach.md)).
   The one exception is the turn being answered: in its channel, bound or not, the Agent may answer it, but never starts a post or thread there.
   A Slack user id opens a DM, but only with the owner, the person in a bound 1:1 DM, or a member of a bound channel, and a DM id is held to the same rule: the shared bot can open a DM with anyone in the workspace, so without it an Agent could message people who never met it or its owner.
   That DM rule is its own check, apart from the channel rule, so it can change alone.

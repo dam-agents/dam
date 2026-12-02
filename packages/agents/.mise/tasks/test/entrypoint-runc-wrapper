@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that the entrypoint puts the share's runc wrapper ahead of a docker whose runc is on a read-only mount"
 //MISE sources=["base/rootfs/usr/local/bin/agent-entrypoint", ".mise/tasks/test/entrypoint-runc-wrapper"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

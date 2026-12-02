@@ -247,7 +247,7 @@ export function runnerPod(agentId: string): string {
   return pods.split("\n")[0];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: runs a shell script as root on the agent's VM runner, as an operator with the pod would: the owner's claim is $HOME, and a machine's VMM is a `_boot-vm` child of the runner. A script that may run for minutes takes a deadline, so a command a full disk wedged cannot hold the suite.
+// UNIT_BOUNDARY_DESCRIPTION: runs a shell script as root on the agent's VM runner, as an operator with the pod would: the owner's claim is $HOME, and a machine's VMM is a `_boot-vm-owned` child of the runner. A script that may run for minutes takes a deadline, so a command a full disk wedged cannot hold the suite.
 export function onRunnerHost(
   agentId: string,
   script: string,
