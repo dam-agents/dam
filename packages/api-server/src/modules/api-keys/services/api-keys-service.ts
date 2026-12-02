@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { emit, EventType } from "../../../events.js";
 import { TRPCError } from "@trpc/server";
-import type {
-  ApiKeyCreateInput,
-  ApiKeyCreateResult,
-  ApiKeysService,
-  ApiKeyView,
+import {
+  accessOfScopes,
+  scopeOf,
+  type AccessEntry,
+  type ApiKeyCreateInput,
+  type ApiKeyCreateResult,
+  type ApiKeysService,
+  type ApiKeyView,
+  type Scope,
 } from "api-server-api";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
@@ -22,16 +26,29 @@ interface ApiKeysServiceDeps {
 }
 
 function rowToView(r: ApiKeyRow): ApiKeyView {
+  const agentIds = r.agentIds === null ? "*" : r.agentIds;
   return {
     id: r.id,
     name: r.name,
     scopes: r.scopes,
-    agentIds: r.agentIds === null ? "*" : r.agentIds,
+    agentIds,
+    access: r.access ?? accessOfScopes(r.scopes, agentIds),
     ...(r.agentId === null ? {} : { agentId: r.agentId }),
     expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
   };
+}
+
+const EVERY_AGENT_ONLY: Partial<Record<Scope, string>> = {
+  "agents:manage":
+    "agents:manage keys must be unrestricted — remove the agent binding or drop agents:manage.",
+  "satellites:serve":
+    "satellites:serve keys must be unrestricted — a satellite runs work queued by any agent granted to it, so a binding would not hold. Remove the agent binding or drop satellites:serve.",
+};
+
+function refusalOf(entry: AccessEntry): string | undefined {
+  return entry.reach === "all" ? undefined : EVERY_AGENT_ONLY[scopeOf(entry)];
 }
 
 export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
@@ -50,20 +67,10 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
         });
       }
 
-      if (input.scopes.includes("agents:manage") && input.agentIds !== "*") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "agents:manage keys must be unrestricted — remove the agent binding or drop agents:manage.",
-        });
-      }
-
-      if (input.scopes.includes("satellites:serve") && input.agentIds !== "*") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "satellites:serve keys must be unrestricted — a satellite runs work queued by any agent granted to it, so a binding would not hold. Remove the agent binding or drop satellites:serve.",
-        });
+      for (const entry of accessOfScopes(input.scopes, input.agentIds)) {
+        const refusal = refusalOf(entry);
+        if (refusal)
+          throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
       }
 
       const agentIds: readonly string[] | null =
@@ -99,6 +106,7 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
         scopes: input.scopes,
         agentIds,
         agentId: null,
+        access: null,
         expiresAt,
       });
 

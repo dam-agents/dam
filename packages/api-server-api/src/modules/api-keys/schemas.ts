@@ -30,6 +30,24 @@ const agentBindingSchema = z.union([
     .transform((arr) => Array.from(new Set(arr))),
 ]);
 
+export const accessEntrySchema = z
+  .object({
+    area: z.enum(["agents", "credentials", "satellites"]),
+    action: z.enum(["read", "operate", "manage", "serve"]),
+    reach: z.union([
+      z.literal("all"),
+      z
+        .array(z.string().min(1))
+        .min(1)
+        .max(256)
+        .transform((arr) => Array.from(new Set(arr))),
+    ]),
+  })
+  .refine(
+    (entry) => scopeSchema.safeParse(`${entry.area}:${entry.action}`).success,
+    { message: "this area has no such action" },
+  );
+
 export const apiKeyCreateInputSchema = z.object({
   name: z.string().min(1).max(100),
   scopes: z

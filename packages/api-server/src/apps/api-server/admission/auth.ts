@@ -8,6 +8,7 @@ import {
   allows,
   allowsOnAgent,
   ALL_SCOPES,
+  narrowestReach,
   type AccessNeed,
   type UserIdentity,
 } from "api-server-api";
@@ -179,7 +180,9 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
         sub: key.ownerSub,
         preferredUsername: key.ownerSub,
         scopes: key.scopes,
-        agentIds: key.agentIds,
+        agentIds:
+          key.access === undefined ? key.agentIds : narrowestReach(key.access),
+        ...(key.access === undefined ? {} : { access: key.access }),
         keyId: key.id,
         ...(key.agentId === undefined ? {} : { actingAgent: key.agentId }),
       },

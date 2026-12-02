@@ -9,7 +9,7 @@ import {
   sql,
   type Db,
 } from "db";
-import type { Scope } from "api-server-api";
+import type { AccessEntry, Scope } from "api-server-api";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
 function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
@@ -21,6 +21,7 @@ function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
     scopes: r.scopes as readonly Scope[],
     agentIds: r.agentIds as readonly string[] | null,
     agentId: r.agentId,
+    access: r.access as readonly AccessEntry[] | null,
     expiresAt: r.expiresAt,
     createdAt: r.createdAt,
     lastUsedAt: r.lastUsedAt,
@@ -51,6 +52,7 @@ export function insertApiKey(db: Db) {
         scopes: row.scopes as string[],
         agentIds: row.agentIds as string[] | null,
         agentId: row.agentId,
+        access: row.access,
         expiresAt: row.expiresAt,
       })
       .returning();
@@ -177,12 +179,27 @@ export function isApiKeyNamedByAConnection(db: Db) {
   };
 }
 
+const reachNaming = (agentId: string) =>
+  sql`jsonb_build_array(jsonb_build_object('reach', jsonb_build_array(${agentId}::text)))`;
+
 export function removeAgentIdFromScopes(db: Db) {
   return async (agentId: string): Promise<void> => {
     await db
       .update(apiKeys)
       .set({ agentIds: sql`array_remove(${apiKeys.agentIds}, ${agentId})` })
       .where(sql`${agentId} = ANY(${apiKeys.agentIds})`);
+    await db
+      .update(apiKeys)
+      .set({
+        access: sql`(
+          SELECT jsonb_agg(
+            CASE WHEN jsonb_typeof(entry->'reach') = 'array'
+              THEN jsonb_set(entry, '{reach}', (entry->'reach') - ${agentId}::text)
+              ELSE entry
+            END ORDER BY position)
+          FROM jsonb_array_elements(${apiKeys.access}) WITH ORDINALITY AS e(entry, position))`,
+      })
+      .where(sql`${apiKeys.access} @> ${reachNaming(agentId)}`);
   };
 }
 
@@ -198,9 +215,12 @@ export function revokeApiKeysOfAgent(db: Db) {
 
 export function listScopedAgentIds(db: Db) {
   return async (): Promise<string[]> => {
-    const rows = await db
-      .selectDistinct({ agentId: sql<string>`unnest(${apiKeys.agentIds})` })
-      .from(apiKeys);
-    return rows.map((r) => r.agentId);
+    const rows = await db.execute<{ agent_id: string }>(sql`
+      SELECT unnest(agent_ids) AS agent_id FROM api_keys
+      UNION
+      SELECT jsonb_array_elements_text(entry->'reach') AS agent_id
+      FROM api_keys, jsonb_array_elements(access) AS entry
+      WHERE jsonb_typeof(entry->'reach') = 'array'`);
+    return (rows as unknown as { agent_id: string }[]).map((r) => r.agent_id);
   };
 }

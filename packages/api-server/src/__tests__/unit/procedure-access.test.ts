@@ -1,8 +1,12 @@
-// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and a procedure's gate is the one that admits exactly the principals the procedure admits. A file names the gate of each procedure, so a change to who may call what shows as a changed line.
+// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and a procedure's gate is the one that admits exactly the principals the procedure admits. A file names the gate of each procedure, so a change to who may call what shows as a changed line. A key that states access entries, with a reach of its own for one action, is admitted by exactly the gates whose area and action its entries cover.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import type { ApiContext } from "api-server-api";
+import {
+  narrowestReach,
+  type AccessEntry,
+  type ApiContext,
+} from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import { TRPCError } from "@trpc/server";
@@ -83,6 +87,8 @@ function contextOf(user: User): ApiContext {
     get: (_, key) => {
       if (key === "user") return user;
       if (key === "actOnAgent") return async () => ({ ok: true, ctx });
+      if (key === "withReach")
+        return (agentIds: User["agentIds"]) => contextOf({ ...user, agentIds });
       return service;
     },
   }) as unknown as ApiContext;
@@ -114,6 +120,56 @@ async function gateOf(path: string): Promise<string> {
   return `no known gate: ${row.map((ok) => (ok ? "1" : "0")).join("")}`;
 }
 
+const entryOf = (scope: Scope, reach: AccessEntry["reach"]): AccessEntry => {
+  const [area, action] = scope.split(":") as [
+    AccessEntry["area"],
+    AccessEntry["action"],
+  ];
+  return { area, action, reach };
+};
+
+const AREAS: Scope[][] = [
+  ["agents:read", "agents:operate", "agents:manage"],
+  ["credentials:read", "credentials:manage"],
+  ["satellites:serve"],
+];
+
+const oneNarrowed = (scopes: Scope[]): AccessEntry[][] =>
+  scopes.map((narrow) =>
+    scopes.map((scope) =>
+      entryOf(scope, scope === narrow ? ["agent-a"] : "all"),
+    ),
+  );
+
+const MIXED_KEYS: AccessEntry[][] = [
+  ...oneNarrowed([...SCOPES]),
+  ...AREAS.flatMap((area) =>
+    SCOPE_SETS.filter(
+      (scopes) =>
+        scopes.length > 0 && scopes.every((scope) => area.includes(scope)),
+    ).flatMap(oneNarrowed),
+  ),
+];
+
+const GIVES: Record<string, AccessEntry["action"][]> = {
+  read: ["read", "operate", "manage"],
+  operate: ["operate"],
+  manage: ["manage"],
+  serve: ["serve"],
+};
+
+function gateAdmits(gate: string, access: AccessEntry[]): boolean {
+  if (gate === "anyone") return true;
+  const named = /^(\w+): (\w+)(, every agent)?$/.exec(gate);
+  if (!named) return false;
+  const [, area, action, everyAgent] = named;
+  const covering = access.filter(
+    (entry) => entry.area === area && GIVES[action!]!.includes(entry.action),
+  );
+  if (covering.length === 0) return false;
+  return !everyAgent || covering.some((entry) => entry.reach === "all");
+}
+
 const RECORD = fileURLToPath(
   new URL("./procedure-access.json", import.meta.url),
 );
@@ -127,5 +183,30 @@ describe("the gate of every procedure", () => {
     if (process.env.RECORD_PROCEDURE_ACCESS === "1")
       writeFileSync(RECORD, `${JSON.stringify(found, null, 2)}\n`);
     expect(found).toEqual(JSON.parse(readFileSync(RECORD, "utf8")));
-  });
+  }, 60_000);
+
+  // TEST_SCENARIO: keys that state their entries: all six areas and actions, and every set of them within one area, each time with one of them narrowed to a single agent and the others reaching every agent. Each procedure admits such a key exactly when the entries cover the area and action its recorded gate names, with every agent in reach where the gate needs that. So a narrowed action is refused where it must reach every agent, and the wider entries beside it do not widen it.
+  it("admits a key by the entries that cover its area and action", async () => {
+    const gates = JSON.parse(readFileSync(RECORD, "utf8")) as Record<
+      string,
+      string
+    >;
+    const wrong: string[] = [];
+    for (const [path, gate] of Object.entries(gates))
+      await Promise.all(
+        MIXED_KEYS.map(async (access) => {
+          const admitted = await admits(path, {
+            sub: "owner-1",
+            preferredUsername: "owner-1",
+            scopes: [],
+            agentIds: narrowestReach(access),
+            access,
+            keyId: "key-1",
+          });
+          if (admitted !== gateAdmits(gate, access))
+            wrong.push(`${path} ${JSON.stringify(access)}`);
+        }),
+      );
+    expect(wrong).toEqual([]);
+  }, 60_000);
 });

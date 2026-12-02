@@ -6,6 +6,7 @@ import { RemoveButton } from "@/components/ui/remove-button";
 import { cn } from "@/lib/utils";
 
 import { formatRunTime } from "../../schedules/lib/schedule-format.js";
+import { accessSummary } from "../lib/access-summary.js";
 
 interface Props {
   apiKey: ApiKeyView;
@@ -14,12 +15,7 @@ interface Props {
 }
 
 export function ApiKeyRow({ apiKey, onRevoke, revoking }: Props) {
-  const { id, name, scopes, agentIds, createdAt, expiresAt, lastUsedAt } =
-    apiKey;
-  const binding =
-    agentIds === "*"
-      ? "all owned agents"
-      : `${agentIds.length} agent${agentIds.length === 1 ? "" : "s"}`;
+  const { id, name, access, createdAt, expiresAt, lastUsedAt } = apiKey;
 
   return (
     <div className={cn(LIST_ROW, "items-start")}>
@@ -34,7 +30,7 @@ export function ApiKeyRow({ apiKey, onRevoke, revoking }: Props) {
           </span>
         </div>
         <div className="mt-0.5 text-sm text-muted-foreground">
-          {scopes.join(", ")} · {binding}
+          {accessSummary(access)}
         </div>
         <div className="mt-0.5 text-xs text-muted-foreground">
           Created {formatRunTime(createdAt)}
