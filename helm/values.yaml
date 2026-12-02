@@ -1022,6 +1022,14 @@ clickstack:
       # critical and 114 of the 120 high findings of 5.0.32. Drop this note
       # on 2026-12-09.
       version: "5.0.35"
+      # The release namespace holds a Service per agent, and a pod with
+      # service links on gets ~7 env vars for each. The operator merges this
+      # over the StatefulSet it renders.
+      statefulSet:
+        spec:
+          template:
+            spec:
+              enableServiceLinks: false
 
   clickhouse:
     # Without an explicit image the operator injects its built-in default

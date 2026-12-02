@@ -195,6 +195,46 @@ func TestAnAgentReadsHibernatedOnlyOnceItsMachineHasStopped(t *testing.T) {
 	assert.False(t, r.watchingMachine("my-agent"))
 }
 
+// TEST_SCENARIO: a controller restart cut an agent's start after the runner took it, and the restarted controller reached the agent only once its idle timeout had lapsed. The machine is up and the gateway still scaled up, so the reconcile keeps both, and it publishes the machine's readiness rather than leave the "machine is starting" the cut reconcile wrote: the idle check reads that as a boot in progress and holds it for twenty minutes, and every wake and scheduled run waits on it.
+func TestAMachineKeptUpPastItsIdleTimeoutPublishesItsReadiness(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	agentSide, _ := agentCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady)
+	require.Equal(t, "False", agentSide, "the machine is starting")
+
+	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
+	require.NoError(t, err)
+	stored.SetAnnotations(agent.Annotations)
+	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Port: 31000, Ready: true})
+	markGatewayReady(t, r)
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.True(t, node.spec("my-agent").Running, "the machine is kept up for the idle check to decide")
+	assert.Equal(t, metav1.ConditionTrue, readyCondition(t, r, "my-agent").Status, "and reads as the ready machine it is")
+}
+
+// TEST_SCENARIO: the idle check hibernated the agent while its reconcile was between reading the pair awake and publishing the machine's readiness. The idle check scales the pair down under the owner's lock, so the reconcile, publishing under that lock, finds the pair at rest and leaves the hibernation's status alone rather than publish the readiness of a machine that has stopped.
+func TestAKeptUpMachineDoesNotPublishOverAHibernationThatLandedFirst(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Port: 31000, Ready: true})
+	require.NoError(t, r.Reconcile(ctx, agent))
+	markGatewayReady(t, r)
+	require.NoError(t, scaleAgentPairToZero(ctx, r.client, nil, testOwner, "test-agents", "my-agent"))
+	require.NoError(t, publishHibernated(ctx, r.backend, "my-agent"))
+
+	published, err := r.publishKeptUpReadiness(ctx, agent, testOwner, vmrunner.MachineStatus{State: vmrunner.StateRunning, Port: 31000, Ready: true}, true)
+	require.NoError(t, err)
+	assert.False(t, published)
+	assert.Equal(t, apiv1.ReasonHibernated, readyCondition(t, r, "my-agent").Reason)
+}
+
 // TEST_SCENARIO: cert-manager cannot issue the owner's runner certificate — its issuer is missing. The agent cannot start until it does, and cert-manager says why only on the Certificate, so the Agent's readiness carries that account instead of a status that never moves.
 func TestAWaitForTheRunnerCertificateSaysWhatCertManagerSays(t *testing.T) {
 	ctx := context.Background()
