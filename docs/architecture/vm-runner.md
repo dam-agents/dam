@@ -5,6 +5,12 @@ Last verified: 2026-12-02
 The pods every Agent runs on: **one runner per owner**, each a single-replica Deployment in the agent namespace running smolvm and the platform's **vm-runner** agent.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
 The controller creates a runner the first time one of that owner's Agents reconciles, mints its token, asks cert-manager for its serving certificate, takes its pod away once nothing of the owner's runs, and removes it once the owner has no machines left.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/machine-and-runner.dark.svg">
+  <img src="../diagrams/machine-and-runner.light.svg" alt="One runner pod per owner holds a machine per agent; platform-init mounts the Machine Disk and starts agent-runtime, which runs the harness; the controller drives the runner's machine API, and the machine's only way out is its gateway">
+</picture>
+
 A runner belongs to an owner rather than to any one Agent, so no Agent can own it; the chart's runner ServiceAccount does, from the same namespace — an owner reference may not cross one — so uninstall and rollback collect the runners with it.
 The runner's claim is the one object left without an owner, like a StatefulSet's volume claims: it holds every machine disk of the owner, and one deletion of the account would otherwise take every user's disks at once.
 The controller strips the account's reference from a claim that still carries one, and nothing but the [orphan sweep](#runner-lifecycle) deletes a claim.
@@ -201,13 +207,12 @@ A scaled-down runner whose owner has no Agent left is started for that collectio
 **A runner the owner is not using is scaled to zero.** A hibernated Agent runs no machine, but its runner pod still holds the owner's reserve and a node slot another owner's machine could use, so the controller takes the pod away once the install's `virtualization.runner.idleScaleDown` has passed since the newest activity of the owner's Agents, no roll and no hand-off is in flight, and the runner reports every machine it holds stopped; `0` turns that off, and a [host runner](vm-host-runner.md) is never scaled.
 Only the pod goes, because nothing else of the owner's is a pod: the claim and the disks on it, the token and TLS Secrets, the serving Certificate, the Service and its NetworkPolicy, and the usage Secret all stay, so a wake finds the disk it left.
 A runner keeps its pod while it holds a machine no Agent of the owner names, a deleted Agent's disk still to remove, and while a hand-off is stalled, because the next start would boot the release that stalled.
-The check runs on the ten-minute sweep and on the reconcile of the Agent whose machine just stopped, which is requeued for a wait short enough to be worth a waiter and otherwise left to the five-minute drift pass.
+The check runs on the ten-minute sweep and on the reconcile of the Agent whose machine just stopped.
 
 **The next start brings the pod back at once.** A reconcile whose machine should run, a new Agent, a schedule fire and a delete that must remove a disk all scale the runner up under the owner's lock, so no agent starts on a pod being taken away.
 The rendered pod is written whole and outside the roll's width, since nothing runs on it yet: no turn ends and no machine reboots.
 That pod runs the configured image, so no hand-off follows it, and it is rendered with the memory request and CPU limit the machines the owner is about to run ask for ([vm-memory](vm-memory.md)), so their first start waits for no in-place resize.
 It also prefers the node the pod last ran on, whose image cache still holds the trees its machines boot, as a preference alone: a full or a lost node must not strand a wake.
-A pre-sized pod that no node has room for is rendered again at the install's request and the owner's current pool, so it is placed and its first start waits for memory as a start on a running pod does.
 While it is at zero, nothing but a start treats it as broken or wakes it: a hibernated Agent reads its machine stopped, and the sweeps leave it alone.
 
 **Node loss and the claim.** A runner is one pod on a claim only one node may attach, so when the node it sits on goes, or has not reported ready for longer than the kubelet's eviction toleration, the pod left behind keeps the claim and its replacement waits on Multi-Attach for as long as that holds: every agent of that owner is down, and none of them is booting.

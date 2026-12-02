@@ -1,0 +1,224 @@
+#!/usr/bin/env node
+//MISE description="The diagram renderer sizes every box from its text and refuses a spec it cannot draw"
+/* TEST_OVERVIEW: A diagram spec gives cells and words, never pixels. The renderer must turn that
+into a picture whose texts stay inside their boxes on any reader's font, whose arrows' labels clear
+the zone borders, and whose bytes are the same on every machine. It must refuse a spec with a
+mistake in it, and the code check must fail on a box or a zone-crossing arrow that names code which
+is not there. */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+
+import { codeProblems } from "../../lib/diagram/code.mjs";
+import { collisionProblems } from "../../lib/diagram/collisions.mjs";
+import { embedProblems } from "../../lib/diagram/embeds.mjs";
+import { pictures } from "../../lib/diagram/files.mjs";
+import { edgeLabelWidth, layout } from "../../lib/diagram/layout.mjs";
+import { render } from "../../lib/diagram/render.mjs";
+import { specProblems } from "../../lib/diagram/spec.mjs";
+import { measure } from "../../lib/diagram/text.mjs";
+
+const base = () => ({
+  title: "Two boxes",
+  desc: "A box calls another box.",
+  zones: [
+    { label: "Inside", col: 0, row: 0 },
+    { label: "Outside", col: 1, row: 0 },
+  ],
+  nodes: {
+    a: { col: 0, row: 0, title: "caller", text: "Sends the request", code: "src/caller.ts" },
+    b: { col: 1, row: 0, title: "callee", external: true },
+  },
+  edges: [{ from: "a", to: "b", label: "HTTPS request", sub: "with a token", code: "src/caller.ts#fetch(" }],
+});
+
+describe("layout", () => {
+  // TEST_SCENARIO: A reader's system font can be wider than the one the author saw. Each line of a box must fit between its paddings at the width the table gives it, safety margin included.
+  it("makes a box wide enough for its longest line", () => {
+    const spec = base();
+    spec.nodes.a.text = "A much longer line of text than the title of this box";
+    const box = layout(spec).boxes.a;
+    assert.ok(box.w >= measure(spec.nodes.a.text, "body") + 32);
+  });
+
+  // TEST_SCENARIO: An arrow's label sits in the gap between two zones. The gap must hold the label between the two borders, or the label is drawn over a border.
+  it("keeps room for an arrow's label between the zone borders", () => {
+    const spec = base();
+    const [from, to] = layout(spec).colFree(0, [0, 0]);
+    assert.ok(to - from >= edgeLabelWidth(spec.edges[0]));
+  });
+
+  // TEST_SCENARIO: A zone inside another zone must be drawn inside it with room for both labels, so a reader sees which boundary holds which.
+  it("draws a zone around the zones it holds", () => {
+    const spec = base();
+    spec.zones.unshift({ label: "Everything", col: [0, 1], row: 0 });
+    const [outer, inner] = layout(spec).zones;
+    assert.ok(outer.x + 20 <= inner.x && outer.y + 20 <= inner.y);
+    assert.ok(outer.x + outer.w >= inner.x + inner.w + 20 && outer.y + outer.h >= inner.y + inner.h + 20);
+  });
+
+  // TEST_SCENARIO: A picture that rearranges itself when one box is added is hard to review. A box added in a new row must leave every other box where it was across the page.
+  it("leaves the other boxes in place when a row is added", () => {
+    const before = layout(base()).boxes;
+    const spec = base();
+    spec.nodes.c = { col: 0, row: 1, title: "third", code: "src/third.ts" };
+    const afterAdd = layout(spec).boxes;
+    assert.deepEqual([afterAdd.a.x, afterAdd.a.y, afterAdd.b.x, afterAdd.b.y], [before.a.x, before.a.y, before.b.x, before.b.y]);
+  });
+});
+
+describe("render", () => {
+  // TEST_SCENARIO: The docs check compares the committed picture with a fresh one, byte for byte. Two renders of one spec must be equal, and the two themes must differ only in colour.
+  it("gives the same bytes for the same spec, and the same geometry in both themes", () => {
+    const light = render(base(), "light");
+    assert.equal(light.svg, render(base(), "light").svg);
+    const dark = render(base(), "dark");
+    assert.notEqual(dark.svg, light.svg);
+    assert.equal(dark.svg.replace(/#[0-9a-f]{6}/g, "#"), light.svg.replace(/#[0-9a-f]{6}/g, "#"));
+  });
+
+  // TEST_SCENARIO: GitHub shows the picture as an image, where a script, a stylesheet or a font file does not load. The file must carry none, and must say what it shows to a screen reader.
+  it("draws a file that needs nothing else", () => {
+    const { svg } = render(base(), "light");
+    assert.doesNotMatch(svg, /<script|<style|@font-face|href=/);
+    assert.match(svg, /<title id="t">Two boxes<\/title><desc id="d">A box calls another box\.<\/desc>/);
+  });
+
+  // TEST_SCENARIO: A label typed into a spec can hold a character that means something in XML. It must reach the picture as text.
+  it("escapes what a label holds", () => {
+    const spec = base();
+    spec.nodes.a.title = "a <b> & c";
+    assert.match(render(spec, "light").svg, />a &lt;b&gt; &amp; c</);
+  });
+
+  // TEST_SCENARIO: GitHub scales a picture wider than its doc page down, and the text with it. A spec that draws wider than a page must fail, with what to do about it.
+  it("reports a picture wider than a doc page", () => {
+    const spec = base();
+    for (let i = 2; i < 8; i++) spec.nodes[`n${i}`] = { col: i, row: 0, title: `box number ${i}`, external: true };
+    const { problems } = pictures({ name: "wide", spec });
+    assert.match(problems[0], /px wide, and a doc page shows 960px/);
+  });
+});
+
+describe("spec", () => {
+  // TEST_SCENARIO: A spec is typed by hand. Each kind of mistake must come back with the place it is in, so the author does not have to guess from a wrong picture.
+  it("names the mistakes in a spec", () => {
+    const spec = base();
+    spec.nodes.a.colour = "red";
+    spec.nodes.c = { col: 1, row: 0, title: "squatter", external: true };
+    spec.edges.push({ from: "a", to: "nowhere" });
+    delete spec.desc;
+    const problems = specProblems(spec).join("\n");
+    assert.match(problems, /box "a": unknown key "colour"/);
+    assert.match(problems, /box "c": shares cell 1,0 with box "b"/);
+    assert.match(problems, /arrow 2 \(a -> nowhere\): to names no box/);
+    assert.match(problems, /desc is required/);
+  });
+
+  it("accepts a spec with no mistake", () => {
+    assert.deepEqual(specProblems(base()), []);
+  });
+});
+
+describe("collisions", () => {
+  const three = () => {
+    const spec = base();
+    spec.nodes.c = { col: 2, row: 0, title: "third", external: true };
+    return spec;
+  };
+
+  // TEST_SCENARIO: An arrow is drawn straight, never around what is in its way. One that would run through a box it does not end at must be refused with both names.
+  it("refuses an arrow through a box", () => {
+    const spec = three();
+    spec.edges = [{ from: "a", to: "c" }];
+    assert.deepEqual(collisionProblems(spec), ['arrow a -> c runs through box "b"']);
+  });
+
+  // TEST_SCENARIO: A zone's name is drawn on its border. An arrow that leaves the zone through the name hides it, and must be refused; moved aside with an offset it passes.
+  it("refuses an arrow through a zone's name, and accepts it moved aside", () => {
+    const spec = base();
+    spec.zones = [{ label: "A long zone name", col: 0, row: 1 }];
+    spec.nodes.a.row = 1;
+    spec.nodes.b = { col: 0, row: 0, title: "callee above", external: true };
+    spec.edges = [{ from: "a", to: "b" }];
+    assert.deepEqual(collisionProblems(spec), ['arrow a -> b runs through the name of zone "A long zone name"']);
+    spec.edges[0].offset = 70;
+    assert.deepEqual(collisionProblems(spec), []);
+  });
+
+  // TEST_SCENARIO: Two boxes joined by one labelled arrow have nothing in the way. The check must find nothing, or it would refuse pictures that are right.
+  it("passes a picture with nothing in the way", () => {
+    assert.deepEqual(collisionProblems(base()), []);
+  });
+});
+
+describe("code references", () => {
+  const repo = mkdtempSync(join(tmpdir(), "diagram-code-"));
+  mkdirSync(join(repo, "src"));
+  writeFileSync(join(repo, "src", "caller.ts"), "export const call = () => fetch(url);\n");
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  it("passes when every reference is there", () => {
+    assert.deepEqual(codeProblems(base(), repo), []);
+  });
+
+  // TEST_SCENARIO: Code moves after a picture is drawn. A file that was renamed, or a name that left its file, must fail with the box or the arrow that pointed at it.
+  it("fails on a path or a text that is gone", () => {
+    const spec = base();
+    spec.nodes.a.code = "src/moved.ts";
+    spec.edges[0].code = "src/caller.ts#axios(";
+    assert.deepEqual(codeProblems(spec, repo), ['box "a": src/moved.ts does not exist', 'arrow a -> b: src/caller.ts does not contain "axios("']);
+  });
+
+  // TEST_SCENARIO: A zone border is a trust boundary. A box of ours and an arrow across a border must each name code, while an arrow between two boxes of one zone has nothing to point at and needs none.
+  it("asks for a reference on our boxes and on arrows across a zone border only", () => {
+    const spec = base();
+    delete spec.nodes.a.code;
+    delete spec.edges[0].code;
+    spec.nodes.c = { col: 0, row: 1, title: "sibling", code: "src" };
+    spec.zones[0].row = [0, 1];
+    spec.edges.push({ from: "a", to: "c" });
+    assert.deepEqual(codeProblems(spec, repo), [
+      'box "a": names no code (add "code", or "external": true for what is not ours)',
+      "arrow a -> b: crosses a zone border and names no code",
+    ]);
+  });
+
+  // TEST_SCENARIO: A reference is read from the repository. One that climbs out of it must be refused, not followed.
+  it("refuses a path outside the repository", () => {
+    const spec = base();
+    spec.nodes.a.code = "../elsewhere";
+    assert.match(codeProblems(spec, repo)[0], /is not a path inside the repository/);
+  });
+});
+
+describe("embeds", () => {
+  const repo = mkdtempSync(join(tmpdir(), "diagram-embeds-"));
+  mkdirSync(join(repo, "docs", "diagrams"), { recursive: true });
+  mkdirSync(join(repo, "docs", "architecture"));
+  for (const file of ["shown.light.svg", "shown.dark.svg", "half.light.svg", "half.dark.svg", "unseen.light.svg", "unseen.dark.svg"]) writeFileSync(join(repo, "docs", "diagrams", file), "<svg/>");
+  const both = (name, up) => `<picture>\n  <source srcset="${up}diagrams/${name}.dark.svg">\n  <img src="${up}diagrams/${name}.light.svg" alt="x">\n</picture>\n`;
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  // TEST_SCENARIO: GitHub shows a broken image for a name that is not there, and a light picture on a dark page for a page that embeds one theme. A page with either, and a diagram no page shows, must each fail with the page or the spec to fix.
+  it("fails on a missing picture, a single theme, and a diagram no page shows", () => {
+    writeFileSync(join(repo, "docs", "architecture", "page.md"), both("shown", "../") + '<img src="../diagrams/half.light.svg" alt="x">\n' + both("gone", "../"));
+    const { problems, embeds } = embedProblems(repo, ["half", "shown", "unseen"]);
+    assert.equal(embeds, 5);
+    assert.deepEqual(problems, [
+      "docs/architecture/page.md: shows ../diagrams/gone.dark.svg, which is not a picture in docs/diagrams",
+      "docs/architecture/page.md: shows ../diagrams/gone.light.svg, which is not a picture in docs/diagrams",
+      "docs/architecture/page.md: shows only the light picture of half; embed both themes with <picture>",
+      "docs/diagrams/unseen.json: no page shows this diagram",
+    ]);
+  });
+
+  // TEST_SCENARIO: A page in docs/ and one in docs/architecture/ reach the pictures by different relative paths. Both must resolve, so a correct embed on either passes.
+  it("passes embeds from pages at different depths", () => {
+    writeFileSync(join(repo, "docs", "architecture", "page.md"), both("shown", "../") + both("half", "../"));
+    writeFileSync(join(repo, "docs", "index.md"), both("unseen", ""));
+    assert.deepEqual(embedProblems(repo, ["half", "shown", "unseen"]).problems, []);
+  });
+});

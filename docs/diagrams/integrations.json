@@ -1,0 +1,224 @@
+{
+  "title": "How DAM connects to the outside",
+  "desc": "There are two doors. People and tools reach the api-server: the browser, the CLI and satellites call in, and the api-server opens the connections to Slack and Telegram itself, so nothing outside calls into the install. An agent reaches outside services only through its gateway, which adds the real credential the way each service expects it: a header, a query parameter, or a request signature. The api-server also calls out directly, to refresh OAuth tokens and check provider keys.",
+  "zones": [
+    {
+      "label": "People and tools",
+      "col": 0,
+      "row": [
+        0,
+        2
+      ]
+    },
+    {
+      "label": "Platform",
+      "col": 1,
+      "row": [
+        0,
+        2
+      ]
+    },
+    {
+      "label": "Runner pod",
+      "col": 0,
+      "row": [
+        3,
+        5
+      ]
+    },
+    {
+      "label": "Gateway pod",
+      "col": 1,
+      "row": [
+        3,
+        5
+      ]
+    },
+    {
+      "label": "Internet",
+      "col": 2,
+      "row": [
+        0,
+        5
+      ]
+    }
+  ],
+  "nodes": {
+    "browser": {
+      "col": 0,
+      "row": 0,
+      "title": "Browser",
+      "text": "The web UI",
+      "external": true
+    },
+    "cli": {
+      "col": 0,
+      "row": 1,
+      "title": "CLI and scripts",
+      "text": "Sign-in or API key",
+      "external": true
+    },
+    "satellite": {
+      "col": 0,
+      "row": 2,
+      "title": "Satellites",
+      "text": "Your own computers",
+      "external": true
+    },
+    "api": {
+      "col": 1,
+      "row": [
+        0,
+        2
+      ],
+      "kind": "control",
+      "title": "api-server",
+      "text": [
+        "The only door in",
+        "Opens its own",
+        "chat connections",
+        "Refreshes tokens"
+      ],
+      "code": "packages/api-server"
+    },
+    "oauth": {
+      "col": 2,
+      "row": 0,
+      "title": "Token endpoints",
+      "text": "OAuth, provider checks",
+      "external": true
+    },
+    "chat": {
+      "col": 2,
+      "row": 1,
+      "title": "Slack, Telegram",
+      "text": "Where people chat",
+      "external": true
+    },
+    "machine": {
+      "col": 0,
+      "row": 4,
+      "kind": "workspace",
+      "title": "Agent machine",
+      "text": [
+        "Holds placeholders,",
+        "never a credential"
+      ],
+      "code": "packages/agent-runtime"
+    },
+    "gateway": {
+      "col": 1,
+      "row": [
+        3,
+        5
+      ],
+      "kind": "boundary",
+      "title": "gateway",
+      "text": [
+        "The only door out",
+        "Adds the credential",
+        "each service expects"
+      ],
+      "chip": "The owner's Secrets",
+      "code": "packages/controller/pkg/reconciler/envoy.go#func listOwnerCredentialSecrets"
+    },
+    "models": {
+      "col": 2,
+      "row": 3,
+      "title": "Model providers",
+      "text": "Anthropic, OpenAI, Bedrock",
+      "external": true
+    },
+    "apis": {
+      "col": 2,
+      "row": 4,
+      "title": "GitHub, MCP servers",
+      "text": "And other HTTPS APIs",
+      "external": true
+    },
+    "s3": {
+      "col": 2,
+      "row": 5,
+      "title": "S3 storage",
+      "text": "Any S3-compatible bucket",
+      "external": true
+    }
+  },
+  "edges": [
+    {
+      "from": "browser",
+      "to": "api",
+      "label": "HTTPS",
+      "code": "packages/api-server/src/apps/api-server/admission/auth.ts#export function createAuth"
+    },
+    {
+      "from": "cli",
+      "to": "api",
+      "label": "HTTPS",
+      "code": "packages/api-server/src/apps/api-server/admission/auth.ts#export function createAuth"
+    },
+    {
+      "from": "satellite",
+      "to": "api",
+      "label": "polls for jobs",
+      "code": "packages/api-server-api/src/modules/api-keys/schemas.ts#satellites:serve"
+    },
+    {
+      "from": "api",
+      "to": "oauth",
+      "label": "refresh, check",
+      "code": "packages/api-server/src/modules/connections/infrastructure/oauth-engine.ts#provider.tokenEndpoint"
+    },
+    {
+      "from": "api",
+      "to": "chat",
+      "label": "opens the link",
+      "code": "packages/api-server/src/modules/channels/infrastructure/bolt-slack-gateway.ts#socketMode: true"
+    },
+    {
+      "from": "gateway",
+      "to": "api",
+      "label": "check",
+      "code": "packages/api-server/src/apps/ext-authz/grpc.ts#export async function startExtAuthzGrpcApp",
+      "offset": 40
+    },
+    {
+      "from": "machine",
+      "to": "gateway",
+      "label": "all egress",
+      "code": "packages/controller/pkg/reconciler/vm_agent.go#gatewayIP + \"/32\""
+    },
+    {
+      "from": "gateway",
+      "to": "models",
+      "label": "API key header",
+      "code": "packages/api-server-api/src/modules/connections/providers.ts#\"ibm\" | \"cb\" | \"anthropic\" | \"openai\" | \"bedrock\" | \"bob\""
+    },
+    {
+      "from": "gateway",
+      "to": "apis",
+      "label": "header or query",
+      "code": "packages/controller/pkg/reconciler/envoy.go#query_param_"
+    },
+    {
+      "from": "gateway",
+      "to": "s3",
+      "label": "re-signed",
+      "code": "packages/controller/pkg/reconciler/envoy_bootstrap.go#AwsRequestSigning"
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "boundary",
+      "label": "Holds the owner's Secrets"
+    },
+    {
+      "kind": "workspace",
+      "label": "Agent workspace"
+    }
+  ]
+}

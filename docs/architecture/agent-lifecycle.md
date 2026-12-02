@@ -11,12 +11,17 @@ Its machine runs on its owner's [VM runner](vm-runner.md) while the Agent is awa
 The lifecycle is driven by three actors:
 
 - **Users** drive both management and sessions, but along different paths.
-  The **UI** is the only management surface a user has — creating, configuring and deleting Agents all flow through tRPC on the api-server's public port, which is the sole writer of the Agent's definition.
+  The **UI** and the [CLI](cli.md) are the management surfaces — creating, configuring and deleting Agents all flow through tRPC on the api-server's public port, which is the sole writer of the Agent's definition.
   Sessions can be driven from the UI **or** from a connected channel (Slack, Telegram).
   Channels never hit management endpoints; they dial the api-server's ACP relay only, with identity scoped to the individual messenger user driving the session.
   Channel internals live on [channels](channels.md).
 - The **api-server's scheduler** fires triggers on RRULE occurrences, delivers them durably over the runtime channel's outbox, and pokes the Agent awake so a fire lands even on a hibernated Agent ([schedules](schedules.md)).
 - The **controller's idle checker** hibernates running Agents that go quiet.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/agent-create-and-run.dark.svg">
+  <img src="../diagrams/agent-create-and-run.light.svg" alt="Numbered steps: a person creates an agent at the api-server, which writes it to the Agent Store; the controller sees the change and asks the owner's runner for a machine; the machine says hello through its gateway and then receives its state and the chat">
+</picture>
 
 ## Diagram
 
