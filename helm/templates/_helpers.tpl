@@ -691,15 +691,19 @@ seLinuxOptions:
 {{- printf "%s.%s.svc.cluster.local" (include "platform.clickstack.collector.fullname" .) .Release.Namespace }}
 {{- end }}
 
+{{/* The clickstack subchart's fullname, which prefixes every store it
+     creates. It derives from .Release.Name (NOT platform.fullname) — mirror
+     that logic. Assumes clickstack.nameOverride/fullnameOverride stay unset. */}}
+{{- define "platform.clickstack.fullname" -}}
+{{- ternary .Release.Name (printf "%s-clickstack" .Release.Name) (contains "clickstack" .Release.Name) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
 {{/* HTTP endpoint of the ClickStack ClickHouse store — the api-server's
      owner-scoped telemetry read path queries it directly (docs/architecture/
      observability.md). The operator names the headless Service
-     {clickstack.fullname}-clickhouse-clickhouse-headless, and the subchart's
-     fullname derives from .Release.Name (NOT platform.fullname) — mirror that
-     logic. Assumes clickstack.nameOverride/fullnameOverride stay unset. */}}
+     {clickstack.fullname}-clickhouse-clickhouse-headless. */}}
 {{- define "platform.clickstack.clickhouse.httpUrl" -}}
-{{- $fullname := ternary .Release.Name (printf "%s-clickstack" .Release.Name) (contains "clickstack" .Release.Name) | trunc 63 | trimSuffix "-" }}
-{{- printf "http://%s-clickhouse-clickhouse-headless.%s.svc.cluster.local:8123" $fullname .Release.Namespace }}
+{{- printf "http://%s-clickhouse-clickhouse-headless.%s.svc.cluster.local:8123" (include "platform.clickstack.fullname" .) .Release.Namespace }}
 {{- end }}
 
 {{/* The harness catalog the api-server serves, as JSON: the default harness

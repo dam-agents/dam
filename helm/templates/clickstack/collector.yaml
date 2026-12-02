@@ -241,7 +241,10 @@ spec:
       labels:
         app.kubernetes.io/component: clickstack-collector
         app.kubernetes.io/instance: {{ .Release.Name }}
-      {{- include "platform.podAnnotations" (dict "root" $ "component" .Values.clickstack.collector) | nindent 6 }}
+      # The ClickHouse password arrives through envFrom, which a Secret change
+      # doesn't refresh, so a rotated clickstack.clickstack.secrets rolls the pod.
+      {{- $checksums := dict "checksum/clickstack-secrets" (toJson .Values.clickstack.clickstack.secrets | sha256sum) }}
+      {{- include "platform.podAnnotations" (dict "root" $ "component" .Values.clickstack.collector "internal" $checksums) | nindent 6 }}
     spec:
       enableServiceLinks: false
       serviceAccountName: {{ $name }}
