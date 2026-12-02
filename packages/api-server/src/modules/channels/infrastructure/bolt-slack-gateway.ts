@@ -515,7 +515,11 @@ export function createBoltSlackGateway(
           },
           (response) =>
             response
-              ? ack({ response_type: "ephemeral", text: response.text })
+              ? ack({
+                  response_type: "ephemeral",
+                  text: response.text,
+                  ...(response.blocks ? { blocks: response.blocks } : {}),
+                })
               : ack(),
           async (text, blocks) => {
             await respond({

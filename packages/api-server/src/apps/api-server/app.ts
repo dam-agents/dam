@@ -19,6 +19,7 @@ import { createEditorRuntimeAccess } from "./agent-proxies/editor-runtime-access
 import { createEditorSockets } from "./agent-proxies/editor-sockets.js";
 import { composeEditorStanding } from "../../modules/agents/index.js";
 import { editorEmailOf, type UserIdentity } from "api-server-api";
+import { createFileUploadProxy } from "./agent-proxies/file-upload-proxy.js";
 import { createImportProxy } from "./agent-proxies/import-proxy.js";
 import { createSshRelay } from "./agent-proxies/ssh-relay.js";
 import {
@@ -121,6 +122,15 @@ export function startApiServerApp(deps: ApiServerDeps) {
   app.all(
     "/api/agents/:id/trpc/*",
     createAgentTrpcProxy({
+      namespace: config.namespace,
+      verifyOwner,
+      editorRuntime,
+      ensureReady,
+    }),
+  );
+  app.put(
+    "/api/agents/:id/files/upload",
+    createFileUploadProxy({
       namespace: config.namespace,
       verifyOwner,
       editorRuntime,

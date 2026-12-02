@@ -16,7 +16,7 @@ A control carries the text of the command it stands for and runs through the sam
 The command's reply then takes the menu's place, so the menu is gone once an action is done.
 Disconnect first swaps the menu for a confirmation, and the ignored apps for their own list, each with a way back.
 "Your approvals" swaps the menu for the list `/platform approvals` answers with ([owner requests](slack-owner-requests.md#the-approvals-list)), and a click in that list draws it again in place.
-The one-message whisper has no control, as it needs a text field; it stays `/platform whisper <agent> "message"`.
+Whisper opens the thread with no question; asking one at once stays the typed `/platform whisper <agent> "message"`, as it needs a text field.
 Slack has no disabled control, so an action the person may not take is left out; the command still checks again when a control runs.
 The command is acknowledged at once and the menu follows through the command's response URL, so slow lookups never run into the three seconds Slack gives a slash command.
 A click changes the menu through the response URL Slack sends with it, the only way to change an ephemeral message, and only a click in an ephemeral message runs a command.
@@ -38,7 +38,7 @@ The hint promises only what any member can do: see the Agents in the conversatio
 It names the slash command because a person must type it, and it credits nothing, so the footer's label stays without a brand.
 It is text in the footer's own element, so the footer's URL parses as before, and an edit keeps it only on a post that had it.
 It does not get a block of its own: the text an Agent reads of a post leaves the footer out, and a block of its own would reach every Agent's history.
-A 1:1 DM and an answer to a whisper get no hint, because their reader already reached the Agent.
+A 1:1 DM, a whisper thread included, gets no hint, because its reader already reached the Agent.
 
 ## Approvals
 
