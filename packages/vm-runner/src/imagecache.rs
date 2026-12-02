@@ -540,16 +540,17 @@ impl ImageCache {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: what the filesystem can still give a fetch: what statvfs reports free, less the share of the filesystem kept free and what the fetches under way reserved. An evicted tree still being deleted is not counted: statvfs already reports the part of it that is gone, so counting all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation, though what it has written is already out of what statvfs reports, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
-    fn room(&self, in_flight: u64) -> Option<u64> {
+    // UNIT_BOUNDARY_DESCRIPTION: what statvfs reports free on the cache's filesystem, and the share of it a fetch must leave free. An evicted tree still being deleted is not in the free figure until it is gone: statvfs already reports the part of it that is gone, so adding all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation against this, though what it has written is already out of the free figure, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
+    fn disk(&self) -> Option<(u64, u64)> {
         let (free, size) = fetch::disk_space(&self.config.dir)?;
-        let reserve = size
-            .div_ceil(100)
-            .saturating_mul(self.config.min_free_percent);
-        Some(free.saturating_sub(reserve).saturating_sub(in_flight))
+        Some((
+            free,
+            size.div_ceil(100)
+                .saturating_mul(self.config.min_free_percent),
+        ))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is `need` inside its budget, and further while the fetches under way leave less than `need` under the ceiling, and then until the filesystem has `need` to spare past its reserve, counting trees still being deleted as gone. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate.
+    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is `need` inside its budget, and further while the fetches under way leave less than `need` under the ceiling, and then until the filesystem has `need` to spare past its reserve and the fetches under way, counting trees still being deleted as gone; a disk already under its reserve is short of the gap too. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate.
     fn make_room(&self, need: u64) -> Trim {
         if self.config.budget <= 0 {
             return Trim::default();
@@ -562,10 +563,12 @@ impl ImageCache {
         }
         let mut trim = self.evict_to(None, budget.max(1));
         let deleting = self.reclaiming.load(Ordering::Relaxed);
-        if let Some(short) = self
-            .room(in_flight)
-            .and_then(|room| need.checked_sub(room.saturating_add(deleting)))
-        {
+        if let Some(short) = self.disk().and_then(|(free, reserve)| {
+            reserve
+                .saturating_add(in_flight)
+                .saturating_add(need)
+                .checked_sub(free.saturating_add(deleting))
+        }) {
             let used = self.used();
             let more = self.evict_to(None, used.saturating_sub(short).max(1) as i64);
             trim.freed.extend(more.freed);
@@ -574,7 +577,7 @@ impl ImageCache {
         trim
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or evicted trees are still being deleted, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the whole budget, the most it may unpack. It is refused only once nothing more can be evicted and nothing is still being deleted.
+    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or an evicted tree was being deleted at any point of it, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the whole budget, the most it may unpack. It is refused only once nothing more can be evicted and nothing is still being deleted.
     fn reserve(
         &self,
         need: u64,
@@ -586,6 +589,7 @@ impl ImageCache {
             need => need,
         };
         loop {
+            let deleting = self.reclaiming.load(Ordering::Relaxed) > 0;
             let more = self.make_room(room_for);
             let evicted = !more.freed.is_empty();
             trim.freed.extend(more.freed);
@@ -594,7 +598,7 @@ impl ImageCache {
                 Ok(reserved) => return Ok(reserved),
                 Err(e) => e,
             };
-            let deleting = self.reclaiming.load(Ordering::Relaxed) > 0;
+            let deleting = deleting || self.reclaiming.load(Ordering::Relaxed) > 0;
             if !(evicted || deleting) || Instant::now() >= deadline {
                 return Err(refused);
             }
@@ -610,7 +614,9 @@ impl ImageCache {
         let mut memory = locked(&self.memory);
         let in_flight = memory.in_flight;
         let used: u64 = memory.entries.values().map(|e| e.size).sum();
-        let room = self.room(in_flight);
+        let room = self
+            .disk()
+            .map(|(free, reserve)| free.saturating_sub(reserve).saturating_sub(in_flight));
         let need = match need {
             0 => [
                 u64::try_from(self.config.budget).ok().filter(|b| *b > 0),
