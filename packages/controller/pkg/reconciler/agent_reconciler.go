@@ -674,7 +674,8 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		timer.mark("readiness")
 		return err
 	}
-	if parked {
+	// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node's grant keeps the gateway a wake started ahead of the runner call: the node grants within seconds, and taking the gateway down would make the wake wait for a second gateway start and the node create its pod twice. Its retries keep the parked order and start no gateway, so none is cycled, and the start it waits for holds nothing to stop.
+	if parked && awaitingReason != apiv1.ReasonAwaitingAllocation {
 		if err := scaleAgentPairToZero(ctx, r.client, r.HaltMachine, owner, r.config.Namespace, name); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("scaling down parked agent pair: %v", err))
 		}

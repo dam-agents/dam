@@ -359,3 +359,22 @@ func TestAParkedAgentDoesNotBringItsGatewayUpFirst(t *testing.T) {
 	r.budgetMu.Unlock()
 	assert.True(t, queued, "and the agent is queued to try again when room frees")
 }
+
+// TEST_SCENARIO: a wake from hibernation starts the gateway ahead of the runner call, and the runner answers that the start waits for the node's grant, as it does whenever the wake needs the runner grown. The gateway keeps starting through that wait: killing it would make the wake wait for a second gateway start once the node grants, seconds later, and make the node create its pod twice.
+func TestAWakeWaitingForTheNodeKeepsTheGatewayItStarted(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, scaleAgentPairToZero(ctx, r.client, r.HaltMachine, testOwner, "test-agents", "my-agent"))
+	require.NoError(t, publishHibernated(ctx, r.backend, "my-agent"))
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
+	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
+	require.NoError(t, err)
+	asleep, err := FromCacheObject[apiv1.Agent](u)
+	require.NoError(t, err)
+
+	require.NoError(t, r.Reconcile(ctx, asleep))
+	require.Equal(t, apiv1.ReasonAwaitingAllocation, readyCondition(t, r, "my-agent").Reason)
+	assert.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName("my-agent")), "the gateway the wake started keeps starting")
+}
