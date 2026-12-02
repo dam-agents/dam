@@ -92,6 +92,27 @@ func TestAWokenAgentIsReconciledBeforeTheStartupBacklog(t *testing.T) {
 	assert.Equal(t, append([]string{"woken"}, backlog...), drain(queue))
 }
 
+// TEST_SCENARIO: a controller restart lands while agents are starting. The event that made each start urgent died with the old process, and the startup list puts the whole fleet in the background lane, where a worker holding 285 agents kept one start waiting six minutes, past its idle timeout. An agent whose readiness is neither ready nor hibernated, or that has none yet, comes out of the startup list ahead of the settled fleet.
+func TestAStartTheRestartCutComesBeforeTheSettledFleet(t *testing.T) {
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	for name, ready := range map[string][]string{"up": {"True", "AllPodsReady"}, "asleep": {"False", apiv1.ReasonHibernated}, "starting": {"False", "PodsNotReady"}, "new": nil} {
+		u := agentObj(name, "1")
+		u.SetNamespace("agents")
+		if ready != nil {
+			u.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": apiv1.ConditionReady, "status": ready[0], "reason": ready[1]}}}
+		}
+		require.NoError(t, indexer.Add(u))
+	}
+	queue := shardedAgentQueue{shards: []agentQueue{newAgentQueue("agent")}, agents: cache.NewGenericLister(indexer, schema.GroupResource{Group: "agent-platform.ai", Resource: "agents"}).ByNamespace("agents")}
+	defer queue.ShutDown()
+
+	for _, name := range []string{"up", "starting", "asleep", "new"} {
+		queue.addListed(name)
+	}
+
+	assert.Equal(t, []string{"starting", "new", "up", "asleep"}, drain(queue.shards[0]))
+}
+
 // TEST_SCENARIO: the agent a person wakes is often already waiting in the background lane, put there by the startup list. The wake must move it to the front rather than add a second copy, so the queue's dedupe still holds and the agent is reconciled once.
 func TestAWakeMovesAnAgentAlreadyInTheBacklogToTheFront(t *testing.T) {
 	queue := newAgentQueue("agent")

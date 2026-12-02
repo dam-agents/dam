@@ -61,6 +61,7 @@ Every caller that sends work to an Agent goes through one reachability step in t
 The controller's `Ready` condition is the one answer to "can I call this Agent?".
 That step bumps the Agent's activity in the Agent Store (steps 1 and 2).
 The controller sees the change and starts any Agent with recent activity, its gateway first because the gateway is slower to start (steps 3 to 6).
+Gateway pods prefer the node with the fewest gateways, so a node that cannot start pods holds up fewer wakes.
 Waits on one Agent share one wake, and every successful call bumps the activity again, so any caller keeps the Agent warm.
 When the owner's runner was [scaled to zero](vm-runner-scale-to-zero.md), the wake starts its pod first, which adds a few seconds.
 
@@ -89,6 +90,7 @@ The idle checker hibernates an Agent only when two independent checks agree it i
    A probe that gets no answer never permits hibernation on its own while the runner reports the machine running.
 
 The checker also leaves alone a machine a [runner roll](vm-runner-upgrades.md) waits on, and an [Invocation](invocations.md) target still parked for room.
+Until the checker decides, a machine past its idle timeout keeps running and keeps publishing its own readiness.
 
 ### What counts as activity
 

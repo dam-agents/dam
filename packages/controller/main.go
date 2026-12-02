@@ -330,6 +330,9 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 				agentReconciler.ForgetVMPools()
 			case event.Delete:
 				deleteQueue.Add(deletedAgent{name: event.Name})
+			// UNIT_BOUNDARY_DESCRIPTION: a feed notification on the definition is always urgent, so a background one on it is the store's relist handing over the fleet.
+			case event.Name != "" && event.Table == "agents" && !event.Urgent:
+				agentQueue.addListed(event.Name)
 			case event.Name != "":
 				agentQueue.add(!event.Urgent, event.Name)
 			}
@@ -354,8 +357,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	} else {
 		agentInformer.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 			AddFunc: func(obj interface{}, isInInitialList bool) {
-				if u := unstructuredFrom(obj); u != nil {
-					agentQueue.add(isInInitialList, u.GetName())
+				switch u := unstructuredFrom(obj); {
+				case u != nil && isInInitialList:
+					agentQueue.addListed(u.GetName())
+				case u != nil:
+					agentQueue.AddUrgent(u.GetName())
 				}
 			},
 			UpdateFunc: func(oldObj, newObj interface{}) {
@@ -617,6 +623,16 @@ func (q shardedAgentQueue) add(background bool, name string) {
 	if s, ok := q.shard(name); ok {
 		s.add(background, name)
 	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent handed over with the whole fleet, by the startup list or a store relist, waits in the background lane unless it is not settled: a start or a stop the previous controller was in the middle of, whose own urgent event died with that process, and that a wake or a scheduled run may be waiting on.
+func (q shardedAgentQueue) addListed(name string) {
+	obj, err := q.agents.Get(name)
+	if err != nil {
+		return
+	}
+	u, ok := obj.(*unstructured.Unstructured)
+	q.add(!ok || reconciler.AgentSettled(u), name)
 }
 
 func (q shardedAgentQueue) ShutDown() {

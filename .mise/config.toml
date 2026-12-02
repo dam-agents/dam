@@ -1,6 +1,8 @@
-# 2026.10.4 (2026-10-07) is under the 7-day floor: it builds pipx venvs on
-# mise's own Python, not whichever one uv finds. Floor passes 2026-10-14.
-min_version = "2026.11.14"
+# 2026.12.0 (2026-12-01) is under the 7-day floor: it retries a download that
+# GitHub's release CDN answers with status 618 (jwt:expired). Older mise saved
+# that error page as the file, and CI installs failed on a checksum or packslip
+# check. Floor passes 2026-12-08.
+min_version = "2026.12.0"
 monorepo_root = true
 
 [monorepo]
