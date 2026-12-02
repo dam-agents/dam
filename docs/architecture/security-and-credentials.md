@@ -34,7 +34,7 @@ Each hop has its own gate:
 - **Gateway to egress check** is not pinned by the mesh: any mesh caller in the agent namespace could name any Agent there, and today only gateways do.
 - **A pod-level deny policy** on the api-server closes a direct bypass of the waypoint.
 - **api-server to the internet** goes out directly, through no gateway.
-  It refreshes OAuth tokens, checks provider keys, calls Slack and Telegram, lists MCP tools and reads public GitHub data.
+  It refreshes OAuth tokens, checks provider keys, calls Slack and Telegram, lists MCP tools, runs [platform web searches](web-search-control.md#platform-search) and reads public GitHub data.
   With `imgbbApiKey` set, it uploads agent avatars to ImgBB, where Slack fetches them.
 
 Workspace contents are outside the trust boundary ([persistence](persistence.md#security)).
@@ -57,7 +57,6 @@ The api-server asks the identity provider whether a key's owner may still act, a
 Only an interactive sign-in acts as an operator, never an API key, and each operator action checks the role on every call.
 
 The [artifact share host](artifact-library.md) and [Environment](environments.md#addresses-and-the-gate) addresses get tokens of other audiences, which the api-server rejects.
-Keycloak logs login and admin events, never an admin request's body, and the log pipeline is the audit source of truth.
 
 ## Resource ownership
 
@@ -78,6 +77,7 @@ Each Connection is one Kubernetes Secret per owner and Connection, written by th
 It holds a token pair, a pasted key, a client secret, a GitHub App key or an S3 key pair.
 The api-server refreshes tokens before they expire, and the agent never sees a refresh token.
 A client secret or App key stays at rest: only the short-lived tokens minted from it reach the gateway.
+An install's search key sits in the api-server's own credentials Secret and reaches no gateway.
 The gateway re-signs each S3 request with its key pair ([credential-gateway](credential-gateway.md#request-signing)).
 
 A GitHub App Connection narrows its token to chosen repositories, permissions or both, and every renewal mints against that subset.

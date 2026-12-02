@@ -53,10 +53,11 @@ A call that had a real price keeps it, so a later price change alters neither th
 A call counts for its payer and the payer's owner, on the UTC day the call started.
 The payer is the agent itself, or, for a sub-agent, its root driver.
 Postgres keeps a daily rollup and a row per call, and both outlive the agent, so a deleted agent's spend still counts for its owner.
-The call rows, kept for a limited window, serve the cost of each chat turn and each call; no limit reads them.
-Redis keeps the day's totals per payer, owner and Connection, so the check reads today's spend without a database query.
+The call rows, kept for a while, serve the cost of each turn and call; no limit reads them.
+Redis keeps the day's totals per payer, owner and Connection for the check.
 
 Each record carries the call's counts so far, and the api-server adds only the difference, so a call counts once.
+A [platform web search](web-search-control.md#platform-search) is booked here too, at the install's price per search; it moves the day's totals but no limit stops it.
 
 ### Estimates
 
