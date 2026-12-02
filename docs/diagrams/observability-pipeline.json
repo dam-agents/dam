@@ -1,0 +1,160 @@
+{
+  "title": "Where telemetry flows",
+  "desc": "A harness exports OTLP through its gateway, which stamps the agent's id on the way. The api-server and the controller export their own telemetry straight to the collector, which also scrapes the VM runners. The collector writes everything into the telemetry store, which the exploration UI reads. With monitoring on, the cluster's Prometheus scrapes the VM pool series from the collector.",
+  "zones": [
+    {
+      "label": "Machine · untrusted",
+      "col": 0,
+      "row": 0
+    },
+    {
+      "label": "Gateway pod",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "label": "Telemetry backend",
+      "col": [
+        2,
+        3
+      ],
+      "row": [
+        0,
+        2
+      ]
+    }
+  ],
+  "nodes": {
+    "harness": {
+      "col": 0,
+      "row": 0,
+      "kind": "workspace",
+      "title": "Harness",
+      "text": "Exports OTLP",
+      "code": "packages/agent-runtime/src/modules/model-router/infrastructure/call-exporter.ts"
+    },
+    "gateway": {
+      "col": 1,
+      "row": 0,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "Stamps agent id",
+      "code": "packages/controller/pkg/reconciler/envoy_bootstrap.go#x-platform-agent-id"
+    },
+    "services": {
+      "col": 1,
+      "row": 1,
+      "kind": "control",
+      "title": "Services",
+      "text": [
+        "api-server",
+        "controller"
+      ],
+      "code": "packages/controller/pkg/telemetry/telemetry.go#func Setup("
+    },
+    "runner": {
+      "col": 1,
+      "row": 2,
+      "kind": "neutral",
+      "title": "VM runner",
+      "text": "Scrape port",
+      "code": "packages/vm-runner/src/metrics.rs"
+    },
+    "collector": {
+      "col": 2,
+      "row": [
+        0,
+        2
+      ],
+      "kind": "control",
+      "title": "Collector",
+      "text": [
+        "Platform-owned",
+        "Drops self-set ids"
+      ],
+      "code": "helm/templates/clickstack/collector.yaml"
+    },
+    "store": {
+      "col": 3,
+      "row": 0,
+      "kind": "neutral",
+      "title": "Telemetry store",
+      "text": "ClickHouse",
+      "code": "helm/Chart.yaml#clickstack"
+    },
+    "ui": {
+      "col": 3,
+      "row": 1,
+      "kind": "neutral",
+      "title": "Exploration UI",
+      "text": "HyperDX",
+      "code": "helm/Chart.yaml#clickstack"
+    },
+    "prometheus": {
+      "col": 2,
+      "row": 3,
+      "title": "Prometheus",
+      "text": "Optional",
+      "external": true
+    }
+  },
+  "edges": [
+    {
+      "from": "harness",
+      "to": "gateway",
+      "label": "OTLP",
+      "code": "packages/controller/pkg/reconciler/envoy_bootstrap.go#x-platform-agent-id"
+    },
+    {
+      "from": "gateway",
+      "to": "collector",
+      "label": "stamped",
+      "code": "helm/templates/clickstack/collector.yaml#metadata.x-platform-agent-id"
+    },
+    {
+      "from": "services",
+      "to": "collector",
+      "label": "OTLP",
+      "code": "helm/templates/clickstack/authorizationpolicy.yaml#namespaces"
+    },
+    {
+      "from": "collector",
+      "to": "runner",
+      "label": "scrape",
+      "code": "helm/templates/clickstack/collector.yaml#prometheus/vm-runners"
+    },
+    {
+      "from": "collector",
+      "to": "store",
+      "label": "write",
+      "code": "helm/templates/clickstack/collector.yaml"
+    },
+    {
+      "from": "ui",
+      "to": "store",
+      "label": "read",
+      "code": "helm/Chart.yaml#clickstack"
+    },
+    {
+      "from": "prometheus",
+      "to": "collector",
+      "dashed": true,
+      "label": "pool series",
+      "code": "helm/templates/clickstack/authorizationpolicy.yaml#9464"
+    }
+  ],
+  "legend": [
+    {
+      "kind": "workspace",
+      "label": "Agent's own"
+    },
+    {
+      "kind": "boundary",
+      "label": "Gateway"
+    },
+    {
+      "kind": "control",
+      "label": "Platform"
+    }
+  ]
+}
