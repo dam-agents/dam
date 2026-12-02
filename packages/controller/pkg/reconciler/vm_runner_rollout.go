@@ -242,6 +242,7 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 		r.runnerDeploys.Mutation(updated)
 	}
 	r.resetRunnerRollView()
+	r.runnerWakes.Store(owner, updated.Generation)
 	slog.Info("vm runner: scaling the owner's runner up from zero", "owner", owner, "node", existing.Annotations[annRunnerLastNode], "machines", up.memoryMiB)
 	return nil
 }

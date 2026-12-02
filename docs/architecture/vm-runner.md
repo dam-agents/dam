@@ -207,8 +207,8 @@ The check runs on the ten-minute sweep and on the reconcile of the Agent whose m
 The rendered pod is written whole and outside the roll's width, since nothing runs on it yet: no turn ends and no machine reboots.
 That pod runs the configured image, so no hand-off follows it, and it is rendered with the memory request and CPU limit the machines the owner is about to run ask for ([vm-memory](vm-memory.md)), so their first start waits for no in-place resize.
 It also prefers the node the pod last ran on, whose image cache still holds the trees its machines boot, as a preference alone: a full or a lost node must not strand a wake.
-A pre-sized pod that no node has room for is rendered again at the install's request, so it is placed and its first start waits for memory as a start on a running pod does.
-While it is at zero, a hibernated Agent's reconcile reports its machine stopped without dialling it or scaling it, the sweep neither lists its machines nor collects it as unreachable, the rollout sweep and the release hand-off leave it alone, and the queue that deletes a disk starts it and retries.
+A pre-sized pod that no node has room for is rendered again at the install's request and the owner's current pool, so it is placed and its first start waits for memory as a start on a running pod does.
+While it is at zero, nothing but a start treats it as broken or wakes it: a hibernated Agent reads its machine stopped, and the sweeps leave it alone.
 
 **Node loss and the claim.** A runner is one pod on a claim only one node may attach, so when the node it sits on goes, or has not reported ready for longer than the kubelet's eviction toleration, the pod left behind keeps the claim and its replacement waits on Multi-Attach for as long as that holds: every agent of that owner is down, and none of them is booting.
 A node that stops reporting ready for less than that is not a loss: it comes back with the pod, so its owners' agents keep reading as still starting and their wakes wait the node out.

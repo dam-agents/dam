@@ -181,6 +181,14 @@ func (r *AgentReconciler) dropRunnerPresize(ctx context.Context, owner string) {
 		return
 	}
 	shrunk := dep.DeepCopy()
+	// UNIT_BOUNDARY_DESCRIPTION: the limit is the owner's pool as it reads now, not the one the pod was sized against: where the install sets no memory request the floor is that limit, so a pool lowered since the wake is what lets the pod fit.
+	if pool, err := r.vmPoolOf(ctx, owner); err == nil && pool.memory != nil {
+		for i := range shrunk.Spec.Template.Spec.Containers {
+			if c := &shrunk.Spec.Template.Spec.Containers[i]; c.Name == vmRunnerComponent && c.Resources.Limits != nil {
+				c.Resources.Limits[corev1.ResourceMemory] = *pool.memory
+			}
+		}
+	}
 	r.presizeRunnerTemplate(shrunk, runnerDemand{})
 	if equality.Semantic.DeepEqual(shrunk.Spec.Template, dep.Spec.Template) {
 		return

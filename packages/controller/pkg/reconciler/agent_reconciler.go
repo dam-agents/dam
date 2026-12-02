@@ -91,6 +91,7 @@ type AgentReconciler struct {
 	claimNotices          sync.Map
 	runnerCapacity        sync.Map
 	runnerUnavailable     sync.Map
+	runnerWakes           sync.Map
 	nodeLostNotices       sync.Map
 	nodeLostLast          atomic.Int64
 	unavailableLast       atomic.Int64

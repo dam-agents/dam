@@ -386,3 +386,54 @@ func TestAPreSizedRunnerNoNodeFitsFallsBackToTheInstallRequest(t *testing.T) {
 
 	assert.Equal(t, "32Mi", getRunnerDeployment(t, r).Spec.Template.Spec.Containers[0].Resources.Requests.Memory().String())
 }
+
+// TEST_SCENARIO: where the install sets no memory request the pod's request is its limit, the owner's pool, so a pod pre-sized at the pool no node has room for fits only once the pool is lowered. The fallback must render the pool as it reads now, or the pending pod keeps the request it was created with and the wake never ends.
+func TestAPendingRunnerTakesTheLoweredPoolAsItsRequest(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	r.config.VM.Runner.Resources = &corev1.ResourceRequirements{
+		Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
+	}
+	require.NoError(t, r.Reconcile(ctx, agent))
+	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+		res := &dep.Spec.Template.Spec.Containers[0].Resources
+		res.Limits[corev1.ResourceMemory] = resource.MustParse("16Gi")
+		res.Requests[corev1.ResourceMemory] = resource.MustParse("16Gi")
+	})
+	lowered := resource.MustParse("8Gi")
+	r.vmPools.Store(testOwner, vmPool{memory: &lowered})
+
+	r.dropRunnerPresize(ctx, testOwner)
+
+	res := getRunnerDeployment(t, r).Spec.Template.Spec.Containers[0].Resources
+	assert.Equal(t, "8Gi", res.Limits.Memory().String())
+	assert.Equal(t, "8Gi", res.Requests.Memory().String())
+}
+
+// TEST_SCENARIO: right after a scale-up from zero the Deployment can still count the pod it had before as ready, since that pod is deleted only after the scale-up is written and takes work until its runner is signalled. A start sent then would boot a machine on a pod about to stop, so the runner counts as still starting until the Deployment has seen the scale-up and counts a pod of the new template.
+func TestAScaledUpRunnerIsNotReadyOnThePodItHadBefore(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+		dep.Generation = 7
+		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: 6, ReadyReplicas: 1, UpdatedReplicas: 0}
+	})
+	r.runnerDeploys = nil
+	r.runnerWakes.Store(testOwner, int64(7))
+
+	_, ready, err := r.ensureRunner(ctx, testOwner, &runnerDemand{})
+	require.NoError(t, err)
+	assert.False(t, ready, "the pod from before the scale-up was taken for the runner")
+
+	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: 7, ReadyReplicas: 1, UpdatedReplicas: 1}
+	})
+	_, ready, err = r.ensureRunner(ctx, testOwner, &runnerDemand{})
+	require.NoError(t, err)
+	assert.True(t, ready, "the new pod was not taken for the runner")
+	_, fenced := r.runnerWakes.Load(testOwner)
+	assert.False(t, fenced, "the fence outlived the scale-up it was for")
+}

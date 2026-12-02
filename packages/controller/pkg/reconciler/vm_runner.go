@@ -214,7 +214,16 @@ func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string, up *ru
 	if depErr != nil && !k8serrors.IsNotFound(depErr) {
 		return client, false, depErr
 	}
-	return client, depErr == nil && dep.Status.ReadyReplicas > 0, nil
+	ready := depErr == nil && dep.Status.ReadyReplicas > 0
+	// UNIT_BOUNDARY_DESCRIPTION: a runner scaled up from zero may still count the pod it had before as ready: the Deployment deletes that pod only after the scale-up is written, and until the runner inside it gets its signal it takes work, so a start sent there would boot a machine on a pod about to stop. Until the Deployment has seen the scale-up and counts a pod of the new template, the runner is still starting.
+	if wake, ok := r.runnerWakes.Load(owner); ok && ready {
+		if dep.Status.ObservedGeneration < wake.(int64) || dep.Status.UpdatedReplicas == 0 {
+			ready = false
+		} else {
+			r.runnerWakes.Delete(owner)
+		}
+	}
+	return client, ready, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what the api-server reads an owner's runner with to show their pools and refuse an agent their storage cannot hold: the runner's URL, the CA its certificate chains to, and a usage capability derived from its token, which the runner accepts on its usage read alone. Neither the token, which creates and deletes machines, nor the TLS Secret, which holds the runner's key, is ever given to the api-server. The Secret carries the runner's labels, so the sweep and an uninstall collect it with the runner, and a label of its own the api-server selects it by; it is written again whenever the token or the CA it was built from changes. What was last written is remembered, so a reconcile whose token and CA have not changed reads nothing more. A runner outside the cluster serves every owner, so its one Secret is written for no owner and carries no owner label.
