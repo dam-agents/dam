@@ -21,9 +21,3 @@ Then(
   ) =>
     driver.chat.expectAnswer(await person(persona), name, world.unique(answer)),
 );
-
-Then(
-  "{word} sees {string} answer",
-  async ({ driver, person }, persona: Persona, name: string) =>
-    driver.chat.expectAnswer(await person(persona), name, undefined),
-);

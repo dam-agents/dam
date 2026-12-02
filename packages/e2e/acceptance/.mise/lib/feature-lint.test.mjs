@@ -31,6 +31,7 @@ Feature: An owner's agents
       And Ada sees an agent called "notes"
       But Ada does not see an agent called "spam"
 
+    @skip
     Scenario Outline: Ada names an agent <name>
       Given Ada has a running agent called "<name>"
       When Ada looks at the agents
