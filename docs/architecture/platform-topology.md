@@ -23,10 +23,10 @@ Its workers each take the owners hashed to them, so one owner's hung runner dela
 
 It computes readiness from the machine and the gateway and writes it into the Agent's observations.
 It hibernates an idle agent: it stops the machine and scales the gateway to zero.
-It also evicts a gateway pod left stuck on a configuration it has already replaced ([credential-gateway](credential-gateway.md)).
+It also evicts a gateway pod stuck on a configuration it has replaced ([credential-gateway](credential-gateway.md)).
 
-One replica leads, elected on a Kubernetes Lease.
-It opens its store before it campaigns, and a leader whose store stops answering is replaced.
+One replica leads, on a Kubernetes Lease it keeps through a 20-second control-plane stall.
+It opens its store before it campaigns; a leader whose store stops answering is replaced.
 
 ### api-server
 

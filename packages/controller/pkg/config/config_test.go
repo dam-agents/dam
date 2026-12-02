@@ -39,6 +39,33 @@ func TestLoadFromEnv_Defaults(t *testing.T) {
 	assert.Equal(t, "platform-extauthz-inst-1.default.svc.cluster.local", cfg.ExtAuthzHostFor("inst-1"))
 }
 
+// TEST_SCENARIO: the leader lease outlasts a control-plane stall of up to 20 s by default, an install can set its timings, and timings the leader election would refuse fail at startup with the setting named.
+func TestLoadFromEnv_LeaseTimings(t *testing.T) {
+	setEnv(t, map[string]string{"PLATFORM_RELEASE_NAME": "platform", "POD_NAME": "controller-0"})
+	cfg, err := LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, cfg.LeaseDuration)
+	assert.Equal(t, 20*time.Second, cfg.LeaseRenewDeadline)
+
+	setEnv(t, map[string]string{"PLATFORM_RELEASE_NAME": "platform", "POD_NAME": "controller-0", "PLATFORM_LEASE_DURATION": "1m", "PLATFORM_LEASE_RENEW_DEADLINE": "45s"})
+	cfg, err = LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, cfg.LeaseDuration)
+	assert.Equal(t, 45*time.Second, cfg.LeaseRenewDeadline)
+
+	for _, bad := range []map[string]string{
+		{"PLATFORM_LEASE_DURATION": "20s", "PLATFORM_LEASE_RENEW_DEADLINE": "20s"},
+		{"PLATFORM_LEASE_DURATION": "20.5s", "PLATFORM_LEASE_RENEW_DEADLINE": "20.4s"},
+		{"PLATFORM_LEASE_RENEW_DEADLINE": "2s"},
+		{"PLATFORM_LEASE_DURATION": "thirty"},
+	} {
+		bad["PLATFORM_RELEASE_NAME"], bad["POD_NAME"] = "platform", "controller-0"
+		setEnv(t, bad)
+		_, err = LoadFromEnv()
+		assert.ErrorContains(t, err, "PLATFORM_LEASE_", "%v", bad)
+	}
+}
+
 func TestLoadFromEnv_Telemetry(t *testing.T) {
 	setEnv(t, map[string]string{
 		"PLATFORM_RELEASE_NAME": "platform",
@@ -227,7 +254,7 @@ func setEnv(t *testing.T, vars map[string]string) {
 	t.Helper()
 	for _, key := range []string{
 		"PLATFORM_AGENT_NAMESPACE", "PLATFORM_RELEASE_NAMESPACE", "PLATFORM_RELEASE_NAME",
-		"PLATFORM_LEASE_NAME", "POD_NAME",
+		"PLATFORM_LEASE_NAME", "PLATFORM_LEASE_DURATION", "PLATFORM_LEASE_RENEW_DEADLINE", "POD_NAME",
 		"AGENT_BASE", "AGENT_HARNESS_TEMPLATE_DEFAULTS",
 		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL",
 		"OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG",

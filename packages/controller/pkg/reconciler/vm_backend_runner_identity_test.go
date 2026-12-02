@@ -51,9 +51,9 @@ func TestEachOwnerGetsTheirOwnRunner(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, agent)
 	ctx := context.Background()
 
-	_, _, err := r.ensureRunner(ctx, "owner-a")
+	_, _, err := r.ensureRunner(ctx, "owner-a", nil)
 	require.ErrorIs(t, err, errRunnerTLSPending, "a runner is not dialled before cert-manager issues its certificate")
-	_, _, err = r.ensureRunner(ctx, "owner-b")
+	_, _, err = r.ensureRunner(ctx, "owner-b", nil)
 	require.ErrorIs(t, err, errRunnerTLSPending)
 
 	a, b := r.runnerName("owner-a"), r.runnerName("owner-b")

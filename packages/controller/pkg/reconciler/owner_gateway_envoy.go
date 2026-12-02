@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -40,7 +41,7 @@ type ownerGatewayConfig struct {
 	Revisions map[string]string
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Envoy configuration of an owner gateway, which serves every vm Agent of one owner. The bootstrap holds only what the agents share: the internal-listener extension, the stats sink and the clusters to the harness, the object store, the dynamic forward proxies and the collector. Each agent's listeners and clusters are files Envoy watches, every name suffixed with the agent, so one agent's change replaces only its own listener and drains only its own connections. Identity is the listener's port, which only the agent's own Service maps to. The mesh no longer tells an owner's agents apart at the harness, so each agent's harness route ends in a guard listener that admits only that agent's own path and stamps the agent on the request; every other route strips that header, and the agent's harness policy requires it. The listener answers its health path with a revision of what was rendered for it, so a readiness probe tells a stale listener from a current one. Size: about 11 KB shared plus 4 KB per credentialed host before spend metering; one Secret holds at most 1 MiB, and an owner past that needs an xDS server in the controller instead of files.
+// UNIT_BOUNDARY_DESCRIPTION: the Envoy configuration of an owner gateway, which serves every vm Agent of one owner. The bootstrap holds only what the agents share: the internal-listener extension, the stats sink and the clusters to the harness, the object store, the dynamic forward proxies and the collector. Each agent's listeners and clusters are files Envoy watches, every name suffixed with the agent, so one agent's change replaces only its own listener and drains only its own connections. Identity is the listener's port, which only the agent's own Service maps to. The mesh no longer tells an owner's agents apart at the harness, so each agent's harness route ends in a guard listener that admits only that agent's own path and stamps the agent on the request; every other route strips that header, and the agent's harness policy requires it. The listener answers its health path with a revision of what was rendered for it, so a readiness probe tells a stale listener from a current one. Size: about 10 KB per agent plus 4.5 KB per credentialed host before spend metering; one Secret holds at most 1 MiB, and an owner past that needs an xDS server in the controller instead of files.
 // UNIT_BOUNDARY_DESCRIPTION: `repair` is the render's decision: the xDS version the files carry, empty for the template's, and, for an agent whose credential files moved under a listener it had already loaded, the generation its internal listener carries. Envoy reads a projected file again when its volume moves, and deduplicates the listeners whose content it already accepted, so a file offered again under a new version re-offers everything the pod refused without replacing anything it took; a moved generation is the one thing that does replace a listener, and only the internal one, whose chains are where a credentials provider is built.
 func renderOwnerGateway(agents []ownerGatewayAgent, cfg *config.Config, repair *ownerGatewayRepairPlan) (ownerGatewayConfig, error) {
 	return renderOwnerGatewayAt(agents, cfg, repair, ownerGatewayCredentialRoot)
@@ -88,13 +89,13 @@ func renderOwnerGatewayAt(agents []ownerGatewayAgent, cfg *config.Config, repair
 		luaSigningGuardKey:      luaSigningGuardBody,
 	}}
 	var err error
-	if out.Bootstrap, err = marshalYAML(bootstrap); err != nil {
+	if out.Bootstrap, err = marshalEnvoyFile(bootstrap); err != nil {
 		return out, err
 	}
-	if out.LDS, err = marshalYAML(discoveryResponse("type.googleapis.com/envoy.config.listener.v3.Listener", repair.xdsVersion(), listeners)); err != nil {
+	if out.LDS, err = marshalEnvoyFile(discoveryResponse("type.googleapis.com/envoy.config.listener.v3.Listener", repair.xdsVersion(), listeners)); err != nil {
 		return out, err
 	}
-	if out.CDS, err = marshalYAML(discoveryResponse("type.googleapis.com/envoy.config.cluster.v3.Cluster", repair.xdsVersion(), clusters)); err != nil {
+	if out.CDS, err = marshalEnvoyFile(discoveryResponse("type.googleapis.com/envoy.config.cluster.v3.Cluster", repair.xdsVersion(), clusters)); err != nil {
 		return out, err
 	}
 	out.LeafSDS, err = renderLeafSDS(repair.xdsVersion())
@@ -103,7 +104,7 @@ func renderOwnerGatewayAt(agents []ownerGatewayAgent, cfg *config.Config, repair
 
 // UNIT_BOUNDARY_DESCRIPTION: Envoy reads a leaf named by plain filenames once, when it builds the listener, and never again; only a leaf delivered by SDS is re-read when its directory moves. cert-manager rewrites the leaf Secret whenever the hosts a gateway intercepts change — at an agent's create, when its first grants land a second after the agent, and at every promotion — and the kubelet swaps the mounted files in place. So every gateway, an agent's own as well as an owner's, reads its leaf through this file, which watches the leaf's directory: a pod that mounted the leaf just before the re-issue serves the new one within the kubelet's sync rather than presenting a certificate that does not name the host until the pod next restarts.
 func renderLeafSDS(version string) (string, error) {
-	return marshalYAML(discoveryResponse("type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret", version, []any{ev{
+	out, err := sigsyaml.Marshal(discoveryResponse("type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret", version, []any{ev{
 		"name": envoyLeafSDSName,
 		"tls_certificate": ev{
 			"certificate_chain": ev{"filename": envoyLeafTLSMount + "/tls.crt"},
@@ -111,6 +112,7 @@ func renderLeafSDS(version string) (string, error) {
 			"watched_directory": ev{"path": envoyLeafTLSMount},
 		},
 	}}))
+	return string(out), err
 }
 
 func ownerAgentParams(a ownerGatewayAgent, cfg *config.Config, generation, epoch int, credentialRoot string) bootstrapParams {
@@ -263,8 +265,9 @@ func discoveryResponse(typeURL, version string, resources []any) ev {
 	return ev{"version_info": cmp.Or(version, ownerGatewayTemplateRev), "type_url": typeURL, "resources": typed}
 }
 
-func marshalYAML(doc any) (string, error) {
-	out, err := sigsyaml.Marshal(doc)
+// UNIT_BOUNDARY_DESCRIPTION: the owner gateway's bootstrap, listener and cluster files are written as compact JSON, which is YAML too, so Envoy reads the same file names and builds the same resources. They share one Secret of at most 1 MiB with the credentials and the Lua bodies, and the listener file is most of it: block YAML's indentation was almost a quarter of that file (37.7 KB against 29.2 KB for one agent with six credentialed hosts), so an owner is refused later. The leaf file stays YAML, because every agent's own gateway reads it too.
+func marshalEnvoyFile(doc any) (string, error) {
+	out, err := json.Marshal(doc)
 	if err != nil {
 		return "", fmt.Errorf("marshaling owner gateway config: %w", err)
 	}
