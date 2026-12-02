@@ -122,7 +122,7 @@ export function SlackChannelModal({
               <ChannelSwitchCard
                 label="Ambient mode"
                 disabled={watch("postOnly")}
-                checked={field.value}
+                checked={!watch("postOnly") && field.value}
                 onChange={field.onChange}
               >
                 The agent reads along in the channel and may chime in without
@@ -140,7 +140,7 @@ export function SlackChannelModal({
               <ChannelSwitchCard
                 label="Channel history"
                 disabled={watch("postOnly")}
-                checked={field.value}
+                checked={!watch("postOnly") && field.value}
                 onChange={field.onChange}
               >
                 The agent can read the channel's older messages and its threads

@@ -85,16 +85,6 @@ export function buildSlackConnectCommand(deps: {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        if (
-          opts.postOnly === true &&
-          (opts.ambient === true || opts.history === true)
-        ) {
-          process.stderr.write(
-            "error: --post-only cannot be combined with --ambient or --history: a post-only channel reads nothing\n",
-          );
-          process.exit(EXIT_INVALID_INPUT);
-        }
-
         const host = await resolveActiveHost(deps, opts.server);
 
         const agent = await resolveAgentOrExit(
@@ -102,6 +92,23 @@ export function buildSlackConnectCommand(deps: {
           ref,
           host,
         );
+
+        const existing = agent.channels.find(
+          (c) => c.type === ChannelType.Slack && c.slackChannelId === channelId,
+        );
+        const staysPostOnly =
+          opts.postOnly === undefined && existing?.postOnly === true;
+        if (
+          (opts.postOnly === true || staysPostOnly) &&
+          (opts.ambient === true || opts.history === true)
+        ) {
+          process.stderr.write(
+            staysPostOnly
+              ? "error: this channel is post-only for the agent, and a post-only channel reads nothing: pass --no-post-only with --ambient or --history to let people talk to the agent there\n"
+              : "error: --post-only cannot be combined with --ambient or --history: a post-only channel reads nothing\n",
+          );
+          process.exit(EXIT_INVALID_INPUT);
+        }
 
         const svc = deps.createChannelService(host);
         const available = await svc.available();

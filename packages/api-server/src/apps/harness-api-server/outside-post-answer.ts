@@ -27,7 +27,7 @@ export function outsidePostAnswer(
   const name = target.label ?? target.conversationId;
   const notConnected = `Not posted. ${name} is not a conversation you are connected to, so your owner has to approve this post.`;
   return match(requested)
-    .with({ kind: "filed" }, ({ joined, expiresAt }) =>
+    .with({ kind: "filed" }, ({ joined, expiresAt, approvalId }) =>
       [
         notConnected,
         joined
@@ -35,7 +35,7 @@ export function outsidePostAnswer(
           : "The post now waits for their answer.",
         `If they approve it within ${hoursLeft(expiresAt, now)}, the platform posts it there for you, exactly as you wrote it.`,
         "Do not send it again, and do not post it into another conversation instead.",
-        "If someone is waiting for the result, tell them the post waits for your owner's approval.",
+        `If someone is waiting for the result, tell them the post waits for your owner's approval, and give them the approval id ${approvalId} so they can answer it from the command line.`,
       ].join(" "),
     )
     .with({ kind: "too-many" }, () =>

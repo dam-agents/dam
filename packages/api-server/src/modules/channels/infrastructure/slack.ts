@@ -10313,9 +10313,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           );
       if ("error" in target) {
         const { unbound } = target as RefusedTarget;
-        return unbound && options?.byAgent
-          ? outsidePostRequest(gw, { error: target.error, unbound })
-          : { error: target.error };
+        if (!unbound || !options?.byAgent) return { error: target.error };
+        return (
+          sentElsewhere(instanceName, text, unbound.id) ??
+          outsidePostRequest(gw, { error: target.error, unbound })
+        );
       }
       const byAgent = options?.byAgent === true;
       if (byAgent && !approved) {

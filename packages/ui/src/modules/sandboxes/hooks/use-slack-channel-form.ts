@@ -73,7 +73,8 @@ export function useSlackChannelForm(
 
   const connectSlack = useConnectSlack();
   const setChannelChoice = useSetChannelChoice(agent.id);
-  const bindConfirm = useBindSharingConfirm(editing ? null : agent);
+  const opensToPeople = !editing || channel.postOnly === true;
+  const bindConfirm = useBindSharingConfirm(opensToPeople ? agent : null);
   const { data: profiles = [] } = useProfiles(agent.id);
   const chatProfileId =
     useSessionDefaults(agent.id).data?.chatProfileId ?? null;
@@ -120,7 +121,6 @@ export function useSlackChannelForm(
 
   const onSubmit = form.handleSubmit(async (values) => {
     const channelIds = channel ? [channel.slackChannelId] : values.channelIds;
-    const opensToPeople = !editing || channel?.postOnly === true;
     const audience =
       !opensToPeople ||
       values.postOnly ||

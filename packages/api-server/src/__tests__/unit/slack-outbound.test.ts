@@ -815,6 +815,53 @@ describe("slack outbound — one approved post outside the bound conversations (
   });
 });
 
+describe("slack outbound — a refused post never lands somewhere else (#6782)", () => {
+  /**
+   * TEST_SCENARIO: The incident behind #6780, with the new approval path.
+   * Slack refuses the digest in the agent's own channel. The agent then tries
+   * the same text in another bound channel and in a channel it is not
+   * connected to. Neither gets it, and no approval is offered for the
+   * unconnected one: a pending approval there would hold the text back from
+   * its own channel. The same text into its own channel is still allowed.
+   */
+  it("refuses the same text in a bound and in an unconnected channel after Slack refused it", async () => {
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: [
+        ...workspace,
+        { id: "C-ALERTS", name: "alerts", botIsMember: true },
+      ],
+    });
+    const send = h.gw.postMessage;
+    h.gw.postMessage = async () => {
+      throw Object.assign(new Error("An API error occurred: not_in_channel"), {
+        data: { error: "not_in_channel" },
+      });
+    };
+    expect(
+      await h.post("daily digest", { byAgent: true, conversationId: BOUND }),
+    ).toMatchObject({ refused: "not_in_channel" });
+    h.gw.postMessage = send;
+
+    for (const conversationId of ["C-ALERTS", "C-GENERAL"]) {
+      const result = await h.post("daily digest", {
+        byAgent: true,
+        conversationId,
+      });
+      expect(result).toMatchObject({
+        error: expect.stringContaining(`was meant for ${BOUND}`),
+      });
+      expect(result).not.toHaveProperty("outside");
+    }
+    expect(h.messages()).toEqual([]);
+
+    expect(
+      await h.post("daily digest", { byAgent: true, conversationId: BOUND }),
+    ).toMatchObject({ ok: true, conversationId: BOUND });
+  });
+});
+
 describe("slack outbound — a post-only conversation (#6782)", () => {
   const ANNOUNCE = "C-GENERAL";
 
