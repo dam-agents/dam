@@ -798,8 +798,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           pageBytes: logBytesCap,
           unstored: (sessionId) =>
             deps.sessionMetadata?.get(sessionId)?.unstored === true,
-          onSource: (sessionId, source, positions, older) =>
-            transcript.fillSource(sessionId, source, positions, older),
+          onSource: (sessionId, source, positions, older, epoch) =>
+            transcript.fillSource(sessionId, source, positions, older, epoch),
         })
       : deps.historyProvider,
     historyPageFrames: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,

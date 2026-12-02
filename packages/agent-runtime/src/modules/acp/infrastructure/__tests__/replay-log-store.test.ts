@@ -112,6 +112,22 @@ describe("replay log store", () => {
     expect(await store.readTail("odd", PAGE)).toBeNull();
   });
 
+  // TEST_SCENARIO: a session read from its file under one epoch resumes appending only to that file; one started over meanwhile is dropped, so live lines never extend a file that lacks the history before them.
+  it("drops a file that started over since the session was read from it", async () => {
+    const store = createReplayLogStore({ dir });
+    store.start("r", "e1");
+    store.append("r", updateLine(0, "first"));
+    await store.close("r");
+    store.start("r", "e2");
+    await store.close("r");
+
+    store.resume("r", "e1");
+    store.append("r", updateLine(1, "live"));
+    await store.flush("r");
+    expect(store.isWritable("r")).toBe(false);
+    expect(await store.readTail("r", PAGE)).toBeNull();
+  });
+
   it("merges a message's streamed chunks into one line and deletes the file on remove", async () => {
     const store = createReplayLogStore({ dir });
     store.start("m", "e1");

@@ -17,6 +17,7 @@ interface LogEntry {
 
 interface SessionLog {
   generation: string;
+  fileEpoch: string | null;
   entries: LogEntry[];
   nextSeq: number;
   totalBytes: number;
@@ -93,6 +94,7 @@ export interface SessionTranscript {
     source: FillSource,
     positions?: readonly { position: number; line: string }[],
     older?: boolean,
+    epoch?: string,
   ): void;
   forget(sessionId: string): void;
   discard(sessionId: string): void;
@@ -194,9 +196,13 @@ function withPlatformMeta(
  * range is still in the log — so the caller can put that on the load
  * response. A viewer that does not opt in replays everything the
  * log holds, clipped only by eviction. replayPage serves older ranges on
- * demand without moving any cursor; the cursor embeds the log generation, so
- * a cursor minted before this log was (re)built is refused rather than
- * silently paging from a renumbered position. A log filled from the newest
+ * demand without moving any cursor. A cursor that names an entry the replay
+ * log holds names its position in that file under the file's epoch, so it
+ * still pages after the log is forgotten and filled again from the same file,
+ * as an idle session is within seconds; any other cursor embeds the log
+ * generation. Either way, a cursor minted before its file or its log was
+ * (re)built is refused rather than silently paging from a renumbered
+ * position. A log filled from the newest
  * part of the harness's own history continues before its first entry in
  * that history: the cut that reaches the log's start carries a history
  * cursor instead, which the caller pages from the history provider, until an
@@ -220,6 +226,7 @@ export function createSessionTranscript(
       source: FillSource;
       positions: readonly { position: number; line: string }[];
       older: boolean;
+      epoch?: string;
     }
   >();
   const channelCursors = new Map<ClientChannel, Map<string, number>>();
@@ -229,6 +236,7 @@ export function createSessionTranscript(
     if (!log) {
       log = {
         generation: randomUUID(),
+        fileEpoch: null,
         entries: [],
         nextSeq: 1,
         totalBytes: 0,
@@ -250,9 +258,11 @@ export function createSessionTranscript(
       }
       if (source === "file") {
         log.persist = "live";
-        deps.files?.resume(sessionId);
-      } else {
-        deps.files?.start(sessionId, log.generation);
+        log.fileEpoch = pending!.epoch ?? null;
+        deps.files?.resume(sessionId, pending!.epoch);
+      } else if (deps.files) {
+        log.fileEpoch = log.generation;
+        deps.files.start(sessionId, log.generation);
       }
     }
     return log;
@@ -329,14 +339,32 @@ export function createSessionTranscript(
     return position === undefined ? null : `${FILE_CURSOR}${position}`;
   }
 
+  function cursorBefore(log: SessionLog, before: string): string {
+    return encodeHistoryCursor(
+      before.startsWith(FILE_CURSOR) && log.fileEpoch !== null
+        ? log.fileEpoch
+        : log.generation,
+      before,
+    );
+  }
+
+  function pageCursor(
+    sessionId: string,
+    log: SessionLog,
+    first: LogEntry,
+  ): string {
+    return first.filePos !== undefined &&
+      log.fileEpoch !== null &&
+      deps.files?.isWritable(sessionId) === true
+      ? encodeHistoryCursor(log.fileEpoch, `${FILE_CURSOR}${first.filePos}`)
+      : encodePageCursor(log.generation, first.seq);
+  }
+
   function olderThanLog(sessionId: string, log: SessionLog): ReplayClip {
     const floor = floorOf(sessionId, log);
     return floor === null
       ? { clipped: log.truncated || log.spilled }
-      : {
-          clipped: true,
-          older: encodeHistoryCursor(log.generation, floor),
-        };
+      : { clipped: true, older: cursorBefore(log, floor) };
   }
 
   function cursorFor(channel: ClientChannel, sessionId: string): number {
@@ -397,9 +425,9 @@ export function createSessionTranscript(
       fanOut(sessionId, line, () => false, true);
     },
 
-    fillSource(sessionId, source, positions = [], older = false) {
+    fillSource(sessionId, source, positions = [], older = false, epoch) {
       if (!sessionLogs.has(sessionId))
-        pendingSources.set(sessionId, { source, positions, older });
+        pendingSources.set(sessionId, { source, positions, older, epoch });
     },
 
     catchUp(channel, sessionId, opts) {
@@ -428,7 +456,7 @@ export function createSessionTranscript(
       if (capped) {
         return {
           clipped: true,
-          older: encodePageCursor(log.generation, pending[0]!.seq),
+          older: pageCursor(sessionId, log, pending[0]!),
         };
       }
       return olderThanLog(sessionId, log);
@@ -458,7 +486,7 @@ export function createSessionTranscript(
           ok: true,
           clip: {
             clipped: true,
-            older: encodePageCursor(log.generation, first.seq),
+            older: pageCursor(sessionId, log, first),
           },
         };
       }
@@ -480,14 +508,19 @@ export function createSessionTranscript(
       if (!log) return null;
       const text = Buffer.from(cursor, "base64url").toString("utf8");
       const prefix = `${log.generation}${HISTORY_MARK}`;
-      return text.startsWith(prefix) && text.length > prefix.length
-        ? text.slice(prefix.length)
+      if (text.startsWith(prefix) && text.length > prefix.length)
+        return text.slice(prefix.length);
+      const inFile = `${log.fileEpoch ?? ""}${HISTORY_MARK}${FILE_CURSOR}`;
+      return log.fileEpoch !== null &&
+        text.startsWith(inFile) &&
+        text.length > inFile.length
+        ? text.slice(inFile.length - FILE_CURSOR.length)
         : null;
     },
 
     historyCursor(sessionId, before) {
       const log = sessionLogs.get(sessionId);
-      return log ? encodeHistoryCursor(log.generation, before) : null;
+      return log ? cursorBefore(log, before) : null;
     },
 
     replayLines(channel, lines, opts) {

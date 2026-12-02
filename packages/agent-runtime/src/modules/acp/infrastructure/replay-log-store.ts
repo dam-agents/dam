@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { mkdir, open, rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -52,11 +51,14 @@ export interface ReplayReadLimits {
  * served, and a file reopened to append is first cut back to its last whole
  * line, so a write a crash cut off is never glued to the next one. A file whose
  * header does not parse, or whose version is unknown, reads as absent. A remove, or a failed write, stops all writes to the file
- * until the session's file is started again.
+ * until the session's file is started again. A file resumed after the session
+ * was read from it must still be that file, with the epoch the read saw:
+ * one gone or started over meanwhile is dropped, since appending to it would
+ * leave a file that holds only part of the history.
  */
 export interface ReplayLogs {
   start(sessionId: string, epoch: string): void;
-  resume(sessionId: string): void;
+  resume(sessionId: string, epoch?: string): void;
   append(
     sessionId: string,
     line: string,
@@ -315,7 +317,7 @@ export function createReplayLogStore(opts: {
       });
     },
 
-    resume(sessionId) {
+    resume(sessionId, epoch) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
       state.merger = createReplayMerger<OnWritten>();
@@ -325,18 +327,20 @@ export function createReplayLogStore(opts: {
         await releaseHandle(state);
         const probe = await open(path, "r+").catch(() => null);
         const header = probe ? await readHeader(probe) : null;
-        const size = probe && header ? await wholeLinesEnd(probe) : 0;
+        const same =
+          header !== null && (epoch ?? header.epoch) === header.epoch;
+        const size = probe && same ? await wholeLinesEnd(probe) : 0;
         await probe?.close().catch(() => {});
-        if (header) {
+        if (same) {
           state.handle = await open(path, "a");
           state.size = size;
           return;
         }
-        const fresh = `${JSON.stringify({ v: FORMAT_VERSION, epoch: randomUUID(), sessionId })}\n`;
-        await mkdir(opts.dir, { recursive: true });
-        state.handle = await open(path, "w");
-        await state.handle.write(fresh);
-        state.size = Buffer.byteLength(fresh);
+        state.writable = false;
+        await rm(path, { force: true });
+        opts.log?.(
+          `replay log for ${sessionId} dropped: it changed since the session was read from it`,
+        );
       });
     },
 

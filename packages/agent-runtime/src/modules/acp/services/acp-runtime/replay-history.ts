@@ -41,6 +41,7 @@ export function withReplayLog(opts: {
     source: FillSource,
     positions?: readonly { position: number; line: string }[],
     older?: boolean,
+    epoch?: string,
   ) => void;
 }): HistoryProvider {
   const { files, inner } = opts;
@@ -57,7 +58,13 @@ export function withReplayLog(opts: {
               })
         ).catch(() => null);
         if (newest && newest.lines.length > 0) {
-          opts.onSource(sessionId, "file", newest.lines, !newest.atStart);
+          opts.onSource(
+            sessionId,
+            "file",
+            newest.lines,
+            !newest.atStart,
+            newest.epoch,
+          );
           return newest.lines.map((l) => l.line);
         }
       }
@@ -79,7 +86,7 @@ export function withReplayLog(opts: {
       if (ask.before === undefined && fromFile(sessionId)) {
         const tail = await files.readTail(sessionId, limits).catch(() => null);
         if (tail && tail.lines.length > 0) {
-          opts.onSource(sessionId, "file", tail.lines);
+          opts.onSource(sessionId, "file", tail.lines, false, tail.epoch);
           return windowOf(tail);
         }
       }

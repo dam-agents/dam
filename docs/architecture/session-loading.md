@@ -30,10 +30,11 @@ Prompts sent meanwhile wait and go out in order.
 ### Paging back
 
 A load asks for the newest tail and gets a cursor to the older part.
-A page before that cursor comes from memory while memory holds it, and then from the Replay Log.
-Memory keeps whole messages, so the two meet at a line of the file.
+When the Replay Log holds the line the cursor names, the cursor names its position in the file, and the page is read from there.
+Only a Session without a usable Replay Log pages from memory.
 Paging reaches the Session's first message.
-A cursor from before the log was rebuilt is refused, and the client loads the Session again.
+A cursor into the file still pages after a restart, or after the runtime forgot an idle Session and filled it again.
+A cursor from before the file started over is refused, and the client loads the Session again.
 
 ### When the Replay Log is dropped
 
@@ -45,8 +46,10 @@ A restart keeps the Replay Log: a clean stop writes what is still buffered, and 
 
 ### In the UI
 
-The chat reads the newest tail and draws it while the load engages the Session.
-It keeps the tail of each Session it showed in memory, so a return draws the Session at once and then swaps in the fresh tail.
+Without a cached copy, the chat reads the newest tail and draws it while the load engages the Session.
+It keeps each Session it showed in memory, so a return draws the Session at once and then swaps in the fresh tail.
+The swap joins the two at a message both start with the same prompt, reply or tool call id, and keeps the cached history before it.
+Without such a message, the fresh tail replaces the whole conversation, since a position in history is never guessed from text.
 The swap keeps each message's identity, so nothing on screen is rebuilt.
 The view stays on the message being read while older pages arrive or content above it grows.
 The message box takes typing at once and holds a send until the Session is open and connected.
@@ -58,6 +61,7 @@ While the agent wakes, the chat says so; a load that fails offers Retry.
 - A page reads a bounded part of the Replay Log, whatever its size.
 - A Replay Log never holds only part of a Session's history.
 - A Session flagged unstored is never served from its Replay Log.
+- Swapping in a fresh tail never drops or repeats a message.
 
 ## Related
 
