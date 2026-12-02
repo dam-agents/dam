@@ -402,8 +402,59 @@ describe("createSessionWatcher", () => {
 
     agents = [];
     watcher.agentsChanged();
-    await flush();
+    await vi.advanceTimersByTimeAsync(CAPTURE_DEBOUNCE_MS);
     expect(signals[0]?.aborted).toBe(true);
+
+    watcher.stop();
+  });
+
+  /*
+   * TEST_SCENARIO: a new api-server leader's agent watch replays every Agent
+   * (2,023 in production), one change notice each, spread over many event-loop
+   * turns. Each re-list parses every agent, so one re-list per notice blocked
+   * the loop for seconds and the leader missed its probes. The notices of one
+   * burst must cost one re-list, and it must still see the last state.
+   */
+  it("re-lists once for a burst of change notices", async () => {
+    let agents = [agent("a1", "owner-1")];
+    let lists = 0;
+    const opened: string[] = [];
+    const watcher = createSessionWatcher({
+      listAgents: async () => {
+        lists += 1;
+        return agents;
+      },
+      onTurnEnded: () => {},
+      runtimeFeaturesFor: async (ids) =>
+        new Map(ids.map((id) => [id, { liveUpdates: true } as never])),
+      sessions: {
+        watchAgent: (agentId) => {
+          opened.push(agentId);
+          return {
+            close: () => {},
+            listSessions: async () => ({ sessions: [], incomplete: false }),
+          };
+        },
+        listSessions: async () => ({ sessions: [], incomplete: false }),
+      },
+      repo: { listForAgent: async () => [] } as unknown as AttentionRepository,
+      log: () => {},
+    });
+
+    watcher.start();
+    await flush();
+    const before = lists;
+
+    for (let i = 0; i < 100; i += 1) {
+      watcher.agentsChanged();
+      await flush();
+    }
+    agents = [agent("a1", "owner-1"), agent("a2", "owner-2")];
+    watcher.agentsChanged();
+    await vi.advanceTimersByTimeAsync(CAPTURE_DEBOUNCE_MS);
+
+    expect(lists - before).toBe(1);
+    expect(opened).toEqual(["a1", "a2"]);
 
     watcher.stop();
   });
