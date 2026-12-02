@@ -8,6 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
+	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
 const (
@@ -70,11 +71,20 @@ func (r *AgentReconciler) reclaimableAgents(ctx context.Context, self, owner str
 			idleSince:       idleSince,
 			forRefusedStart: forRefusedStart,
 			vmMiB:           r.accountedMemoryMiB(ctx, owner, peer.Name),
-			booting:         vmBootInProgress(item, idleTimeout, now),
+			booting:         vmBootInProgress(item, idleTimeout, now) || bootAfterAWait(peer),
 			holdsNothing:    r.refusedWithoutMachine(peer) || r.waitingForRoom(peer),
 		})
 	}
 	return out, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a start that waited for the node still names that wait on its status while the boot the runner then admitted runs, since the runner keeps the reason until the boot completes. A start still waiting holds nothing and one the runner boots is a wake on its way, so neither is room a reclaim may take.
+func bootAfterAWait(peer *apiv1.Agent) bool {
+	switch readReason(peer.Status.Conditions, apiv1.ConditionAgentPodReady) {
+	case vmrunner.ReasonAwaitingAllocation, apiv1.ReasonAwaitingAllocation:
+		return true
+	}
+	return false
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the floor a peer is held to. A start a runner refused for
