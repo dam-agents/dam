@@ -968,3 +968,15 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# The collector refuses to start without a positive queue size, so the render
+# refuses it first; and the collector reads its configuration only at start,
+# so a configuration change rolls its pod.
+helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set clickstack.collector.sendingQueueBytes=0 >/dev/null 2>&1 &&
+  { echo "a render with clickstack.collector.sendingQueueBytes=0 succeeded, but the collector would not start" >&2; exit 1; }
+collector_checksum() {
+  helm template platform . "${COMMON[@]}" --set clickstack.enabled=true "$@" --show-only templates/clickstack/collector.yaml \
+    | yq 'select(.kind == "Deployment") | .spec.template.metadata.annotations["checksum/config"]'
+}
+base=$(collector_checksum)
+[ "$base" != null ] && [ "$base" != "$(collector_checksum --set clickstack.collector.sendingQueueBytes=1048576)" ] ||
+  { echo "the collector's checksum/config follows something other than its configuration" >&2; exit 1; }
