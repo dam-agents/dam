@@ -18,8 +18,10 @@ render=$(helm template platform . --namespace default --set terms.version=test -
 #   for it; installs patch it in a post-render until it does.
 # - ClickHouse and Keeper: the ClickHouse operator's `podTemplate` has no
 #   such field, so their custom resources cannot ask for it.
-workloads='def pod: if .kind == "CronJob" then .spec.jobTemplate.spec.template.spec else .spec.template.spec end;
-  map(select(.kind | IN("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")))
+# Not rendered here, and with no subchart value either: ClickStack's
+# `check-alerts` CronJob, which an install turns on with `clickstack.clickstack.tasks`.
+workloads='def pod: if .kind == "CronJob" then .spec.jobTemplate.spec.template.spec elif .kind == "Pod" then .spec else .spec.template.spec end;
+  map(select(.kind | IN("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "ReplicaSet", "ReplicationController", "Pod")))
   | map(select(.metadata.name != "platform-clickstack-app"))'
 jq -e -s "($workloads | length > 0)" <<<"$render" >/dev/null ||
   { echo "the render has no pod templates to check" >&2; exit 1; }
@@ -28,9 +30,15 @@ on=$(jq -r -s "$workloads | map(select(pod.enableServiceLinks != false) | \"\\(.
 jq -e -s 'map(select(.kind == "MongoDBCommunity")) | length > 0 and all(.[]; .spec.statefulSet.spec.template.spec.enableServiceLinks == false)' \
   <<<"$render" >/dev/null || { echo "the MongoDB custom resource does not ask its operator to turn service links off" >&2; exit 1; }
 # The waypoint's Deployment is Istio's: what it gets is the overlay the Gateway
-# names, read as YAML.
-for gw in $(jq -r -s 'map(select(.kind == "Gateway")) | .[].spec.infrastructure.parametersRef.name' <<<"$render"); do
-  [ "$(jq -r -s --arg n "$gw" 'map(select(.kind == "ConfigMap" and .metadata.name == $n))[0].data.deployment' <<<"$render" |
+# names, a ConfigMap in the Gateway's own namespace, read as YAML.
+gateways=$(jq -c -s 'map(select(.kind == "Gateway"))' <<<"$render")
+[ "$(jq 'length' <<<"$gateways")" -gt 0 ] || { echo "the render has no waypoint Gateway to check" >&2; exit 1; }
+for i in $(jq -r 'keys[]' <<<"$gateways"); do
+  gw=$(jq -c ".[$i]" <<<"$gateways")
+  jq -e '.spec.infrastructure.parametersRef | .group == "" and .kind == "ConfigMap"' <<<"$gw" >/dev/null ||
+    { echo "the Gateway $(jq -r .metadata.name <<<"$gw") names no options ConfigMap" >&2; exit 1; }
+  [ "$(jq -r -s --argjson gw "$gw" 'map(select(.kind == "ConfigMap" and .metadata.name == $gw.spec.infrastructure.parametersRef.name
+      and .metadata.namespace == $gw.metadata.namespace))[0].data.deployment' <<<"$render" |
     yq '.spec.template.spec.enableServiceLinks')" = false ] ||
-    { echo "the Gateway's options ConfigMap $gw does not turn service links off on the Deployment Istio renders" >&2; exit 1; }
+    { echo "the Gateway's options ConfigMap does not turn service links off on the Deployment Istio renders: $gw" >&2; exit 1; }
 done
