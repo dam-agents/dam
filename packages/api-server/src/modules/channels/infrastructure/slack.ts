@@ -93,6 +93,7 @@ import type {
   ChannelHistoryQuery,
   ChannelReaction,
   ChannelReply,
+  ChannelSendResult,
   PostEdit,
   ChannelUser,
   ChannelWorker,
