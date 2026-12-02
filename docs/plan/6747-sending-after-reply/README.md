@@ -144,6 +144,8 @@ On the local cluster ([`cluster-ops`](../../../.agents/skills/cluster-ops/SKILL.
    During the `sleep 25`, send a short message.
    Expect: the queue row says "Queued" with its controls; when the command ends, the row says "Sending" with no controls; then the message moves into the conversation.
    Sample the page every 100 ms: the message text is on the page at every sample from the send to the end of the turn.
+   Run it once more, and during the `sleep 25` click Edit on the queued row and leave the editor open.
+   Expect: when the command ends, the editor closes and the toast says "Already sent — it can no longer be changed."
 6. With the agent idle, send a message: no queue row, no "Sending" after the first second, the reply streams as before.
 
 ## Delivery

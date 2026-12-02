@@ -58,6 +58,9 @@ Apply `/typescript-engineering` to the contract and the runtime, and `/react-ui-
    Keep `data-testid="prompt-queued-indicator"` on the indicator, and keep the indicator's hover reveal on wide screens as it is.
    Rename the component's local `steering` (the session's `sessionSteering`, which picks the Send now tooltip) to `sessionSteering`, so it does not read as the item's new `steering`.
    `target` is already `null` for an item that is not editable, so the row shows no Send now, Edit or Remove.
+   An editor that is open on the row when its steer starts cannot save any more: `save` returns at once when `target` is `null`, so Save does nothing.
+   Today the row goes away at that moment, and the editor goes with it.
+   So when the item becomes `steering` while the editor is open, close the editor and show the `ALREADY_SENT` toast once ("Already sent — it can no longer be changed."), as a refused edit already does.
    `QueuedPrompts` already lists every item that is not `starting`, so a steering item is shown with no change there.
 8. Check, and change only if needed, the code that reads the queue items:
    - `withoutQueuedSends` in `src/modules/acp/session-projection.ts`: a steering item is not `starting`, so it counts as queued and the chat's local copy gives way to the row, as for a queued item.
@@ -88,6 +91,7 @@ The window is short and the "Not delivered" half is older than this feature, so 
 - [ ] A session load during a steer returns the steering prompts in its queue.
 - [ ] `hasWork`, `anyWork` and the turn-end `nextPromptWaiting` behave as before.
 - [ ] The queue row of a steering prompt shows a spinner and "Sending" after one second, with no Send now, Edit or Remove; a queued row is unchanged.
+- [ ] An editor open on a queued row closes with the "Already sent" toast when the row's steer starts.
 - [ ] `docs/architecture/sessions.md` says the above, with a new `Last verified` date.
 - [ ] `mise run //packages/agent-runtime:test`, `mise run //packages/ui:test` and `mise run check` pass.
 
