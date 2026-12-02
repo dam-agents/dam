@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/retry"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -42,8 +43,16 @@ type AgentBackend interface {
 // UNIT_BOUNDARY_DESCRIPTION: crAgentBackend is the custom-resource authority: the same calls the
 // UNIT_BOUNDARY_DESCRIPTION: controller made before the rows existed.
 type crAgentBackend struct {
-	dynamic   dynamic.Interface
-	namespace string
+	dynamic       dynamic.Interface
+	namespace     string
+	budgets       cache.GenericLister
+	budgetsSynced cache.InformerSynced
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the custom resources as the Agent store, with the UserBudget cache the
+// UNIT_BOUNDARY_DESCRIPTION: controller lists; the rows read their own budgets.
+func NewCRAgentBackend(dyn dynamic.Interface, namespace string, budgets cache.GenericLister, budgetsSynced cache.InformerSynced) AgentBackend {
+	return crAgentBackend{dynamic: dyn, namespace: namespace, budgets: budgets, budgetsSynced: budgetsSynced}
 }
 
 func (b crAgentBackend) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
@@ -71,8 +80,23 @@ func (b crAgentBackend) StampReclaim(ctx context.Context, name, stamp, revision 
 	return stampAnnotation(ctx, b.dynamic, b.namespace, name, annReclaimedAt, stamp, revision)
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the owner's budget from the informer's cache, because every pass asks for each
+// UNIT_BOUNDARY_DESCRIPTION: owner's and most owners have none. A cache that has not listed answers an error
+// UNIT_BOUNDARY_DESCRIPTION: and never NotFound, since NotFound means "no budget, size from the install's
+// UNIT_BOUNDARY_DESCRIPTION: default", and a claim sized from that default never comes down. A backend built
+// UNIT_BOUNDARY_DESCRIPTION: without a cache — the tests — reads live.
 func (b crAgentBackend) GetBudget(ctx context.Context, owner string) (*unstructured.Unstructured, error) {
-	return b.dynamic.Resource(UserBudgetsGVR).Namespace(b.namespace).Get(ctx, "budget-"+owner, metav1.GetOptions{})
+	if b.budgets == nil {
+		return b.dynamic.Resource(UserBudgetsGVR).Namespace(b.namespace).Get(ctx, "budget-"+owner, metav1.GetOptions{})
+	}
+	if b.budgetsSynced != nil && !b.budgetsSynced() {
+		return nil, fmt.Errorf("the UserBudget cache has not synced")
+	}
+	obj, err := b.budgets.ByNamespace(b.namespace).Get("budget-" + owner)
+	if err != nil {
+		return nil, err
+	}
+	return obj.(*unstructured.Unstructured), nil
 }
 
 func (crAgentBackend) SpecWritable() bool { return true }

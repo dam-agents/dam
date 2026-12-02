@@ -190,10 +190,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	// UNIT_BOUNDARY_DESCRIPTION: the custom resources there. Everything else — pods, machines, Secrets,
 	// UNIT_BOUNDARY_DESCRIPTION: nodes — is still Kubernetes, and is wired the same in both modes.
 	var dynFactory dynamicinformer.DynamicSharedInformerFactory
-	var agentInformer informers.GenericInformer
+	var agentInformer, budgetInformer informers.GenericInformer
 	if postgres == nil {
 		dynFactory = dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.Namespace, nil)
 		agentInformer = dynFactory.ForResource(reconciler.AgentsGVR)
+		budgetInformer = dynFactory.ForResource(reconciler.UserBudgetsGVR)
 	}
 
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
@@ -226,7 +227,10 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 				return postgres.AssertAbsorbed(ctx, absorbedStamp)
 			})
 	} else {
-		agentReconciler.WithAgentCache(agentInformer.Lister()).WithAgentCacheSynced(agentInformer.Informer().HasSynced)
+		agentReconciler.
+			WithAgentBackend(reconciler.NewCRAgentBackend(dynClient, cfg.Namespace, budgetInformer.Lister(), budgetInformer.Informer().HasSynced)).
+			WithAgentCache(agentInformer.Lister()).
+			WithAgentCacheSynced(agentInformer.Informer().HasSynced)
 	}
 
 	var runnerInformer, runnerPodInformer, nodeInformer cache.SharedIndexInformer
@@ -465,7 +469,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		// UNIT_BOUNDARY_DESCRIPTION: the workers and the memory and pool passes read the Agent cache without
 		// UNIT_BOUNDARY_DESCRIPTION: asking whether it has listed, exactly as before; the cache wait is what
 		// UNIT_BOUNDARY_DESCRIPTION: makes that true, so it stays in the list on the custom-resource path.
-		synced = append(synced, agentInformer.Informer().HasSynced)
+		synced = append(synced, agentInformer.Informer().HasSynced, budgetInformer.Informer().HasSynced)
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants.
 	if !cache.WaitForCacheSync(ctx.Done(), synced...) {
