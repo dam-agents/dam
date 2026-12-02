@@ -697,6 +697,7 @@ export function loadConfig(): Config {
       docs: process.env.LINKS_DOCS || null,
       computeRequest: process.env.LINKS_COMPUTE_REQUEST || null,
       slackInstallRequest: process.env.LINKS_SLACK_INSTALL_REQUEST || null,
+      community: process.env.LINKS_COMMUNITY || null,
     },
     terms: {
       version: process.env.TERMS_VERSION,

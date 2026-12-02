@@ -89,6 +89,11 @@ links:
   # use to ask for the Slack app in a workspace that does not have it yet.
   # Complete URL. Empty string hides that line; there is no bundled default.
   slackInstallRequest: ""
+  # The community channel "Ask the community" in the sidebar's Help menu
+  # opens. Complete URL. Empty string falls back to
+  # `keycloak.login.community.url`, so the app and the sign-in page name the
+  # same channel; both empty hides the entry.
+  community: ""
 
 # -- Experimental features, one mode each: `user` leaves each user their own
 # switch under Settings › Experimental features; `on` or `off` hides the switch

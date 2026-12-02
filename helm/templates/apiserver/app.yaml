@@ -713,6 +713,11 @@ spec:
             - name: LINKS_SLACK_INSTALL_REQUEST
               value: {{ .Values.links.slackInstallRequest | quote }}
             {{- end }}
+            {{- $community := .Values.links.community | default (dig "community" "url" "" .Values.keycloak.login) }}
+            {{- if $community }}
+            - name: LINKS_COMMUNITY
+              value: {{ $community | quote }}
+            {{- end }}
             {{- if .Values.clickstack.enabled }}
             # The api-server's own operational telemetry (request traces,
             # per-procedure metrics, logs) exports OTLP straight to the
