@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+//MISE description="Test that both Claude Code launch scripts start it without the built-in WebSearch only for an agent that has the platform's search tool"
+//MISE sources=["claude-code/rootfs/usr/local/lib/claude-web-search.sh", "claude-code/rootfs/usr/local/lib/model-gateway.sh", "claude-code/rootfs/usr/local/bin/harness-claude", "claude-code/rootfs/usr/local/bin/harness-terminal", "../api-server/src/modules/runtime-delivery/services/builtin-contributions.ts", ".mise/tasks/test/claude-web-search-off"]
+//MISE cache.enabled=true
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const read = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+const rootfs = fileURLToPath(new URL("../../../claude-code/rootfs/", import.meta.url));
+const home = mkdtempSync(join(tmpdir(), "claude-web-search-off-"));
+const argvFile = join(home, "argv");
+mkdirSync(join(home, "bin"));
+writeFileSync(join(home, "bin/claude"), `#!/bin/sh\nprintf '%s\\0' "$@" > '${argvFile}'\n`, { mode: 0o755 });
+writeFileSync(join(home, "bin/node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+const launch = (name, args, env) => {
+  const source = read(`claude-code/rootfs/usr/local/bin/${name}`);
+  assert.ok(source.includes(". /usr/local/lib/claude-web-search.sh\n"), `${name} sources the web search helper`);
+  const path = join(home, name);
+  writeFileSync(path, source.replaceAll("/usr/local/lib/", join(rootfs, "usr/local/lib/")), { mode: 0o755 });
+  execFileSync("/bin/sh", [path, ...args], {
+    env: { PATH: `${home}/bin:${process.env.PATH}`, HOME: home, HARNESS_SESSION_ID: "s1", ...env },
+  });
+  return readFileSync(argvFile, "utf8").split("\0").slice(0, -1);
+};
+const flagAt = (argv) => argv.indexOf("--disallowedTools");
+
+try {
+  // TEST_SCENARIO: a chat session's claude, which the ACP adapter starts through harness-claude with its own arguments, and a terminal's claude are the two ways the platform starts Claude Code, and both source the helper.
+  for (const [name, args] of [["harness-claude", ["--output-format", "stream-json", "--verbose"]], ["harness-terminal", []]]) {
+    // TEST_SCENARIO: an agent with the platform's search tool has PLATFORM_WEB_SEARCH_TOOL set. It searches through that tool, and its gateway refuses the search the built-in WebSearch sends, so Claude Code starts without WebSearch. The flag takes a list of names, so the name after it is WebSearch alone and what follows is another flag or nothing, never an argument the list would swallow.
+    const withTool = launch(name, args, { PLATFORM_WEB_SEARCH_TOOL: "1", PLATFORM_WEB_SEARCH_CONTROL: "1" });
+    const at = flagAt(withTool);
+    assert.ok(at >= 0, `${name} disallows a tool with the search tool present`);
+    assert.equal(withTool[at + 1], "WebSearch");
+    assert.ok(withTool[at + 2] === undefined || withTool[at + 2].startsWith("--"), `${name}: ${withTool.join(" ")}`);
+    for (const arg of args) assert.ok(withTool.includes(arg), `${name} keeps ${arg}`);
+    // TEST_SCENARIO: an agent with Web search control on, on an install with no search key, has only PLATFORM_WEB_SEARCH_CONTROL. Its gateway holds the built-in search for the owner, so Claude Code keeps WebSearch, as an agent with the control off does.
+    for (const env of [{ PLATFORM_WEB_SEARCH_CONTROL: "1" }, {}])
+      assert.equal(flagAt(launch(name, args, env)), -1, `${name} keeps WebSearch without the search tool`);
+  }
+
+  // TEST_SCENARIO: the api-server sets the variable under the name the helper reads, so a rename on one side fails here.
+  assert.match(
+    read("../api-server/src/modules/runtime-delivery/services/builtin-contributions.ts"),
+    /WEB_SEARCH_TOOL_ENV = "PLATFORM_WEB_SEARCH_TOOL"/,
+  );
+  assert.match(read("claude-code/rootfs/usr/local/lib/claude-web-search.sh"), /\$PLATFORM_WEB_SEARCH_TOOL\b/);
+  console.log("claude-web-search-off: ok");
+} finally {
+  rmSync(home, { recursive: true, force: true });
+}

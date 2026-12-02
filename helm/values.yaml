@@ -1443,6 +1443,19 @@ apiServer:
   # named by a hash, never by the agent name. Leave empty and Slack replies
   # still carry the agent's name, with the app's own icon.
   imgbbApiKey: ""
+  webSearch:
+    # -- Search key of the install (Tavily, https://tavily.com). With a key,
+    # an agent with Web search control on searches through the platform's own
+    # `web_search` tool: the api-server sends the query text to the search
+    # provider on this one key, for every such agent, after the agent's rule
+    # or its owner allowed the search. Leave empty and no agent gets the tool.
+    apiKey: ""
+    # -- Price of one platform search in dollars, as each search is written
+    # to spend. The default is Tavily's public pay-as-you-go price of one
+    # basic search: one API credit at $0.008 (https://tavily.com/pricing, read
+    # 2026-12-01). Set your plan's price per credit here; 0 records the
+    # searches at no cost.
+    pricePerSearch: 0.008
   # -- Activity tracking saga: when enabled, the api-server captures user
   # logins and channel turns into the `activity_events` table for the
   # usage reporting endpoints. Disable to stop all writes (the read

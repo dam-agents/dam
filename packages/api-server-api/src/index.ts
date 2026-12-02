@@ -1083,6 +1083,7 @@ export {
   WEB_SEARCH_FOLLOW_UP_QUERIES,
   WEB_SEARCH_HARNESSES_COVERED,
   WEB_SEARCH_HARNESSES_REFUSED,
+  WEB_SEARCH_PLATFORM_TOOL,
 } from "./modules/web-search/copy.js";
 
 export {

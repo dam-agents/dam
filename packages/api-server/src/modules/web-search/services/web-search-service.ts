@@ -12,6 +12,8 @@ export interface CreateWebSearchServiceDeps {
   repo: WebSearchRepository;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent's own spec has web search control on. The spec is what the controller renders the gateway from, in every agent store, so it is the one place the switch is read. */
   controlOf(agentId: string): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the install has a search key, so agents with control on get the platform's own search tool. */
+  platformSearch: boolean;
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   ownerSub: string;
   actor: string;
@@ -51,7 +53,11 @@ export function createWebSearchService(
       deps.controlOf(agentId),
       deps.repo.ruleOf(agentId),
     ]);
-    return { control, rule: rule ? await viewOf(rule) : null };
+    return {
+      control,
+      rule: rule ? await viewOf(rule) : null,
+      platformSearch: deps.platformSearch,
+    };
   }
 
   return {

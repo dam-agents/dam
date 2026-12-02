@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 //MISE description="Test that a Claude process forgets the platform's own MCP servers in the needs-auth cache before Claude Code reads it, and only those"
-//MISE sources=["claude-code/rootfs/usr/local/lib/forget-platform-mcp-auth.mjs", "../api-server-api/src/modules/shared.ts", "claude-code/rootfs/usr/local/bin/harness-chat", "claude-code/rootfs/usr/local/bin/harness-terminal", "claude-code/rootfs/usr/local/bin/harness-claude", ".mise/tasks/test/claude-forget-mcp-auth"]
+//MISE sources=["claude-code/rootfs/usr/local/lib/forget-platform-mcp-auth.mjs", "../api-server-api/src/modules/shared.ts", "claude-code/rootfs/usr/local/bin/harness-chat", "claude-code/rootfs/usr/local/bin/harness-terminal", "claude-code/rootfs/usr/local/bin/harness-claude", "claude-code/rootfs/usr/local/lib/claude-web-search.sh", ".mise/tasks/test/claude-forget-mcp-auth"]
 //MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const lib = fileURLToPath(new URL("../../../claude-code/rootfs/usr/local/lib/", import.meta.url));
 const script = fileURLToPath(new URL("../../../claude-code/rootfs/usr/local/lib/forget-platform-mcp-auth.mjs", import.meta.url));
 
 // TEST_SCENARIO: Claude Code reads the cache once per process, so a session cannot forget an entry: each `claude` the adapter starts goes through harness-claude, and the terminal's claude prunes for itself.
@@ -17,7 +18,7 @@ const bin = (name) => readFileSync(new URL(`../../../claude-code/rootfs/usr/loca
 assert.match(bin("harness-chat"), /\nexport CLAUDE_CODE_EXECUTABLE=\/usr\/local\/bin\/harness-claude\n/);
 assert.match(bin("harness-chat"), /\nexport PLATFORM_CLAUDE_CLI="\$modules\/\.bin\/claude"\n/);
 assert.match(bin("harness-claude"), /\nnode \/usr\/local\/lib\/forget-platform-mcp-auth\.mjs\n/);
-assert.match(bin("harness-claude"), /\nexec "\$\{PLATFORM_CLAUDE_CLI:-claude\}" "\$@"\n/);
+assert.match(bin("harness-claude"), /\nexec "\$\{PLATFORM_CLAUDE_CLI:-claude\}" "\$@" \$CLAUDE_WEB_SEARCH_OPTS\n/);
 assert.match(bin("harness-terminal"), /\nnode \/usr\/local\/lib\/forget-platform-mcp-auth\.mjs \|\| true\n/);
 
 // TEST_SCENARIO: the servers this drops are the platform's own, named once in api-server-api; a rename there must reach this script.
@@ -69,7 +70,7 @@ for (const content of ["{not json", '{"my-connector":{"timestamp":1}}']) {
   assert.equal(text, content);
 }
 
-// TEST_SCENARIO: harness-claude is what every session's `claude` runs as: it prunes the cache and then runs the CLI with the same arguments.
+// TEST_SCENARIO: harness-claude is what every session's `claude` runs as: it prunes the cache and then runs the CLI with the same arguments, and adds none of its own for an agent without the platform's search tool.
 {
   const home = mkdtempSync(join(tmpdir(), "harness-claude-"));
   try {
@@ -81,7 +82,7 @@ for (const content of ["{not json", '{"my-connector":{"timestamp":1}}']) {
     const wrapper = join(home, "harness-claude");
     writeFileSync(
       wrapper,
-      bin("harness-claude").replaceAll("/usr/local/lib/forget-platform-mcp-auth.mjs", script),
+      bin("harness-claude").replaceAll("/usr/local/lib/", lib),
       { mode: 0o755 },
     );
     const r = spawnSync("/bin/sh", [wrapper, "--resume", "abc"], {

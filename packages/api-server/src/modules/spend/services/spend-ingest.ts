@@ -14,6 +14,9 @@ import {
   mapAmounts,
   utcDay,
   NO_SESSION,
+  PLATFORM_SEARCH_CONNECTION,
+  PLATFORM_SEARCH_MODEL,
+  PLATFORM_SEARCH_PROVIDER,
   UNKNOWN_CONNECTION,
   UNKNOWN_MODEL,
   type CallAmounts,
@@ -51,9 +54,19 @@ export interface PriceRequests {
   requestRead(connectionId: string): void;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: one search the platform's own search tool ran on the install's search key. `payer` is the agent whose owner pays, as for a model call, and `agentId` the agent that searched.
+export interface PlatformSearchRecord {
+  readonly searchId: string;
+  readonly agentId: string;
+  readonly payer: string;
+  readonly sessionId: string | null;
+  readonly at: Date;
+}
+
 export interface SpendIngest {
   callStarted(call: StartedCall): Promise<void>;
   record(record: CallRecord): Promise<void>;
+  recordPlatformSearch(search: PlatformSearchRecord): Promise<void>;
   settleUnrecordedCalls(): Promise<void>;
   bookStampedCalls(): Promise<void>;
 }
@@ -105,6 +118,7 @@ export function createSpendIngest(deps: {
   sessions: SessionOwnership;
   metrics: PriceMetrics;
   prices: PriceRequests;
+  platformSearchMicros: number;
 }): SpendIngest {
   const log = () => getLogger();
 
@@ -362,6 +376,49 @@ export function createSpendIngest(deps: {
             "spend.call_start_not_noted",
           ),
         );
+    },
+
+    /* UNIT_BOUNDARY_DESCRIPTION: books one platform search: one web search at the install's price per search, in dollars, under the platform search's own Connection, provider and model names. It goes through the same settle step as a model call, so the day's totals, the limits' counters and the call list all see it. A search is not a model call, so nothing here reads a price book or a usage report, and nothing asks whether the owner is over a limit: a platform search is recorded, not limited. */
+    async recordPlatformSearch(search) {
+      const ownerSub =
+        (await deps.owners.ownerOf(search.payer)) ??
+        (await deps.owners.ownerOf(search.agentId));
+      if (!ownerSub) {
+        log().warn(
+          { callId: search.searchId, payer: search.payer },
+          "spend.record_without_owner",
+        );
+        return;
+      }
+      const row: SpendRow = {
+        day: utcDay(search.at),
+        payer: search.payer,
+        ownerSub,
+        connectionId: PLATFORM_SEARCH_CONNECTION,
+        model: PLATFORM_SEARCH_MODEL,
+        sessionId: await checkedSession(
+          deps.sessions,
+          search.agentId,
+          search.sessionId,
+        ),
+        callingAgentId: search.agentId,
+        provider: PLATFORM_SEARCH_PROVIDER,
+        unit: "usd",
+      };
+      const amounts = mapAmounts((field) =>
+        field === "costMicros"
+          ? deps.platformSearchMicros
+          : field === "webSearches" || field === "calls"
+            ? 1
+            : 0,
+      );
+      await settle(search.searchId, row, amounts, true, {
+        startedAt: search.at,
+        sessionId: search.sessionId,
+        priceSource: "override",
+        priceModel: PLATFORM_SEARCH_MODEL,
+        estimateReasons: [],
+      });
     },
 
     async record(record) {

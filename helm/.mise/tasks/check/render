@@ -490,6 +490,7 @@ helm template platform . "${COMMON[@]}" \
   --set apiServer.slackBotToken=t --set apiServer.slackAppToken=t \
   --set apiServer.slackClientId=c --set apiServer.slackClientSecret=s \
   --set apiServer.telegramBotToken=t --set apiServer.imgbbApiKey=k \
+  --set apiServer.webSearch.apiKey=k \
   --set apiServer.oauthAppDefaults.github.clientId=c --set apiServer.oauthAppDefaults.github.clientSecret=s \
   --set apiServer.oauthAppDefaults.githubEnterprise.host=github.example.com \
   --set apiServer.oauthAppDefaults.githubEnterprise.clientId=c --set apiServer.oauthAppDefaults.githubEnterprise.clientSecret=s \
