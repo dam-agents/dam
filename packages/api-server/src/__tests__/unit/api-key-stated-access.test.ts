@@ -49,7 +49,7 @@ function keysDeps(owned: string[] = ["bot", "other"]) {
     revoke: async () => true,
     mintToken: () => ({ token: "pk_token", hash: "hash" }),
     isAgentOwnedBy: async (id: string) => owned.includes(id),
-    createdBy: async (id: string) => (id === "bot" ? ["helper-1"] : []),
+    createdBy: async (id: string) => (id === "bot" ? ["sub-agent-1"] : []),
   };
 }
 
@@ -67,8 +67,8 @@ function service(owned?: string[]) {
 }
 
 describe("the key the platform issues to an Agent", () => {
-  // TEST_SCENARIO: an Agent's key reads its Agent and the agents it created, by relation, so a helper created later is in reach without a new key. The owner's key list shows the agents those relations name now.
-  it("reads its agent and its helpers, shown by id in the key list", async () => {
+  // TEST_SCENARIO: an Agent's key reads its Agent and the agents it created, by relation, so a sub-agent created later is in reach without a new key. The owner's key list shows the agents those relations name now.
+  it("reads its agent and its sub-agents, shown by id in the key list", async () => {
     const access = agentKeyAccess();
     expect(access).toEqual([
       { area: "agents", action: "read", reach: "self" },
@@ -91,7 +91,7 @@ describe("the key the platform issues to an Agent", () => {
     });
     expect((await view.list())[0]?.access).toEqual([
       { area: "agents", action: "read", reach: ["bot"] },
-      { area: "agents", action: "read", reach: ["helper-1"] },
+      { area: "agents", action: "read", reach: ["sub-agent-1"] },
     ]);
   });
 });
@@ -195,8 +195,8 @@ describe("the caller a key with entries becomes", () => {
     ): AccessEntry => ({ area: "agents", action, reach });
     expect(narrowestReach([entry("read", "all")])).toBe("*");
     expect(
-      narrowestReach([entry("read", ["self"]), entry("read", ["helper"])]),
-    ).toEqual(["self", "helper"]);
+      narrowestReach([entry("read", ["self"]), entry("read", ["sub-agent"])]),
+    ).toEqual(["self", "sub-agent"]);
     expect(
       narrowestReach([entry("read", "all"), entry("operate", ["bot"])]),
     ).toEqual(["bot"]);
@@ -209,7 +209,7 @@ describe("the caller a key with entries becomes", () => {
     expect(narrowestReach([])).toEqual([]);
   });
 
-  // TEST_SCENARIO: an Agent's key, stored with the reaches `self` and `created`, logs in after its Agent created two helpers. The caller reads the Agent and both helpers, by the ids the reaches name now.
+  // TEST_SCENARIO: an Agent's key, stored with the reaches `self` and `created`, logs in after its Agent created two sub-agents. The caller reads the Agent and both sub-agents, by the ids the reaches name now.
   it("names the agent and the agents it created", async () => {
     const stored: StoredAccessEntry[] = [
       { area: "agents", action: "read", reach: "self" },
@@ -217,13 +217,13 @@ describe("the caller a key with entries becomes", () => {
     ];
     const { user } = await login(stored, {
       agentId: "bot",
-      created: ["helper-1", "helper-2"],
+      created: ["sub-agent-1", "sub-agent-2"],
     });
     expect(user.access).toEqual([
       { area: "agents", action: "read", reach: ["bot"] },
-      { area: "agents", action: "read", reach: ["helper-1", "helper-2"] },
+      { area: "agents", action: "read", reach: ["sub-agent-1", "sub-agent-2"] },
     ]);
-    expect(user.agentIds).toEqual(["bot", "helper-1", "helper-2"]);
+    expect(user.agentIds).toEqual(["bot", "sub-agent-1", "sub-agent-2"]);
     expect(user.actingAgent).toBe("bot");
   });
 

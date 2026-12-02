@@ -182,7 +182,7 @@ describe("issuing a key that belongs to an Agent", () => {
   }
 
   // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent and holds access entries that read that Agent and the agents it created, and nothing else, so an Agent that holds it can neither reach another Agent nor change anything. It carries no scopes and an empty binding, so a server that reads only those gives it nothing.
-  it("issues a key that reads the Agent and its helpers alone", async () => {
+  it("issues a key that reads the Agent and its sub-agents alone", async () => {
     const { issue, rows } = issuer();
     const issued = await issue.issue({
       ownerSub: OWNER,

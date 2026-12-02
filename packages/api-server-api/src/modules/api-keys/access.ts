@@ -86,8 +86,8 @@ export function narrowestReach(
   access: readonly AccessEntry[],
 ): readonly string[] | "*" {
   if (access.length === 0) return [];
-  const perNeed = [...new Set(access.map(scopeOf))].map(
-    (scope) => reachOf(access, NEED_OF_SCOPE[scope])!,
+  const perNeed = [...new Set(access.map(scopeOf))].map((scope) =>
+    reachOf(access, NEED_OF_SCOPE[scope])!,
   );
   const named = perNeed.filter((reach) => reach !== "all");
   const [first, ...rest] = named;

@@ -230,13 +230,18 @@ export function listScopedAgentIds(db: Db) {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the Agents an Agent created, which the `created` reach of its key names: those whose inheritance names it as their parent. */
+/* UNIT_BOUNDARY_DESCRIPTION: the Agents an Agent created, which the `created` reach of its key names: the sub-agents it created with its own key, whose inheritance names it as their parent. A sub-agent the tools launched, or an Environment, is not one: what launched it removes it. */
 export function listAgentsCreatedBy(db: Db) {
   return async (agentId: string): Promise<string[]> => {
     const rows = await db
       .select({ agentId: agentInheritance.agentId })
       .from(agentInheritance)
-      .where(eq(agentInheritance.parentAgentId, agentId));
+      .where(
+        and(
+          eq(agentInheritance.parentAgentId, agentId),
+          eq(agentInheritance.createdWithKey, true),
+        ),
+      );
     return rows.map((r) => r.agentId);
   };
 }

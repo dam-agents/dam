@@ -61,6 +61,11 @@ export const manageAgentsProcedure = t.procedure
   .use(requireAccess("agents", "manage"))
   .use(requireWildcardBinding);
 
+/* UNIT_BOUNDARY_DESCRIPTION: managing the Agents a principal reaches, which for an Agent's own key are the sub-agents it created. The procedure itself limits what it changes to the binding, or, for a create, makes the new Agent a sub-agent of the key's Agent when the binding is not every Agent. A procedure that cannot say that is a manageAgentsProcedure. */
+export const manageReachedAgentsProcedure = t.procedure.use(
+  requireAccess("agents", "manage"),
+);
+
 export const readCredentialsProcedure = t.procedure.use(
   requireAccess("credentials", "read"),
 );

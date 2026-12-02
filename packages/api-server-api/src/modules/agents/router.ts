@@ -6,6 +6,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
+  manageReachedAgentsProcedure,
   readBoundAgentProcedure,
   signedInProcedure,
 } from "../../auth-procedures.js";
@@ -37,7 +38,7 @@ import {
   agentRetryWorkspaceInputSchema,
 } from "./schemas.js";
 import type { ApiContext } from "../../context.js";
-import type { AgentUpdateInput } from "./types.js";
+import type { AgentCreateInput, AgentUpdateInput } from "./types.js";
 import { AGENT_PERMISSIONS } from "./permissions.js";
 import { listedAgents, toAgentView, toListedAgentView } from "./view.js";
 
@@ -45,6 +46,57 @@ async function updated(ctx: ApiContext, patch: AgentUpdateInput) {
   const agent = await ctx.agents.update(patch);
   if (!agent) throw new TRPCError({ code: "NOT_FOUND" });
   return toAgentView(agent);
+}
+
+const SUB_AGENT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: a create made with an Agent's own key, which makes a sub-agent of that Agent. The sub-agent belongs to its creator for as long as it lives: its connections are ones the creator holds, each with no more than the creator's scope, it gets no provider the create does not name, since the owner's default might be one the creator does not hold, nor a Secret of the owner's, its network access follows the creator's rules, and the Agent Sweep deletes it once it has slept a week, or the shorter time the create asks for. */
+async function subAgentOf(
+  ctx: ApiContext,
+  input: AgentCreateInput,
+): Promise<AgentCreateInput> {
+  const creator = ctx.user.actingAgent;
+  if (creator === undefined)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only an agent's own key creates a sub-agent.",
+    });
+  if (input.secretRef)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "A sub-agent takes no secretRef: it would read a Secret of the owner that its creator does not hold.",
+    });
+  const held = new Set(
+    (await ctx.connections.getAgentConnections(creator)).connections.map(
+      (grant) => grant.connectionId,
+    ),
+  );
+  const asked = [
+    ...(input.connectionIds ?? []),
+    ...(input.providerConnectionId ? [input.providerConnectionId] : []),
+  ];
+  const notHeld = asked.filter((id) => !held.has(id));
+  if (notHeld.length > 0)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `A sub-agent gets only connections its creator holds; ${creator} does not hold ${notHeld.join(", ")}.`,
+    });
+  return {
+    ...input,
+    inheritance: {
+      parentAgentId: creator,
+      connectionsFrom: "subset",
+      egressFrom: "parent",
+      createdWithKey: true,
+    },
+    noDefaultProvider: true,
+    sweepable: true,
+    lifetimeMs: Math.min(
+      input.lifetimeMs ?? SUB_AGENT_LIFETIME_MS,
+      SUB_AGENT_LIFETIME_MS,
+    ),
+  };
 }
 
 export const agentsRouter = t.router({
@@ -131,10 +183,12 @@ export const agentsRouter = t.router({
       return work;
     }),
 
-  create: manageAgentsProcedure
+  create: manageReachedAgentsProcedure
     .input(agentCreateInputSchema)
     .mutation(async ({ ctx, input }) => {
-      const agent = await ctx.agents.create(input);
+      const agent = await ctx.agents.create(
+        ctx.user.agentIds === "*" ? input : await subAgentOf(ctx, input),
+      );
       return {
         ...toListedAgentView({
           agent,
@@ -183,10 +237,13 @@ export const agentsRouter = t.router({
     .use(agentPermission("egressRules", (input) => agentTarget(input.id)))
     .mutation(({ ctx, input }) => updated(ctx, input)),
 
-  delete: manageAgentsProcedure
+  delete: manageReachedAgentsProcedure
     .input(agentDeleteInputSchema)
     .use(agentPermission("delete", (input) => agentTarget(input.id)))
-    .mutation(({ ctx, input }) => ctx.agents.delete(input.id)),
+    .mutation(({ ctx, input }) => {
+      checkAgentBinding(ctx, input.id);
+      return ctx.agents.delete(input.id);
+    }),
 
   restart: manageAgentsProcedure
     .input(agentRestartInputSchema)

@@ -4,6 +4,8 @@ import type { ChildInheritance } from "api-server-api";
 
 export interface InheritanceRepository {
   record(agentId: string, inheritance: ChildInheritance): Promise<void>;
+  subAgentsCreatedBy(parentAgentId: string): Promise<string[]>;
+  listSubAgentCreatorIds(): Promise<string[]>;
   childrenMirroringConnections(parentAgentId: string): Promise<string[]>;
   childrenTakingConnections(parentAgentId: string): Promise<string[]>;
   connectionsParentOf(agentId: string): Promise<string | null>;
@@ -26,8 +28,30 @@ export function createInheritanceRepository(db: Db): InheritanceRepository {
           parentAgentId: inheritance.parentAgentId,
           connectionsFrom: inheritance.connectionsFrom,
           egressFrom: inheritance.egressFrom,
+          createdWithKey: inheritance.createdWithKey === true,
         })
         .onConflictDoNothing();
+    },
+
+    async subAgentsCreatedBy(parentAgentId) {
+      const rows = await db
+        .select({ agentId: agentInheritance.agentId })
+        .from(agentInheritance)
+        .where(
+          and(
+            eq(agentInheritance.parentAgentId, parentAgentId),
+            eq(agentInheritance.createdWithKey, true),
+          ),
+        );
+      return rows.map((r) => r.agentId);
+    },
+
+    async listSubAgentCreatorIds() {
+      const rows = await db
+        .selectDistinct({ agentId: agentInheritance.parentAgentId })
+        .from(agentInheritance)
+        .where(eq(agentInheritance.createdWithKey, true));
+      return rows.map((r) => r.agentId);
     },
 
     async childrenMirroringConnections(parentAgentId) {
