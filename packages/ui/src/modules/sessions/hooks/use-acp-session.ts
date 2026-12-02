@@ -49,7 +49,7 @@ import {
 import { agentHoldFailure } from "../lib/agent-hold.js";
 import { draftKey } from "../lib/draft-key.js";
 import { createPromptDelivery } from "../lib/prompt-delivery.js";
-import { reconcileIds } from "../lib/reconcile-ids.js";
+import { swapInFresh } from "../lib/reconcile-ids.js";
 import { rewrittenThread } from "../lib/rewrite-messages.js";
 import { sessionCache } from "../lib/session-cache.js";
 import { readUndelivered } from "../lib/undelivered-store.js";
@@ -267,7 +267,8 @@ export function useAcpSession(
       const endLoad = () =>
         setLoad((current) => (current === started ? null : current));
       setLoad(started);
-      setMessages(sessionCache.read(selectedAgent, sid) ?? []);
+      const cached = sessionCache.read(selectedAgent, sid);
+      setMessages(cached ?? []);
       useStore.getState().setQueuedPrompts([]);
       useStore.getState().setRewriting(null);
       useStore.getState().setHarnessForks(false);
@@ -282,7 +283,7 @@ export function useAcpSession(
       let loaded = false;
       const hold = agentOperable ? null : untilAgentOperable(selectedAgent);
       hold?.catch(() => {});
-      if (agentOperable || hold) {
+      if (!cached && (agentOperable || hold)) {
         askAgainWhenReady(
           async () => (loaded ? null : fetchSessionHistory(selectedAgent, sid)),
           () => hold,
@@ -295,7 +296,7 @@ export function useAcpSession(
               turnInFlight: listedSessionRunning(selectedAgent, sid),
             });
             if (preview.length > 0)
-              setMessages(reconcileIds(useStore.getState().messages, preview));
+              setMessages(swapInFresh(useStore.getState().messages, preview));
           })
           .catch(() => {});
       }
@@ -310,7 +311,7 @@ export function useAcpSession(
           loaded = true;
         });
         if (useStore.getState().sessionId !== sid) return;
-        setMessages(reconcileIds(useStore.getState().messages, fresh));
+        setMessages(swapInFresh(useStore.getState().messages, fresh));
 
         try {
           const match = await findAgentSession(selectedAgent, sid);
