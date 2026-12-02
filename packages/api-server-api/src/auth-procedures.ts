@@ -5,16 +5,21 @@ import type {
   AgentPermission,
   AgentTarget,
 } from "./modules/agents/permissions.js";
-import { AGENT_SCOPES, CREDENTIAL_SCOPES } from "./modules/api-keys/schemas.js";
-import type { Scope } from "./modules/api-keys/types.js";
+import {
+  accessOf,
+  allows,
+  scopesThatAllow,
+  type AccessAction,
+  type AccessArea,
+} from "./modules/api-keys/access.js";
 
-function requireScope(...scopes: readonly Scope[]) {
+function requireAccess(area: AccessArea, action: AccessAction) {
+  const need = { area, action };
   return t.middleware(({ ctx, next }) => {
-    const granted = new Set(ctx.user.scopes);
-    if (!scopes.some((s) => granted.has(s))) {
+    if (!allows(accessOf(ctx.user), need)) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: `Requires one of: ${scopes.join(", ")}`,
+        message: `Requires one of: ${scopesThatAllow(need).join(", ")}`,
       });
     }
     return next();
@@ -34,32 +39,32 @@ export const requireWildcardBinding = t.middleware(({ ctx, next }) => {
 
 /* UNIT_BOUNDARY_DESCRIPTION: a read that a key bound to some Agents may make, because it reads only those Agents, or data of the install that is about no Agent. The procedure itself limits what it reads to the key's binding; nothing here does. A read that cannot say that is a readOwnerProcedure. */
 export const readBoundAgentProcedure = t.procedure.use(
-  requireScope(...AGENT_SCOPES),
+  requireAccess("agents", "read"),
 );
 
 /* UNIT_BOUNDARY_DESCRIPTION: a read across the owner's Agents or of the owner's own data, so a key bound to some Agents is refused. A new read starts here unless it limits itself to the key's binding: a bound key, such as an Agent's own, then reads nothing it was not given. */
 export const readOwnerProcedure = t.procedure
-  .use(requireScope(...AGENT_SCOPES))
+  .use(requireAccess("agents", "read"))
   .use(requireWildcardBinding);
 
 export const operateAgentsProcedure = t.procedure.use(
-  requireScope("agents:operate"),
+  requireAccess("agents", "operate"),
 );
 
 export const manageAgentsProcedure = t.procedure
-  .use(requireScope("agents:manage"))
+  .use(requireAccess("agents", "manage"))
   .use(requireWildcardBinding);
 
 export const readCredentialsProcedure = t.procedure.use(
-  requireScope(...CREDENTIAL_SCOPES),
+  requireAccess("credentials", "read"),
 );
 
 export const manageCredentialsProcedure = t.procedure.use(
-  requireScope("credentials:manage"),
+  requireAccess("credentials", "manage"),
 );
 
 export const serveSatellitesProcedure = t.procedure
-  .use(requireScope("satellites:serve"))
+  .use(requireAccess("satellites", "serve"))
   .use(requireWildcardBinding);
 
 export const operatorProcedure = t.procedure.use(({ ctx, next }) => {
