@@ -242,15 +242,13 @@ func TestANewGatewayStatefulSetKeepsNoRevisionHistory(t *testing.T) {
 	assert.Zero(t, *created.Spec.RevisionHistoryLimit)
 }
 
-// TEST_SCENARIO: an existing gateway keeps the revisions it already holds until something writes its StatefulSet, and an awake one keeps its template on purpose, so the limit has to reach it on its own: one write that changes neither the template, the replica count nor the template hash, shared with the owner-reference adoption so the webhook is asked once. A second reconcile then writes nothing.
-func TestAnAwakeGatewayTakesTheRevisionHistoryLimitWithoutARestart(t *testing.T) {
+// TEST_SCENARIO: an existing gateway keeps the revisions it already holds until something writes its StatefulSet, so a sleeping one takes the limit on its own, at zero replicas: one write that changes neither the template, the replica count nor the template hash, shared with the owner-reference adoption so the webhook is asked once. A second reconcile then writes nothing.
+func TestASleepingGatewayTakesTheRevisionHistoryLimitInOneWrite(t *testing.T) {
 	ctx := context.Background()
 	r, client := setupReconciler(t, agentCR())
 	sets := client.AppsV1().StatefulSets("test-agents")
-	desired := BuildGatewayStatefulSet("my-agent", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
-	before := desired.DeepCopy()
-	before.Spec.Template.Spec.TopologySpreadConstraints = nil
-	require.NoError(t, r.applyStatefulSet(ctx, before, true))
+	desired := BuildGatewayStatefulSet("my-agent", testOwner, true, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
 
 	existing, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -260,30 +258,53 @@ func TestAnAwakeGatewayTakesTheRevisionHistoryLimitWithoutARestart(t *testing.T)
 	existing, err = sets.Update(ctx, existing, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	template, annotation := existing.Spec.Template.DeepCopy(), existing.Annotations[annStatefulSetTemplate]
-	updates := func() (n int) {
-		for _, a := range client.Actions() {
-			if a.GetVerb() == "update" && a.GetResource().Resource == "statefulsets" {
-				n++
-			}
-		}
-		return
-	}
 	r.anchors = true
 
 	client.ClearActions()
-	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), true))
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
 	adopted, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, updates(), "the limit and the owner are one write")
+	assert.Equal(t, 1, statefulSetUpdates(client), "the limit and the owner are one write")
 	require.NotNil(t, adopted.Spec.RevisionHistoryLimit)
 	assert.Zero(t, *adopted.Spec.RevisionHistoryLimit)
-	assert.Equal(t, template, &adopted.Spec.Template, "the awake pod is not restarted for the limit")
-	assert.Equal(t, int32(1), *adopted.Spec.Replicas)
+	assert.Equal(t, template, &adopted.Spec.Template)
+	assert.Equal(t, int32(0), *adopted.Spec.Replicas)
 	assert.Equal(t, annotation, adopted.Annotations[annStatefulSetTemplate])
-	assert.Empty(t, adopted.Spec.Template.Spec.TopologySpreadConstraints)
 	require.Len(t, adopted.OwnerReferences, 1)
 
 	client.ClearActions()
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
+	assert.Zero(t, statefulSetUpdates(client), "the adopted limit needs no second write")
+}
+
+// TEST_SCENARIO: a spec write raises an awake gateway's generation ahead of its observed one, which readiness reads as a gateway not current, so an awake gateway is not written for the limit: it takes it when it next sleeps.
+func TestAnAwakeGatewayIsNotWrittenForTheRevisionHistoryLimit(t *testing.T) {
+	ctx := context.Background()
+	r, client := setupReconciler(t, agentCR())
+	sets := client.AppsV1().StatefulSets("test-agents")
+	desired := BuildGatewayStatefulSet("my-agent", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), true))
-	assert.Zero(t, updates(), "the adopted limit needs no second write")
+
+	existing, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	ten := int32(10)
+	existing.Spec.RevisionHistoryLimit = &ten
+	_, err = sets.Update(ctx, existing, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	client.ClearActions()
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), true))
+	assert.Zero(t, statefulSetUpdates(client))
+	awake, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(10), *awake.Spec.RevisionHistoryLimit)
+}
+
+func statefulSetUpdates(client *fake.Clientset) (n int) {
+	for _, a := range client.Actions() {
+		if a.GetVerb() == "update" && a.GetResource().Resource == "statefulsets" {
+			n++
+		}
+	}
+	return
 }

@@ -1102,11 +1102,12 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 		}
 		scaled := !running || (existing.Spec.Replicas != nil && *existing.Spec.Replicas == 1)
 		if scaled && existing.Annotations[annStatefulSetTemplate] == hash {
-			// UNIT_BOUNDARY_DESCRIPTION: the revision history limit is outside the template hash, so it is adopted here: an awake gateway keeps its template on purpose and would otherwise take the limit only at its next template change. It is compared only when rendered, since the API server defaults a nil limit to 10 and a nil render would update forever. It is not part of the pod template, so writing it restarts nothing, and the StatefulSet controller never prunes the revisions a rollout uses.
+			// UNIT_BOUNDARY_DESCRIPTION: the revision history limit is outside the template hash, so a sleeping gateway takes it here, written at zero replicas: most gateways would otherwise take it only at their next template change. An awake one is left alone, because a spec write raises the StatefulSet's generation ahead of its observed one, and readiness reads that lag as a gateway not current, which would publish a ready agent as not ready; it takes the limit when it next sleeps. The limit is compared only when rendered, since the API server defaults a nil one to 10 and a nil render would update forever. It is not part of the pod template, so writing it restarts nothing, and the StatefulSet controller never prunes the revisions a rollout or a pod uses.
 			adoptOwner := r.anchors && len(desired.OwnerReferences) > 0 &&
 				!slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID })
 			history := desired.Spec.RevisionHistoryLimit
-			adoptHistory := history != nil && (existing.Spec.RevisionHistoryLimit == nil || *existing.Spec.RevisionHistoryLimit != *history)
+			asleep := existing.Spec.Replicas != nil && *existing.Spec.Replicas == 0
+			adoptHistory := history != nil && asleep && (existing.Spec.RevisionHistoryLimit == nil || *existing.Spec.RevisionHistoryLimit != *history)
 			if !adoptOwner && !adoptHistory {
 				return nil
 			}
