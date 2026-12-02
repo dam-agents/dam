@@ -378,3 +378,23 @@ func TestAWakeWaitingForTheNodeKeepsTheGatewayItStarted(t *testing.T) {
 	require.Equal(t, apiv1.ReasonAwaitingAllocation, readyCondition(t, r, "my-agent").Reason)
 	assert.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName("my-agent")), "the gateway the wake started keeps starting")
 }
+
+// TEST_SCENARIO: the wake's activity lapsed while its start still waited for the node. Nobody waits for that start any more, so the gateway goes down with the park as before, and a grant that arrives later starts no machine for it.
+func TestAStartWaitingForTheNodeAfterItsWakeLapsedTakesTheGatewayDown(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName("my-agent")), "precondition: the gateway is up")
+
+	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
+	require.NoError(t, err)
+	stored.SetAnnotations(agent.Annotations)
+	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")))
+}
