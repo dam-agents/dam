@@ -1029,6 +1029,17 @@ clickstack:
       waitForMongodb:
         image: "quay.io/dam-agents/busybox:1.38.0"
 
+  mongodb:
+    spec:
+      # The release namespace holds a Service per agent, and a pod with
+      # service links on gets ~7 env vars for each. The operator merges this
+      # over the StatefulSet it renders.
+      statefulSet:
+        spec:
+          template:
+            spec:
+              enableServiceLinks: false
+
   clickhouse:
     # Without an explicit image the operator injects its built-in default
     # (docker.io/clickhouse/clickhouse-keeper:latest) — pin to the mirror and
