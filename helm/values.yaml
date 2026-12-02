@@ -663,7 +663,10 @@ virtualization:
   # else the node runs, so a share of it would let the images eat space that
   # is not theirs. Keep it well under the disk it sits on. A fetch never
   # unpacks more than its image is taken to need, and the directory is closed
-  # to every host uid but root.
+  # to every host uid but root. Trees that running machines hold are never
+  # evicted, so the cache can pass `budget`, but never its ceiling of half
+  # again the budget: a fetch is admitted only if what the cache holds, the
+  # fetches under way and the new tree together stay under it.
   #
   # The service also preloads every enabled `harnessTemplates` image at
   # deploy time and every `preloadInterval` after, and pins them against
@@ -696,6 +699,17 @@ virtualization:
     # new root is normally a sibling of it, not the same one.
     legacyPath: ""
     budget: 20Gi
+    # The share of the cache directory's filesystem, in percent, that a fetch
+    # must leave free, counting the fetches under way. The kubelet evicts pods
+    # once that filesystem's free space falls under its hard-eviction
+    # threshold, and evicting them frees nothing the cache wrote, so keep this
+    # above the node's `nodefs.available`, and above `imagefs.available` when
+    # container images share the disk (as on OpenShift, where both live on
+    # /var and imagefs evicts at 15%). The five points over that cover what
+    # else grows while a fetch runs: pod logs, image pulls, and the blocks a
+    # tree takes beyond the bytes it streamed. A fetch that would end inside
+    # it is refused as out of capacity.
+    minFreePercent: 20
     preloadInterval: 5m
     # How the service resolves the registries it fetches from. `ClusterFirst`
     # puts every lookup through the cluster DNS pods, which its egress policy
@@ -959,9 +973,12 @@ monitoring:
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
 # operator charts installed out-of-band first (the cluster:install task). See docs/architecture/observability.md.
-# Keys other than `enabled`/`collector` are forwarded to the clickstack subchart.
+# Keys other than `enabled`/`operatorNamespace`/`collector` are forwarded to the clickstack subchart.
 clickstack:
   enabled: false
+  # Where the ClickHouse and MongoDB operators run (the cluster:install task's
+  # namespace). The stores' NetworkPolicy admits it beside the release namespace.
+  operatorNamespace: clickstack-operators
 
   # Our own OTLP collector (replaces the subchart's OpAMP/token-gated one): static config,
   # no auth, gated by the AuthorizationPolicy in templates/clickstack/.
@@ -975,9 +992,15 @@ clickstack:
     # default. Only applied when the exporter creates the tables — changing it later
     # requires ALTER TABLE ... MODIFY TTL by hand.
     ttl: 720h
+    # Cap of each ClickHouse exporter queue, in encoded bytes, counting data in
+    # flight and being retried. There is one queue per signal (logs, traces,
+    # metrics), and the heap copy is larger than the encoded size. Past it the
+    # exporter drops new data instead of holding it. Three queues must stay well
+    # under the memory_limiter's soft limit, 55% of resources.limits.memory.
+    sendingQueueBytes: 67108864
     # The memory_limiter processor refuses OTLP ingest above its soft limit,
     # which upstream defines as limit_percentage minus spike_limit_percentage
-    # of this limit — 55% with the values in templates/clickstack/collector.yaml.
+    # of this limit — 55% with the values in templates/clickstack/collector-config.yaml.
     # At 512Mi that put refusal at 281Mi with the collector idling at 387Mi,
     # which is how it accumulated 99 SIGKILLs. At 1Gi the soft limit is 563Mi.
     resources:
@@ -1006,6 +1029,17 @@ clickstack:
       waitForMongodb:
         image: "quay.io/dam-agents/busybox:1.38.0"
 
+  mongodb:
+    spec:
+      # The release namespace holds a Service per agent, and a pod with
+      # service links on gets ~7 env vars for each. The operator merges this
+      # over the StatefulSet it renders.
+      statefulSet:
+        spec:
+          template:
+            spec:
+              enableServiceLinks: false
+
   clickhouse:
     # Without an explicit image the operator injects its built-in default
     # (docker.io/clickhouse/clickhouse-keeper:latest) — pin to the mirror and
@@ -1026,6 +1060,16 @@ clickstack:
           resources:
             requests:
               storage: 20Gi
+        settings:
+          # The all-grants `default` user's password, from the Secret in
+          # templates/clickstack/clickhouse-default-user.yaml. Plaintext type, so
+          # the operator also writes it into the pod's clickhouse-client config
+          # and `kubectl exec … clickhouse-client` still logs in.
+          defaultUserPassword:
+            passwordType: password
+            secret:
+              name: '{{ include "clickstack.clickhouse.fullname" . }}-default-user'
+              key: password
 
 # -- Keycloak (OIDC identity provider)
 keycloak:
@@ -1961,6 +2005,16 @@ controller:
   # chart's probes restart a leader that holds the Lease while its Agent store
   # has not answered for two minutes.
   healthPort: 8081
+
+  # -- How long the controller keeps its leader Lease through a control-plane
+  # stall. The leader gives up after `renewDeadline` without a renewal; a
+  # controller that is gone without releasing the Lease is replaced once
+  # `leaseDuration` has passed. A restart of the same pod and a rollout take
+  # the Lease at once either way. `leaseDuration` must be longer than
+  # `renewDeadline`, and `renewDeadline` longer than 2.4s.
+  leaderElection:
+    leaseDuration: 30s
+    renewDeadline: 20s
 
   db:
     # The controller's own login on the platform database, which it reads

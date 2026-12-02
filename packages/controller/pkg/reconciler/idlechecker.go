@@ -271,6 +271,12 @@ func (c *IdleChecker) machinesAwaitingRoll(ctx context.Context, owner string) (m
 	return awaiting, nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: whether the Agent's published readiness is a resting one, ready or hibernated. Any other — a start or a stop under way, a parked start, a failure, or no status yet — is a change someone may be waiting on.
+func AgentSettled(agent *unstructured.Unstructured) bool {
+	ready, _, _ := vmStartConditions(agent)
+	return ready != nil && (ready["status"] == string(metav1.ConditionTrue) || ready["reason"] == apiv1.ReasonHibernated)
+}
+
 func hibernationPublished(agent *unstructured.Unstructured) bool {
 	conds, found, err := unstructured.NestedSlice(agent.Object, "status", "conditions")
 	if err != nil || !found {

@@ -109,6 +109,7 @@ spec:
             - --image-dir=/var/lib/platform/images
             - --socket=/var/lib/platform/images/.cache.sock
             - --image-budget={{ $cache.budget }}
+            - --min-free-percent={{ $cache.minFreePercent }}
             - --interval={{ $cache.preloadInterval }}
             - --images={{ join "," (uniq $images) }}
             {{- if .Values.openshift.enabled }}
@@ -162,6 +163,7 @@ spec:
             - --image-dir=/var/lib/platform/images-legacy
             - --socket=/var/lib/platform/images-legacy/.cache.sock
             - --image-budget={{ $cache.budget }}
+            - --min-free-percent={{ $cache.minFreePercent }}
             - --interval={{ $cache.preloadInterval }}
             {{- if .Values.openshift.enabled }}
             - --selinux-label=system_u:object_r:container_file_t:s0

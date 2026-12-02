@@ -55,6 +55,7 @@ The platform deliberately does **not** rely on that.
 The collector is gated the same way as the rest of the platform: by the **service mesh**, through an authorization policy that admits only the platform's own namespaces — the release namespace and the agent namespace — and denies everything else.
 The one exception is the [alerts](#alerts) export: with `monitoring.enabled` the policy also admits any source to that one port, because the cluster's Prometheus has no mesh identity, and the port serves only the VM pool series of the runners and the controller.
 This keeps telemetry access on the same SPIFFE-principal model as the rest of the system (see [security-and-credentials](security-and-credentials.md)) rather than introducing a parallel token scheme.
+The stores themselves sit behind a network policy that admits only the release namespace and the stores' operators, and the chart generates the telemetry store's administrator password.
 
 Making the mesh the sole gate is why the collector is platform-owned.
 ClickStack's bundled collector takes its configuration — including the ingestion-key check — dynamically from the exploration UI, so that configuration cannot be the access boundary here.

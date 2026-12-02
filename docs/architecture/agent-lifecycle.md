@@ -197,6 +197,7 @@ That lives on [sessions](sessions.md).
 Hibernation stops an idle Agent's machine and scales its gateway to zero, to reclaim the machine's CPU and memory; the next activity wakes it (see [Wake](#wake)).
 A stopped machine keeps its disk, so a wake is a boot of the same guest.
 A wake scales the gateway up before the machine, because the gateway pod is the slower of the two to start.
+Gateway pods prefer the node with the fewest gateways, so a node that cannot start pods holds up fewer wakes.
 An Agent whose last start the runner refused for lack of room or for the owner's full storage, one waiting for the node to grant its runner that room, or one with no status yet, keeps the gateway after the runner's answer, so a parked Agent's retries do not start and stop a gateway pod.
 When the status already holds the agent side ready and only the gateway was missing, the reconcile that sees the gateway pod ready publishes `Ready` right after it applies the gateway, before the runner call and the remaining applies.
 Only the idle checker or [reclaim](vm-memory.md) hibernates it, not a lapsed timeout.
@@ -214,6 +215,7 @@ It skips any Agent already at rest — observed down *and* hibernation published
 It also skips any machine a [runner roll](vm-runner-upgrades.md#rolls) is waiting on: the roll's `runner-awaiting` list names the machines that were ready before it, and a hibernated machine would never come back ready.
 That check and the stop are taken together under the owner's lock, the one a roll start takes, so a roll that begins while the machine is being probed still sees it left up.
 A sweepable Agent parked for room is never hibernated either: it is an [Invocation](invocations.md) target that has not started, so both the idle checker and its reconcile treat it as one that should run until a stop or its Invocation's deadline, and the Agent Sweep cannot delete it before then.
+Until the checker decides, a machine past its idle timeout keeps running and keeps publishing its own readiness.
 The wait is read from Ready and from the machine's own condition, since a boot the runner admitted and the node has not yet granted memory for keeps running and reads Ready as plain `PodsNotReady`; a target booted with its run not yet started is held by the [Invocation Pin](invocations.md#the-invocation-pin) instead.
 For the rest it hibernates only when *both* checks below agree it is quiet:
 

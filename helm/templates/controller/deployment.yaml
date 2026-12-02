@@ -53,6 +53,10 @@ spec:
               value: {{ .Values.controller.logLevel | default "info" | quote }}
             - name: PLATFORM_HEALTH_PORT
               value: {{ .Values.controller.healthPort | default 8081 | quote }}
+            - name: PLATFORM_LEASE_DURATION
+              value: {{ .Values.controller.leaderElection.leaseDuration | quote }}
+            - name: PLATFORM_LEASE_RENEW_DEADLINE
+              value: {{ .Values.controller.leaderElection.renewDeadline | quote }}
             # Which store is authoritative for Agents and budgets. The binary
             # refuses to run the pairing the cluster's marker contradicts.
             - name: PLATFORM_AGENT_STORE

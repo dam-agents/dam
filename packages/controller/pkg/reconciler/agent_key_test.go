@@ -174,11 +174,11 @@ func TestRenderOwnerGateway_TheAgentKeyIsPerAgent(t *testing.T) {
 	}
 	got, err := renderOwnerGateway(agents, &cfg, nil)
 	require.NoError(t, err)
-	assert.Contains(t, got.LDS, "path: "+ownerGatewayCredentialRoot+"/agent-key-a."+envoyCredentialKeySDS)
+	assert.Contains(t, got.LDS, `"path":"`+ownerGatewayCredentialRoot+"/agent-key-a."+envoyCredentialKeySDS)
 	assert.Equal(t, 2, strings.Count(got.LDS, "agent_key_injector"), "one for TLS addresses, one for plain HTTP ones")
-	assert.Contains(t, got.LDS, "name: agent_key_http_agent-a")
+	assert.Contains(t, got.LDS, `"name":"agent_key_http_agent-a"`)
 	assert.NotContains(t, got.LDS, "agent_key_http_agent-b")
-	assert.Contains(t, got.CDS, "name: environments_gate_agent-a")
+	assert.Contains(t, got.CDS, `"name":"environments_gate_agent-a"`)
 	assert.NotContains(t, got.CDS, "environments_gate_agent-b")
 }
 

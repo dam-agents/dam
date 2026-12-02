@@ -35,6 +35,7 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 	if hibernated {
 		replicas = 0
 	}
+	revisionHistoryLimit := int32(0)
 
 	gatewayName := GatewayName(agentName)
 	labels := map[string]string{
@@ -69,6 +70,13 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 		EnableServiceLinks:            &falseVal,
 		Containers:                    containers,
 		Volumes:                       volumes,
+		// UNIT_BOUNDARY_DESCRIPTION: every gateway pod of the install counts toward the spread, since each agent's StatefulSet holds one pod and a spread over its own pods would spread nothing. It only prefers a node with fewer gateways: a wake never waits for a node that keeps the spread even, and a node that cannot start pods takes fewer of them.
+		TopologySpreadConstraints: []corev1.TopologySpreadConstraint{{
+			MaxSkew:           1,
+			TopologyKey:       corev1.LabelHostname,
+			WhenUnsatisfiable: corev1.ScheduleAnyway,
+			LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{LabelRole: RoleGateway}},
+		}},
 	}
 
 	return &appsv1.StatefulSet{
@@ -79,9 +87,10 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 			OwnerReferences: []metav1.OwnerReference{ownerRef},
 		},
 		Spec: appsv1.StatefulSetSpec{
-			Replicas:    &replicas,
-			ServiceName: gatewayName,
-			Selector:    &metav1.LabelSelector{MatchLabels: labels},
+			Replicas:             &replicas,
+			RevisionHistoryLimit: &revisionHistoryLimit,
+			ServiceName:          gatewayName,
+			Selector:             &metav1.LabelSelector{MatchLabels: labels},
 			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
 				Type: appsv1.RollingUpdateStatefulSetStrategyType,
 				RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{

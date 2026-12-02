@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 )
@@ -25,6 +26,10 @@ type Config struct {
 	AgentStoreFrozen       bool
 	DatabaseURL            string
 	HealthPort             int
+
+	// UNIT_BOUNDARY_DESCRIPTION: how long the leader's lease holds without a renewal, and how long the leader keeps trying to renew before it gives up leading. A stall of the control plane shorter than the renew deadline keeps the leader; a leader that is gone is replaced once its lease runs out.
+	LeaseDuration      time.Duration
+	LeaseRenewDeadline time.Duration
 
 	AgentBase AgentBase
 
@@ -201,6 +206,17 @@ func LoadFromEnv() (*Config, error) {
 		AgentStoreFrozen:       os.Getenv("PLATFORM_AGENT_STORE_FROZEN") == "true",
 		DatabaseURL:            os.Getenv("PLATFORM_DATABASE_URL"),
 		HealthPort:             healthPort(os.Getenv("PLATFORM_HEALTH_PORT")),
+	}
+	var err error
+	if cfg.LeaseDuration, err = envDuration("PLATFORM_LEASE_DURATION", 30*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.LeaseRenewDeadline, err = envDuration("PLATFORM_LEASE_RENEW_DEADLINE", 20*time.Second); err != nil {
+		return nil, err
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: the leader election's own rules, with the controller's two-second retry period: refused here so the error names the settings rather than a panic at the first election. The lease records its duration in whole seconds, so that is what has to outlast the renew deadline.
+	if cfg.LeaseDuration.Truncate(time.Second) <= cfg.LeaseRenewDeadline || cfg.LeaseRenewDeadline <= LeaseRetryPeriod*6/5 {
+		return nil, fmt.Errorf("PLATFORM_LEASE_DURATION (%s) must be longer than PLATFORM_LEASE_RENEW_DEADLINE (%s), which must be longer than %s", cfg.LeaseDuration, cfg.LeaseRenewDeadline, LeaseRetryPeriod*6/5)
 	}
 	if (cfg.AgentStore == "postgres" || cfg.AgentStore == "contract") && cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("PLATFORM_DATABASE_URL is required when PLATFORM_AGENT_STORE is postgres or contract")
@@ -403,6 +419,21 @@ func envOrDefault(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how often a candidate tries for the lease and the leader renews it.
+const LeaseRetryPeriod = 2 * time.Second
+
+func envDuration(key string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", key, err)
+	}
+	return d, nil
 }
 
 func envOrDefaultInt(key string, def int) int {
