@@ -138,6 +138,25 @@ func TestARaiseIsNotCarriedToAReplacedRunnerPod(t *testing.T) {
 	assert.Equal(t, askFor(r, start), runnerPodRequest(t, r))
 }
 
+// TEST_SCENARIO: a peer's start waited for the node and the runner then admitted it, so it boots and holds memory, while its published status still names the wait until its boot completes. A reclaim for another start does not take it: its wake is still on its way, and a boot is no idle machine.
+func TestAReclaimLeavesAPeerTheRunnerBootsAfterItsWait(t *testing.T) {
+	ctx, r, _, _ := aStartBesideMemoryTheControllerDoesNotCount(t)
+	peerVMAgent(t, r, "booting", "4Gi", "20Gi", true)
+	_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, "booting", "application/merge-patch+json",
+		[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}}}`),
+		metav1.PatchOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.backend.UpdateStatus(ctx, "booting", func(s *apiv1.AgentStatus) {
+		setStatusCondition(s, apiv1.ConditionAgentPodReady, false, "PodReady", vmrunner.ReasonAwaitingAllocation, "", 0)
+	}))
+	r.vmAnswers.Store("booting", answerReason(vmrunner.MachineStatus{State: vmrunner.StateStarting, Reason: vmrunner.ReasonAwaitingAllocation}))
+
+	candidates, err := r.reclaimableAgents(ctx, "my-agent", testOwner, true)
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	assert.True(t, candidates[0].booting || candidates[0].holdsNothing, "the admitted boot is not reclaimed")
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: one agent of the owner, a pod granted 1536Mi of a 16Gi pool on a node that resizes in place, and a runner whose own count the test sets: the state a start waiting beside memory the controller does not count begins from.
 func aStartBesideMemoryTheControllerDoesNotCount(t *testing.T) (context.Context, *AgentReconciler, *fakeNode, *apiv1.Agent) {
 	t.Helper()
