@@ -125,6 +125,14 @@ func TestNothingButAnIdleOwnerScalesTheRunnerDown(t *testing.T) {
 			})
 		},
 	}, {
+		name: "an old agent the owner just put to sleep, whose activity stamp the sleep reset to the epoch",
+		agent: func(agent *apiv1.Agent) {
+			agent.CreationTimestamp = metav1.NewTime(time.Now().Add(-30 * 24 * time.Hour))
+			agent.Annotations[annLastActivity] = "1970-01-01T00:00:00Z"
+			agent.Annotations[annMachineDown] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+		},
+		waiting: true,
+	}, {
 		name: "a stalled hand-off, whose release a fresh pod would boot",
 		arrange: func(t *testing.T, r *AgentReconciler, _ *fakeNode) {
 			editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
@@ -490,4 +498,21 @@ func TestARecreatedRunnerIgnoresAnOldFence(t *testing.T) {
 	assert.True(t, ready)
 	_, fenced := r.runnerWakes.Load(testOwner)
 	assert.False(t, fenced)
+}
+
+// TEST_SCENARIO: the idle checker or a hard stop halts an agent whose owner's runner is already at zero. Every machine stopped before the pod went, so the halt is done: it must neither dial a Service with no pod behind it nor fail, which would report a stopped agent as unreachable.
+func TestHaltingAMachineOnAScaledDownRunnerIsAlreadyDone(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	scaleRunnerToZero(t, r)
+	before := len(node.ensures())
+
+	require.NoError(t, r.HaltMachine(ctx, testOwner, agent.Name))
+
+	assert.Len(t, node.ensures(), before, "the halt dialled a runner with no pod")
+	live, err := r.backend.Get(ctx, agent.Name)
+	require.NoError(t, err)
+	assert.NotEmpty(t, live.GetAnnotations()[annMachineDown], "the end of the machine's episode was not stamped")
 }

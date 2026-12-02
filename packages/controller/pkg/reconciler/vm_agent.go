@@ -685,10 +685,21 @@ func (r *AgentReconciler) HaltMachine(ctx context.Context, owner, name string) e
 		return err
 	}
 	if r.config.VM.Runner.HostAddress == "" {
-		if _, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+		dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+		if k8serrors.IsNotFound(err) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("reading the owner's VM runner: %w", err)
+		}
+		// UNIT_BOUNDARY_DESCRIPTION: a runner scaled to zero stopped every machine before its pod went, so the halt is already done; dialling it would fail on a Service with no pod and report a stopped agent as one that cannot be reached.
+		if runnerScaledDown(dep) {
+			if agent.GetAnnotations()[annMachineDown] == "" {
+				down := time.Now().UTC().Format(time.RFC3339Nano)
+				if err := r.patchAgent(ctx, name, map[string]*string{annMachineDown: &down}); err != nil {
+					slog.Warn("stamping the end of a machine's episode", "agent", name, "error", err)
+				}
+			}
+			return nil
 		}
 	}
 	client, err := r.runnerFor(ctx, owner)

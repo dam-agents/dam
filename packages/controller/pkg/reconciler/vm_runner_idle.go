@@ -79,9 +79,12 @@ func (r *AgentReconciler) scaleDownIdleRunner(ctx context.Context, owner string,
 		} else if running {
 			return 0
 		}
+		// UNIT_BOUNDARY_DESCRIPTION: a sleep the owner asks for resets the activity stamp to the epoch so the agent reads idle at once, so the activity stamp alone would date a just-used agent by its creation. The machine's own up and down stamps and the stop request each mark a moment the owner was there, and the newest of them all is when the owner left.
 		activity := agent.CreationTimestamp.Time
-		if last, err := time.Parse(time.RFC3339, agent.Annotations[annLastActivity]); err == nil && last.After(activity) {
-			activity = last
+		for _, key := range []string{annLastActivity, annMachineUp, annMachineDown, annStopRequested} {
+			if at, err := time.Parse(time.RFC3339Nano, agent.Annotations[key]); err == nil && at.After(activity) {
+				activity = at
+			}
 		}
 		if activity.After(newest) {
 			newest = activity
