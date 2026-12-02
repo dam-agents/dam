@@ -61,6 +61,7 @@ Every caller that sends work to an Agent goes through one reachability step in t
 The controller's `Ready` condition is the one answer to "can I call this Agent?".
 That step bumps the Agent's activity in the Agent Store (steps 1 and 2).
 The controller sees the change and starts any Agent with recent activity, its gateway first because the gateway is slower to start (steps 3 to 6).
+Gateway pods prefer the node with the fewest gateways, so a node that cannot start pods holds up fewer wakes.
 Waits on one Agent share one wake, and every successful call bumps the activity again, so any caller keeps the Agent warm.
 
 The wait is bounded, and fails at once on a start that cannot succeed, such as an owner over budget.
