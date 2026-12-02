@@ -990,9 +990,12 @@ monitoring:
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
 # operator charts installed out-of-band first (the cluster:install task). See docs/architecture/observability.md.
-# Keys other than `enabled`/`collector` are forwarded to the clickstack subchart.
+# Keys other than `enabled`/`operatorNamespace`/`collector` are forwarded to the clickstack subchart.
 clickstack:
   enabled: false
+  # Where the ClickHouse and MongoDB operators run (the cluster:install task's
+  # namespace). The stores' NetworkPolicy admits it beside the release namespace.
+  operatorNamespace: clickstack-operators
 
   # Our own OTLP collector (replaces the subchart's OpAMP/token-gated one): static config,
   # no auth, gated by the AuthorizationPolicy in templates/clickstack/.
@@ -1083,6 +1086,16 @@ clickstack:
           resources:
             requests:
               storage: 20Gi
+        settings:
+          # The all-grants `default` user's password, from the Secret in
+          # templates/clickstack/clickhouse-default-user.yaml. Plaintext type, so
+          # the operator also writes it into the pod's clickhouse-client config
+          # and `kubectl exec … clickhouse-client` still logs in.
+          defaultUserPassword:
+            passwordType: password
+            secret:
+              name: '{{ include "clickstack.clickhouse.fullname" . }}-default-user'
+              key: password
 
 # -- Keycloak (OIDC identity provider)
 keycloak:

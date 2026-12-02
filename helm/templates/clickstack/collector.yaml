@@ -57,8 +57,12 @@ spec:
       labels:
         app.kubernetes.io/component: clickstack-collector
         app.kubernetes.io/instance: {{ .Release.Name }}
-      # The collector reads its configuration only at start.
-      {{- $checksums := dict "checksum/config" ((include (print $.Template.BasePath "/clickstack/collector-config.yaml") . | fromYaml).data | toJson | sha256sum) }}
+      # The collector reads its configuration only at start, and the ClickHouse
+      # password arrives through envFrom, which a Secret change doesn't refresh:
+      # a changed configuration or clickstack.clickstack.secrets rolls the pod.
+      {{- $checksums := dict
+            "checksum/config" ((include (print $.Template.BasePath "/clickstack/collector-config.yaml") . | fromYaml).data | toJson | sha256sum)
+            "checksum/clickstack-secrets" (toJson .Values.clickstack.clickstack.secrets | sha256sum) }}
       {{- include "platform.podAnnotations" (dict "root" $ "component" .Values.clickstack.collector "internal" $checksums) | nindent 6 }}
     spec:
       enableServiceLinks: false

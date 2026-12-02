@@ -35,6 +35,7 @@ ClickStack's own collector checks an ingestion key that the UI issues and config
 DAM runs its own collector instead, with a fixed configuration and no key.
 A mesh authorization policy admits only the platform's own namespaces: the release namespace and the agent namespace.
 Telemetry access then follows the same mesh identities as the rest of the platform, with no second token scheme.
+A network policy lets only the release namespace and the stores' operators reach the stores, and the chart generates the store administrator's password.
 
 ### Agent export
 
@@ -114,7 +115,6 @@ Anything per person or per agent stays in the pseudonymous activity log.
 
 A [VM runner](vm-runner.md) sits outside the mesh and cannot push, so the collector scrapes it.
 It serves its metrics on a port apart from the machine API, with no token, and its network policy admits only the collector there.
-It measures machine operations and their latency, restarts, failures, memory, CPU throttling, kills, its image cache and storage.
 Every dimension comes from a closed set, since a runner exists per owner and a machine id would name a person.
 
 A runner also explains a failed boot.
@@ -131,6 +131,7 @@ No alert names a user; an alert about a user's pool says how to find that user's
 ## Guarantees
 
 - The mesh is the only gate to the collector, and it admits only the platform's namespaces.
+- Only the release namespace and their operators reach the stores.
 - With monitoring on, one more port admits any source, and it serves only the VM pool series.
 - An agent's telemetry reaches the collector only through its gateway.
 - A record's trusted agent id always comes from the gateway's stamp, never from the agent.
