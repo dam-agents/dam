@@ -77,6 +77,9 @@ It runs the chart's runner image and copies the release that image carries under
 Runner pods mount the directory read-only, so a guest that escapes into its runner cannot replace a release another owner's runner takes next.
 It runs as root with no capability: root owns every file it copies and prunes, and the image build gives root read access to each of them, and write and search access to each directory.
 A chart upgrade replaces every stager at once, since a stager serves nothing once it has staged, so the new release reaches each node after that node's own image pull.
+The stager runs at the node-critical priority, as the image cache does.
+On a node at its pod limit, its new pod then wins the slot the old one freed.
+If another pod took the slot first, the stager preempts lower-priority pods there, which can be a runner pod.
 
 **The loader** is the runner pod's entrypoint, and travels in the release like the runner it runs.
 It supervises one runner process and runs the release the controller names over the runner's own machine API, with its token: the runner writes the name into the loader's directory in the pod, which the loader reads every second, so a hand-off starts seconds after the call.
