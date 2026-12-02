@@ -58,8 +58,7 @@ export const SECTIONS: SectionEntry[] = [
   {
     section: "channels",
     title: "Channels",
-    description:
-      "Channels let others message this agent.",
+    description: "Channels let others message this agent.",
   },
   {
     section: "chat-forms",
