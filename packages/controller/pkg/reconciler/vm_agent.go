@@ -249,26 +249,10 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		r.vmDiskGrows.Store(name, true)
 	}
 	if r.config.VM.Runner.HostAddress == "" {
-		// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node is admitted against the runner's own count of what its machines commit, which can be above the controller's: a machine warming up counts at the warm-up floor there, and a machine no Agent names any more, one booted by a start that crossed its Agent's delete, counts there and nowhere here. An ask from the lower count is granted and still refused, so the start would wait until a grace reclaims an idle agent, or for ever where nothing idle is left. So while a start waits, what the machines hold is the larger of the two, as the reclaim for it already reads it.
-		// UNIT_BOUNDARY_DESCRIPTION: the starts the runner already boots are in its count and in the demand both, so they are taken out of its count. What the machines hold, as raised, never falls while a start waits: the stepped ask has no hysteresis of its own, and a count that moves by a few MiB across a step would resize the pod on every retry. KNOWN CEILING: a machine that stops while a start waits keeps its room asked for until no start waits; the plain request's own hysteresis then brings it down.
 		switch {
 		case err != nil:
 		case demand.nextStartMiB > 0:
-			if committed, ok := r.runnerCommittedMiB(ctx, owner); ok {
-				booting := demand.bootingWaitMiB
-				if holdsMemory(st.State) && !holdsMemory(r.liveMachine(name).State) && r.waitingForRoom(agent) {
-					booting += r.accountedMemoryMiB(ctx, owner, name)
-				}
-				held := committed - booting
-				if was, ok := r.waitRaises.Load(owner); ok {
-					held = max(held, was.(int))
-				}
-				r.waitRaises.Store(owner, held)
-				if held > demand.heldMiB {
-					demand.memoryMiB += held - demand.heldMiB
-					demand.heldMiB = held
-				}
-			}
+			demand = r.raiseToRunnerCount(ctx, owner, demand)
 		default:
 			r.waitRaises.Delete(owner)
 		}

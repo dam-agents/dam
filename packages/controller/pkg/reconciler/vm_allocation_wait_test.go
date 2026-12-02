@@ -97,10 +97,38 @@ func TestAWaitingStartsAskDoesNotFallWithTheRunnersCount(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.Equal(t, raised, runnerPodRequest(t, r))
 
+	node.mu.Lock()
+	node.usageFails = true
+	node.mu.Unlock()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, raised, runnerPodRequest(t, r), "nor for a read of the runner's count that failed")
+	node.mu.Lock()
+	node.usageFails = false
+	node.mu.Unlock()
+
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Port: 31000, Ready: true})
 	require.NoError(t, r.Reconcile(ctx, agent))
 	_, kept := r.waitRaises.Load(testOwner)
 	assert.False(t, kept, "a pass with no start waiting forgets the raise")
+}
+
+// TEST_SCENARIO: the runner pod the raise was read on is replaced while a start still waits, as a roll or an eviction replaces it. The new pod holds nothing of what the old one counted, so the raise kept for the old pod does not size the new one.
+func TestARaiseIsNotCarriedToAReplacedRunnerPod(t *testing.T) {
+	ctx, r, node, agent := aStartBesideMemoryTheControllerDoesNotCount(t)
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
+	node.usage.Memory.CommittedMiB = 2000
+	require.NoError(t, r.Reconcile(ctx, agent))
+	start := r.accountedMemoryMiB(ctx, testOwner, "my-agent")
+	require.Equal(t, askFor(r, 2000+start), runnerPodRequest(t, r), "precondition: the wait raised the ask")
+
+	require.NoError(t, r.client.CoreV1().Pods("test-agents").Delete(ctx, r.runnerName(testOwner)+"-abc", metav1.DeleteOptions{}))
+	createRunnerPod(t, r,
+		corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1536Mi")}, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")}},
+		corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: vmRunnerComponent, AllocatedResources: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1536Mi")}}}},
+		"pod-2")
+	node.usage.Memory.CommittedMiB = 0
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, askFor(r, start), runnerPodRequest(t, r))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one agent of the owner, a pod granted 1536Mi of a 16Gi pool on a node that resizes in place, and a runner whose own count the test sets: the state a start waiting beside memory the controller does not count begins from.
