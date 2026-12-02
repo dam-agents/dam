@@ -778,6 +778,7 @@ export function createAgentsService(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: where a child Agent's inheritance from the Agent that launched it is recorded at create, before its grants are applied, so a change of the parent's grants made meanwhile already reaches it. */
   inheritance?: {
     record(agentId: string, inheritance: ChildInheritance): Promise<void>;
+    get(agentId: string): Promise<{ parentAgentId: string } | null>;
   };
   /* UNIT_BOUNDARY_DESCRIPTION: the rules a child whose egress is its own starts with, written once it exists. */
   childEgress?: {
@@ -1686,6 +1687,15 @@ export function createAgentsService(deps: {
           message:
             "this install runs every agent as a machine on a VM runner, so a container agent cannot be created; the field that asked for one is refused rather than ignored",
         });
+      /* UNIT_BOUNDARY_DESCRIPTION: sub-agents an Agent creates with its own key go one level deep. Every Agent's key may create them, so the limit is here: a creator that is itself a child, of any kind, is refused before anything is written. */
+      if (
+        input.inheritance?.createdWithKey === true &&
+        (await deps.inheritance?.get(input.inheritance.parentAgentId)) != null
+      )
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "A sub-agent cannot create sub-agents of its own.",
+        });
       let spec: Record<string, unknown>;
       let templateId: string | undefined;
       let templateProviders: readonly string[] | undefined;
@@ -1851,7 +1861,7 @@ export function createAgentsService(deps: {
           for (const id of inherited.asOwner) asOwner.add(id);
         }
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own that reads only itself. A create that names the Connection gets the same, unless the platform's provisioning or a launcher that holds it as its owner says otherwise. A child that keeps in step with its parent's Connections follows the parent instead, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own that reads itself and drives the sub-agents it created. A create that names the Connection gets the same, unless the platform's provisioning or a launcher that holds it as its owner says otherwise. A child that keeps in step with its parent's Connections follows the parent instead, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
       const platform =
         deps.grantProvisioner && input.environmentOf === undefined
           ? await deps.grantProvisioner.platformConnection()

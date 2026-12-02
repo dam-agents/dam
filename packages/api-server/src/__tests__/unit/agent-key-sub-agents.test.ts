@@ -1,10 +1,21 @@
-// TEST_OVERVIEW: an Agent whose own key manages the Agents it created makes sub-agents with it, as `dam agent create` does. A sub-agent is recorded as its creator's child, created with its key, holds only Connections its creator holds and follows the creator's egress, gets no provider or Secret of the owner's that the create does not name, and is swept once it has slept a week at most. The same key deletes only the sub-agents in its reach, and deleting an Agent deletes them with it, as the platform.
+// TEST_OVERVIEW: an Agent whose own key manages the Agents it created makes sub-agents with it, as `dam agent create` does. A sub-agent is recorded as its creator's child, created with its key, holds only Connections its creator holds and follows the creator's egress, gets no provider or Secret of the owner's that the create does not name, and is swept once it has slept a week at most. It runs on its creator's provider unless it names one, and cannot create sub-agents of its own. The same key deletes only the sub-agents in its reach, and deleting an Agent deletes them with it, as the platform. The key the platform issues passes every gate on that path, from its login to the relays that `dam run` and `dam ssh` open, and no gate to any other Agent.
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("jose", () => ({
+  createRemoteJWKSet: () => Object.assign(() => ({}), { reload: vi.fn() }),
+  jwtVerify: vi.fn(),
+}));
 import type { AccessEntry, ApiContext, UserIdentity } from "api-server-api";
 import { narrowestReach } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
+import { createAuth } from "../../apps/api-server/admission/auth.js";
+import { createRelayAdmission } from "../../apps/api-server/agent-proxies/upgrade.js";
+import { createAgentsService } from "../../modules/agents/services/agents-service.js";
+import type { ApiKeyRow } from "../../modules/api-keys/domain/types.js";
+import { agentKeyAccess } from "../../modules/api-keys/services/agent-key-issuer.js";
+import { createApiKeyValidator } from "../../modules/api-keys/services/api-key-validator.js";
 import {
   createSubAgentCascade,
   SUB_AGENT_CASCADE_ACTOR,
@@ -23,6 +34,7 @@ const KEY_OF_CREATOR_OF_SUB_AGENT_1: AccessEntry[] = [
 function calling(
   access: AccessEntry[] | null,
   fields: Partial<UserIdentity> = {},
+  identity?: UserIdentity,
 ) {
   const create = vi.fn(async (input: { name: string }) =>
     parseInfraAgent({
@@ -44,7 +56,10 @@ function calling(
         getAgentConnections: async (agentId: string) => ({
           connections:
             agentId === "bot"
-              ? [{ connectionId: "github" }, { connectionId: "anthropic" }]
+              ? ["github", "openai", "anthropic"].map((id) => ({
+                  connectionId: id,
+                  connection: { templateId: id },
+                }))
               : [],
         }),
       },
@@ -53,22 +68,24 @@ function calling(
     return ctx;
   };
   const caller = appRouter.createCaller(
-    contextOf({
-      sub: OWNER,
-      preferredUsername: OWNER,
-      scopes: access === null ? ["agents:read", "agents:manage"] : [],
-      agentIds: access === null ? "*" : narrowestReach(access),
-      ...(access === null ? {} : { access }),
-      keyId: "key-1",
-      actingAgent: "bot",
-      ...fields,
-    }),
+    contextOf(
+      identity ?? {
+        sub: OWNER,
+        preferredUsername: OWNER,
+        scopes: access === null ? ["agents:read", "agents:manage"] : [],
+        agentIds: access === null ? "*" : narrowestReach(access),
+        ...(access === null ? {} : { access }),
+        keyId: "key-1",
+        actingAgent: "bot",
+        ...fields,
+      },
+    ),
   );
   return { caller, create, remove };
 }
 
 describe("a sub-agent an Agent creates with its own key", () => {
-  // TEST_SCENARIO: the creator asks for a sub-agent holding a Connection it holds, with its provider, for two weeks. The sub-agent is created as the creator's child: Connections a subset of the creator's, egress the creator's, no provider picked for it, and swept once it has slept a week.
+  // TEST_SCENARIO: the creator asks for a sub-agent holding a Connection it holds, with its provider, for two weeks. The sub-agent is created as the creator's child: Connections a subset of the creator's, egress the creator's and no rules of its own, the provider it named, and swept once it has slept a week.
   it("belongs to its creator, with no more than the creator holds", async () => {
     const { caller, create } = calling(KEY_OF_CREATOR_OF_SUB_AGENT_1);
     await caller.agents.create({
@@ -88,9 +105,26 @@ describe("a sub-agent an Agent creates with its own key", () => {
           createdWithKey: true,
         },
         noDefaultProvider: true,
+        egressPreset: "none",
         sweepable: true,
         lifetimeMs: WEEK,
       }),
+    );
+  });
+
+  // TEST_SCENARIO: the create names no provider, so the sub-agent runs on its creator's: the first of the creator's providers in the order of the harness the sub-agent starts on, which a Connection that is no provider never is. The owner's own default provider is not picked for it.
+  it("runs on its creator's provider when it names none", async () => {
+    const { caller, create } = calling(KEY_OF_CREATOR_OF_SUB_AGENT_1);
+    await caller.agents.create({ name: "sub-agent", harness: "claude-code" });
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        providerConnectionId: "anthropic",
+        noDefaultProvider: true,
+      }),
+    );
+    await caller.agents.create({ name: "sub-agent", harness: "codex" });
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ providerConnectionId: "openai" }),
     );
   });
 
@@ -113,7 +147,7 @@ describe("a sub-agent an Agent creates with its own key", () => {
   // TEST_SCENARIO: the create names a Connection, a provider or a Secret the creator does not hold. Each is refused before anything is created.
   it.each([
     { label: "a Connection", input: { connectionIds: ["slack"] } },
-    { label: "a provider", input: { providerConnectionId: "openai" } },
+    { label: "a provider", input: { providerConnectionId: "bedrock" } },
     { label: "a Secret", input: { secretRef: "mine" } },
   ])("is refused $label the creator does not hold", async ({ input }) => {
     const { caller, create } = calling(KEY_OF_CREATOR_OF_SUB_AGENT_1);
@@ -145,6 +179,132 @@ describe("a sub-agent an Agent creates with its own key", () => {
       name: "plain",
       lifetimeMs: 2 * WEEK,
     });
+  });
+});
+
+async function botsIssuedKeyLoggedIn(created: string[]): Promise<UserIdentity> {
+  const row: ApiKeyRow = {
+    id: "key-1",
+    ownerSub: OWNER,
+    name: "bot's key",
+    hash: "pk_token",
+    scopes: [],
+    agentIds: [],
+    agentId: "bot",
+    access: agentKeyAccess(),
+    expiresAt: null,
+    createdAt: new Date(0),
+    lastUsedAt: null,
+    revokedAt: null,
+  };
+  const { user } = await createAuth(
+    { issuers: ["http://kc/realms/platform"], jwksUrl: "http://kc/jwks" },
+    {
+      verifyApiKey: createApiKeyValidator({
+        hashToken: (token) => token,
+        findByHash: async () => row,
+        touchLastUsed: async () => {},
+        createdBy: async (id) => (id === "bot" ? created : []),
+      }),
+      verifyOwnerActive: async () => "active",
+    },
+  ).verify("pk_token");
+  return user;
+}
+
+function relayTo(user: UserIdentity) {
+  const admission = createRelayAdmission({
+    authenticate: async () => ({
+      ok: true,
+      principal: { user, azp: "", roles: [] },
+    }),
+    standingOf: async () => ({ role: "owner" }) as never,
+    editorSockets: { track: () => {}, close: () => {} },
+    isTermsAccepted: async () => true,
+    surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
+  });
+  return async (agentId: string, kind: "acp" | "ssh") =>
+    (
+      await admission(
+        { headers: {}, socket: {} } as never,
+        new URL(`http://x/api/agents/${agentId}/${kind}?token=pk_token`),
+        agentId,
+        kind === "acp"
+          ? { kind: "acp", permission: "sessions" }
+          : { kind: "ssh", permission: "terminal" },
+      )
+    ).ok;
+}
+
+describe("the key the platform issues to an Agent, from login to the gates", () => {
+  // TEST_SCENARIO: an Agent with no sub-agent yet runs `dam agent create` with its own key, as the platform stores and resolves it. The create passes the gate and makes a sub-agent of the Agent.
+  it("creates its first sub-agent", async () => {
+    const { caller, create } = calling(
+      null,
+      {},
+      await botsIssuedKeyLoggedIn([]),
+    );
+    await caller.agents.create({ name: "sub-agent" });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inheritance: expect.objectContaining({
+          parentAgentId: "bot",
+          createdWithKey: true,
+        }),
+      }),
+    );
+  });
+
+  // TEST_SCENARIO: once the sub-agent exists the same stored key reaches it on its next request. `dam run` and `dam ssh` open their relays to it, and `dam agent delete` removes it. The key opens no relay to its own Agent or to another of its owner's Agents, and deletes neither.
+  it("runs, enters and deletes that sub-agent, and nothing else", async () => {
+    const user = await botsIssuedKeyLoggedIn(["sub-agent-1"]);
+    const relay = relayTo(user);
+    expect(await relay("sub-agent-1", "acp")).toBe(true);
+    expect(await relay("sub-agent-1", "ssh")).toBe(true);
+    for (const id of ["bot", "other"]) {
+      expect(await relay(id, "acp")).toBe(false);
+      expect(await relay(id, "ssh")).toBe(false);
+    }
+    const { caller, remove } = calling(null, {}, user);
+    await caller.agents.delete({ id: "sub-agent-1" });
+    expect(remove).toHaveBeenCalledWith("sub-agent-1");
+    for (const id of ["bot", "other"])
+      await expect(caller.agents.delete({ id })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    expect(remove).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a sub-agent that tries to create its own", () => {
+  // TEST_SCENARIO: every Agent's key may create sub-agents, so the one-level limit is in the create: a creator that is itself a child of another Agent is refused before anything is written.
+  it("is refused, one level deep", async () => {
+    const persist = vi.fn();
+    const agents = createAgentsService({
+      owner: OWNER,
+      repo: { create: persist },
+      cleanupHooks: [],
+      inheritance: {
+        record: async () => {},
+        get: async (id: string) =>
+          id === "sub-agent-1" ? { parentAgentId: "bot" } : null,
+      },
+    } as unknown as Parameters<typeof createAgentsService>[0]);
+    await expect(
+      agents.create({
+        name: "deeper",
+        inheritance: {
+          parentAgentId: "sub-agent-1",
+          connectionsFrom: "subset",
+          egressFrom: "parent",
+          createdWithKey: true,
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "A sub-agent cannot create sub-agents of its own.",
+    });
+    expect(persist).not.toHaveBeenCalled();
   });
 });
 

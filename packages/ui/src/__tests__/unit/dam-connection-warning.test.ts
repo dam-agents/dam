@@ -248,7 +248,7 @@ describe("the confirmation before the grant", () => {
     act(() => useStore.getState().closeDialog(false));
   });
 
-  // TEST_SCENARIO: the platform Connection is added to an Agent with no editors and no shared chat. The Agent gets it as itself, with a key that reads only itself, so nothing of the owner's is given away and the grant asks nothing; another Connection asks nothing either, as before.
+  // TEST_SCENARIO: the platform Connection is added to an Agent with no editors and no shared chat. The Agent gets it as itself, with a key that reaches only itself and its own sub-agents, so nothing of the owner's is given away and the grant asks nothing; another Connection asks nothing either, as before.
   it("asks nothing before adding the platform Connection, or any other, with no audience", () => {
     render(createElement(GrantProbe, { connection: DAM }));
     expect(dialogText()).toBeNull();

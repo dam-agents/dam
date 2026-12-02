@@ -15,7 +15,11 @@ import {
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 
-import { createAuth } from "../../apps/api-server/admission/auth.js";
+import {
+  createAuth,
+  operatesAgent,
+  operatesAgents,
+} from "../../apps/api-server/admission/auth.js";
 import type {
   ApiKeyRow,
   NewApiKey,
@@ -67,12 +71,13 @@ function service(owned?: string[]) {
 }
 
 describe("the key the platform issues to an Agent", () => {
-  // TEST_SCENARIO: an Agent's key reads its Agent and the agents it created, by relation, so a sub-agent created later is in reach without a new key. The owner's key list shows the agents those relations name now.
-  it("reads its agent and its sub-agents, shown by id in the key list", async () => {
+  // TEST_SCENARIO: an Agent's key reads its Agent, and operates and manages the sub-agents it created, by relation, so a sub-agent created later is in reach without a new key. The owner's key list shows the agents those relations name now.
+  it("reads its agent and drives its sub-agents, shown by id in the key list", async () => {
     const access = agentKeyAccess();
     expect(access).toEqual([
       { area: "agents", action: "read", reach: "self" },
-      { area: "agents", action: "read", reach: "created" },
+      { area: "agents", action: "operate", reach: "created" },
+      { area: "agents", action: "manage", reach: "created" },
     ]);
     const row = rowOf({
       id: "key-1",
@@ -91,7 +96,8 @@ describe("the key the platform issues to an Agent", () => {
     });
     expect((await view.list())[0]?.access).toEqual([
       { area: "agents", action: "read", reach: ["bot"] },
-      { area: "agents", action: "read", reach: ["sub-agent-1"] },
+      { area: "agents", action: "operate", reach: ["sub-agent-1"] },
+      { area: "agents", action: "manage", reach: ["sub-agent-1"] },
     ]);
   });
 });
@@ -209,22 +215,39 @@ describe("the caller a key with entries becomes", () => {
     expect(narrowestReach([])).toEqual([]);
   });
 
-  // TEST_SCENARIO: an Agent's key, stored with the reaches `self` and `created`, logs in after its Agent created two sub-agents. The caller reads the Agent and both sub-agents, by the ids the reaches name now.
-  it("names the agent and the agents it created", async () => {
-    const stored: StoredAccessEntry[] = [
-      { area: "agents", action: "read", reach: "self" },
-      { area: "agents", action: "read", reach: "created" },
-    ];
-    const { user } = await login(stored, {
+  // TEST_SCENARIO: an Agent's key, as the platform issues it, logs in after its Agent created two sub-agents. The caller reads the Agent, and operates and manages both sub-agents, by the ids the reaches name now. Outside a named need it is bound to the sub-agents, the reach every action shares. The relays to an Agent let it into a sub-agent, and into neither itself nor any other Agent.
+  it("names the agent and the sub-agents it created", async () => {
+    const { user } = await login(agentKeyAccess(), {
       agentId: "bot",
       created: ["sub-agent-1", "sub-agent-2"],
     });
+    const created = ["sub-agent-1", "sub-agent-2"];
     expect(user.access).toEqual([
       { area: "agents", action: "read", reach: ["bot"] },
-      { area: "agents", action: "read", reach: ["sub-agent-1", "sub-agent-2"] },
+      { area: "agents", action: "operate", reach: created },
+      { area: "agents", action: "manage", reach: created },
     ]);
-    expect(user.agentIds).toEqual(["bot", "sub-agent-1", "sub-agent-2"]);
+    expect(user.agentIds).toEqual(created);
     expect(user.actingAgent).toBe("bot");
+    expect(operatesAgent(user, "sub-agent-1")).toBe(true);
+    expect(operatesAgent(user, "bot")).toBe(false);
+    expect(operatesAgent(user, "other")).toBe(false);
+  });
+
+  // TEST_SCENARIO: the same key before its Agent created anything. It reads its Agent, is bound to no Agent elsewhere, and still holds the manage entry its first create needs.
+  it("reaches only its agent before it created any", async () => {
+    const { user } = await login(agentKeyAccess(), {
+      agentId: "bot",
+      created: [],
+    });
+    expect(user.agentIds).toEqual([]);
+    expect(user.access).toEqual([
+      { area: "agents", action: "read", reach: ["bot"] },
+      { area: "agents", action: "operate", reach: [] },
+      { area: "agents", action: "manage", reach: [] },
+    ]);
+    expect(operatesAgents(user)).toBe(true);
+    expect(operatesAgent(user, "bot")).toBe(false);
   });
 
   // TEST_SCENARIO: a key made of scopes logs in as before: no entries on the caller, and the binding the key was given.

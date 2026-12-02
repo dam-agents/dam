@@ -1,4 +1,6 @@
 // TEST_OVERVIEW: An API key can belong to an Agent. A call made with such a key is that Agent's call: the login names the Agent as the caller, and the security log names it. The key ends when the Agent is deleted. A key that belongs to nobody behaves as before. Only the platform issues such a key, bound to its Agent with the read scope alone; no person creates one.
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("jose", () => ({
@@ -15,7 +17,10 @@ import { createRelayAdmission } from "../../apps/api-server/agent-proxies/upgrad
 import { configureLogger } from "../../core/logger.js";
 import type { ApiKeyRow } from "../../modules/api-keys/domain/types.js";
 import { createAgentKeysCleanup } from "../../modules/api-keys/services/agent-keys-cleanup.js";
-import { createAgentKeyIssuer } from "../../modules/api-keys/services/agent-key-issuer.js";
+import {
+  agentKeyAccess,
+  createAgentKeyIssuer,
+} from "../../modules/api-keys/services/agent-key-issuer.js";
 import type { NewApiKey } from "../../modules/api-keys/domain/types.js";
 import { createApiKeyValidator } from "../../modules/api-keys/services/api-key-validator.js";
 
@@ -181,8 +186,8 @@ describe("issuing a key that belongs to an Agent", () => {
     return { issue, rows, revoked };
   }
 
-  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent and holds access entries that read that Agent and the agents it created, and nothing else, so an Agent that holds it can neither reach another Agent nor change anything. It carries no scopes and an empty binding, so a server that reads only those gives it nothing.
-  it("issues a key that reads the Agent and its sub-agents alone", async () => {
+  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent and holds access entries that read that Agent, and operate and manage the sub-agents it created, and nothing else, so an Agent that holds it can neither reach another of its owner's Agents nor change itself. It carries no scopes and an empty binding, so a server that reads only those gives it nothing.
+  it("issues a key that reads the Agent and drives its sub-agents alone", async () => {
     const { issue, rows } = issuer();
     const issued = await issue.issue({
       ownerSub: OWNER,
@@ -200,10 +205,24 @@ describe("issuing a key that belongs to an Agent", () => {
       scopes: [],
       access: [
         { area: "agents", action: "read", reach: "self" },
-        { area: "agents", action: "read", reach: "created" },
+        { area: "agents", action: "operate", reach: "created" },
+        { area: "agents", action: "manage", reach: "created" },
       ],
       expiresAt: null,
     });
+  });
+
+  // TEST_SCENARIO: a key keeps the entries it was issued with, so when the issuer's entries change, a migration gives them to the keys already issued. The newest such migration writes exactly what the issuer writes; when this fails, add a migration that rewrites the issued keys and name it here.
+  it("writes what the migration gave the keys issued before", () => {
+    const sql = readFileSync(
+      new URL(
+        "../../../../db/drizzle/0177_agent_keys_drive_sub_agents.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const written = /SET "access" = '(.*)'::jsonb/.exec(sql)?.[1];
+    expect(JSON.parse(written ?? "null")).toEqual(agentKeyAccess());
   });
 
   // TEST_SCENARIO: a key is an Agent's identity only for that Agent's owner. An Agent of someone else, or one that is gone, gets no key and nothing is written.

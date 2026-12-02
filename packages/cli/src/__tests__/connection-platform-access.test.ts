@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: How one Agent calls the platform, set as the Agent's own scope on its grant of the platform's own connection. With --agent the scope command shows it; --as-itself gives the Agent a key of its own, with which it can read itself and change nothing, and --as-owner gives it its owner's access again. The flags apply to that one connection and one Agent, and what the server stored is what the command reports.
+// TEST_OVERVIEW: How one Agent calls the platform, set as the Agent's own scope on its grant of the platform's own connection. With --agent the scope command shows it; --as-itself gives the Agent a key of its own, with which it can read itself and drive sub-agents of its own, and --as-owner gives it its owner's access again. The flags apply to that one connection and one Agent, and what the server stored is what the command reports.
 import { DAM_TEMPLATE_ID, type GrantScope } from "api-server-api";
 
 const OWN_SCOPE: GrantScope = { kind: "platform", reach: "own" };
@@ -87,7 +87,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       scope: OWN_SCOPE,
     });
     expect(out).toBe(
-      "✓ Set dam (conn-dam): helper acts as itself, with a key of its own: it can read itself and change nothing\n",
+      "✓ Set dam (conn-dam): helper acts as itself, with a key of its own: it can read itself and create, run and remove sub-agents of its own, and change nothing else\n",
     );
   });
 
