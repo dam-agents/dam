@@ -40,7 +40,8 @@ Matters of taste, values only the user knows and risky choices stay empty.
 
 When a turn ends, the agent-runtime checks the reply to every prompt that announced the capabilities.
 It uses the same code the chat draws the blocks with.
-The chat draws each text part of the reply on its own: a tool call, a thought or an image between two texts, or a new message id, starts a new part.
+The chat draws each text part of the reply on its own.
+A tool call, a thought or an image between two texts, or a new message id, starts a new part.
 So a block that one part opens and a later part closes fails the check.
 A reply that fails goes back to the Agent without the user acting.
 The runtime sends the Session a new prompt that lists the problems and asks for the whole reply again.
