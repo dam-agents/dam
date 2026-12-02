@@ -217,8 +217,8 @@ func LoadFromEnv() (*Config, error) {
 	if cfg.LeaseRenewDeadline, err = envDuration("PLATFORM_LEASE_RENEW_DEADLINE", 20*time.Second); err != nil {
 		return nil, err
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: the leader election's own rules, with the controller's two-second retry period: refused here so the error names the settings rather than a panic at the first election.
-	if cfg.LeaseDuration <= cfg.LeaseRenewDeadline || cfg.LeaseRenewDeadline <= LeaseRetryPeriod*6/5 {
+	// UNIT_BOUNDARY_DESCRIPTION: the leader election's own rules, with the controller's two-second retry period: refused here so the error names the settings rather than a panic at the first election. The lease records its duration in whole seconds, so that is what has to outlast the renew deadline.
+	if cfg.LeaseDuration.Truncate(time.Second) <= cfg.LeaseRenewDeadline || cfg.LeaseRenewDeadline <= LeaseRetryPeriod*6/5 {
 		return nil, fmt.Errorf("PLATFORM_LEASE_DURATION (%s) must be longer than PLATFORM_LEASE_RENEW_DEADLINE (%s), which must be longer than %s", cfg.LeaseDuration, cfg.LeaseRenewDeadline, LeaseRetryPeriod*6/5)
 	}
 	if (cfg.AgentStore == "postgres" || cfg.AgentStore == "contract") && cfg.DatabaseURL == "" {

@@ -148,8 +148,10 @@ func main() {
 		})
 	}
 
-	// UNIT_BOUNDARY_DESCRIPTION: the lease is renewed through a client of its own, whose rate limiter no backlog of reconciles can hold a renewal behind.
-	leaseClient, err := kubernetes.NewForConfig(restCfg)
+	// UNIT_BOUNDARY_DESCRIPTION: the lease is renewed through a client of its own, whose rate limiter no backlog of reconciles can hold a renewal behind. Each call on it gives up within half the gap between the renew deadline and the lease's end: a leader that failed to renew still tries to release the lease, with one more call, before its workers stop, and that call must end before another candidate may take the lease.
+	leaseCfg := rest.CopyConfig(restCfg)
+	leaseCfg.Timeout = (cfg.LeaseDuration - cfg.LeaseRenewDeadline) / 2
+	leaseClient, err := kubernetes.NewForConfig(leaseCfg)
 	if err != nil {
 		slog.Error("creating the lease client", "error", err)
 		os.Exit(1)

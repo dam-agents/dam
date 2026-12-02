@@ -55,6 +55,7 @@ func TestLoadFromEnv_LeaseTimings(t *testing.T) {
 
 	for _, bad := range []map[string]string{
 		{"PLATFORM_LEASE_DURATION": "20s", "PLATFORM_LEASE_RENEW_DEADLINE": "20s"},
+		{"PLATFORM_LEASE_DURATION": "20.5s", "PLATFORM_LEASE_RENEW_DEADLINE": "20.4s"},
 		{"PLATFORM_LEASE_RENEW_DEADLINE": "2s"},
 		{"PLATFORM_LEASE_DURATION": "thirty"},
 	} {
