@@ -61,12 +61,15 @@ interface FilePart {
   size?: number;
 }
 
-interface UploadedFilePart extends FilePart {
-  data: string;
+interface StagedFilePart {
+  kind: "file";
+  name: string;
+  mimeType: string;
+  file: File;
   size: number;
 }
 
-export type Attachment = ImagePart | UploadedFilePart;
+export type Attachment = ImagePart | StagedFilePart;
 
 export interface RetryPayload {
   text: string;

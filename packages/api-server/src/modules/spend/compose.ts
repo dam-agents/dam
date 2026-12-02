@@ -14,9 +14,11 @@ import { loadAnthropicPriceTable } from "./infrastructure/anthropic-price-table.
 import { createRedisCallStates } from "./infrastructure/call-states.js";
 import { createRedisDayCounters } from "./infrastructure/day-counters.js";
 import {
+  dollarsToMicros,
   operatorPrices,
   type OperatorPriceInput,
 } from "./infrastructure/operator-prices.js";
+import { PLATFORM_SEARCH_CONNECTION } from "./domain/ledger.js";
 import { createLastKnownNames } from "./infrastructure/last-known-names.js";
 import { createOtelPriceMetrics } from "./infrastructure/price-metrics.js";
 import {
@@ -109,11 +111,15 @@ export interface SpendSystem {
   ceilingsForOperator: SpendCeilingsForOperator;
 }
 
+const PLATFORM_SEARCH_NAME = "Web search";
+
 export function composeSpendSystem(deps: {
   db: Db;
   redis: Redis;
   meter: Meter;
   priceOverrides: readonly OperatorPriceInput[];
+  /* UNIT_BOUNDARY_DESCRIPTION: the install's price of one platform search, in dollars. */
+  platformSearchDollars: number;
   owners: AgentOwners;
   payers: AgentPayers;
   questions: SpendQuestions & SpendQuestionCloser;
@@ -184,6 +190,7 @@ export function composeSpendSystem(deps: {
     sessions: deps.sessions,
     metrics,
     prices,
+    platformSearchMicros: dollarsToMicros(deps.platformSearchDollars),
   });
   return {
     ingest,
@@ -269,7 +276,11 @@ export function composeSpendSystem(deps: {
         sessions: deps.sessions,
         subAgents: deps.subAgents,
         meteringStart,
-        connectionNames: () => deps.connectionNames.namesOf(owner.ownerSub),
+        connectionNames: async () =>
+          new Map([
+            ...(await deps.connectionNames.namesOf(owner.ownerSub)),
+            [PLATFORM_SEARCH_CONNECTION, PLATFORM_SEARCH_NAME],
+          ]),
         liveAgentNames: () => deps.agentNames.namesOf(owner.ownerSub),
         lastKnownNames: (agentIds) =>
           lastKnownNames.namesOf(owner.ownerSub, agentIds),

@@ -1,0 +1,134 @@
+{
+  "title": "GitHub parents and the Connections made from them",
+  "desc": "A GitHub sign-in and a GitHub App installation each hold a credential that no Agent holds. An owner makes Connections from them, each with its own scope and its own token, and grants those Connections to Agents.",
+  "zones": [
+    {
+      "label": "Parents \u00b7 no Agent holds them",
+      "col": 0,
+      "row": [
+        0,
+        2
+      ]
+    },
+    {
+      "label": "Connections an Agent holds",
+      "col": 1,
+      "row": [
+        0,
+        2
+      ]
+    }
+  ],
+  "nodes": {
+    "signin": {
+      "col": 0,
+      "row": [
+        0,
+        1
+      ],
+      "kind": "boundary",
+      "title": "GitHub sign-in",
+      "text": [
+        "User token",
+        "and refresh token"
+      ],
+      "code": "packages/api-server/src/modules/connections/services/github-children.ts#export async function rederiveGitHubChildren("
+    },
+    "install": {
+      "col": 0,
+      "row": 2,
+      "kind": "boundary",
+      "title": "App installation",
+      "text": "Private key",
+      "code": "packages/api-server/src/modules/connections/services/github-app.ts#export async function mintGitHubAppToken("
+    },
+    "read": {
+      "col": 1,
+      "row": 0,
+      "kind": "boundary",
+      "title": "Connection",
+      "text": "One account, read only",
+      "code": "packages/api-server/src/modules/connections/domain/github-parent.ts#export function childScopeOf("
+    },
+    "full": {
+      "col": 1,
+      "row": 1,
+      "kind": "boundary",
+      "title": "Connection",
+      "text": "Full access, on purpose",
+      "code": "packages/api-server/src/modules/connections/domain/github-parent.ts#export function childScopeOf("
+    },
+    "repos": {
+      "col": 1,
+      "row": 2,
+      "kind": "boundary",
+      "title": "Connection",
+      "text": "Some repositories",
+      "code": "packages/api-server/src/modules/connections/domain/github-parent.ts#export function childScopeOf("
+    },
+    "a": {
+      "col": 2,
+      "row": 0,
+      "kind": "workspace",
+      "title": "Agent A",
+      "code": "packages/agent-runtime"
+    },
+    "b": {
+      "col": 2,
+      "row": [
+        1,
+        2
+      ],
+      "kind": "workspace",
+      "title": "Agent B",
+      "code": "packages/agent-runtime"
+    }
+  },
+  "edges": [
+    {
+      "from": "signin",
+      "to": "read",
+      "label": "scoped token",
+      "code": "packages/api-server/src/modules/connections/services/github-children.ts#export async function childUserToken("
+    },
+    {
+      "from": "signin",
+      "to": "full",
+      "code": "packages/api-server/src/modules/connections/services/github-children.ts#export async function childUserToken("
+    },
+    {
+      "from": "install",
+      "to": "repos",
+      "label": "minted token",
+      "code": "packages/api-server/src/modules/connections/services/github-app.ts#export async function mintGitHubAppToken("
+    },
+    {
+      "from": "read",
+      "to": "a",
+      "label": "grant",
+      "code": "packages/api-server/src/modules/connections/domain/github-parent.ts#export function isGrantable("
+    },
+    {
+      "from": "full",
+      "to": "b",
+      "label": "grant",
+      "code": "packages/api-server/src/modules/connections/domain/github-parent.ts#export function isGrantable("
+    },
+    {
+      "from": "repos",
+      "to": "b",
+      "label": "grant",
+      "code": "packages/api-server/src/modules/connections/domain/github-parent.ts#export function isGrantable("
+    }
+  ],
+  "legend": [
+    {
+      "kind": "boundary",
+      "label": "Holds a credential"
+    },
+    {
+      "kind": "workspace",
+      "label": "Agent"
+    }
+  ]
+}

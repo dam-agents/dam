@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 804 497" width="804" height="497" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">A start the owner's memory cannot fit</title><desc id="d">A wake writes a new activity stamp to the Agent Store, and the controller asks the owner's VM runner for the machine. The runner refuses it for the owner's memory. When the owner's unattended idle agents hold enough memory, the controller hibernates them and the start is retried. Otherwise the controller parks the Agent as OverBudget with its own sentence, which the api-server shows, and retries until room frees.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="804" height="497" rx="14" fill="#f9f9f7"/>
+<path d="M88.81 68 V489" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M275.53 68 V489" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M460.73 68 V489" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M679.76 68 V489" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="109.63" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="50" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<rect x="213.52" y="24" width="124.03" height="44" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="229.52" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent Store</text>
+<rect x="407.28" y="24" width="106.9" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="423.28" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">controller</text>
+<rect x="589.63" y="24" width="180.25" height="44" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="605.63" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Owner's VM runner</text>
+<rect x="24" y="224" width="755.88" height="251" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="242" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">IDLE AGENTS COVER THE SHORTFALL</text>
+<path d="M24 326 H779.88" stroke="#b4b3a8" stroke-dasharray="4 4"/>
+<text x="36" y="344" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">THEY DO NOT</text>
+<path d="M88.81 108 H274.53" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="120.82" cy="96" r="9" fill="#52514e"/><text x="120.82" y="99.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">1</text>
+<text x="194.17" y="100" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">wake: activity stamp</text>
+<path d="M275.53 142 H459.73" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="330.12" cy="130" r="9" fill="#52514e"/><text x="330.12" y="133.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">2</text>
+<text x="380.13" y="134" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">change feed</text>
+<path d="M460.73 176 H678.76" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="517.56" cy="164" r="9" fill="#52514e"/><text x="517.56" y="167.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">3</text>
+<text x="582.24" y="168" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">start the machine</text>
+<path d="M679.76 210 H461.73" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="494.46" cy="198" r="9" fill="#52514e"/><text x="494.46" y="201.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">4</text>
+<text x="582.24" y="202" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">refused: owner's memory</text>
+<path d="M460.73 274 H678.76" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="507.23" cy="262" r="9" fill="#52514e"/><text x="507.23" y="265.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">5</text>
+<text x="582.24" y="266" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">hibernate idle agents</text>
+<path d="M460.73 308 H678.76" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="500.22" cy="296" r="9" fill="#52514e"/><text x="500.22" y="299.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">6</text>
+<text x="582.24" y="300" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">start the machine again</text>
+<path d="M460.73 372 H276.53" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="307.45" cy="360" r="9" fill="#52514e"/><text x="307.45" y="363.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">7</text>
+<text x="380.13" y="364" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">parked: OverBudget</text>
+<text x="368.13" y="387" font-size="11" text-anchor="middle" fill="#5c5b57">the controller's sentence</text>
+<path d="M275.53 421 H89.81" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="122.83" cy="409" r="9" fill="#52514e"/><text x="122.83" y="412.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">8</text>
+<text x="194.17" y="413" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">shown to the owner</text>
+<path d="M460.73 455 H678.76" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="506.9" cy="443" r="9" fill="#52514e"/><text x="506.9" y="446.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">9</text>
+<text x="582.24" y="447" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">retry until room frees</text>
+</svg>

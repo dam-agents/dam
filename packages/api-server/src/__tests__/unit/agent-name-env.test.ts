@@ -21,6 +21,7 @@ function unused<T extends object>(fields: Partial<T> = {}): T {
 const builtin = createBuiltinContributions({
   harnessServerUrl: "http://harness:4001",
   telemetryEnv: () => [],
+  platformWebSearch: false,
 });
 
 const envOf = (agentName: string | null) =>

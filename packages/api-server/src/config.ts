@@ -18,6 +18,7 @@ import { getLogger } from "./core/logger.js";
 import { durationToMinutesStrict } from "./duration.js";
 
 const DEFAULT_DELIVERY_CONCURRENCY = 256;
+const DEFAULT_WEB_SEARCH_PRICE_DOLLARS = 0.008;
 
 const adminAppSlugSchema = z
   .string()
@@ -317,6 +318,11 @@ const configSchema = z.object({
   slackAppTokenRotation: z.coerce.boolean().default(false),
   telegramBotToken: z.string().nullable().default(null),
   imgbbApiKey: z.string().nullable().default(null),
+  webSearchApiKey: z
+    .string()
+    .nullable()
+    .default(null)
+    .transform((v) => (v == null || v === "" ? null : v)),
   telegramBotUsername: z.string().nullable().default(null),
   e2eEnabled: z.coerce.boolean().default(false),
   // UNIT_BOUNDARY_DESCRIPTION: the pool each owner's VM runner is created at, as the chart sizes it, read before any runner exists to ask. The storage is the claim every machine disk shares; a memory the install does not set leaves the runner sized by the owner's UserBudget alone, whose own absence refuses nothing. The vCPUs every machine gets are 0 when the chart does not say.
@@ -388,6 +394,12 @@ const configSchema = z.object({
   uiRoot: z.string().default("./ui"),
   harnesses: harnessesSchema,
   spendPriceOverrides: spendPriceOverridesSchema,
+  // UNIT_BOUNDARY_DESCRIPTION: the dollars one platform search is written to spend at. The default is the search provider's public price of one basic search, the same number the chart's `apiServer.webSearch.pricePerSearch` defaults to.
+  webSearchPricePerSearch: z.coerce
+    .number()
+    .finite()
+    .nonnegative()
+    .default(DEFAULT_WEB_SEARCH_PRICE_DOLLARS),
   spendDefaultUserCeilingMicros: spendCeilingUsdTextSchema
     .nullable()
     .default(null),
@@ -543,6 +555,7 @@ export function loadConfig(): Config {
     slackAppTokenRotation: process.env.SLACK_APP_TOKEN_ROTATION,
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,
     imgbbApiKey: process.env.IMGBB_API_KEY,
+    webSearchApiKey: process.env.WEB_SEARCH_API_KEY,
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME,
     e2eEnabled: process.env.E2E_ENABLED,
     vmPoolStorage: process.env.VM_POOL_STORAGE,
@@ -626,6 +639,7 @@ export function loadConfig(): Config {
     uiRoot: process.env.UI_ROOT,
     harnesses: process.env.HARNESSES,
     spendPriceOverrides: process.env.SPEND_PRICE_OVERRIDES,
+    webSearchPricePerSearch: process.env.WEB_SEARCH_PRICE_PER_SEARCH,
     spendDefaultUserCeilingMicros: process.env.SPEND_DEFAULT_USER_CEILING_USD,
     starterKitsCatalogs: process.env.STARTER_KITS_CATALOGS,
     githubEnterpriseHost: process.env.GITHUB_ENTERPRISE_HOST,

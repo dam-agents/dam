@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 930 348" width="930" height="348" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">An Environment and who reaches it</title><desc id="d">The Owning Agent reaches its Environment over SSH on the Environment Link, which their VM runner joins. Visitors and other agents reach an Environment's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the environments domain.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="930" height="348" rx="14" fill="#f9f9f7"/>
+<rect x="301" y="24" width="214" height="115" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="313" y="16" width="84.28" height="16" fill="#f9f9f7"/>
+<text x="320" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">PLATFORM</text>
+<rect x="301" y="165" width="214" height="115" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="313" y="157" width="109.72" height="16" fill="#f9f9f7"/>
+<text x="320" y="168.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">GATEWAY POD</text>
+<rect x="654" y="24" width="252" height="256" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="666" y="16" width="213.43" height="16" fill="#f9f9f7"/>
+<text x="673" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">VM RUNNER · ONE PER OWNER</text>
+<path d="M174 85.5 L317 85.5" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="237.5" y="77.5" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">opens an address</text>
+<path d="M499 85.5 L670 85.5" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="584.5" y="77.5" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">relays</text>
+<path d="M670 226.5 L499 226.5" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="584.5" y="218.5" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">HTTP to an address</text>
+<path d="M448 189 L448 123" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="458" y="156" font-size="12" font-weight="600" fill="#0b0b0b">with the key</text>
+<path d="M780 189 L780 123" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="790" y="153" font-size="12" font-weight="600" fill="#0b0b0b">ssh env-&lt;name&gt;</text>
+<text x="790" y="168" font-size="11" fill="#5c5b57">one-way link</text>
+<rect x="24" y="48" width="150" height="75" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="40" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Visitor</text>
+<text x="40" y="92" font-size="12" fill="#5c5b57">A person's browser</text>
+<text x="40" y="109" font-size="12" fill="#5c5b57">or OAuth client</text>
+<rect x="317" y="48" width="182" height="75" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="333" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server gate</text>
+<text x="333" y="92" font-size="12" fill="#5c5b57">Checks who may open it</text>
+<text x="333" y="109" font-size="12" fill="#5c5b57">Relays to a declared port</text>
+<rect x="317" y="189" width="182" height="75" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="333" y="214" font-size="14.5" font-weight="600" fill="#0b0b0b">gateway</text>
+<text x="333" y="233" font-size="12" fill="#5c5b57">Adds the Agent Key</text>
+<rect x="670" y="48" width="220" height="75" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="686" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Environment</text>
+<text x="686" y="92" font-size="12" fill="#5c5b57">The app and its endpoints</text>
+<text x="686" y="109" font-size="12" fill="#5c5b57">No harness</text>
+<rect x="670" y="189" width="220" height="75" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="686" y="214" font-size="14.5" font-weight="600" fill="#0b0b0b">Owning Agent</text>
+<text x="686" y="233" font-size="12" fill="#5c5b57">Creates and controls it</text>
+<text x="686" y="250" font-size="12" fill="#5c5b57">Opens it as itself</text>
+<path d="M24 304 H906" stroke="#d7d7cf"/>
+<rect x="24" y="318" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="40" y="327" font-size="11.5" fill="#5c5b57">Platform services</text>
+<rect x="166.76" y="318" width="9" height="9" rx="2" fill="#1baf7a"/>
+<text x="182.76" y="327" font-size="11.5" fill="#5c5b57">Holds the owner's Secrets</text>
+<rect x="359.97" y="318" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="375.97" y="327" font-size="11.5" fill="#5c5b57">Runs for one owner</text>
+</svg>

@@ -237,6 +237,12 @@ export {
   type BackgroundWorkItem,
 } from "./modules/background-work/schemas.js";
 export { importBundleResultSchema } from "./modules/import/types.js";
+export {
+  FILE_UPLOAD_ROUTE,
+  type FileUploadResult,
+  fileUploadResultSchema,
+  MAX_FILE_UPLOAD_BYTES,
+} from "./modules/files/upload.js";
 export type { ImportBundleResult } from "./modules/import/types.js";
 export {
   contribution,

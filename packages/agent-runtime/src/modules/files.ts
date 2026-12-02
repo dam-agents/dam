@@ -25,7 +25,12 @@ import { readHomeVolume } from "../core/home-volume-full.js";
 import { IMPORT_STAGING_PREFIX } from "../core/import-staging.js";
 import { noticeStream } from "../core/notice-stream.js";
 import { createFilesWatcher } from "./files-watch.js";
-import { RESERVED, safePath, touchesReserved } from "./workspace-path.js";
+import {
+  isWritablePath,
+  RESERVED,
+  safePath,
+  touchesReserved,
+} from "./workspace-path.js";
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
@@ -35,16 +40,6 @@ function hasNullBytes(buf: Buffer): boolean {
   const len = Math.min(buf.length, 8192);
   for (let i = 0; i < len; i++) if (buf[i] === 0) return true;
   return false;
-}
-
-function isWritablePath(rel: string): boolean {
-  if (!rel) return false;
-  const parts = rel.split("/");
-  for (const part of parts) {
-    if (!part || part === "." || part === "..") return false;
-    if (RESERVED.has(part)) return false;
-  }
-  return true;
 }
 
 const forbidden = (reason: string): FilesDomainError => ({
