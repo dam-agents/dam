@@ -108,6 +108,14 @@ async function createdSubAgents(): Promise<void> {
     [`${CREATOR}-created`],
   );
   check(
+    "a sub-agent created with a key names its creator, for the launch chain",
+    [
+      await inheritance.creatorOf(`${CREATOR}-created`),
+      await inheritance.creatorOf(`${CREATOR}-launched`),
+    ],
+    [CREATOR, null],
+  );
+  check(
     "the orphan sweep checks the agents that created any",
     (await inheritance.listSubAgentCreatorIds()).filter((id) => id === CREATOR),
     [CREATOR],

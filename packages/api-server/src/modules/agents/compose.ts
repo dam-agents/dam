@@ -533,6 +533,14 @@ export function createdSubAgentsCleanup(deps: {
   };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the Agent that created a sub-agent with its own key, or null for any other Agent. Such a sub-agent has no Invocation to name who launched it, so whoever walks a launch chain asks here for that link: the egress gate, to decide its requests under its creator's rules, and the spend meter, to count its model calls for its creator.
+export function subAgentCreatorOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const repo = createInheritanceRepository(db);
+  return (agentId) => repo.creatorOf(agentId);
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the nearest Agent on a child's launch chain, the child itself first, whose egress is its own (open or scoped), for the egress gate to decide its requests under; null when every Agent up the chain follows its parent, so the gate resolves the chain as it always has. A chain is walked through the inheritance records alone, which every child that can have egress of its own carries, and at most MAX_INHERITANCE_DEPTH Agents up.
 export function nearestOwnEgress(db: Db): (agentId: string) => Promise<{
   agentId: string;

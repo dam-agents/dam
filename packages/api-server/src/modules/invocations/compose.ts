@@ -24,6 +24,7 @@ import {
   type InvocationsService,
 } from "./services/invocations-service.js";
 import type { SpendHoldGate } from "../spend/index.js";
+import { subAgentCreatorOf } from "../agents/index.js";
 import {
   createInvocationLivenessSweep,
   type InvocationLivenessSweep,
@@ -140,7 +141,7 @@ export function composeInvocationsForOwner(opts: {
     owner: opts.owner,
     repo,
     agents: opts.agents,
-    driverResolution: createDriverResolution({ repo }),
+    driverResolution: createDriverResolutionAdapter(opts.db),
     reaper,
     stopper: createDelegationStop({ repo, reaper }),
     cancel: composeCancel(repo, () => opts.agents, opts.runtimeMutator),
@@ -417,7 +418,10 @@ export function composeSubAgentAwaitMarks(
 }
 
 export function createDriverResolutionAdapter(db: Db): DriverResolution {
-  return createDriverResolution({ repo: createInvocationsRepository(db) });
+  return createDriverResolution({
+    repo: createInvocationsRepository(db),
+    creatorOf: subAgentCreatorOf(db),
+  });
 }
 
 export function createSpawnSessionsAdapter(db: Db): SpawnSessions {

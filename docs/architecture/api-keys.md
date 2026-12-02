@@ -46,7 +46,7 @@ The gate refuses a caller with no entry that covers the need.
 Otherwise the procedure runs bound to the reach of the covering entries.
 Code behind the gate reads that binding and nothing else, so one call never mixes the reach of two actions.
 The relays to an Agent ask whether the key operates that Agent: its live sockets, its runtime relay and its file routes.
-A part of the API that names no area and action sees only the Agents that every entry of the key reaches.
+A part of the API that names no area and action sees only the Agents that the key reaches for every action it holds.
 
 Two kinds of procedure are closed to every key.
 Making and revoking keys needs an interactive sign-in, so a leaked key cannot make another.
@@ -64,7 +64,8 @@ Running work and entering go through the relays, which ask whether the key opera
 A sub-agent gets no more than its creator holds:
 
 - It holds only Connections its creator holds, each with no more than the creator's scope.
-- Its egress follows its creator's rules.
+- Its network requests fall under its creator's egress rules and approvals.
+- Its model calls count for its creator's spend ([spend-limits](spend-limits.md)).
 - It runs on the provider the create names, else on one of its creator's providers.
 - It takes no secret of the owner's.
 
