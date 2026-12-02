@@ -70,6 +70,12 @@ const smokeStages: NamedProject[][] = [
       workers: 1,
       use: { ...devices["Desktop Chrome"] },
     },
+    {
+      /* UNIT_BOUNDARY_DESCRIPTION: the scale-to-zero spec needs every Agent of its owner asleep before that owner's runner scales down, so it signs in as an account of its own and takes no stored session, and no other spec's Agents are on its runner. */
+      name: "runner-scale-to-zero",
+      testMatch: /30-.*\.spec\.ts$/,
+      use: { ...devices["Desktop Chrome"] },
+    },
   ],
   [
     {

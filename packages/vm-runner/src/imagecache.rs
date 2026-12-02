@@ -55,19 +55,19 @@ fn preload_retry(failures: u32) -> Duration {
         .min(PRELOAD_RETRY_MAX)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how far past its budget a node cache may grow before it refuses to fetch: its budget and half again. Holds keep a tree from eviction, and every runner of the install on the node may hold or resolve any digest over that install's socket, so without a ceiling one compromised runner could fill the node's disk with trees nobody may evict.
+// UNIT_BOUNDARY_DESCRIPTION: the most a node cache may hold, counting the fetches under way and the one being admitted: its budget and half again. Holds keep a tree from eviction, and every runner of the install on the node may hold or resolve any digest over that install's socket, so without a ceiling one compromised runner could fill the node's disk with trees nobody may evict.
 pub fn node_fetch_ceiling(budget: i64) -> Option<u64> {
     let budget = u64::try_from(budget).ok().filter(|b| *b > 0)?;
     Some(budget.saturating_add(budget / 2))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the least a fetch may unpack, whatever its layers are taken to unpack to. A tar stream pads every file and the whole stream, so an image of a few small files streams many times what its layers weigh compressed. An image whose manifest cannot be read gets the whole budget instead, since nothing was reserved for it.
+// UNIT_BOUNDARY_DESCRIPTION: the least a fetch may unpack, whatever its layers are taken to unpack to. A tar stream pads every file and the whole stream, so an image of a few small files streams many times what its layers weigh compressed.
 pub const UNPACK_MIN: u64 = 16 << 20;
 
 // UNIT_BOUNDARY_DESCRIPTION: how long a hold keeps an entry from eviction after the holder last named it. A runner names every digest its machines boot at least once a minute, so a hold lapses only for a runner that has stopped, and its machines stopped with it.
 pub const HOLD_LEASE: Duration = Duration::from_secs(5 * 60);
 
-// UNIT_BOUNDARY_DESCRIPTION: how the cache is opened. `pins` are references held for as long as the cache is open: the harness images the service preloads. The cache is shared by owners, so an entry that was not proven readable without credentials is served only to a caller whose own credentials read it where it came from. `hold_grace` is how long after opening nothing is evicted, which gives every runner time to name what it holds again after the service restarts and forgets. `fetch_ceiling` is the size past which a fetch is refused.
+// UNIT_BOUNDARY_DESCRIPTION: how the cache is opened. `pins` are references held for as long as the cache is open: the harness images the service preloads. The cache is shared by owners, so an entry that was not proven readable without credentials is served only to a caller whose own credentials read it where it came from. `hold_grace` is how long after opening nothing is evicted, which gives every runner time to name what it holds again after the service restarts and forgets. `fetch_ceiling` is the size past which a fetch is refused, and `min_free_percent` the share of the directory's filesystem a fetch must leave free.
 pub struct CacheConfig {
     pub dir: PathBuf,
     pub budget: i64,
@@ -78,6 +78,7 @@ pub struct CacheConfig {
     pub hold_lease: Duration,
     pub hold_grace: Duration,
     pub fetch_ceiling: Option<u64>,
+    pub min_free_percent: u64,
 }
 
 #[derive(Default)]
@@ -338,14 +339,33 @@ impl ImageCache {
                 }
             }
         };
-        let (need, estimate) = prepared.unpacked.unwrap_or_default();
-        let mut room = self.make_room(need);
-        let reserved = match self.admit(need) {
+        let (need, estimate) = prepared
+            .unpacked
+            .map(|(need, estimate)| (need.max(UNPACK_MIN), estimate.max(UNPACK_MIN)))
+            .unwrap_or_default();
+        let mut room = Trim::default();
+        let reserved = match self.reserve(need, deadline, &mut room) {
             Ok(reserved) => reserved,
             Err(e) => return Lookup::failed(e),
         };
-        let mut fetched = self.fetch(&pinned, &entry, &digest, &prepared, need, deadline);
+        let mut fetched = self.fetch(
+            &pinned,
+            &entry,
+            &digest,
+            &prepared,
+            reserved.bytes,
+            deadline,
+        );
+        let left = reserved.bytes;
         drop(reserved);
+        if need == 0
+            && u64::try_from(self.config.budget).is_ok_and(|budget| left < budget)
+            && fetched.as_ref().is_err_and(|e| e.is::<fetch::OverCap>())
+        {
+            fetched = Err(out_of_capacity(format!(
+                "{pinned} has no size the image cache could read, and it unpacks to more than the {left} bytes the node's image cache had left for it"
+            )));
+        }
         if estimate > need && fetched.as_ref().is_err_and(|e| e.is::<fetch::OverCap>()) {
             tracing::warn!(
                 image = pinned.as_str(),
@@ -353,12 +373,11 @@ impl ImageCache {
                 estimate,
                 "image unpacked past its gzip trailers, fetching it again at the estimate"
             );
-            let more = self.make_room(estimate);
-            room.freed.extend(more.freed);
-            room.used = more.used;
-            fetched = self.admit(estimate).and_then(|_reserved| {
-                self.fetch(&pinned, &entry, &digest, &prepared, estimate, deadline)
-            });
+            fetched = self
+                .reserve(estimate, deadline, &mut room)
+                .and_then(|_reserved| {
+                    self.fetch(&pinned, &entry, &digest, &prepared, estimate, deadline)
+                });
         }
         let mut report = Fetched {
             ms: elapsed_ms(started),
@@ -521,20 +540,35 @@ impl ImageCache {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: what the filesystem has free for a fetch: what statvfs reports, and what evicted trees still being deleted will give back.
-    fn free(&self) -> Option<u64> {
-        fetch::free_bytes(&self.config.dir)
-            .map(|free| free.saturating_add(self.reclaiming.load(Ordering::Relaxed)))
+    // UNIT_BOUNDARY_DESCRIPTION: what statvfs reports free on the cache's filesystem, and the share of it a fetch must leave free. An evicted tree still being deleted is not in the free figure until it is gone: statvfs already reports the part of it that is gone, so adding all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation against this, though what it has written is already out of the free figure, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
+    fn disk(&self) -> Option<(u64, u64)> {
+        let (free, size) = fetch::disk_space(&self.config.dir)?;
+        Some((
+            free,
+            size.div_ceil(100)
+                .saturating_mul(self.config.min_free_percent),
+        ))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits both the budget and the filesystem: unheld entries go, oldest first, until the cache is `need` inside its budget, and then until the filesystem has `need` free. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate.
+    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is `need` inside its budget, and further while the fetches under way leave less than `need` under the ceiling, and then until the filesystem has `need` to spare past its reserve and the fetches under way, counting trees still being deleted as gone; a disk already under its reserve is short of the gap too. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate.
     fn make_room(&self, need: u64) -> Trim {
         if self.config.budget <= 0 {
             return Trim::default();
         }
-        let budget = self.config.budget.saturating_sub_unsigned(need).max(1);
-        let mut trim = self.evict_to(None, budget);
-        if let Some(short) = self.free().and_then(|free| need.checked_sub(free)) {
+        let in_flight = locked(&self.memory).in_flight;
+        let mut budget = self.config.budget.saturating_sub_unsigned(need);
+        if let Some(ceiling) = self.config.fetch_ceiling {
+            let under = ceiling.saturating_sub(need).saturating_sub(in_flight);
+            budget = budget.min(i64::try_from(under).unwrap_or(i64::MAX));
+        }
+        let mut trim = self.evict_to(None, budget.max(1));
+        let deleting = self.reclaiming.load(Ordering::Relaxed);
+        if let Some(short) = self.disk().and_then(|(free, reserve)| {
+            reserve
+                .saturating_add(in_flight)
+                .saturating_add(need)
+                .checked_sub(free.saturating_add(deleting))
+        }) {
             let used = self.used();
             let more = self.evict_to(None, used.saturating_sub(short).max(1) as i64);
             trim.freed.extend(more.freed);
@@ -543,34 +577,92 @@ impl ImageCache {
         trim
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: admits one fetch of a tree taken to unpack to `need` bytes. The filesystem must have that much free, counting what evicted trees still being deleted give back. A node cache must not be past its ceiling counting every fetch already under way at what it reserved, so fetches that start together cannot each find the cache under its ceiling and together fill the disk: once the fetches in flight take it past the ceiling, the next is refused. Only a cache whose every other tree is held gets there, so that refusal is logged as an error for the operator: some runner holds more than its machines can be running. What this reserves is released when the returned reservation is dropped, once the entry is weighed in or the fetch has failed.
-    fn admit(&self, need: u64) -> anyhow::Result<Reservation<'_>> {
-        if let Some(free) = self.free() {
-            if free < need {
-                return Err(out_of_capacity(format!(
-                    "the image needs about {need} bytes unpacked, and the filesystem holding the image cache has {free} free"
-                )));
+    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or an evicted tree was being deleted at any point of it, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the whole budget, the most it may unpack. It is refused only once nothing more can be evicted and nothing is still being deleted.
+    fn reserve(
+        &self,
+        need: u64,
+        deadline: Instant,
+        trim: &mut Trim,
+    ) -> anyhow::Result<Reservation<'_>> {
+        let room_for = match need {
+            0 => u64::try_from(self.config.budget).unwrap_or_default(),
+            need => need,
+        };
+        loop {
+            let deleting = self.reclaiming.load(Ordering::Relaxed) > 0;
+            let more = self.make_room(room_for);
+            let evicted = !more.freed.is_empty();
+            trim.freed.extend(more.freed);
+            trim.used = more.used;
+            let refused = match self.admit(need) {
+                Ok(reserved) => return Ok(reserved),
+                Err(e) => e,
+            };
+            let deleting = deleting || self.reclaiming.load(Ordering::Relaxed) > 0;
+            if !(evicted || deleting) || Instant::now() >= deadline {
+                return Err(refused);
+            }
+            if deleting {
+                std::thread::sleep(Duration::from_millis(50));
             }
         }
-        let used = self.used();
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: admits one fetch of a tree taken to unpack to `need` bytes, counted with every fetch already under way at what it reserved. A `need` of zero is an image whose size could not be read: it reserves what is left, under the budget, the ceiling and the disk's reserve, and is capped at that, so it fails as too large rather than pass either bound, and is refused only when less than UNPACK_MIN is left. The filesystem must keep `min_free_percent` of itself free after all of them: the kubelet evicts pods once the node's disk passes its own threshold, and evicting them frees nothing the cache wrote. A node cache must stay under its ceiling with all of them, the new tree included. Both checks and the reservation are made under one lock, so fetches that start together cannot each be admitted on the same room. Only a cache whose every other tree is held, or a tree larger than what the held ones leave, fails the ceiling, so that refusal is logged as an error for the operator. What this reserves is released when the returned reservation is dropped, once the entry is weighed in or the fetch has failed.
+    fn admit(&self, need: u64) -> anyhow::Result<Reservation<'_>> {
+        self.measure();
         let mut memory = locked(&self.memory);
-        if let Some(ceiling) = self.config.fetch_ceiling {
-            let committed = used.saturating_add(memory.in_flight);
-            if committed > ceiling {
-                tracing::error!(
-                    bytes = used,
-                    in_flight = memory.in_flight,
-                    budget = self.config.budget,
-                    ceiling,
-                    "image cache: refusing to fetch, the cache is past its ceiling and every tree in it is held"
+        let in_flight = memory.in_flight;
+        let used: u64 = memory.entries.values().map(|e| e.size).sum();
+        let room = self
+            .disk()
+            .map(|(free, reserve)| free.saturating_sub(reserve).saturating_sub(in_flight));
+        let need = match need {
+            0 => [
+                u64::try_from(self.config.budget).ok().filter(|b| *b > 0),
+                room,
+                self.config
+                    .fetch_ceiling
+                    .map(|ceiling| ceiling.saturating_sub(used).saturating_sub(in_flight)),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .map_or(0, |left| left.max(UNPACK_MIN)),
+            need => need,
+        };
+        if let Some(room) = room {
+            if room < need {
+                tracing::warn!(
+                    need,
+                    room,
+                    in_flight,
+                    min_free_percent = self.config.min_free_percent,
+                    "image cache: refusing to fetch, the filesystem would be left with less than its reserve free"
                 );
                 return Err(out_of_capacity(format!(
-                    "the node's image cache holds {used} bytes and is fetching {} more against a budget of {}, all of them held by running machines, so no other image can be fetched there now",
-                    memory.in_flight, self.config.budget
+                    "the image needs about {need} bytes unpacked, and the filesystem holding the image cache has {room} to spare once it keeps {}% of itself free and counts the {in_flight} bytes other fetches have reserved",
+                    self.config.min_free_percent
                 )));
             }
         }
-        memory.in_flight = memory.in_flight.saturating_add(need);
+        if let Some(ceiling) = self.config.fetch_ceiling {
+            if used.saturating_add(in_flight).saturating_add(need) > ceiling {
+                tracing::error!(
+                    bytes = used,
+                    in_flight,
+                    need,
+                    budget = self.config.budget,
+                    ceiling,
+                    "image cache: refusing to fetch, the image would take the cache past its ceiling and every tree left in it is held"
+                );
+                return Err(out_of_capacity(format!(
+                    "the image needs about {need} bytes unpacked, and the node's image cache holds {used} bytes that running machines or the preload hold and is fetching {in_flight} more; with this image it would pass its ceiling of {ceiling} bytes, half again its budget of {}, so the image cannot be fetched there now",
+                    self.config.budget
+                )));
+            }
+        }
+        memory.in_flight = in_flight.saturating_add(need);
         Ok(Reservation {
             cache: self,
             bytes: need,
@@ -592,10 +684,7 @@ impl ImageCache {
         let scratch = Scratch::new(&self.config.dir).map_err(|e| written(e, "a scratch tree"))?;
         let rootfs = scratch.path().join(ROOTFS_DIR);
         files::create_dir(&rootfs, 0o755).map_err(|e| written(e, "a scratch tree"))?;
-        let cap = Some(need)
-            .filter(|n| *n > 0)
-            .or_else(|| u64::try_from(self.config.budget).ok().filter(|b| *b > 0))
-            .map(|cap| cap.max(UNPACK_MIN));
+        let cap = Some(need).filter(|n| *n > 0);
         let started = Instant::now();
         fetch::unpack(
             crane,
@@ -890,7 +979,7 @@ impl ImageCache {
         trim
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: takes one chosen entry out of the cache, with the entry's fetch gate taken so no resolve reads the tree while it goes. A resolve of the digest that comes after waits on the gate, then finds the entry gone and fetches it again. An entry a resolve is reading now, or one held since it was chosen, is passed over: a resolve holds its digest before it lets go of the gate, so a hold is either seen here or its resolve still has the gate. The tree is renamed away under the gate and deleted after it is let go, on a thread of its own, so the resolve or pass that chose it does not wait out a delete of every file of an image; until it is gone its size counts as free for admit. An entry that cannot be renamed away stays, whole, and is counted as it was.
+    // UNIT_BOUNDARY_DESCRIPTION: takes one chosen entry out of the cache, with the entry's fetch gate taken so no resolve reads the tree while it goes. A resolve of the digest that comes after waits on the gate, then finds the entry gone and fetches it again. An entry a resolve is reading now, or one held since it was chosen, is passed over: a resolve holds its digest before it lets go of the gate, so a hold is either seen here or its resolve still has the gate. The tree is renamed away under the gate and deleted after it is let go, on a thread of its own, so the resolve or pass that chose it does not wait out a delete of every file of an image; until it is gone, eviction counts its size as free so it does not evict again for the same room, and admission waits for it. An entry that cannot be renamed away stays, whole, and is counted as it was.
     fn remove(&self, victim: &Entry) -> bool {
         let Some(digest) = entry_digest(&victim.path) else {
             return false;

@@ -106,6 +106,7 @@ describe("agent store fence", () => {
         absent,
         "platform-agents",
         "platform-agent-store",
+        retry(),
       ),
     ).toBeNull();
     expect(asked).toEqual([
@@ -116,19 +117,103 @@ describe("agent store fence", () => {
       readNamespacedConfigMap: async () => ({ data: ABSORBED }),
     } as unknown as k8s.CoreV1Api;
     expect(
-      await readAgentStoreMarker(present, "platform-agents", "dam-agent-store"),
+      await readAgentStoreMarker(
+        present,
+        "platform-agents",
+        "dam-agent-store",
+        retry(),
+      ),
     ).toEqual(ABSORBED);
 
-    const broken = {
+    const forbidden = {
       readNamespacedConfigMap: async () => {
-        throw new Error("the API server is unreachable");
+        throw Object.assign(new Error("forbidden"), { code: 403 });
       },
     } as unknown as k8s.CoreV1Api;
     await expect(
-      readAgentStoreMarker(broken, "platform-agents", "platform-agent-store"),
-    ).rejects.toThrow("platform-agents/platform-agent-store");
+      readAgentStoreMarker(
+        forbidden,
+        "platform-agents",
+        "platform-agent-store",
+        retry(),
+      ),
+    ).rejects.toThrow(/platform-agents\/platform-agent-store.*Role/);
+  });
+
+  // TEST_SCENARIO: On 2026-12-02 two new replicas exited because their first connection to the Kubernetes API failed ("fetch failed") and passed a minute later. A failure with no HTTP answer is retried within the boot budget; an HTTP answer such as 403 is final at once, because the fence must not pass on a guess.
+  it("retries a read that got no HTTP answer, and only within the budget", async () => {
+    const fetchFailed = () =>
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("other side closed"), {
+          code: "UND_ERR_SOCKET",
+        }),
+      });
+    let calls = 0;
+    const flaky = {
+      readNamespacedConfigMap: async () => {
+        if (++calls < 3) throw fetchFailed();
+        return { data: ABSORBED };
+      },
+    } as unknown as k8s.CoreV1Api;
+    const logged: string[] = [];
+    expect(
+      await readAgentStoreMarker(
+        flaky,
+        "platform-agents",
+        "platform-agent-store",
+        retry(logged),
+      ),
+    ).toEqual(ABSORBED);
+    expect(calls).toBe(3);
+    expect(logged).toHaveLength(2);
+
+    let forbiddenCalls = 0;
+    const forbidden = {
+      readNamespacedConfigMap: async () => {
+        forbiddenCalls++;
+        throw Object.assign(new Error("forbidden"), { code: 403 });
+      },
+    } as unknown as k8s.CoreV1Api;
+    await expect(
+      readAgentStoreMarker(forbidden, "ns", "m", retry()),
+    ).rejects.toThrow();
+    expect(forbiddenCalls).toBe(1);
+
+    const unavailable = {
+      readNamespacedConfigMap: async () => {
+        throw Object.assign(new Error("unavailable"), { code: 503 });
+      },
+    } as unknown as k8s.CoreV1Api;
+    await expect(
+      readAgentStoreMarker(unavailable, "ns", "m", retry()),
+    ).rejects.toThrow(/answered 503/);
+
+    let downCalls = 0;
+    const down = {
+      readNamespacedConfigMap: async () => {
+        downCalls++;
+        throw fetchFailed();
+      },
+    } as unknown as k8s.CoreV1Api;
+    const failure = readAgentStoreMarker(down, "ns", "m", retry());
+    await expect(failure).rejects.toThrow(/fetch failed.*other side closed/);
+    await expect(failure).rejects.not.toThrow(/Role/);
+    expect(downCalls).toBe(11);
   });
 });
+
+function retry(logged: string[] = []) {
+  let t = 0;
+  return {
+    budgetMs: 10_000,
+    delayMs: 1_000,
+    now: () => t,
+    sleep: async (ms: number) => {
+      t += ms;
+    },
+    log: (msg: string) => logged.push(msg),
+  };
+}
 
 describe("the switch's write fence", () => {
   // TEST_SCENARIO: A leftover aggregate role grants `update` without `create` or `patch`; the proof must see every write verb, or the api-server serves while it can still overwrite a custom resource.

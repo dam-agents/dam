@@ -3,7 +3,7 @@
 Last verified: 2026-12-02
 
 A **VM Runner** is the pod that runs one owner's agents, each as a microVM of its own.
-There is one runner per owner: the controller creates it when the owner's first Agent reconciles, and removes it once the owner has no Agents left.
+There is one runner per owner: the controller creates it for the first Agent, [scales it to zero](vm-runner-scale-to-zero.md) while idle, and removes it with the last.
 Inside it, smolvm boots the machines and the platform's `vm-runner` serves the machine API the controller drives.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
 
@@ -129,7 +129,7 @@ One owner's machines share their runner, its claim and its credentials, so a gue
 
 ## Guarantees
 
-- In a cluster, each owner has exactly one runner pod, and it runs that owner's machines alone.
+- In a cluster, each owner has at most one runner pod, and it runs that owner's machines alone.
 - A runner pod adds no capability but DAC_OVERRIDE and never runs privileged.
 - A runner pod dials nothing but its own owner's gateways.
 - A machine's only network destination is its paired gateway.

@@ -73,6 +73,7 @@ A prompt never waits for a reader, so an accepted prompt runs, and its answer la
 A harness that can **steer** takes a prompt into the turn it is running.
 The steer waits for a **steer point**, right after the agent's tool calls finish, so no reply is cut off.
 Prompts waiting together go as one batch, and a turn that ends first starts them as the next turn.
+A steer keeps its prompts in the queue as **steering**, and nobody can change them.
 A harness steers either **natively** or by **interrupt and continue**.
 The second cancels the turn at a steer point and sends the messages as a continued prompt, still one turn to every client.
 Scheduled fires, Invocation outcomes and CLI runs always queue.
