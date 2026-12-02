@@ -108,7 +108,9 @@ D6 follows Petr's standing rule on tests.
   The spinner and the label fade in after one second, as the chat's own "Sending" does, so a steer that the harness takes at once shows no spinner.
   The indicator keeps the queue row's reveal: always shown on a narrow screen, and only on hover or focus on a wide one.
   So on a desktop a steering row looks like a queued row until the person points at it; the message stays on the page, which is the goal of slice 02.
-  No Figma frame is cited for this row: ask Petr for one before the UI step, and change D5 where the frame disagrees.
+  No Figma frame shows this row: on 2026-12-02 neither the DAM-DEV file nor the DAM JAM file had a queued message, a "Sending" line or a steering state.
+  The nearest frame, "Chat: agent is working" on the DAM-DEV #6702 page, shows only the composer's "Queue a message…" placeholder.
+  So D5 builds the state only from parts the chat already has, and stays open for a designer to change.
 - **D6 — No new tests.** Verification is the existing suites, the gates that slice 02 changes, and the manual smoke test on a steering harness.
   The e2e mock harness does not steer, so the e2e suite does not reach either path.
 
