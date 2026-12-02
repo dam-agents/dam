@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#MISE description="Every pod the chart renders, or has an operator or Istio render, turns service links off"
+#MISE sources=["**/*.{yaml,yml,tpl}", "controller-config-keys.json", "charts/*.tgz", ".mise/tasks/check/service-links"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+# The release namespace holds a Service per agent, and Kubernetes gives a pod
+# with service links on ~7 env vars for each: prod's HyperDX could not start
+# with 14,000 of them. A new pod template, from the chart or a subchart, has
+# to turn them off, or be listed below with why it cannot.
+set -euo pipefail
+render=$(helm template platform . --namespace default --set terms.version=test --set terms.text='Test Terms' \
+  --set virtualization.runner.resources.limits.memory=8Gi \
+  --set virtualization.imageCache.hostPath=/var/lib/platform-images \
+  --set virtualization.runner.releaseHostPath=/var/lib/platform-runner-releases \
+  --set clickstack.enabled=true | yq -o=json)
+# Exempt, because nothing the chart renders can reach their pod spec:
+# - HyperDX (`<release>-clickstack-app`): the ClickStack subchart has no value
+#   for it; installs patch it in a post-render until it does.
+# - ClickHouse and Keeper: the ClickHouse operator's `podTemplate` has no
+#   such field, so their custom resources cannot ask for it.
+workloads='def pod: if .kind == "CronJob" then .spec.jobTemplate.spec.template.spec else .spec.template.spec end;
+  map(select(.kind | IN("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")))
+  | map(select(.metadata.name != "platform-clickstack-app"))'
+jq -e -s "($workloads | length > 0)" <<<"$render" >/dev/null ||
+  { echo "the render has no pod templates to check" >&2; exit 1; }
+on=$(jq -r -s "$workloads | map(select(pod.enableServiceLinks != false) | \"\\(.kind)/\\(.metadata.name)\") | join(\", \")" <<<"$render")
+[ -z "$on" ] || { echo "these pod templates keep service links on: $on" >&2; exit 1; }
+jq -e -s 'map(select(.kind == "MongoDBCommunity")) | length > 0 and all(.[]; .spec.statefulSet.spec.template.spec.enableServiceLinks == false)' \
+  <<<"$render" >/dev/null || { echo "the MongoDB custom resource does not ask its operator to turn service links off" >&2; exit 1; }
+# The waypoint's Deployment is Istio's: what it gets is the overlay the Gateway
+# names, read as YAML.
+for gw in $(jq -r -s 'map(select(.kind == "Gateway")) | .[].spec.infrastructure.parametersRef.name' <<<"$render"); do
+  [ "$(jq -r -s --arg n "$gw" 'map(select(.kind == "ConfigMap" and .metadata.name == $n))[0].data.deployment' <<<"$render" |
+    yq '.spec.template.spec.enableServiceLinks')" = false ] ||
+    { echo "the Gateway's options ConfigMap $gw does not turn service links off on the Deployment Istio renders" >&2; exit 1; }
+done
