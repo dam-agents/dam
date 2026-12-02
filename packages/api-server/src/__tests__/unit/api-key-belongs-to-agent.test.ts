@@ -37,6 +37,7 @@ function login(row: ApiKeyRow) {
         hashToken: (token) => token,
         findByHash: async () => row,
         touchLastUsed: async () => {},
+        createdBy: async () => [],
       }),
       verifyOwnerActive: async () => "active",
     },
@@ -180,8 +181,8 @@ describe("issuing a key that belongs to an Agent", () => {
     return { issue, rows, revoked };
   }
 
-  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent and holds one access entry, reading that Agent and nothing else, so an Agent that holds it can neither reach another Agent nor change anything. It carries no scopes and an empty binding, so a server that reads only those gives it nothing.
-  it("issues a key that reads the Agent alone", async () => {
+  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent and holds access entries that read that Agent and the agents it created, and nothing else, so an Agent that holds it can neither reach another Agent nor change anything. It carries no scopes and an empty binding, so a server that reads only those gives it nothing.
+  it("issues a key that reads the Agent and its helpers alone", async () => {
     const { issue, rows } = issuer();
     const issued = await issue.issue({
       ownerSub: OWNER,
@@ -197,7 +198,10 @@ describe("issuing a key that belongs to an Agent", () => {
       agentId: AGENT,
       agentIds: [],
       scopes: [],
-      access: [{ area: "agents", action: "read", reach: [AGENT] }],
+      access: [
+        { area: "agents", action: "read", reach: "self" },
+        { area: "agents", action: "read", reach: "created" },
+      ],
       expiresAt: null,
     });
   });

@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { err, ok, type Result } from "../../../core/result.js";
 import { emit, EventType } from "../../../events.js";
-import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
+import type {
+  ApiKeyRow,
+  NewApiKey,
+  StoredAccessEntry,
+} from "../domain/types.js";
 
-import type { AccessEntry } from "api-server-api";
-
-/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent. It is stored as access entries, with no scopes and an empty binding, so each later reach of an Agent's key is one more entry here. */
-export function agentKeyAccess(agentId: string): AccessEntry[] {
-  return [{ area: "agents", action: "read", reach: [agentId] }];
+/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent and the Agents it created. Its reaches name those relations, not ids, so a helper the Agent creates later is in reach without the key being written again; an Agent that created none reads itself alone. */
+export function agentKeyAccess(): StoredAccessEntry[] {
+  return [
+    { area: "agents", action: "read", reach: "self" },
+    { area: "agents", action: "read", reach: "created" },
+  ];
 }
 
 export type AgentKeyRefusal = "not-owned";
@@ -52,7 +57,7 @@ export function createAgentKeyIssuer(deps: {
         scopes: [],
         agentIds: [],
         agentId,
-        access: agentKeyAccess(agentId),
+        access: agentKeyAccess(),
         expiresAt: null,
       });
       emit({

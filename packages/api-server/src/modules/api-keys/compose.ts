@@ -10,6 +10,7 @@ import {
   isApiKeyNamedByAConnection,
   listApiKeyRevocations,
   listApiKeyRevocationsForConnection,
+  listAgentsCreatedBy,
   listApiKeysByOwner,
   listScopedAgentIds,
   removeAgentIdFromScopes,
@@ -65,10 +66,12 @@ export function composeApiKeysModule(deps: {
   const insert = insertApiKey(db);
   const revoke = revokeApiKey(db);
 
+  const createdBy = listAgentsCreatedBy(db);
   const validator = createApiKeyValidator({
     hashToken: codec.hash,
     findByHash: findActiveApiKeyByHash(db),
     touchLastUsed: touchApiKeyLastUsed(db),
+    createdBy,
   });
 
   const activeKeys = activeApiKeyIds(db);
@@ -114,6 +117,7 @@ export function composeApiKeysModule(deps: {
         revoke,
         mintToken: codec.mint,
         isAgentOwnedBy,
+        createdBy,
       }),
   };
 }
