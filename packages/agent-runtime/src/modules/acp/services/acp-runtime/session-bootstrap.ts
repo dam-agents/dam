@@ -152,9 +152,10 @@ export interface SessionBootstrapDeps {
  * the session is reported provider-served so the runtime knows the harness
  * itself has not loaded it yet. Any provider failure falls back to the
  * harness load. A fill that starts for a tail load asks a provider that reads
- * windows for the newest part of the history alone, so a cold open does not
- * read what it does not show; its log then continues before its first entry
- * in that history, and a page past the log's start is read from the provider.
+ * windows, the Session's Replay Log, for the newest part of the history alone,
+ * so a cold open does not read what it does not show; its log then continues
+ * before its first entry in that log, and a page past the log's start is read
+ * from it. A Session with no Replay Log answers no window, and is read whole.
  * A fill for anything else — a whole load, the runtime's own fill — reads the
  * whole history, as one that keeps the conversation must, and a whole load
  * of a log filled that way first replays the history before it.

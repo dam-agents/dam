@@ -17,18 +17,18 @@ function windowOf(read: ReplayRead): HistoryWindow {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The history a cold Session fills from, with its
- * Replay Log first: a tail, a page and a whole read come from the file
- * when it holds the Session, so no harness and no image reader runs and a page
- * costs a bounded read; a whole read for a fill takes the newest part that
- * fits the in-memory window and leaves the rest to pages, and a reader that
- * needs the whole conversation asks for all of it. Without a file, it asks the image's session-history
- * provider, and without one of those it answers nothing, so the harness loads
- * the Session as before. It tells the Session Transcript where each fill came
- * from: a fill from the file keeps the file and appends to it, a whole replay
- * starts the file over, and a window from the image's provider drops it, since
- * a file must never hold only part of a history. A Session the harness has not
- * stored yet is never served from the file, so its first turn still reaches
- * the harness and the unstored-Session recovery still runs.
+ * Replay Log first: a tail, a page and a whole read come from the file when it
+ * holds the Session, so no harness and no image reader runs and a page costs a
+ * bounded read. A whole read for a fill takes the newest part that fits the
+ * in-memory window and leaves the rest to pages; a reader that needs the whole
+ * conversation asks for all of it. Without a file there is no window: a tail
+ * or a page answers nothing, so the fill reads the whole history once from the
+ * image's session-history provider, or the harness loads the Session, and that
+ * whole replay writes a new Replay Log. It tells the Session Transcript where
+ * each fill came from: a fill from the file keeps the file and appends to it,
+ * and a whole replay starts it over. A Session the harness has not stored yet is
+ * never served from the file, so its first turn still reaches the harness and
+ * the unstored-Session recovery still runs.
  */
 export function withReplayLog(opts: {
   files: ReplayLogs;
@@ -83,11 +83,7 @@ export function withReplayLog(opts: {
           return windowOf(tail);
         }
       }
-      if (!inner?.window) return null;
-      const window = await inner.window(sessionId, ask);
-      if (window !== null && ask.before === undefined)
-        opts.onSource(sessionId, "window");
-      return window;
+      return null;
     },
 
     ...(inner?.warm && { warm: () => inner.warm?.() }),

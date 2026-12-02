@@ -20,7 +20,7 @@ So a page costs the same however long the Session grew.
 
 1. A Session the runtime still holds in memory is served from memory.
 2. A cold Session fills its log from the newest part of its Replay Log.
-3. Without a usable Replay Log, the image's **session-history provider** fills the log, else the harness's own load.
+3. Without a usable Replay Log, the image's **session-history provider** reads the whole history once, else the harness's own load does.
 4. The answer names where the history came from and how long the read took, and the relay's trace records it ([observability](observability.md)).
 
 A Session filled without its harness stays cold for the harness.
@@ -38,7 +38,7 @@ A cursor from before the log was rebuilt is refused, and the client loads the Se
 ### When the Replay Log is dropped
 
 The Replay Log is a cache the runtime validates, never the authority.
-The runtime drops it when it is incomplete or wrong: a failed write, a disk that cannot keep up, a rewind, or a fill from a provider's window.
+The runtime drops it when it is incomplete or wrong: a failed write, a disk that cannot keep up, or a rewind.
 A person can also pick **Reload history** in the Session's menu, unless the Session is busy.
 The next open then rebuilds the log, and a whole replay writes a new Replay Log.
 A restart keeps the Replay Log: a clean stop writes what is still buffered, and reopening trims a half-written last line.

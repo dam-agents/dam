@@ -27,10 +27,11 @@ The file is a **validated cache, never the authority**: when the runtime cannot 
 - A line's position is its byte offset in the file, so a cursor survives a restart and an eviction from memory.
 - A page costs a bounded read from the end or from a position, never a parse of the whole file.
 - A file starts over, under a new epoch, whenever the log is rebuilt.
-- The runtime drops a file only when it knows the file is wrong or incomplete: a failed write or a disk that cannot keep up, a rewind, a fill from a provider's window, or a person asking to reload.
+- The runtime drops a file only when it knows the file is wrong or incomplete: a failed write or a disk that cannot keep up, a rewind or a person asking to reload.
   A restart mid-turn keeps the file: a clean stop flushes it, and a hard kill loses at most the end of the one message that was streaming.
 - The file goes with its Session and with the Agent; it has no byte cap.
 - The harness's own store is unchanged and stays the source for a rebuild, for the model's context and for a rewind's cut.
+- A Session with no replay log reads the harness's whole history once, through the image's provider or the harness, and that replay writes its log; no windowed read of the harness's store is kept beside it.
 
 ## Alternatives Considered
 
@@ -43,6 +44,7 @@ The file is a **validated cache, never the authority**: when the runtime cannot 
 
 - **Easier:** a cold open starts no harness on any image; a page reads a bounded number of bytes, which a test checks on a 100 MB file.
 - **Easier:** a session pages back to its first message after an eviction and after a compaction, since the file holds what the chat showed.
+- **Harder:** the first open of a Session with no replay log, one from before this decision or after a drop, reads its whole history once: about 3 s for a 146 MB Claude Code transcript on a loaded machine, against about 0.25 s for a windowed read.
 - **Harder:** the agent's disk holds about 0.5–0.7× of each harness's history again, measured on six Claude Code transcripts of 3–65 MB.
 - **Harder:** the first prompt after a cold open now waits for the harness to start, where before the open did.
 - **Harder:** a conversation the harness changes where the runtime cannot see it, such as a harness command line run by hand on a chat's session, shows stale until someone reloads it.

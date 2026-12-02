@@ -23,13 +23,13 @@ interface SessionLog {
   truncated: boolean;
   before: string | null;
   metadata: CachedMetadata;
-  persist: "all" | "live" | "none";
+  persist: "all" | "live";
   replayPositions: readonly { position: number; line: string }[];
   replayAt: number;
   spilled: boolean;
 }
 
-export type FillSource = "file" | "whole" | "window";
+export type FillSource = "file" | "whole";
 
 export type CachedMetadata =
   { cached: true; value: unknown; synthetic: boolean } | { cached: false };
@@ -251,9 +251,6 @@ export function createSessionTranscript(
       if (source === "file") {
         log.persist = "live";
         deps.files?.resume(sessionId);
-      } else if (source === "window") {
-        log.persist = "none";
-        void deps.files?.remove(sessionId);
       } else {
         deps.files?.start(sessionId, log.generation);
       }
@@ -279,7 +276,7 @@ export function createSessionTranscript(
       const next = log.replayPositions[log.replayAt++];
       if (next?.line === line) entry.filePos = next.position;
       else log.replayPositions = [];
-    } else if (log.persist !== "none") {
+    } else {
       deps.files?.append(
         sessionId,
         line,
@@ -311,7 +308,6 @@ export function createSessionTranscript(
         log.totalBytes -= evicted.bytes;
       }
       if (
-        log.persist !== "none" &&
         !log.truncated &&
         (log.before === null || log.before.startsWith(FILE_CURSOR))
       ) {
