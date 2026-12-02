@@ -1432,6 +1432,8 @@ func TestOwnerGateway_AnUpgradedOwnerKeepsServingFromTheRootsItsPodMounts(t *tes
 	dep.Spec.Template.Spec.Volumes = ownerPod.Spec.Volumes
 	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
 	require.NoError(t, err)
+	// TEST_SCENARIO: the old layout is put back after the setup concluded it was gone, which only a controller that starts on an owner still on that layout sees, so the mark from the setup is dropped as a restart would.
+	r.legacyOwnerGatewayFilesGone.Delete(ownerGatewayName("platform", testOwner))
 
 	s := signingSecret("platform-conn-cos", "cos", "s3.example.cloud")
 	s.Namespace = "test-agents"
@@ -1666,6 +1668,8 @@ func TestOwnerGateway_ALegacyAnswerIsReadyButNeverARepair(t *testing.T) {
 	dep.Spec.Template.Spec.Volumes = legacyOwnerGatewayVolumes()
 	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
 	require.NoError(t, err)
+	// TEST_SCENARIO: the old layout is put back after the setup concluded it was gone, which only a controller that starts on an owner still on that layout sees, so the mark from the setup is dropped as a restart would.
+	r.legacyOwnerGatewayFilesGone.Delete(ownerGatewayName("platform", testOwner))
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 
@@ -2130,6 +2134,8 @@ func TestOwnerGateway_ADepartureRetiresItsLegacyRevision(t *testing.T) {
 	dep.Spec.Template.Spec.Volumes = legacyOwnerGatewayVolumes()
 	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
 	require.NoError(t, err)
+	// TEST_SCENARIO: the old layout is put back after the setup concluded it was gone, which only a controller that starts on an owner still on that layout sees, so the mark from the setup is dropped as a restart would.
+	r.legacyOwnerGatewayFilesGone.Delete(ownerGatewayName("platform", testOwner))
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 	require.NotEmpty(t, r.ownerGatewayLegacyRevisionOf("agent-b"), "the layout it is served by registers its revision")
@@ -2162,6 +2168,8 @@ func TestOwnerGateway_ARejoinDoesNotCutOverOnARetiredLegacyAnswer(t *testing.T) 
 	dep.Spec.Template.Spec.Volumes = legacyOwnerGatewayVolumes()
 	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
 	require.NoError(t, err)
+	// TEST_SCENARIO: the old layout is put back after the setup concluded it was gone, which only a controller that starts on an owner still on that layout sees, so the mark from the setup is dropped as a restart would.
+	r.legacyOwnerGatewayFilesGone.Delete(ownerGatewayName("platform", testOwner))
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 	retired := r.ownerGatewayLegacyRevisionOf("agent-b")
@@ -2186,4 +2194,198 @@ func TestOwnerGateway_ARejoinDoesNotCutOverOnARetiredLegacyAnswer(t *testing.T) 
 	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, GatewayName("agent-b"), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Empty(t, svc.Annotations[annOwnerGatewayServed], "a retired answer does not carry the member onto the owner gateway")
+}
+
+// TEST_SCENARIO: the DELETE calls one step sends, on the typed and the dynamic client together, as resource/name.
+func deletesSent(t *testing.T, r *AgentReconciler, step func()) []string {
+	t.Helper()
+	client := r.client.(*fake.Clientset)
+	dynamic := r.dynamic.(interface {
+		Actions() []k8stesting.Action
+		ClearActions()
+	})
+	client.ClearActions()
+	dynamic.ClearActions()
+	step()
+	var sent []string
+	for _, action := range append(client.Actions(), dynamic.Actions()...) {
+		if del, ok := action.(k8stesting.DeleteAction); ok {
+			sent = append(sent, del.GetResource().Resource+"/"+del.GetName())
+		}
+	}
+	return sent
+}
+
+// TEST_SCENARIO: a moved agent's own gateway is deleted once, not on every reconcile: the reconcile that removes it sends the seven deletes, the next sends none. A delete that fails is sent again, and a reconcile that puts the own gateway back (the owner gateway turned off) lets the next move remove it again, so a skipped delete never leaves a gateway that was written after it.
+func TestOwnerGateway_AMovedAgentsOwnGatewayIsDeletedOnce(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, agent := servedVMReconciler(t)
+	reconcile := func() { require.NoError(t, r.Reconcile(ctx, agent)) }
+	ownGateway := "statefulsets/" + GatewayName("my-agent")
+
+	assert.NotContains(t, deletesSent(t, r, reconcile), ownGateway, "the move already removed the own gateway")
+
+	// TEST_SCENARIO: a controller restart forgets the mark, so the first reconcile after it removes the own gateway once more.
+	r.ownGatewayGone.Delete("my-agent")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first reconcile sends all seven")
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "the second sends none")
+
+	r.ownGatewayGone.Delete("my-agent")
+	failed := false
+	r.client.(*fake.Clientset).PrependReactor("delete", "statefulsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failed {
+			return false, nil, nil
+		}
+		failed = true
+		return true, nil, errors.New("apiserver unavailable")
+	})
+	reconcile()
+	assert.Contains(t, deletesSent(t, r, reconcile), ownGateway, "a delete that failed is sent again")
+
+	r.config.VM.Gateway.PerOwner = false
+	reconcile()
+	_, err := r.client.AppsV1().StatefulSets(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
+	require.NoError(t, err, "with the owner gateway off the own gateway is written again")
+	r.config.VM.Gateway.PerOwner = true
+	assert.Contains(t, deletesSent(t, r, reconcile), ownGateway, "and the next move removes it again")
+	_, err = r.client.AppsV1().StatefulSets(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err))
+}
+
+// TEST_SCENARIO: a refused owner with no agent on its owner gateway has that gateway deleted once, not on every render. An owner admitted again gets its gateway written, and refused again with nobody on it, has it deleted again, so the mark never hides a gateway written after it.
+func TestOwnerGateway_ARefusedOwnersGatewayIsDeletedOnce(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	deployment := "deployments/" + ownerGatewayName("platform", testOwner)
+	render := func() {
+		_, err := r.ensureOwnerGateway(ctx, testOwner)
+		require.NoError(t, err)
+	}
+	moveBack := func() {
+		require.NoError(t, r.clearOwnerGatewayMark(ctx, BuildGatewayService("my-agent", r.config, metav1.OwnerReference{}), testOwner))
+	}
+	moveBack()
+
+	r.ownerGatewayBudget = 1
+	assert.Len(t, deletesSent(t, r, render), 9, "the refusal removes the owner gateway")
+	require.False(t, r.ownerGatewayOn(testOwner))
+	assert.Empty(t, deletesSent(t, r, render), "the next render sends no delete")
+
+	r.ownerGatewayBudget = 0
+	render()
+	require.True(t, r.ownerGatewayOn(testOwner))
+	_, err := r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	require.NoError(t, err, "an admitted owner gets its gateway written again")
+
+	moveBack()
+	r.ownerGatewayBudget = 1
+	assert.Contains(t, deletesSent(t, r, render), deployment, "refused again, the gateway written since is deleted")
+	_, err = r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err))
+}
+
+// TEST_SCENARIO: once nothing mounts the owner gateway's previous-layout files they are deleted once, not on every render; a controller restart forgets the mark and deletes them once more.
+func TestOwnerGateway_PreviousLayoutFilesAreDeletedOnce(t *testing.T) {
+	r, _, _ := servedVMReconciler(t)
+	name := ownerGatewayName("platform", testOwner)
+	render := func() {
+		_, err := r.ensureOwnerGateway(context.Background(), testOwner)
+		require.NoError(t, err)
+	}
+
+	assert.Empty(t, deletesSent(t, r, render), "the setup's renders already removed them")
+
+	r.legacyOwnerGatewayFilesGone.Delete(name)
+	assert.ElementsMatch(t, []string{"configmaps/" + name, "secrets/" + name + "-credentials"}, deletesSent(t, r, render))
+	assert.Empty(t, deletesSent(t, r, render), "the next render sends no delete")
+}
+
+// TEST_SCENARIO: a connection whose token is refreshed rewrites its Secret with a new version but the same size, which cannot change whether the owner fits one Secret, so the refusal holds; a value of another length can, so it is decided again.
+func TestOwnerGateway_ARefusalSurvivesATokenRewriteOfTheSameLength(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	// TEST_SCENARIO: agent-b has not moved onto the owner gateway yet, which is what lets a refusal discard it and keep the served agent.
+	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", false)
+	ownerTwoSigningSecrets(t, r)
+	render := func() {
+		_, err := r.ensureOwnerGateway(ctx, testOwner)
+		require.NoError(t, err)
+	}
+	r.ownerGatewayBudget = 0
+	render()
+	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	r.ownerGatewayBudget = secretSize(files) + ownerGatewayHeadroom - 1
+	render()
+	require.False(t, r.ownerGatewayOn(testOwner), "both agents together are past the budget")
+	wide := r.ownerGatewayWideRenders.Load()
+
+	rewrite := func(value string) {
+		s, err := r.client.CoreV1().Secrets(ns).Get(ctx, "platform-conn-two", metav1.GetOptions{})
+		require.NoError(t, err)
+		s.Data["secret_access_key"] = []byte(value)
+		s.ResourceVersion += "1"
+		_, err = r.client.CoreV1().Secrets(ns).Update(ctx, s, metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
+	rewrite("not-a-real-secreT")
+	render()
+	assert.Equal(t, wide, r.ownerGatewayWideRenders.Load(), "a rewrite of the same length keeps the refusal")
+
+	rewrite("a-longer-not-a-real-secret")
+	render()
+	assert.Equal(t, wide+1, r.ownerGatewayWideRenders.Load(), "a value of another length decides the refusal again")
+}
+
+// TEST_SCENARIO: a refused wide render is discarded, so its plan must not requeue the agents it named. zz-agent is not on the owner gateway and its listener never answers, so only the wide render's plan owes it an offer. Its repair debt is probed at the listener recheck interval whichever render is kept, so only the plan's requeues, which never fall on that interval, are counted; it sorts after my-agent, so the credential refresh, which requeues the first member, does not name it either.
+func TestOwnerGateway_ARefusedWideRenderRequeuesNoAgent(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	ownerSecondAgent(t, r, "zz-agent", "10.96.42.43", false)
+	for name, host := range map[string]string{"platform-conn-cos": "s3.example.cloud", "platform-conn-two": "two.example.cloud"} {
+		s := signingSecret(name, strings.TrimPrefix(name, "platform-conn-"), host)
+		s.Namespace = ns
+		_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &s, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	grantConnectionToAgent(t, r, "cos")
+	grantConnectionTo(t, r, "zz-agent", "two")
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	r.clock = func() time.Time { return now }
+	var requeued []string
+	r.requeue = func(name string, after time.Duration) {
+		if after != ownerListenerRecheck {
+			requeued = append(requeued, name)
+		}
+	}
+	render := func() {
+		_, err := r.ensureOwnerGateway(ctx, testOwner)
+		require.NoError(t, err)
+	}
+
+	r.ownerGatewayBudget = 0
+	render()
+	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	now = now.Add(time.Minute)
+	requeued = nil
+	render()
+	require.Contains(t, requeued, "zz-agent", "an admitted owner's plan requeues zz-agent for the offer its listener has not answered")
+
+	now = now.Add(time.Minute)
+	requeued = nil
+	r.ownerGatewayBudget = secretSize(files) + ownerGatewayHeadroom - 1
+	render()
+	require.False(t, r.ownerGatewayOn(testOwner))
+	assert.NotContains(t, requeued, "zz-agent", "the refused render's plan is discarded with it")
+}
+
+func filterPrefix(sent []string, agent string) []string {
+	var out []string
+	for _, s := range sent {
+		if _, name, _ := strings.Cut(s, "/"); strings.HasPrefix(name, agent) {
+			out = append(out, s)
+		}
+	}
+	return out
 }

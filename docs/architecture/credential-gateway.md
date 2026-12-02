@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-12-01
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -206,8 +206,9 @@ An agent's listener accepts only connections from outside the pod.
 The agents share the pod's loopback and its own address, so a dial through a sibling's forward proxy to either would otherwise enter that listener, checked as the sibling.
 A change to one agent replaces only its own listener, which drains only its own connections; a file that does not load leaves the last good one serving.
 The whole set, its credentials and its leaf file source live in one Secret of 1 MiB; an owner past it is refused with that reason, and its agents go back to their own gateways as they do with the flag off.
-The refusal holds until what the owner's agents render changes (agents, grants, credentials, promoted hosts, Service addresses), so a refused owner is not re-rendered on every reconcile.
+The refusal holds until what decides the owner's size changes (agents, grants, a credential value of another length, promoted hosts, Service addresses), so a refused owner is not re-rendered on every reconcile, nor when a connection only refreshes its token at the same length.
 It is also re-checked on the first reconcile after ten minutes, so an owner that would now fit is admitted without waiting for its agents to change.
+A refused render queues no reconcile of the owner's agents, and once no agent is left on a refused owner's gateway it is deleted once, not on every reconcile.
 
 **Harness guard.** The mesh sees one principal for all of the owner's agents, so it cannot keep one agent off a sibling's harness paths.
 Each agent's listener sends the harness authority, by CONNECT or plain HTTP, into a guard that admits only that agent's own path prefix, normalizing the path and refusing escaped slashes first, and refuses anything else with a 403.
