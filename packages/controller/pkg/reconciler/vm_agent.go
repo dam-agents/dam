@@ -249,6 +249,13 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		r.vmDiskGrows.Store(name, true)
 	}
 	if r.config.VM.Runner.HostAddress == "" {
+		switch {
+		case err != nil:
+		case demand.nextStartMiB > 0:
+			demand = r.raiseToRunnerCount(ctx, owner, demand)
+		default:
+			r.waitRaises.Delete(owner)
+		}
 		// UNIT_BOUNDARY_DESCRIPTION: the step down's grace is recorded here, from the same demand the pod is sized from, so every reconcile maintains it: the reclaim below reads it only while a resize is pending, and a wave the node granted reaches that read never.
 		r.noteSteppedAsk(ctx, owner, demand)
 		r.resizeRunnerPod(ctx, owner, demand)

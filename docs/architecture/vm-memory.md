@@ -109,6 +109,7 @@ Only that node's own answer counts, on the field the API server files it against
 The answer is about one pod, so it lapses with that pod: a replacement pod is a new question to whatever node it lands on, and a pod that starts reporting its grant — a kubelet that gained the gate, a reschedule onto a node that has it — takes the ceiling back from the next start on.
 A node that can resize and still reports nothing keeps the hold, since the figure it owes is one a resize would give it.
 A start that does not fit waits, until the node applies the resize the controller asked for; while the node defers or refuses that resize the `RunnerCapacity` condition on the owner's Agents says so.
+While a start waits, the ask counts what the runner itself counts, if that is more.
 The node grants a resize whole or not at all, so an ask that covers every start waiting for it is one the node defers while it has room for only some of them, and all of them wait together although one of them fits.
 So while the ask the demand calls for is above what the node granted, the controller asks for what the runner itself needs to admit one more machine instead: the memory the machines hold, plus the cheapest waiting start's count, plus the reserve.
 That is the runner's own admission arithmetic, so it is the least a request can be and still start one machine; a smaller ask would reserve less than the machines use and the scheduler would place other pods into memory they hold.
