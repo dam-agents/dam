@@ -2235,6 +2235,16 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "a pass at its end confirms it")
 	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "after that nothing is sent")
 
+	// TEST_SCENARIO: a queued issuance reading a stale cache writes the leaf after the deletes stopped; the confirming pass after the recheck interval removes it, and the pass after that sends nothing again.
+	_, err = r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("my-agent"), Namespace: ns}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	now = now.Add(gatewayDeletesRecheck - time.Second)
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the recheck interval nothing is sent")
+	now = now.Add(time.Second)
+	assert.Contains(t, deletesSent(t, r, reconcile), "secrets/"+EnvoyLeafSecretName("my-agent"), "the recheck finds the late leaf")
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, EnvoyLeafSecretName("my-agent"), metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err))
+
 	r.ownGatewayGone.Delete("my-agent")
 	failed := false
 	r.client.(*fake.Clientset).PrependReactor("delete", "statefulsets", func(k8stesting.Action) (bool, runtime.Object, error) {
