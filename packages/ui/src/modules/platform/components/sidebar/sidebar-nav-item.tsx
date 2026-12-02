@@ -25,7 +25,7 @@ export function sidebarItemTone(active: boolean): string {
  * UNIT_BOUNDARY_DESCRIPTION: One sidebar entry, its icon and label, or the icon
  * alone with the label as a tooltip on the collapsed rail. An entry with links,
  * such as Help, opens a menu of those outside pages, each in a new tab, beside
- * the rail when it is collapsed and above the entry when it is expanded.
+ * the entry, its bottom edge level with the entry's.
  */
 export function SidebarNavItem({
   label,
@@ -61,14 +61,11 @@ export function SidebarNavItem({
   return (
     <DropdownMenu>
       {withTooltip(<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>)}
-      <DropdownMenuContent
-        side={expanded ? "top" : "right"}
-        align="start"
-        className="min-w-48"
-      >
+      <DropdownMenuContent side="right" align="end" className="min-w-48">
         {links.map((link) => (
           <DropdownMenuItem key={link.label} asChild>
             <a href={link.href} {...externalLinkProps} onClick={navigate}>
+              <link.icon size={16} />
               {link.label}
             </a>
           </DropdownMenuItem>

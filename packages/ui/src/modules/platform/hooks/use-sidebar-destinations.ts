@@ -1,8 +1,11 @@
 import {
+  Book,
   type CarbonIconType,
+  Chat,
   Gift,
   Help,
   Home,
+  LogoSlack,
   Settings,
 } from "@carbon/icons-react";
 
@@ -12,7 +15,13 @@ import { useCommunityUrl, useDocsUrl } from "../../links/api/queries.js";
 
 export interface SidebarLink {
   label: string;
+  icon: CarbonIconType;
   href: string;
+}
+
+function isSlackUrl(href: string): boolean {
+  const host = new URL(href).hostname;
+  return host === "slack.com" || host.endsWith(".slack.com");
 }
 
 export interface SidebarDestination {
@@ -50,9 +59,15 @@ export function useSidebarDestinations() {
     navigate: () => setView("starter-kits"),
   };
   const helpLinks: SidebarLink[] = [
-    ...(docsUrl ? [{ label: "Documentation", href: docsUrl }] : []),
+    ...(docsUrl ? [{ label: "Documentation", icon: Book, href: docsUrl }] : []),
     ...(communityUrl
-      ? [{ label: "Ask the community", href: communityUrl }]
+      ? [
+          {
+            label: "Ask the community",
+            icon: isSlackUrl(communityUrl) ? LogoSlack : Chat,
+            href: communityUrl,
+          },
+        ]
       : []),
   ];
   const help: SidebarDestination[] = helpLinks.length

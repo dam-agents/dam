@@ -46,7 +46,7 @@ it("offers Documentation and Ask the community under Help", () => {
   };
   const [help, settings] = useSidebarDestinations().secondary;
   expect(help?.label).toBe("Help");
-  expect(help?.links).toEqual([
+  expect(help?.links?.map(({ label, href }) => ({ label, href }))).toEqual([
     { label: "Documentation", href: "https://dam-agents.github.io/docs/" },
     { label: "Ask the community", href: "https://chat.example.com/community" },
   ]);
@@ -56,7 +56,12 @@ it("offers Documentation and Ask the community under Help", () => {
 // TEST_SCENARIO: an install that sets only one of the two links keeps Help with that one, rather than an entry that opens nothing.
 it("keeps Help with only the link the install sets", () => {
   fakeLinks.current = { ...CHART_DEFAULT_LINKS, community: null };
-  expect(useSidebarDestinations().secondary[0]?.links).toEqual([
+  expect(
+    useSidebarDestinations().secondary[0]?.links?.map(({ label, href }) => ({
+      label,
+      href,
+    })),
+  ).toEqual([
     { label: "Documentation", href: "https://dam-agents.github.io/docs/" },
   ]);
   fakeLinks.current = {
@@ -64,7 +69,12 @@ it("keeps Help with only the link the install sets", () => {
     docs: null,
     community: "https://chat.example.com/community",
   };
-  expect(useSidebarDestinations().secondary[0]?.links).toEqual([
+  expect(
+    useSidebarDestinations().secondary[0]?.links?.map(({ label, href }) => ({
+      label,
+      href,
+    })),
+  ).toEqual([
     { label: "Ask the community", href: "https://chat.example.com/community" },
   ]);
 });
