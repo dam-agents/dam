@@ -236,6 +236,10 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 	dep.Annotations[annRunnerTemplate] = hash
 	dep.Spec.Replicas = new(int32(1))
 	dep.ResourceVersion, dep.Status = existing.ResourceVersion, existing.Status
+	if dep.Spec.Template.Annotations == nil {
+		dep.Spec.Template.Annotations = map[string]string{}
+	}
+	dep.Spec.Template.Annotations[annRunnerStartedAt] = time.Now().UTC().Format(time.RFC3339Nano)
 	r.presizeRunnerTemplate(dep, up)
 	preferRunnerNode(dep, existing.Annotations[annRunnerLastNode])
 	updated, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, dep, metav1.UpdateOptions{})

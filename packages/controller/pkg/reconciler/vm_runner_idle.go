@@ -20,6 +20,8 @@ import (
 const (
 	annRunnerLastNode     = "agent-platform.ai/vm-runner-last-node"
 	annRunnerScaledDownAt = "agent-platform.ai/vm-runner-scaled-down-at"
+	// UNIT_BOUNDARY_DESCRIPTION: stamped on the pod template at every scale-up from zero, so the scale-up is always a new ReplicaSet: a pod the scale-down had not yet removed is then replaced rather than kept, which is what the wake's fence waits for. The rendered pod never carries it, so the roll's hash never sees it.
+	annRunnerStartedAt = "agent-platform.ai/vm-runner-started-at"
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: a runner is scaled down when its Deployment asks for no pod at all. An unset count is Kubernetes' one, so a runner the controller never scaled down is not one.

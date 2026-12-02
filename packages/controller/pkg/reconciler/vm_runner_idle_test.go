@@ -231,6 +231,7 @@ func TestAWakingAgentScalesTheScaledDownRunnerUp(t *testing.T) {
 	assert.NotContains(t, dep.Annotations, annRunnerRolledAt, "a pod that has not started carries no roll mark")
 	assert.NotContains(t, dep.Annotations, annRunnerHandoffAt, "the pod boots the configured release, so nothing is handed off to it")
 	assert.NotEmpty(t, dep.Annotations[annRunnerTemplate])
+	assert.NotEmpty(t, dep.Spec.Template.Annotations[annRunnerStartedAt], "a scale-up that kept the template would keep a pod the scale-down had not yet removed")
 	require.NotEmpty(t, dep.Spec.Template.Spec.Containers)
 	runner := dep.Spec.Template.Spec.Containers[0]
 	assert.Equal(t, "8704Mi", runner.Resources.Requests.Memory().String(), "the pod starts sized for the machines it will host, not at the install's request")
