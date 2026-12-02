@@ -87,7 +87,7 @@ export interface SessionTranscript {
     truncated: boolean;
     partial: boolean;
   };
-  settle(sessionId: string): void;
+  settle(sessionId: string): Promise<void> | null;
   servedFromFile(sessionId: string): boolean;
   fillSource(
     sessionId: string,
@@ -568,7 +568,10 @@ export function createSessionTranscript(
     },
 
     settle(sessionId) {
-      void deps.files?.flush(sessionId, { sync: true });
+      if (!deps.files?.isWritable(sessionId)) return null;
+      const written = deps.files.flush(sessionId);
+      void deps.files.flush(sessionId, { sync: true });
+      return written;
     },
 
     forget(sessionId) {

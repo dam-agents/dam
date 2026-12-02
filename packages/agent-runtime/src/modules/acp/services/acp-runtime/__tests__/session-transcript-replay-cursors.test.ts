@@ -115,6 +115,23 @@ describe("Replay Log cursors", () => {
     expect(replies(page?.lines)).toEqual(["m4", "m5", "m6"]);
   });
 
+  // TEST_SCENARIO: a history replayed whole is written to a new Replay Log in one burst; once settle resolves, the tail's cursor names a position in that file, so it too pages after the Session is forgotten and filled again.
+  it("pages from the cursor of a whole replay once it settled", async () => {
+    transcript.fillSource(SID, "whole");
+    for (const line of LINES) transcript.appendReplay(SID, line);
+    transcript.cacheMetadata(SID, { sessionId: SID }, { synthetic: true });
+    await transcript.settle(SID);
+    const cursor = transcript.catchUp(channel(), SID, { tail: true }).older!;
+    transcript.forget(SID);
+    await files.flush(SID);
+    await refillFromFile();
+
+    const before = transcript.historyBefore(SID, cursor);
+    expect(before).not.toBeNull();
+    const page = await history.window!(SID, { frames: TAIL, before: before! });
+    expect(replies(page?.lines)).toEqual(["m4", "m5", "m6"]);
+  });
+
   // TEST_SCENARIO: once the Session's history is replayed whole, its Replay Log starts over and renumbers every position, so a cursor from before is refused and the client loads the Session again.
   it("refuses a cursor from before the file started over", async () => {
     const cursor = await tailCursor();

@@ -2544,7 +2544,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               }),
             ),
           );
-          if (turnEnded) transcript.settle(sid);
+          if (turnEnded) void transcript.settle(sid);
           if (chatFormFix !== null)
             deps.onChatFormFix?.(sid, chatFormFix.prompt);
           if (turnEnded && (runPrompt || isRunSession(sid))) {
