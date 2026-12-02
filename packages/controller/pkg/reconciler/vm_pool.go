@@ -9,11 +9,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: the fields of an owner's UserBudget that override their VM pool. A field left nil is the install's value. The pool is read on every reconcile of every vm agent and on every memory pass, and a starting machine reconciles every half second, so the overrides are kept in memory: the memory pass reads them again every 30 seconds, and a reconcile reads them only for an owner not yet seen, when it starts a machine, or when the owner's runner claim is about to be created — the memory pass skips an owner with nothing running, and a claim built from a stale pool would keep that size, since a claim never shrinks.
+// UNIT_BOUNDARY_DESCRIPTION: only the memory pass may answer from the UserBudget informer's cache, and then only a listed one: it sets the runner pod's limit, which the next pass corrects, while a machine's start and a claim keep the size they were given for good. So those two reads, and the first read of an owner this process has not seen, go to the API server, and see a budget written a moment before the wake.
 type vmPool struct {
 	memory  *resource.Quantity
 	cpu     *resource.Quantity
@@ -30,9 +32,25 @@ func (r *AgentReconciler) vmPoolOf(ctx context.Context, owner string) (vmPool, e
 	return r.refreshVMPool(ctx, owner)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: reads the owner's UserBudget again. A read that fails keeps the overrides last read, so an API server that is slow for a moment does not shrink a pool back to the install's; an owner never read at all has none to keep, which is what errVMPoolUnread says.
+// UNIT_BOUNDARY_DESCRIPTION: reads the owner's UserBudget again, live, for the reads that size what a start or a claim keeps. A read that fails keeps the overrides last read, so an API server that is slow for a moment does not shrink a pool back to the install's; an owner never read at all has none to keep, which is what errVMPoolUnread says.
 func (r *AgentReconciler) refreshVMPool(ctx context.Context, owner string) (vmPool, error) {
 	obj, err := r.backend.GetBudget(ctx, owner)
+	return r.storeVMPool(owner, obj, err)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the memory pass's read, from the cache when one has synced: the pass runs every 30 seconds over every owner with something running, and most owners have no UserBudget, so a live read there is a request per owner for an answer the informer already holds. A cache that has not listed — and an install whose store is the rows, or one granted no list and watch on userbudgets — falls back to the live read, since an unlisted cache says every owner has no budget.
+func (r *AgentReconciler) refreshVMPoolFromCache(ctx context.Context, owner string) (vmPool, error) {
+	if !r.budgetCacheReady() {
+		return r.refreshVMPool(ctx, owner)
+	}
+	obj, err := r.budgetCache.ByNamespace(r.config.Namespace).Get("budget-" + owner)
+	if err != nil {
+		return r.storeVMPool(owner, nil, err)
+	}
+	return r.storeVMPool(owner, obj.(*unstructured.Unstructured), nil)
+}
+
+func (r *AgentReconciler) storeVMPool(owner string, obj *unstructured.Unstructured, err error) (vmPool, error) {
 	var pool vmPool
 	switch {
 	case k8serrors.IsNotFound(err):

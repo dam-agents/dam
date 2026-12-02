@@ -228,7 +228,8 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			})
 	} else {
 		agentReconciler.
-			WithAgentBackend(reconciler.NewCRAgentBackend(dynClient, cfg.Namespace, budgetInformer.Lister(), budgetInformer.Informer().HasSynced)).
+			WithBudgetCache(budgetInformer.Lister()).
+			WithBudgetCacheSynced(budgetInformer.Informer().HasSynced).
 			WithAgentCache(agentInformer.Lister()).
 			WithAgentCacheSynced(agentInformer.Informer().HasSynced)
 	}
@@ -469,7 +470,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		// UNIT_BOUNDARY_DESCRIPTION: the workers and the memory and pool passes read the Agent cache without
 		// UNIT_BOUNDARY_DESCRIPTION: asking whether it has listed, exactly as before; the cache wait is what
 		// UNIT_BOUNDARY_DESCRIPTION: makes that true, so it stays in the list on the custom-resource path.
-		synced = append(synced, agentInformer.Informer().HasSynced, budgetInformer.Informer().HasSynced)
+		synced = append(synced, agentInformer.Informer().HasSynced)
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants.
 	if !cache.WaitForCacheSync(ctx.Done(), synced...) {

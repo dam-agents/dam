@@ -69,6 +69,8 @@ type AgentReconciler struct {
 	releaseNsOrphanSince  sync.Map
 	agentCache            cache.GenericLister
 	agentCacheSynced      cache.InformerSynced
+	budgetCache           cache.GenericLister
+	budgetCacheSynced     cache.InformerSynced
 	podCache              corelisters.PodLister
 	statefulSets          cache.MutationCache
 	runnerDeploys         cache.MutationCache
@@ -152,6 +154,18 @@ func (r *AgentReconciler) WithAgentCacheSynced(synced cache.InformerSynced) *Age
 	return r
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the UserBudget cache the memory pass may read from, in the same shape as the
+// UNIT_BOUNDARY_DESCRIPTION: Agent cache. Only the memory pass reads it: a start and a claim are sized live.
+func (r *AgentReconciler) WithBudgetCache(lister cache.GenericLister) *AgentReconciler {
+	r.budgetCache = lister
+	return r
+}
+
+func (r *AgentReconciler) WithBudgetCacheSynced(synced cache.InformerSynced) *AgentReconciler {
+	r.budgetCacheSynced = synced
+	return r
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: WithAgentBackend points the reconciler at the Agent store it reconciles.
 // UNIT_BOUNDARY_DESCRIPTION: A store that does not let the controller write a definition also means the
 // UNIT_BOUNDARY_DESCRIPTION: children are owned by the Agent's anchor rather than by an object in the
@@ -229,6 +243,13 @@ func (r *AgentReconciler) backendHealthy() error {
 // UNIT_BOUNDARY_DESCRIPTION: whether the agent cache can answer at all. A reconciler built without one — the tests — reads agents live, so it can always answer.
 func (r *AgentReconciler) agentCacheReady() bool {
 	return r.agentCache == nil || r.agentCacheSynced == nil || r.agentCacheSynced()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the UserBudget cache may answer a memory pass: only a listed one, since
+// UNIT_BOUNDARY_DESCRIPTION: an unlisted cache says every owner has no budget. A reconciler built without one —
+// UNIT_BOUNDARY_DESCRIPTION: the tests, and every install whose store is the rows — reads the budget live.
+func (r *AgentReconciler) budgetCacheReady() bool {
+	return r.budgetCache != nil && r.budgetCacheSynced != nil && r.budgetCacheSynced()
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a reconcile reads an agent's pods up to three times, and every change to those pods already requeues the agent through the pod informer, so the informer's cache answers instead of the API server. A reconciler built without the cache — the tests — reads them live.

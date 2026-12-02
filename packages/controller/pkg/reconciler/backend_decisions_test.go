@@ -14,9 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/dynamic/dynamicinformer"
 	k8stesting "k8s.io/client-go/testing"
-	"k8s.io/client-go/tools/cache"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
@@ -124,47 +122,6 @@ func budgetWithMemory(memory string) *unstructured.Unstructured {
 		"metadata":   map[string]any{"name": "budget-owner-1", "namespace": "test-agents"},
 		"spec":       map[string]any{"memory": memory},
 	}}
-}
-
-// TEST_SCENARIO: every pass asks for each owner's UserBudget and most owners have none, so the custom-resource store answers from its informer's cache: a miss for an owner without a budget sends the API server no request at all. A cache that has not listed yet answers an error rather than NotFound, because NotFound is the caller's "no budget, size from the install's default", and a claim sized from that default never comes down.
-func TestAnOwnersBudgetIsReadFromTheInformerCache(t *testing.T) {
-	ctx := t.Context()
-	dynClient := newFakeDynamic()
-	factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 0, "test-agents", nil)
-	informer := factory.ForResource(UserBudgetsGVR)
-	backend := crAgentBackend{
-		dynamic: dynClient, namespace: "test-agents",
-		budgets: informer.Lister(), budgetsSynced: informer.Informer().HasSynced,
-	}
-
-	_, err := backend.GetBudget(ctx, testOwner)
-	require.Error(t, err, "a cache that has not listed answered that the owner has no budget")
-	assert.False(t, apierrors.IsNotFound(err), "an unsynced cache must not read as a missing budget")
-
-	factory.Start(ctx.Done())
-	require.True(t, cache.WaitForCacheSync(ctx.Done(), informer.Informer().HasSynced))
-
-	for range 20 {
-		_, err := backend.GetBudget(ctx, testOwner)
-		require.Error(t, err)
-		assert.True(t, apierrors.IsNotFound(err), "an owner with no budget is a cache miss")
-	}
-
-	_, err = dynClient.Resource(UserBudgetsGVR).Namespace("test-agents").Create(ctx, budgetWithMemory("4Gi"), metav1.CreateOptions{})
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err := backend.GetBudget(ctx, testOwner)
-		return err == nil
-	}, 5*time.Second, 10*time.Millisecond, "the informer never saw the owner's budget")
-
-	budget, err := backend.GetBudget(ctx, testOwner)
-	require.NoError(t, err)
-	assert.Equal(t, "4Gi", budget.Object["spec"].(map[string]any)["memory"], "the budget the informer holds is the one answered")
-
-	for _, action := range dynClient.Actions() {
-		assert.False(t, action.GetVerb() == "get" && action.GetResource() == UserBudgetsGVR,
-			"the cache answered, but the store still read the budget from the API server")
-	}
 }
 
 // TEST_SCENARIO: Hibernation is published only once the machine is stopped. A

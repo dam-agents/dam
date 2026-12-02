@@ -15,9 +15,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	fakediscovery "k8s.io/client-go/discovery/fake"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -210,7 +212,7 @@ func TestAnUnreadUserBudgetStillRefusesToSizeARunningMachine(t *testing.T) {
 		"a running machine was sized from a pool this process has not read")
 }
 
-// TEST_SCENARIO: an owner's UserBudget `storage` is the ceiling of their runner's claim. An owner without one keeps `runner.storage`, and a budget read before the change is read again by refreshVMPool, which the memory pass calls every 30 seconds.
+// TEST_SCENARIO: an owner's UserBudget `storage` is the ceiling of their runner's claim. An owner without one keeps `runner.storage`, and a budget read before the change is read again by refreshVMPool, which the memory pass rereads every 30 seconds.
 func TestAUserBudgetStorageIsTheOwnersClaimCeiling(t *testing.T) {
 	ctx := context.Background()
 	r, _, _ := setupVMReconciler(t, vmAgentCR())
@@ -230,6 +232,78 @@ func TestAUserBudgetStorageIsTheOwnersClaimCeiling(t *testing.T) {
 	ceiling, err = r.runnerStorageCeiling(ctx, "owner-2")
 	require.NoError(t, err)
 	assert.Equal(t, "100Gi", ceiling.String(), "another owner keeps the install's ceiling")
+}
+
+func budgetGets(cl *dynfake.FakeDynamicClient) int {
+	gets := 0
+	for _, action := range cl.Actions() {
+		if action.GetVerb() == "get" && action.GetResource() == UserBudgetsGVR {
+			gets++
+		}
+	}
+	return gets
+}
+
+// TEST_SCENARIO: the memory pass asks for every owner's UserBudget every 30 seconds and most owners have none, so it answers from the informer's cache: an owner without a budget costs the API server no request at all.
+func TestTheMemoryPassReadsBudgetsFromTheSyncedCache(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(r.dynamic, 0, "test-agents", nil)
+	budgets := factory.ForResource(UserBudgetsGVR)
+	factory.Start(t.Context().Done())
+	require.True(t, cache.WaitForCacheSync(t.Context().Done(), budgets.Informer().HasSynced))
+	r.WithBudgetCache(budgets.Lister()).WithBudgetCacheSynced(budgets.Informer().HasSynced)
+
+	before := budgetGets(r.dynamic.(*dynfake.FakeDynamicClient))
+	pool, err := r.refreshVMPoolFromCache(ctx, testOwner)
+	require.NoError(t, err)
+	assert.Nil(t, pool.storage, "an owner without a budget keeps the install's pool, as the cache says")
+	assert.Equal(t, before, budgetGets(r.dynamic.(*dynfake.FakeDynamicClient)),
+		"the memory pass read the budget from the API server")
+}
+
+// TEST_SCENARIO: the reconcile that starts a machine and the one about to create the runner's claim size something that is kept: a claim never shrinks and a machine keeps its size until its next start. So even with a synced cache they read the budget live, and a budget an operator wrote a moment before the wake sizes the machine, not the pool the cache held before it.
+func TestAStartAndAClaimReadTheBudgetLiveEvenWithASyncedCache(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	r.WithBudgetCache(cache.NewGenericLister(indexer, UserBudgetsGVR.GroupResource())).WithBudgetCacheSynced(func() bool { return true })
+	applyUserBudget(t, r, testOwner, apiv1.UserBudgetSpec{Storage: new(resource.MustParse("12Gi"))})
+
+	before := budgetGets(r.dynamic.(*dynfake.FakeDynamicClient))
+	pool, err := r.refreshVMPool(ctx, testOwner)
+	require.NoError(t, err)
+	require.NotNil(t, pool.storage, "a start was sized from a cache that never listed the budget")
+	assert.Equal(t, "12Gi", pool.storage.String(), "a start was sized from the cache's pool")
+	require.NoError(t, r.applyRunnerPVC(ctx, testOwner))
+	assert.Equal(t, "12Gi", runnerClaim(t, r), "the claim was built at the install's default from a stale cache")
+	assert.Greater(t, budgetGets(r.dynamic.(*dynfake.FakeDynamicClient)), before, "a sizing read came from the cache")
+}
+
+// TEST_SCENARIO: a cache that has not listed says every owner has no budget, so the memory pass reads live instead: an install granted no list and watch on userbudgets, or one whose store is the rows, still sizes the runner from the owner's budget rather than from the install's default.
+func TestAnUnlistedBudgetCacheFallsBackToALiveRead(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cache func(*AgentReconciler)
+	}{
+		{"no cache", func(*AgentReconciler) {}},
+		{"a cache that has not listed", func(r *AgentReconciler) {
+			indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+			r.WithBudgetCache(cache.NewGenericLister(indexer, UserBudgetsGVR.GroupResource())).WithBudgetCacheSynced(func() bool { return false })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			r, _, _ := setupVMReconciler(t, vmAgentCR())
+			tc.cache(r)
+			applyUserBudget(t, r, testOwner, apiv1.UserBudgetSpec{Storage: new(resource.MustParse("12Gi"))})
+
+			pool, err := r.refreshVMPoolFromCache(ctx, testOwner)
+			require.NoError(t, err)
+			require.NotNil(t, pool.storage, "the memory pass answered that the owner has no budget")
+			assert.Equal(t, "12Gi", pool.storage.String())
+		})
+	}
 }
 
 // TEST_SCENARIO: a pool that rises is the runner's new limit at once; one that falls stops at what the running machines are counted at plus the reserve, rounded up to the request step, so the kernel never finds the runner over a limit lowered under it; and it never rises above the limit the pod has while it falls.
