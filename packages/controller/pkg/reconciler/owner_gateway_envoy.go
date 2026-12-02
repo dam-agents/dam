@@ -104,7 +104,7 @@ func renderOwnerGatewayAt(agents []ownerGatewayAgent, cfg *config.Config, repair
 
 // UNIT_BOUNDARY_DESCRIPTION: Envoy reads a leaf named by plain filenames once, when it builds the listener, and never again; only a leaf delivered by SDS is re-read when its directory moves. cert-manager rewrites the leaf Secret whenever the hosts a gateway intercepts change — at an agent's create, when its first grants land a second after the agent, and at every promotion — and the kubelet swaps the mounted files in place. So every gateway, an agent's own as well as an owner's, reads its leaf through this file, which watches the leaf's directory: a pod that mounted the leaf just before the re-issue serves the new one within the kubelet's sync rather than presenting a certificate that does not name the host until the pod next restarts.
 func renderLeafSDS(version string) (string, error) {
-	return marshalEnvoyFile(discoveryResponse("type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret", version, []any{ev{
+	out, err := sigsyaml.Marshal(discoveryResponse("type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret", version, []any{ev{
 		"name": envoyLeafSDSName,
 		"tls_certificate": ev{
 			"certificate_chain": ev{"filename": envoyLeafTLSMount + "/tls.crt"},
@@ -112,6 +112,7 @@ func renderLeafSDS(version string) (string, error) {
 			"watched_directory": ev{"path": envoyLeafTLSMount},
 		},
 	}}))
+	return string(out), err
 }
 
 func ownerAgentParams(a ownerGatewayAgent, cfg *config.Config, generation, epoch int, credentialRoot string) bootstrapParams {
@@ -264,7 +265,7 @@ func discoveryResponse(typeURL, version string, resources []any) ev {
 	return ev{"version_info": cmp.Or(version, ownerGatewayTemplateRev), "type_url": typeURL, "resources": typed}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: every owner gateway file is written as compact JSON, which is YAML too, so Envoy reads the same file names and builds the same resources. The files share one Secret of at most 1 MiB, and block YAML's indentation was almost a quarter of an owner's listener file, so an owner fits almost a third more agents before it is refused.
+// UNIT_BOUNDARY_DESCRIPTION: the owner gateway's bootstrap, listener and cluster files are written as compact JSON, which is YAML too, so Envoy reads the same file names and builds the same resources. They share one Secret of at most 1 MiB with the credentials and the Lua bodies, and the listener file is most of it: block YAML's indentation was almost a quarter of that file (37.7 KB against 29.2 KB for one agent with six credentialed hosts), so an owner is refused later. The leaf file stays YAML, because every agent's own gateway reads it too.
 func marshalEnvoyFile(doc any) (string, error) {
 	out, err := json.Marshal(doc)
 	if err != nil {

@@ -222,11 +222,11 @@ func TestRenderOwnerGateway_HealthPathServesTheRevision(t *testing.T) {
 	assert.NotEqual(t, before.Revisions["agent-b"], after.Revisions["agent-b"])
 }
 
-// TEST_SCENARIO: every agent of an owner shares one Secret of at most 1 MiB, and an owner past it is refused, so the files are compact JSON, which Envoy reads as YAML: block YAML's indentation made the listener file almost a third larger and refused owners with fewer agents.
+// TEST_SCENARIO: every agent of an owner shares one Secret of at most 1 MiB, and an owner past it is refused, so the bootstrap, listener and cluster files are compact JSON, which Envoy reads as YAML: block YAML's indentation made the listener file almost a third larger and refused owners with fewer agents.
 func TestRenderOwnerGateway_FilesAreCompactJSON(t *testing.T) {
 	got, err := renderOwnerGateway(ownerTestAgents(), telemetryTestCfg(), nil)
 	require.NoError(t, err)
-	for name, file := range map[string]string{ownerGatewayBootstrap: got.Bootstrap, ownerGatewayLDSKey: got.LDS, ownerGatewayCDSKey: got.CDS, ownerGatewayLeafSDSKey: got.LeafSDS} {
+	for name, file := range map[string]string{ownerGatewayBootstrap: got.Bootstrap, ownerGatewayLDSKey: got.LDS, ownerGatewayCDSKey: got.CDS} {
 		assert.True(t, json.Valid([]byte(file)), name)
 		assert.NotContains(t, file, "\n", name)
 	}
