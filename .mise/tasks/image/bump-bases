@@ -30,10 +30,12 @@ while IFS= read -r line; do
   [[ "$line" =~ $pin_re ]] || continue
   check "$cfg" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
 done < "$cfg"
+# Captured first: a yq failure in a process substitution would read as no pins.
+refs="$(yq -r '.. | select(tag == "!!str" and test("@sha256:")) | (path | join(".")) + "\t" + .' "$values")"
 while IFS=$'\t' read -r var ref; do
   [[ "$ref" =~ $ref_re ]] || continue
   check "$values" "$var" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-done < <(yq -r '.. | select(tag == "!!str" and test("@sha256:")) | (path | join(".")) + "\t" + .' "$values")
+done <<< "$refs"
 for s in ${stale[@]+"${stale[@]}"}; do
   read -r var tag pinned current file <<< "$s"
   if [ "${usage_check:-false}" = true ]; then
