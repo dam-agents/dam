@@ -197,6 +197,7 @@ That lives on [sessions](sessions.md).
 Hibernation stops an idle Agent's machine and scales its gateway to zero, to reclaim the machine's CPU and memory; the next activity wakes it (see [Wake](#wake)).
 A stopped machine keeps its disk, so a wake is a boot of the same guest.
 A wake scales the gateway up before the machine, because the gateway pod is the slower of the two to start.
+Gateway pods prefer the node with the fewest gateways, so a node that cannot start pods holds up fewer wakes.
 An Agent whose last start the runner refused for lack of room or for the owner's full storage, one waiting for the node to grant its runner that room, or one with no status yet, keeps the gateway after the runner's answer, so a parked Agent's retries do not start and stop a gateway pod.
 When the status already holds the agent side ready and only the gateway was missing, the reconcile that sees the gateway pod ready publishes `Ready` right after it applies the gateway, before the runner call and the remaining applies.
 Only the idle checker or [reclaim](vm-memory.md) hibernates it, not a lapsed timeout.

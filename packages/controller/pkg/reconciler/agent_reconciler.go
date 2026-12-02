@@ -1074,7 +1074,6 @@ func stampRollRev(ss *appsv1.StatefulSet, rollRev string) {
 
 // UNIT_BOUNDARY_DESCRIPTION: writes an agent's or gateway's StatefulSet only when it would change. Every reconcile renders both, and one agent worker serves many owners, so an update that waits holds up the start of every agent behind it on that worker. An update waits for every admission webhook that matches StatefulSets, even when it changes nothing, and a webhook whose service has no ready endpoint can hold it until the webhook's timeout (10-12 s measured). The stored template carries the API server's defaults and never equals the rendered one, so the rendered template and update strategy are hashed onto the StatefulSet, and an unchanged hash with the right replica count sends nothing. The cost: a hand edit to the template stays until the rendered template next changes.
 func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.StatefulSet, running bool) error {
-	hash := templateHash(desired.Spec.Template, desired.Spec.UpdateStrategy)
 	fromCache := r.statefulSets != nil
 	return retry.OnError(retry.DefaultRetry, func(err error) bool {
 		stale := fromCache && (errors.IsAlreadyExists(err) || errors.IsNotFound(err))
@@ -1082,6 +1081,12 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 		return stale || errors.IsConflict(err)
 	}, func() error {
 		existing, err := r.statefulSet(ctx, desired.Name, fromCache)
+		template := desired.Spec.Template
+		// UNIT_BOUNDARY_DESCRIPTION: an awake gateway whose template predates the node spread keeps it: writing the spread would restart its pod, a reconnect for its agent, so it takes the spread when it next sleeps and is written at zero replicas. KNOWN CEILING: an agent that never sleeps keeps its node until another template change restarts its gateway.
+		if err == nil && (existing.Spec.Replicas == nil || *existing.Spec.Replicas > 0) && len(existing.Spec.Template.Spec.TopologySpreadConstraints) == 0 {
+			template.Spec.TopologySpreadConstraints = nil
+		}
+		hash := templateHash(template, desired.Spec.UpdateStrategy)
 		if errors.IsNotFound(err) {
 			replicas := int32(0)
 			if running {
@@ -1114,7 +1119,7 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 			one := int32(1)
 			existing.Spec.Replicas = &one
 		}
-		existing.Spec.Template = desired.Spec.Template
+		existing.Spec.Template = template
 		existing.Spec.UpdateStrategy = desired.Spec.UpdateStrategy
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, annStatefulSetTemplate, hash)
 		updated, err := r.client.AppsV1().StatefulSets(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
