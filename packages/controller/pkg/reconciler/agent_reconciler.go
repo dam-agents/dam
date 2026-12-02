@@ -674,6 +674,12 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		timer.mark("readiness")
 		return err
 	}
+	if machineRuns && !parked {
+		if published, err := r.publishKeptUpReadiness(ctx, agent, owner, machine, runnerReached); published || err != nil {
+			timer.mark("readiness")
+			return err
+		}
+	}
 	if parked {
 		if err := scaleAgentPairToZero(ctx, r.client, r.HaltMachine, owner, r.config.Namespace, name); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("scaling down parked agent pair: %v", err))
@@ -699,6 +705,18 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether the idle checker has yet to hibernate the Agent, read off its gateway, which the checker scales to zero with the machine. A lapsed idle timeout alone must not stop a vm machine, as it never scales a container down: only the checker also asks agent-runtime whether it is busy. A gateway at zero whose machine did not stop, because the runner was unreachable, is stopped here on the next reconcile. It is read live: the checker scales the gateway down and then writes the status that requeues the Agent, and a cache that has not seen the scale yet would start the machine the checker just stopped.
+// UNIT_BOUNDARY_DESCRIPTION: a machine kept up past its idle timeout, until the idle check decides on it, is published as the machine it is: the readiness a start cut short left behind would otherwise read as a boot in progress until the machine stops. The idle check and the reclaim stop a pair under the owner's lock, so the pair is read again under it, and a hibernation that landed since this reconcile read the pair keeps its status.
+func (r *AgentReconciler) publishKeptUpReadiness(ctx context.Context, agent *apiv1.Agent, owner string, machine vmrunner.MachineStatus, runnerReached bool) (bool, error) {
+	lock := r.ownerLock(owner)
+	lock.Lock()
+	defer lock.Unlock()
+	awake, err := r.pairAwake(ctx, agent.Name)
+	if err != nil || !awake {
+		return false, err
+	}
+	return true, r.publishVMReadiness(ctx, agent, machine, runnerReached)
+}
+
 func (r *AgentReconciler) pairAwake(ctx context.Context, name string) (bool, error) {
 	if up, ok, err := r.servedDesiredUp(ctx, name); err != nil || ok {
 		return up, err
