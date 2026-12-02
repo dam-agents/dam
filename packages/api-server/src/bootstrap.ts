@@ -513,10 +513,16 @@ export async function bootstrap() {
     config.agentStoreMarker ?? agentStoreMarkerName(config.releaseName);
   const k8sClient = createK8sClient(api, config.namespace);
   const leaseApi = createLeaseApi();
+  const bootRetry = {
+    budgetMs: 120_000,
+    delayMs: 2_000,
+    log: (msg: string) => getLogger().warn(msg),
+  };
   const agentStoreMarker = await readAgentStoreMarker(
     api,
     config.namespace,
     markerName,
+    bootRetry,
   );
   if (config.agentStore === "crd") {
     const refusal = agentStoreRefusal(config.agentStore, agentStoreMarker);
@@ -538,11 +544,6 @@ export async function bootstrap() {
     ca: config.databaseCaCertPath
       ? readFileSync(config.databaseCaCertPath, "utf8")
       : undefined,
-  };
-  const bootRetry = {
-    budgetMs: 120_000,
-    delayMs: 2_000,
-    log: (msg: string) => getLogger().warn(msg),
   };
   await retryWhileUnreachable(
     "migrations",
@@ -640,7 +641,7 @@ export async function bootstrap() {
         writeMarker: (data) =>
           writeAgentStoreMarker(api, config.namespace, markerName, data),
         readMarker: () =>
-          readAgentStoreMarker(api, config.namespace, markerName),
+          readAgentStoreMarker(api, config.namespace, markerName, bootRetry),
         install: {
           releaseName: config.releaseName,
           namespace: config.namespace,
@@ -666,6 +667,7 @@ export async function bootstrap() {
       api,
       config.namespace,
       markerName,
+      bootRetry,
     );
     const refusal = agentStoreRefusal(config.agentStore, switched);
     if (refusal) throw new Error(refusal);

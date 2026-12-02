@@ -87,9 +87,12 @@ for refused in 'virtualization.imageCache.hostPath=' \
   'controller.gatewayEgress.extraCidrs[0]=::/00' \
   'virtualization.imageCache.peers[0].namespace=registry,virtualization.imageCache.peers[0].podLabels=app=registry,virtualization.imageCache.peers[0].ports[0]=443' \
   'controller.gatewayEgress.extraCidrs[0]=2001:::1/64' \
-  'virtualization.runner.seccomp=permissive'; do
+  'virtualization.runner.seccomp=permissive' \
+  'virtualization.imageCache.minFreePercent=100' \
+  'virtualization.imageCache.minFreePercent=-1' \
+  'virtualization.imageCache.minFreePercent=null'; do
   if helm template platform . "${COMMON[@]}" --set "$refused" >/dev/null 2>&1; then
-    echo "a render setting $refused succeeded, but it leaves the runners no image cache, no reachable registry or no seccomp filter" >&2
+    echo "a render setting $refused succeeded, but it leaves the runners no image cache, no reachable registry, no seccomp filter or no disk reserve the service starts with" >&2
     exit 1
   fi
 done
@@ -179,6 +182,15 @@ jq -e -s '
   | ($pods | map(.volumes[]) | map(select(.name == "image-cache")) | .[0].hostPath.path) as $cacheDir
   | $cacheDir == "/var/lib/platform-images/default/platform" and $runnerDir == $cacheDir' <<<"$cache" >/dev/null ||
   { echo "the cache directory is not this install's own root subdirectory, or a runner is pointed at another: $cache" >&2; exit 1; }
+# A DaemonSet pod that is replaced frees its slot first, and on a node at its pod
+# limit a Pending runner pod takes it unless the DaemonSet's class is above the
+# runners': the stager's upgrade failed that way. So every DaemonSet runs at
+# the node-critical class, and there are the two this render expects.
+jq -e -s '
+  map(select(.kind == "DaemonSet")) as $ds
+  | ($ds | map(.metadata.name) | sort) == ["platform-vm-image-cache", "platform-vm-runner-releases"]
+  and all($ds[]; .spec.template.spec.priorityClassName == "system-node-critical")' <<<"$cache" >/dev/null ||
+  { echo "a DaemonSet runs below the node-critical class, or the chart renders another DaemonSet this check does not know" >&2; exit 1; }
 # One segment each for namespace and release name, so the two installs a dash
 # join would merge keep their own directories: namespace `a-b` with release `c`
 # and namespace `a` with release `b-c` both derived `a-b-c`.
@@ -968,3 +980,15 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# The collector refuses to start without a positive queue size, so the render
+# refuses it first; and the collector reads its configuration only at start,
+# so a configuration change rolls its pod.
+helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set clickstack.collector.sendingQueueBytes=0 >/dev/null 2>&1 &&
+  { echo "a render with clickstack.collector.sendingQueueBytes=0 succeeded, but the collector would not start" >&2; exit 1; }
+collector_checksum() {
+  helm template platform . "${COMMON[@]}" --set clickstack.enabled=true "$@" --show-only templates/clickstack/collector.yaml \
+    | yq 'select(.kind == "Deployment") | .spec.template.metadata.annotations["checksum/config"]'
+}
+base=$(collector_checksum)
+[ "$base" != null ] && [ "$base" != "$(collector_checksum --set clickstack.collector.sendingQueueBytes=1048576)" ] ||
+  { echo "the collector's checksum/config follows something other than its configuration" >&2; exit 1; }

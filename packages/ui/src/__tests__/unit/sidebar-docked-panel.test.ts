@@ -1,14 +1,16 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: an open side panel leaves the sidebar as the user set it. On a narrow window, with a side panel such as Files open, an expanded sidebar keeps its labels, and a collapsed one stays a rail.
+// TEST_OVERVIEW: a panel docked in the chat (a file, an artifact, the browser) shows the sidebar as the icon rail so the panel gets the room, without changing the person's stored choice. The person can expand it again while the panel is open, and closing the panel brings back the sidebar as they left it.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const state = {
   sidebarExpanded: true,
-  setSidebarExpanded: vi.fn(),
-  sidePanelTab: "files" as string | null,
-  view: "agent",
+  setSidebarExpanded: vi.fn((expanded: boolean) => {
+    state.sidebarExpanded = expanded;
+  }),
+  dock: { kind: "artifact", id: "a1" } as object | null,
+  view: "chat",
 };
 
 vi.mock("../../store.js", () => ({
@@ -18,7 +20,8 @@ vi.mock("../../modules/platform/components/sidebar/sidebar-content.js", () => ({
   SidebarContent: () => createElement("div", { "data-testid": "labels" }),
 }));
 vi.mock("../../modules/platform/components/sidebar/sidebar-header.js", () => ({
-  SidebarHeader: () => null,
+  SidebarHeader: ({ onToggle }: { onToggle: () => void }) =>
+    createElement("button", { "data-testid": "toggle", onClick: onToggle }),
 }));
 vi.mock("../../modules/platform/hooks/use-sidebar-destinations.js", () => ({
   useSidebarDestinations: () => ({
@@ -44,49 +47,50 @@ const { Sidebar } =
 let root: Root | undefined;
 
 function render() {
-  const container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
+  if (!root) {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  }
   act(() => root?.render(createElement(Sidebar)));
 }
 
-const nav = () =>
-  document.querySelector<HTMLElement>('[data-testid="app-sidebar"]');
 const labels = () => document.querySelector('[data-testid="labels"]');
 
 beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.spyOn(window, "matchMedia").mockReturnValue({
-    matches: false,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  } as unknown as MediaQueryList);
   window.localStorage.clear();
-  state.sidePanelTab = "files";
-  state.view = "agent";
+  state.sidebarExpanded = true;
+  state.dock = { kind: "artifact", id: "a1" };
+  state.view = "chat";
+  state.setSidebarExpanded.mockClear();
 });
 
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
   document.body.innerHTML = "";
-  vi.restoreAllMocks();
 });
 
-// TEST_SCENARIO: a user with the sidebar expanded opens Files on a 900 px window, and the sidebar still shows the navigation with its labels.
-it("keeps an expanded sidebar expanded while a side panel is open on a narrow window", () => {
-  state.sidebarExpanded = true;
-  render();
-  expect(labels()).not.toBeNull();
-  expect(nav()?.style.width).not.toBe("56px");
-});
-
-// TEST_SCENARIO: a user who collapsed the sidebar opens Files, and the sidebar stays the icon rail.
-it("keeps a collapsed sidebar collapsed while a side panel is open", () => {
-  state.sidebarExpanded = false;
+// TEST_SCENARIO: a person with the sidebar expanded opens an artifact in the chat. The sidebar becomes the icon rail, and their stored choice stays expanded, so closing the artifact brings the labels back.
+it("shows the rail while a panel is docked and the labels again once it closes", () => {
   render();
   expect(labels()).toBeNull();
-  expect(nav()?.style.width).toBe("56px");
+  expect(state.setSidebarExpanded).not.toHaveBeenCalled();
+
+  state.dock = null;
+  render();
+  expect(labels()).not.toBeNull();
+});
+
+// TEST_SCENARIO: with an artifact open, the person expands the sidebar on purpose. It stays expanded while that panel is open, rather than snapping back to the rail.
+it("keeps the sidebar expanded when the person expands it over a docked panel", () => {
+  render();
+  act(() =>
+    document.querySelector<HTMLElement>('[data-testid="toggle"]')?.click(),
+  );
+  render();
+  expect(labels()).not.toBeNull();
 });

@@ -109,7 +109,7 @@
       "from": "gateway",
       "to": "collector",
       "label": "stamped",
-      "code": "helm/templates/clickstack/collector.yaml#metadata.x-platform-agent-id"
+      "code": "helm/templates/clickstack/collector-config.yaml#metadata.x-platform-agent-id"
     },
     {
       "from": "services",
@@ -121,7 +121,7 @@
       "from": "collector",
       "to": "runner",
       "label": "scrape",
-      "code": "helm/templates/clickstack/collector.yaml#prometheus/vm-runners"
+      "code": "helm/templates/clickstack/collector-config.yaml#prometheus/vm-runners"
     },
     {
       "from": "collector",

@@ -102,8 +102,8 @@ func TestGatewayAccessLog_AnOwnerGatewayLogsEveryAgentsRequests(t *testing.T) {
 	require.NoError(t, err)
 
 	assertEveryManagerLogsOnlySafeFields(t, got.LDS)
-	assert.Contains(t, got.LDS, "agent_id: agent-a")
-	assert.Contains(t, got.LDS, "agent_id: agent-b")
+	assert.Contains(t, got.LDS, `"agent_id":"agent-a"`)
+	assert.Contains(t, got.LDS, `"agent_id":"agent-b"`)
 }
 
 func TestGatewayAccessLog_TurningItOnOrOffRollsAnAgentGateway(t *testing.T) {

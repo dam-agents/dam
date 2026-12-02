@@ -9,15 +9,19 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: the fields of an owner's UserBudget that override their VM pool. A field left nil is the install's value. The pool is read on every reconcile of every vm agent and on every memory pass, and a starting machine reconciles every half second, so the overrides are kept in memory: the memory pass reads them again every 30 seconds, and a reconcile reads them only for an owner not yet seen, when it starts a machine, or when the owner's runner claim is about to be created — the memory pass skips an owner with nothing running, and a claim built from a stale pool would keep that size, since a claim never shrinks.
+// UNIT_BOUNDARY_DESCRIPTION: the map is written from a live read alone: the cache only tells the memory pass whether that read is needed, by showing the version the map holds. A size kept for good — a machine's start, a claim — therefore always came from the API server, and a cache that lags costs a request rather than a size.
 type vmPool struct {
 	memory  *resource.Quantity
 	cpu     *resource.Quantity
 	storage *resource.Quantity
+	// UNIT_BOUNDARY_DESCRIPTION: the resourceVersion the UserBudget was read at, "" when the read found none: the memory pass holds it against the cache's to know whether a live read is needed.
+	version string
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner whose UserBudget this process has never read has no pool, and that is not the same as an empty one. The install's default is smaller than some owners' pools and larger than others: sized from it, a claim grows to it and can never shrink again, a memory limit falls under the machines already running on it, and their next machine is sized past the pool they meant. Every caller that would set a size from the pool refuses and retries instead; one that only counts what the machines hold keeps counting from what it does know — an Agent's own memory where its share of the pool is unknown, and no limit at all — so a count is never built from a pool this process has not read.
@@ -30,9 +34,33 @@ func (r *AgentReconciler) vmPoolOf(ctx context.Context, owner string) (vmPool, e
 	return r.refreshVMPool(ctx, owner)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: reads the owner's UserBudget again. A read that fails keeps the overrides last read, so an API server that is slow for a moment does not shrink a pool back to the install's; an owner never read at all has none to keep, which is what errVMPoolUnread says.
+// UNIT_BOUNDARY_DESCRIPTION: reads the owner's UserBudget again, live, for the reads that size what a start or a claim keeps. A read that fails keeps the overrides last read, so an API server that is slow for a moment does not shrink a pool back to the install's; an owner never read at all has none to keep, which is what errVMPoolUnread says.
 func (r *AgentReconciler) refreshVMPool(ctx context.Context, owner string) (vmPool, error) {
 	obj, err := r.backend.GetBudget(ctx, owner)
+	return r.storeVMPool(owner, obj, err)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the memory pass's look at one owner, where the cache says whether a live read is needed and never supplies a size: a pool the map holds at the version the cache shows is current, whether that is a budget or no budget at all, and costs nothing; any other answer reads live. A cache that has not listed — and an install whose store is the rows, or one granted no list and watch on userbudgets — reads live too, since an unlisted cache shows no budget for every owner.
+func (r *AgentReconciler) refreshVMPoolFromCache(ctx context.Context, owner string) (vmPool, error) {
+	if !r.budgetCacheReady() {
+		return r.refreshVMPool(ctx, owner)
+	}
+	version := ""
+	obj, err := r.budgetCache.ByNamespace(r.config.Namespace).Get("budget-" + owner)
+	switch {
+	case err == nil:
+		version = obj.(*unstructured.Unstructured).GetResourceVersion()
+	case !k8serrors.IsNotFound(err):
+		slog.Warn("vm memory: reading the owner's UserBudget from the cache, the pool stays as it was", "owner", owner, "error", err)
+		return r.lastVMPool(owner, err)
+	}
+	if current, ok := r.vmPools.Load(owner); ok && current.(vmPool).version == version {
+		return current.(vmPool), nil
+	}
+	return r.refreshVMPool(ctx, owner)
+}
+
+func (r *AgentReconciler) storeVMPool(owner string, obj *unstructured.Unstructured, err error) (vmPool, error) {
 	var pool vmPool
 	switch {
 	case k8serrors.IsNotFound(err):
@@ -45,7 +73,7 @@ func (r *AgentReconciler) refreshVMPool(ctx context.Context, owner string) (vmPo
 			slog.Warn("vm runner: decoding the owner's UserBudget, the pool stays as it was", "owner", owner, "error", err)
 			return r.lastVMPool(owner, err)
 		}
-		pool = vmPool{memory: b.Spec.Memory, cpu: b.Spec.CPU, storage: b.Spec.Storage}
+		pool = vmPool{memory: b.Spec.Memory, cpu: b.Spec.CPU, storage: b.Spec.Storage, version: obj.GetResourceVersion()}
 	}
 	r.vmPools.Store(owner, pool)
 	return pool, nil
