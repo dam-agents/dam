@@ -91,12 +91,10 @@ A Session row shows its title in bold while it is unread, with no dot, and an ap
 In All agents each row shows its Agent's avatar and name and its time, and after the time the email of whoever started the Session when that is not the viewer; in an agent view the Agent is not repeated.
 Every row, in both views, has the same ⋯ menu, also on a right click: Pin session (Unpin session on a pinned row), Rename session, Export telemetry where the installation has telemetry, and Delete session; on a row the record lists, Rename and Delete wake the Agent first, as on a provisional row.
 
-The Sessions section's filter keeps Sessions by status (All, Needs attention, In progress, Unread) and by type (Chat, Slack, Telegram, Schedule, Terminal, where a Session started by an artifact's button counts as Chat).
-Needs attention is a Session with an approval waiting on the user.
+The Sessions section's filter keeps Sessions by status (All, In progress, Unread) and by type (Chat, Slack, Telegram, Schedule, Terminal, where a Session started by an artifact's button counts as Chat).
 The filter follows the view: All agents has one filter, and each Agent has its own for its agent view; neither changes the other.
 Both are kept in the browser, so they survive a reload but do not follow the user to another device; both layouts share them.
 An Agent's filter goes with each page request, so the Agent's runtime pages only the Sessions of the chosen types, and only those in progress or unread when that status is chosen.
-The runtime cannot tell which Sessions need attention, so for that status the browser picks the matches from each page, and filling the next five may take several pages.
 While an Agent's filter is on, its list names it and offers Clear filter; when none of the latest Sessions match, it says so and its button reads Look further.
 The open Session stays in the list even when the filter would hide it, marked as open.
 The sections scroll together, each header staying at the top while its section is in view.
