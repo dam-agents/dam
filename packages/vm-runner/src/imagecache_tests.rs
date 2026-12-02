@@ -903,6 +903,25 @@ fn space_still_being_deleted_is_not_lent_to_a_fetch() {
     assert_eq!(failure_reason(&refused), crate::api::REASON_OUT_OF_CAPACITY);
 }
 
+// TEST_SCENARIO: a disk that the reserve and the fetches under way already overdraw is short of the whole way back, not only of the next fetch's own size, so eviction before that fetch takes unheld trees for both. With reservations past what statvfs reports free, making room for a fetch evicts the tree that covers the fetch and the newer one that covers the gap.
+#[test]
+fn eviction_makes_up_the_whole_shortfall_on_the_disk() {
+    let f = Fixture::new("overdrawn", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    let (free, _) = fetch::disk_space(cache.dir()).expect("statvfs answers");
+    weigh(&cache, &format!("sha256:{}", "a".repeat(64)), UNPACK_MIN);
+    std::thread::sleep(Duration::from_millis(10));
+    weigh(&cache, &format!("sha256:{}", "b".repeat(64)), UNPACK_MIN);
+    locked(&cache.memory).in_flight = free + 4 * UNPACK_MIN;
+
+    let trim = cache.make_room(UNPACK_MIN);
+    assert_eq!(
+        trim.freed.len(),
+        2,
+        "eviction made room for the fetch alone and left the disk overdrawn"
+    );
+}
+
 // TEST_SCENARIO: an unpack is never capped under UNPACK_MIN, so a fetch whose layers read smaller reserves that much too: the bytes it may write and the bytes it holds against the ceiling and the disk are the same, or several small images could each write past what they reserved.
 #[test]
 fn a_fetch_reserves_all_it_may_unpack() {
