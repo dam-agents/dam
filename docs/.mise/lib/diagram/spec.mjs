@@ -2,6 +2,8 @@
 and the reason, not draw a wrong picture: an unknown key, a box outside every cell, an arrow to a
 box that is not there. Everything a spec may say is listed here, and the renderer and the code
 check read only a spec this accepted. */
+import { isSequence, sequenceProblems } from "./sequence.mjs";
+
 const KINDS = ["control", "workspace", "boundary", "neutral", "note"];
 const ROUTES = ["hv", "vh", "hvh"];
 
@@ -35,6 +37,7 @@ function cellsOf(thing) {
 export function specProblems(spec) {
   const problems = [];
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return ["the spec is not an object"];
+  if (isSequence(spec)) return sequenceProblems(spec);
   unknownKeys(problems, "spec", spec, SPEC_KEYS);
   if (!isText(spec.title)) problems.push("spec: title is required");
   if (!isText(spec.desc)) problems.push("spec: desc is required: it is what a screen reader says for the picture");

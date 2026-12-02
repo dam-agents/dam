@@ -4,6 +4,7 @@ name. Nobody would see that in a diff of the spec. So each picture is checked fo
 has an overlap is refused with the two things that overlap: the author then moves a box to another
 cell, shortens a label, or shifts the arrow. */
 import { layout } from "./layout.mjs";
+import { isSequence } from "./sequence.mjs";
 import { edgeLabelBox, routeEdge } from "./route.mjs";
 import { measure } from "./text.mjs";
 
@@ -23,6 +24,7 @@ function segments(points) {
 const crosses = (segment, box) => overlap({ x: segment.x - SLACK, y: segment.y - SLACK, w: segment.w + 2 * SLACK, h: segment.h + 2 * SLACK }, box);
 
 export function collisionProblems(spec) {
+  if (isSequence(spec)) return [];
   const placed = layout(spec);
   const problems = [];
   const zoneLabels = placed.zones.map((zone) => ({
