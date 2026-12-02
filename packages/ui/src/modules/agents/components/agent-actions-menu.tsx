@@ -60,7 +60,7 @@ export function AgentActionsMenu({
   onNavigate?: () => void;
 }) {
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  /* UNIT_BOUNDARY_DESCRIPTION: set while an item opens a dialog or a confirmation, so the closing menu does not hand focus back to its button and take it from that dialog. */
+  /* UNIT_BOUNDARY_DESCRIPTION: set while an item opens a dialog, a confirmation or the Agent's settings, so the closing menu does not hand focus back to its button and take it from what opened: a key pressed there would open the menu again. */
   const opening = useRef(false);
   const open = (next: Dialog) => {
     opening.current = true;
@@ -72,6 +72,7 @@ export function AgentActionsMenu({
   const { access } = agent;
   const channels = holds(access, "channels");
   const settings = (section?: "people") => {
+    opening.current = true;
     openAgentSettings(agent.id, section);
     onNavigate?.();
   };

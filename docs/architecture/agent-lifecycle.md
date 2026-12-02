@@ -14,7 +14,7 @@ This page follows an Agent from create through wake and hibernation to delete.
 
 ## Who drives an Agent
 
-- **People manage it** from the UI and the [CLI](cli.md).
+- **People manage it** from the UI, the [CLI](cli.md) and the API with an API key.
   Creating, configuring and deleting all go through the api-server, the only writer of an Agent's definition.
 - **People talk to it** in Sessions, from the UI or from a connected channel such as Slack or Telegram.
   A channel reaches only the api-server's ACP relay, as the messenger user who wrote, and never the management endpoints ([channels](channels.md)).

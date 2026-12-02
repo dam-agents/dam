@@ -151,4 +151,21 @@ describe("the Agent actions menu", () => {
     await openMenu();
     expect(labels()).toEqual(["Rename", "Agent settings", "Leave"]);
   });
+
+  // TEST_SCENARIO: choosing Agent settings leaves the focus off the menu's button, so a key pressed in the settings that open does not open the menu again.
+  it("keeps the focus off its button once Agent settings opens", async () => {
+    render(agentWith("owner", OWNER));
+    await openMenu();
+    const item = [
+      ...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((el) => el.textContent?.trim() === "Agent settings")!;
+    await act(async () => {
+      item.click();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(document.body.querySelector('[role="menu"]')).toBe(null);
+    expect(document.activeElement).not.toBe(
+      container.querySelector('[data-testid="agent-actions-menu"]'),
+    );
+  });
 });

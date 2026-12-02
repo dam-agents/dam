@@ -5,8 +5,17 @@ Last verified: 2026-12-02
 The **e2e suite** proves an install works from outside the cluster.
 Playwright drives the web UI and the public API against a real k3s install, and a mock harness answers the Agents' turns.
 It is the one test that covers the whole system: Keycloak sign-in, the mesh's policies, the `api-server`, the `controller` and an Agent behind them.
+It has two parts: the [acceptance suite](acceptance-suite.md), which states the product's behaviour, and the integration suite of mechanics no user sees.
 
 ## How it works
+
+### Two suites
+
+The **acceptance suite** holds the product's behaviour as feature files, and has a page of its own ([acceptance-suite](acceptance-suite.md)).
+The **integration suite** holds the specs of mechanics no user sees, such as machine boot, storage, runner release, socket auth and prompt delivery.
+It also holds the smoke specs of behaviour that no feature file covers yet.
+Each such spec moves out when a feature file covers its behaviour.
+The rest of this page is about the integration suite.
 
 ### Lanes
 
@@ -18,15 +27,20 @@ Each lane runs on its own CI runner.
 
 ### Projects and their order
 
-The specs are grouped into Playwright **projects**, one per area, and a project's dependencies pass on the state it needs.
-The auth project stores the user's sign-in.
-The agent project creates the suite's mock Agent and the Connection its turns need.
-The chain project then drives that Agent through messages, Sessions, Slack and egress.
+The specs are grouped into Playwright **projects**, one per area, and no spec reads state that another spec made.
+The **setup project** makes the shared state: the shared account's sign-in with its Terms accepted, the suite's Connections, and the suite's mock Agent, running.
+Every person gets an assistant when they accept the Terms, so the setup project also deletes the shared account's assistant.
+No later spec then counts an Agent it did not make.
 
-Every project starts after the auth project.
-The auth project's first test proves the Terms gate on the shared account, before anything accepts the Terms.
-A check fails a configuration where a project could run beside it.
+Every project starts after the setup project, and a check fails a configuration where a project could run beside it.
+The other smoke projects run in **stages**, and each stage waits for the one before it.
+A spec that a feature file replaces is deleted from its stage without breaking the ones after it.
 A project whose prerequisite fails is left unrun.
+
+The auth project proves the Terms gate on an account of its own that no setup accepts the Terms for.
+The gate then stands, whatever ran before it.
+The assistant spec signs in as two accounts of its own, and deletes their Agents at its end.
+Each Agent holds memory on its owner's machine runner, and the specs after it need that memory to start their own.
 
 Some specs boot and drive an Agent of their own, and they run one at a time, because they compete for the cluster's compute.
 A few reach into the machine itself:
@@ -54,7 +68,7 @@ The reduction comes from CI history: a spec that never fails for real earns noth
 
 A deferred spec still runs on a pull request that touches the code it alone covers.
 Otherwise its first run would be on main, after the merge.
-[`pr-scope.json`](../../packages/e2e/playwright/pr-scope.json) is the one place that says this.
+[`pr-scope.json`](../../packages/e2e/integration/pr-scope.json) is the one place that says this.
 It lists each deferred spec with the paths it covers, the paths that start the owner-gateway lane, and the paths no entry counts.
 A check proves the selection on a throwaway repository, and that every spec and path the file names exists.
 
@@ -89,12 +103,14 @@ A request that never reached the gateway's HTTP layer leaves no line at all.
 
 - Every full-suite run tests both gateway topologies.
 - A pull request runs every deferred spec whose covered paths its change touches.
-- No project runs before the auth project has proved the Terms gate.
+- No project runs before the setup project has made the shared state.
+- The Terms gate is proved on an account whose Terms nothing accepts.
 - Specs that boot an Agent of their own run one at a time.
 - A failed CI run leaves the logs that explain it in the job's record.
 
 ## Related
 
+- [acceptance-suite](acceptance-suite.md): the product's behaviour as feature files, and how they run.
 - [credential-gateway](credential-gateway.md): the owner gateway the second lane turns on.
 - [environments](environments.md): where an agent runs the suite for its own checkout.
 - [logging](logging.md): the gateway access log the e2e install turns on.
