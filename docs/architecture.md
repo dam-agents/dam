@@ -3,9 +3,9 @@
 Last verified: 2026-12-02
 
 DAM runs AI agents on your own Kubernetes cluster.
-Each agent works in a virtual machine of its own, talks to people in the browser, Slack or Telegram, and calls GitHub, model providers and other services — without ever holding a credential.
-The six pictures below explain the system in that order: read them first, then follow the links to the page that owns each part.
-Every box and every arrow across a boundary names the code it stands for, and the docs check fails when that code is gone ([how to change a picture](guidelines/documentation-guidelines.md#diagrams)).
+Each agent works in a virtual machine of its own and talks to people in the browser, Slack or Telegram.
+It calls GitHub, model providers and other services without ever holding a credential.
+The six pictures below explain the system, and each links to the pages that own its part.
 
 ## The platform at a glance
 
@@ -29,7 +29,9 @@ More: [platform-topology](architecture/platform-topology.md), [persistence](arch
 People prove who they are with a Keycloak token or an API key, and the api-server checks one on every call.
 A gateway proves which Agent it serves with its mesh identity.
 The controller reaches a runner with that runner's own token over TLS.
-The machine runs untrusted code, so it holds no platform credential and no Kubernetes token: what it can reach is decided by the network alone, and an Agent's own `secretRef` is the one way its owner puts a value into it.
+The machine runs untrusted code, so it holds no platform credential and no Kubernetes token.
+The network alone decides what it can reach.
+An Agent's own `secretRef` is the one way its owner puts a value into it.
 The boundary between agents is per owner: one owner's machines share a runner.
 More: [security-and-credentials](architecture/security-and-credentials.md).
 
@@ -41,7 +43,8 @@ More: [security-and-credentials](architecture/security-and-credentials.md).
 </picture>
 
 The machine can reach one address, its gateway, and every name it looks up resolves there.
-The gateway asks the api-server about each request — allow, hold for a person, or deny — and adds the real credential only on the way out, so a stolen placeholder is worth nothing outside the install.
+The gateway asks the api-server about each request: allow it, hold it for a person, or deny it.
+It adds the real credential only on the way out, so a stolen placeholder is worth nothing outside the install.
 More: [credential-gateway](architecture/credential-gateway.md), [connections](architecture/connections.md), [tool-approval](architecture/tool-approval.md), [spend-limits](architecture/spend-limits.md).
 
 ## An agent's machine
@@ -74,7 +77,7 @@ More: [agent-lifecycle](architecture/agent-lifecycle.md), [runtime-delivery](arc
 </picture>
 
 Nothing outside calls into the install: the api-server opens its own connections to Slack and Telegram, and satellites poll it.
-More: [channels](architecture/channels.md), [cli](architecture/cli.md), [satellites](architecture/satellites.md), [github-connections](architecture/github-connections.md), [mcp-connections](architecture/mcp-connections.md).
+More: [channels](architecture/channels.md), [cli](architecture/cli.md), [satellites](architecture/satellites.md), [github-connections](architecture/github-connections.md).
 
 ## Every page
 
@@ -84,13 +87,19 @@ Each page is the authoritative, self-contained description of its subsystem.
 - **Machines:** [vm-runner](architecture/vm-runner.md), [vm-host-runner](architecture/vm-host-runner.md) (Mac), [vm-image-cache](architecture/vm-image-cache.md), [vm-runner-upgrades](architecture/vm-runner-upgrades.md), [vm-storage](architecture/vm-storage.md), [vm-memory](architecture/vm-memory.md), [agent-images](architecture/agent-images.md).
 - **Agents:** [agent-lifecycle](architecture/agent-lifecycle.md), [agent-processes](architecture/agent-processes.md), [sessions](architecture/sessions.md), [agent-changes](architecture/agent-changes.md), [runtime-delivery](architecture/runtime-delivery.md), [schedules](architecture/schedules.md), [invocations](architecture/invocations.md), [environments](architecture/environments.md), [agent-editors](architecture/agent-editors.md), [assistant](architecture/assistant.md), [knowledge-bases](architecture/knowledge-bases.md).
 - **Harness and models:** [harness-config](architecture/harness-config.md), [tool-approval](architecture/tool-approval.md), [profiles](architecture/profiles.md), [owner-model-catalog](architecture/owner-model-catalog.md), [provider-status](architecture/provider-status.md), [web-search-control](architecture/web-search-control.md).
-- **Credentials and connections:** [security-and-credentials](architecture/security-and-credentials.md), [credential-gateway](architecture/credential-gateway.md), [connections](architecture/connections.md), [connection-presets](architecture/connection-presets.md), [github-connections](architecture/github-connections.md), [mcp-connections](architecture/mcp-connections.md).
-- **Channels:** [channels](architecture/channels.md), [channel-turns](architecture/channel-turns.md), [channel-cards](architecture/channel-cards.md); Slack [outbound reach](architecture/slack-outbound-reach.md), [threads](architecture/slack-threads.md), [channel history](architecture/slack-channel-history.md), [edits](architecture/slack-edits.md), [commands](architecture/slack-commands.md), [DM bridge](architecture/slack-dm-bridge.md), [owner requests](architecture/slack-owner-requests.md), [companion apps](architecture/slack-companion-apps.md), [tokens](architecture/slack-tokens.md), [guarantees](architecture/slack-guarantees.md).
-- **Clients:** [cli](architecture/cli.md), [satellites](architecture/satellites.md), [chat-view](architecture/chat-view.md), [chat-forms](architecture/chat-forms.md), [browser-panel](architecture/browser-panel.md), [home-feed](architecture/home-feed.md), [public-agent-page](architecture/public-agent-page.md), [agent-avatars](architecture/agent-avatars.md), [getting-started](architecture/getting-started.md), [features](architecture/features.md).
+- **Credentials and connections:** [security-and-credentials](architecture/security-and-credentials.md), [credential-gateway](architecture/credential-gateway.md), [connections](architecture/connections.md), [connection-presets](architecture/connection-presets.md), [github-connections](architecture/github-connections.md).
+- **Channels:** [channels](architecture/channels.md), [channel-turns](architecture/channel-turns.md), [channel-cards](architecture/channel-cards.md), [slack](architecture/slack.md), [slack-outbound-reach](architecture/slack-outbound-reach.md), [slack-owner-requests](architecture/slack-owner-requests.md).
+- **Clients:** [cli](architecture/cli.md), [satellites](architecture/satellites.md), [chat-view](architecture/chat-view.md), [chat-forms](architecture/chat-forms.md), [browser-panel](architecture/browser-panel.md), [home-feed](architecture/home-feed.md), [public-agent-page](architecture/public-agent-page.md), [getting-started](architecture/getting-started.md), [features](architecture/features.md).
 - **Skills and kits:** [skills](architecture/skills.md), [agent-skills](architecture/agent-skills.md), [starter-kits](architecture/starter-kits.md).
 - **Work products:** [artifact-library](architecture/artifact-library.md), [case-studies](architecture/case-studies.md).
 - **Usage and spend:** [usage-tracking](architecture/usage-tracking.md), [agent-telemetry](architecture/agent-telemetry.md), [metrics](architecture/metrics.md), [spend-limits](architecture/spend-limits.md).
 - **Security practice:** [supply-chain](security/supply-chain.md), [code](security/code.md), [secrets](security/secrets.md), [gaps](security/gaps.md).
+
+## About these pages
+
+Every page follows the [architecture style guide](guidelines/architecture-style-guide.md): what a subsystem is, how it works and what it promises, in at most 1,500 words.
+The code and its tests hold the detail.
+Every box in a picture names the code it stands for, and the docs check fails when that code is gone.
 
 ## Strategy
 

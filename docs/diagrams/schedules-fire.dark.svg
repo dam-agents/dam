@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 697 614" width="697" height="614" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">A Schedule fire with a Precheck</title><desc id="d">The schedule's delayed job comes due on the queue. The api-server commits a trigger event for the Agent and arms the next occurrence, then wakes the Agent and delivers the event once it is Ready. agent-runtime accepts the fire at once, runs the Precheck in the machine, and reports the verdict. On allow, or on a broken Precheck, it sends the task to the harness as a prompt with the Precheck's output appended. On decline, nothing runs, and the api-server restores the Agent's previous activity stamp.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="697" height="614" rx="14" fill="#0d0d0d"/>
+<path d="M112.38 82 V562" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M273.58 82 V562" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M449.19 82 V562" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M614.35 82 V562" stroke="#484843" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="156.76" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="50" y="49" font-size="14.5" font-weight="600" fill="#f0efec">Redis queue</text>
+<text x="50" y="68" font-size="12" fill="#b5b4aa">one job per schedule</text>
+<rect x="218.76" y="24" width="109.63" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="234.76" y="51" font-size="14.5" font-weight="600" fill="#f0efec">api-server</text>
+<rect x="379.05" y="24" width="140.27" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="395.05" y="51" font-size="14.5" font-weight="600" fill="#f0efec">agent-runtime</text>
+<rect x="566.3" y="24" width="96.08" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="582.3" y="51" font-size="14.5" font-weight="600" fill="#f0efec">Harness</text>
+<rect x="24" y="383" width="648.39" height="165" rx="8" fill="none" stroke="#5d5c56"/>
+<text x="36" y="401" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">ALLOW, OR BROKEN</text>
+<path d="M24 466 H672.39" stroke="#5d5c56" stroke-dasharray="4 4"/>
+<text x="36" y="484" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">DECLINE</text>
+<path d="M112.38 122 H272.58" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="145.3" cy="110" r="9" fill="#c3c2b7"/><text x="145.3" y="113.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">1</text>
+<text x="204.98" y="114" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">occurrence due</text>
+<path d="M273.58 156 h30 v16 h-28" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="322.58" cy="160" r="9" fill="#c3c2b7"/><text x="322.58" y="163.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">2</text>
+<text x="339.58" y="164" font-size="12" font-weight="600" fill="#f0efec">commit trigger</text>
+<text x="339.58" y="179" font-size="11" fill="#b5b4aa">arm the next one</text>
+<path d="M273.58 221 H448.19" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="321.03" cy="209" r="9" fill="#c3c2b7"/><text x="321.03" y="212.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">3</text>
+<text x="373.38" y="213" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">wake, deliver</text>
+<text x="361.38" y="236" font-size="11" text-anchor="middle" fill="#b5b4aa">once Ready</text>
+<path d="M449.19 270 H274.58" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="332.37" cy="258" r="9" fill="#c3c2b7"/><text x="332.37" y="261.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">4</text>
+<text x="373.38" y="262" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">accepted</text>
+<path d="M449.19 304 h30 v16 h-28" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="498.19" cy="308" r="9" fill="#c3c2b7"/><text x="498.19" y="311.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">5</text>
+<text x="515.19" y="312" font-size="12" font-weight="600" fill="#f0efec">run Precheck</text>
+<path d="M449.19 354 H274.58" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="338.71" cy="342" r="9" fill="#c3c2b7"/><text x="338.71" y="345.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">6</text>
+<text x="373.38" y="346" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">verdict</text>
+<text x="361.38" y="369" font-size="11" text-anchor="middle" fill="#b5b4aa">event report</text>
+<path d="M449.19 433 H613.35" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="494.43" cy="421" r="9" fill="#c3c2b7"/><text x="494.43" y="424.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">7</text>
+<text x="543.77" y="425" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">task prompt</text>
+<text x="531.77" y="448" font-size="11" text-anchor="middle" fill="#b5b4aa">with the check's output</text>
+<path d="M273.58 512 h30 v16 h-28" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="322.58" cy="516" r="9" fill="#c3c2b7"/><text x="322.58" y="519.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">8</text>
+<text x="339.58" y="520" font-size="12" font-weight="600" fill="#f0efec">restore activity</text>
+<path d="M24 570 H673" stroke="#484843"/>
+<rect x="24" y="584" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="593" font-size="11.5" fill="#b5b4aa">Platform services</text>
+<rect x="166.76" y="584" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="182.76" y="593" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+</svg>

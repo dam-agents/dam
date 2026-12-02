@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 926 586" width="926" height="586" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">A channel message becomes a turn</title><desc id="d">A person posts in a bound conversation, and the messenger delivers the event to the channel worker, which checks the binding and its gates and lists the Agent's sessions. When a session already holds the thread, the worker resumes it with what the Agent missed; otherwise it opens a new session with the thread's history. Sending the prompt wakes a sleeping Agent. The agent answers by calling a tool on its MCP endpoint, and the worker posts the answer in the thread. Plain text the agent writes is not posted.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="926" height="586" rx="14" fill="#f9f9f7"/>
+<path d="M111.83 68 V578" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M294.58 68 V578" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M489.59 68 V578" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M648.4 68 V578" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M821.19 68 V578" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="155.67" height="44" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="50" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Slack, Telegram</text>
+<rect x="217.67" y="24" width="153.83" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="233.67" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Channel worker</text>
+<rect x="432.98" y="24" width="113.22" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="448.98" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">ACP client</text>
+<rect x="574.2" y="24" width="148.41" height="44" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="590.2" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent machine</text>
+<rect x="750.61" y="24" width="141.17" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="766.61" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">MCP endpoint</text>
+<rect x="24" y="206" width="877.77" height="164" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="224" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">A SESSION HOLDS THE THREAD</text>
+<path d="M24 289 H901.77" stroke="#b4b3a8" stroke-dasharray="4 4"/>
+<text x="36" y="307" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">FIRST MESSAGE THERE</text>
+<path d="M111.83 108 H293.58" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="157.19" cy="96" r="9" fill="#52514e"/><text x="157.19" y="99.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">1</text>
+<text x="215.21" y="100" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">message event</text>
+<path d="M294.58 142 h30 v16 h-28" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="343.58" cy="146" r="9" fill="#52514e"/><text x="343.58" y="149.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">2</text>
+<text x="360.58" y="150" font-size="12" font-weight="600" fill="#0b0b0b">binding and gates</text>
+<path d="M294.58 192 H488.59" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="353.07" cy="180" r="9" fill="#52514e"/><text x="353.07" y="183.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">3</text>
+<text x="404.09" y="184" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">list sessions</text>
+<path d="M294.58 256 H488.59" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="368.42" cy="244" r="9" fill="#52514e"/><text x="368.42" y="247.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">4</text>
+<text x="404.09" y="248" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">prompt</text>
+<text x="392.09" y="271" font-size="11" text-anchor="middle" fill="#5c5b57">with catch-up</text>
+<path d="M294.58 335 H488.59" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="329.4" cy="323" r="9" fill="#52514e"/><text x="329.4" y="326.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">5</text>
+<text x="404.09" y="327" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">new session, prompt</text>
+<text x="392.09" y="350" font-size="11" text-anchor="middle" fill="#5c5b57">with history</text>
+<path d="M489.59 404 H647.4" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="545.33" cy="392" r="9" fill="#52514e"/><text x="545.33" y="395.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">6</text>
+<text x="581" y="396" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">prompt</text>
+<text x="569" y="419" font-size="11" text-anchor="middle" fill="#5c5b57">wakes it if asleep</text>
+<path d="M648.4 453 H820.19" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="704.79" cy="441" r="9" fill="#52514e"/><text x="704.79" y="444.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">7</text>
+<text x="746.8" y="445" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">reply tool</text>
+<path d="M821.19 487 H295.58" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="542.22" cy="475" r="9" fill="#52514e"/><text x="542.22" y="478.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">8</text>
+<text x="569.89" y="479" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">post</text>
+<path d="M294.58 521 H112.83" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="160.54" cy="509" r="9" fill="#52514e"/><text x="160.54" y="512.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">9</text>
+<text x="215.21" y="513" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">post in thread</text>
+<rect x="569.54" y="535" width="157.73" height="31" rx="6" fill="#fcfcfb" stroke="#d7d7cf"/>
+<text x="648.4" y="554" font-size="12" text-anchor="middle" fill="#0b0b0b">plain text is not posted</text>
+</svg>
