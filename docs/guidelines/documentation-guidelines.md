@@ -96,6 +96,7 @@ A diagram is a spec in [`docs/diagrams/`](../diagrams/), one JSON file per pictu
   `mise run //docs:check:diagram-code` fails on a reference to code that is gone, so a rename updates the picture in the same PR.
 - **Zones are trust boundaries**, the colours say who holds what (`control`, `boundary`, `workspace`, `neutral`), and box titles use code names (`api-server`, `agent-runtime`, `gateway`, …).
 - **Embed** both themes with `<picture>`: a `<source media="(prefers-color-scheme: dark)">` for the dark SVG and an `<img>` of the light one with a short `alt`.
+  `mise run //docs:check:diagram-code` also fails on an embed of a picture that is not there, a page that shows one theme only, and a diagram no page shows.
   `mise run //docs:fix:diagrams -- --worst-case <dir>` draws every picture at the widest text a reader's font may give, to look at before a long label goes in.
 - **Six pictures carry the landing page**, one per core concept, each also on the page that owns the concept; a subsystem page adds a picture only if it adds clarity.
 - **Mermaid** remains only in diagrams not yet moved to a spec, sequence diagrams included; a new diagram is a spec.

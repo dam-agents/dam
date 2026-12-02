@@ -2,7 +2,7 @@
 //MISE description="Draw the pictures of docs/diagrams from their specs (`-- --check` only verifies)"
 /* UNIT_BOUNDARY_DESCRIPTION: A picture is a projection of its spec, never drawn or edited by hand:
 change docs/diagrams/<name>.json, run this, commit the spec and both pictures. A spec that cannot
-be drawn, or a picture wider than a doc page, stops the run and writes nothing for it.
+be drawn, or a picture wider than a doc page, stops the run before it writes anything.
 `-- --worst-case <dir>` writes, into a directory of your own, pictures whose every text is
 stretched to the width the layout kept for it: what a reader with a wider system font sees. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -62,5 +62,10 @@ export function run({ check, worstCaseDir }) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const at = process.argv.indexOf("--worst-case");
-  run({ check: process.argv.includes("--check"), worstCaseDir: at === -1 ? null : resolve(process.argv[at + 1] ?? "") });
+  const worstCaseDir = at === -1 ? null : process.argv[at + 1];
+  if (at !== -1 && (!worstCaseDir || worstCaseDir.startsWith("--"))) {
+    process.stderr.write("❌ --worst-case needs a directory to write into, outside docs/diagrams\n");
+    process.exit(1);
+  }
+  run({ check: process.argv.includes("--check"), worstCaseDir: worstCaseDir && resolve(worstCaseDir) });
 }

@@ -13,6 +13,7 @@ import { after, describe, it } from "node:test";
 
 import { codeProblems } from "../../lib/diagram/code.mjs";
 import { collisionProblems } from "../../lib/diagram/collisions.mjs";
+import { embedProblems } from "../../lib/diagram/embeds.mjs";
 import { pictures } from "../../lib/diagram/files.mjs";
 import { edgeLabelWidth, layout } from "../../lib/diagram/layout.mjs";
 import { render } from "../../lib/diagram/render.mjs";
@@ -190,5 +191,34 @@ describe("code references", () => {
     const spec = base();
     spec.nodes.a.code = "../elsewhere";
     assert.match(codeProblems(spec, repo)[0], /is not a path inside the repository/);
+  });
+});
+
+describe("embeds", () => {
+  const repo = mkdtempSync(join(tmpdir(), "diagram-embeds-"));
+  mkdirSync(join(repo, "docs", "diagrams"), { recursive: true });
+  mkdirSync(join(repo, "docs", "architecture"));
+  for (const file of ["shown.light.svg", "shown.dark.svg", "half.light.svg", "half.dark.svg", "unseen.light.svg", "unseen.dark.svg"]) writeFileSync(join(repo, "docs", "diagrams", file), "<svg/>");
+  const both = (name, up) => `<picture>\n  <source srcset="${up}diagrams/${name}.dark.svg">\n  <img src="${up}diagrams/${name}.light.svg" alt="x">\n</picture>\n`;
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  // TEST_SCENARIO: GitHub shows a broken image for a name that is not there, and a light picture on a dark page for a page that embeds one theme. A page with either, and a diagram no page shows, must each fail with the page or the spec to fix.
+  it("fails on a missing picture, a single theme, and a diagram no page shows", () => {
+    writeFileSync(join(repo, "docs", "architecture", "page.md"), both("shown", "../") + '<img src="../diagrams/half.light.svg" alt="x">\n' + both("gone", "../"));
+    const { problems, embeds } = embedProblems(repo, ["half", "shown", "unseen"]);
+    assert.equal(embeds, 5);
+    assert.deepEqual(problems, [
+      "docs/architecture/page.md: shows ../diagrams/gone.dark.svg, which is not a picture in docs/diagrams",
+      "docs/architecture/page.md: shows ../diagrams/gone.light.svg, which is not a picture in docs/diagrams",
+      "docs/architecture/page.md: shows only the light picture of half; embed both themes with <picture>",
+      "docs/diagrams/unseen.json: no page shows this diagram",
+    ]);
+  });
+
+  // TEST_SCENARIO: A page in docs/ and one in docs/architecture/ reach the pictures by different relative paths. Both must resolve, so a correct embed on either passes.
+  it("passes embeds from pages at different depths", () => {
+    writeFileSync(join(repo, "docs", "architecture", "page.md"), both("shown", "../") + both("half", "../"));
+    writeFileSync(join(repo, "docs", "index.md"), both("unseen", ""));
+    assert.deepEqual(embedProblems(repo, ["half", "shown", "unseen"]).problems, []);
   });
 });
