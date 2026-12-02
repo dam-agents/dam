@@ -1,5 +1,10 @@
 import type * as k8s from "@kubernetes/client-node";
 import { isNotFound } from "../agents/infrastructure/k8s.js";
+import { formatError } from "../../core/format-error.js";
+import {
+  retryWhileUnreachable,
+  type RetryUnreachableOptions,
+} from "../../core/retry-unreachable.js";
 
 export type AgentStoreMode = "crd" | "postgres" | "contract";
 
@@ -84,19 +89,41 @@ export async function readAgentStoreMarker(
   api: k8s.CoreV1Api,
   namespace: string,
   name: string,
+  retry: RetryUnreachableOptions,
 ): Promise<Record<string, string> | null> {
   try {
-    const marker = await api.readNamespacedConfigMap({ namespace, name });
+    const marker = await retryWhileUnreachable(
+      `the Agent store marker ${namespace}/${name}`,
+      () => api.readNamespacedConfigMap({ namespace, name }),
+      { ...retry, retryable: (cause) => httpStatus(cause) === null },
+    );
     return (marker.data ?? {}) as Record<string, string>;
   } catch (cause) {
     if (isNotFound(cause)) return null;
+    const status = httpStatus(cause);
     throw new Error(
-      `cannot read the Agent store marker ConfigMap ${namespace}/${name}: ${
-        cause instanceof Error ? cause.message : String(cause)
-      }. The marker decides whether this build may serve, so a fence that cannot read it has not passed. Its Role must allow getting this ConfigMap in the agent namespace.`,
+      `cannot read the Agent store marker ConfigMap ${namespace}/${name}: ${formatError(cause)}${
+        cause instanceof Error && cause.cause
+          ? ` (${formatError(cause.cause)})`
+          : ""
+      }. The marker decides whether this build may serve, so a fence that cannot read it has not passed. ${
+        status === null
+          ? "No HTTP answer came back within the boot budget: check that the Kubernetes API is reachable from this pod."
+          : status === 403
+            ? "Its Role must allow getting this ConfigMap in the agent namespace."
+            : `The Kubernetes API answered ${status}.`
+      }`,
+      { cause },
     );
   }
 }
+
+const httpStatus = (cause: unknown): number | null =>
+  cause instanceof Error &&
+  "code" in cause &&
+  typeof (cause as { code: unknown }).code === "number"
+    ? (cause as { code: number }).code
+    : null;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: proves the switch's write fence instead of assuming
