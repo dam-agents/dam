@@ -609,6 +609,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       db,
       controlOf: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
+      platformSearch: config.webSearchApiKey !== null,
       ownerSub: user.sub,
       actor: user.actingEditor ?? user.sub,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),

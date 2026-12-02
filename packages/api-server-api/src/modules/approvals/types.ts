@@ -91,11 +91,12 @@ export interface EgressProposalPayload {
   widerThanDriver?: true;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a model call the gateway holds because it declares a native web search tool. `query` is what the search looks up when the call has Claude Code's shape, its separate search request whose prompt names the query; null when the model chooses the query itself. `key` tells a retry of the same search, which joins this approval, from a different one.
+// UNIT_BOUNDARY_DESCRIPTION: a web search that waits for an answer. Without `platform` it is a model call the gateway holds because it declares a native web search tool: `query` is what the search looks up when the call has Claude Code's shape, its separate search request whose prompt names the query; null when the model chooses the query itself, and an allowed call may run more queries that the model writes. With `platform` it is a call of the platform's own search tool: `query` is always known, and an allowed search runs that one query and no other. `key` tells a retry of the same search, which joins this approval, from a different one.
 export interface WebSearchPayload {
   kind: "web_search";
   query: string | null;
   key: string;
+  platform?: true;
   viaAgentId?: string;
   viaEnvironment?: string;
   forAgentId?: string;

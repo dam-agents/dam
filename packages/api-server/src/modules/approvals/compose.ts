@@ -79,6 +79,10 @@ import type { Subscription } from "rxjs";
 import type { RedisBus } from "../../core/redis-bus.js";
 import type { Redis } from "ioredis";
 import { createHoldWaiters } from "./infrastructure/hold-waiters.js";
+import {
+  createPlatformSearchHold,
+  type PlatformSearchHold,
+} from "./services/platform-search-hold.js";
 import { createTurnReleases } from "./infrastructure/turn-releases.js";
 import { releaseTurnWaits } from "./services/held-verdict.js";
 import {
@@ -148,6 +152,7 @@ interface ComposeApprovalsSystemDeps {
     control: WebSearchControl;
     rules: WebSearchRules;
     sessions: ScheduledSessions;
+    platformSearch: boolean;
   };
   wrapperFrameSender: WrapperFrameSender;
   holdSeconds: number;
@@ -180,12 +185,25 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
   wakeSaga: Subscription;
   ownerRequests: OwnerRequestPorts;
   heldPrompts: HeldPrompts;
+  platformSearchHold: PlatformSearchHold;
 } {
   const repo = createApprovalsRepository(deps.db);
   const waiters = createHoldWaiters(deps.redis);
   const releases = createTurnReleases(deps.redis, deps.holdSeconds * 1000);
   const wakeSaga = startWakeHeldCallsSaga(deps.bus);
   const relay = createApprovalsRelayService({ repo, bus: deps.bus });
+  const webSearchHold = {
+    repo,
+    bus: deps.bus,
+    attendance: deps.attendance,
+    cardReach: deps.cardReach,
+    waiters,
+    releases,
+    rules: deps.webSearch.rules,
+    sessions: deps.webSearch.sessions,
+    holdSeconds: deps.holdSeconds,
+    allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
+  };
   const gate = createExtAuthzGate({
     repo,
     bus: deps.bus,
@@ -199,15 +217,9 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     spend: deps.spend,
     questions: createSpendLimitQuestions({ repo }),
     webSearch: createWebSearchGate({
-      repo,
-      bus: deps.bus,
-      attendance: deps.attendance,
-      cardReach: deps.cardReach,
-      waiters,
-      releases,
-      holdSeconds: deps.holdSeconds,
-      allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
-      ...deps.webSearch,
+      ...webSearchHold,
+      control: deps.webSearch.control,
+      platformSearch: deps.webSearch.platformSearch,
     }),
     toolAccess: createToolAccessGate({
       connections: deps.toolAccessConnections,
@@ -242,7 +254,15 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     releases,
     holdSeconds: deps.holdSeconds,
   });
-  return { relay, gate, sweeper, wakeSaga, ownerRequests, heldPrompts };
+  return {
+    relay,
+    gate,
+    sweeper,
+    wakeSaga,
+    ownerRequests,
+    heldPrompts,
+    platformSearchHold: createPlatformSearchHold(webSearchHold),
+  };
 }
 
 export function composeToolApprovalReports(

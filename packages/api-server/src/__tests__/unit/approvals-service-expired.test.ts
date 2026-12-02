@@ -43,6 +43,7 @@ function makeService(seed: PendingApprovalRow) {
     findActivePendingMcpToolCall: async () => null,
     findActivePendingSlackPost: async () => null,
     consumeAllowOnce: async () => null,
+    consumeDenyOnce: async () => null,
     listPendingForOwner: async () => rows,
     listPendingForInstance: async () => rows,
     resolvePending: async (id, verdict, decidedBy) => {

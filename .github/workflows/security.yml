@@ -35,7 +35,8 @@ jobs:
   base-pins:
     name: base image pins
     # image:pack bases are pinned by digest in the root config's base_image_*
-    # vars, so no rebuild picks up a base update by itself. The nightly run
+    # vars, so no rebuild picks up a base update by itself, and the chart's HI
+    # runtime images by digest in helm/values.yaml. The nightly run
     # keeps one issue open while a pin is behind its tag; `/up sec` bumps it
     # with image:bump-bases.
     if: ${{ github.event_name == 'schedule' }}
@@ -50,7 +51,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
         with:
-          install_args: crane usage
+          install_args: crane usage yq
       - name: Reconcile the stale-pins issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,7 +71,7 @@ jobs:
           body="$(mktemp)"
           printf '%s\n' "$stale" | awk -v run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '
             BEGIN {
-              print "A base image tag moved past its pin, so the images built on it miss its updates."
+              print "An image tag moved past its pin: the images built on a base miss its updates, and a chart image keeps running its old build."
               print "Re-pin with `mise run image:bump-bases`. Last checked: [run](" run ")."
               print ""
               print "| Variable | Tag | Pinned | Current |"

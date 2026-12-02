@@ -104,6 +104,11 @@ export interface ApprovalsRepository {
         }
       | { id: string },
   ): Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: uses up one deny once of a platform search, by its key: the oldest one that no call has read and whose approval has not reached its expiry. A platform search's tool call stops waiting before its approval ends, so a deny given while no call waits has only the next call with that query to reach. It returns the id it used, or null when there was none. */
+  consumeDenyOnce(target: {
+    agentId: string;
+    key: string;
+  }): Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: moves a waiting request to the `turn` route and gives it a new expiry, when a request of an addressed Slack turn joins it. With `unrouted`, only a waiting request with no route changes, to that route: a harness prompt that a viewer's client filed before the runtime's report or the Slack relay named a route for it. A route is never lowered or replaced, so a row already on `turn`, or on any route with `unrouted`, is left as it is; it returns whether the row changed. The same update drops where the gate refused the request at once, because a request that joins it now waits. */
   raiseRoute(
     id: string,
@@ -253,7 +258,7 @@ function sameShape(shape: AllowOnceShape) {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the approvals store. A tool-call approval keeps the call's arguments only while it waits, and an approval of a post outside the connected conversations keeps its text only while it waits: every update that moves a row out of `pending` (a verdict or an expiry) drops `arguments` or `text` from its payload in the same statement. For a network, web-search or tool-call approval, `delivered_at` marks an approve once that a request has used up; no frame is ever delivered for one, so nothing else reads or sets it on such a row.
+// UNIT_BOUNDARY_DESCRIPTION: the approvals store. A tool-call approval keeps the call's arguments only while it waits, and an approval of a post outside the connected conversations keeps its text only while it waits: every update that moves a row out of `pending` (a verdict or an expiry) drops `arguments` or `text` from its payload in the same statement. For a network, web-search or tool-call approval, `delivered_at` marks an approve once that a request has used up, and for a platform search also a deny once that a call has read; no frame is ever delivered for one, so nothing else reads or sets it on such a row.
 export function createApprovalsRepository(db: Db): ApprovalsRepository {
   return {
     async insertPending(row) {
@@ -492,6 +497,41 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
         .update(pendingApprovals)
         .set({ deliveredAt: new Date() })
         .where(and(which, unused))
+        .returning({ id: pendingApprovals.id });
+      return rows[0]?.id ?? null;
+    },
+
+    async consumeDenyOnce({ agentId, key }) {
+      const unread = and(
+        eq(pendingApprovals.status, "resolved"),
+        eq(pendingApprovals.verdict, "deny_once"),
+        isNull(pendingApprovals.deliveredAt),
+      );
+      const rows = await db
+        .update(pendingApprovals)
+        .set({ deliveredAt: new Date() })
+        .where(
+          and(
+            unread,
+            inArray(
+              pendingApprovals.id,
+              db
+                .select({ id: pendingApprovals.id })
+                .from(pendingApprovals)
+                .where(
+                  and(
+                    unread,
+                    eq(pendingApprovals.agentId, agentId),
+                    sameShape({ type: "web_search", key }),
+                    sql`${pendingApprovals.expiresAt} > now()`,
+                  ),
+                )
+                .orderBy(asc(pendingApprovals.createdAt))
+                .limit(1)
+                .for("update", { skipLocked: true }),
+            ),
+          ),
+        )
         .returning({ id: pendingApprovals.id });
       return rows[0]?.id ?? null;
     },
