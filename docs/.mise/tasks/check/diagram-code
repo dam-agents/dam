@@ -6,6 +6,7 @@ under a second. */
 import { codeProblems } from "../../lib/diagram/code.mjs";
 import { embedProblems } from "../../lib/diagram/embeds.mjs";
 import { loadDiagrams, REPO_ROOT } from "../../lib/diagram/files.mjs";
+import { isSequence, sequenceCodeThings } from "../../lib/diagram/sequence.mjs";
 
 let references = 0;
 const diagrams = loadDiagrams();
@@ -15,7 +16,8 @@ for (const diagram of diagrams) {
   const found = diagram.problems.length ? diagram.problems : codeProblems(diagram.spec, REPO_ROOT);
   for (const problem of found) problems.push(`docs/diagrams/${diagram.file}: ${problem}`);
   if (!diagram.spec || diagram.problems.length) continue;
-  for (const thing of [...Object.values(diagram.spec.nodes), ...(diagram.spec.edges ?? [])]) references += thing.code === undefined ? 0 : [thing.code].flat().length;
+  const things = isSequence(diagram.spec) ? sequenceCodeThings(diagram.spec).map((entry) => entry.thing) : [...Object.values(diagram.spec.nodes), ...(diagram.spec.edges ?? [])];
+  for (const thing of things) references += thing.code === undefined ? 0 : [thing.code].flat().length;
 }
 if (problems.length) {
   process.stderr.write(`❌ ${problems.join("\n❌ ")}\n`);

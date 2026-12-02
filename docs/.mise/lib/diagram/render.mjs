@@ -5,6 +5,7 @@ on. The same spec always gives the same bytes, which is what lets a check compar
 picture with a fresh one. */
 import { edgeLabelWidth, layout, PAD } from "./layout.mjs";
 import { routeEdge } from "./route.mjs";
+import { isSequence, layoutSequence } from "./sequence.mjs";
 import { measure, MONO, SANS, STYLE } from "./text.mjs";
 
 export const MAX_WIDTH = 960;
@@ -143,18 +144,81 @@ function drawLegend(legend, y, width, theme, paint) {
   return out;
 }
 
+function drawMessage(message, theme, paint) {
+  const { item, step, x1, x2, y, self } = message;
+  const dash = item.dashed ? ' stroke-dasharray="4 4"' : "";
+  const stroke = `fill="none" stroke="${theme.edge}" stroke-width="1.25"${dash} marker-end="url(#arrow)"`;
+  if (self) {
+    const out = [`<path d="M${n(x1)} ${n(y)} h30 v16 h-28" ${stroke}/>`];
+    let x = x1 + 42;
+    if (step) {
+      out.push(paint.badge(x + 7, y + 4, step));
+      x += 24;
+    }
+    out.push(paint.text(x, y + 8, item.label, "label", theme.ink));
+    if (item.sub) out.push(paint.text(x, y + 23, item.sub, "sub", theme.muted));
+    return out;
+  }
+  const out = [`<path d="M${n(x1)} ${n(y)} H${n(x2 + (x2 > x1 ? -1 : 1))}" ${stroke}/>`];
+  const mid = (x1 + x2) / 2;
+  const typical = measure(item.label, "label") / SAFETY_SHARE;
+  const shift = step ? 12 : 0;
+  if (step) out.push(paint.badge(mid - typical / 2 - 3, y - 12, step));
+  out.push(paint.text(mid + shift, y - 8, item.label, "label", theme.ink, "middle"));
+  if (item.sub) out.push(paint.text(mid, y + 15, item.sub, "sub", theme.muted, "middle"));
+  return out;
+}
+
+function drawFrame(frame, theme, paint) {
+  const out = [`<rect x="${n(frame.x)}" y="${n(frame.y)}" width="${n(frame.w)}" height="${n(frame.h)}" rx="8" fill="none" stroke="${theme.zone}"/>`];
+  frame.sections.forEach((section, i) => {
+    if (i > 0) out.push(`<path d="M${n(frame.x)} ${n(section.y)} H${n(frame.x + frame.w)}" stroke="${theme.zone}" stroke-dasharray="4 4"/>`);
+    out.push(paint.text(frame.x + 12, section.y + 18, section.label.toUpperCase(), "caps", theme.muted));
+  });
+  return out;
+}
+
+function drawSequenceNote(note, theme, paint) {
+  return [
+    `<rect x="${n(note.x)}" y="${n(note.y)}" width="${n(note.w)}" height="${n(note.h)}" rx="6" fill="${theme.surface}" stroke="${theme.line}"/>`,
+    ...note.text.map((line, i) => paint.text(note.x + note.w / 2, note.y + 19 + i * 17, line, "body", theme.ink, "middle")),
+  ];
+}
+
+function sequenceParts(spec, theme, paint) {
+  const placed = layoutSequence(spec);
+  const bottom = placed.height - 8;
+  const parts = [
+    ...placed.centers.map((x) => `<path d="M${n(x)} ${n(placed.lifelineTop)} V${n(bottom)}" stroke="${theme.line}" stroke-dasharray="3 4"/>`),
+    ...placed.boxes.flatMap((box) => drawBox(box, theme, paint)),
+    ...placed.placed.flatMap((thing) => (thing.type === "frame" ? drawFrame(thing, theme, paint) : [])),
+    ...placed.placed.flatMap((thing) => (thing.type === "note" ? drawSequenceNote(thing, theme, paint) : thing.type === "message" ? drawMessage(thing, theme, paint) : [])),
+  ];
+  return { parts, width: placed.width, height: placed.height };
+}
+
 export function render(spec, themeName, { worstCase = false } = {}) {
   const theme = THEMES[themeName];
   const paint = painter(theme, worstCase);
-  const placed = layout(spec);
-  const width = Math.ceil(placed.width);
-  const height = Math.ceil(placed.height + (spec.legend ? LEGEND_HEIGHT : 0));
-  const parts = [
-    ...placed.zones.flatMap((zone) => drawZone(zone, theme, paint)),
-    ...(spec.edges ?? []).flatMap((edge) => drawEdge(spec, edge, placed, theme, paint)),
-    ...Object.values(placed.boxes).flatMap((box) => drawBox(box, theme, paint)),
-    ...(spec.legend ? drawLegend(spec.legend, placed.height + 14, width, theme, paint) : []),
-  ];
+  let parts;
+  let width;
+  let height;
+  if (isSequence(spec)) {
+    const drawn = sequenceParts(spec, theme, paint);
+    width = Math.ceil(drawn.width);
+    height = Math.ceil(drawn.height + (spec.legend ? LEGEND_HEIGHT : 0));
+    parts = [...drawn.parts, ...(spec.legend ? drawLegend(spec.legend, drawn.height + 14, width, theme, paint) : [])];
+  } else {
+    const placed = layout(spec);
+    width = Math.ceil(placed.width);
+    height = Math.ceil(placed.height + (spec.legend ? LEGEND_HEIGHT : 0));
+    parts = [
+      ...placed.zones.flatMap((zone) => drawZone(zone, theme, paint)),
+      ...(spec.edges ?? []).flatMap((edge) => drawEdge(spec, edge, placed, theme, paint)),
+      ...Object.values(placed.boxes).flatMap((box) => drawBox(box, theme, paint)),
+      ...(spec.legend ? drawLegend(spec.legend, placed.height + 14, width, theme, paint) : []),
+    ];
+  }
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-labelledby="t d" font-family="${SANS}">`,
     `<title id="t">${escapeXml(spec.title)}</title><desc id="d">${escapeXml(spec.desc)}</desc>`,

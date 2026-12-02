@@ -17,6 +17,7 @@ import { embedProblems } from "../../lib/diagram/embeds.mjs";
 import { pictures } from "../../lib/diagram/files.mjs";
 import { edgeLabelWidth, layout } from "../../lib/diagram/layout.mjs";
 import { render } from "../../lib/diagram/render.mjs";
+import { layoutSequence } from "../../lib/diagram/sequence.mjs";
 import { specProblems } from "../../lib/diagram/spec.mjs";
 import { measure } from "../../lib/diagram/text.mjs";
 
@@ -220,5 +221,69 @@ describe("embeds", () => {
     writeFileSync(join(repo, "docs", "architecture", "page.md"), both("shown", "../") + both("half", "../"));
     writeFileSync(join(repo, "docs", "index.md"), both("unseen", ""));
     assert.deepEqual(embedProblems(repo, ["half", "shown", "unseen"]).problems, []);
+  });
+});
+
+describe("sequence", () => {
+  const flow = () => ({
+    title: "A call and its answer",
+    desc: "The caller asks, and the callee answers.",
+    numbered: true,
+    participants: [
+      { id: "a", title: "caller", code: "src/caller.ts" },
+      { id: "b", title: "callee", external: true },
+    ],
+    messages: [
+      { from: "a", to: "b", label: "a request with a rather long label on it" },
+      { frame: [{ label: "allowed", messages: [{ from: "b", to: "a", label: "answer", dashed: true }] }, { label: "refused", messages: [{ from: "b", to: "a", label: "403", dashed: true }] }] },
+      { note: "Nothing is retried", over: ["a", "b"] },
+    ],
+  });
+
+  // TEST_SCENARIO: A sequence is typed by hand like any spec. A message to a participant that is not there, a frame with no messages and a note over nobody must each fail with where they are.
+  it("names the mistakes in a sequence", () => {
+    const spec = flow();
+    spec.messages.push({ from: "a", to: "c", label: "lost" }, { frame: [{ label: "empty", messages: [] }] }, { note: "x", over: "nobody" });
+    const problems = specProblems(spec).join("\n");
+    assert.match(problems, /message 4: to names no participant/);
+    assert.match(problems, /message 5 section 1 message: messages is a list of at least one/);
+    assert.match(problems, /message 6: over names one participant, or the two it spans/);
+    assert.deepEqual(specProblems(flow()), []);
+  });
+
+  // TEST_SCENARIO: A message's label sits between the two lifelines it joins. The gap must hold the label and its step number at the measured width, or the label runs over a lifeline.
+  it("keeps room between two lifelines for the widest label across them", () => {
+    const placed = layoutSequence(flow());
+    const label = measure("a request with a rather long label on it", "label") + 24;
+    assert.ok(placed.centers[1] - placed.centers[0] >= label);
+  });
+
+  // TEST_SCENARIO: Messages are numbered in the order they happen, frames included, so the prose can name a step by its number.
+  it("numbers messages in time order, through frames", () => {
+    const messages = layoutSequence(flow()).placed.filter((thing) => thing.type === "message");
+    assert.deepEqual(messages.map((m) => m.step), [1, 2, 3]);
+    assert.ok(messages[0].y < messages[1].y && messages[1].y < messages[2].y);
+  });
+
+  // TEST_SCENARIO: A participant of ours is a box like any other. It must name its code, and a reference that is gone must fail.
+  it("asks a participant of ours for its code", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diagram-seq-"));
+    try {
+      const spec = flow();
+      delete spec.participants[0].code;
+      assert.deepEqual(codeProblems(spec, repo), ['participant "a": names no code (add "code", or "external": true for what is not ours)']);
+      spec.participants[0].code = "src/gone.ts";
+      assert.deepEqual(codeProblems(spec, repo), ['participant "a": src/gone.ts does not exist']);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  // TEST_SCENARIO: Both themes of a sequence come from one layout, so they must differ in colour only.
+  it("draws a sequence in both themes with one geometry", () => {
+    const light = render(flow(), "light").svg;
+    const dark = render(flow(), "dark").svg;
+    assert.equal(dark.replace(/#[0-9a-f]{6}/g, "#"), light.replace(/#[0-9a-f]{6}/g, "#"));
+    assert.match(light, /ALLOWED/);
   });
 });

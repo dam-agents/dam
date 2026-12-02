@@ -21,7 +21,8 @@ export interface ChatFormTurnEnd {
 
 export interface ChatFormChecks {
   start(sessionId: string, turnId: string, prompt: unknown): void;
-  text(turnId: string, text: string): void;
+  text(turnId: string, text: string, messageId?: string): void;
+  breakText(turnId: string): void;
   end(turnId: string, end: ChatFormTurnEnd): ChatFormFix | null;
   forget(sessionId: string): void;
   clear(): void;
@@ -48,7 +49,10 @@ function promptText(prompt: unknown): string {
  * with a prompt already waiting behind it are left alone: the user has moved
  * on. The fix prompt counts its attempt in its own text, and after
  * MAX_CHAT_FORM_FIXES fixes the last one asks for plain text and announces no
- * capabilities, so the reply to it is never checked and the loop ends.
+ * capabilities, so the reply to it is never checked and the loop ends. The
+ * reply is kept as the text parts the chat shows each on its own: a tool call,
+ * a thought or an image between two texts, or a new message id, starts a new
+ * part, so a form cut in two by one fails the check.
  */
 export function createChatFormChecks(): ChatFormChecks {
   const turns = new Map<
@@ -56,7 +60,10 @@ export function createChatFormChecks(): ChatFormChecks {
     {
       sessionId: string;
       announcement: ChatFormAnnouncement;
-      reply: string;
+      parts: string[];
+      length: number;
+      partOpen: boolean;
+      messageId: string | undefined;
       cut: boolean;
     }
   >();
@@ -65,14 +72,39 @@ export function createChatFormChecks(): ChatFormChecks {
     start(sessionId, turnId, prompt) {
       const announcement = chatFormAnnouncementOf(promptText(prompt));
       if (announcement !== null)
-        turns.set(turnId, { sessionId, announcement, reply: "", cut: false });
+        turns.set(turnId, {
+          sessionId,
+          announcement,
+          parts: [],
+          length: 0,
+          partOpen: false,
+          messageId: undefined,
+          cut: false,
+        });
     },
 
-    text(turnId, text) {
+    text(turnId, text, messageId) {
       const turn = turns.get(turnId);
-      if (turn === undefined || turn.cut) return;
-      if (turn.reply.length + text.length > REPLY_TEXT_CAP) turn.cut = true;
-      else turn.reply += text;
+      if (turn === undefined || turn.cut || text === "") return;
+      if (turn.length + text.length > REPLY_TEXT_CAP) {
+        turn.cut = true;
+        return;
+      }
+      const sameMessage =
+        messageId === undefined ||
+        turn.messageId === undefined ||
+        messageId === turn.messageId;
+      if (turn.partOpen && sameMessage)
+        turn.parts[turn.parts.length - 1] += text;
+      else turn.parts.push(text);
+      turn.partOpen = true;
+      turn.length += text.length;
+      turn.messageId = messageId;
+    },
+
+    breakText(turnId) {
+      const turn = turns.get(turnId);
+      if (turn !== undefined) turn.partOpen = false;
     },
 
     end(turnId, end) {
@@ -81,9 +113,9 @@ export function createChatFormChecks(): ChatFormChecks {
       if (turn === undefined || turn.cut) return null;
       if (end.failed || end.nextPromptWaiting) return null;
       if (end.stopReason !== "end_turn") return null;
-      if (!hasA2uiBlock(turn.reply)) return null;
+      if (!turn.parts.some(hasA2uiBlock)) return null;
       const { preferences, fixAttempt } = turn.announcement;
-      const check = checkChatForm(turn.reply, preferences);
+      const check = checkChatForm(turn.parts, preferences);
       if (check.ok) return null;
       const attempt = fixAttempt + 1;
       return {

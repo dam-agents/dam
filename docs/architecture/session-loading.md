@@ -1,39 +1,66 @@
 # Session loading
 
-Last verified: 2026-12-01
+Last verified: 2026-12-02
 
-## Opening a Session
+Session loading is how `agent-runtime` gives a client the history of a Session it opens or scrolls back through.
+It serves the history from memory or from the Session's **Replay Log**, so an open costs the same at any length and starts no harness.
+The chat in the UI waits for it in the background, and shows a Session it showed before at once.
 
-How agent-runtime serves the history of a Session to a client that opens it, and how the chat waits for it.
-The log itself, the Session Transcript and its Replay Log, is in [sessions](sessions.md#session-inside-the-machine); the file's place in the agent's home is in [persistence](persistence.md).
+## How it works
 
-A `session/load` that opts in replays **only the newest tail** of the log, bounding the open cost at any length; without the opt-in the whole log replays, per ACP.
-The response reports any cut, with a cursor when an older range exists; a load presenting that cursor is paged the older range, and past the oldest entry memory holds the cursor pages the Replay Log, read from a position backwards a page at a time, back to the Session's first message.
-A cut without a cursor remains only for a log with no file.
-Cursors carry the log's generation: one minted before the log was rebuilt is refused and the client reloads.
-Replay shares the connection with live fan-out, so replayed frames are tagged to their load for exact attribution.
+### The Replay Log
 
-Both verbs are runtime-mediated: a hot `session/resume` engages the channel and answers synthetically with no replay.
-A cold request parks as a waiter.
-A cold fill reads the Session's Replay Log first, its newest part or the whole of it, so no image reader and no harness runs to show history; a fill from the file keeps appending to it, and the first prompt rehydrates the harness silently, as for a provider below.
-The file is a validated cache, never the authority: a fill from an image provider's window drops it (a file never holds only part of a history), a whole replay starts it over, a rewind drops it before its refill, and **Reload history** in a Session's menu drops it and the Session's log on request, refused while a turn runs; a Session flagged unstored is never served from it.
-A restart keeps the file: a clean stop writes the message still streaming and syncs it, a hard kill leaves the lines already written, and a file reopened to append is cut back to its last whole line; at worst the end of the one message that was streaming is missing.
-A failed write, or writes queued past 4 MB for a disk that cannot keep up, drop the file; scrolling past memory then shows the cut without a cursor until the next cold open or a Reload history rebuilds it.
-Without a usable file the image's provider, then the harness, fill the log as below.
-Every load answer names where its history came from and how long that read took, in `_meta.platform.history` (`memory`, `file`, `provider` or `harness`), which the relay's request span records ([observability](observability.md)).
-An image may declare a **session-history provider**: it fills the log with no harness process, and the first prompt rehydrates the harness silently, replay dropped — with `session/resume` where the harness advertises that session capability, `session/load` otherwise.
-A provider module runs in a worker thread that the runtime's entry point starts before the server loads, since its import takes most of a second on a machine.
-A provider may also read **windows** of the history: the newest part, or the part before a cursor it answered with.
-A cold load that opts into the tail then fills the log from the newest window alone, so opening a long Session costs the same however long its history grew, and its cut carries a cursor that pages the older part from the provider, window by window; a load without the opt-in first gets the part before the window, and a fill that keeps the conversation — a fork, a reset, the runtime's own — reads the history whole.
-How Claude Code's provider reads a window from its transcript is in [its README](../../packages/agents/claude-code/README.md#session-history).
-Resume is the better fit: the log already holds the history, so a harness that streams its replay only after answering the load would otherwise duplicate it.
-Otherwise, or on provider failure, the runtime's own `session/load` fills the log, reaching no client.
-Waiters are then served from the log; the UI also reads its newest tail as data, a window of the provider's when the log is cold, and renders it while the load engages the session.
-On a waking Agent the UI asks for that tail at the click, as it asks for the session list: the agent's tRPC relay holds the ask until the Agent answers, and an ask it refuses is asked again once the Agent is operable.
-While the open waits for an Agent that sleeps or is still starting, the chat says it is waking the Agent.
-A hold that ends without the Agent replaces the wait with its cause and Retry, apart from a Session that would not load.
-When the socket that carries the load goes away, as when an api-server replica shuts down, the UI asks the load again on a new socket instead of reporting that the Session would not load.
-A load that fails while the session list shows the Session running, as when the chat opens a kit update Session during its first turn, is asked again for about ten seconds before the chat shows that the Session would not load.
-A live message of the shown Session — its text, thinking or a tool call, not a run start or another platform update — takes that error away.
-The UI then reads the Session's history again, without a spinner, on a fresh channel: the runtime keeps a replay cursor per channel, and the channel that carried the live message would replay only what it has not sent.
-When that read fails too, the chat engages the Session without it and keeps the live messages it shows.
+Every line the Session Transcript logs also goes to the Session's Replay Log, a file in the agent's home.
+The lines keep their order, and a message's streamed text is merged into one line.
+Writing happens beside the live path, so a viewer never waits for the disk.
+Each line has a position in the file, and a page is read backwards from a position.
+So a page costs the same however long the Session grew.
+
+### Opening a Session
+
+1. A Session the runtime still holds in memory is served from memory.
+2. A cold Session fills its log from the newest part of its Replay Log.
+3. Without a usable Replay Log, the image's **session-history provider** fills the log, else the harness's own load.
+4. The answer names where the history came from and how long the read took, and the relay's trace records it ([observability](observability.md)).
+
+A Session filled without its harness stays cold for the harness.
+The first prompt then rehydrates the harness silently, with `session/resume` or `session/load`, and drops its replay.
+Prompts sent meanwhile wait and go out in order.
+
+### Paging back
+
+A load asks for the newest tail and gets a cursor to the older part.
+A page before that cursor comes from memory while memory holds it, and then from the Replay Log.
+Memory keeps whole messages, so the two meet at a line of the file.
+Paging reaches the Session's first message.
+A cursor from before the log was rebuilt is refused, and the client loads the Session again.
+
+### When the Replay Log is dropped
+
+The Replay Log is a cache the runtime validates, never the authority.
+The runtime drops it when it is incomplete or wrong: a failed write, a disk that cannot keep up, a rewind, or a fill from a provider's window.
+A person can also pick **Reload history** in the Session's menu, unless the Session is busy.
+The next open then rebuilds the log, and a whole replay writes a new Replay Log.
+A restart keeps the Replay Log: a clean stop writes what is still buffered, and reopening trims a half-written last line.
+
+### In the UI
+
+The chat reads the newest tail and draws it while the load engages the Session.
+It keeps the tail of each Session it showed in memory, so a return draws the Session at once and then swaps in the fresh tail.
+The swap keeps each message's identity, so nothing on screen is rebuilt.
+The view stays on the message being read while older pages arrive or content above it grows.
+The message box takes typing at once and holds a send until the Session is open and connected.
+While the agent wakes, the chat says so; a load that fails offers Retry.
+
+## Guarantees
+
+- An open starts no harness process when the Session has a Replay Log.
+- A page reads a bounded part of the Replay Log, whatever its size.
+- A Replay Log never holds only part of a Session's history.
+- A Session flagged unstored is never served from its Replay Log.
+
+## Related
+
+- [sessions](sessions.md): the Session Transcript, rewinds and prompt delivery.
+- [persistence](persistence.md): where the Replay Log lives in the agent's home.
+- [observability](observability.md): the trace of a Session load.
