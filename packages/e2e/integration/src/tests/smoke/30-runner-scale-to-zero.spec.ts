@@ -19,6 +19,7 @@ import { baseUrl, scaleToZeroUser } from "../../config.js";
 import {
   chatInput,
   deleteAgentIfPresent,
+  leaveNoAssistant,
   sendMessageToAgent,
   setMockAgentReply,
 } from "../../lib/agents.js";
@@ -102,6 +103,8 @@ test.beforeAll(async () => {
   test.setTimeout(600_000);
   api = createRefreshingApiClient(token);
   await acceptTerms(api);
+  // UNIT_BOUNDARY_DESCRIPTION: accepting the Terms makes the account an assistant, whose machine stays awake, and an owner with an awake Agent is never idle, so its runner would never scale down.
+  await leaveNoAssistant(api);
   await deleteAgentIfPresent(api, AGENT);
   // UNIT_BOUNDARY_DESCRIPTION: the chat in the browser sends only on a machine whose Agent was granted a model provider, and a new Agent is granted the owner's providers when it is created, so the account's provider is connected first. The mock harness answers from its script and never calls it, so a dummy key is all it needs.
   if (
