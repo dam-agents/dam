@@ -102,7 +102,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A Slack message shows stamps (*Goes out now*, *Goes out <time>*, *Saved as a draft, not sent*, *In a thread*, *Also sent to the conversation*) and the text with Slack's formatting under the sender's name; HTML in a message shows as text.
   A link whose label is not its own address shows the real address after the label in brackets (the whole address up to 40 characters, else the host; the email address for a mailto link); a mention or channel reference shows the id from the message (*@U04PETRA*, *#C123*), never the label written beside it, while *@here* and the like stay.
   Any other tool shows its arguments as names and values; arguments larger than 64 KiB show as cut JSON with *The arguments were cut: …*.
-  The buttons name the action: *Post* / *Don't post*, *Schedule* / *Don't schedule*, *Save draft* / *Don't save*, and *Allow once* / *Deny* for any other tool; the next call asks again.
+  The buttons are *Allow once* / *Deny* on every card, as on every other approval, and only the title names the action; the next call asks again.
   *Details* opens the connection and the tool, the raw arguments and the note that the answer counts for this call only.
   After the answer the card says what happened, such as *Posted in #launch-team as you*, or that it was not posted and the agent was told.
   The same call sent again while one waits shows as one card with a request count.
