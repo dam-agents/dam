@@ -10,6 +10,24 @@
 # would collide with the harness Service's pod selector and turn the
 # waypoint Pod into a phantom endpoint, breaking the harness path with
 # ECONNRESET on every other request.
+#
+# Istio overlays the ConfigMap's `deployment` on the Deployment it renders.
+# Service links go off there, as on every pod of the chart: the release
+# namespace holds a Service per agent, ~7 env vars each.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.istio.waypointName }}-options
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          enableServiceLinks: false
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -22,6 +40,11 @@ metadata:
     istio.io/waypoint-for: service
 spec:
   gatewayClassName: istio-waypoint
+  infrastructure:
+    parametersRef:
+      group: ""
+      kind: ConfigMap
+      name: {{ .Values.istio.waypointName }}-options
   listeners:
     - name: mesh
       port: 15008
