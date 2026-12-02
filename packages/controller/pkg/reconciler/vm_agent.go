@@ -249,6 +249,13 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		r.vmDiskGrows.Store(name, true)
 	}
 	if r.config.VM.Runner.HostAddress == "" {
+		// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node is admitted against the runner's own count of what its machines commit, which can be above the controller's: a machine warming up counts at the warm-up floor there, and a machine no Agent names any more, one booted by a start that crossed its Agent's delete, counts there and nowhere here. An ask from the lower count is granted and still refused, so the start would wait until a grace reclaims an idle agent, or for ever where nothing idle is left. So while a start waits, what the machines hold is the larger of the two, as the reclaim for it already reads it.
+		if err == nil && demand.nextStartMiB > 0 {
+			if committed, ok := r.runnerCommittedMiB(ctx, owner); ok && committed > demand.heldMiB {
+				demand.memoryMiB += committed - demand.heldMiB
+				demand.heldMiB = committed
+			}
+		}
 		// UNIT_BOUNDARY_DESCRIPTION: the step down's grace is recorded here, from the same demand the pod is sized from, so every reconcile maintains it: the reclaim below reads it only while a resize is pending, and a wave the node granted reaches that read never.
 		r.noteSteppedAsk(ctx, owner, demand)
 		r.resizeRunnerPod(ctx, owner, demand)
