@@ -11,7 +11,8 @@ Its `cpu` caps the runner's CPU limit the same way.
 
 ### The pool changes in place
 
-The controller reads each owner's UserBudget again on every memory pass, and before it creates a claim or starts a machine.
+The controller reads each owner's UserBudget before it creates a claim or starts a machine, and on each memory pass.
+On the custom resources a pass asks the controller's watch first and reads only a changed budget.
 It resizes the running runner pod's memory and CPU limits in place, so a changed pool restarts no machine.
 A raised pool is the limit at once.
 A lowered one is the target of admission and reclaim at once.
