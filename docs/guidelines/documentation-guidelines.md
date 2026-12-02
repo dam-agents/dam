@@ -85,10 +85,20 @@ Shared vocabulary is what makes this safe: because [code names concepts in the s
 
 ### Diagrams
 
-- Mermaid only — renders on GitHub, reviewable as text in PR diffs.
-- One system-context diagram on the landing page.
-- Subsystem pages include a diagram only if it adds clarity: sequence diagrams for flows, component diagrams for topology.
-- Box labels use code names (`api-server`, `agent-runtime`, `envoy`, …).
+A diagram is a spec in [`docs/diagrams/`](../diagrams/), one JSON file per picture, drawn into a light and a dark SVG committed beside it.
+
+- **Change a picture by changing its spec**, then run `mise run //docs:fix:diagrams` and commit the spec and both SVGs; `mise run check` fails on SVGs that differ from their spec.
+- **Place, do not lay out.** Each box and zone names its grid cell (`col`, `row`, or a `[from, to]` span); sizes come from the text.
+  Arrows are straight when their boxes share a row or column, and bend once otherwise (`route`); `offset` moves one aside.
+  The check refuses an arrow through a box or a zone's name, overlapping labels, and a picture wider than the 960 px a page shows — move a box, shorten a label or split the picture.
+- **Name the code.** Every box of ours, and every arrow across a zone border, has a `code` reference: a path, or `path#text` for a text that file must contain.
+  What is not ours is `external: true`; a note box needs none.
+  `mise run //docs:check:diagram-code` fails on a reference to code that is gone, so a rename updates the picture in the same PR.
+- **Zones are trust boundaries**, the colours say who holds what (`control`, `boundary`, `workspace`, `neutral`), and box titles use code names (`api-server`, `agent-runtime`, `gateway`, …).
+- **Embed** both themes with `<picture>`: a `<source media="(prefers-color-scheme: dark)">` for the dark SVG and an `<img>` of the light one with a short `alt`.
+  `mise run //docs:fix:diagrams -- --worst-case <dir>` draws every picture at the widest text a reader's font may give, to look at before a long label goes in.
+- **Six pictures carry the landing page**, one per core concept, each also on the page that owns the concept; a subsystem page adds a picture only if it adds clarity.
+- **Mermaid** remains only in diagrams not yet moved to a spec, sequence diagrams included; a new diagram is a spec.
 
 ### Links
 

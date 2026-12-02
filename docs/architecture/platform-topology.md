@@ -1,6 +1,6 @@
 # Platform topology
 
-Last verified: 2026-12-01
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -10,30 +10,10 @@ The controller and api-server never talk to each other directly — they coordin
 
 ## Diagram
 
-```mermaid
-flowchart LR
-  browser[browser]
-  api-server[api-server]
-  controller[controller]
-  subgraph runner[vm-runner pod]
-    agent-runtime[agent-runtime machine]
-  end
-  gateway[gateway pod]
-  k8s-api[(K8s API)]
-  store[(Agent Store)]
-
-  browser -->|HTTP + WS: tRPC, ACP| api-server
-  api-server -->|ACP relay / WS| agent-runtime
-  api-server -->|tRPC proxy| agent-runtime
-  agent-runtime -->|hello / MCP| api-server
-  agent-runtime -->|HTTPS_PROXY| gateway
-  gateway -->|ext_authz Check| api-server
-  api-server -->|write definitions, budgets| store
-  api-server -->|REST| k8s-api
-  controller -->|rows + change feed| store
-  controller -->|render| k8s-api
-  controller -->|machine API| runner
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/overview.dark.svg">
+  <img src="../diagrams/overview.light.svg" alt="The api-server, the controller, the gateway pod and the agent machine on its VM runner, and the calls between them">
+</picture>
 
 ## Components
 
@@ -233,6 +213,16 @@ So a reply never lands above a newer message, unprompted work shows as the lates
 An Agent's chat also reaches the Agent's settings and its skills, schedules and Connections without leaving the conversation ([chat-view](chat-view.md)).
 
 ## Protocols
+
+The install has two doors to the outside: people and tools reach the api-server, and an agent reaches the internet only through its gateway.
+Nothing outside calls into the install: the api-server opens its own connections to Slack and Telegram, and satellites poll it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/integrations.dark.svg">
+  <img src="../diagrams/integrations.light.svg" alt="The two doors: the browser, the CLI and satellites call the api-server, which opens its own connections to Slack, Telegram and token endpoints; the agent machine reaches model providers, GitHub, MCP servers and S3 storage only through its gateway">
+</picture>
+
+The table lists every edge.
 
 | Edge                                                                                        | Protocol                           | Purpose                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
