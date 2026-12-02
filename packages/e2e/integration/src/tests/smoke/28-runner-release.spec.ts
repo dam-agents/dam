@@ -16,6 +16,7 @@ import {
   inGuest,
   refreshingToken,
   runnerPod,
+  runnerReplicas,
   waitAgentState,
   writeHomeFile,
 } from "../../lib/backend.js";
@@ -128,6 +129,8 @@ function notRolled(row: string, image: string | undefined): string {
     named,
     awaiting,
   ] = row.split("|");
+  // UNIT_BOUNDARY_DESCRIPTION: a runner the controller scaled to zero owes nothing to a hop: it has no pod to roll and takes the release the chart holds at its next scale-up, so the hop leaves its template and its pods alone on purpose.
+  if (wanted === "0") return "";
   if (observed !== gen) return `${name} has not applied its own template yet`;
   const replicas = wanted === "" ? 1 : Number(wanted);
   if (
@@ -368,8 +371,12 @@ test.beforeAll(async () => {
   );
   agentId = await createAgentOn(api, "e2e-runner-release", harnessName);
   await waitAgentState(api, agentId, "running", { timeoutMs: 600_000 });
+  // UNIT_BOUNDARY_DESCRIPTION: the skip is the host runner and not a runner at zero: an owner's runner scales to zero once its machines sleep, so the pod's absence says nothing about which runner the install runs.
+  test.skip(
+    !runnerReplicas(agentId),
+    "the Mac's host runner runs outside the cluster",
+  );
   const pod = runnerPod(agentId);
-  test.skip(pod === "", "the Mac's host runner runs outside the cluster");
   keeping = keepAwake(() => api.agents.wake.mutate({ id: agentId }));
   installImage = runnerImage();
   installRepository = installImage.split("@")[0].replace(/:[^/]*$/, "");

@@ -24,6 +24,7 @@ A runner is mid-roll until its new pod is ready and every machine that was ready
 A machine whose Agent no longer asks to run is not waited for, and `settleTimeout` bounds the wait for the rest.
 The idle checker leaves the machines a roll waits on awake, so the roll sees each one come back on the new pod.
 A new owner's runner is created at once, since there is nothing of theirs to protect.
+A runner [scaled to zero](vm-runner-scale-to-zero.md) is not rolled either: its next start renders the pod fresh, on the configured release.
 
 A roll ends the turn an agent is in, so a changed runner first waits for its owner's agents to be idle.
 The controller asks each ready machine whether it is idle, and a machine that does not answer counts as idle.

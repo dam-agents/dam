@@ -385,8 +385,8 @@ pub fn unpacked_size(
     Some((bytes, estimate))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the bytes free to this process on the filesystem holding `dir`, or nothing when it cannot be asked.
-pub fn free_bytes(dir: &Path) -> Option<u64> {
+// UNIT_BOUNDARY_DESCRIPTION: the bytes free to this process on the filesystem holding `dir`, and the filesystem's size, as the kubelet reads both for its free-space eviction thresholds; or nothing when it cannot be asked.
+pub fn disk_space(dir: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs is plain old data, and all-zero bytes are a valid value of it.
@@ -394,7 +394,12 @@ pub fn free_bytes(dir: &Path) -> Option<u64> {
     // SAFETY: `path` is NUL-terminated and lives for the call, and `stat` is a live, writable statvfs.
     let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
     #[allow(clippy::unnecessary_cast)]
-    (rc == 0).then(|| (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+    (rc == 0).then(|| {
+        (
+            (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64),
+            (stat.f_blocks as u64).saturating_mul(stat.f_frsize as u64),
+        )
+    })
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what is still free when an unpack that failed is taken to have filled its filesystem. The failed tree is still on disk when this is asked, so a disk it filled reads as nearly empty.
@@ -404,7 +409,7 @@ pub const FULL_SLACK: u64 = 64 << 20;
 pub fn ran_out_of_room(detail: &str, dir: &Path) -> bool {
     detail.contains("No space left on device")
         || detail.contains("Disk quota exceeded")
-        || free_bytes(dir).is_some_and(|free| free < FULL_SLACK)
+        || disk_space(dir).is_some_and(|(free, _)| free < FULL_SLACK)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an unpack must be GNU tar's, because the flags that harden it are GNU tar's own: another tar would refuse them, or read them as something else. It is asked once per process.
@@ -781,7 +786,7 @@ mod tests {
         ));
         assert_eq!(
             ran_out_of_room("write |1: broken pipe", dir.path()),
-            free_bytes(dir.path()).is_some_and(|free| free < FULL_SLACK)
+            disk_space(dir.path()).is_some_and(|(free, _)| free < FULL_SLACK)
         );
     }
 

@@ -69,6 +69,8 @@ type AgentReconciler struct {
 	releaseNsOrphanSince  sync.Map
 	agentCache            cache.GenericLister
 	agentCacheSynced      cache.InformerSynced
+	budgetCache           cache.GenericLister
+	budgetCacheSynced     cache.InformerSynced
 	podCache              corelisters.PodLister
 	statefulSets          cache.MutationCache
 	runnerDeploys         cache.MutationCache
@@ -79,6 +81,7 @@ type AgentReconciler struct {
 	vmLive                sync.Map
 	vmAnswers             sync.Map
 	grantHolds            sync.Map
+	waitRaises            sync.Map
 	holdHeld              sync.Map
 	grantProbes           sync.Map
 	noNodeResize          sync.Map
@@ -91,6 +94,7 @@ type AgentReconciler struct {
 	claimNotices          sync.Map
 	runnerCapacity        sync.Map
 	runnerUnavailable     sync.Map
+	runnerWakes           sync.Map
 	nodeLostNotices       sync.Map
 	nodeLostLast          atomic.Int64
 	unavailableLast       atomic.Int64
@@ -149,6 +153,18 @@ func (r *AgentReconciler) WithAgentCache(lister cache.GenericLister) *AgentRecon
 // UNIT_BOUNDARY_DESCRIPTION: a cache that has not listed yet reads as an owner with no agents, and that is a different statement from an owner whose agents are gone: rendering on it drains a serving owner's listeners, and tearing down on it deletes a gateway that still serves. So work the controller starts before the caches are synced asks here first and waits.
 func (r *AgentReconciler) WithAgentCacheSynced(synced cache.InformerSynced) *AgentReconciler {
 	r.agentCacheSynced = synced
+	return r
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the UserBudget cache the memory pass may read from, in the same shape as the
+// UNIT_BOUNDARY_DESCRIPTION: Agent cache. Only the memory pass reads it: a start and a claim are sized live.
+func (r *AgentReconciler) WithBudgetCache(lister cache.GenericLister) *AgentReconciler {
+	r.budgetCache = lister
+	return r
+}
+
+func (r *AgentReconciler) WithBudgetCacheSynced(synced cache.InformerSynced) *AgentReconciler {
+	r.budgetCacheSynced = synced
 	return r
 }
 
@@ -229,6 +245,13 @@ func (r *AgentReconciler) backendHealthy() error {
 // UNIT_BOUNDARY_DESCRIPTION: whether the agent cache can answer at all. A reconciler built without one — the tests — reads agents live, so it can always answer.
 func (r *AgentReconciler) agentCacheReady() bool {
 	return r.agentCache == nil || r.agentCacheSynced == nil || r.agentCacheSynced()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the UserBudget cache may answer a memory pass: only a listed one, since
+// UNIT_BOUNDARY_DESCRIPTION: an unlisted cache says every owner has no budget. A reconciler built without one —
+// UNIT_BOUNDARY_DESCRIPTION: the tests, and every install whose store is the rows — reads the budget live.
+func (r *AgentReconciler) budgetCacheReady() bool {
+	return r.budgetCache != nil && r.budgetCacheSynced != nil && r.budgetCacheSynced()
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a reconcile reads an agent's pods up to three times, and every change to those pods already requeues the agent through the pod informer, so the informer's cache answers instead of the API server. A reconciler built without the cache — the tests — reads them live.
@@ -1110,13 +1133,21 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 		}
 		scaled := !running || (existing.Spec.Replicas != nil && *existing.Spec.Replicas == 1)
 		if scaled && existing.Annotations[annStatefulSetTemplate] == hash {
-			if !r.anchors || len(desired.OwnerReferences) == 0 {
+			// UNIT_BOUNDARY_DESCRIPTION: the revision history limit is outside the template hash, so a sleeping gateway takes it here, written at zero replicas: most gateways would otherwise take it only at their next template change. An awake one is left alone, because a spec write raises the StatefulSet's generation ahead of its observed one, and readiness reads that lag as a gateway not current, which would publish a ready agent as not ready; it takes the limit when it next sleeps. The limit is compared only when rendered, since the API server defaults a nil one to 10 and a nil render would update forever. It is not part of the pod template, so writing it restarts nothing, and the StatefulSet controller never prunes the revisions a rollout or a pod uses.
+			adoptOwner := r.anchors && len(desired.OwnerReferences) > 0 &&
+				!slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID })
+			history := desired.Spec.RevisionHistoryLimit
+			asleep := existing.Spec.Replicas != nil && *existing.Spec.Replicas == 0
+			adoptHistory := history != nil && asleep && (existing.Spec.RevisionHistoryLimit == nil || *existing.Spec.RevisionHistoryLimit != *history)
+			if !adoptOwner && !adoptHistory {
 				return nil
 			}
-			if slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID }) {
-				return nil
+			if adoptOwner {
+				existing.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
 			}
-			existing.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
+			if adoptHistory {
+				existing.Spec.RevisionHistoryLimit = history
+			}
 			updated, err := r.client.AppsV1().StatefulSets(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
 			if err == nil && r.statefulSets != nil {
 				r.statefulSets.Mutation(updated)
@@ -1128,6 +1159,7 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 			existing.Spec.Replicas = &one
 		}
 		existing.Spec.Template = template
+		existing.Spec.RevisionHistoryLimit = desired.Spec.RevisionHistoryLimit
 		existing.Spec.UpdateStrategy = desired.Spec.UpdateStrategy
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, annStatefulSetTemplate, hash)
 		updated, err := r.client.AppsV1().StatefulSets(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})

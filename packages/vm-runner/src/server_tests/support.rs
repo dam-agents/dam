@@ -329,6 +329,7 @@ pub(super) fn node_cache_in(dir: &Path, budget: i64) -> Arc<dyn Images> {
         hold_lease: HOLD_LEASE,
         hold_grace: Duration::ZERO,
         fetch_ceiling: None,
+        min_free_percent: 0,
     }))
 }
 
@@ -726,6 +727,7 @@ pub(super) async fn node_service(
         hold_lease: lease,
         hold_grace: Duration::ZERO,
         fetch_ceiling: None,
+        min_free_percent: 0,
     }));
     let socket = h.dir.join("images/.cache.sock");
     let stop = CancellationToken::new();

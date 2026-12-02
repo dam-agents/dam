@@ -11,7 +11,8 @@ Its `cpu` caps the runner's CPU limit the same way.
 
 ### The pool changes in place
 
-The controller reads each owner's UserBudget again on every memory pass, and before it creates a claim or starts a machine.
+The controller reads each owner's UserBudget before it creates a claim or starts a machine, and on each memory pass.
+On the custom resources a pass asks the controller's watch first and reads only a changed budget.
 It resizes the running runner pod's memory and CPU limits in place, so a changed pool restarts no machine.
 A raised pool is the limit at once.
 A lowered one is the target of admission and reclaim at once.
@@ -61,7 +62,7 @@ The runner also admits only the memory the node granted its pod.
 The pod's limit is the whole pool, but the scheduler reserves only its request, which follows what the machines use.
 So the controller passes the node's grant on every ensure, and the runner admits against the smaller of grant and limit.
 A start that does not fit waits while the controller asks the node to resize the pod, and the Agent reads as waiting for the node.
-A gateway the wake already started keeps starting meanwhile.
+While a start waits, the ask counts what the runner itself counts, if that is more.
 When the node cannot grant the whole demand, the controller asks for one more machine's worth, so the waiting starts can go in waves.
 A node that cannot report its grant holds the start until a named failure ends the wait.
 A cluster without in-place resize sets no such ceiling.
