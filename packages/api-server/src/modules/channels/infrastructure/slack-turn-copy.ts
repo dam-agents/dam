@@ -252,6 +252,7 @@ export function addressedGuidance(ctx: {
   botUserId: string | null;
   forwardedFrom?: string;
   ambiguousName?: string | null;
+  postOnlyName?: string | null;
   whisper?: SlackTurnWhisper;
 }): string {
   if (ctx.whisper)
@@ -282,6 +283,18 @@ export function addressedGuidance(ctx: {
             "than one agent connected here answers to it, so it came to you " +
             "as this conversation's default agent. Say that plainly rather " +
             "than guessing which one was meant.",
+        ]
+      : []),
+    ...(ctx.postOnlyName
+      ? [
+          `The message opens with the name "${ctx.postOnlyName}". That agent ` +
+            "is connected here as post-only: it may post in this " +
+            "conversation, but it reads nothing here and nobody here can " +
+            "talk to it, so it did not get this message and you cannot hand " +
+            "it on. The message came to you as this conversation's default " +
+            "agent, and the platform already told the sender so. Help with " +
+            "what you can, and say that only that agent's owner can pass " +
+            "something on to it.",
         ]
       : []),
     ...(ctx.forwardedFrom

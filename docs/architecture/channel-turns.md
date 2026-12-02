@@ -295,7 +295,7 @@ What the agent sees:
   On Slack it always names the turn it ends, for the same reason a hand-off does; Telegram has no thread id to pass, so the name is required by the Slack worker rather than the tool.
   An unnamed call while any Slack turn is live, and one naming a turn the Agent is not running, are both refused: answering them as though a turn had been declined would record nothing, and the turn would then be repaired as undelivered — posting the very answer the Agent chose to withhold.
 - **Slack reach is the bound conversations.** A bound Agent posts into a channel only when that channel is bound to it: the binding is the channel's consent.
-  A channel its owner is in, or one the bot happens to be in, is not enough, since the people there never connected the Agent; `describe_channel` lists the bound conversations alone, and any other channel is refused as a target, with a refusal that tells the Agent not to post elsewhere instead.
+  A channel its owner is in, or one the bot happens to be in, is not enough, since the people there never connected the Agent; `describe_channel` lists the bound conversations alone, and any other channel is refused, or the post waits for the owner's approval ([reach](slack-outbound-reach.md)).
   The one exception is the turn being answered: in its channel, bound or not, the Agent may answer it, but never starts a post or thread there.
   A Slack user id opens a DM, but only with the owner, the person in a bound 1:1 DM, or a member of a bound channel, and a DM id is held to the same rule: the shared bot can open a DM with anyone in the workspace, so without it an Agent could message people who never met it or its owner.
   That DM rule is its own check, apart from the channel rule, so it can change alone.

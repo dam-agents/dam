@@ -9,6 +9,7 @@ What each command does and who may run it lives on [channels](channels.md), and 
 
 `/platform` with no text answers with an ephemeral message, so the person stays in the conversation and nobody else sees it.
 It lists the conversation's Agents, the default first, each with the mention that reaches it, its owner and its role.
+An Agent with a [post-only binding](slack-outbound-reach.md#post-only-binding) is not in the menu, because nothing in it applies to an Agent nobody can talk to; `/platform who` names it and `/platform unbind <agent>` removes it.
 Under each Agent sit Whisper, which opens the private thread, Make default where it is not the default, and a "more" control with ambient, channel history, whispers, deleting a post and disconnect.
 The last row adds an Agent, closes the menu, and holds the person's approvals when they are linked and have owner requests in Slack on, the ignored apps, all commands and log in or out under its own "more" control.
 A control carries the text of the command it stands for and runs through the same handler as the typed command, so both do the same thing under the same authorization.

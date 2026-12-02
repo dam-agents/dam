@@ -29,7 +29,7 @@ export function buildApproveCommand(deps: {
     .option("--json", "emit the raw action outcome as JSON")
     .addHelpText(
       "after",
-      "\nBare `approve` is durable: for a network (ext_authz) request it writes a\npermanent allow rule — egress to that host/method/path stays open and the rule\nappears in `dam network list <agent>`. Use --once to allow only the held call.\nTool-call (acp_native) approvals never write an egress rule; the harness owns\nits own permission persistence, and --entire-host falls back to the durable approve.\nOn a spend-limit question (spend_limit), every form of approve continues: it adds\none more limit amount for today and writes no rule.\nOn a rule an agent proposed (egress_proposal), approve writes that rule and\n--entire-host a host-wide rule instead; --once does not apply.\nOn a held web search (web_search), approve writes the agent's web search rule,\nso every later search goes ahead without asking; --entire-host does not apply.\nOn a held MCP tool call (mcp_tool_call), approve allows only this call, with or\nwithout --once; --entire-host does not apply.\n",
+      "\nBare `approve` is durable: for a network (ext_authz) request it writes a\npermanent allow rule — egress to that host/method/path stays open and the rule\nappears in `dam network list <agent>`. Use --once to allow only the held call.\nTool-call (acp_native) approvals never write an egress rule; the harness owns\nits own permission persistence, and --entire-host falls back to the durable approve.\nOn a spend-limit question (spend_limit), every form of approve continues: it adds\none more limit amount for today and writes no rule.\nOn a rule an agent proposed (egress_proposal), approve writes that rule and\n--entire-host a host-wide rule instead; --once does not apply.\nOn a held web search (web_search), approve writes the agent's web search rule,\nso every later search goes ahead without asking; --entire-host does not apply.\nOn a held MCP tool call (mcp_tool_call), approve allows only this call, with or\nwithout --once; --entire-host does not apply.\nOn a Slack post outside the agent's connected conversations (slack_post), approve\nposts that one message as the agent, with or without --once.\n",
     )
     .action(
       async (
@@ -65,6 +65,8 @@ export function buildApproveCommand(deps: {
           pastTense: "Approved",
           onceLine:
             "Approved this call only — the same request shape will re-prompt next time.",
+          slackPostLine:
+            "Approved — the message was posted once, as the agent.",
           spendLimitLine:
             "Continued — the spend limit is raised by its daily amount for today, so the agent's model calls work again.",
           webSearchRuleLine:

@@ -993,6 +993,7 @@ export type {
   EgressProposalPayload,
   WebSearchPayload,
   McpToolCallPayload,
+  SlackPostPayload,
   AcpPermissionOption,
   AcpPermissionOptionKind,
   HeldPromptEnd,
