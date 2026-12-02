@@ -23,10 +23,10 @@ Apply `/react-ui-engineering`.
 
 ## Acceptance criteria
 
-- [ ] After `platform/promptAccepted {steered: true}` for a send with `unconfirmed: "sending"` or `"waking"`, the person's message has no `unconfirmed`, is marked `steered`, and a reply of the running turn opens below it.
-- [ ] The accepted, queued and started notices, and a notice for another prompt id, change the messages as before.
-- [ ] The delivery tracker (`prompt-delivery.ts`) and `use-acp-prompt.ts` are unchanged.
-- [ ] `mise run //packages/ui:test` and `mise run check` pass.
+- [x] After `platform/promptAccepted {steered: true}` for a send with `unconfirmed: "sending"` or `"waking"`, the person's message has no `unconfirmed`, is marked `steered`, and a reply of the running turn opens below it.
+- [x] The accepted, queued and started notices, and a notice for another prompt id, change the messages as before.
+- [x] The delivery tracker (`prompt-delivery.ts`) and `use-acp-prompt.ts` are unchanged.
+- [x] `mise run //packages/ui:test` and `mise run check` pass.
 
 ## Smoke test
 

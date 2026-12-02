@@ -181,8 +181,8 @@ function applyUpdateOf(
     }
 
     case "platform_prompt_accepted": {
-      if (update.steered) return withSteeredSend(messages, update.promptId);
       const confirmed = withConfirmedSend(messages, update.promptId);
+      if (update.steered) return withSteeredSend(confirmed, update.promptId);
       if (!update.queued)
         return setQueuedByPromptId(confirmed, update.promptId, false);
       return waitsBehindAnotherReply(confirmed, update.promptId)
