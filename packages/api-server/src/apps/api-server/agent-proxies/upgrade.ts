@@ -8,8 +8,7 @@ import { securityLog } from "../../../core/security-log.js";
 import type { IsAcceptedPort } from "../../../modules/terms/index.js";
 import {
   clientSurface,
-  hasAgentBinding,
-  hasScope,
+  operatesAgent,
   actorOf,
   logWsAttach,
   upgradeSourceIp,
@@ -135,7 +134,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       });
       if (!allowed) return { ok: false, kind: "not-permitted" };
     }
-    if (!hasScope(user, "agents:operate") || !hasAgentBinding(user, agentId)) {
+    if (!operatesAgent(user, agentId)) {
       return { ok: false, kind: "not-permitted" };
     }
 

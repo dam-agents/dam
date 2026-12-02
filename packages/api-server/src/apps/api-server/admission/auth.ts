@@ -3,7 +3,14 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { match } from "ts-pattern";
 import { JOSEError, JWKSInvalid, JWKSTimeout } from "jose/errors";
 import type { Context } from "hono";
-import { ALL_SCOPES, type Scope, type UserIdentity } from "api-server-api";
+import {
+  accessOf,
+  allows,
+  allowsOnAgent,
+  ALL_SCOPES,
+  type AccessNeed,
+  type UserIdentity,
+} from "api-server-api";
 import type { Result } from "../../../core/result.js";
 import {
   securityLog,
@@ -188,12 +195,14 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
   return { verify, warmJwks: () => JWKS.reload() };
 }
 
-export function hasAgentBinding(user: UserIdentity, agentId: string): boolean {
-  return user.agentIds === "*" || user.agentIds.includes(agentId);
+const OPERATE_AGENTS: AccessNeed = { area: "agents", action: "operate" };
+
+export function operatesAgents(user: UserIdentity): boolean {
+  return allows(accessOf(user), OPERATE_AGENTS);
 }
 
-export function hasScope(user: UserIdentity, scope: Scope): boolean {
-  return user.scopes.includes(scope);
+export function operatesAgent(user: UserIdentity, agentId: string): boolean {
+  return allowsOnAgent(accessOf(user), OPERATE_AGENTS, agentId);
 }
 
 export type AuthSite =
