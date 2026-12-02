@@ -65,7 +65,8 @@ It is the only writer there, and keeps the newest few releases in the install's 
 Runner pods mount the directory read-only, so an escaped guest cannot replace a release another owner's runner takes next.
 A chart upgrade replaces every stager pod at once.
 The stager runs at the node-critical priority, as the image cache does.
-On a node at its pod limit, its new pod then wins the slot the old one freed, or preempts the lowest-priority pod there.
+On a node at its pod limit, its new pod then wins the slot the old one freed.
+If another pod took the slot first, the stager preempts lower-priority pods there, which can be a runner pod.
 
 The loader is the runner pod's entrypoint.
 The controller names a release over the runner's machine API, and the runner passes the name to its loader (steps 1 and 2).

@@ -67,8 +67,10 @@ spec:
       node at its pod limit, a Pending runner pod (priority 1000) took that
       slot, the new stager could neither be placed nor preempt, and Helm's
       wait on this DaemonSet failed the upgrade. The image cache's class
-      places the new pod ahead of any Pending runner, and lets it preempt the
-      lowest-priority pod on the node when the slot is gone anyway.
+      places the new pod ahead of any Pending runner. When the slot is gone
+      anyway, it preempts pods of lower priority on the node, the
+      lowest-priority and the newest first: that can be a runner, which takes
+      its owner's machines down with it.
       */}}
       priorityClassName: system-node-critical
       {{- include "platform.imagePullSecrets" . | nindent 6 }}
