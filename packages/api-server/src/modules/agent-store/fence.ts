@@ -108,7 +108,7 @@ export async function readAgentStoreMarker(
           : ""
       }. The marker decides whether this build may serve, so a fence that cannot read it has not passed. ${
         status === null
-          ? "No HTTP answer came back within the boot budget: check that the Kubernetes API is reachable from this pod."
+          ? "No complete HTTP answer came back within the boot budget: check that the Kubernetes API is reachable from this pod."
           : status === 403
             ? "Its Role must allow getting this ConfigMap in the agent namespace."
             : `The Kubernetes API answered ${status}.`

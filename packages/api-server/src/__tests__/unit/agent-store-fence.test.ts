@@ -179,14 +179,26 @@ describe("agent store fence", () => {
     ).rejects.toThrow();
     expect(forbiddenCalls).toBe(1);
 
+    const unavailable = {
+      readNamespacedConfigMap: async () => {
+        throw Object.assign(new Error("unavailable"), { code: 503 });
+      },
+    } as unknown as k8s.CoreV1Api;
+    await expect(
+      readAgentStoreMarker(unavailable, "ns", "m", retry()),
+    ).rejects.toThrow(/answered 503/);
+
+    let downCalls = 0;
     const down = {
       readNamespacedConfigMap: async () => {
+        downCalls++;
         throw fetchFailed();
       },
     } as unknown as k8s.CoreV1Api;
     const failure = readAgentStoreMarker(down, "ns", "m", retry());
     await expect(failure).rejects.toThrow(/fetch failed.*other side closed/);
     await expect(failure).rejects.not.toThrow(/Role/);
+    expect(downCalls).toBe(11);
   });
 });
 
