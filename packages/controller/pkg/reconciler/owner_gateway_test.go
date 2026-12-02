@@ -254,6 +254,20 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	assert.Contains(t, rules[1], "when")
 }
 
+// TEST_SCENARIO: every render of an owner gateway ensures its ServiceAccount, and a render finds it already there on every reconcile after the first, so it reads it rather than sending a create the API server refuses as AlreadyExists.
+func TestOwnerGateway_AnExistingServiceAccountIsNotCreatedAgain(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	r.config.VM.Gateway.PerOwner = true
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+	client := r.client.(*fake.Clientset)
+	client.ClearActions()
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+	for _, action := range client.Actions() {
+		assert.False(t, action.Matches("create", "serviceaccounts"), "a create was sent for an existing ServiceAccount")
+	}
+}
+
 // TEST_SCENARIO: the owner gateway lives exactly as long as the owner has a vm Agent: the orphan sweep that finds none left removes it with all its objects.
 func TestOwnerGateway_SweptWithTheOwnersLastVMAgent(t *testing.T) {
 	agent := vmAgentCR()
@@ -2220,7 +2234,7 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 	// TEST_SCENARIO: a controller restart forgets the mark, so the deletes run again until two passes a quiet period apart find nothing.
 	r.ownGatewayGone.Delete("my-agent")
 	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first reconcile sends all seven")
-	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "inside the quiet period they are sent again")
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the quiet period they are not sent again")
 
 	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("my-agent"), Namespace: ns}}, metav1.CreateOptions{})
 	require.NoError(t, err, "cert-manager writes the leaf back from an issuance in flight")
@@ -2231,7 +2245,9 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err), "the late leaf is removed")
 
 	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first pass that finds nothing starts the quiet period")
-	now = now.Add(gatewayDeletesQuiet)
+	now = now.Add(gatewayDeletesQuiet - time.Second)
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the quiet period nothing is sent")
+	now = now.Add(time.Second)
 	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "a pass at its end confirms it")
 	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "after that nothing is sent")
 
@@ -2289,7 +2305,9 @@ func TestOwnerGateway_ARefusedOwnersGatewayDeletesStopOnceQuiet(t *testing.T) {
 	assert.Len(t, deletesSent(t, r, render), 9, "the refusal removes the owner gateway")
 	require.False(t, r.ownerGatewayOn(testOwner))
 	assert.Len(t, deletesSent(t, r, render), 9, "the first pass that finds nothing starts the quiet period")
-	now = now.Add(gatewayDeletesQuiet)
+	now = now.Add(gatewayDeletesQuiet - time.Second)
+	assert.Empty(t, deletesSent(t, r, render), "inside the quiet period nothing is sent")
+	now = now.Add(time.Second)
 	assert.Len(t, deletesSent(t, r, render), 9, "a pass at its end confirms it")
 	assert.Empty(t, deletesSent(t, r, render), "after that nothing is sent")
 
