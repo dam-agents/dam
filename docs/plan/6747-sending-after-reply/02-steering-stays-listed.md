@@ -75,6 +75,10 @@ Apply `/typescript-engineering` to the contract and the runtime, and `/react-ui-
     - leave the delivery section's **sending** as it is: it still means a message the runtime does not have yet;
     - bump `Last verified`.
 
+    Done as (2026-12-02): main rewrote `sessions.md` to the architecture style guide before this slice, and the page had 16 words left under its 1,500-word cap.
+    So the slice adds one sentence to the steering paragraph: "A steer keeps its prompts in the queue as **steering**, and nobody can change them."
+    The fates sentence and the delivery section stay as they are: the delivery section already says that every prompt is accepted within a short wait, and this slice makes the straight-in steer keep that promise.
+
 **Left as is.**
 On an interrupt-and-continue harness (Bob, Copilot), the runtime records a steer's prompts as undelivered from the cancel until the harness takes them.
 A session load in that window already shows them as "Not delivered"; after this slice the load also lists them as steering, so the message shows twice until the steer settles.
@@ -82,17 +86,17 @@ The window is short and the "Not delivered" half is older than this feature, so 
 
 ## Acceptance criteria
 
-- [ ] From the start of a steer until it settles, every `platform/queueChanged` lists its prompts with `steering: true` and `editable: false`, ahead of the queue.
-- [ ] An injected steer leaves the list in the first `queueChanged` after its steered echo; a refused steer comes back as plain queued prompts at the head.
-- [ ] Every refused steer announces the queue, a batch of steer-only entries alone included, so no steering row stays listed after its steer settles.
-- [ ] A straight-in steer sends its sender `promptAccepted {queued: true}` when the steer starts and `promptAccepted {steered: true}` when the harness takes it, and every viewer, its sender included, gets its steered echo.
-- [ ] `platform/updateQueued`, `platform/removeQueued` and `platform/steerQueued` still refuse a prompt whose steer is out, as "no longer queued".
-- [ ] A session load during a steer returns the steering prompts in its queue.
-- [ ] `hasWork`, `anyWork` and the turn-end `nextPromptWaiting` behave as before.
-- [ ] The queue row of a steering prompt shows the clock and "Up next" (with "· sender" for another person's message), with no Send now, Edit or Remove; a queued row is unchanged.
-- [ ] An editor open on a queued row closes with the "Already sent" toast when the row's steer starts.
-- [ ] `docs/architecture/sessions.md` says the above, with a new `Last verified` date.
-- [ ] `mise run //packages/agent-runtime:test`, `mise run //packages/ui:test` and `mise run check` pass.
+- [x] From the start of a steer until it settles, every `platform/queueChanged` lists its prompts with `steering: true` and `editable: false`, ahead of the queue.
+- [x] An injected steer leaves the list in the first `queueChanged` after its steered echo; a refused steer comes back as plain queued prompts at the head.
+- [x] Every refused steer announces the queue, a batch of steer-only entries alone included, so no steering row stays listed after its steer settles.
+- [x] A straight-in steer sends its sender `promptAccepted {queued: true}` when the steer starts and `promptAccepted {steered: true}` when the harness takes it, and every viewer, its sender included, gets its steered echo.
+- [x] `platform/updateQueued`, `platform/removeQueued` and `platform/steerQueued` still refuse a prompt whose steer is out, as "no longer queued".
+- [x] A session load during a steer returns the steering prompts in its queue.
+- [x] `hasWork`, `anyWork` and the turn-end `nextPromptWaiting` behave as before.
+- [x] The queue row of a steering prompt shows the clock and "Up next" (with "· sender" for another person's message), with no Send now, Edit or Remove; a queued row is unchanged.
+- [x] An editor open on a queued row closes with the "Already sent" toast when the row's steer starts.
+- [x] `docs/architecture/sessions.md` says the above, with a new `Last verified` date.
+- [x] `mise run //packages/agent-runtime:test`, `mise run //packages/ui:test` and `mise run check` pass.
 
 ## Smoke test
 

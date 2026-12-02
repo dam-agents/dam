@@ -86,7 +86,7 @@ Slice 02 needs both sides: a new runtime with an old UI still works, because the
 | #   | Done | Title                                     | Scope                                                                                                            | Depends on |
 | --- | ---- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------- |
 | 01  | ✅   | A steered message stops saying "Sending"  | UI: the steered notice confirms the send                                                                         | —          |
-| 02  |      | A message being steered stays on the page | Contract, runtime, UI, sessions page: the queue lists a steer in flight; a straight-in steer is accepted at once | 01         |
+| 02  | ✅   | A message being steered stays on the page | Contract, runtime, UI, sessions page: the queue lists a steer in flight; a straight-in steer is accepted at once | 01         |
 
 ## Decisions
 

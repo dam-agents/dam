@@ -328,10 +328,6 @@ function continueTurnBelow(
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The sender's own bubbles for a prompt the runtime
- * queued give way to the queue, which renders it for every viewer alike.
- */
-/**
  * UNIT_BOUNDARY_DESCRIPTION: A message sent while the agent answers is shown
  * in the queue below the conversation, not in it, until it starts: the user
  * message and its empty reply placeholder are queued sends.
@@ -373,6 +369,10 @@ export function conversationEmpty(
   return messages.length === 0 && queue.length === 0;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The sender's own bubbles for a prompt the runtime
+ * queued give way to the queue, which renders it for every viewer alike.
+ */
 export function withoutQueuedSends(
   messages: Message[],
   items: QueuedPrompt[],
