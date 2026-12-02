@@ -9,6 +9,8 @@ import { acceptTerms } from "../../lib/auth.js";
 import {
   createAgentOn,
   refreshingToken,
+  runnerPod,
+  runnerReplicas,
   waitAgentState,
 } from "../../lib/backend.js";
 import { AGENT_NS, kubectl } from "../../lib/cluster.js";
@@ -94,27 +96,12 @@ test("boots on the baked tools and opens a Claude Code session, twice", async ()
 
 // TEST_SCENARIO: the runner maps every mount of its own machines with DAX but the image tree, which holds the tools: that one platform-init copies through a 4 MiB read-ahead, since a DAX-mapped one reads too slowly for a cold start of Chrome or the Claude binary (boot::vm::ShareRead). Each machine's console logs the mounts it made, so the check reads them in the runner pod, after the machine above has booted. It runs only on an x86 runner in the cluster: smolvm maps no DAX window on arm64, and the Mac's host runner has no pod.
 test("the runner maps its machines' mounts with DAX, and the image tree through a read-ahead", async () => {
-  const owner = kubectl(
-    "-n",
-    AGENT_NS,
-    "get",
-    "configmaps",
-    "-l",
-    `agent-platform.ai/agent=${agentId}`,
-    "-o",
-    "jsonpath={.items[0].metadata.labels.agent-platform\\.ai/owner}",
+  // UNIT_BOUNDARY_DESCRIPTION: the skip is the host runner and not a pod that is missing: an owner's runner scales to zero once its machines sleep, so a pod's absence says nothing about which runner the install runs, and a case that skipped on it would pass silently where it should read the runner.
+  test.skip(
+    !runnerReplicas(agentId),
+    "the Mac's host runner runs outside the cluster",
   );
-  const pod = kubectl(
-    "-n",
-    AGENT_NS,
-    "get",
-    "pod",
-    "-l",
-    `app.kubernetes.io/component=vm-runner,agent-platform.ai/owner=${owner}`,
-    "-o",
-    "jsonpath={.items[0].metadata.name}",
-  );
-  test.skip(!pod, "the Mac's host runner runs outside the cluster");
+  const pod = runnerPod(agentId);
   const inRunner = (...args: string[]) =>
     kubectl("-n", AGENT_NS, "exec", pod, "-c", "vm-runner", "--", ...args);
   test.skip(

@@ -142,6 +142,12 @@ func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string) ([]runt
 	return items, nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run, as its own last reconcile decided. The queue that wakes an owner's agents when their runner changes reads it to send the waking agent's start before the hibernated agents' stops; an agent this process has not reconciled yet is not one of those, and it is read from the cluster by its gateway instead (peerShouldRun).
+func (r *AgentReconciler) MachineWanted(name string) bool {
+	running, ok := r.vmRunning.Load(name)
+	return ok && running.(bool)
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run is the decision its own last reconcile made, which this controller keeps in memory. Only an agent not reconciled since the controller started is read from the cluster, by its gateway, which is scaled up exactly when its machine should run.
 func (r *AgentReconciler) peerShouldRun(ctx context.Context, name string) (bool, error) {
 	if running, ok := r.vmRunning.Load(name); ok {

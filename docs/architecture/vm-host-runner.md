@@ -1,6 +1,6 @@
 # VM host runner
 
-Last verified: 2026-10-25
+Last verified: 2026-12-02
 
 On a Mac, each install runs its agents on **one runner outside the cluster**, on the Mac's own hypervisor, instead of on the per-owner [runner pods](vm-runner.md) inside the cluster's VM, which would need a hypervisor nested in that VM.
 A nested guest boots several times slower, a busy laptop pushes it past smolvm's fixed ready window, and only recent Apple chips nest at all.
@@ -10,6 +10,7 @@ It is a local-development shape only: an install turns it on by naming the addre
 **One runner serves every owner.** There is no per-owner boundary.
 A guest that escapes its hypervisor reaches every owner's machines and the Mac itself, as the user who started the runner.
 The controller builds no runner objects: no Deployment, claim, Service, NetworkPolicy, roll or memory resize.
+The idle scale-down finds nothing here either: this one runner serves every owner for as long as the install's process lives ([vm-runner](vm-runner.md#runner-lifecycle)).
 It writes only the one usage Secret the api-server reads the runner's use with, naming no owner, so every owner's resource bars show the whole laptop's memory, storage and CPU, with each of their own agents as a segment, its VMM's memory and CPU read from the kernel's task info since a Mac has no `/proc`.
 The controller still counts memory against the chart's limit rather than the runner's own share, so the runner refuses a machine that does not fit, but nothing hibernates idle agents to make room.
 The chart renders the runner's token and asks cert-manager for its serving certificate, which names the host address.

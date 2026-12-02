@@ -1,6 +1,6 @@
 # VM runner upgrades
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
 How a change to the [runner](vm-runner.md) reaches owners whose machines are running: as a **roll** of the runner pod, which reboots the owner's machines, or, for a new runner release only, as a **hand-off** inside the pod, which reboots none unless the release declares that its machines must reboot onto it, which rolls the pod instead.
 
@@ -31,6 +31,7 @@ Without both, the refusal halts the roll, which is what a broken release looks l
 Each says nothing about the release, so the roll is reported as an error, counted and skipped, and other owners keep rolling; the runner comes up on the new pod once its fault clears.
 Every other state still halts the roll: a pod the scheduler cannot place, since a release that adds a node selector or raises a request makes every runner unplaceable, a container that started, an image that does not pull.
 The node is read through the node read grant the chart adds; an install without it cannot tell a lost node, so a pod stuck terminating halts the roll there.
+**A runner at zero is not rolled.** It has no pod to reboot, so it takes the pod the controller renders now when its next start scales it up ([vm-runner](vm-runner.md#runner-lifecycle)), and no release is named to it either, since the pod it starts on runs the configured image and no hand-off is owed; the roll's width, idle wait and settle wait apply to runners with a pod.
 A runner whose pod is unchanged is not rolled — unless its runner holds the configured release as one whose machines must reboot onto it, which rolls the pod with a revised template ([below](#hand-offs)) — but labels or owner references that drifted on it are put back without touching the pod.
 A new owner's runner is created at once, since there is nothing of theirs to protect.
 A changed runner also waits for its owner's agents to be idle, since a roll ends the turn an agent is in.
@@ -50,7 +51,7 @@ Rolls advance as agents reconcile and on the periodic sweep, which offers every 
 That read takes only what the runners' Deployments record, and calls no runner, since every owner's decision waits on it.
 Whether a runner's machines came back is asked on its own owner's turn, an agent of theirs reconciling or the sweep reaching them, and so is the owner's own list of ready machines before it takes a place.
 So a runner that stops answering holds up only its own owner's agents, during a roll or a release as at any other time.
-The sweep only ever updates a runner that exists — creating one is an agent's reconcile's alone.
+The sweep only ever updates a runner that exists — creating one is an agent's reconcile's alone — and leaves a runner at zero at zero.
 A roll still reboots each owner's machines once: nothing checkpoints them across it, and the VMM host is the same pod as the machine API it serves.
 So a published chart pins the runner image by digest, and a rebuild that changes nothing in the image — only the record of when and with what it was built — keeps the image it would have replaced: a release that leaves the runner as it was rolls no runner.
 

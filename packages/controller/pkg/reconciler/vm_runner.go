@@ -11,7 +11,10 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
+	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
@@ -137,7 +141,8 @@ func vmRunnerLabels(owner, release string) map[string]string {
 
 // UNIT_BOUNDARY_DESCRIPTION: every vm agent of one owner shares one runner, so a guest escape reaches only that owner's machines. The controller owns those runners: it mints their tokens, asks cert-manager for their serving certificates, renders their objects, and hands the caller a client once the pod reports ready. The caller holds the owner's lock, which the sweep also takes before it removes a runner, so a runner is never rebuilt from objects the sweep is deleting. An object still terminating from such a removal stops the build with errRunnerTerminating rather than being adopted: a claim that is going away would take every new machine disk with it.
 // UNIT_BOUNDARY_DESCRIPTION: a runner outside the cluster has no objects here to build: the chart renders its credentials and the install starts it, so it counts as ready once it can be dialled, and a runner that is down fails the machine's ensure as unreachable.
-func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string) (*vmrunner.Client, bool, error) {
+// UNIT_BOUNDARY_DESCRIPTION: `up` is the demand of a caller that needs the runner's pod now — a machine of this owner that should run, or one that must be deleted — and it is what scales a runner the idle rule took to zero back up, sized for the machines the owner is about to hold. A caller that needs no pod, such as the rollout sweep, passes nil and a scaled-down runner is left down.
+func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string, up *runnerDemand) (*vmrunner.Client, bool, error) {
 	if r.config.VM.Runner.HostAddress != "" {
 		token, tls, tlsErr, err := r.runnerSecrets(ctx, owner)
 		if err != nil {
@@ -178,7 +183,7 @@ func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string) (*vmru
 	); err != nil {
 		return nil, false, err
 	}
-	if err := r.applyRunnerDeployment(ctx, owner, refs, true); err != nil {
+	if err := r.applyRunnerDeployment(ctx, owner, refs, true, up); err != nil {
 		return nil, false, err
 	}
 	var tls *corev1.Secret
@@ -353,6 +358,11 @@ func (r *AgentReconciler) runnerClient(owner, token, caPEM string) (*vmrunner.Cl
 	if err != nil {
 		return nil, err
 	}
+	if r.runnerEndpoint == nil && r.config.VM.Runner.HostAddress == "" {
+		if transport, ok := client.HTTP.Transport.(*http.Transport); ok {
+			transport.DialContext = r.runnerDialer(owner, transport.DialContext)
+		}
+	}
 	client.WithTokenReload(func(ctx context.Context) (string, error) {
 		sec, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{})
 		if err != nil {
@@ -365,6 +375,28 @@ func (r *AgentReconciler) runnerClient(owner, token, caPEM string) (*vmrunner.Cl
 	}
 	r.runners[owner] = runnerConn{client: client, token: token, caPEM: caPEM}
 	return client, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the runner's Service is headless and the mesh answers for it, and after a pod is replaced ztunnel keeps handing back the deleted pod for up to a minute — 57 s measured — while every call to it hangs for the TLS handshake timeout. So a runner pod is dialled at the address of the ready pod the controller already watches, and at the Service's name only where the cache knows no such pod: no pod is the runner being replaced, and the failure the caller then sees is the one it would have seen anyway. TLS is untouched: the certificate is verified against the host name the URL carries, so a wrong address cannot pass for the runner.
+func (r *AgentReconciler) runnerDialer(owner string, fallback func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	selector := labels.SelectorFromSet(vmRunnerSelector(owner))
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if r.runnerPodCache == nil {
+			return fallback(ctx, network, addr)
+		}
+		pods, err := r.runnerPodCache.Pods(r.config.Namespace).List(selector)
+		if err != nil {
+			return fallback(ctx, network, addr)
+		}
+		for i := range pods {
+			pod := pods[i]
+			if pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning || pod.Status.PodIP == "" || !isPodReady(*pod) {
+				continue
+			}
+			return fallback(ctx, network, net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(vmRunnerPort)))
+		}
+		return fallback(ctx, network, addr)
+	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the bearer token is the machine API's only credential besides the network policy, so it comes from the operating system's CSPRNG and carries 256 bits; a math/rand token is seeded from the clock and can be guessed from the Secret's creation time. A token already minted is kept rather than rotated. One that changes anyway — a Secret deleted and minted again — is picked up by the runner, which re-reads its token file, and by the client, which re-reads the Secret when the runner refuses it.
@@ -579,7 +611,7 @@ var vmRunnerEphemeralRequest = resource.MustParse("1Gi")
 
 // UNIT_BOUNDARY_DESCRIPTION: renders the owner's runner Deployment and hands it to the roll. Only an agent's reconcile may create one (create); the rollout sweep only offers an existing runner its turn, so a runner the orphan sweep has just removed is never brought back by it.
 // UNIT_BOUNDARY_DESCRIPTION: an owner whose UserBudget cannot be read keeps the runner pod it has. Its limits and its memory came from the pool, and what the install's default would render is another pod: the roll would cut the limit under the machines already running on it and reboot every one of them. Only building a runner waits for the read, so a cold controller creates no runner and the owner's next start is refused until the budget reads again.
-func (r *AgentReconciler) applyRunnerDeployment(ctx context.Context, owner string, refs []metav1.OwnerReference, create bool) error {
+func (r *AgentReconciler) applyRunnerDeployment(ctx context.Context, owner string, refs []metav1.OwnerReference, create bool, up *runnerDemand) error {
 	name, ns := r.runnerName(owner), r.config.Namespace
 	spec := r.config.VM.Runner
 	imageBudget, err := imageBudgetBytes(spec)
@@ -769,8 +801,10 @@ func (r *AgentReconciler) applyRunnerDeployment(ctx context.Context, owner strin
 			},
 		},
 	}
-	if err := r.rollRunnerDeployment(ctx, owner, dep, create); err != nil {
+	if woke, err := r.rollRunnerDeployment(ctx, owner, dep, create, up); err != nil {
 		return err
+	} else if woke {
+		return nil
 	}
 	return r.applyRunnerRelease(ctx, owner, dep)
 }
@@ -778,6 +812,8 @@ func (r *AgentReconciler) applyRunnerDeployment(ctx context.Context, owner strin
 type runnerRef struct {
 	owner  string
 	client *vmrunner.Client
+	// UNIT_BOUNDARY_DESCRIPTION: the runner has no pod, so a sweep that asks it anything would wait out a dial to nothing, and there is nothing to collect or to delete on it until its next start.
+	scaledDown bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the sweep needs a client for every runner, and each client needs that runner's token and TLS Secrets. Reading them one at a time is two Gets per runner on every sweep, so the runners' Secrets are listed once by their component label, which both carry. A runner whose Secrets are not both in that list, because the list failed or they were written after it, is resolved the ordinary way, which reads them by name. A runner that cannot be resolved at all is still returned, with no client, so the sweep can tell an unreachable runner from one that does not exist.
@@ -811,7 +847,7 @@ func (r *AgentReconciler) knownRunners(ctx context.Context) ([]runnerRef, error)
 		if err != nil {
 			client = nil
 		}
-		out = append(out, runnerRef{owner: owner, client: client})
+		out = append(out, runnerRef{owner: owner, client: client, scaledDown: runnerScaledDown(&list.Items[i])})
 	}
 	return out, nil
 }

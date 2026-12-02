@@ -1,6 +1,6 @@
 # Observability (agent telemetry)
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -133,6 +133,7 @@ Unlike agent telemetry, this export does not ride a gateway: it arrives without 
 
 - The **controller** emits one trace per reconcile pass and background sweep (with spans for each Kubernetes API call), reconcile and workqueue metrics, and its structured logs with trace correlation.
   Its leader also exports the users' **VM pools** for operators, every half minute: what the runners' limits and claims commit against what the scheduler reserves for them and what the nodes able to run a runner hold (storage only where the storage driver publishes its capacity), how many runners sit at each level of their pool (ok, warning from 75%, critical from 90%), how many runner pods wait on a resize the node deferred or refused, how many sit on a node the cluster has lost, and how many runner Deployments want a pod and have none available.
+  A runner scaled to zero wants no pod, so it is not counted as unavailable and raises no alert.
   The identity rule below holds: none of these names a user, so a user whose pool goes critical, whose runner the node cannot fit, whose runner's node is lost, or whose runner cannot start is named by a Warning Event on their Agents, and a runner the node cannot fit also by their `RunnerCapacity` condition.
   The critical Event comes once per crossing; a controller restart repeats it only once the cluster has dropped the earlier Event.
 - The **api-server** emits one trace per incoming request with a child span per tRPC procedure (and spans for outbound calls: agents, Keycloak, channels, Redis, the ext-authz gRPC checks), per-procedure duration/outcome metrics plus Node runtime health (event loop, GC, heap), the **usage counters** and **state gauges** below, and its structured logs with trace correlation.
@@ -251,7 +252,7 @@ What a runner measures is what operating an owner's machines needs:
 
 The [usage counters](#usage-counters)' identity-free rule holds here with a sharper edge: a runner exists per owner, so a machine id, an image reference or the runner's owner label would each make a series a person.
 Every dimension comes from a closed set — operation, outcome, failure reason, cache result — and the scrape copies no pod label onto a series.
-Series are still partitioned by runner, because each runner is a process with its own cumulative counters, so a runner restart resets them and rates are the honest read.
+Series are still partitioned by runner, because each runner is a process with its own cumulative counters, so a runner restart resets them and rates are the honest read; a runner that was scaled to zero is such a restart at each of its starts.
 
 The runner's other duty here rides the machine status rather than a signal: **explaining a boot**.
 A guest's own boot log is on its storage disk, which the host does not read — parsing a filesystem a guest has had root on is not something the host should do — so the runner reads the machine's **console**, which the runtime writes on the host side.

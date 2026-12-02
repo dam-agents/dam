@@ -12,7 +12,7 @@ import {
   inGuest,
   onRunnerHost,
   refreshingToken,
-  runnerPod,
+  runnerReplicas,
   waitAgentState,
 } from "../../lib/backend.js";
 import { harnessName } from "../../lib/fixtures.js";
@@ -261,7 +261,7 @@ test.afterAll(async () => {
 test("room a vm agent frees goes back to its owner's claim", async () => {
   test.setTimeout(900_000);
   test.skip(
-    !runnerPod(probeId),
+    !runnerReplicas(probeId),
     "the Mac's host runner runs outside the cluster",
   );
   await keepAwake(probeId);

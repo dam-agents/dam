@@ -1,12 +1,12 @@
 # VM memory
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
 An owner's machines share the memory of their [runner](vm-runner.md), and it is counted by what they use rather than by their sizes.
 That memory is the owner's whole pool for their agents, which have no size of their own.
 The pool is the install's runner memory limit (`virtualization.runner.resources.limits.memory`) unless the owner's [UserBudget](budgets.md) sets `memory`; `cpu` there caps the runner's CPU limit the same way.
 
-**A pool changes in place.** The controller reads each owner's UserBudget again at every memory pass, every 30 seconds, before it creates an owner's runner claim, which never shrinks, and whenever it starts one of their machines, so a machine woken after the pool changed is sized from the new pool; it resizes the running runner pod's memory limit and CPU limit through its resize subresource, so a raised or lowered pool restarts no machine; the pod's roll leaves its memory limit and request out of what it compares, and a pod created later starts at the pool rendered then.
+**A pool changes in place.** The controller reads each owner's UserBudget again at every memory pass, every 30 seconds, before it creates an owner's runner claim, which never shrinks, and whenever it starts one of their machines, so a machine woken after the pool changed is sized from the new pool; it resizes the running runner pod's memory limit and CPU limit through its resize subresource, so a raised or lowered pool restarts no machine; the pod's roll leaves its memory limit and request out of what it compares, and a pod created later starts at the pool rendered then, with its request and CPU limit rendered for the machines that should run: a runner scaled to zero is rendered that way when its next start brings it back, so its first start waits for no resize.
 A pool that rises is the limit at once.
 One that falls is the target of admission and reclaim at once, but the limit itself stops at what the running machines are counted at plus the reserve, in 512 MiB steps, and comes down as they stop, since a limit under them would put the runner's cgroup over it, and the kernel would kill a machine of it.
 A machine's new size reaches it at its next start.

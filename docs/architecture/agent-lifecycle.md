@@ -1,6 +1,6 @@
 # Agent lifecycle
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
 ## Overview
 
@@ -170,6 +170,8 @@ It does not wait out the two minutes for a start that cannot succeed: an over-bu
 Such a wake fails with that cause once it saw the refusal appear during its own poll, or once the refusal outlasted a ten-second grace, because its first polls can read the previous attempt's refusal.
 A start refusal read while the Agent still shows hibernated does not count, since the controller has not acted on the wake yet.
 An unschedulable runner and a machine still pulling or booting keep the wait, because both can still come up; a node the cluster has lost is the opposite case, and no wait brings it back.
+**A wake may also pay for the runner's pod.** An owner whose machines all slept past the install's idle scale-down window has no runner pod, so the wake scales one up first — rendered for the machines that should run and preferring the node the runner last ran on — and the wait covers that pod start before the machine's own boot ([vm-runner](vm-runner.md#runner-lifecycle), [vm-memory](vm-memory.md)).
+The disks never moved, so the machine boots on the home it left.
 So does a start waiting for the node to grant its runner the memory it needs ([vm-memory](vm-memory.md)): the Agent carries `AwaitingAllocation`, not `OverBudget`, and the next retry, seconds later, admits it or re-denies the wake.
 A start held back by the machines a runner restart is still bringing back reads the same way under `AwaitingWarmUp`: it is a pool the machines hold at their warm-up floors for as long as the controller's window after the runner pod started says, so the wake takes it for a wait rather than for the owner's memory being full.
 A start whose own reclaim has just put one of the owner's idle agents to sleep reads that way under `AwaitingMemory`, which keeps the wait rather than failing it on a pool whose room is already being freed, and so does one refused with nothing yet to reclaim, for the twenty seconds it is given before the refusal is published.
@@ -198,6 +200,7 @@ That lives on [sessions](sessions.md).
 ### Hibernate
 
 Hibernation stops an idle Agent's machine and scales its gateway to zero, to reclaim the machine's CPU and memory; the next activity wakes it (see [Wake](#wake)).
+When that was the owner's last running machine, the runner follows it to zero once the owner has been idle for the install's idle scale-down window, and only its pod goes: the claim, the credentials and the Service stay ([vm-runner](vm-runner.md#runner-lifecycle)).
 A stopped machine keeps its disk, so a wake is a boot of the same guest.
 A wake scales the gateway up before the machine, because the gateway pod is the slower of the two to start.
 An Agent whose last start the runner refused for lack of room or for the owner's full storage, one waiting for the node to grant its runner that room, or one with no status yet, keeps the gateway after the runner's answer, so a parked Agent's retries do not start and stop a gateway pod.

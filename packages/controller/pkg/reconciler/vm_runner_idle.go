@@ -1,0 +1,197 @@
+package reconciler
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
+	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
+)
+
+// UNIT_BOUNDARY_DESCRIPTION: an owner's runner is one pod holding every machine of that owner, and while all their agents sleep it holds none of them: its reserve and little else, on a node where another owner could run a machine. So it is scaled to zero once every machine it reported is stopped and no agent of the owner has been active for `idleScaleDown`, and the first start scales it back up. What holds the machines' disks — the claim, the credentials, the Service — stays, because none of it is a pod. The node the pod ran on is kept for the wake: a runner that comes back elsewhere boots every image again.
+const (
+	annRunnerLastNode     = "agent-platform.ai/vm-runner-last-node"
+	annRunnerScaledDownAt = "agent-platform.ai/vm-runner-scaled-down-at"
+)
+
+// UNIT_BOUNDARY_DESCRIPTION: a runner is scaled down when its Deployment asks for no pod at all. An unset count is Kubernetes' one, so a runner the controller never scaled down is not one.
+func runnerScaledDown(dep *appsv1.Deployment) bool {
+	return dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the node of the runner's live pod, which a scale-up prefers so that a wake does not have to pull every image on another node; empty when the runner has no pod that is running and not terminating. The pod comes from the cache: a scale-down is decided on a sweep or on the reconcile of the agent that just stopped, and neither is worth a live List.
+func (r *AgentReconciler) runnerPodNode(ctx context.Context, owner string) string {
+	pods, err := r.runnerPods(ctx, owner, true)
+	if err != nil {
+		return ""
+	}
+	for i := range pods {
+		pod := &pods[i]
+		if pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodRunning && pod.Spec.NodeName != "" {
+			return pod.Spec.NodeName
+		}
+	}
+	return ""
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: scaling down needs every one of these to hold, so each one that does not ends the check where it stands: the threshold is on, this is a runner pod, that pod is not already going, no roll and no hand-off is in flight, every agent of the owner is asleep, and the runner itself says every machine it holds has stopped. It answers the time left until the owner is idle long enough, which the reconcile of the agent that just stopped asks to be requeued for, so the scale-down that follows the last stop does not wait for a sweep; zero means it scaled the runner down or that nothing applies. The caller holds the owner's lock, which is what keeps an agent from starting while the pod it would start on is being taken away. The Deployment is read from the cache, since every hibernated agent's reconcile asks this: a cache that is behind makes the update conflict, and the next pass decides again.
+func (r *AgentReconciler) scaleDownIdleRunner(ctx context.Context, owner string, runner *vmrunner.Client) time.Duration {
+	threshold := r.config.VM.Runner.IdleScaleDown.AsDuration()
+	if threshold <= 0 || r.config.VM.Runner.HostAddress != "" {
+		return 0
+	}
+	name := r.runnerName(owner)
+	dep, err := r.runnerDeployment(ctx, name, true)
+	if err != nil || dep.DeletionTimestamp != nil || runnerScaledDown(dep) {
+		return 0
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a stalled hand-off is a release the runner refused or failed on and fell back from; the next start writes the configured image, which would boot the pod on that release, so the runner keeps the pod it has until an operator moves the release on.
+	if dep.Annotations[annRunnerRolledAt] != "" || dep.Annotations[annRunnerHandoffAt] != "" || dep.Annotations[annRunnerHandoffStalled] != "" {
+		return 0
+	}
+	items, err := r.ownerAgents(ctx, owner)
+	if err != nil || len(items) == 0 {
+		return 0
+	}
+	var newest time.Time
+	claimed := map[string]bool{}
+	for _, obj := range items {
+		agent, err := FromCacheObject[apiv1.Agent](obj)
+		if err != nil {
+			return 0
+		}
+		claimed[agent.Name] = true
+		if r.specFromCustomResources() && !agent.Spec.IsVM() {
+			continue
+		}
+		if running, err := r.peerShouldRun(ctx, agent.Name); err != nil {
+			return 0
+		} else if running {
+			return 0
+		}
+		activity := agent.CreationTimestamp.Time
+		if last, err := time.Parse(time.RFC3339, agent.Annotations[annLastActivity]); err == nil && last.After(activity) {
+			activity = last
+		}
+		if activity.After(newest) {
+			newest = activity
+		}
+	}
+	if !newest.IsZero() {
+		if left := time.Until(newest.Add(threshold)); left > 0 {
+			return left
+		}
+	}
+	usage, err := runner.Usage(ctx)
+	if err != nil {
+		return 0
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a machine no agent of the owner names is a deleted agent's disk the delete queue is still removing, or an orphan the sweep collects after its grace. Either needs the pod, and scaling it down would undo the start that delete asked for, so the runner stays up until the machine is gone.
+	for _, machine := range usage.Machines {
+		if !claimed[machine.ID] || machine.State != vmrunner.StateStopped && machine.State != vmrunner.StateAbsent {
+			return 0
+		}
+	}
+	updated := dep.DeepCopy()
+	updated.Spec.Replicas = new(int32(0))
+	if updated.Annotations == nil {
+		updated.Annotations = map[string]string{}
+	}
+	if node := r.runnerPodNode(ctx, owner); node != "" {
+		updated.Annotations[annRunnerLastNode] = node
+	}
+	updated.Annotations[annRunnerScaledDownAt] = time.Now().UTC().Format(time.RFC3339)
+	updated, err = r.client.AppsV1().Deployments(updated.Namespace).Update(ctx, updated, metav1.UpdateOptions{})
+	if err != nil {
+		slog.Warn("vm runner: scaling the idle owner's runner to zero", "owner", owner, "error", err)
+		return 0
+	}
+	if r.runnerDeploys != nil {
+		r.runnerDeploys.Mutation(updated)
+	}
+	r.unwatchRunnerPressure(owner)
+	// UNIT_BOUNDARY_DESCRIPTION: the old pod drains for up to its grace period and refuses every start meanwhile; a kept connection would reach it after a wake scaled the runner up, where a new dial skips a terminating pod.
+	runner.HTTP.CloseIdleConnections()
+	idleFor := threshold
+	if !newest.IsZero() {
+		idleFor = time.Since(newest)
+	}
+	slog.Info("vm runner: scaled the idle owner's runner to zero; its claim, credentials and Service stay", "owner", owner, "idleFor", idleFor.Round(time.Second))
+	return 0
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the pod a scaled-down runner's next start boots is rendered fresh, so it is given what the running pod would have been resized to: its memory request covers the machines that should run, and its CPU limit covers their vCPUs. Without it a wake starts at the install's request, and its first machine waits seconds for the in-place resize that gives it room. Both fields are outside the roll's hash (`runnerRollSpec`), so writing them here rolls nothing later.
+func (r *AgentReconciler) presizeRunnerTemplate(dep *appsv1.Deployment, demand runnerDemand) {
+	containers := dep.Spec.Template.Spec.Containers
+	i := slices.IndexFunc(containers, func(c corev1.Container) bool { return c.Name == vmRunnerComponent })
+	if i < 0 {
+		return
+	}
+	res := &containers[i].Resources
+	if limit, ok := res.Limits[corev1.ResourceMemory]; ok {
+		// UNIT_BOUNDARY_DESCRIPTION: the floor is the install's request, which is what the pod would otherwise start at, and the limit where the install asks for none — the rule the running pod is resized by.
+		floor := limit
+		if cfg := r.config.VM.Runner.Resources; cfg != nil {
+			if request, ok := cfg.Requests[corev1.ResourceMemory]; ok && request.Cmp(limit) < 0 {
+				floor = request
+			}
+		}
+		res.Requests[corev1.ResourceMemory] = runnerMemoryRequest(demand.memoryMiB, r.config.VM.Runner.ReserveMiB, res.Requests[corev1.ResourceMemory], floor, limit)
+	}
+	if limit, ok := res.Limits[corev1.ResourceCPU]; ok {
+		res.Limits[corev1.ResourceCPU] = runnerCPULimit(demand.vCPUs, r.config.VM.Runner.MachineCPUs, res.Requests[corev1.ResourceCPU], &limit)
+	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a scaled-down runner's next pod is placed on the node it last ran on where that node has room, since that node's image cache holds the trees its machines booted and another node pulls them again. Preferred and never required: a full node or a lost one must not strand the wake, and a wake that lands elsewhere still runs. Affinity is part of the pod the roll hashes, but the hash is taken from the rendered pod and never from the stored one, so the preference this writes does not roll the runner on the next pass.
+func preferRunnerNode(dep *appsv1.Deployment, node string) {
+	if node == "" {
+		return
+	}
+	affinity := dep.Spec.Template.Spec.Affinity
+	if affinity == nil {
+		affinity = &corev1.Affinity{}
+	} else {
+		affinity = affinity.DeepCopy()
+	}
+	if affinity.NodeAffinity == nil {
+		affinity.NodeAffinity = &corev1.NodeAffinity{}
+	}
+	affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution = append(affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution,
+		corev1.PreferredSchedulingTerm{
+			Weight: 100,
+			Preference: corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{{
+				Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{node},
+			}}},
+		})
+	dep.Spec.Template.Spec.Affinity = affinity
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a pod sized for the waking machines asks the scheduler for that memory up front, where a pod at the install's request would have been placed and waited for its resize instead. When no node has that room, the pre-size is dropped back to the install's request, so the runner gets a node and the start waits for memory the way every start on a running pod does, and a pool lowered since is not held to the request it was sized from.
+func (r *AgentReconciler) dropRunnerPresize(ctx context.Context, owner string) {
+	dep, err := r.runnerDeployment(ctx, r.runnerName(owner), false)
+	if err != nil || runnerScaledDown(dep) {
+		return
+	}
+	shrunk := dep.DeepCopy()
+	r.presizeRunnerTemplate(shrunk, runnerDemand{})
+	if equality.Semantic.DeepEqual(shrunk.Spec.Template, dep.Spec.Template) {
+		return
+	}
+	updated, err := r.client.AppsV1().Deployments(shrunk.Namespace).Update(ctx, shrunk, metav1.UpdateOptions{})
+	if err != nil {
+		slog.Warn("vm runner: dropping the pre-size of a runner pod no node has room for", "owner", owner, "error", err)
+		return
+	}
+	if r.runnerDeploys != nil {
+		r.runnerDeploys.Mutation(updated)
+	}
+	slog.Info("vm runner: no node has room for the pre-sized runner pod, it starts at the install's request instead", "owner", owner)
+}

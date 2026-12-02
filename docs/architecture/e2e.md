@@ -1,6 +1,6 @@
 # End-to-end suite
 
-Last verified: 2026-12-01
+Last verified: 2026-12-02
 
 The **e2e suite** is the smoke test that proves an install works from outside the cluster: Playwright drives the web UI and the public API against a real k3s install, and a mock harness answers the Agents' turns.
 It is the only test that covers a change across the whole system — login through Keycloak, the mesh's policies, the api-server, the controller and an Agent behind it — so a full-suite run takes it twice, once per lane.
@@ -19,6 +19,8 @@ The specs are grouped into Playwright **projects**, one per area, whose dependen
 Every account gets an assistant, so the auth project's own teardown takes away the one a create in flight had already made, once that account has accepted the Terms, since a create runs behind the request that asked for one — no later spec counts an Agent it did not make.
 The assistant spec signs in as two accounts of its own: one that owns no other Agent and lands in its chat, one that owns an Agent first and keeps its landing.
 A spec that boots and drives an Agent of its own runs in a project after those, one at a time, because each of them competes for the same cluster's compute.
+The scale-to-zero spec signs in as an account of its own, since the controller takes an owner's runner pod away only once every Agent of that owner is asleep and their last activity is older than the install's idle window: it wakes the machine from the chat and measures the pod start and the boot, then deletes the Agent while the runner is still at zero and looks for its home under a new Agent of the same name.
+The lane sets that window in seconds rather than the chart's default, so a run reaches a scaled-to-zero runner inside its own minutes.
 Five specs reach into the machine itself: the harness tools spec runs an agent on the harness tools the default image bakes, the browser tabs spec drives the agent's own browser, the boot matrix breaks a machine's boot the ways a host failure does — it kills the machine's VMM at the steps of a boot that platform-init reports on the machine's console, once at a running guest with writes synced into HOME, and empties the disk's layout mark — the storage trim spec measures the claim under an agent's machine, and the runner release spec rolls a live machine onto a second runner release and back, with the chart's own upgrade.
 The runner release spec runs after every project the run keeps, whatever the scope drops: a runner pod rolls every machine its owner has, so it waits for the suite, and it leaves the install on the values it found there.
 The claim-filling case refuses from the host side unless the claim is a filesystem of its own, which is read from inside the runner: the device of the claim's path against the devices of both mounts the chart hands the runner from the node itself, with the claim's filesystem type from the kernel's mount table.
