@@ -765,7 +765,11 @@ postgres:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: registry.access.redhat.com/hi/postgresql:18
+  # Tag and digest: Red Hat rebuilds an HI tag almost daily, and a node runs the
+  # build it pulled first until the reference changes. `mise run
+  # image:bump-bases` re-pins it, and the nightly "Base image pins are behind"
+  # issue says when it is due.
+  image: registry.access.redhat.com/hi/postgresql:18@sha256:82aa15b3d6a770eac08bdb9ce9fd786527ddef4b3340b7758339136d95a7766e
 
   # -- Four Postgres login roles: one per service, the controller's, plus a
   # dedicated SUPERUSER for DBA work. The app roles are NOSUPERUSER and own only
@@ -894,7 +898,8 @@ redis:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: registry.access.redhat.com/hi/valkey:9.0
+  # Tag and digest, like postgres.image.
+  image: registry.access.redhat.com/hi/valkey:9.0@sha256:8ec03397aef24a08ed708b9f116f96d5a32a98d960f9d757a45ac76b820fac4c
   port: 6379
   storage: 1Gi
   storageClass: ""
@@ -1005,6 +1010,18 @@ clickstack:
         tag: "2.47.0"
       waitForMongodb:
         image: "quay.io/dam-agents/busybox:1.38.0"
+
+  mongodb:
+    spec:
+      # Overrides the subchart's default (5.0.32), so the server version is a
+      # pin of ours. The operator runs quay.io/mongodb/mongodb-community-server:
+      # <version>-ubi8, and its agent line must still run this major: see
+      # community.agent.version in .mise/tasks/cluster/install. A major
+      # upgrade goes one major at a time, featureCompatibilityVersion between.
+      # Exception to the 7-day floor: 5.0.35 (2026-12-02) clears the 2
+      # critical and 114 of the 120 high findings of 5.0.32. Drop this note
+      # on 2026-12-09.
+      version: "5.0.35"
 
   clickhouse:
     # Without an explicit image the operator injects its built-in default
