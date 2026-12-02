@@ -38,7 +38,6 @@ function unknownKeys(problems, where, value, allowed) {
   }
 }
 
-/* Every message, note and frame in time order, with the depth of frames around it. */
 export function rows(spec) {
   const out = [];
   const walk = (items, depth) => {
