@@ -1,0 +1,139 @@
+{
+  "title": "How a change reaches a running agent",
+  "desc": "The api-server commits a change, the bumped version and the agent's outbox row in one Postgres transaction, then enqueues the agent. A delivery worker reads the agent's desired state and pending events and sends them with applyState. agent-runtime reconciles the Contributions, runs the events in order, and answers with the outcome, which the worker records. When agent-runtime boots or wakes it calls hello with its applied cursor, and the api-server enqueues a delivery if the agent is behind. A sweep every minute re-enqueues the agents that are running and behind.",
+  "numbered": true,
+  "participants": [
+    {
+      "id": "api",
+      "title": "api-server",
+      "kind": "control",
+      "code": [
+        "packages/api-server/src/modules/runtime-delivery/services/runtime-mutator.ts#export function createRuntimeMutator(",
+        "packages/api-server/src/modules/runtime-delivery/services/hello-handler.ts#export function createHelloHandler(",
+        "packages/api-server/src/modules/runtime-delivery/services/cron-sweep.ts#export function createCronSweep("
+      ]
+    },
+    {
+      "id": "pg",
+      "title": "Postgres",
+      "text": "outbox, events",
+      "external": true
+    },
+    {
+      "id": "queue",
+      "title": "Redis queue",
+      "external": true
+    },
+    {
+      "id": "worker",
+      "title": "delivery worker",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/runtime-delivery/services/worker-handler.ts#export function createWorkerHandler("
+    },
+    {
+      "id": "runtime",
+      "title": "agent-runtime",
+      "kind": "workspace",
+      "code": "packages/agent-runtime/src/modules/runtime-channel/service.ts#export function createRuntimeChannelService("
+    }
+  ],
+  "messages": [
+    {
+      "frame": [
+        {
+          "label": "A change",
+          "messages": [
+            {
+              "from": "api",
+              "to": "pg",
+              "label": "commit change",
+              "sub": "with version, outbox row"
+            },
+            {
+              "from": "api",
+              "to": "queue",
+              "label": "enqueue"
+            },
+            {
+              "from": "queue",
+              "to": "worker",
+              "label": "job"
+            },
+            {
+              "from": "worker",
+              "to": "pg",
+              "label": "reads state and events"
+            },
+            {
+              "from": "worker",
+              "to": "runtime",
+              "label": "applyState"
+            },
+            {
+              "from": "runtime",
+              "to": "runtime",
+              "label": "apply"
+            },
+            {
+              "from": "runtime",
+              "to": "worker",
+              "label": "outcome",
+              "dashed": true
+            },
+            {
+              "from": "worker",
+              "to": "pg",
+              "label": "record outcome"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "frame": [
+        {
+          "label": "Boot or wake",
+          "messages": [
+            {
+              "from": "runtime",
+              "to": "api",
+              "label": "hello",
+              "sub": "cursor, capabilities"
+            },
+            {
+              "from": "api",
+              "to": "queue",
+              "label": "enqueue if behind"
+            }
+          ]
+        },
+        {
+          "label": "Every minute",
+          "messages": [
+            {
+              "from": "api",
+              "to": "pg",
+              "label": "rows behind"
+            },
+            {
+              "from": "api",
+              "to": "queue",
+              "label": "re-enqueue",
+              "sub": "running agents only"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "workspace",
+      "label": "Agent workspace"
+    }
+  ]
+}
