@@ -61,7 +61,7 @@ A grant also delivers the `dam` skill as files, so only an agent that holds the 
 
 Every Agent with a harness holds this Connection **as itself**.
 Its grant carries a scope, so its gateway sends a key of the Agent's own, not the owner's ([grant-scopes](grant-scopes.md#the-platform-connection)).
-Such an Agent reads itself and changes nothing.
+Such an Agent reads itself and drives sub-agents of its own, and changes nothing else ([api-keys](api-keys.md#sub-agents-an-agent-creates)).
 The owner may let one Agent act **as its owner** instead, and then anyone who can drive that agent acts as the owner too.
 The agent the [assistant](assistant.md) creates acts as its owner from the start.
 

@@ -18,6 +18,7 @@ This page follows an Agent from create through wake and hibernation to delete.
   Creating, configuring and deleting all go through the api-server, the only writer of an Agent's definition.
 - **People talk to it** in Sessions, from the UI or from a connected channel such as Slack or Telegram.
   A channel reaches only the api-server's ACP relay, as the messenger user who wrote, and never the management endpoints ([channels](channels.md)).
+- **An Agent manages the sub-agents it created**, with its own key and the CLI ([api-keys](api-keys.md#sub-agents-an-agent-creates)).
 - **The api-server's scheduler** fires Schedules and wakes the Agent, so a fire lands even on a sleeping Agent ([schedules](schedules.md)).
 - **The controller's idle checker** hibernates Agents that go quiet.
 
@@ -132,6 +133,7 @@ The api-server deletes the Agent's definition and its rows.
 The controller removes the owned parts and asks the runner to delete the machine and its disk, retrying until it can.
 Sessions are files on that disk and go with it.
 The api-server never touches the machine's disk.
+The sub-agents an Agent created with its own key are deleted after it.
 
 ## Guarantees
 

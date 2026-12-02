@@ -32,7 +32,7 @@
       "kind": "control",
       "title": "api-server",
       "text": ["Checks who asks", "Records what the", "agent should be"],
-      "code": "packages/api-server-api/src/modules/agents/router.ts#create: manageAgentsProcedure"
+      "code": "packages/api-server-api/src/modules/agents/router.ts#create: manageReachedAgentsProcedure"
     },
     "store": {
       "col": 1,
