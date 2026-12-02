@@ -64,22 +64,25 @@ function answers(
   const told = `${context.agentName} was told.`;
   return match(call.verb)
     .with("post", () => ({
-      allow: { label: "Post", done: `Posted${place} as ${context.actor}` },
-      deny: { label: "Don't post", done: `Not posted. ${told}` },
+      allow: {
+        label: "Allow once",
+        done: `Posted${place} as ${context.actor}`,
+      },
+      deny: { label: "Deny", done: `Not posted. ${told}` },
     }))
     .with("schedule", () => ({
       allow: {
-        label: "Schedule",
+        label: "Allow once",
         done:
           message?.delivery.kind === "scheduled"
             ? `Scheduled for ${scheduledTime(message.delivery.at)}${place}`
             : "Scheduled",
       },
-      deny: { label: "Don't schedule", done: `Not scheduled. ${told}` },
+      deny: { label: "Deny", done: `Not scheduled. ${told}` },
     }))
     .with("draft", () => ({
-      allow: { label: "Save draft", done: `Saved as a draft${place}` },
-      deny: { label: "Don't save", done: `Not saved. ${told}` },
+      allow: { label: "Allow once", done: `Saved as a draft${place}` },
+      deny: { label: "Deny", done: `Not saved. ${told}` },
     }))
     .exhaustive();
 }
@@ -111,7 +114,7 @@ function templateCopy(
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the words of a tool-call approval card, the same in the chat and on Home. The title says who wants to do what where ("Standup writer wants to post in #launch-team"), the line under it the account the call acts as, the stamps when and how a message goes out, and the two buttons name the action ("Post" / "Don't post") with the line the card shows after the answer. A tool with no renderer of its own keeps "Allow once" / "Deny". `actor` is "you" for the owner and the owner's email for an Agent Editor, since the call runs with the owner's Connection.
+// UNIT_BOUNDARY_DESCRIPTION: the words of a tool-call approval card, the same in the chat and on Home. The title says who wants to do what where ("Standup writer wants to post in #launch-team"), the line under it the account the call acts as, the stamps when and how a message goes out, and the line the card shows after the answer. The buttons are "Allow once" / "Deny" on every card, as on every other approval, so the same answer has the same words; the title names the action. `actor` is "you" for the owner and the owner's email for an Agent Editor, since the call runs with the owner's Connection.
 export function toolCallCardCopy(
   payload: McpToolCallPayload,
   context: ToolCallCardContext,
