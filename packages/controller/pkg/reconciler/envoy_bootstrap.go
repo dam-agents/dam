@@ -50,6 +50,7 @@ type bootstrapParams struct {
 	InstanceID             string
 	AttributionID          string
 	AnyUpgrades            bool
+	AnyMetered             bool
 	Transparent            bool
 	OTel                   envoyOTelView
 	UpstreamTrustedCA      string
@@ -105,12 +106,10 @@ func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, ch
 	if telemetry {
 		chains = chainsWithoutHost(instanceID, chains, cfg.TelemetryCollectorHost)
 	}
-	anyUpgrades := false
+	anyUpgrades, anyMetered := false, false
 	for _, c := range chains {
-		if c.Upgrades {
-			anyUpgrades = true
-			break
-		}
+		anyUpgrades = anyUpgrades || c.Upgrades
+		anyMetered = anyMetered || c.Metered()
 	}
 	return bootstrapParams{
 		UpstreamTrustedCA:      gatewayUpstreamTrustedCA(cfg),
@@ -139,6 +138,7 @@ func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, ch
 		InstanceID:             instanceID,
 		AttributionID:          attributionID,
 		AnyUpgrades:            anyUpgrades,
+		AnyMetered:             anyMetered,
 		Transparent:            transparent,
 		OTel:                   newEnvoyOTelView(instanceID, cfg),
 		AccessLog:              cfg.GatewayAccessLog,
@@ -324,8 +324,11 @@ func buildOuterRoutes(p bootstrapParams) []any {
 		routes = append(routes, gatewayOTLPRoute(p))
 	}
 	genericRoute := ev{"cluster": p.named("tls_inspect_internal"), "upgrade_configs": connectUpgrade}
-	if p.AnyUpgrades {
+	switch {
+	case p.AnyUpgrades:
 		genericRoute["idle_timeout"] = "14400s"
+	case p.AnyMetered:
+		genericRoute["idle_timeout"] = modelCallIdleTimeout
 	}
 	routes = append(routes, ev{
 		"match":                   ev{"connect_matcher": ev{}},
@@ -837,6 +840,9 @@ func refusedBody(c envoyHostChain, scope string) string {
 		c.Host, scope, connectionEgressPathSegment, connectionEgressPlaceholderPrefix, strings.Join(ids, ", "))
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: how long a model call may send nothing in either direction before the gateway ends it, on a metered chain and on the CONNECT tunnel that carries it. Envoy's default of 5 minutes cut calls whose model had not answered yet. Claude Code and the provider SDKs give up after 10 minutes themselves, so a longer wait helps no client and only delays the error of a provider that hangs. */
+const modelCallIdleTimeout = "600s"
+
 func buildChainRouteAction(c envoyHostChain) ev {
 	route := ev{"timeout": "0s"}
 	if c.Credentialed() {
@@ -845,8 +851,11 @@ func buildChainRouteAction(c envoyHostChain) ev {
 	} else {
 		route["cluster"] = "dynamic_forward_proxy_https"
 	}
-	if c.Upgrades {
+	switch {
+	case c.Upgrades:
 		route["idle_timeout"] = "14400s"
+	case c.Metered():
+		route["idle_timeout"] = modelCallIdleTimeout
 	}
 	return route
 }

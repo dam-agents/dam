@@ -65,6 +65,14 @@ const STAMPED_BOOKING_BATCH = 200;
 const REFERENCE_DAYS = 7;
 const PROXY_COST_TOLERANCE = 0.05;
 
+const stampsOf = (
+  call: Pick<CallMeta, "sessionId" | "harness" | "routerCallId"> | null,
+) => ({
+  sessionId: call?.sessionId ?? null,
+  harness: call?.harness ?? null,
+  routerCallId: call?.routerCallId ?? null,
+});
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the stamp comes from the agent's machine, so a
  * Session counts only when the calling agent reported it to the Session
@@ -199,6 +207,9 @@ export function createSpendIngest(deps: {
     row: SpendRow,
     amounts: CallAmounts,
     detail: {
+      readonly sessionId: string | null;
+      readonly harness: string | null;
+      readonly routerCallId: string | null;
       readonly reasons: readonly EstimateReason[];
       readonly referenceCost: boolean;
       readonly dialect?: string;
@@ -261,6 +272,7 @@ export function createSpendIngest(deps: {
       });
       if (settled)
         logEstimate(callId, state.row, amounts, {
+          ...stampsOf(state.meta),
           reasons,
           referenceCost: false,
         });
@@ -301,6 +313,7 @@ export function createSpendIngest(deps: {
     });
     if (settled)
       logEstimate(callId, row, estimate, {
+        ...stampsOf(state.meta),
         reasons: ["record-missing", "usage-missing"],
         referenceCost: true,
       });
@@ -436,6 +449,7 @@ export function createSpendIngest(deps: {
       }
       if (settled && measure.estimateReasons.length > 0)
         logEstimate(record.callId, row, amounts, {
+          ...stampsOf(record),
           reasons: measure.estimateReasons,
           referenceCost: measure.needsReferenceCost,
           dialect: record.dialect,

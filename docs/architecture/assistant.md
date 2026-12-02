@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -110,6 +110,19 @@ The record's epoch is a number, not a timestamp, so two clocks' microseconds nev
 The report also announces itself as one domain event, `assistant.first_result_recorded` with the owner, the kind, the reference and the epoch it completed in, which is the seam for carrying the news somewhere else; the app's open tabs refresh the checklist and the record from it.
 At most once: the event leaves after the transaction commits, and only from the call that marked the result done, so a crash in between loses it and nothing ever repeats it — the seam has no consumer yet, and the epoch is what a later one would dedupe on.
 [Starting over](#starting-it-over) forgets it along with the rest, so a person who starts again reaches their first result again.
+
+## Meeting it in Slack
+
+A person can meet the assistant in Slack first.
+A message to the bot in a 1:1 DM that nothing answers yet gets a private **Get started** button; it signs them in, takes them through the Terms of Use, and lands on a page that waits for their assistant to be made, asks them to confirm connecting it to that DM, and says to go back to Slack, with no agent picker ([channels](channels.md)).
+The link is a bearer link like every bind link, so the page says what connecting grants and asks before it binds: a forwarded link must not connect the reader's assistant to someone else's DM unasked.
+An account the [DM Bridge proves](slack-dm-bridge.md#proving-who-opened-a-sign-in-link) to be the Slack person the link was issued for, in a workspace the install trusts, is not asked once the assistant is ready; the sign-in, the Terms and the picker fallback stay as they are.
+What they wrote waits for the assistant in Redis, the newest five messages for ten minutes, the sign-in link's own lifetime.
+A person with no assistant within thirty seconds, or a connect that failed, gets the ordinary picker on the same link instead.
+In the DM the assistant then posts the web chat's greeting in its own name: the same opening and learning line, and the same five ideas as buttons.
+A click on an idea reaches the assistant as a turn carrying the idea's text, as any click on an Agent's own button does ([channel-cards](channel-cards.md#interactions)), and the message the person wrote before signing in reaches it as their first turn.
+A person the [DM Bridge](slack-dm-bridge.md#a-person-who-writes-first) can prove skips the button: the Bridge pairs their assistant, which greets with the Bridge's hello and answers at once.
+Content from Slack stays information for the task: the greeting promises nothing the assistant may not do from there.
 
 ## Sending results to Slack DMs
 

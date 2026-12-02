@@ -21,6 +21,7 @@ const (
 	sessionStampHeader       = "x-platform-session"
 	harnessStampHeader       = "x-platform-harness"
 	callStampHeader          = "x-platform-call"
+	liteLLMCallIDHeader      = "x-litellm-call-id"
 )
 
 func spendMeterHTTPFilter(p bootstrapParams, c envoyHostChain) ev {
@@ -89,6 +90,15 @@ func luaStringMap(items map[string]string) string {
 	return "{" + strings.Join(entries, ", ") + "}"
 }
 
+func luaStringSet(items []string) string {
+	sorted := slices.Sorted(slices.Values(items))
+	entries := make([]string, 0, len(sorted))
+	for _, item := range sorted {
+		entries = append(entries, "["+strconv.Quote(item)+"] = true")
+	}
+	return "{" + strings.Join(entries, ", ") + "}"
+}
+
 const luaSpendMeterKey = "spend-meter.lua"
 
 func luaSpendMeterParams(p bootstrapParams, c envoyHostChain) string {
@@ -109,6 +119,8 @@ func luaSpendMeterParams(p bootstrapParams, c envoyHostChain) string {
 		"local SESSION_HEADER = " + strconv.Quote(sessionStampHeader) + "\n" +
 		"local HARNESS_HEADER = " + strconv.Quote(harnessStampHeader) + "\n" +
 		"local CALL_HEADER = " + strconv.Quote(callStampHeader) + "\n" +
+		"local LITELLM_CALL_HEADER = " + strconv.Quote(liteLLMCallIDHeader) + "\n" +
+		"local LITELLM_PROVIDERS = " + luaStringSet(liteLLMProviderTemplates) + "\n" +
 		"local ADDRESSED_PATH = " + strconv.Quote(luaAddressedPathPattern()) + "\n" +
 		"local PAYER = " + strconv.Quote(p.PayerID()) + "\n" +
 		"local CONNECTIONS = " + luaStringMap(templates) + "\n" +
@@ -165,12 +177,41 @@ do
   local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
   for i = 1, #alphabet do B64[string.byte(alphabet, i)] = i - 1 end
 end
-local WORKER = string.match(tostring({}), "0x(%x+)") or "0"
+local function random_hex(bytes)
+  local ok, data = pcall(function()
+    local file = io.open("/dev/urandom", "rb")
+    if file == nil then return nil end
+    local read = file:read(bytes)
+    file:close()
+    return read
+  end)
+  if not ok or type(data) ~= "string" or #data ~= bytes then return nil end
+  local hex = {}
+  for i = 1, bytes do hex[i] = string.format("%02x", string.byte(data, i)) end
+  return table.concat(hex)
+end
+local RANDOM = random_hex(16)
+local WORKER = RANDOM or string.match(tostring({}), "0x(%x+)") or "0"
+local LITELLM_CHAIN = false
+for _, provider in pairs(CONNECTIONS) do
+  if LITELLM_PROVIDERS[provider] then LITELLM_CHAIN = true end
+end
 local sequence = 0
+local unsent_logged = false
 
 local function next_call_id(handle)
   sequence = sequence + 1
   return string.format("%.0f-%s-%d", handle:timestamp(), WORKER, sequence)
+end
+
+local function send_call_id(handle, headers, providers, call_id)
+  if not LITELLM_PROVIDERS[providers] then return end
+  if RANDOM ~= nil then
+    headers:add(LITELLM_CALL_HEADER, call_id)
+  elseif not unsent_logged then
+    unsent_logged = true
+    handle:logWarn("spend meter: /dev/urandom is not readable, so LiteLLM gets no call id")
+  end
 end
 
 local function ends_with(s, suffix)
@@ -457,6 +498,7 @@ end
 function envoy_on_request(rh)
   local h = rh:headers()
   h:remove("accept-encoding")
+  if LITELLM_CHAIN then h:remove(LITELLM_CALL_HEADER) end
   local path = string.match(h:get(":path") or "/", "^[^?]*")
   path = string.match(path, ADDRESSED_PATH) or path
   local conn = h:get(ADDRESS_HEADER)
@@ -470,13 +512,15 @@ function envoy_on_request(rh)
   end
   local dialect = dialect_of(path)
   local md = rh:streamInfo():dynamicMetadata()
-  md:set(NS, "call_id", next_call_id(rh))
+  local call_id = next_call_id(rh)
+  md:set(NS, "call_id", call_id)
   md:set(NS, "payer", PAYER)
   md:set(NS, "path", path)
   md:set(NS, "billable", dialect ~= nil)
   if dialect == nil then return end
   md:set(NS, "dialect", dialect)
   md:set(NS, "providers", providers)
+  send_call_id(rh, h, providers, call_id)
   if conn ~= nil then md:set(NS, "conn", conn) end
   local session, harness = stamp(h:get(SESSION_HEADER)), stamp(h:get(HARNESS_HEADER))
   if session ~= nil then md:set(NS, "session", session) end

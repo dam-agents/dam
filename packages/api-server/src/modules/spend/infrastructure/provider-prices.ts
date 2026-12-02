@@ -1,4 +1,12 @@
-import { eq, providerModelPrices, providerPriceReads, sql, type Db } from "db";
+import {
+  and,
+  eq,
+  notInArray,
+  providerModelPrices,
+  providerPriceReads,
+  sql,
+  type Db,
+} from "db";
 import type { PriceRow } from "../domain/prices.js";
 
 export interface ListedPrice {
@@ -43,6 +51,10 @@ export interface ProviderPriceStore {
     run: PriceRun,
   ): Promise<string[]>;
   recordRead(read: PriceRead): Promise<void>;
+  forgetReadsExcept(
+    provider: string,
+    connectionIds: readonly string[],
+  ): Promise<void>;
 }
 
 export function createProviderPriceStore(db: Db): ProviderPriceStore {
@@ -127,6 +139,17 @@ export function createProviderPriceStore(db: Db): ProviderPriceStore {
           target: providerPriceReads.connectionId,
           set: { provider: read.provider, ...outcome },
         });
+    },
+
+    async forgetReadsExcept(provider, connectionIds) {
+      await db
+        .delete(providerPriceReads)
+        .where(
+          and(
+            eq(providerPriceReads.provider, provider),
+            notInArray(providerPriceReads.connectionId, [...connectionIds]),
+          ),
+        );
     },
   };
 }

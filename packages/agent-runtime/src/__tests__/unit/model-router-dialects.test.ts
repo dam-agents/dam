@@ -1155,16 +1155,29 @@ describe("replay rules", () => {
     ).toEqual({ max_tokens: 1000 });
   });
 
-  /** TEST_SCENARIO: A streamed chat completion without stream_options gets
-   * include_usage so the final chunk carries the usage the spend records
-   * need; a body that sets its own stream_options is left alone. */
+  /** TEST_SCENARIO: A streamed chat completion gets include_usage so the
+   * final chunk carries the usage the spend records need, also over a false
+   * the client sent; its other stream_options pass unchanged, and a body
+   * that already asks for the usage is left alone. */
   it("asks for the usage chunk on streamed chat completions", () => {
     expect(ensureStreamUsage({ stream: true }, "openai-chat")).toEqual({
       stream: true,
       stream_options: { include_usage: true },
     });
-    const own = { stream: true, stream_options: { include_usage: false } };
-    expect(ensureStreamUsage(own, "openai-chat")).toBe(own);
+    expect(
+      ensureStreamUsage(
+        {
+          stream: true,
+          stream_options: { include_usage: false, include_obfuscation: false },
+        },
+        "openai-chat",
+      ),
+    ).toEqual({
+      stream: true,
+      stream_options: { include_usage: true, include_obfuscation: false },
+    });
+    const asked = { stream: true, stream_options: { include_usage: true } };
+    expect(ensureStreamUsage(asked, "openai-chat")).toBe(asked);
     expect(ensureStreamUsage({ stream: true }, "openai-responses")).toEqual({
       stream: true,
     });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Claude Code's settings sync, preloaded into the ACP adapter's node, runs before the adapter and never stops it"
 //MISE sources=["claude-code/rootfs/usr/local/lib/sync-claude-settings.mjs", "claude-code/rootfs/usr/local/bin/harness-chat", ".mise/tasks/test/claude-settings-preload"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";

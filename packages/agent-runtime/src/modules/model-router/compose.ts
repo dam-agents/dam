@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { SpendCallCost } from "api-server-api";
+import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 import type { ModelCatalog } from "../model-catalog/index.js";
 import type { ModelRouterBinding } from "../runtime-channel/manifest.js";
 import type { RuntimeEnvState } from "../runtime-channel/infrastructure/env-state-store.js";
@@ -52,7 +53,30 @@ export interface ComposeModelRouterOpts {
   log: (msg: string) => void;
 }
 
+const UPSTREAM_IDLE_MS = 10 * 60_000;
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the fetch of every upstream call the router
+ * makes. Node's own fetch ends a call that sends no headers, or no part of
+ * its body, for 300 seconds, which cut model calls that had not answered
+ * yet; this one waits 10 minutes, as long as Claude Code and the provider
+ * SDKs wait themselves. Like Node's own fetch, it reaches the provider
+ * through the agent's gateway named in HTTPS_PROXY.
+ */
+const upstreamFetch = (): typeof globalThis.fetch => {
+  const dispatcher = new EnvHttpProxyAgent({
+    headersTimeout: UPSTREAM_IDLE_MS,
+    bodyTimeout: UPSTREAM_IDLE_MS,
+  });
+  const send = (
+    input: Parameters<typeof undiciFetch>[0],
+    init?: Parameters<typeof undiciFetch>[1],
+  ) => undiciFetch(input, { ...init, dispatcher });
+  return send as unknown as typeof globalThis.fetch;
+};
+
 export function composeModelRouter(opts: ComposeModelRouterOpts): ModelRouter {
+  const fetchImpl = opts.fetchImpl ?? upstreamFetch();
   const bound = (harness: string): boolean =>
     Object.hasOwn(opts.harnesses, harness) && !!opts.harnesses[harness];
   /**
@@ -199,7 +223,7 @@ export function composeModelRouter(opts: ComposeModelRouterOpts): ModelRouter {
         envState: opts.envState,
         leaseEnv: opts.leaseEnv,
         harnesses: opts.harnesses,
-        ...(opts.fetchImpl && { fetchImpl: opts.fetchImpl }),
+        fetchImpl,
         log: opts.log,
       }),
     ],
@@ -207,7 +231,7 @@ export function composeModelRouter(opts: ComposeModelRouterOpts): ModelRouter {
     ...(opts.onCallStarted && { onCallStarted: opts.onCallStarted }),
     ...(opts.onCallEnded && { onCallEnded: opts.onCallEnded }),
     ...(opts.onRefused && { onRefused: opts.onRefused }),
-    ...(opts.fetchImpl && { fetchImpl: opts.fetchImpl }),
+    fetchImpl,
     ...(opts.port !== undefined && { port: opts.port }),
     log: opts.log,
   });

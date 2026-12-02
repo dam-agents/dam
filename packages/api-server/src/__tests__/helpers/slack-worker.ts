@@ -7,7 +7,12 @@ import {
   type FakeSlackChannel,
 } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import type { AcpClient, AcpSessionInfo } from "../../core/acp-client.js";
-import type { SlackDmBridgePort } from "../../modules/channels/infrastructure/slack.js";
+import type {
+  SlackDmBridgePort,
+  SlackDmPairingPort,
+  SlackOAuthPending,
+} from "../../modules/channels/infrastructure/slack.js";
+import type { TtlStore } from "../../core/ttl-store.js";
 import type { SlackOwnedThreads } from "../../modules/channels/infrastructure/slack-owned-threads-repository.js";
 import type { SlackUntaggedReplyNotes } from "../../modules/channels/infrastructure/slack-untagged-reply-notes-repository.js";
 import type { AgentWorkspaceFilesFactory } from "../../modules/channels/infrastructure/agent-workspace-files.js";
@@ -39,6 +44,8 @@ export function slackWorkerHarness(
     workspaceFiles?: AgentWorkspaceFilesFactory;
     channelPair?: ChannelPair;
     dmBridges?: SlackDmBridgePort;
+    dmPairing?: SlackDmPairingPort;
+    pendingOAuthFlows?: TtlStore<SlackOAuthPending>;
     ownedThreads?: SlackOwnedThreads;
     untaggedReplyNotes?: SlackUntaggedReplyNotes;
     untaggedNoteQuietMs?: number;
@@ -111,7 +118,7 @@ export function slackWorkerHarness(
         })),
     } as never,
     oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
+    pendingOAuthFlows: opts.pendingOAuthFlows ?? createMemoryTtlStore(600_000),
     getInstanceOwner: async () => SLACK_HARNESS_OWNER,
     ownerDisplayName: async () => null,
     channelRegistry: {
@@ -138,6 +145,7 @@ export function slackWorkerHarness(
     } as never,
     unbindSlackChannel: opts.unbindSlackChannel ?? (async () => {}),
     ...(opts.dmBridges ? { dmBridges: opts.dmBridges } : {}),
+    ...(opts.dmPairing ? { dmPairing: opts.dmPairing } : {}),
     setSlackChannelAmbient: async () => {},
     setSlackChannelHistory: async (agentId, channelId, on) => {
       historyCalls.push({ agentId, channelId, history: on });

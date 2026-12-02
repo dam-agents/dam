@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Claude Code skips its own question about a web search only for an agent with Web search control on"
 //MISE sources=["claude-code/rootfs/etc/claude-code/managed-settings.json", "../api-server/src/modules/runtime-delivery/services/builtin-contributions.ts", ".mise/tasks/test/claude-web-search-prompt"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

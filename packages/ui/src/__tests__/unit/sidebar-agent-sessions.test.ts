@@ -176,18 +176,12 @@ describe("the sidebar session filter", () => {
         channelTypes: new Set(["chat", "slack", "telegram"]),
         state: "needs-attention",
       }),
-    ).toBe("3 types · Needs attention");
+    ).toBe("All but Schedule, Terminal · Needs attention");
     expect(activityFilterSummary({ ...base, state: "unread" })).toBe("Unread");
     expect(
       activityFilterSummary({
         ...base,
-        channelTypes: new Set([
-          "slack",
-          "telegram",
-          "artifact",
-          "schedule",
-          "terminal",
-        ]),
+        channelTypes: new Set(["slack", "telegram", "schedule", "terminal"]),
       }),
     ).toBe("All but Chat");
   });

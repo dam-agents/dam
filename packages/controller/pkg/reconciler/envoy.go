@@ -174,6 +174,8 @@ const damConnectionTemplate = "dam"
 
 var meteredProviderTemplates = []string{"anthropic", "anthropic-oauth", "openai", "ibm-litellm", "curve-bender", "curve-bender-deployment", "bob", "bedrock"}
 
+var liteLLMProviderTemplates = []string{"ibm-litellm", "curve-bender", "curve-bender-deployment"}
+
 func (c envoyHostChain) MeteredConnectionTemplates() map[string]string {
 	out := map[string]string{}
 	add := func(id, templateID string) {

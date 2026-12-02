@@ -68,11 +68,12 @@ extends = "ts:test"
 ```
 
 `includes` replaces the default task sources, so it names the package's own `.mise/tasks` too.
-Its paths are relative to the package, and name no var: `mise prune` loads a package's config without the root config, so `{{vars.repo_root}}` is undefined there and mise warns.
+Its paths are relative to the package, and name no var and no root config's env: `mise prune` loads a package's config without the root config, so `{{env.PLATFORM_REPO_ROOT}}` is undefined there and mise warns.
 A task the package's config defines replaces the included one of the same name, so an override still `extends` its template.
 
 Local fields override the template's `run`, `depends`, and `sources` wholesale; `env` and `tools` merge.
-Templates render in the extending package, so `{{config_root}}` is that package and `{{vars.repo_root}}` is the repo root.
+Templates render in the extending package, so `{{config_root}}` is that package and `{{env.PLATFORM_REPO_ROOT}}` is the repo root.
+A path never goes in `[vars]`: every var enters every task's cache key, so a var naming the checkout keys two copies of one commit apart.
 Add a template when a third package needs the same task; override a field instead of copying the template when one package differs.
 
 Templates: `ts:check:{tsc,lint,format}`, `ts:fix:{lint,format}`, `ts:test`.
@@ -97,7 +98,7 @@ Rules that keep hits honest:
 
 Inspect with `mise run --task-cache-explain <task>`; bypass with `mise run --task-cache off <task>`.
 Flags go before the task name.
-CI restores the artifact directory between runs, and a main push saves only the artifacts that run read or wrote, since nothing else ever evicts one; there is no remote cache yet (`task.cache.remote_url` is the upgrade path).
+CI restores the artifact directory between runs: a main push saves only the artifacts that run read or wrote, since nothing else ever evicts one, and a pull request saves the same pruned set under a key its next push restores first; there is no remote cache yet (`task.cache.remote_url` is the upgrade path).
 
 ## Sandboxing
 

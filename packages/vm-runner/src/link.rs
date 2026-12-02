@@ -93,11 +93,13 @@ pub fn published_sockets(vm_dir: &Path) -> [PublishedSocketConfig; 2] {
             direction: SocketDirection::Mount,
             guest_path: DIAL_GUEST_PATH.into(),
             host_path: at(AGENT_LINK_SOCKET),
+            baud: None,
         },
         PublishedSocketConfig {
             direction: SocketDirection::Expose,
             guest_path: ACCEPT_GUEST_PATH.into(),
             host_path: at(ENVIRONMENT_LINK_SOCKET),
+            baud: None,
         },
     ]
 }
@@ -108,6 +110,26 @@ pub fn write_role(vm_dir: &Path, role: &Role) -> anyhow::Result<()> {
         role.encode().as_bytes(),
         0o644,
     )?)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a machine's published sockets with its two link sockets first and second (published_sockets), which smolvm maps to the first two published vsock ports, with their host ends in the machine's own smolvm directory, the one directory Landlock leaves the VMM. The ones an earlier start added are replaced, the single socket of an older runner included. The runner writes them into the machine's record before each start, as smolvm launches the record's sockets and refuses a boot config changed after it wrote it. A machine with no role file, made by an earlier runner, keeps its sockets as they are and boots with no link.
+pub fn with_link_sockets(
+    vm_dir: &Path,
+    sockets: &[PublishedSocketConfig],
+) -> Vec<PublishedSocketConfig> {
+    if read_role(vm_dir).is_none() {
+        return sockets.to_vec();
+    }
+    let link = [LEGACY_GUEST_PATH, DIAL_GUEST_PATH, ACCEPT_GUEST_PATH];
+    published_sockets(vm_dir)
+        .into_iter()
+        .chain(
+            sockets
+                .iter()
+                .filter(|s| !link.contains(&s.guest_path.as_str()))
+                .cloned(),
+        )
+        .collect()
 }
 
 pub fn read_role(vm_dir: &Path) -> Option<Role> {
@@ -334,6 +356,33 @@ mod tests {
         assert_eq!(dial.host_path.as_deref(), Some("/vm/a/env-link.sock"));
         assert_eq!(accept.direction, SocketDirection::Expose);
         assert_eq!(accept.host_path.as_deref(), Some("/vm/a/env-sshd.sock"));
+    }
+
+    // TEST_SCENARIO: a machine's record gets its two link sockets, dial first and accept second so they take the first two published vsock ports, in place of the ones an earlier start added, the single socket of an older runner included, and every other socket kept after them; a machine with no role file keeps its sockets untouched.
+    #[test]
+    fn a_start_puts_the_link_sockets_first_in_the_record() {
+        let dir = TempDir::new("link-sockets");
+        let socket = |direction, guest_path: &str| PublishedSocketConfig {
+            direction,
+            guest_path: guest_path.into(),
+            host_path: None,
+            baud: None,
+        };
+        let recorded = vec![
+            socket(SocketDirection::Mount, LEGACY_GUEST_PATH),
+            socket(SocketDirection::Expose, "/app.sock"),
+        ];
+        assert_eq!(with_link_sockets(dir.path(), &recorded), recorded);
+
+        write_role(dir.path(), &Role::AGENT).unwrap();
+        let once = with_link_sockets(dir.path(), &recorded);
+        let twice = with_link_sockets(dir.path(), &once);
+        assert_eq!(once, twice);
+        let paths: Vec<&str> = twice.iter().map(|s| s.guest_path.as_str()).collect();
+        assert_eq!(paths, vec![DIAL_GUEST_PATH, ACCEPT_GUEST_PATH, "/app.sock"]);
+        let [dial, accept] = published_sockets(dir.path());
+        assert_eq!(twice[0], dial);
+        assert_eq!(twice[1], accept);
     }
 
     struct Fixture {

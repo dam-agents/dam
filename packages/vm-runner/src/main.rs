@@ -80,13 +80,19 @@ struct Args {
     tls_key: String,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: smolvm boots every VMM by spawning its own executable again with `_boot-vm` and a boot-config path, so this binary is also the VMM. Its machines boot no smolvm guest agent, in this process and in every VMM: platform-init is their init (agent rootfs /sbin/init), so smolvm makes no overlay disk, pulls and runs no workload, and boots the init as PID 1; each machine has one disk, its storage disk.
-fn boot_config(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Option<PathBuf>> {
+// UNIT_BOUNDARY_DESCRIPTION: smolvm boots every VMM by spawning its own executable again with `_boot-vm-owned`, a boot-config path and the startup ticket the VMM claims before it boots, so this binary is also the VMM. Its machines boot no smolvm guest agent, in this process and in every VMM: platform-init is their init (agent rootfs /sbin/init), so smolvm makes no overlay disk, pulls and runs no workload, and boots the init as PID 1; each machine has one disk, its storage disk.
+fn boot_config(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Option<(Option<PathBuf>, Option<String>)> {
     args.next();
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("_boot-vm")) {
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("_boot-vm-owned")) {
         return None;
     }
-    Some(args.next().map(PathBuf::from))
+    Some((
+        args.next().map(PathBuf::from),
+        args.next()
+            .map(|token| token.to_string_lossy().into_owned()),
+    ))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the gateway port the runner recorded for this VMM's machine. smolvm's host service is one port per process, and every VMM is its own process, so each maps only its own machine's gateway. A file that is there and unreadable fails the boot rather than booting a guest with no way out.
@@ -101,37 +107,6 @@ fn gateway_host_port(boot_config: &Path) -> anyhow::Result<Option<u16>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(anyhow::anyhow!("{}: {e}", file.display())),
     }
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: adds this machine's two link sockets to the boot config before the VMM reads it, first and second (link::published_sockets), which smolvm maps to the first two published vsock ports, with their host ends in the machine's own smolvm directory, the one directory Landlock leaves the VMM. smolvm's embedded start does not carry published sockets from the record, so the VMM adds its own here. A machine with no role file, made by an earlier runner, boots with no link.
-fn add_link_socket(boot_config: &Path) -> anyhow::Result<()> {
-    let Some(dir) = boot_config.parent() else {
-        return Ok(());
-    };
-    if vm_runner::link::read_role(dir).is_none() {
-        return Ok(());
-    }
-    let read = |e: &dyn std::fmt::Display| anyhow::anyhow!("{}: {e}", boot_config.display());
-    let text = std::fs::read_to_string(boot_config).map_err(|e| read(&e))?;
-    let mut config: smolvm::agent::boot_config::BootConfig =
-        serde_json::from_str(&text).map_err(|e| read(&e))?;
-    let link = [
-        vm_runner::link::LEGACY_GUEST_PATH,
-        vm_runner::link::DIAL_GUEST_PATH,
-        vm_runner::link::ACCEPT_GUEST_PATH,
-    ];
-    config
-        .published_sockets
-        .retain(|s| !link.contains(&s.guest_path.as_str()));
-    for (at, socket) in vm_runner::link::published_sockets(dir)
-        .into_iter()
-        .enumerate()
-    {
-        config.published_sockets.insert(at, socket);
-    }
-    let text = serde_json::to_vec(&config).map_err(|e| read(&e))?;
-    std::fs::write(boot_config, text).map_err(|e| read(&e))?;
-    Ok(())
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: points the embedded runtime at the smolvm release the image installed, as the release's launcher script does for its own binary: libkrun and libkrunfw from its lib directory, the guest agent from its agent-rootfs. The environment is read by this process and inherited by every VMM it spawns, so it is set before any thread starts. SMOLVM_MOUNT_DAX gives every mount a machine boots with a 2 GiB DAX window, so the guest maps the host's page cache instead of copying each read through FUSE into its own: the share, its one mount. platform-init maps every mount through its window but the image tree, which it copies through a large read-ahead (boot::vm::ShareRead). The share is read-only, and the runner replaces a share file by a rename and never writes one in place, so a mapped file is never truncated under the guest. The window costs the guest 32 MiB of RAM per mount for its page structs. smolvm ignores the variable on arm64, whose guest kernel has no FUSE DAX. DAX needs a guest kernel with smol-machines/libkrunfw#31, which smolvm 1.27.4 and later ship: before it, from Linux 6.15 on, a process that runs a large binary from a DAX mount dies of SIGBUS once another process opens it (smol-machines/smolvm#1741). The vm e2e lane checks that each mount but the image tree is DAX-mapped, and not the guest kernel itself. Setting it to 0 turns DAX off to compare.
@@ -261,9 +236,11 @@ fn main() -> anyhow::Result<()> {
     if let Some((id, command)) = exec_args(std::env::args_os()) {
         return guest_exec(&id, command);
     }
-    if let Some(config) = boot_config(std::env::args_os()) {
+    if let Some((config, token)) = boot_config(std::env::args_os()) {
         let config =
-            config.ok_or_else(|| anyhow::anyhow!("_boot-vm requires a boot-config path"))?;
+            config.ok_or_else(|| anyhow::anyhow!("_boot-vm-owned requires a boot-config path"))?;
+        let token =
+            token.ok_or_else(|| anyhow::anyhow!("_boot-vm-owned requires a startup ticket"))?;
         if cfg!(target_os = "linux") {
             raise_oom_score_adj(Path::new("/proc/self/oom_score_adj"));
         }
@@ -271,8 +248,7 @@ fn main() -> anyhow::Result<()> {
             smolvm::network::launch::configure_guest_host_service(port, port)
                 .map_err(|e| anyhow::anyhow!("mapping the gateway host port: {e}"))?;
         }
-        add_link_socket(&config)?;
-        smolvm::internal_boot::run(config)?;
+        smolvm::internal_boot::run_owned(config, token)?;
         return Ok(());
     }
     tracing_subscriber::fmt().json().init();
@@ -513,60 +489,6 @@ async fn serve(args: Args, token: Arc<http::Token>) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    // TEST_SCENARIO: the VMM adds its two link sockets to the boot config smolvm wrote, dial first and accept second so they take the first two published vsock ports, and replaces the ones an earlier start added, the single socket of an older runner included; a machine with no role file boots with its config untouched.
-    #[test]
-    fn a_vmm_adds_its_link_socket_to_the_boot_config() {
-        let dir = std::env::temp_dir().join(format!("vmr-boot-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let config = dir.join("boot-config.json");
-        let minimal = serde_json::json!({
-            "rootfs_path": "/r", "storage_disk_path": "/s", "overlay_disk_path": "/o",
-            "vsock_socket": "/v", "console_log": null, "startup_error_log": "/e",
-            "storage_size_gb": 1, "overlay_size_gb": 1, "mounts": [], "ports": [],
-            "resources": serde_json::to_value(smolvm::data::resources::VmResources::default()).unwrap(),
-            "published_sockets": [
-                {"direction": "mount", "guest_path": "/run/platform/env-link"},
-                {"direction": "expose", "guest_path": "/app.sock"}
-            ]
-        });
-        std::fs::write(&config, minimal.to_string()).unwrap();
-
-        add_link_socket(&config).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&config).unwrap(),
-            minimal.to_string()
-        );
-
-        vm_runner::link::write_role(&dir, &vm_runner::link::Role::AGENT).unwrap();
-        add_link_socket(&config).unwrap();
-        add_link_socket(&config).unwrap();
-        let written: smolvm::agent::boot_config::BootConfig =
-            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
-        let paths: Vec<&str> = written
-            .published_sockets
-            .iter()
-            .map(|s| s.guest_path.as_str())
-            .collect();
-        assert_eq!(
-            paths,
-            vec![
-                vm_runner::link::DIAL_GUEST_PATH,
-                vm_runner::link::ACCEPT_GUEST_PATH,
-                "/app.sock"
-            ]
-        );
-        assert_eq!(
-            written.published_sockets[0].host_path.as_deref(),
-            Some(dir.join("env-link.sock").to_str().unwrap())
-        );
-        assert_eq!(
-            written.published_sockets[1].host_path.as_deref(),
-            Some(dir.join("env-sshd.sock").to_str().unwrap())
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     // TEST_SCENARIO: `exec` names a machine and the command to run in it, with an optional `--` before the command; anything else is the runner's own invocation and is left to flag parsing.
     #[test]
     fn an_exec_names_the_machine_and_the_command() {
@@ -588,7 +510,7 @@ mod tests {
         assert_eq!(exec_args(args(&["vm-runner", "--listen=:4600"])), None);
     }
 
-    // TEST_SCENARIO: smolvm spawns this binary as the VMM with `_boot-vm <config>`. That call must be recognised before flag parsing, which would refuse it, and nothing else may be mistaken for it — the runner's own invocation least of all.
+    // TEST_SCENARIO: smolvm spawns this binary as the VMM with `_boot-vm-owned <config> <ticket>`. That call must be recognised before flag parsing, which would refuse it, and nothing else may be mistaken for it — the runner's own invocation least of all, and not the `_boot-vm` that smolvm no longer spawns.
     #[test]
     fn a_boot_process_is_told_apart_from_the_runner() {
         let args = |list: &[&str]| {
@@ -598,13 +520,28 @@ mod tests {
         };
         assert_eq!(
             boot_config(
-                args(&["/proc/self/exe", "_boot-vm", "/vms/abc/boot-config.json"]).into_iter()
+                args(&[
+                    "/proc/self/exe",
+                    "_boot-vm-owned",
+                    "/vms/abc/boot-config.json",
+                    "ticket-1"
+                ])
+                .into_iter()
             ),
-            Some(Some(PathBuf::from("/vms/abc/boot-config.json")))
+            Some((
+                Some(PathBuf::from("/vms/abc/boot-config.json")),
+                Some("ticket-1".to_string())
+            ))
         );
         assert_eq!(
-            boot_config(args(&["vm-runner", "_boot-vm"]).into_iter()),
-            Some(None)
+            boot_config(args(&["vm-runner", "_boot-vm-owned"]).into_iter()),
+            Some((None, None))
+        );
+        assert_eq!(
+            boot_config(
+                args(&["/proc/self/exe", "_boot-vm", "/vms/abc/boot-config.json"]).into_iter()
+            ),
+            None
         );
         assert_eq!(
             boot_config(args(&["vm-runner", "--memory-mib=1"]).into_iter()),

@@ -303,7 +303,7 @@ A rule that allows the request decides first, so the override is read only when 
 **Spend limits.** On a metered model call, the gate also checks the payer's spend limits, after identity and before the rules ([spend-limits](spend-limits.md#limits)).
 At a limit it refuses at once, with a response shaped for the call's API path instead of the bare 403, and files a spend-limit question instead of an egress approval; it never holds such a call.
 
-**Web search.** With web search control on, the gate then holds a model call that declares a web search tool, under its own rule ([web-search-control](web-search-control.md)).
+**Web search.** With web search control on, the gate then holds a model call that declares a web search tool, under its own rule, and refuses one that asks the provider for a search no approval can hold ([web-search-control](web-search-control.md)).
 
 **Tool calls.** The [tool access step](connections.md#connection) holds an MCP call of a tool whose rule for the Agent is ask as a tool-call approval, before any egress rule; it takes approve once and deny once only.
 
