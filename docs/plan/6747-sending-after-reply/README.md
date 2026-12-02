@@ -69,8 +69,10 @@ Two defects cause this:
    Nothing shows it again until the steered echo arrives.
 
 A third risk comes from the code and was not reproduced: on the straight-in path the sender gets no notice until the harness answers.
+This path breaks the sessions page, which makes the acceptance the delivery check and says it normally comes within milliseconds.
 The chat's delivery wait is 60 s (`DELIVERY_TIMEOUT_MS`).
-A harness that takes a steer only at the end of a long step can make the chat mark a message "Not delivered" that the agent then gets.
+A harness that takes a steer only at the end of a long step, as Codex can, makes the chat mark the message "Not delivered".
+The late steered notice then restores the message (`recoverDelivery` in `use-acp-prompt.ts`), but until then the person can retry and send it twice.
 
 **Two release trains.**
 The UI ships with the api-server.
@@ -96,11 +98,17 @@ D6 follows Petr's standing rule on tests.
 - **D2 — The UI fix comes first and stands alone.** It is the whole fix of the reported defect on any runtime, so it must not depend on slice 02.
 - **D3 — A straight-in steer is accepted at once, as queued.** The runtime has the message at that moment, as it has a queued one.
   The sender gets `promptAccepted {queued: true}` when the steer starts, and `promptAccepted {steered: true}` when the harness takes it, as on the queued path.
+  The runtime then matches the sessions page again: every acceptance comes within milliseconds, a steered one included.
   This also ends the risk of a false "Not delivered" during a long steer round trip.
 - **D4 — The queue lists a steer in flight.** Its prompts stay in the `queueChanged` items, marked `steering: true` and not editable, until the steer settles.
   The scheduler's own checks keep counting its queue alone; only what viewers get changes.
 - **D5 — A steering row says "Sending".** The row keeps the message and its sender, shows a spinner and "Sending" in place of the clock and "Queued", and has no Send now, Edit or Remove.
-  "Sending" is the word the chat already uses for a message the agent does not have yet.
+  The runtime has accepted the message, but the agent has not read it yet, so "Sending" is true for the person.
+  Today the sessions page uses "sending" only for the time before the acceptance; slice 02 rewords that line.
+  The spinner and the label fade in after one second, as the chat's own "Sending" does, so a steer that the harness takes at once shows no spinner.
+  The indicator keeps the queue row's reveal: always shown on a narrow screen, and only on hover or focus on a wide one.
+  So on a desktop a steering row looks like a queued row until the person points at it; the message stays on the page, which is the goal of slice 02.
+  No Figma frame is cited for this row: ask Petr for one before the UI step, and change D5 where the frame disagrees.
 - **D6 — No new tests.** Verification is the existing suites, the gates that slice 02 changes, and the manual smoke test on a steering harness.
   The e2e mock harness does not steer, so the e2e suite does not reach either path.
 
@@ -129,6 +137,7 @@ On the local cluster ([`cluster-ops`](../../../.agents/skills/cluster-ops/SKILL.
    When that first listing has no `steering`, it was queued first: send another message until one goes straight in.
    Expect: `promptAccepted {queued: true}` and a `queueChanged` that lists the message with `steering: true`, then `promptAccepted {steered: true}`, then a `queueChanged` without it.
    The message shows in the queue with a spinner and "Sending", then in the conversation with no "Sending" under it, and the agent's reply continues below it.
+   On a wide screen, the queue row shows its status only while the pointer is on it, here and in step 5.
 5. Queued, then steered: send "Run `sleep 25; echo long` as one tool call, then `sleep 2; echo short`, then reply with both outputs."
    During the `sleep 25`, send a short message.
    Expect: the queue row says "Queued" with its controls; when the command ends, the row says "Sending" with no controls; then the message moves into the conversation.
