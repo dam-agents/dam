@@ -42,7 +42,8 @@ export interface ReplayReadLimits {
  * never throw into the caller: a failed write deletes the file and logs, since a
  * partial file must never be served. A session whose writes queue up past
  * 4 MB, a disk that has stalled or cannot keep up, stops writing and drops its
- * file the same way, so the live chat never waits on the disk and the runtime's
+ * file the same way (a replayed history is written in one burst and is not
+ * counted, since it was already held in memory as the fill), so the live chat never waits on the disk and the runtime's
  * memory never grows with the backlog. Reads go backwards from the end, or from a
  * position, in fixed-size chunks and stop at the limit, so what a page costs
  * does not grow with the file. A position is a line's byte offset, and a page's
@@ -56,7 +57,12 @@ export interface ReplayReadLimits {
 export interface ReplayLogs {
   start(sessionId: string, epoch: string): void;
   resume(sessionId: string): void;
-  append(sessionId: string, line: string, onWritten?: OnWritten): void;
+  append(
+    sessionId: string,
+    line: string,
+    onWritten?: OnWritten,
+    replayed?: boolean,
+  ): void;
   flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
   close(sessionId: string): Promise<void>;
   closeAll(): Promise<void>;
@@ -137,11 +143,12 @@ export function createReplayLogStore(opts: {
     sessionId: string,
     state: FileState,
     lines: MergedLine<OnWritten>[],
+    replayed = false,
   ) {
     if (lines.length === 0 || !state.writable) return;
     const data = lines.map(({ line }) => `${line}\n`).join("");
-    const bytes = Buffer.byteLength(data);
-    if (state.queuedBytes + bytes > maxQueuedBytes) {
+    const bytes = replayed ? 0 : Buffer.byteLength(data);
+    if (!replayed && state.queuedBytes + bytes > maxQueuedBytes) {
       state.writable = false;
       opts.log?.(
         `replay log for ${sessionId} dropped: ${String(state.queuedBytes)} bytes wait for a disk that does not keep up`,
@@ -333,10 +340,15 @@ export function createReplayLogStore(opts: {
       });
     },
 
-    append(sessionId, line, onWritten) {
+    append(sessionId, line, onWritten, replayed = false) {
       const state = states.get(sessionId);
       if (!state?.writable) return;
-      writeLines(sessionId, state, state.merger.push(line, onWritten));
+      writeLines(
+        sessionId,
+        state,
+        state.merger.push(line, onWritten),
+        replayed,
+      );
     },
 
     flush(sessionId, flushOpts) {

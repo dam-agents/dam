@@ -213,9 +213,14 @@ export function useAcpSession(
 
   const cacheWrite = useRef<{ flush: () => void } | null>(null);
   useEffect(() => {
+    cacheWrite.current = null;
     if (!selectedAgent || !sessionId || loadingSession) return;
     if (sessionMode === SessionMode.Terminal) return;
-    const flush = () => sessionCache.write(selectedAgent, sessionId, messages);
+    const epoch = sessionCache.epoch(selectedAgent, sessionId);
+    const flush = () => {
+      sessionCache.write(selectedAgent, sessionId, messages, epoch);
+      if (cacheWrite.current?.flush === flush) cacheWrite.current = null;
+    };
     const timer = setTimeout(flush, CACHE_WRITE_QUIET_MS);
     cacheWrite.current = { flush };
     return () => clearTimeout(timer);

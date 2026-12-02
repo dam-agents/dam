@@ -8,6 +8,7 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
+const epochs = new Map<string, number>();
 let totalBytes = 0;
 
 const keyOf = (agentId: string, sessionId: string) => `${agentId}:${sessionId}`;
@@ -39,7 +40,9 @@ function drop(key: string): void {
  * keeps the projected messages of the tail on screen per agent and Session,
  * capped near 20 MB of text across Sessions, the least recently shown one going
  * first. It lives in memory only: a page reload or a sign-out starts it empty,
- * and nothing of a conversation is written to browser storage.
+ * and nothing of a conversation is written to browser storage. Forgetting a
+ * Session moves its epoch on, so a write planned before the forget, such as a
+ * delayed one, is refused rather than putting a deleted or reset copy back.
  */
 export const sessionCache = {
   read(agentId: string, sessionId: string): Message[] | null {
@@ -51,8 +54,18 @@ export const sessionCache = {
     return entry.messages;
   },
 
-  write(agentId: string, sessionId: string, messages: Message[]): void {
+  epoch(agentId: string, sessionId: string): number {
+    return epochs.get(keyOf(agentId, sessionId)) ?? 0;
+  },
+
+  write(
+    agentId: string,
+    sessionId: string,
+    messages: Message[],
+    epoch?: number,
+  ): void {
     const key = keyOf(agentId, sessionId);
+    if (epoch !== undefined && epoch !== (epochs.get(key) ?? 0)) return;
     drop(key);
     const kept = messages.filter((m) => !m.queued && !m.unconfirmed);
     if (kept.length === 0) return;
@@ -67,7 +80,9 @@ export const sessionCache = {
   },
 
   forget(agentId: string, sessionId: string): void {
-    drop(keyOf(agentId, sessionId));
+    const key = keyOf(agentId, sessionId);
+    drop(key);
+    epochs.set(key, (epochs.get(key) ?? 0) + 1);
   },
 
   clear(): void {

@@ -261,8 +261,9 @@ export function createSessionsService(deps: {
           tail,
         );
       const stored = await deps.historyProvider?.fetch(sessionId);
-      return stored
-        ? newestTail({ frames: stored, truncated: false }, opts?.tail)
+      if (stored) return newestTail({ frames: stored, truncated: false }, tail);
+      return live.frames.length > 0
+        ? newestTail({ frames: live.frames, truncated: true }, tail)
         : EMPTY_HISTORY;
     },
 

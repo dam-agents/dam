@@ -95,6 +95,7 @@ import {
   type LeaseRouter,
 } from "./services/lease-router.js";
 import { createDelegationFramesStore } from "./infrastructure/delegation-frames-store.js";
+import { withReplayLog } from "./services/acp-runtime/replay-history.js";
 import {
   createReplayLogStore,
   type ReplayLogs,
@@ -306,6 +307,8 @@ function historyProviderOf(
     log: opts.log,
   });
 }
+
+const HISTORY_READ_PAGE_BYTES = 2 * 1024 * 1024;
 
 export function composeAcp(opts: ComposeAcpOptions): {
   runtime: LeaseRouter;
@@ -624,7 +627,15 @@ export function composeAcp(opts: ComposeAcpOptions): {
     ...(opts.sessionRepositories && {
       sessionRepositories: opts.sessionRepositories,
     }),
-    ...(historyProvider ? { historyProvider } : {}),
+    historyProvider: withReplayLog({
+      files: replayLogs,
+      ...(historyProvider && { inner: historyProvider }),
+      pageBytes: HISTORY_READ_PAGE_BYTES,
+      wholeReads: "all",
+      unstored: (sessionId) =>
+        sessionMetadata.get(sessionId)?.unstored === true,
+      onSource: () => {},
+    }),
     ...(terminalSessionPins ? { terminalSessionPins } : {}),
     log: opts.log,
   });

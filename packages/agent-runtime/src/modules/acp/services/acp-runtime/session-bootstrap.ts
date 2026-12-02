@@ -337,6 +337,7 @@ export function createSessionBootstrap(
       { synthetic: true },
     );
     deps.onProviderServed(sessionId);
+    deps.transcript.settle(sessionId);
     clearTimeout(boot.deadline);
     bootstrapBySession.delete(sessionId);
     const history: ServedHistory = {
@@ -640,6 +641,7 @@ export function createSessionBootstrap(
       clearTimeout(boot.deadline);
       bootstrapBySession.delete(sessionId);
       const loadFailed = !deps.transcript.metadataOf(sessionId).cached;
+      if (!loadFailed) deps.transcript.settle(sessionId);
       const failure = loadFailed ? withUnstoredData(sessionId, frame) : frame;
       for (const done of boot.fills) done(!loadFailed);
       for (const waiter of boot.waiters) {

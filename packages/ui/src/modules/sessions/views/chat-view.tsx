@@ -349,11 +349,12 @@ export function ChatView() {
     !channelLive &&
     !agentStarting &&
     (sessionId !== null || !agentOperable);
-  const sendWaits = channelBlocked
-    ? channelLost
-      ? ("reconnecting" as const)
-      : ("opening" as const)
-    : null;
+  const sendWaits =
+    channelBlocked && !sessionError
+      ? channelLost
+        ? ("reconnecting" as const)
+        : ("opening" as const)
+      : null;
   const agentRunning = agentDisplay?.state === "running";
   const channelProblem =
     agentRunning &&

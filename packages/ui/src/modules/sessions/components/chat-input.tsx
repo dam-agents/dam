@@ -270,19 +270,24 @@ export function ChatInput({
    * other end leaves it in the draft, unsent: the person moved to another
    * conversation, the load failed, the composer is blocked, or the channel
    * dropped, since a send held across a reconnect could go out after a Stop. */
+  const sessionError = useStore((s) => s.sessionError);
   useEffect(() => {
     if (heldSendFor === null) return;
-    if (heldSendFor !== key || waiting === "reconnecting") {
+    const failed =
+      sessionError !== null && sessionError.sessionId === sessionId;
+    if (
+      heldSendFor !== key ||
+      waiting === "reconnecting" ||
+      blockedReason ||
+      failed
+    ) {
       setHeldSendFor(null);
       return;
     }
     if (waiting === "opening") return;
     setHeldSendFor(null);
-    const failed = useStore.getState().sessionError;
-    if (blockedReason || failed?.sessionId === useStore.getState().sessionId)
-      return;
     send();
-  }, [heldSendFor, waiting, blockedReason, key, send]);
+  }, [heldSendFor, waiting, blockedReason, sessionError, sessionId, key, send]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (commandMenu.onKeyDown(e)) {

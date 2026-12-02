@@ -280,9 +280,14 @@ export function createSessionTranscript(
       if (next?.line === line) entry.filePos = next.position;
       else log.replayPositions = [];
     } else if (log.persist !== "none") {
-      deps.files?.append(sessionId, line, (position) => {
-        entry.filePos = position;
-      });
+      deps.files?.append(
+        sessionId,
+        line,
+        (position) => {
+          entry.filePos = position;
+        },
+        replayed,
+      );
     }
     log.entries.push(entry);
     log.totalBytes += bytes;

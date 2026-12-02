@@ -19,8 +19,9 @@ function windowOf(read: ReplayRead): HistoryWindow {
  * UNIT_BOUNDARY_DESCRIPTION: The history a cold Session fills from, with its
  * Replay Log first: a tail, a page and a whole read come from the file
  * when it holds the Session, so no harness and no image reader runs and a page
- * costs a bounded read; a whole read takes the newest part that fits the
- * in-memory window and leaves the rest to pages. Without a file, it asks the image's session-history
+ * costs a bounded read; a whole read for a fill takes the newest part that
+ * fits the in-memory window and leaves the rest to pages, and a reader that
+ * needs the whole conversation asks for all of it. Without a file, it asks the image's session-history
  * provider, and without one of those it answers nothing, so the harness loads
  * the Session as before. It tells the Session Transcript where each fill came
  * from: a fill from the file keeps the file and appends to it, a whole replay
@@ -34,6 +35,7 @@ export function withReplayLog(opts: {
   inner?: HistoryProvider;
   pageBytes: number;
   unstored: (sessionId: string) => boolean;
+  wholeReads?: "newest" | "all";
   onSource: (
     sessionId: string,
     source: FillSource,
@@ -46,12 +48,14 @@ export function withReplayLog(opts: {
   return {
     async fetch(sessionId) {
       if (fromFile(sessionId)) {
-        const newest = await files
-          .readTail(sessionId, {
-            maxLines: Number.MAX_SAFE_INTEGER,
-            maxBytes: opts.pageBytes,
-          })
-          .catch(() => null);
+        const newest = await (
+          opts.wholeReads === "all"
+            ? files.readAll(sessionId)
+            : files.readTail(sessionId, {
+                maxLines: Number.MAX_SAFE_INTEGER,
+                maxBytes: opts.pageBytes,
+              })
+        ).catch(() => null);
         if (newest && newest.lines.length > 0) {
           opts.onSource(sessionId, "file", newest.lines, !newest.atStart);
           return newest.lines.map((l) => l.line);
