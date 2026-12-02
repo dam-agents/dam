@@ -208,7 +208,8 @@ A change to one agent replaces only its own listener, which drains only its own 
 The whole set, its credentials and its leaf file source live in one Secret of 1 MiB; an owner past it is refused with that reason, and its agents go back to their own gateways as they do with the flag off.
 The refusal holds until what decides the owner's size changes (agents, grants, a credential value of another length, promoted hosts, Service addresses), so a refused owner is not re-rendered on every reconcile, nor when a connection only refreshes its token at the same length.
 It is also re-checked on the first reconcile after ten minutes, so an owner that would now fit is admitted without waiting for its agents to change.
-A refused render queues no reconcile of the owner's agents, and once no agent is left on a refused owner's gateway it is deleted once, not on every reconcile.
+A refused render queues no reconcile of the owner's agents.
+Once no agent is left on a refused owner's gateway it is deleted, and the deletes stop after a minute in which they find nothing, which outlasts a leaf issuance cert-manager had in flight.
 
 **Harness guard.** The mesh sees one principal for all of the owner's agents, so it cannot keep one agent off a sibling's harness paths.
 Each agent's listener sends the harness authority, by CONNECT or plain HTTP, into a guard that admits only that agent's own path prefix, normalizing the path and refusing escaped slashes first, and refuses anything else with a 403.

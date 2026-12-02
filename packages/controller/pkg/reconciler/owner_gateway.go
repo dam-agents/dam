@@ -477,9 +477,10 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		}
 	}
 	if len(onIt) == 0 && !r.ownerGatewayOn(owner) {
-		// UNIT_BOUNDARY_DESCRIPTION: removed once, then remembered until this owner's gateway is applied again below or an agent of the owner is deleted: a refused owner with no agent on its owner gateway came here on every reconcile of every one of its agents and sent the same nine deletes, each answered Not Found. Only this function and nothing else writes the owner gateway's objects, and the mark lives as long as the controller's leadership, so a restart removes them once more.
-		if _, gone := r.ownerGatewayGone.Load(owner); !gone && r.deleteOwnerGateway(ctx, owner) {
-			r.ownerGatewayGone.Store(owner, struct{}{})
+		// UNIT_BOUNDARY_DESCRIPTION: a refused owner with no agent on its owner gateway comes here on every reconcile of every one of its agents, so the nine deletes stop once they have found nothing for a quiet period, until this owner's gateway is applied again below or an agent of the owner is deleted.
+		if now := r.clockNow(); !gatewayDeletesSettled(&r.ownerGatewayGone, owner, now) {
+			found, complete := r.deleteOwnerGateway(ctx, owner)
+			recordGatewayDeletes(&r.ownerGatewayGone, owner, found, complete, now)
 		}
 		return nil, nil
 	}
@@ -696,14 +697,17 @@ func (r *AgentReconciler) settleLegacyOwnerGatewayFiles(ctx context.Context, nam
 		return nil
 	}
 	if legacy.files == nil {
-		// UNIT_BOUNDARY_DESCRIPTION: nothing is left to write, so this render only asks whether the two objects are still there
-		if err := r.deleteLegacyOwnerGatewayFiles(ctx, name); err != nil {
-			return err
+		// UNIT_BOUNDARY_DESCRIPTION: nothing is left to write, so this render only asks whether the two objects are still there. Once both deletes are confirmed the gateway is marked and they are not sent again on every render; whether the layout is in use is still read on every render, since an old ReplicaSet can bring back a pod of that layout, and the write that follows clears the mark.
+		if _, gone := r.legacyOwnerGatewayFilesGone.Load(name); !gone {
+			if err := r.deleteLegacyOwnerGatewayFiles(ctx, name); err != nil {
+				return err
+			}
+			r.legacyOwnerGatewayFilesGone.Store(name, struct{}{})
 		}
 		r.forgetLegacyOwnerGatewayRevisions(members, nil)
-		r.legacyOwnerGatewayFilesGone.Store(name, struct{}{})
 		return nil
 	}
+	r.legacyOwnerGatewayFilesGone.Delete(name)
 	if err := r.applyConfigMap(ctx, ownerGatewayLegacyConfigMap(legacy.files, legacyKeys)); err != nil {
 		return err
 	}
@@ -728,10 +732,6 @@ func (r *AgentReconciler) forgetLegacyOwnerGatewayRevisions(members []string, re
 
 // UNIT_BOUNDARY_DESCRIPTION: what an upgraded owner's previous layout is written with, or nothing when no pod or Deployment of that layout is left to read it: two objects split out of this render, the ConfigMap of files and the Secret of credentials, each at the root that layout mounted. A pod of that layout mounts the credentials in a Secret of their own under the old root, so the files it reads must name that root; a file naming the new one would fail a provider that worked before the upgrade. One read of the Deployment and one of its pods, and a read that fails keeps them, since a pod that still mounts them cannot be replaced if they go.
 func (r *AgentReconciler) legacyOwnerGatewayRender(ctx context.Context, owner, name string, legacyNames []string, render func([]string, string) (ownerRender, error)) (*ownerRender, []string, error) {
-	if _, gone := r.legacyOwnerGatewayFilesGone.Load(name); gone {
-		// UNIT_BOUNDARY_DESCRIPTION: once both objects are confirmed gone there is nothing to conclude, so neither the read of the layout nor the two deletes are repeated on every render of every owner. This controller never writes a pod of that layout again, and the mark lives as long as the controller's leadership, so a restart checks once more.
-		return nil, nil, nil
-	}
 	if name == "" || !r.legacyOwnerGatewayInUse(ctx, owner, name) {
 		// UNIT_BOUNDARY_DESCRIPTION: nothing of the previous layout is left, so this render decides only whether its two objects are still there, and removes them
 		return &ownerRender{}, nil, nil
@@ -806,11 +806,11 @@ func mountsLegacyOwnerGatewayFiles(spec corev1.PodSpec, name string) bool {
 	return false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each. It answers whether every one of them is confirmed gone, so a delete that failed is tried again.
-func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) bool {
+// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
+func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) (found, complete bool) {
 	name, ns := ownerGatewayName(r.config.ReleaseName, owner), r.config.Namespace
 	r.ownerGatewayOffers.Delete(owner)
-	removed := true
+	complete = true
 	opts := metav1.DeleteOptions{}
 	for _, del := range []func() error{
 		func() error { return r.client.AppsV1().Deployments(ns).Delete(ctx, name, opts) },
@@ -825,16 +825,39 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-egress", opts)
 		},
 	} {
-		if err := del(); err != nil && !k8serrors.IsNotFound(err) {
+		switch err := del(); {
+		case err == nil:
+			found = true
+		case !k8serrors.IsNotFound(err):
 			slog.Warn("removing an owner gateway", "owner", owner, "error", err)
-			removed = false
+			complete = false
 		}
 	}
 	if err := r.deleteLegacyOwnerGatewayFiles(ctx, name); err != nil {
 		slog.Warn("removing the files of an owner gateway's previous layout", "gateway", name, "error", err)
-		removed = false
+		complete = false
 	}
-	return removed
+	return found, complete
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how long a gateway's deletes must find nothing before they stop. A delete does not stop an issuance cert-manager already started, and that issuance writes the leaf Secret back after the delete; one in flight finishes in seconds, so deletes that keep finding nothing for this long have outlived it.
+const gatewayDeletesQuiet = time.Minute
+
+// UNIT_BOUNDARY_DESCRIPTION: records one pass of a gateway's deletes against its key: the time it last found something, so the quiet period starts again. A pass that could not confirm every delete forgets the key, so the next one sends them all again.
+func recordGatewayDeletes(marks *sync.Map, key string, found, complete bool, now time.Time) {
+	switch {
+	case !complete:
+		marks.Delete(key)
+	case found:
+		marks.Store(key, now)
+	default:
+		marks.LoadOrStore(key, now)
+	}
+}
+
+func gatewayDeletesSettled(marks *sync.Map, key string, now time.Time) bool {
+	since, ok := marks.Load(key)
+	return ok && now.Sub(since.(time.Time)) >= gatewayDeletesQuiet
 }
 
 const (
@@ -900,12 +923,13 @@ func (r *AgentReconciler) onOwnerGateway(ctx context.Context, name string) (bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is how the api-server knows the agent. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile.
-// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so once all seven are confirmed gone the agent is marked and the deletes are not sent again. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart removes them once more.
+// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the seven deletes stop once they have found nothing for a quiet period. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
 func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
-	if _, gone := r.ownGatewayGone.Load(name); gone {
+	now := r.clockNow()
+	if gatewayDeletesSettled(&r.ownGatewayGone, name, now) {
 		return
 	}
-	removed := true
+	found, complete := false, true
 	ns, opts := r.config.Namespace, metav1.DeleteOptions{}
 	for _, del := range []func() error{
 		func() error { return r.client.AppsV1().StatefulSets(ns).Delete(ctx, GatewayName(name), opts) },
@@ -922,14 +946,15 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 		},
 		func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) },
 	} {
-		if err := del(); err != nil && !k8serrors.IsNotFound(err) {
+		switch err := del(); {
+		case err == nil:
+			found = true
+		case !k8serrors.IsNotFound(err):
 			slog.Warn("owner gateway: removing the agent's own gateway", "agent", name, "error", err)
-			removed = false
+			complete = false
 		}
 	}
-	if removed {
-		r.ownGatewayGone.Store(name, struct{}{})
-	}
+	recordGatewayDeletes(&r.ownGatewayGone, name, found, complete, now)
 }
 
 func retargetedGatewayService(svc *corev1.Service, owner string, slot int) *corev1.Service {

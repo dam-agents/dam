@@ -122,7 +122,7 @@ type AgentReconciler struct {
 	ownerGatewayBudget int
 	ownerProbeClient   *http.Client
 
-	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent), a refused owner's owner gateway (by owner) and an owner gateway's previous-layout files (by gateway name). Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
+	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as the time its deletes last found something, and an owner gateway's previous-layout files (by gateway name). Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
 	ownGatewayGone              sync.Map
 	ownerGatewayGone            sync.Map
 	legacyOwnerGatewayFilesGone sync.Map
