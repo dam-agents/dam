@@ -1,0 +1,124 @@
+{
+  "title": "How an agent is created and run",
+  "desc": "A person asks the api-server for an agent. The api-server writes the Agent to the Agent Store. The controller notices the change, creates the agent's gateway and asks the owner's runner for a machine. The runner boots the machine. The machine says hello to the api-server through its gateway, and the api-server then sends it its state and the person's prompts. An idle machine is put to sleep, and the same steps wake it.",
+  "zones": [
+    { "label": "Platform", "col": 1, "row": [0, 3] },
+    { "label": "Gateway pod", "col": 2, "row": 0 },
+    { "label": "Runner pod", "col": 2, "row": [1, 3] }
+  ],
+  "nodes": {
+    "you": {
+      "col": 0,
+      "row": 0,
+      "title": "You",
+      "text": "Browser, CLI or API key",
+      "external": true
+    },
+    "wakes": {
+      "col": 0,
+      "row": [1, 3],
+      "kind": "note",
+      "title": "An idle agent sleeps, and wakes on",
+      "items": [
+        { "text": "A prompt" },
+        { "text": "A Slack or Telegram message" },
+        { "text": "A schedule" },
+        { "text": "A call from another agent" }
+      ]
+    },
+    "api": {
+      "col": 1,
+      "row": [0, 1],
+      "kind": "control",
+      "title": "api-server",
+      "text": ["Checks who asks", "Records what the", "agent should be"],
+      "code": "packages/api-server-api/src/modules/agents/router.ts#create: manageAgentsProcedure"
+    },
+    "store": {
+      "col": 1,
+      "row": 2,
+      "kind": "control",
+      "title": "Agent Store",
+      "text": ["Custom resources,", "or Postgres rows"],
+      "code": "helm/values.yaml#authority: crd"
+    },
+    "controller": {
+      "col": 1,
+      "row": 3,
+      "kind": "control",
+      "title": "controller",
+      "text": ["Creates the gateway", "Asks for the machine"],
+      "code": "packages/controller/pkg/reconciler/agent_reconciler.go#func (r *AgentReconciler) Reconcile("
+    },
+    "gateway": {
+      "col": 2,
+      "row": 0,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "The machine's way out",
+      "code": "packages/controller/pkg/reconciler/gateway.go#func BuildGatewayStatefulSet("
+    },
+    "machine": {
+      "col": 2,
+      "row": 1,
+      "kind": "workspace",
+      "title": "Agent machine",
+      "text": "Runs the harness",
+      "code": "packages/agent-runtime"
+    },
+    "runner": {
+      "col": 2,
+      "row": 3,
+      "kind": "workspace",
+      "title": "vm-runner",
+      "text": "One per owner",
+      "code": "packages/vm-runner/src/http.rs#pub fn router("
+    }
+  },
+  "edges": [
+    {
+      "from": "you",
+      "to": "api",
+      "step": 1,
+      "label": "create",
+      "code": "packages/api-server/src/apps/api-server/admission/auth.ts#export function createAuth"
+    },
+    { "from": "api", "to": "store", "step": 2, "label": "writes the Agent" },
+    { "from": "store", "to": "controller", "step": 3, "label": "change" },
+    {
+      "from": "controller",
+      "to": "runner",
+      "step": 4,
+      "label": "machine API",
+      "code": "packages/controller/pkg/vmrunner/client.go#func (c *Client) Ensure("
+    },
+    { "from": "runner", "to": "machine", "step": 5, "label": "boots" },
+    {
+      "from": "machine",
+      "to": "gateway",
+      "step": 6,
+      "label": "hello",
+      "offset": 30,
+      "code": "packages/controller/pkg/reconciler/vm_agent.go#gatewayIP + \"/32\""
+    },
+    {
+      "from": "gateway",
+      "to": "api",
+      "label": "hello",
+      "code": "packages/agent-runtime/src/modules/runtime-channel/compose.ts#harnessClient.runtime.v1.hello.mutate"
+    },
+    {
+      "from": "api",
+      "to": "machine",
+      "step": 7,
+      "both": true,
+      "label": "state, chat",
+      "code": "packages/api-server/src/apps/api-server/agent-proxies/acp-relay.ts#export function createAcpRelay("
+    }
+  ],
+  "legend": [
+    { "kind": "control", "label": "Platform services" },
+    { "kind": "boundary", "label": "Credential boundary" },
+    { "kind": "workspace", "label": "Agent workspace" }
+  ]
+}

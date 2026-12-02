@@ -305,6 +305,33 @@ export function useApprovalActions(
     },
   ];
 
+  const slackPostActions: ApprovalAction[] = [
+    {
+      id: "allow-once",
+      label: "Post",
+      icon: Checkmark,
+      danger: false,
+      disabled: inflight || !live,
+      tooltip: live
+        ? "Post this message there once, as the agent. A later post there asks again."
+        : "The request ended, so nothing is posted",
+      resolvedLabel: "Posted",
+      run: () => direct(() => each(approveOnce.mutateAsync)),
+    },
+    {
+      id: "dismiss",
+      label: "Don't post",
+      icon: Close,
+      danger: true,
+      disabled: inflight || !live,
+      tooltip: live
+        ? "Drop this message. Nothing is posted."
+        : "The request ended, so there is nothing to refuse",
+      resolvedLabel: "Not posted",
+      run: () => direct(() => each(dismiss.mutateAsync)),
+    },
+  ];
+
   const childRequest =
     row.payload.kind === "egress_proposal" && row.payload.forAgentId
       ? row.payload
@@ -387,6 +414,7 @@ export function useApprovalActions(
     )
     .with("web_search", () => webSearchActions)
     .with("mcp_tool_call", () => mcpToolCallActions)
+    .with("slack_post", () => slackPostActions)
     .with("ext_authz", "acp_native", () => egressActions)
     .exhaustive()
     .filter((action) => offeredByAgent(row, action.id));
@@ -408,7 +436,9 @@ export function useApprovalActions(
           ? "The search already failed. Always allow lets the agent's later searches through."
           : row.status === "expired" && row.type === "mcp_tool_call"
             ? "The hold ended and the call was refused. The agent's next call asks again."
-            : null,
+            : row.status === "expired" && row.type === "slack_post"
+              ? "Nobody answered in time, so the message was not posted."
+              : null,
     openSettings: () => openAgentSettings(row.agentId, "network"),
   };
 }

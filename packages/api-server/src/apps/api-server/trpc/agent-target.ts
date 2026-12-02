@@ -16,6 +16,7 @@ const APPROVAL_NEEDS: Record<ApprovalType, AgentPermission | null> = {
   egress_proposal: "egressRules",
   web_search: "egressRules",
   mcp_tool_call: "egressRules",
+  slack_post: "channels",
   spend_limit: null,
 };
 
