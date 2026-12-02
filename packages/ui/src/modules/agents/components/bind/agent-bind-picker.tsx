@@ -10,6 +10,7 @@ import type { SharedChannel } from "../../../sandboxes/lib/shared-channels.js";
 import { useActiveScheduleCounts } from "../../hooks/use-active-schedule-counts.js";
 import { useBindSharingConfirm } from "../../hooks/use-bind-sharing-confirm.js";
 import { useInlineAgentCreate } from "../../hooks/use-inline-agent-create.js";
+import { BindModeChoice, type BindModeCopy } from "./bind-mode-choice.js";
 import { type BindMessenger, BindPage } from "./bind-page.js";
 import { withCommandChips } from "./command-chip.js";
 import { PickerFooter } from "./picker-footer.js";
@@ -25,13 +26,15 @@ export interface BindPickerCopy {
   consent: string;
   action: string;
   audience: SharedChannel | null;
+  pickedAction?: (agentName: string) => string;
+  modes?: (agentName: string | null) => BindModeCopy;
 }
 
 interface Props {
   copy: BindPickerCopy;
   error: { title: string; hint: string } | null;
   pending: boolean;
-  onPick: (agent: AgentView) => void;
+  onPick: (agent: AgentView, postOnly: boolean) => void;
   onAgentCreated: () => void;
 }
 
@@ -46,6 +49,7 @@ export function AgentBindPicker({
     useInlineAgentCreate();
   const [query, setQuery] = useState("");
   const [pickedId, setPickedId] = useState<string | null>(null);
+  const [postOnlyPicked, setPostOnly] = useState(false);
   const scheduleCounts = useActiveScheduleCounts();
 
   const sections = useMemo(
@@ -55,13 +59,21 @@ export function AgentBindPicker({
   const selected = displayedAgents.find((a) => a.id === pickedId) ?? null;
   const bindConfirm = useBindSharingConfirm(selected);
   const whisper = copy.messenger === "slack" && selected?.whisper === true;
-  const sharing = bindConfirm.body(copy.audience, whisper);
+  const postOnly = copy.modes !== undefined && postOnlyPicked;
+  const sharing = postOnly ? null : bindConfirm.body(copy.audience, whisper);
+  const action =
+    selected && copy.pickedAction
+      ? copy.pickedAction(selected.name)
+      : copy.action;
 
   const confirmPick = async () => {
     if (!selected) return;
-    if (!(await bindConfirm.confirm(copy.audience, copy.action, whisper)))
+    if (
+      !postOnly &&
+      !(await bindConfirm.confirm(copy.audience, action, whisper))
+    )
       return;
-    onPick(selected);
+    onPick(selected, postOnly);
   };
 
   const createAgent = async () => {
@@ -118,7 +130,17 @@ export function AgentBindPicker({
       subtitle={copy.subtitle}
       footer={
         <PickerFooter
-          consent={copy.consent}
+          consent={postOnly ? "" : copy.consent}
+          choice={
+            copy.modes && (
+              <BindModeChoice
+                copy={copy.modes(selected?.name ?? null)}
+                postOnly={postOnly}
+                onChange={setPostOnly}
+                disabled={pending}
+              />
+            )
+          }
           notice={
             bindConfirm.dismissed &&
             sharing && (
@@ -127,7 +149,7 @@ export function AgentBindPicker({
               </ConnectionAudienceNotice>
             )
           }
-          action={copy.action}
+          action={action}
           enabled={selected !== null}
           pending={pending}
           onConfirm={() => void confirmPick()}

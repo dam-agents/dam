@@ -73,7 +73,10 @@ export interface SlackMessageEditedEvent {
   files?: SlackImageFile[];
 }
 
-export type SlackAck = (response?: { text: string }) => Promise<void>;
+export type SlackAck = (response?: {
+  text: string;
+  blocks?: SlackBlock[];
+}) => Promise<void>;
 
 export type SlackRespond = (
   text: string,

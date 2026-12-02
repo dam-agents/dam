@@ -28,6 +28,7 @@ configureLogger({ level: "error", write: () => {} });
 function harness(opts: {
   boundChannelId: string | null;
   extraBoundChannelIds?: string[];
+  postOnlyChannelIds?: string[];
   channels?: FakeSlackChannel[];
   gatewayDown?: boolean;
   workspace?: string;
@@ -54,9 +55,16 @@ function harness(opts: {
     resolveSlackBindings: async () => [],
     resolveSlackChannelsByInstance: async () =>
       opts.boundChannelId
-        ? [opts.boundChannelId, ...(opts.extraBoundChannelIds ?? [])].map(
-            (id) => ({ id, teamId: opts.workspace ?? "" }),
-          )
+        ? [
+            ...[opts.boundChannelId, ...(opts.extraBoundChannelIds ?? [])].map(
+              (id) => ({ id, teamId: opts.workspace ?? "" }),
+            ),
+            ...(opts.postOnlyChannelIds ?? []).map((id) => ({
+              id,
+              teamId: opts.workspace ?? "",
+              postOnly: true as const,
+            })),
+          ]
         : [],
   };
   const agents = {
@@ -752,6 +760,170 @@ describe("slack outbound — reach is the bound conversations (#6780)", () => {
       ok: true,
     });
     expect(h.messages()).toMatchObject([{ channel: BOUND }]);
+  });
+});
+
+describe("slack outbound — one approved post outside the bound conversations (#6782)", () => {
+  /**
+   * TEST_SCENARIO: The agent's own post names a channel it is not connected
+   * to. Nothing is posted. Where the bot is a member, the refusal names the
+   * channel so the caller can ask the owner to approve this one post; where
+   * the bot is not a member, no approval could ever be sent, so none is
+   * offered.
+   */
+  it("does not post, and offers an approval only where the bot is a member", async () => {
+    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    expect(
+      await h.post("release is out", {
+        byAgent: true,
+        conversationId: "C-GENERAL",
+      }),
+    ).toMatchObject({
+      error: expect.stringContaining("not a conversation you are connected to"),
+      outside: { conversationId: "C-GENERAL", label: "#general" },
+    });
+    const notMember = await h.post("release is out", {
+      byAgent: true,
+      conversationId: "C-STAFF",
+    });
+    expect(notMember).toMatchObject({
+      error: expect.stringContaining("invite it to the channel first"),
+    });
+    expect(notMember).not.toHaveProperty("outside");
+    expect(h.gw.readOutbound()).toHaveLength(0);
+  });
+
+  /**
+   * TEST_SCENARIO: The owner approved the post, so the platform sends it into
+   * the unconnected channel. The message says the agent is not connected
+   * there and that its owner approved this one post, so the people in the
+   * channel can tell why it appeared.
+   */
+  it("posts an approved message there, with a line that says the owner approved it", async () => {
+    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    expect(
+      await h.post("release is out", {
+        approvedOutside: { conversationId: "C-GENERAL", teamId: "" },
+      }),
+    ).toMatchObject({ ok: true, conversationId: "C-GENERAL" });
+    const [message] = h.messages();
+    expect(message).toMatchObject({ channel: "C-GENERAL" });
+    expect(JSON.stringify(message)).toContain("release is out");
+    expect(JSON.stringify(message)).toContain(
+      "Its owner approved this one post",
+    );
+  });
+});
+
+describe("slack outbound — a refused post never lands somewhere else (#6782)", () => {
+  /**
+   * TEST_SCENARIO: The incident behind #6780, with the new approval path.
+   * Slack refuses the digest in the agent's own channel. The agent then tries
+   * the same text in another bound channel and in a channel it is not
+   * connected to. Neither gets it, and no approval is offered for the
+   * unconnected one: a pending approval there would hold the text back from
+   * its own channel. The same text into its own channel is still allowed.
+   */
+  it("refuses the same text in a bound and in an unconnected channel after Slack refused it", async () => {
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: [
+        ...workspace,
+        { id: "C-ALERTS", name: "alerts", botIsMember: true },
+      ],
+    });
+    const send = h.gw.postMessage;
+    h.gw.postMessage = async () => {
+      throw Object.assign(new Error("An API error occurred: not_in_channel"), {
+        data: { error: "not_in_channel" },
+      });
+    };
+    expect(
+      await h.post("daily digest", { byAgent: true, conversationId: BOUND }),
+    ).toMatchObject({ refused: "not_in_channel" });
+    h.gw.postMessage = send;
+
+    for (const conversationId of ["C-ALERTS", "C-GENERAL"]) {
+      const result = await h.post("daily digest", {
+        byAgent: true,
+        conversationId,
+      });
+      expect(result).toMatchObject({
+        error: expect.stringContaining(`was meant for ${BOUND}`),
+      });
+      expect(result).not.toHaveProperty("outside");
+    }
+    expect(h.messages()).toEqual([]);
+
+    expect(
+      await h.post("daily digest", { byAgent: true, conversationId: BOUND }),
+    ).toMatchObject({ ok: true, conversationId: BOUND });
+  });
+});
+
+describe("slack outbound — a post-only conversation (#6782)", () => {
+  const ANNOUNCE = "C-GENERAL";
+
+  /**
+   * TEST_SCENARIO: An agent with a home channel and a post-only channel. A
+   * post that names no chat goes home, never to the post-only channel, so an
+   * unattended run does not announce by accident; the post-only channel
+   * takes a post that names it, and the agent's list marks it.
+   */
+  it("is never the default target, and takes a post that names it", async () => {
+    const h = harness({
+      boundChannelId: BOUND,
+      postOnlyChannelIds: [ANNOUNCE],
+      channels: workspace,
+    });
+    expect(await h.post("digest", { byAgent: true })).toMatchObject({
+      ok: true,
+      conversationId: BOUND,
+    });
+    expect(
+      await h.post("we shipped", { byAgent: true, conversationId: ANNOUNCE }),
+    ).toMatchObject({ ok: true, conversationId: ANNOUNCE });
+    expect(await h.list()).toEqual([
+      { id: BOUND, title: "#agent-home" },
+      { id: ANNOUNCE, title: "#general (post-only: post and edit_post)" },
+    ]);
+  });
+
+  /**
+   * TEST_SCENARIO: Nobody in a post-only channel can reach the agent, so the
+   * agent does not take part there either: a reply, a reaction and a thread
+   * are refused, and nothing goes out.
+   */
+  it("refuses a reply, a reaction and a thread there", async () => {
+    const h = harness({
+      boundChannelId: BOUND,
+      postOnlyChannelIds: [ANNOUNCE],
+      channels: workspace,
+    });
+    await h.worker.start("agent-1");
+    const refusals = [
+      await h.worker.reply("agent-1", {
+        text: "thanks",
+        threadTs: "1700000000.000100",
+        conversationId: ANNOUNCE,
+      }),
+      await h.worker.react("agent-1", {
+        emoji: "eyes",
+        messageTs: "1700000000.000100",
+        conversationId: ANNOUNCE,
+      }),
+      await h.worker.startThread("agent-1", {
+        sessionId: "s-1",
+        conversationId: ANNOUNCE,
+        text: "who is in?",
+      }),
+    ];
+    for (const refusal of refusals)
+      expect(refusal).toMatchObject({
+        error: expect.stringContaining("is a post-only conversation"),
+      });
+    expect(h.gw.readOutbound()).toHaveLength(0);
   });
 });
 

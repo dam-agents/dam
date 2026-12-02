@@ -8,15 +8,6 @@ So we build real walls around it, and we never assume good behaviour.
 
 ## Layers of defense
 
-```mermaid
-flowchart LR
-  L1["<b>Identity</b><br/>SPIFFE cert via Istio mesh"]
-  L2["<b>Boundary</b><br/>Agent isolated in its own microVM"]
-  L3["<b>Network</b><br/>NetworkPolicy + AuthorizationPolicy"]
-  L4["<b>Credentials</b><br/>Injected on egress"]
-  L1 ~~~ L2 ~~~ L3 ~~~ L4
-```
-
 - **Identity.** Some calls go *back into* the platform on the agent's behalf — the gateway pod talks to the api-server's harness (the channel the agent's LLM uses) and to a per-instance `ext-authz` service that approves outgoing requests.
   The harness has to be authorized: only the gateway from the matching instance is allowed in.
   Istio's identity service (`istiod`) gives each gateway pod a digital ID card — a SPIFFE certificate, signed by the cluster and impossible to forge.
@@ -56,23 +47,10 @@ See [security-model § Execution](security-model.md#execution) for the longer fr
 Every hop between platform pods carries a SPIFFE ID stamped by `istiod`.
 The harness door checks it per instance; the `ext-authz` door checks only that the caller is in the agent namespace.
 
-```mermaid
-flowchart LR
-  subgraph pair[Instance pair]
-    direction LR
-    agent["agent microVM<br/>on the owner's runner"]
-    gw["gateway pod<br/>Envoy"]
-  end
-
-  api[api-server]
-  owner[owner approvals]
-  ext[external services]
-
-  agent -->|every connection| gw
-  gw <-->|"ext-authz Check<br/>allow · deny · hold"| api
-  api <-.->|HITL hold-open| owner
-  gw -->|"egress on allow<br/>(credential injected if configured)"| ext
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/credential-injection.dark.svg">
+  <img src="../diagrams/credential-injection.light.svg" alt="A request leaves the machine with a placeholder; the gateway ends its TLS, asks the api-server whether it may go, adds the real credential from the Secret mounted on the gateway pod, and forwards it">
+</picture>
 
 An AuthorizationPolicy sits at the harness path on the api-server.
 It only admits the gateway whose SPIFFE ID belongs to the right instance, so one instance can never call another instance's harness — the address resolves, but the call never lands.

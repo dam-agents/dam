@@ -1,0 +1,55 @@
+{
+  "title": "A hand-off: a new runner release takes over running machines",
+  "desc": "The controller names a new runner release to the runner over its machine API. The runner records the name for the pod's loader. The loader checks that the release loads in this pod, then asks the old runner to close while leaving every machine running. The loader starts the new release, whose runner adopts the running machines. The controller waits until every machine that was ready is ready again before it names the release to the next owner. A release that exits within a minute is held as failed, and the loader goes back to the release it replaced.",
+  "numbered": true,
+  "participants": [
+    {
+      "id": "controller",
+      "title": "controller",
+      "kind": "control",
+      "code": "packages/controller/pkg/reconciler/vm_runner_release.go#func (r *AgentReconciler) applyRunnerRelease("
+    },
+    {
+      "id": "old",
+      "title": "old runner",
+      "kind": "workspace",
+      "code": "packages/vm-runner/src/server.rs#pub async fn hand_off("
+    },
+    {
+      "id": "loader",
+      "title": "loader",
+      "kind": "workspace",
+      "code": "packages/vm-runner/src/bin/vm-runner-loader.rs#async fn hand_off("
+    },
+    {
+      "id": "new",
+      "title": "new runner",
+      "kind": "workspace",
+      "code": "packages/vm-runner/src/main.rs"
+    },
+    {
+      "id": "vmm",
+      "title": "machines",
+      "kind": "workspace",
+      "code": "packages/vm-runner/src/runtime.rs"
+    }
+  ],
+  "messages": [
+    { "from": "controller", "to": "old", "label": "names the release" },
+    { "from": "old", "to": "loader", "label": "writes the name" },
+    { "from": "loader", "to": "loader", "label": "does it load here?" },
+    { "from": "loader", "to": "old", "label": "close, keep machines" },
+    { "from": "old", "to": "loader", "label": "exits", "dashed": true },
+    { "from": "loader", "to": "new", "label": "starts the release" },
+    { "from": "new", "to": "vmm", "label": "adopts each machine" },
+    { "from": "controller", "to": "new", "label": "waits for ready machines" },
+    {
+      "frame": [
+        {
+          "label": "exits within a minute",
+          "messages": [{ "from": "loader", "to": "old", "label": "restarts the old release" }]
+        }
+      ]
+    }
+  ]
+}

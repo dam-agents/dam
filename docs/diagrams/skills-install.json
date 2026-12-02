@@ -1,0 +1,51 @@
+{
+  "title": "Installing a skill from a private source",
+  "desc": "The owner installs a skill. The api-server records the Installed Skill Ref and pushes the agent's desired state. The agent-runtime fetches the skill's archive through its gateway, which adds the owner's GitHub token, then writes the skill into every Skill Path and reports the state applied.",
+  "numbered": true,
+  "participants": [
+    { "id": "owner", "title": "Owner", "text": "Skills page", "external": true },
+    {
+      "id": "api",
+      "title": "api-server",
+      "text": "skills",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/skills/services/skills-service.ts#async install(input: SkillInstallInput)"
+    },
+    {
+      "id": "rt",
+      "title": "agent-runtime",
+      "text": "skill installer",
+      "kind": "workspace",
+      "code": "packages/agent-runtime/src/modules/runtime-channel/drivers/skill-install-plugin.ts"
+    },
+    {
+      "id": "gw",
+      "title": "gateway",
+      "kind": "boundary",
+      "code": "packages/controller/pkg/reconciler/gateway.go#func BuildGatewayStatefulSet("
+    },
+    { "id": "gh", "title": "GitHub", "external": true }
+  ],
+  "messages": [
+    { "from": "owner", "to": "api", "label": "install skill" },
+    { "from": "api", "to": "api", "label": "record the ref" },
+    {
+      "from": "api",
+      "to": "rt",
+      "label": "desired state",
+      "sub": "runtime channel",
+      "code": "packages/api-server/src/modules/runtime-delivery/infrastructure/agent-runtime-client.ts#async applyState("
+    },
+    { "from": "rt", "to": "gw", "label": "fetch archive", "sub": "placeholder" },
+    { "from": "gw", "to": "gh", "label": "fetch archive", "sub": "real token" },
+    { "from": "gh", "to": "gw", "label": "archive", "dashed": true },
+    { "from": "gw", "to": "rt", "label": "archive", "dashed": true },
+    { "from": "rt", "to": "rt", "label": "write every Skill Path" },
+    { "from": "rt", "to": "api", "label": "state applied", "dashed": true }
+  ],
+  "legend": [
+    { "kind": "control", "label": "Control plane" },
+    { "kind": "workspace", "label": "Agent workspace" },
+    { "kind": "boundary", "label": "Credential boundary" }
+  ]
+}

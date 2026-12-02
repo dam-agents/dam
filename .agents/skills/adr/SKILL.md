@@ -11,7 +11,7 @@ argument-hint: "[what you'd like to do]"
 
 Interpret `$ARGUMENTS` as natural language.
 
-ADRs are human-first; the agent-facing source of truth is the architecture docs.
+ADRs are human-first; for agents, the architecture docs are the source of truth for concepts and rules, and the code for the detail.
 Read `docs/adrs/` only to author or update an ADR: `docs/adrs/index.md` first, then only the records it points you to.
 Never read the log to understand the current system.
 

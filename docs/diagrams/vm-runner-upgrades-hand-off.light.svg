@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 939 468" width="939" height="468" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">A hand-off: a new runner release takes over running machines</title><desc id="d">The controller names a new runner release to the runner over its machine API. The runner records the name for the pod's loader. The loader checks that the release loads in this pod, then asks the old runner to close while leaving every machine running. The loader starts the new release, whose runner adopts the running machines. The controller waits until every machine that was ready is ready again before it names the release to the next owner. A release that exits within a minute is held as failed, and the loader goes back to the release it replaced.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="939" height="468" rx="14" fill="#f9f9f7"/>
+<path d="M87.45 68 V460" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M259.99 68 V460" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M463.14 68 V460" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M658.16 68 V460" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M850.85 68 V460" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="106.9" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="50" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">controller</text>
+<rect x="203.83" y="24" width="112.31" height="44" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="219.83" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">old runner</text>
+<rect x="422.77" y="24" width="80.74" height="44" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="438.77" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">loader</text>
+<rect x="598.39" y="24" width="119.53" height="44" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="614.39" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">new runner</text>
+<rect x="797.39" y="24" width="106.92" height="44" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="813.39" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">machines</text>
+<rect x="24" y="376" width="890.3" height="70" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="394" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">EXITS WITHIN A MINUTE</text>
+<path d="M87.45 108 H258.99" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="118.69" cy="96" r="9" fill="#52514e"/><text x="118.69" y="99.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">1</text>
+<text x="185.72" y="100" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">names the release</text>
+<path d="M259.99 142 H462.14" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="313.22" cy="130" r="9" fill="#52514e"/><text x="313.22" y="133.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">2</text>
+<text x="373.56" y="134" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">writes the name</text>
+<path d="M463.14 176 h30 v16 h-28" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="512.14" cy="180" r="9" fill="#52514e"/><text x="512.14" y="183.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">3</text>
+<text x="529.14" y="184" font-size="12" font-weight="600" fill="#0b0b0b">does it load here?</text>
+<path d="M463.14 226 H260.99" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="296.87" cy="214" r="9" fill="#52514e"/><text x="296.87" y="217.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">4</text>
+<text x="373.56" y="218" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">close, keep machines</text>
+<path d="M259.99 260 H462.14" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="344.89" cy="248" r="9" fill="#52514e"/><text x="344.89" y="251.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">5</text>
+<text x="373.56" y="252" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">exits</text>
+<path d="M463.14 294 H657.16" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="508.3" cy="282" r="9" fill="#52514e"/><text x="508.3" y="285.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">6</text>
+<text x="572.65" y="286" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">starts the release</text>
+<path d="M658.16 328 H849.85" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="690.48" cy="316" r="9" fill="#52514e"/><text x="690.48" y="319.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">7</text>
+<text x="766.5" y="320" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">adopts each machine</text>
+<path d="M87.45 362 H657.16" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="298.11" cy="350" r="9" fill="#52514e"/><text x="298.11" y="353.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">8</text>
+<text x="384.81" y="354" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">waits for ready machines</text>
+<path d="M463.14 426 H260.99" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="292.87" cy="414" r="9" fill="#52514e"/><text x="292.87" y="417.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">9</text>
+<text x="373.56" y="418" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">restarts the old release</text>
+</svg>

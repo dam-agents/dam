@@ -1,0 +1,151 @@
+{
+  "title": "How a model call finds its provider",
+  "desc": "The api-server sends each session's pair, settings and the agent's defaults to agent-runtime, which applies them to the harness. Every harness process calls the Model Router, which resolves the model in the Model Catalog and sends the call with the Connection's placeholder to the gateway. The gateway adds the real key and forwards the call to the provider.",
+  "zones": [
+    {
+      "label": "Platform",
+      "col": 0,
+      "row": [
+        0,
+        1
+      ]
+    },
+    {
+      "label": "Machine",
+      "col": [
+        1,
+        2
+      ],
+      "row": [
+        0,
+        1
+      ]
+    },
+    {
+      "label": "Gateway pod",
+      "col": 3,
+      "row": 1
+    }
+  ],
+  "nodes": {
+    "api": {
+      "col": 0,
+      "row": 0,
+      "kind": "control",
+      "title": "api-server",
+      "text": [
+        "Defaults",
+        "Config panel"
+      ],
+      "code": "packages/api-server/src/modules/harness-config/services/session-defaults-publisher.ts#export function createSessionDefaultsPublisher("
+    },
+    "runtime": {
+      "col": 1,
+      "row": 0,
+      "kind": "workspace",
+      "title": "agent-runtime",
+      "text": [
+        "Applies settings",
+        "Writes config"
+      ],
+      "code": "packages/agent-runtime/src/modules/runtime-channel/drivers/harness-config-plugin.ts#export function createHarnessConfigPlugin("
+    },
+    "catalog": {
+      "col": 2,
+      "row": 0,
+      "kind": "workspace",
+      "title": "Model Catalog",
+      "text": [
+        "Granted models"
+      ],
+      "code": "packages/agent-runtime/src/modules/model-catalog/services/model-catalog.ts#export function createModelCatalog("
+    },
+    "harness": {
+      "col": 1,
+      "row": 1,
+      "kind": "workspace",
+      "title": "harness",
+      "text": [
+        "Claude Code, Pi \u2026"
+      ],
+      "code": "packages/agent-runtime/src/server.ts#\"/usr/local/bin/harness-chat\""
+    },
+    "router": {
+      "col": 2,
+      "row": 1,
+      "kind": "workspace",
+      "title": "Model Router",
+      "text": [
+        "Picks a Connection"
+      ],
+      "code": "packages/agent-runtime/src/modules/model-router/services/model-router.ts#export function createModelRouter("
+    },
+    "gateway": {
+      "col": 3,
+      "row": 1,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "Adds the key",
+      "code": "packages/controller/pkg/reconciler/gateway.go#func BuildGatewayStatefulSet("
+    },
+    "provider": {
+      "col": 3,
+      "row": 0,
+      "title": "Provider",
+      "text": [
+        "LiteLLM, Bedrock \u2026"
+      ],
+      "external": true
+    }
+  },
+  "edges": [
+    {
+      "from": "api",
+      "to": "runtime",
+      "label": "settings",
+      "code": "packages/api-server/src/modules/harness-config/domain/session-defaults-event.ts"
+    },
+    {
+      "from": "runtime",
+      "to": "harness",
+      "label": "configures"
+    },
+    {
+      "from": "harness",
+      "to": "router",
+      "label": "model call"
+    },
+    {
+      "from": "router",
+      "to": "catalog",
+      "label": "resolves"
+    },
+    {
+      "from": "router",
+      "to": "gateway",
+      "label": "call",
+      "code": "packages/controller/pkg/reconciler/vm_agent.go#gatewayIP + \"/32\""
+    },
+    {
+      "from": "gateway",
+      "to": "provider",
+      "label": "real key",
+      "offset": 40,
+      "code": "packages/controller/pkg/reconciler/network_policy.go#func BuildGatewayEgressNetworkPolicy("
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "boundary",
+      "label": "Holds the owner's Secrets"
+    },
+    {
+      "kind": "workspace",
+      "label": "Runs for one owner, holds no credential"
+    }
+  ]
+}

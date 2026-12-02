@@ -586,6 +586,17 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       egressRuleWriter,
       webSearchRuleWriter: createWebSearchRuleWriter(db),
       wrapperFrameSender,
+      approvedPostSender: {
+        send: async ({ agentId, conversationId, teamId, text }) => {
+          const posted = await channelManager.postMessage(
+            agentId,
+            ChannelType.Slack,
+            text,
+            { approvedOutside: { conversationId, teamId } },
+          );
+          return "error" in posted ? { error: posted.error } : { ok: true };
+        },
+      },
       childEgressAnswered: recordEgressAnswerAdapter(db),
       childEgressSwitch: {
         turnOnForRootOf: async (driverId, decidedBy) => {
@@ -598,6 +609,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       db,
       controlOf: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
+      platformSearch: config.webSearchApiKey !== null,
       ownerSub: user.sub,
       actor: user.actingEditor ?? user.sub,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),

@@ -2,7 +2,11 @@ import type { ApprovalView } from "api-server-api";
 
 export function approvalGroupKey(approval: ApprovalView): string {
   const p = approval.payload;
-  if (p.kind === "web_search" || p.kind === "mcp_tool_call")
+  if (
+    p.kind === "web_search" ||
+    p.kind === "mcp_tool_call" ||
+    p.kind === "slack_post"
+  )
     return JSON.stringify([approval.agentId, approval.status, p.key]);
   if (p.kind === "egress_proposal" && p.forAgentId)
     return JSON.stringify([

@@ -1,10 +1,13 @@
 import type {
+  SlackBlock,
   SlackMessage,
   SlackMessageMetadata,
   SlackWorkspace,
 } from "./slack-gateway.js";
 
 const WHISPER_SESSION_METADATA = "agent_whisper_session";
+
+const WHISPER_OPEN_ACTION = "whisper:open";
 
 export interface WhisperSession {
   agentId: string;
@@ -57,5 +60,37 @@ export function parseWhisperSession(
       typeof originWorkspace === "string" ? originWorkspace : null,
     user,
     checksMembership: checksMembership === true,
+  };
+}
+
+export function whisperQuestionText(message: string): string {
+  const quoted = message
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  return `Your question:\n${quoted}`;
+}
+
+export function whisperOpenedReply(
+  agentName: string,
+  link: string | null,
+  note = "",
+): { text: string; blocks?: SlackBlock[] } {
+  const text = `Whisper with \`${agentName}\` opened in your DMs.${note}`;
+  if (!link) return { text };
+  return {
+    text,
+    blocks: [
+      {
+        type: "section",
+        text: { type: "mrkdwn", text },
+        accessory: {
+          type: "button",
+          action_id: WHISPER_OPEN_ACTION,
+          text: { type: "plain_text", text: "Open" },
+          url: link,
+        },
+      },
+    ],
   };
 }

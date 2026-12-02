@@ -17,6 +17,22 @@ import { createWorld, frames } from "./acp-world.js";
 
 const SESSION = "sess-forms";
 
+function toolCall(sessionId: string, toolCallId: string) {
+  return {
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "Ran 1 command",
+        status: "pending",
+      },
+    },
+  };
+}
+
 const BROKEN_REPLY = `Pick one:\n<a2ui-json>\n${JSON.stringify([
   {
     version: "v1.0",
@@ -104,6 +120,55 @@ describe("acp-runtime: chat form checks", () => {
 
     expect(fixes).toHaveLength(1);
     expect(fixes[0]).toContain('<chat-form-check attempt="1">');
+  });
+
+  /**
+   * TEST_SCENARIO: the agent wrote a valid form but ran a tool in the middle of
+   * it, so the chat shows each piece as text. Joined, the reply holds a whole
+   * block, and the check must still send it back; the same form written whole
+   * after the tool call passes.
+   */
+  it("should send back a form a tool call cuts into two text parts", () => {
+    const form = `Here:\n<a2ui-json>\n${JSON.stringify([
+      {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "note",
+          catalogId: A2UI_PLATFORM_CATALOG_ID,
+          components: [{ id: "root", component: "Text", text: "Hi" }],
+        },
+      },
+    ])}\n</a2ui-json>`;
+    const cutAt = form.indexOf("[{");
+    const text = (chunk: string) => frames.agentMessage(SESSION, chunk, "m-1");
+    const tool = toolCall(SESSION, "tc-1");
+    const answer = (updates: object[]) => {
+      const fixes: string[] = [];
+      const world = createWorld({
+        onChatFormFix: (_, fix) => fixes.push(fix),
+      });
+      const client = world.connect();
+      client.send(frames.newSession(1));
+      world.harness().replyTo("session/new", { sessionId: SESSION });
+      client.send(
+        frames.prompt(2, SESSION, `Set it up\n\n${chatFormCapabilities()}`),
+      );
+      for (const update of updates) world.harness().emit(update);
+      world.harness().replyTo("session/prompt", { stopReason: "end_turn" });
+      return fixes;
+    };
+
+    const split = answer([
+      text(form.slice(0, cutAt)),
+      tool,
+      text(form.slice(cutAt)),
+    ]);
+    const whole = answer([text("Let me look."), tool, text(form)]);
+
+    expect(split).toHaveLength(1);
+    expect(split[0]).toContain('<chat-form-check attempt="1">');
+    expect(split[0]).toContain("Block 0 is cut in two by a tool call");
+    expect(whole).toEqual([]);
   });
 
   /**

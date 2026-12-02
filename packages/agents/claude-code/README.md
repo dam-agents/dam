@@ -26,6 +26,9 @@ An agent with [web search control](../../../docs/architecture/web-search-control
 `managed-settings.json` holds a `PreToolUse` hook on `WebSearch` that allows the tool when `PLATFORM_WEB_SEARCH_CONTROL` is set, which the platform sets only for such an agent.
 With the variable unset the hook prints nothing, and Claude Code asks about a search as its permission mode says.
 
+On an install with a search key, such an agent searches through the platform's own `web_search` tool, and its gateway refuses the search that `WebSearch` sends.
+The platform then also sets `PLATFORM_WEB_SEARCH_TOOL`, and `harness-claude` and `harness-terminal` start Claude Code with `--disallowedTools WebSearch` ([`claude-web-search.sh`](rootfs/usr/local/lib/claude-web-search.sh)), so the model's tool list has one way to search.
+
 ## Session history
 
 [`harness-history-lib.mjs`](rootfs/usr/local/lib/harness-history-lib.mjs) is the image's session-history provider: it turns a session's transcript into the frames the runtime replays, without starting the CLI.
@@ -44,7 +47,7 @@ The windowed read skips them unread, and transcripts written by 2.1.303 keep the
 
 [`sync-claude-settings.mjs`](rootfs/usr/local/lib/sync-claude-settings.mjs) writes the platform's own keys into `~/.claude/settings.json`: the `OTEL_*` telemetry variables of the rail the agent was given, and the `report-background-work.mjs` entry it owns in `hooks.Stop` and `hooks.SubagentStop`.
 It runs in the ACP adapter's node before the adapter's first line, and once more before a web terminal's `claude`, and it touches no key it does not own.
-That file has more than one writer — this sync, agent-runtime's harness-config driver, and a starter kit's own install — so this sync and the runtime both take `~/.claude/settings.json.lock` across their whole read-modify-write and rename a temporary file of their own into place ([the write rule](../../../docs/architecture/runtime-delivery.md#writing-a-file)); a kit's install and Claude Code itself take no lock and can still lose a change to each other or to one of these two.
+That file has more than one writer — this sync, agent-runtime's harness-config driver, and a starter kit's own install — so this sync and the runtime both take `~/.claude/settings.json.lock` across their whole read-modify-write and rename a temporary file of their own into place ([the write rule](../../../docs/architecture/runtime-delivery.md#the-agent-side)); a kit's install and Claude Code itself take no lock and can still lose a change to each other or to one of these two.
 A file the sync cannot read or parse is kept byte for byte and named on stderr, and only a missing file starts from `{}`.
 
 ## Agent instructions

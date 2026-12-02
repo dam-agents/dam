@@ -7,7 +7,6 @@ import {
 import { TRPCClientError } from "@trpc/client";
 import type { DirListResult, HomeVolume } from "agent-runtime-api";
 
-import { api } from "../../../api.js";
 import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
 import { agentTrpc, agentTrpcHttp } from "../../agents/agent-trpc.js";
@@ -19,6 +18,11 @@ import {
 import { MESSAGE_UPLOAD_ROOT } from "../lib/upload-path.js";
 import { DEFAULT_EXPANDED_DIRS } from "../store.js";
 import { fileKeys } from "./keys.js";
+import {
+  uploadFile,
+  type UploadFileClient,
+  type UploadFileInput,
+} from "./upload-file.js";
 
 const COMPAT_POLL_MS = 5_000;
 
@@ -234,7 +238,15 @@ export function useFileDeleteMutation(agentId: string | null) {
   });
 }
 
-export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+export { MAX_UPLOAD_BYTES } from "./upload-file.js";
+
+function uploadClient(agentId: string): UploadFileClient {
+  return {
+    freeBytes: async () =>
+      (await clientFor(agentId).files.volume.query())?.freeBytes ?? null,
+    relayUpload: (input) => clientFor(agentId).files.upload.mutate(input),
+  };
+}
 
 function sanitizeSegment(s: string): string {
   return s.replace(/[^A-Za-z0-9._\-]+/g, "_").replace(/^\.+/, "") || "file";
@@ -243,33 +255,40 @@ function sanitizeSegment(s: string): string {
 export async function uploadMessageAttachment(
   agentId: string,
   sessionId: string,
-  attachment: { name: string; data: string; mimeType: string },
+  attachment: { name: string; file: File },
 ): Promise<{ absolutePath: string; relPath: string }> {
-  const trpc = clientFor(agentId);
   const sid = sanitizeSegment(sessionId);
   const safeName = sanitizeSegment(attachment.name || "file");
   const unique = crypto.randomUUID().slice(0, 8);
   const relPath = `${MESSAGE_UPLOAD_ROOT}/${sid}/${unique}-${safeName}`;
-  const res = await trpc.files.upload.mutate({
-    path: relPath,
-    contentBase64: attachment.data,
-    contentType: attachment.mimeType,
-    overwrite: true,
+  const res = await uploadFile(
+    agentId,
+    { path: relPath, file: attachment.file, overwrite: true },
+    uploadClient(agentId),
+  );
+  return { absolutePath: res.absolutePath, relPath };
+}
+
+export async function workspaceFileExists(
+  agentId: string,
+  path: string,
+): Promise<boolean> {
+  const slash = path.lastIndexOf("/");
+  const dir = slash >= 0 ? path.slice(0, slash) : "";
+  const name = path.slice(slash + 1);
+  const { results } = await clientFor(agentId).files.listDirs.query({
+    paths: [dir],
   });
-  const absolutePath = res.absolutePath ?? `/home/agent/${relPath}`;
-  return { absolutePath, relPath };
+  const listing = results[0];
+  return listing?.ok === true && listing.entries.some((e) => e.name === name);
 }
 
 export function useFileUploadMutation(agentId: string | null) {
   const qc = useQueryClient();
   return useMutation({
     meta: { suppressErrorToast: true },
-    mutationFn: (input: {
-      path: string;
-      contentBase64: string;
-      contentType?: string;
-      overwrite?: boolean;
-    }) => api.files.upload.mutate({ agentId: agentId!, ...input }),
+    mutationFn: (input: UploadFileInput) =>
+      uploadFile(agentId!, input, uploadClient(agentId!)),
     onSuccess: (_data, vars) => {
       if (agentId) invalidateFiles(qc, agentId, vars.path);
     },
