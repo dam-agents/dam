@@ -62,6 +62,15 @@ spec:
         istio.io/dataplane-mode: none
     spec:
       enableServiceLinks: false
+      {{- /*
+      Replacing a pod frees its slot before the new one is scheduled. On a
+      node at its pod limit, a Pending runner pod (priority 1000) took that
+      slot, the new stager could neither be placed nor preempt, and Helm's
+      wait on this DaemonSet failed the upgrade. The image cache's class
+      places the new pod ahead of any Pending runner, and lets it preempt the
+      lowest-priority pod on the node when the slot is gone anyway.
+      */}}
+      priorityClassName: system-node-critical
       {{- include "platform.imagePullSecrets" . | nindent 6 }}
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
