@@ -94,7 +94,6 @@ import type {
   ChannelReaction,
   ChannelReply,
   PostEdit,
-  ChannelSendResult,
   ChannelUser,
   ChannelWorker,
   MessageLinkQuery,
@@ -219,13 +218,11 @@ import type {
 import {
   createTurnPresenter,
   renderAssistantBlocks,
-  type TurnPresenter,
 } from "./slack-turn-presenter.js";
 import { escapeMrkdwn, markdownToSections } from "./slack-mrkdwn.js";
 import { slackBlocksRefusal } from "./slack-refused-blocks.js";
 import {
   agentActionOf,
-  channelBlockInteractive,
   channelFieldValue,
   channelFieldValues,
   channelBlocksText,
@@ -328,6 +325,8 @@ import {
 } from "../domain/thread-supersede.js";
 import {
   parseWhisperSession,
+  whisperOpenedReply,
+  whisperQuestionText,
   whisperSessionMetadata,
   type WhisperSession,
 } from "./slack-whisper.js";
@@ -419,19 +418,9 @@ interface CommandReply {
   receivedAt: number;
 }
 
-const SILENT_PRESENTER: TurnPresenter = {
-  onUpdate() {},
-  setThinking() {},
-  setWaking() {},
-  async clearStatus() {},
-};
-
-let whisperSequence = 0;
-
-function whisperTs(): string {
-  const now = Date.now();
-  const micros = (now % 1000) * 1000 + (whisperSequence++ % 1000);
-  return `${Math.floor(now / 1000)}.${String(micros).padStart(6, "0")}`;
+interface CommandAnswer {
+  text: string;
+  blocks?: SlackBlock[];
 }
 
 const WHISPER_ROOT_TTL_MS = 10 * 60_000;
@@ -3740,73 +3729,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return true;
   }
 
-  async function replyToWhisper(
-    gw: SlackGateway,
-    instanceName: string,
-    turn: TurnRef,
-    whisper: SlackTurnWhisper,
-    args: ChannelReply,
-  ): Promise<ChannelSendResult> {
-    if (args.attachment)
-      return {
-        error:
-          "A whisper's answer is shown only to the person who whispered, and " +
-          "Slack cannot attach a file to that. Describe the file in your " +
-          "reply, or ask them whether to post it where others can see it.",
-      };
-    if (args.alsoSendToChannel)
-      return {
-        error:
-          "This was whispered to you privately, so its answer is never sent " +
-          "to the channel. Reply without alsoSendToChannel.",
-      };
-    const interactive = args.card
-      ? channelBlockInteractive(args.card.blocks)
-      : [];
-    if (interactive.length > 0)
-      return {
-        error: `A private answer to a whisper carries link buttons only: ${interactive[0]} could not reach you from it. Give each button a url, or ask in the text.`,
-      };
-    const linked = await linkForTarget(
-      gw,
-      instanceName,
-      { id: turn.channel, teamId: turn.teamId },
-      { text: args.text, ...(args.card ? { card: args.card } : {}) },
-    );
-    if ("error" in linked) return linked;
-    const [base, { persona, sign, emoji }] = await Promise.all([
-      agentFooter(instanceName, { sessionId: turn.sessionId }),
-      agentPersona(gw, instanceName, {
-        id: turn.channel,
-        teamId: turn.teamId,
-      }),
-    ]);
-    const footer = { ...base, emoji };
-    const engaged = findTurnRef(
-      instanceName,
-      (ref) => ref.channel === turn.channel && ref.threadTs === turn.threadTs,
-    );
-    const post = agentPost(linked.text, linked.card, footer, sign);
-    const refused = postRefusal(post);
-    if (refused) return refused;
-    try {
-      await sendAgentPost(turn.channel, post, (blocks) =>
-        gw.postEphemeral({
-          channel: turn.channel,
-          user: whisper.whisperer,
-          teamId: turn.teamId,
-          text: post.text,
-          blocks,
-          ...persona,
-        }),
-      );
-    } catch (err) {
-      return { error: formatError(err) };
-    }
-    noteEngaged(engaged, { messaged: true, replyText: post.replyText });
-    return { ok: true as const };
-  }
-
   async function ephemeral(
     channel: string,
     user: string,
@@ -4240,7 +4162,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     if (!gateway) return;
     const gw = gateway;
     const { instanceName } = ctx;
-    const privateReply = ctx.whisper?.privateReply === true;
     const threadKey = slackThreadKey(ctx.channel, ctx.threadTs);
 
     const batched = ctx.messages.length > 1;
@@ -4279,7 +4200,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       hasThread: m.inThread,
       hadAttachments: ctx.images.length > 0 || ctx.files.length > 0,
       ...(ctx.whisper ? { whisper: ctx.whisper } : {}),
-      addressed: !ctx.ambient && !privateReply && m.sender?.kind === "person",
+      addressed: !ctx.ambient && m.sender?.kind === "person",
     }));
     const replyThreadTs = turnRefs.at(-1)!.threadTs;
     const hasThread = ctx.messages[0]!.inThread;
@@ -4310,33 +4231,26 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ...ending,
       });
 
-    const presenter = privateReply
-      ? SILENT_PRESENTER
-      : createTurnPresenter(gw, {
-          channel: ctx.channel,
-          threadTs: replyThreadTs,
-          teamId: ctx.teamId,
-          instanceName,
-          admit: async () =>
-            (await bridgeClosed(instanceName, ctx.teamId, ctx.channel)) ===
-            null,
-        });
+    const presenter = createTurnPresenter(gw, {
+      channel: ctx.channel,
+      threadTs: replyThreadTs,
+      teamId: ctx.teamId,
+      instanceName,
+      admit: async () =>
+        (await bridgeClosed(instanceName, ctx.teamId, ctx.channel)) === null,
+    });
     presenter.setThinking();
     const postNotice = (text: string) =>
-      privateReply
-        ? ephemeral(ctx.channel, ctx.slackUserId, undefined, text, ctx.teamId)
-        : gw.postMessage({
-            channel: ctx.channel,
-            teamId: ctx.teamId,
-            threadTs: replyThreadTs,
-            text,
-          });
+      gw.postMessage({
+        channel: ctx.channel,
+        teamId: ctx.teamId,
+        threadTs: replyThreadTs,
+        text,
+      });
 
     const isDirectMessage = isDirectMessageId(ctx.channel);
     const [turnContext, agentName, owner, readsHistory] = await Promise.all([
-      turnContractContext(gw, ctx.channel, eventTs, ctx.teamId, {
-        batched: batched || privateReply,
-      }),
+      turnContractContext(gw, ctx.channel, eventTs, ctx.teamId, { batched }),
       resolveAgentDisplayName(instanceName),
       resolveChannelOwner(instanceName, ctx.teamId),
       readsChannelHistoryIn(instanceName, ctx.channel, ctx.roster),
@@ -4363,7 +4277,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         channelHistory: readsHistory ? { chatId: ctx.channel } : null,
       },
       roster: rosterCopy(ctx.roster, instanceName),
-      ...(ctx.whisper ? { whisper: ctx.whisper } : {}),
       owner,
       ownerRequests,
       ...contractContext,
@@ -5514,7 +5427,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         const { action, nameArg } = parseSwitchArgs(rest);
         if (action && parseWhisperRequest(rest).message === null)
           await handleWhisperSwitchCommand(action, nameArg, command, ack);
-        else await handleWhisperCommand(command, ack);
+        else
+          await handleWhisperCommand(command, ack, respond, reply.receivedAt);
       })
       .with(P.string, async () => {
         await ack({ text: usageText() });
@@ -5779,7 +5693,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   async function runMenuCommand(
     event: SlackMessageAction,
     text: string,
-    deliver: (reply: string | null) => Promise<void>,
+    deliver: (reply: string | null, blocks?: SlackBlock[]) => Promise<void>,
     run: (
       command: SlackSlashCommand,
       ack: SlackAck,
@@ -5787,10 +5701,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     ) => Promise<void> = handleCommand,
   ): Promise<void> {
     let delivered = false;
-    const once = async (reply: string | null) => {
+    const once = async (reply: string | null, blocks?: SlackBlock[]) => {
       if (delivered) return;
       delivered = true;
-      await deliver(reply);
+      await deliver(reply, blocks);
     };
     try {
       await run(
@@ -5803,7 +5717,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           ...(event.channelName ? { channelName: event.channelName } : {}),
         },
         async (response) => {
-          if (response) await once(response.text);
+          if (response) await once(response.text, response.blocks);
         },
         once,
       );
@@ -6045,8 +5959,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         );
       }
     };
-    const showResult = (reply: string | null) =>
-      show(reply ? commandMenuResult(reply) : null);
+    const showResult = (reply: string | null, blocks?: SlackBlock[]) =>
+      show(
+        reply === null
+          ? null
+          : blocks
+            ? { text: reply, blocks }
+            : commandMenuResult(reply),
+      );
     await match(action)
       .with({ kind: "home" }, async () =>
         show(await commandMenuMessage(event.channelId, event.userId)),
@@ -6125,32 +6045,46 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   async function handleWhisperCommand(
     command: SlackSlashCommand,
     ack: SlackAck,
+    respond: SlackRespond,
+    receivedAt = Date.now(),
   ) {
     if (!gateway) return;
-    const gw = gateway;
+    const opening = openWhisper(gateway, command);
+    await ackWhenReady(
+      { ack, respond, receivedAt },
+      opening.then((opened) => opened.reply),
+      "Couldn't open the whisper. Try again in a moment.",
+    );
+    const opened = await opening.catch(() => null);
+    await opened?.turn?.();
+  }
+
+  async function openWhisper(
+    gw: SlackGateway,
+    command: SlackSlashCommand,
+  ): Promise<{ reply: CommandAnswer; turn?: () => Promise<void> }> {
     const usage = `/${brandShort} whisper`;
     const request = parseWhisperRequest(
       command.text.trim().replace(/^\S+/, ""),
     );
     const roster = await resolveRoster(command.channelId);
     if (roster.length === 0) {
-      await ack({
-        text: "No agent is connected to this conversation, so there is no one here to whisper to.",
-      });
-      return;
+      return {
+        reply: {
+          text: "No agent is connected to this conversation, so there is no one here to whisper to.",
+        },
+      };
     }
     const picked = pickWhisperTarget(roster, request.name, usage);
-    if (!picked.ok) {
-      await ack({ text: picked.text });
-      return;
-    }
+    if (!picked.ok) return { reply: { text: picked.text } };
     const target = picked.entry;
     const takes = await takesWhispers(target.instanceName);
     if (takes === null) {
-      await ack({
-        text: `Couldn't check whether \`${target.name}\` takes whispers. Try again in a moment.`,
-      });
-      return;
+      return {
+        reply: {
+          text: `Couldn't check whether \`${target.name}\` takes whispers. Try again in a moment.`,
+        },
+      };
     }
     if (!takes) {
       channelDeny("slack", {
@@ -6159,49 +6093,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         reason: "whisper-off",
         detail: { slackUserId: command.userId, channelId: command.channelId },
       });
-      await ack({ text: whisperOffText(target.name) });
-      return;
-    }
-
-    if (request.message !== null) {
-      await ack({
-        text: `Whispered to \`${target.name}\`. Its answer will appear here, and nobody else in this conversation will see it.`,
-      });
-      const eventTs = whisperTs();
-      await relaySharedTurn({
-        channel: command.channelId,
-        teamId: target.teamId,
-        threadTs: eventTs,
-        messages: [
-          {
-            text: request.message,
-            eventTs,
-            slackUserId: command.userId,
-            inThread: false,
-          },
-        ],
-        slackUserId: command.userId,
-        instanceName: target.instanceName,
-        owner: target.owner,
-        images: [],
-        files: [],
-        ambient: target.ambient,
-        roster,
-        whisper: {
-          whisperer: command.userId,
-          origin: command.channelId,
-          privateReply: true,
-          command: usage,
-        },
-      });
-      await noticeWhispersTurnedOff(target.instanceName, {
-        channel: command.channelId,
-        teamId: command.teamId,
-        whisperer: command.userId,
-        origin: command.channelId,
-        threadTs: undefined,
-      });
-      return;
+      return { reply: { text: whisperOffText(target.name) } };
     }
 
     let checksMembership = false;
@@ -6215,10 +6107,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           { channelId: command.channelId, error: formatError(err) },
           "slack.whisper.membership_unknown",
         );
-        await ack({
-          text: "Couldn't confirm you're a member of this conversation, so no whisper was opened. Try again in a moment.",
-        });
-        return;
+        return {
+          reply: {
+            text: "Couldn't confirm you're a member of this conversation, so no whisper was opened. Try again in a moment.",
+          },
+        };
       }
     }
 
@@ -6233,10 +6126,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         command.teamId,
         dm,
       );
-      if (closed) {
-        await ack({ text: closed.error });
-        return;
-      }
+      if (closed) return { reply: { text: closed.error } };
       const root = await gw.postMessage({
         channel: dm,
         teamId: command.teamId,
@@ -6261,10 +6151,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       );
     }
     if (!rootTs) {
-      await ack({
-        text: "Couldn't open a direct message with you to whisper in. Try again in a moment.",
-      });
-      return;
+      return {
+        reply: {
+          text: "Couldn't open a direct message with you to whisper in. Try again in a moment.",
+        },
+      };
     }
 
     securityLog("info", "channel.whisper_opened", {
@@ -6280,13 +6171,91 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         whisperChannelId: dm,
       },
     });
+    let questionTs: string | null = null;
+    if (request.message !== null) {
+      try {
+        const question = await gw.postMessage({
+          channel: dm,
+          teamId: command.teamId,
+          threadTs: rootTs,
+          text: whisperQuestionText(request.message),
+        });
+        questionTs = question?.ts ?? null;
+      } catch (err) {
+        getLogger().warn(
+          { agentId: target.instanceName, error: formatError(err) },
+          "slack.whisper.question_failed",
+        );
+      }
+    }
     const link = await gw
       .getPermalink(dm, rootTs, command.teamId)
       .catch(() => null);
-    const where = link ? `<${link}|your DM with me>` : "your DM with me";
-    await ack({
-      text: `Opened a whisper with \`${target.name}\` in ${where}. Reply in that thread — nobody else here sees it.`,
-    });
+    const questionLost = request.message !== null && questionTs === null;
+    const reply = whisperOpenedReply(
+      target.name,
+      link,
+      questionLost
+        ? " Your message couldn't be passed on, so send it again in that thread."
+        : "",
+    );
+    if (request.message === null || questionTs === null) return { reply };
+    const turn = {
+      entry: target,
+      origin: command.channelId,
+      whisperer: command.userId,
+      channelId: dm,
+      teamId: command.teamId,
+      threadTs: rootTs,
+      message: {
+        text: request.message,
+        eventTs: questionTs,
+        images: [],
+        files: [],
+        release: () => {},
+      },
+    };
+    return { reply, turn: () => enqueueWhisper(turn) };
+  }
+
+  async function enqueueWhisper(args: {
+    entry: RosterEntry;
+    origin: string;
+    whisperer: string;
+    channelId: string;
+    teamId: SlackWorkspace;
+    threadTs: string;
+    message: Pick<
+      AddressedPending,
+      "text" | "eventTs" | "images" | "files" | "release"
+    >;
+  }) {
+    const sender: SlackSender = { kind: "person", user: args.whisperer };
+    await enqueueAddressed(
+      {
+        channelId: args.channelId,
+        teamId: args.teamId,
+        threadTs: args.threadTs,
+        oneThread: true,
+        instanceName: args.entry.instanceName,
+        speakerLabel: false,
+        directMessage: true,
+        whisper: {
+          whisperer: args.whisperer,
+          origin: args.origin,
+          command: `/${brandShort} whisper`,
+        },
+      },
+      args.whisperer,
+      {
+        ...args.message,
+        slackUserId: args.whisperer,
+        sender,
+        speaker: await speakerOf(sender),
+        inThread: true,
+        turn: { owner: args.entry.owner, teamId: args.teamId, ambient: false },
+      },
+    );
   }
 
   const whisperRoots = new Map<
@@ -6423,40 +6392,21 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
     const fetched = await fetchTurnAttachments(event, slackUserId);
     if (fetched === null) return;
-    await enqueueAddressed(
-      {
-        channelId: event.channel,
-        teamId: event.teamId,
-        threadTs,
-        oneThread: true,
-        instanceName: entry.instanceName,
-        speakerLabel: false,
-        directMessage: true,
-        whisper: {
-          whisperer: slackUserId,
-          origin: session.origin,
-          privateReply: false,
-          command: `/${brandShort} whisper`,
-        },
-      },
-      slackUserId,
-      {
+    await enqueueWhisper({
+      entry,
+      origin: session.origin,
+      whisperer: slackUserId,
+      channelId: event.channel,
+      teamId: event.teamId,
+      threadTs,
+      message: {
         text: event.text + fetched.withheldNote,
         eventTs: event.ts,
-        slackUserId,
-        sender: event.sender,
-        speaker: await speakerOf(event.sender),
-        inThread: true,
         images: fetched.images,
         files: fetched.files,
         release: fetched.release,
-        turn: {
-          owner: entry.owner,
-          teamId: event.teamId,
-          ambient: false,
-        },
       },
-    );
+    });
   }
 
   function rosterRoll(roster: RosterEntry[]): string {
@@ -6531,27 +6481,31 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   async function ackWhenReady(
     reply: CommandReply,
-    pending: Promise<string>,
+    pending: Promise<string | CommandAnswer>,
+    failText = "Could not list the agents here. Try again.",
   ): Promise<void> {
-    const text = pending.catch((err: unknown) => {
-      getLogger().warn(
-        { error: formatError(err) },
-        "slack.command.reply_failed",
-      );
-      return "Could not list the agents here. Try again.";
-    });
+    const answer = pending
+      .then((ready) => (typeof ready === "string" ? { text: ready } : ready))
+      .catch((err: unknown): CommandAnswer => {
+        getLogger().warn(
+          { error: formatError(err) },
+          "slack.command.reply_failed",
+        );
+        return { text: failText };
+      });
     const left = reply.receivedAt + ROSTER_ACK_BUDGET_MS - Date.now();
     const ready = await Promise.race([
-      text,
+      answer,
       sleep(Math.max(0, left), null, { ref: false }),
     ]);
     if (ready !== null) {
-      await reply.ack({ text: ready });
+      await reply.ack(ready);
       return;
     }
     await reply.ack();
     try {
-      await reply.respond(await text);
+      const late = await answer;
+      await reply.respond(late.text, late.blocks);
     } catch (err) {
       getLogger().warn(
         { error: formatError(err) },
@@ -8512,10 +8466,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 : {}),
               steered: true,
               speaker: msg.speaker,
-              addressed:
-                !msg.turn.ambient &&
-                conversation.whisper?.privateReply !== true &&
-                msg.sender.kind === "person",
+              addressed: !msg.turn.ambient && msg.sender.kind === "person",
             };
             beginTurn(conversation.instanceName, ref);
             steeredRefs.push(ref);
@@ -8651,12 +8602,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             ? { trigger: "forward", forwardedFrom: args.forwardedFrom }
             : {}),
           ...(args.whisper
-            ? {
-                trigger: "whisper",
-                ...(args.whisper.privateReply
-                  ? {}
-                  : { whisperChannelId: args.channel }),
-              }
+            ? { trigger: "whisper", whisperChannelId: args.channel }
             : {}),
         },
       });
@@ -10415,8 +10361,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         turn?.whisper && (args.conversationId ?? turn.channel) === turn.channel
           ? turn.whisper
           : null;
-      if (turn && whisper?.privateReply)
-        return replyToWhisper(gw, instanceName, turn, whisper, args);
       const target =
         turn && whisper
           ? { id: turn.channel, teamId: turn.teamId }
@@ -10671,13 +10615,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         const id = messageTs;
         turnRef = findTurnRef(instanceName, (ref) => ref.eventTs === id);
       }
-      if (turnRef?.whisper?.privateReply)
-        return {
-          error:
-            "A whisper is not a message in the channel, so there is nothing " +
-            "to react to. Answer it with reply — only the person who " +
-            "whispered sees it.",
-        };
       const turnChannel = turnRef?.channel;
       const name = args.emoji.trim().replace(/^:+|:+$/g, "");
       if (!name) {

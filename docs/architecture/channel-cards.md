@@ -1,6 +1,6 @@
 # Channel cards
 
-Last verified: 2026-11-16
+Last verified: 2026-12-01
 
 ## Overview
 
@@ -66,7 +66,6 @@ A **choice button** and a **field**, such as a select menu, a checkbox or a text
   A different person, another button, or changed field values count as a new answer, and an edit of the post by the agent ends the hold.
   A changed field shows its new value in the post itself, so it gets no notice and is never held back.
 - **Where an interaction cannot reach.** In a conversation the Agent is no longer connected to it starts no turn, and the person is told privately.
-  A private answer to a whisper is seen by one person, has no thread and cannot be edited, so it takes link buttons only.
   Choice buttons and fields work in Slack only: in Telegram they show in the text, and the person answers by typing.
 
 ## Rendering
@@ -95,7 +94,6 @@ sequenceDiagram
   When Slack refuses the blocks, such as a field it does not know, a block a workspace lacks or an image it cannot fetch, nothing is sent: the tool returns Slack's own wording of what is wrong, so the agent can fix the blocks or send text.
   The message is never sent a second time in another form, so a channel does not show a rough version the agent knows nothing about.
   A message with a file keeps its one-post rule: the share carries the text, the card and the footer where Slack takes them, and otherwise the message goes first and the file after it.
-  A whisper's private answer carries the card the same way, with link buttons only.
 - **Telegram.** Telegram has no Block Kit, so the card goes as its text form under the agent's text, through the Telegram channel's Chat SDK adapter, and each link button as a Telegram button.
   A link that is sent as a button is not also a line of the text.
 
