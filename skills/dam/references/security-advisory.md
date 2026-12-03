@@ -36,8 +36,8 @@ If the user already put one inside an agent, tell them to revoke it where it was
 A credential acts as someone.
 A GitHub sign-in, a GitHub token, and most connections that sign in through a browser act as the user: what the agent does with them is the user's own action.
 A GitHub App installation acts as its bot, `<app>[bot]`, and reaches only the repositories it is installed on.
-The connection to this DAM install itself, the one with `templateId` `dam`, acts as the agent itself by default: every agent holds it with a key of its own that reads only that agent.
-Where the user chose **As you** for an agent on its Connections page, it acts as the user on DAM, and that agent runs every `dam` command as the user; `dam connection scope <that connection> --agent <agent>` shows which it is.
+The connection to this DAM install itself, the one with `templateId` `dam`, acts as the agent itself by default: every agent holds it with a key of its own, which DAM lets do nothing.
+Where the user ran `dam connection scope <that connection> --agent <agent> --as-owner`, that agent runs every `dam` command as the user; the same command without the flag shows which it is.
 In `dam connection list <agent> --json`, `check.account` names the account a checked connection acts as; when a connection has no check, ask the user whose account it is.
 
 An agent acts as someone only through a credential it holds or reaches: a connection, a satellite, or a secret left inside it.

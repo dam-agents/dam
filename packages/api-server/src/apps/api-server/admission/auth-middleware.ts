@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import {
+  AGENT_KEY_REFUSAL,
   clientIp,
   clientSurface,
   emitUserAuthenticated,
@@ -22,6 +23,10 @@ const httpAuthDenial: Record<
       error: "forbidden",
       message: "Access pending approval. Contact your administrator.",
     },
+  },
+  "agent-key": {
+    status: 403,
+    body: { error: "forbidden", message: AGENT_KEY_REFUSAL },
   },
 };
 

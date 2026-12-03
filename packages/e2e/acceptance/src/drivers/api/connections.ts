@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 
 import type { Person } from "../../people.js";
+import { platformConnection } from "../../platform.js";
 import { customHeader, type World } from "../../world.js";
 import type { ConnectionsDriver } from "../driver.js";
 
@@ -83,6 +84,50 @@ export function apiConnections(world: World): ConnectionsDriver {
         value: world.unique("acceptance-replaced-secret"),
       });
       world.note({ step: "secret replaced", name });
+    },
+    async lookAtAgent(person, agentName) {
+      const held = await grantsOf(person, world.agent(agentName).id);
+      world.note({ step: "agent's connections read", agentName, held });
+    },
+    async takePlatform(person, agentName) {
+      const agentId = world.agent(agentName).id;
+      const connectionId = await platformConnection(person);
+      await person.api.connections.updateAgentConnections.mutate({
+        agentId,
+        grant: [],
+        revoke: [connectionId],
+      });
+      world.undo.push(() =>
+        person.api.connections.updateAgentConnections.mutate({
+          agentId,
+          grant: [connectionId],
+          revoke: [],
+        }),
+      );
+      world.note({ step: "platform connection taken", agentName });
+    },
+    async expectPlatformHeld(person, agentName, asItself) {
+      const agentId = world.agent(agentName).id;
+      const connectionId = await platformConnection(person);
+      await expect
+        .poll(
+          async () => {
+            const { connections } =
+              await person.api.connections.getAgentConnections.query({
+                agentId,
+              });
+            const grant = connections.find(
+              (c) => c.connectionId === connectionId,
+            );
+            if (grant === undefined) return "not held";
+            return grant.scope?.kind === "platform" &&
+              grant.scope.reach === "own"
+              ? "as itself"
+              : "as its owner";
+          },
+          { timeout: 30_000, message: `how ${agentName} holds the platform` },
+        )
+        .toBe(asItself ? "as itself" : "not held");
     },
     async expectHeld(person, connectionName, agentName, held) {
       const agentId = world.agent(agentName).id;

@@ -17,8 +17,8 @@ export interface IssuedAgentKey {
  * Agent. Only the platform calls it, when a scoped grant of the platform
  * Connection needs its derived credential; nothing a person or a key can call
  * reaches it, so no key is ever made on an Agent's behalf by hand. A key is
- * bound to its Agent alone and reads that Agent and nothing else in this
- * step; what more it may do comes with the platform's reach (#6882).
+ * bound to its Agent alone, and the admission of every request refuses a key
+ * that belongs to an Agent, so the scope it carries opens nothing.
  */
 export function createAgentKeyIssuer(deps: {
   insert: (row: NewApiKey) => Promise<ApiKeyRow>;

@@ -208,7 +208,15 @@ export type AuthSite =
 export type WsAuthSite = Extract<AuthSite, { edge: "ws" }>;
 
 export type AuthDenialKind =
-  "missing-token" | "auth-unavailable" | "unauthorized" | "forbidden";
+  | "missing-token"
+  | "auth-unavailable"
+  | "unauthorized"
+  | "forbidden"
+  | "agent-key";
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
+export const AGENT_KEY_REFUSAL =
+  "This key belongs to an agent, and an agent's own key allows no call to the platform.";
 
 export type AuthenticateResult =
   | { ok: true; principal: VerifiedPrincipal }
@@ -305,6 +313,14 @@ const DENIAL_LOG: Record<
     reason: "missing-required-role",
     wsFields: { decision: "deny" },
   },
+  "agent-key": {
+    httpEvent: "authz.deny",
+    wsEvent: "ws.authz_deny",
+    category: "authz",
+    actorKind: "agent",
+    reason: "agent-key-allows-nothing",
+    wsFields: { decision: "deny" },
+  },
 };
 
 function logDenial(
@@ -389,6 +405,12 @@ export async function authenticatePrincipal(
           : "verify-failed";
     logDenial(site, "unauthorized", { actor: null, reason });
     return { ok: false, kind: "unauthorized" };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a key that belongs to an Agent is refused here, at the one door every request and every socket passes, whatever it asks for. An Agent holds the platform Connection as itself, and its own key allows nothing. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes. */
+  if (principal.user.actingAgent !== undefined) {
+    logDenial(site, "agent-key", { actor: principal.user.actingAgent });
+    return { ok: false, kind: "agent-key" };
   }
 
   return { ok: true, principal };

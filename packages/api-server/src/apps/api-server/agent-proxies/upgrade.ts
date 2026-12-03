@@ -30,6 +30,7 @@ const upgradeDenial: Record<RelayAdmissionDenialKind, string> = {
   "missing-token": "401 Unauthorized",
   unauthorized: "401 Unauthorized",
   forbidden: "403 Forbidden",
+  "agent-key": "403 Forbidden",
   "auth-unavailable": "503 Service Unavailable",
   "terms-stale": "412 Precondition Failed",
   "not-owner": "404 Not Found",

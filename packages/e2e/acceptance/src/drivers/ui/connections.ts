@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { baseUrl } from "../../config.js";
 import type { Person } from "../../people.js";
+import { platformConnection } from "../../platform.js";
 import { customHeader, type World } from "../../world.js";
 import type { ConnectionsDriver } from "../driver.js";
 import { openHome, type Pages, untilShown } from "./pages.js";
@@ -120,6 +121,28 @@ export function uiConnections(world: World, pages: Pages): ConnectionsDriver {
     },
     async replaceSecret() {
       test.skip(true, "no UI driver for replacing a secret yet");
+    },
+    async lookAtAgent(person, agentName) {
+      const agent = world.agent(agentName);
+      await openAgentConnections(await pages.of(person), agent.id, agent.name);
+    },
+    async takePlatform() {
+      test.skip(true, "no UI driver for taking a connection from an agent yet");
+    },
+    async expectPlatformHeld(person, agentName, asItself) {
+      const page = await pages.of(person);
+      const agent = world.agent(agentName);
+      const line = page.getByTestId(
+        `catalog-connection-account-${await platformConnection(person)}`,
+      );
+      await untilShown(
+        page,
+        () => openAgentConnections(page, agent.id, agent.name),
+        line,
+        asItself,
+        180_000,
+      );
+      if (asItself) await expect(line).toContainText("Acts as itself on");
     },
     async expectHeld(person: Person, connectionName, agentName, held) {
       const page = await pages.of(person);
