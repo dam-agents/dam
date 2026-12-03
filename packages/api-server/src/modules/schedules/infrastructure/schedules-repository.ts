@@ -36,13 +36,26 @@ function counter(
   return write.kind === "increment" ? sql`${column} + 1` : write.value;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whose schedules a caller reads and changes: one owner's, of every Agent of theirs or of the named Agents alone. Every query made for a caller carries it, so a caller bound to some Agents finds, changes and deletes no schedule of another Agent, whatever id it names. */
+export interface ScheduleScope {
+  owner: string;
+  agents: readonly string[] | "*";
+}
+
+function within(scope: ScheduleScope) {
+  const owned = eq(schedulesTable.owner, scope.owner);
+  if (scope.agents === "*") return owned;
+  if (scope.agents.length === 0) return sql`false`;
+  return and(owned, inArray(schedulesTable.agentId, [...scope.agents]));
+}
+
 export interface SchedulesRepository {
-  list(agentId: string, owner: string): Promise<Schedule[]>;
+  list(agentId: string, scope: ScheduleScope): Promise<Schedule[]>;
   listForOwner(
-    owner: string,
-    opts?: { limit?: number; agentIds?: readonly string[] },
+    scope: ScheduleScope,
+    opts?: { limit?: number },
   ): Promise<Schedule[]>;
-  get(id: string, owner: string): Promise<Schedule | null>;
+  get(id: string, scope: ScheduleScope): Promise<Schedule | null>;
   getById(id: string): Promise<Schedule | null>;
   getOwnerById(id: string): Promise<string | null>;
   listAllEnabled(): Promise<Schedule[]>;
@@ -54,11 +67,15 @@ export interface SchedulesRepository {
   }): Promise<Schedule>;
   updateSpec(
     id: string,
-    owner: string,
+    scope: ScheduleScope,
     spec: ScheduleSpec,
   ): Promise<Schedule | null>;
-  updateName(id: string, owner: string, name: string): Promise<Schedule | null>;
-  delete(id: string, owner: string): Promise<void>;
+  updateName(
+    id: string,
+    scope: ScheduleScope,
+    name: string,
+  ): Promise<Schedule | null>;
+  delete(id: string, scope: ScheduleScope): Promise<void>;
   listIdsByAgent(agentId: string): Promise<string[]>;
   deleteByAgent(agentId: string): Promise<void>;
   listAgentIds(): Promise<string[]>;
@@ -202,20 +219,12 @@ export function createSchedulesRepository(
   }
 
   return {
-    async listForOwner(owner, opts): Promise<Schedule[]> {
-      const agentIds = opts?.agentIds;
-      if (agentIds && agentIds.length === 0) return [];
+    async listForOwner(scope, opts): Promise<Schedule[]> {
+      if (scope.agents.length === 0) return [];
       const rows = (await db
         .select()
         .from(schedulesTable)
-        .where(
-          agentIds
-            ? and(
-                eq(schedulesTable.owner, owner),
-                inArray(schedulesTable.agentId, [...agentIds]),
-              )
-            : eq(schedulesTable.owner, owner),
-        )
+        .where(within(scope))
         .orderBy(asc(schedulesTable.nextRun), asc(schedulesTable.createdAt))
         .limit(
           opts?.limit === undefined
@@ -225,27 +234,20 @@ export function createSchedulesRepository(
       return Promise.all(rows.map(effective));
     },
 
-    async list(agentId, owner): Promise<Schedule[]> {
+    async list(agentId, scope): Promise<Schedule[]> {
       const rows = (await db
         .select()
         .from(schedulesTable)
-        .where(
-          and(
-            eq(schedulesTable.agentId, agentId),
-            eq(schedulesTable.owner, owner),
-          ),
-        )
+        .where(and(eq(schedulesTable.agentId, agentId), within(scope)))
         .orderBy(asc(schedulesTable.createdAt))) as InternalRow[];
       return Promise.all(rows.map(effective));
     },
 
-    async get(id, owner): Promise<Schedule | null> {
+    async get(id, scope): Promise<Schedule | null> {
       const rows = (await db
         .select()
         .from(schedulesTable)
-        .where(
-          and(eq(schedulesTable.id, id), eq(schedulesTable.owner, owner)),
-        )) as InternalRow[];
+        .where(and(eq(schedulesTable.id, id), within(scope)))) as InternalRow[];
       return rows[0] ? effective(rows[0]) : null;
     },
 
@@ -283,13 +285,13 @@ export function createSchedulesRepository(
         spec: input.spec,
         enabled: input.spec.enabled,
       });
-      const result = await this.get(id, input.owner);
+      const result = await this.getById(id);
       if (!result)
         throw new Error(`create: schedule ${id} not found after insert`);
       return result;
     },
 
-    async updateSpec(id, owner, spec): Promise<Schedule | null> {
+    async updateSpec(id, scope, spec): Promise<Schedule | null> {
       const { harness: _h, model: _m, settings: _s, ...reference } = spec;
       const result = await db
         .update(schedulesTable)
@@ -298,26 +300,26 @@ export function createSchedulesRepository(
           enabled: spec.enabled,
           updatedAt: new Date(),
         })
-        .where(and(eq(schedulesTable.id, id), eq(schedulesTable.owner, owner)))
+        .where(and(eq(schedulesTable.id, id), within(scope)))
         .returning();
       if (result.length === 0) return null;
-      return this.get(id, owner);
+      return this.get(id, scope);
     },
 
-    async updateName(id, owner, name): Promise<Schedule | null> {
+    async updateName(id, scope, name): Promise<Schedule | null> {
       const result = await db
         .update(schedulesTable)
         .set({ name, updatedAt: new Date() })
-        .where(and(eq(schedulesTable.id, id), eq(schedulesTable.owner, owner)))
+        .where(and(eq(schedulesTable.id, id), within(scope)))
         .returning();
       if (result.length === 0) return null;
-      return this.get(id, owner);
+      return this.get(id, scope);
     },
 
-    async delete(id, owner): Promise<void> {
+    async delete(id, scope): Promise<void> {
       await db
         .delete(schedulesTable)
-        .where(and(eq(schedulesTable.id, id), eq(schedulesTable.owner, owner)));
+        .where(and(eq(schedulesTable.id, id), within(scope)));
     },
 
     async listIdsByAgent(agentId): Promise<string[]> {

@@ -6,6 +6,7 @@ import type { Schedule, ScheduleSpec } from "api-server-api";
 import { createSchedulesService } from "../../modules/schedules/services/schedules-service.js";
 import {
   createSchedulesRepository,
+  type ScheduleScope,
   type SchedulesRepository,
 } from "../../modules/schedules/infrastructure/schedules-repository.js";
 import type {
@@ -469,16 +470,11 @@ describe("createRRule createdBy", () => {
 });
 
 describe("listForOwner", () => {
-  interface SeenOpts {
-    limit?: number;
-    agentIds?: readonly string[];
-  }
-
   function makeListDeps(agentBinding: readonly string[] | "*") {
-    const seen: { owner: string; opts?: SeenOpts }[] = [];
+    const seen: { scope: ScheduleScope; opts?: { limit?: number } }[] = [];
     const repo = {
-      async listForOwner(owner: string, opts?: SeenOpts) {
-        seen.push({ owner, opts });
+      async listForOwner(scope: ScheduleScope, opts?: { limit?: number }) {
+        seen.push({ scope, opts });
         return [];
       },
     } as unknown as SchedulesRepository;
@@ -501,9 +497,10 @@ describe("listForOwner", () => {
     await service.listForOwner();
     await service.listForOwner(5);
 
+    const scope = { owner: OWNER, agents: "*" };
     expect(seen).toEqual([
-      { owner: OWNER, opts: {} },
-      { owner: OWNER, opts: { limit: 5 } },
+      { scope, opts: {} },
+      { scope, opts: { limit: 5 } },
     ]);
   });
 
@@ -512,15 +509,107 @@ describe("listForOwner", () => {
   // TEST_SCENARIO: caller's own rows behind rows it is not allowed to see.
   it("narrows the query itself to an agent-bound caller's binding", async () => {
     const bound = makeListDeps(["agent-1"]);
-    const unbound = makeListDeps("*");
 
     await bound.service.listForOwner(5);
-    await unbound.service.listForOwner(5);
 
     expect(bound.seen).toEqual([
-      { owner: OWNER, opts: { limit: 5, agentIds: ["agent-1"] } },
+      { scope: { owner: OWNER, agents: ["agent-1"] }, opts: { limit: 5 } },
     ]);
-    expect(unbound.seen).toEqual([{ owner: OWNER, opts: { limit: 5 } }]);
+  });
+});
+
+describe("a caller bound to some Agents", () => {
+  function makeBoundDeps() {
+    const scopes: { call: string; scope: ScheduleScope }[] = [];
+    const created: string[] = [];
+    const asked =
+      <T>(call: string, answer: T) =>
+      async (_id: string, scope: ScheduleScope) => {
+        scopes.push({ call, scope });
+        return answer;
+      };
+    const repo = {
+      list: asked("list", []),
+      get: asked("get", null),
+      updateName: asked("updateName", null),
+      updateSpec: asked("updateSpec", null),
+      delete: asked("delete", undefined),
+      async create(input: { agentId: string }) {
+        created.push(input.agentId);
+        return makeCurrent(undefined);
+      },
+    } as unknown as SchedulesRepository;
+    const cancelled: string[] = [];
+    const runner = {
+      async sync() {},
+      async cancel(id: string) {
+        cancelled.push(id);
+      },
+    } as unknown as SchedulerRunner;
+    const service = createSchedulesService({
+      repo,
+      runner,
+      owner: OWNER,
+      agentBinding: ["agent-1"],
+    });
+    return { service, scopes, created, cancelled };
+  }
+
+  // TEST_SCENARIO: every read and change by id goes to the repository with the caller's owner and the Agents it is bound to, so the query itself keeps it to their schedules. A schedule of another Agent is then not found: nothing is written, and a delete leaves its queued fire alone.
+  it("reads and changes schedules only within its binding", async () => {
+    const { service, scopes, cancelled } = makeBoundDeps();
+
+    await service.list("agent-2");
+    expect(await service.get(SCHEDULE_ID)).toBeNull();
+    expect(await service.updateRRule(baseUpdate)).toBeNull();
+    expect(await service.toggle(SCHEDULE_ID, false)).toBeNull();
+    await service.delete(SCHEDULE_ID);
+
+    expect(scopes.map((s) => s.call)).toEqual([
+      "list",
+      "get",
+      "get",
+      "get",
+      "get",
+    ]);
+    expect(cancelled).toEqual([]);
+    expect(new Set(scopes.map((s) => JSON.stringify(s.scope)))).toEqual(
+      new Set([JSON.stringify({ owner: OWNER, agents: ["agent-1"] })]),
+    );
+  });
+
+  // TEST_SCENARIO: a new schedule names its Agent in the input, so the service refuses one for an Agent outside the binding before anything is checked or written.
+  it("creates no schedule for an Agent outside its binding", async () => {
+    const { service, created } = makeBoundDeps();
+    const outside = {
+      agentId: "agent-2",
+      name: "daily",
+      task: "do the thing",
+    };
+    const refusal = {
+      code: "FORBIDDEN",
+      message: "the caller does not reach agent agent-2",
+    };
+
+    await expect(
+      service.createCron({ ...outside, cron: "0 9 * * *" }),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      service.createRRule({
+        ...outside,
+        rrule: RRULE,
+        timezone: TIMEZONE,
+        quietHours: [],
+      }),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      service.createOnce({
+        ...outside,
+        at: "2099-01-01T09:00:00",
+        timezone: TIMEZONE,
+      }),
+    ).rejects.toMatchObject(refusal);
+    expect(created).toEqual([]);
   });
 });
 
@@ -1056,10 +1145,10 @@ describe("a stored schedule as its fire reads it", () => {
     };
     const row = columns.map((column) => values[column] ?? null);
     const db = drizzle(async () => ({ rows: [row] })) as unknown as Db;
-    return createSchedulesRepository(db, async () => null).get(
-      SCHEDULE_ID,
-      OWNER,
-    );
+    return createSchedulesRepository(db, async () => null).get(SCHEDULE_ID, {
+      owner: OWNER,
+      agents: "*",
+    });
   }
 
   /** TEST_SCENARIO: a schedule is answered platform-level, its own native values beside the platform slot it stores, since a run derives the native keys where it builds its payload (D193B). */
