@@ -449,6 +449,7 @@ import {
   damKeyPortOf,
   listAgentIdsWithDerivedCredentials,
   listConnectionsDerivedForAgent,
+  listGitHubParentsGrantedTo,
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolCallLabels,
@@ -2841,7 +2842,15 @@ export async function bootstrap() {
     {
       name: "connection-grants",
       listAgentIds: () => listConnectionGrantAgentIds(db),
-      cleanup: createConnectionGrantsCleanupHook(db),
+      cleanup: async (agentId) => {
+        const parents = await listGitHubParentsGrantedTo(db)(agentId);
+        await createConnectionGrantsCleanupHook(db)(agentId);
+        const byOwner = new Map<string, string[]>();
+        for (const { owner, connectionId } of parents)
+          byOwner.set(owner, [...(byOwner.get(owner) ?? []), connectionId]);
+        for (const [owner, ids] of byOwner)
+          await connectionsServiceFor(owner).forgetAgentDerived(agentId, ids);
+      },
     },
     {
       name: "connection-derived-credentials",

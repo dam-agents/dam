@@ -7,13 +7,13 @@ import { CARD_SURFACE } from "@/components/ui/card";
 
 import type { ConnectionHolders } from "../hooks/use-connection-holders.js";
 import type { CatalogProviderGroup } from "../lib/catalog-providers.js";
-import { isGrantable } from "../lib/connection-hierarchy.js";
 import type {
   RowMaintenanceActions,
   RowToolAccess,
 } from "./catalog-connection-row.js";
 import { ConnectionIcon } from "./connection-icon.js";
 import { ConnectionRows } from "./connection-rows.js";
+import type { GrantAgent } from "./grant-tool-access-dialog.js";
 
 export interface SandboxGrantControls {
   grantedIds: ReadonlySet<string>;
@@ -21,6 +21,8 @@ export interface SandboxGrantControls {
   onRevoke: (ids: readonly string[]) => void;
   /* UNIT_BOUNDARY_DESCRIPTION: what a row says about the scope of this Agent's own grant of the Connection, so the catalog reads a Connection the Agent holds the way the Agent's own list does. */
   grantScope?: (connection: ConnectionView) => RowToolAccess | undefined;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent the catalog grants to, when the viewer may set the scope of its grants. A GitHub sign-in or installation is added to it through the dialog that asks what the Agent reaches; without it such an account is not offered. */
+  scopeFor?: GrantAgent;
 }
 
 interface Props {
@@ -100,7 +102,7 @@ export function CatalogProviderCard({
             grant={
               sandbox &&
               ((c) =>
-                isGrantable(c)
+                !c.isParent || sandbox.scopeFor
                   ? {
                       granted: sandbox.grantedIds.has(c.id),
                       onToggle: (on) => sandbox.onToggleGrant(c.id, on),

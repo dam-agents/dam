@@ -38,6 +38,7 @@ import {
 import { ConnectionAudienceNotice } from "./connection-audience-notice.js";
 import { ConnectionAudienceSentence } from "./connection-audience-sentence.js";
 import { ConnectionMaintenanceDialog } from "./connection-update-credential-dialog.js";
+import { GrantGithubScopeDialog } from "./grant-github-scope-dialog.js";
 
 const NO_CONNECTIONS: ConnectionView[] = [];
 const MCP_PROVIDER_ID = "mcp-server";
@@ -172,13 +173,16 @@ export function ConnectionCatalogModal({
     setPane(isMcp ? { kind: "create-mcp" } : { kind: "create", providerId });
   };
 
+  const [scoping, setScoping] = useState<ConnectionView | null>(null);
   const grantSandbox = sandbox && {
     ...sandbox,
     onToggleGrant: (id: string, on: boolean) =>
       void (async () => {
         const connection = connectionsQ.data?.find((c) => c.id === id);
         if (on && !(await confirmShare(connection))) return;
-        sandbox.onToggleGrant(id, on);
+        if (on && connection?.isParent && sandbox.scopeFor)
+          setScoping(connection);
+        else sandbox.onToggleGrant(id, on);
       })(),
   };
 
@@ -354,6 +358,14 @@ export function ConnectionCatalogModal({
           {createPane}
         </div>
       </div>
+      {sandbox?.scopeFor && scoping && (
+        <GrantGithubScopeDialog
+          agent={sandbox.scopeFor}
+          connection={scoping}
+          onGrantFull={() => sandbox.onToggleGrant(scoping.id, true)}
+          onClose={() => setScoping(null)}
+        />
+      )}
     </Modal>
   );
 }

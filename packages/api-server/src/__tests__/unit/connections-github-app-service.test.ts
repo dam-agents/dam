@@ -68,6 +68,7 @@ function makeRepoFake() {
     clearGrantToolAccess: async () => {},
     listGrantedConnections: async () => [],
     listAgentsForConnection: async () => [],
+    listGrantKeys: async () => [],
     revokeAllForAgent: async () => {},
     listDistinctGrantAgentIds: async () => [],
     updateName: async () => {},
@@ -1019,15 +1020,10 @@ describe("github-app connections made from one installation", () => {
     expect(rows.size).toBe(1);
   });
 
-  it("refuses to give the installation itself to an agent", async () => {
+  // TEST_SCENARIO: the installation itself may be given to an agent now: a grant set that names it passes the check every grant set does, and what the grant gets is decided by its scope (connections-github-installation-grants.test.ts).
+  it("lets the installation itself be given to an agent", async () => {
     const { svc } = makeService();
     const parentId = await svc.createFromTemplate(createInput());
-
-    await expect(
-      svc.updateAgentConnections("agent-a", { grant: [parentId], revoke: [] }),
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: /GitHub App installation/,
-    });
+    await expect(svc.validateGrantSet([parentId])).resolves.not.toThrow();
   });
 });

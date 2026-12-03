@@ -13,6 +13,7 @@ import { ConnectionAudienceSentence } from "../../connections/components/connect
 import { ConnectionCatalogModal } from "../../connections/components/connection-catalog-modal.js";
 import { useCatalogGroups } from "../../connections/hooks/use-catalog-groups.js";
 import { useGrantRowScope } from "../../connections/hooks/use-grant-row-scope.js";
+import { useGrantScopeAgent } from "../../connections/hooks/use-grant-scope-agent.js";
 import {
   damAudienceSentence,
   grantActsAsOwner,
@@ -57,6 +58,7 @@ export function ConnectionsSection({
   const setPreferred = useSetPreferredConnection();
   const [catalogOpen, setCatalogOpen] = useState(false);
   const catalogScope = useGrantRowScope(grants);
+  const scopeAgent = useGrantScopeAgent(agentId);
   const openAgentSettings = useStore((st) => st.openAgentSettings);
   const satellites = useAgentSatellites(agentId);
 
@@ -118,11 +120,7 @@ export function ConnectionsSection({
         addRowHidden={panelHeading !== undefined}
         flush={panelHeading !== undefined}
         flat={panelHeading !== undefined}
-        toolAccessFor={
-          agent && access?.role === "owner"
-            ? { id: agentId, name: agent.name }
-            : undefined
-        }
+        toolAccessFor={scopeAgent}
         extraGroups={
           managesConnections &&
           satellites.granted.length > 0 && (
@@ -150,6 +148,7 @@ export function ConnectionsSection({
             onToggleGrant: toggleGrant,
             onRevoke: revokeGrants,
             ...(catalogScope ? { grantScope: catalogScope } : {}),
+            ...(scopeAgent ? { scopeFor: scopeAgent } : {}),
           }}
           sharing={shareConfirm}
           satelliteGrant={satellites.grantControls}

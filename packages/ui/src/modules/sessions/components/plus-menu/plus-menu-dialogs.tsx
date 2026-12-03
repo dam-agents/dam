@@ -3,6 +3,7 @@ import { match } from "ts-pattern";
 import { useAgent } from "../../../agents/api/queries.js";
 import { holds } from "../../../agents/lib/agent-permissions.js";
 import { ConnectionCatalogModal } from "../../../connections/components/connection-catalog-modal.js";
+import { useGrantScopeAgent } from "../../../connections/hooks/use-grant-scope-agent.js";
 import { routeToPath } from "../../../platform/lib/routes.js";
 import { AddSkillSourceModal } from "../../../sandboxes/components/skills/add-skill-source-modal.js";
 import {
@@ -118,6 +119,7 @@ function AddConnectionDialog({
   onClose: () => void;
 }) {
   const grants = useAgentConnectionGrants(agentId);
+  const scopeFor = useGrantScopeAgent(agentId);
   return (
     <ConnectionCatalogModal
       onClose={onClose}
@@ -125,6 +127,7 @@ function AddConnectionDialog({
         grantedIds: grants.grantedIds,
         onToggleGrant: grants.toggleGrant,
         onRevoke: grants.revokeGrants,
+        ...(scopeFor ? { scopeFor } : {}),
       }}
       sharing={grants.sharing}
       oauthReturnView={routeToPath({ view: "chat", agent: agentId })}
