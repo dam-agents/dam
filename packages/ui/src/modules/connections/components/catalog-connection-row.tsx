@@ -41,7 +41,6 @@ export interface RowToolAccess {
 export interface RowMaintenanceActions {
   onReauthenticate?: () => void;
   onUpdateCredential?: () => void;
-  onEditScope?: () => void;
   onMoveHost?: () => void;
   onRotateKey?: () => void;
   busy?: boolean;
@@ -158,7 +157,6 @@ export function CatalogConnectionRow({
               connection={connection}
               grant={grant}
               maintenance={maintenance}
-              chooseAccessAgain={refused}
               toolAccess={toolAccess}
               usedBy={
                 agentAccess ? (

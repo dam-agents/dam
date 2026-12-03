@@ -270,7 +270,7 @@ export function createOAuthFlowService(deps: {
           reauth: isReauth,
         },
       });
-      if (!isReauth && !conn.isParent) {
+      if (!isReauth) {
         emit({
           type: EventType.ConnectionCreated,
           actorSub: pending.ctx.ownerId,

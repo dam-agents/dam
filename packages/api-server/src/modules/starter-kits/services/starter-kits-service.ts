@@ -487,6 +487,9 @@ export function createStarterKitsService(
           : {}),
         ...(kit.providers ? { starterKitProviders: kit.providers } : {}),
         connectionIds: input.connectionIds,
+        ...(input.connectionScopes
+          ? { connectionScopes: input.connectionScopes }
+          : {}),
         ...(kit.requireConnectionAddress !== undefined
           ? { requireConnectionAddress: kit.requireConnectionAddress }
           : {}),

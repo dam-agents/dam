@@ -14,10 +14,7 @@ import {
 } from "../../modules/connections/infrastructure/oauth-engine.js";
 import { createGitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
 import { sdsFileKeyForHost } from "../../modules/connections/domain/connection-sds.js";
-import {
-  gitHubUserTokenApiBase,
-  parseGitHubUserTokenScope,
-} from "../../modules/connections/domain/github-user-token-scope.js";
+import { gitHubUserTokenApiBase } from "../../modules/connections/domain/github-user-token-scope.js";
 import { refreshOAuthAccessToken } from "../../modules/connections/services/oauth-token.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
@@ -529,66 +526,8 @@ describe("GitHub user token scoping — renewal", () => {
   });
 });
 
-describe("GitHub user token scoping — editing", () => {
-  it("proves the scope with GitHub before storing it", async () => {
-    const { svc, rows, secret, calls } = makeService(connection(AUTH), () =>
-      scopedTokenResponse(),
-    );
-
-    await svc.updateGitHubUserTokenScope({
-      id: "conn-1",
-      targetId: 42,
-      repositoryIds: "7",
-      permissions: "contents:read",
-    });
-
-    expect(JSON.parse(calls[0]!.body!)).toEqual({
-      access_token: "ghu_user",
-      target_id: 42,
-      repository_ids: [7],
-      permissions: { contents: "read" },
-    });
-    const auth = rows.get("conn-1")!.auth as OAuthAuth;
-    expect(auth.githubUserTokenScope).toEqual({
-      ...SCOPE,
-      targetLogin: "acme",
-    });
-    expect(auth.expiresAt).toBe(NOW_SEC + 1800);
-    expect(secret()[API_HOST_SDS]).toContain("Bearer ghu_scoped");
-    expect(secret().access_token).toBe("ghu_user");
-  });
-
-  it("stores nothing when GitHub refuses the scope", async () => {
-    const { svc, rows, secret } = makeService(connection(AUTH), () =>
-      jsonResponse({ message: "Validation Failed" }, 422),
-    );
-
-    await expect(
-      svc.updateGitHubUserTokenScope({ id: "conn-1", targetId: 42 }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-
-    expect((rows.get("conn-1")!.auth as OAuthAuth).githubUserTokenScope).toBe(
-      undefined,
-    );
-    expect(secret()[API_HOST_SDS]).toBe("previous-injection");
-  });
-
-  it("clearing the scope injects the full user token again", async () => {
-    const { svc, rows, secret, calls } = makeService(
-      connection({ ...AUTH, githubUserTokenScope: SCOPE }),
-      () => scopedTokenResponse(),
-    );
-
-    await svc.updateGitHubUserTokenScope({ id: "conn-1" });
-
-    expect(calls).toHaveLength(0);
-    expect(
-      (rows.get("conn-1")!.auth as OAuthAuth).githubUserTokenScope,
-    ).toBeUndefined();
-    expect(secret()[API_HOST_SDS]).toContain("Bearer ghu_user");
-  });
-
-  it("offers the edit only on GitHub sign-in connections", async () => {
+describe("GitHub user token scoping — the view", () => {
+  it("shows a scope only on GitHub sign-in connections", async () => {
     const github = makeService(
       connection({ ...AUTH, githubUserTokenScope: SCOPE }),
       () => scopedTokenResponse(),
@@ -603,9 +542,6 @@ describe("GitHub user token scoping — editing", () => {
     expect(
       (await other.svc.getConnection("conn-1"))?.githubUserToken,
     ).toBeUndefined();
-    await expect(
-      other.svc.updateGitHubUserTokenScope({ id: "conn-1", targetId: 42 }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
 
@@ -616,17 +552,5 @@ describe("GitHub user token scoping — API base", () => {
     expect(gitHubUserTokenApiBase("acme.ghe.com")).toBe(
       "https://api.acme.ghe.com",
     );
-  });
-});
-
-describe("GitHub user token scoping — parsing", () => {
-  it("needs an account before repositories or permissions", () => {
-    expect(() =>
-      parseGitHubUserTokenScope({ permissions: "contents:read" }),
-    ).toThrow(/account/);
-    expect(parseGitHubUserTokenScope({})).toBeUndefined();
-    expect(
-      parseGitHubUserTokenScope({ targetId: 42, repositoryIds: " " }),
-    ).toEqual({ targetId: 42 });
   });
 });

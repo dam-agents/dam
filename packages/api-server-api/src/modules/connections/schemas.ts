@@ -219,34 +219,8 @@ export const connectionProbeGitHubAppForConnectionInputSchema = z.object({
   connectionId: z.string().min(1),
 });
 
-export const connectionUpdateGitHubAppScopeInputSchema = z.object({
-  id: z.string().min(1),
-  repositories: z.string().optional(),
-  repositoryIds: z.string().optional(),
-  permissions: z.string().optional(),
-  fullAccess: z.boolean().optional(),
-});
-
-export const connectionCreateFromParentInputSchema = z.object({
-  parentId: z.string().min(1),
-  name: connectionNameSchema,
-  fullAccess: z.boolean().optional(),
-  targetId: z.number().int().positive().optional(),
-  repositories: z.string().optional(),
-  repositoryIds: z.string().optional(),
-  permissions: z.string().optional(),
-});
-
 export const connectionProbeGitHubUserTokenInputSchema = z.object({
   connectionId: z.string().min(1),
-});
-
-export const connectionUpdateGitHubUserTokenScopeInputSchema = z.object({
-  id: z.string().min(1),
-  targetId: z.number().int().positive().optional(),
-  repositoryIds: z.string().optional(),
-  permissions: z.string().optional(),
-  fullAccess: z.boolean().optional(),
 });
 
 export const connectionSetGrantScopeInputSchema = z.object({

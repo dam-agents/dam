@@ -88,7 +88,7 @@ dam connection test <connection> --json
 
 - A pending approval is work the agent waits on; the app shows it in the approvals bell and in the session.
 - A connection whose check `failed` names the reason, often an expired sign-in.
-  A GitHub sign-in or App installation is renewed with `dam connection reauth <connection>`, which signs in again for every connection made from it; a token is replaced with `dam connection update <connection>`.
+  A GitHub sign-in is renewed with `dam connection reauth <sign-in>`, which signs in again and renews the token of every agent that holds it, and an App installation's key is replaced with `dam connection update <installation>`; a token is replaced with `dam connection update <connection>`.
   Both open the app page where the user signs in or types it.
   In the app: **Settings › Connections**, where the connection's check says the same thing.
 - A spend limit that stopped a run shows in `dam spend status <agent> --json`; in the app: **Home's API spend** and Settings › Usage.

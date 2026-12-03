@@ -33,6 +33,8 @@ interface Props {
   /* UNIT_BOUNDARY_DESCRIPTION: the grant the Agent holds: its scope, or none for full access. Absent while the Agent does not hold the Connection yet, so the dialog adds it. */
   held?: { scope: GrantScope | undefined };
   onGrantFull: () => void;
+  /* UNIT_BOUNDARY_DESCRIPTION: takes the choice in place of saving it, for an Agent that does not exist yet: its setup grants the Connection with this scope when it creates the Agent. */
+  onChoose?: (scope: GrantScope | null) => void;
   onClose: () => void;
 }
 
@@ -90,6 +92,7 @@ function GrantFrame({
   connection,
   held,
   onGrantFull,
+  onChoose,
   onClose,
   access,
   setAccess,
@@ -111,6 +114,11 @@ function GrantFrame({
 
   const submit = async () => {
     if (!choice) return;
+    if (onChoose) {
+      onChoose(choice.scope);
+      onClose();
+      return;
+    }
     if (!held && choice.scope === null) {
       onGrantFull();
       onClose();

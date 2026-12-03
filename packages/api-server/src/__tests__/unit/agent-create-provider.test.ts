@@ -219,6 +219,7 @@ function setup(
       applyAfterCreate: applyGrants,
       inherited: async () => ({ scopes: new Map(), asOwner: [] }),
       platformConnection: async () => null,
+      accounts: async () => [],
       providerHarnesses,
     },
     newAgentDefault,

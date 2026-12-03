@@ -39,10 +39,10 @@ export function buildDisconnectCommand(deps: DisconnectDeps): Command {
     )
     .addHelpText(
       "after",
-      "\nRemoving a GitHub sign-in or GitHub App installation removes every connection\n" +
-        "made from it too, and the agents they are granted to lose them; the prompt\n" +
-        "names each. A name that a sign-in and a connection share means the connection:\n" +
-        "pass the sign-in's id to remove the sign-in.\n" +
+      "\nRemoving a GitHub sign-in or GitHub App installation takes it from every\n" +
+        "agent that holds it; the prompt names each. A connection that an earlier\n" +
+        "release made from it goes with it. A name that a sign-in and such a connection\n" +
+        "share means the connection: pass the sign-in's id to remove the sign-in.\n" +
         "\nExamples:\n" +
         "  dam connection disconnect conn-61cc7b9137b0\n" +
         "  dam connection disconnect my-mcp-server --yes\n",
@@ -80,7 +80,7 @@ export function buildDisconnectCommand(deps: DisconnectDeps): Command {
           }
           const proceed = await confirm(
             match.isParent
-              ? `${impact}\nDisconnect it? This deletes its stored credential and every connection made from it, and cannot be undone.`
+              ? `${impact}\nDisconnect it? This deletes its stored credential${children.length > 0 ? " and every connection made from it" : ""}, and cannot be undone.`
               : `Disconnect "${match.name}" (${match.id})? This deletes its stored credential and cannot be undone. ${impact}`,
           );
           if (!proceed) exitCancelled(opts);
@@ -170,8 +170,8 @@ function parentImpact(
   children: readonly ConnectionView[],
   grants: readonly AgentGrants[] | undefined,
 ): string {
-  const what = `The ${parentLabel(parent)} "${parent.name}" (${parent.id})`;
-  if (children.length === 0) return `${what} has no connection made from it.`;
+  const what = `The ${parentLabel(parent)} "${parent.name}" (${parent.id}). ${grantImpact(holders(grants, parent.id))}`;
+  if (children.length === 0) return what;
   const lines = children.map((c) => {
     const granted = holders(grants, c.id);
     return `  ${c.name} (${c.id}): ${
@@ -183,7 +183,8 @@ function parentImpact(
     }.`;
   });
   return [
-    `${what} has ${children.length} connection(s) made from it, which go with it:`,
+    what,
+    `An earlier release made ${children.length} connection(s) from it, which go with it:`,
     ...lines,
   ].join("\n");
 }

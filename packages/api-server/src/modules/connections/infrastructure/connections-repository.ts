@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   sql,
   type Db,
   connectionGrants as connectionGrantsTable,
@@ -583,6 +584,17 @@ export function listConnectionsDerivedForAgent(db: Db) {
         sql`${connectionsTable.auth}->'derived' @> jsonb_build_array(jsonb_build_object('inputs', jsonb_build_object('agentId', ${agentId}::text)))`,
       );
     return rows;
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: every owner who still has a connection made from a GitHub account, for the job that converts those connections into grants of the account. */
+export function listOwnersWithChildConnections(db: Db) {
+  return async (): Promise<string[]> => {
+    const rows = await db
+      .selectDistinct({ owner: connectionsTable.owner })
+      .from(connectionsTable)
+      .where(isNotNull(connectionsTable.parentId));
+    return rows.map((r) => r.owner);
   };
 }
 

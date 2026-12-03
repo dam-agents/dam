@@ -28,7 +28,6 @@ import {
   grantSkippedMessage,
 } from "../lib/grant-rivals.js";
 import type { RowGrantControls } from "./catalog-connection-row.js";
-import { CatalogCreateChildPane } from "./catalog-create-child-pane.js";
 import { CatalogCreatePane } from "./catalog-create-pane.js";
 import { McpCreatePane } from "./catalog-mcp-create-pane.js";
 import {
@@ -46,8 +45,7 @@ const MCP_PROVIDER_ID = "mcp-server";
 type Pane =
   | { kind: "browse" }
   | { kind: "create"; providerId: string }
-  | { kind: "create-mcp" }
-  | { kind: "create-child"; parent: ConnectionView; first?: boolean };
+  | { kind: "create-mcp" };
 
 export interface ConnectionSharing {
   notice: ConnectionAudience | null;
@@ -174,14 +172,19 @@ export function ConnectionCatalogModal({
   };
 
   const [scoping, setScoping] = useState<ConnectionView | null>(null);
+  /* UNIT_BOUNDARY_DESCRIPTION: a GitHub sign-in or installation is added to an Agent by first asking what the Agent reaches through it; where there is no Agent to add to, the list says the account is there and how an Agent gets it. */
+  const offerAccount = (account: ConnectionView) => {
+    setPane({ kind: "browse" });
+    if (sandbox?.scopeFor || sandbox?.chooseScope) setScoping(account);
+    else emitToast({ kind: "success", message: parentAddedMessage(account) });
+  };
   const grantSandbox = sandbox && {
     ...sandbox,
     onToggleGrant: (id: string, on: boolean) =>
       void (async () => {
         const connection = connectionsQ.data?.find((c) => c.id === id);
         if (on && !(await confirmShare(connection))) return;
-        if (on && connection?.isParent && sandbox.scopeFor)
-          setScoping(connection);
+        if (on && connection?.isParent) offerAccount(connection);
         else sandbox.onToggleGrant(id, on);
       })(),
   };
@@ -234,19 +237,16 @@ export function ConnectionCatalogModal({
     onClose();
   };
   const onCreated = (id: string) => void grantCreated(id);
-  const backWithParent = (parent: Pick<ConnectionView, "authKind">) => {
-    setPane({ kind: "browse" });
-    emitToast({ kind: "success", message: parentAddedMessage(parent) });
+  const accountCreated = async (id: string) => {
+    const created = await fetchConnection(id).catch(() => null);
+    if (created) offerAccount(created);
+    else setPane({ kind: "browse" });
   };
 
   const groupById = (providerId: string) =>
     (narrowed ?? allGroups).find((g) => g.provider.id === providerId);
 
-  if (
-    maintenance.updating ||
-    maintenance.editingScope ||
-    maintenance.movingHost
-  ) {
+  if (maintenance.updating || maintenance.movingHost) {
     return <ConnectionMaintenanceDialog maintenance={maintenance} />;
   }
 
@@ -262,19 +262,10 @@ export function ConnectionCatalogModal({
           initialTemplateId={initialTemplateId}
           onBack={() => setPane({ kind: "browse" })}
           onCreated={onCreated}
-          onAddedAlone={() => backWithParent({ authKind: "github-app" })}
-          onSignedIn={(parent) =>
-            setPane({ kind: "create-child", parent, first: true })
-          }
+          onAddedAlone={(id) => void accountCreated(id)}
+          onSignedIn={offerAccount}
         />
       ) : null
-    ) : pane.kind === "create-child" ? (
-      <CatalogCreateChildPane
-        parent={pane.parent}
-        onBack={() => setPane({ kind: "browse" })}
-        onCreated={onCreated}
-        onLater={pane.first ? () => backWithParent(pane.parent) : undefined}
-      />
     ) : pane.kind === "create-mcp" ? (
       <McpCreatePane
         templateById={templateById}
@@ -340,9 +331,6 @@ export function ConnectionCatalogModal({
                   deletingId={deletingId}
                   maintenance={maintenance.rowActions}
                   onGoToChannels={onGoToChannels}
-                  onNewChild={(parent) =>
-                    setPane({ kind: "create-child", parent })
-                  }
                 />
               ))}
               {(singlePage || activeTab === "mcp") &&
@@ -363,6 +351,18 @@ export function ConnectionCatalogModal({
           agent={sandbox.scopeFor}
           connection={scoping}
           onGrantFull={() => sandbox.onToggleGrant(scoping.id, true)}
+          onClose={() => setScoping(null)}
+        />
+      )}
+      {sandbox && !sandbox.scopeFor && sandbox.chooseScope && scoping && (
+        <GrantGithubScopeDialog
+          agent={{ id: "", name: sandbox.chooseScope.agentName }}
+          connection={scoping}
+          onGrantFull={() => {}}
+          onChoose={(scope) => {
+            sandbox.onToggleGrant(scoping.id, true);
+            sandbox.chooseScope?.onChoose(scoping, scope);
+          }}
           onClose={() => setScoping(null)}
         />
       )}
