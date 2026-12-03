@@ -1274,6 +1274,13 @@ export type {
 } from "./modules/api-keys/types.js";
 export { scopeSchema } from "./modules/api-keys/schemas.js";
 export {
+  accessOf,
+  allows,
+  allowsOnAgent,
+  type AccessEntry,
+  type AccessNeed,
+} from "./modules/api-keys/access.js";
+export {
   contentHashSchema,
   type KbPublishCompleteReport,
   type KbPublishCompleteResult,
