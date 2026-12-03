@@ -99,6 +99,8 @@ import {
 } from "../../infrastructure/session-metadata-store.js";
 import type { RunResultStore } from "../../infrastructure/run-result-store.js";
 import type { UndeliveredPromptStore } from "../../infrastructure/undelivered-prompt-store.js";
+import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
+import { withReplayLog } from "./replay-history.js";
 import type { ContinuedFromStore } from "../../infrastructure/continued-from-store.js";
 import type { ActiveTurnStore } from "../../infrastructure/active-turn-store.js";
 import type {
@@ -236,6 +238,7 @@ export interface AcpRuntimeDeps {
   harnessState?: HarnessStatePort;
   presumeIdleMs?: number;
   undeliveredPrompts: UndeliveredPromptStore;
+  replayLogs?: ReplayLogs;
   continuedFrom: ContinuedFromStore;
   activeTurns: ActiveTurnStore;
   runResults?: RunResultStore;
@@ -695,6 +698,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     logBytesCap,
     replayTailEvents: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
     engagedChannelsFor,
+    ...(deps.replayLogs && { files: deps.replayLogs }),
   });
 
   const pendingRequests = createPendingAgentRequests({
@@ -787,7 +791,17 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     log(msg) {
       deps.log?.(msg);
     },
-    historyProvider: deps.historyProvider,
+    historyProvider: deps.replayLogs
+      ? withReplayLog({
+          files: deps.replayLogs,
+          ...(deps.historyProvider && { inner: deps.historyProvider }),
+          pageBytes: logBytesCap,
+          unstored: (sessionId) =>
+            deps.sessionMetadata?.get(sessionId)?.unstored === true,
+          onSource: (sessionId, source, positions, older, epoch) =>
+            transcript.fillSource(sessionId, source, positions, older, epoch),
+        })
+      : deps.historyProvider,
     historyPageFrames: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
     onProviderServed(sessionId) {
       harnessColdSessions.add(sessionId);
@@ -1728,6 +1742,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
 
   function retireSession(sessionId: string): void {
     deps.sessionMetadata?.tombstone(sessionId);
+    transcript.discard(sessionId);
     deps.undeliveredPrompts.forgetSession(sessionId);
     deps.continuedFrom.forgetSession(sessionId);
     deps.activeTurns.remove(sessionId);
@@ -2079,7 +2094,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     appliedSettings.delete(sessionId);
     autonomousTurns.end(sessionId);
     localCommandEchoes.end(sessionId);
-    transcript.forget(sessionId);
+    transcript.discard(sessionId);
     openToolCalls.delete(sessionId);
     generating.delete(sessionId);
     supersededEchoes.delete(sessionId);
@@ -2529,6 +2544,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               }),
             ),
           );
+          if (turnEnded) void transcript.settle(sid);
           if (chatFormFix !== null)
             deps.onChatFormFix?.(sid, chatFormFix.prompt);
           if (turnEnded && (runPrompt || isRunSession(sid))) {
@@ -2821,6 +2837,37 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               error: { code: -32602, message: "invalid rewriteFrom params" },
             }),
           );
+        return;
+      }
+
+      if (method === "platform/reloadHistory" && paramsSid) {
+        if (
+          promptScheduler.hasWork(paramsSid) ||
+          bootstrap.has(paramsSid) ||
+          pendingRequests.hasFor(paramsSid) ||
+          harnessActivity.isBusy(paramsSid) ||
+          deps.backgroundWork.hasWork(paramsSid)
+        ) {
+          sendToChannel(
+            channel,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: frame.id,
+              error: {
+                code: -32000,
+                message:
+                  "the Session is busy; reload its history once its work ends",
+              },
+            }),
+          );
+          return;
+        }
+        tearDownSession(paramsSid);
+        transcript.discard(paramsSid);
+        sendToChannel(
+          channel,
+          JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: {} }),
+        );
         return;
       }
 

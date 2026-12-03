@@ -110,6 +110,8 @@ The home holds the agent's memory, skills, and the harness's session store, whic
 agent-runtime keeps its own state files in the home too.
 The **session metadata** is the platform's source of truth for each Session's mode, type and schedule ([sessions](sessions.md)).
 Separate documents keep prompts that never reached the harness ([agent-lifecycle](agent-lifecycle.md)), the turns a restart interrupted, and the last result of a headless run ([cli](cli.md)).
+The `replay/` directory keeps one **Replay Log** per Session, which cold opens and older pages read ([session-loading](session-loading.md)).
+A Replay Log has no byte cap and goes with its Session.
 Each is its own document, so a corrupt write of one cannot take another with it.
 
 The first boot seeds the home from what the image ships there, once.

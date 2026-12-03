@@ -35,9 +35,9 @@ A model never changes in the middle of a turn.
 
 ### The Session log
 
-Each Session is an append-only log in the runtime's memory.
+Each Session is an append-only log, the **Session Transcript**, held in memory over the Session's **Replay Log** file.
 New entries fan out to every engaged connection.
-A load can ask for the newest tail only, so opening a long Session costs the same however long it grew.
+A load reads the newest tail, and older pages reach the first message ([session-loading](session-loading.md)).
 
 An image may declare a **session-history provider**, which fills the log from the harness's own store with no harness process running.
 It may also declare a **session-cut provider**, which cuts a stored conversation in place.

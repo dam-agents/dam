@@ -1214,6 +1214,10 @@ export interface SlackWorker extends ChannelWorker, AddressedWorker {
   /** UNIT_BOUNDARY_DESCRIPTION: tell the person who just bound an Agent into a
    *  DM the Bridge released that the DM stays closed. */
   notifyClosedBind(instanceName: string, slackChannelId: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an Agent changed, or with null any Agent
+   *  may have, so its name, avatar and description are read again at its next
+   *  post or roster, and a rename shows in Slack at once. */
+  agentChanged(instanceName: string | null): void;
   start(instanceName: string): Promise<void>;
   stop(instanceName: string): Promise<void>;
   resolveConversationLabels(
@@ -2941,10 +2945,18 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   }
 
   const AGENT_NAME_TTL_MS = 30_000;
-  const agentNameCache = createTtlMap<
-    string,
-    { name: string; avatar: string | undefined; description: string }
-  >({ ttlMs: AGENT_NAME_TTL_MS, maxEntries: 500 });
+  const newAgentNameCache = () =>
+    createTtlMap<
+      string,
+      { name: string; avatar: string | undefined; description: string }
+    >({ ttlMs: AGENT_NAME_TTL_MS, maxEntries: 500 });
+  let agentNameCache = newAgentNameCache();
+  /* UNIT_BOUNDARY_DESCRIPTION: when each Agent last changed, and when any may have, kept as long as a cached identity lives, so a read that began before the change does not cache what it read: it may hold the name from before a rename. */
+  const agentChangedAt = createTtlMap<string, number>({
+    ttlMs: AGENT_NAME_TTL_MS,
+    maxEntries: 500,
+  });
+  let anyAgentChangedAt = -Infinity;
 
   async function resolveAgentName(instanceName: string): Promise<string> {
     return (await resolveAgentIdentity(instanceName)).name;
@@ -2969,7 +2981,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     } catch {
       name = instanceName;
     }
-    agentNameCache.set(instanceName, { name, avatar, description }, readAt);
+    const changedAt = Math.max(
+      agentChangedAt.get(instanceName) ?? -Infinity,
+      anyAgentChangedAt,
+    );
+    if (changedAt < readAt)
+      agentNameCache.set(instanceName, { name, avatar, description }, readAt);
     return { name, avatar, description };
   }
 
@@ -10045,6 +10062,16 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       gatewayFailed = false;
       if (!(await ensureGateway()))
         throw new Error("Slack gateway failed to connect");
+    },
+
+    agentChanged(instanceName: string | null) {
+      if (instanceName === null) {
+        anyAgentChangedAt = Date.now();
+        agentNameCache = newAgentNameCache();
+        return;
+      }
+      agentChangedAt.set(instanceName, Date.now());
+      agentNameCache.delete(instanceName);
     },
 
     async notifyClosedBind(instanceName: string, slackChannelId: string) {

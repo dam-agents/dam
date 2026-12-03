@@ -577,6 +577,7 @@ const {
   subAgentSessions,
   platformMcpEntry,
   warmHistory,
+  replayLogs,
 } = composeAcp({
   command: config.PLATFORM_DEV
     ? ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
@@ -1565,6 +1566,7 @@ function gracefulShutdown(signal: string): void {
   browser.close();
   activeTurns.markStopped();
   acpRuntime.shutdown();
+  void replayLogs.closeAll();
   void modelCallExporter.stop();
   setTimeout(() => process.exit(0), 3_000).unref();
 }
