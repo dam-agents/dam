@@ -53,7 +53,7 @@ async function updated(ctx: ApiContext, patch: AgentUpdateInput) {
 
 const SUB_AGENT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
-/* UNIT_BOUNDARY_DESCRIPTION: a create made with an Agent's own key, which makes a sub-agent of that Agent. The sub-agent belongs to its creator for as long as it lives: its connections are ones the creator holds, each with no more than the creator's scope, it runs on the provider the create names or else on its creator's, never on a default of the owner's that the creator does not hold, it takes no Secret of the owner's, its network access follows the creator's rules, and the Agent Sweep deletes it once it has slept a week, or the shorter time the create asks for. */
+/* UNIT_BOUNDARY_DESCRIPTION: a create made with an Agent's own key, which makes a sub-agent of that Agent. The sub-agent belongs to its creator for as long as it lives: its connections are ones the creator holds, each with no more than the creator's scope, it runs on the provider the create names or else on its creator's, never on a default of the owner's that the creator does not hold, it takes no Secret of the owner's, its network access follows the creator's rules, its gateway stamps its model calls with the creator's id so they count for the creator's spend, and the Agent Sweep deletes it once it has slept a week, or the shorter time the create asks for. */
 async function subAgentOf(
   ctx: ApiContext,
   input: AgentCreateInput,
@@ -95,6 +95,7 @@ async function subAgentOf(
       createdWithKey: true,
     },
     noDefaultProvider: true,
+    telemetryAttributionId: creator,
     egressPreset: "none",
     sweepable: true,
     lifetimeMs: Math.min(

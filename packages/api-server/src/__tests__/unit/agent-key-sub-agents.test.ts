@@ -85,7 +85,7 @@ function calling(
 }
 
 describe("a sub-agent an Agent creates with its own key", () => {
-  // TEST_SCENARIO: the creator asks for a sub-agent holding a Connection it holds, with its provider, for two weeks. The sub-agent is created as the creator's child: Connections a subset of the creator's, egress the creator's and no rules of its own, the provider it named, and swept once it has slept a week.
+  // TEST_SCENARIO: the creator asks for a sub-agent holding a Connection it holds, with its provider, for two weeks. The sub-agent is created as the creator's child: Connections a subset of the creator's, egress the creator's and no rules of its own, the provider it named, its model calls stamped with the creator's id so they count for the creator's spend, and swept once it has slept a week.
   it("belongs to its creator, with no more than the creator holds", async () => {
     const { caller, create } = calling(KEY_OF_CREATOR_OF_SUB_AGENT_1);
     await caller.agents.create({
@@ -105,6 +105,7 @@ describe("a sub-agent an Agent creates with its own key", () => {
           createdWithKey: true,
         },
         noDefaultProvider: true,
+        telemetryAttributionId: "bot",
         egressPreset: "none",
         sweepable: true,
         lifetimeMs: WEEK,

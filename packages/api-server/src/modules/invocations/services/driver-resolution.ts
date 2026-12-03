@@ -9,7 +9,7 @@ export interface DriverResolution {
 /* UNIT_BOUNDARY_DESCRIPTION: the root of an Agent's launch chain: the Agent whose network rules decide a child's requests and whose spend its model calls count for. A link of the chain is the Driver of the Agent's Invocation, or, for a sub-agent an Agent created with its own key, which has no Invocation, that creator. An Agent with neither is the root; a chain longer than the depth limit resolves to nothing. */
 export function createDriverResolution(deps: {
   repo: Pick<InvocationsRepository, "get">;
-  creatorOf?: (agentId: string) => Promise<string | null>;
+  creatorOf: (agentId: string) => Promise<string | null>;
 }): DriverResolution {
   return {
     async resolveRoot(agentId) {
@@ -17,7 +17,7 @@ export function createDriverResolution(deps: {
       for (let depth = 0; depth < MAX_CHAIN_DEPTH; depth++) {
         const launcher =
           (await deps.repo.get(current))?.driverAgentId ??
-          (await deps.creatorOf?.(current)) ??
+          (await deps.creatorOf(current)) ??
           null;
         if (launcher === null) return current;
         current = launcher;
