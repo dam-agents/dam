@@ -462,6 +462,7 @@ dam connection scope github --agent my-agent --json
 `dam connection scope <sign-in or installation> --agent <agent>` with the scope flags gives that agent the sign-in or installation with that scope in one step, or changes the scope of an agent that holds it; with no flags it shows what the agent reaches.
 `dam connection grant <agent> --connection <sign-in or installation>` gives the agent everything it reaches: every account, repository and permission.
 `--full-access` with `--agent` does the same for an agent that holds it with a scope.
+Setting a scope needs the user signed in: from inside a DAM agent it is refused, so print the command for the user to run.
 Use either only when the user asks for that, and tell them what it reaches.
 `dam connection list <agent>` marks such a grant `FULL ACCESS`.
 When you are an agent and ask for a GitHub App installation for yourself, name what you need with `--repositories` and `--permissions` on `dam connection connect github-app`: your owner sees it on the page where they enter the key, and you are given the installation with that scope.
@@ -621,7 +622,7 @@ If the CLI may just be old, update it first and check `dam <command> --help` aga
 
 When the user asks why one of their agents failed, stopped answering, got slower or costs so much, read [diagnosing one of the user's agents](references/diagnose-an-agent.md) before you answer.
 It reads what the platform measured first; it opens the agent's own transcripts only when that does not explain it, and it says what it could not see.
-It holds for any agent that holds this install's DAM connection, not only the personal assistant.
+It holds for any agent that acts as the user on this install, not only the personal assistant; an agent that acts as itself cannot do it.
 
 ## Reporting a platform problem
 
