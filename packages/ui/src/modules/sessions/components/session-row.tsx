@@ -4,6 +4,7 @@ import {
   Pen,
   Pin,
   PinFilled,
+  Renew,
   Terminal,
   Time,
   TrashCan,
@@ -78,6 +79,7 @@ interface Props {
   onRename: () => void;
   onDelete: () => void;
   onExportTimeline?: () => void;
+  onReloadHistory?: () => void;
   pinned?: boolean;
   onTogglePin?: () => void;
   className?: string;
@@ -100,6 +102,7 @@ export function SessionRow({
   onRename,
   onDelete,
   onExportTimeline,
+  onReloadHistory,
   pinned = false,
   onTogglePin,
   className,
@@ -148,6 +151,7 @@ export function SessionRow({
   const menuProps = {
     ...(onTogglePin && { pinned, onTogglePin }),
     ...(onExportTimeline && { onExportTimeline }),
+    ...(onReloadHistory && { onReloadHistory }),
     onRename: () => {
       afterMenu.current = onRename;
     },
@@ -330,6 +334,7 @@ function SessionMenuItems({
   pinned = false,
   onTogglePin,
   onExportTimeline,
+  onReloadHistory,
   onRename,
   onDelete,
 }: {
@@ -337,6 +342,7 @@ function SessionMenuItems({
   pinned?: boolean;
   onTogglePin?: (() => void) | undefined;
   onExportTimeline?: (() => void) | undefined;
+  onReloadHistory?: (() => void) | undefined;
   onRename: () => void;
   onDelete: () => void;
 }) {
@@ -352,6 +358,14 @@ function SessionMenuItems({
       <Item data-testid="session-rename-button" onSelect={onRename}>
         <Edit size={14} /> Rename session
       </Item>
+      {onReloadHistory && (
+        <Item
+          data-testid="session-reload-history-button"
+          onSelect={onReloadHistory}
+        >
+          <Renew size={14} /> Reload history
+        </Item>
+      )}
       {onExportTimeline && (
         <Item
           data-testid="session-export-timeline-button"

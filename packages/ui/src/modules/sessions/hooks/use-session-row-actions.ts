@@ -1,16 +1,20 @@
 import { TELEMETRY_MAX_SINCE_HOURS } from "api-server-api";
 
+import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import type { SessionView } from "../../../types.js";
 import { useActWhenAwake } from "../../agents/hooks/use-act-when-awake.js";
 import { useInstallCapabilities } from "../../features/api/queries.js";
 import { downloadTelemetryExport } from "../../telemetry/api/download-export.js";
+import { reloadAgentSessionHistory } from "../api/acp-session-ops.js";
 import { forgetSessionPin } from "../api/session-pins.js";
+import { sessionCache } from "../lib/session-cache.js";
 import { useConfirmDeleteSession } from "./use-confirm-delete-session.js";
 
 export interface SessionRowActions {
   rename: (session: SessionView) => void;
   delete: (session: SessionView) => Promise<void>;
+  reloadHistory: (session: SessionView) => void;
   exportTimeline: ((session: SessionView) => void) | undefined;
 }
 
@@ -20,7 +24,9 @@ export interface SessionRowActions {
  * answers, so the Agent still decides; Delete asks its confirmation before
  * the wake. Export telemetry is offered only where the install has a
  * telemetry backend. A deleted Session's pin goes with it, so it leaves
- * Pinned at once.
+ * Pinned at once. Reload history has the Agent drop its copy of the Session's
+ * history and read it again from the harness, for a conversation changed
+ * outside the chat, and reopens it when it is the one shown.
  */
 export function useSessionRowActions(
   agentId: string,
@@ -41,6 +47,21 @@ export function useSessionRowActions(
             forgetSessionPin({ agentId, sessionId: session.sessionId });
         });
     },
+    reloadHistory: (session) =>
+      actWhenAwake(`reload:${session.sessionId}`, async () => {
+        try {
+          await reloadAgentSessionHistory(agentId, session.sessionId);
+        } catch (e) {
+          emitToast({
+            kind: "error",
+            message:
+              e instanceof Error ? e.message : "Could not reload history",
+          });
+          return;
+        }
+        sessionCache.forget(agentId, session.sessionId);
+        useStore.getState().requestHistoryReload(session.sessionId);
+      }),
     exportTimeline: telemetryEnabled
       ? (session) =>
           void downloadTelemetryExport({

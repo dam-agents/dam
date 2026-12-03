@@ -5,6 +5,7 @@ import { rememberReturnPath, takeReturnPath } from "./lib/return-path.js";
 import { clearPaletteStorage } from "./modules/command-palette/lib/palette-storage.js";
 import { readStoredTheme } from "./modules/platform/store/theme.js";
 import { draftWriter } from "./modules/sessions/lib/draft-snapshot.js";
+import { sessionCache } from "./modules/sessions/lib/session-cache.js";
 import { removeAllUndelivered } from "./modules/sessions/lib/undelivered-store.js";
 
 let userManager: UserManager;
@@ -104,6 +105,7 @@ export function getUser(): User | null {
 }
 
 export async function logout(): Promise<void> {
+  sessionCache.clear();
   draftWriter.clearAll();
   removeAllUndelivered();
   clearPaletteStorage();
