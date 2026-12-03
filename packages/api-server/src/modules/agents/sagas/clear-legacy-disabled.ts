@@ -68,9 +68,10 @@ export async function pauseEnabledRecurringSchedules(
   owner: string,
 ): Promise<number> {
   let paused = 0;
-  for (const sched of await schedules.repo.list(agentId, owner)) {
+  const scope = { owner, agents: [agentId] };
+  for (const sched of await schedules.repo.list(agentId, scope)) {
     if (sched.spec.type === "once" || !sched.spec.enabled) continue;
-    const next = await schedules.repo.updateSpec(sched.id, owner, {
+    const next = await schedules.repo.updateSpec(sched.id, scope, {
       ...sched.spec,
       enabled: false,
     });
