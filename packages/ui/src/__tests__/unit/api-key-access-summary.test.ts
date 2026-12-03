@@ -34,4 +34,19 @@ describe("the summary of what a key may do", () => {
       "agents:read, credentials:read · all owned agents; agents:operate · 1 agent",
     );
   });
+
+  // TEST_SCENARIO: the key reads one agent and manages it for the schedules permission alone. The managing entry reads as its scope with that permission only, so the line never says the key manages the agent as a whole.
+  it("names the permissions of an entry that gives only some", () => {
+    expect(
+      accessSummary([
+        { area: "agents", action: "read", reach: ["bot"] },
+        {
+          area: "agents",
+          action: "manage",
+          reach: ["bot"],
+          permissions: ["schedules", "skills"],
+        },
+      ]),
+    ).toBe("agents:read, agents:manage (schedules, skills only) · 1 agent");
+  });
 });

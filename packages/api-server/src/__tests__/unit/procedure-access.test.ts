@@ -236,4 +236,57 @@ describe("the rule of every procedure", () => {
     }
     expect(wrong).toEqual([]);
   }, 60_000);
+
+  // TEST_SCENARIO: keys whose one entry names an Agent Permission on one agent: reading with view, operating with connections, managing with schedules. Every procedure is called as each. A procedure admits such a key only when it acts on one agent, declares that permission, and its gate needs that action without needing every agent. Every other procedure refuses it: across agents the entry gives nothing. No procedure that manages an agent admits such a key yet, because each still needs a key that reaches every agent.
+  it("admits a key by an entry that names permissions only where the rule names one of them", async () => {
+    const keys: AccessEntry[] = [
+      {
+        area: "agents",
+        action: "read",
+        reach: ["agent-a"],
+        permissions: ["view"],
+      },
+      {
+        area: "agents",
+        action: "operate",
+        reach: ["agent-a"],
+        permissions: ["connections"],
+      },
+      {
+        area: "agents",
+        action: "manage",
+        reach: ["agent-a"],
+        permissions: ["schedules"],
+      },
+    ];
+    const wrong: string[] = [];
+    const admitted: Record<string, number> = {};
+    for (const path of Object.keys(PROCEDURES)) {
+      const rule = ruleOf(path)!;
+      for (const entry of keys) {
+        const expected =
+          rule.gate.who === "anyone" ||
+          (rule.gate.who === "access" &&
+            rule.gate.area === "agents" &&
+            rule.gate.action === entry.action &&
+            !rule.gate.everyAgent &&
+            rule.onAgent !== undefined &&
+            rule.onAgent.permission !== null &&
+            entry.permissions!.includes(rule.onAgent.permission));
+        const got = await admits(path, {
+          sub: "owner-1",
+          preferredUsername: "owner-1",
+          scopes: [],
+          agentIds: narrowestReach([entry]),
+          access: [entry],
+          keyId: "key-1",
+        });
+        if (got !== expected) wrong.push(`${path} ${entry.action}`);
+        if (got && rule.gate.who !== "anyone")
+          admitted[entry.action] = (admitted[entry.action] ?? 0) + 1;
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(admitted).toEqual({ read: 29, operate: 2 });
+  }, 60_000);
 });

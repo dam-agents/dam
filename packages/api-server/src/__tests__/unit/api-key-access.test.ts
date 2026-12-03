@@ -2,9 +2,12 @@
 import type { IncomingMessage } from "node:http";
 
 import {
+  accessEntrySchema,
   accessOf,
   allows,
   allowsOnAgent,
+  narrowestReach,
+  reachOf,
   type AccessEntry,
   type UserIdentity,
 } from "api-server-api";
@@ -141,5 +144,76 @@ describe("an agent's live sockets", () => {
       false,
     );
     expect(operatesAgent(key(["agents:operate"], ["bot"]), "bot")).toBe(true);
+  });
+});
+
+describe("an entry that names agent permissions", () => {
+  const schedulesOnBot: AccessEntry = {
+    area: "agents",
+    action: "manage",
+    reach: ["bot"],
+    permissions: ["schedules"],
+  };
+  const readBot: AccessEntry = {
+    area: "agents",
+    action: "read",
+    reach: ["bot"],
+  };
+
+  // TEST_SCENARIO: a key holds an entry that manages one agent for the schedules permission alone. An act on one agent that declares that permission is in its reach. One that declares another permission, or none, is not.
+  it("gives its action only to an act that declares one of them", () => {
+    const access = [schedulesOnBot];
+    expect(reachOf(access, MANAGE, { permission: "schedules" })).toEqual([
+      "bot",
+    ]);
+    expect(reachOf(access, MANAGE, { permission: "delete" })).toBeNull();
+    expect(reachOf(access, MANAGE, { permission: null })).toBeNull();
+  });
+
+  // TEST_SCENARIO: the same entry is asked across agents, by a relay to one agent, and for the read that managing otherwise brings. It gives none of them: the key manages no agent as a whole, operates none and reads none by it.
+  it("gives nothing across agents, to a relay, or as another action", () => {
+    const access = [schedulesOnBot];
+    expect(allows(access, MANAGE)).toBe(false);
+    expect(allowsOnAgent(access, MANAGE, "bot")).toBe(false);
+    expect(allowsOnAgent(access, OPERATE, "bot")).toBe(false);
+    expect(reachOf(access, READ, { permission: "schedules" })).toBeNull();
+    expect(reachOf(access, READ)).toBeNull();
+  });
+
+  // TEST_SCENARIO: the key also holds a plain entry that reads its agent. The read entry gives every read on that agent, and the entry with permissions still gives no more than its own. Beside an entry that reaches every agent, the narrowed entry keeps the key's narrowest reach at its one agent.
+  it("adds to the plain entries beside it and widens none", () => {
+    const access = [readBot, schedulesOnBot];
+    expect(reachOf(access, READ, { permission: "view" })).toEqual(["bot"]);
+    expect(reachOf(access, READ)).toEqual(["bot"]);
+    expect(reachOf(access, MANAGE, { permission: "view" })).toBeNull();
+    expect(
+      narrowestReach([
+        { area: "agents", action: "read", reach: "all" },
+        schedulesOnBot,
+      ]),
+    ).toEqual(["bot"]);
+  });
+
+  // TEST_SCENARIO: an entry is read from what the platform stored. Permissions are accepted on the agents area only, must be known permissions, and an empty list is refused, so no stored entry means "no permission at all" by an empty list.
+  it("is accepted only on agents, with known permissions", () => {
+    expect(accessEntrySchema.safeParse(schedulesOnBot).success).toBe(true);
+    expect(
+      accessEntrySchema.safeParse({
+        area: "credentials",
+        action: "manage",
+        reach: "all",
+        permissions: ["schedules"],
+      }).success,
+    ).toBe(false);
+    expect(
+      accessEntrySchema.safeParse({ ...schedulesOnBot, permissions: [] })
+        .success,
+    ).toBe(false);
+    expect(
+      accessEntrySchema.safeParse({
+        ...schedulesOnBot,
+        permissions: ["everything"],
+      }).success,
+    ).toBe(false);
   });
 });
