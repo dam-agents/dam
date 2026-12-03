@@ -33,6 +33,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **The navigation rail** — expanded by default, with labels; its header carries the install's brand mark, which opens Home, and a *Collapse navigation* chevron beside it.
   Collapsed, the header carries only an *Expand navigation* chevron, always drawn rather than swapped in on hover, and no brand mark or brand text.
   This change opens the rail expanded once in every browser, whatever the person had collapsed before, and their next collapse sticks for that browser.
+  While an item is docked on the right of a chat (an artifact, a file, the browser, processes, Git changes), the rail shows collapsed without storing it, and closing the item brings back the rail as it was; *Expand navigation* keeps it expanded until that item closes.
   In the chat's header the agent's avatar, name and state dot open the agent menu: *Rename* (a dialog), a divider, *Artifacts* and *File tree*, which open those sections beside the conversation, stacked when both are open, and show a check while open, *Browser* and *Processes* for an agent that has them, *Git Changes* once the agent has a repository, *Add editors* and *Agent settings*; *Rename* and *Add editors* show only to a viewer who may use them.
   An agent's row in the sidebar and an agent card on Home have an **Agent actions** ⋮ menu: *Rename*, *Add to Slack channel* and *Add to Telegram chat* where the installation has them, *Add editors*, *Agent settings*, then *Delete*, or *Leave* for an agent editor; an item the viewer may not use is hidden.
   Files and Artifacts start closed for an account that never opened them, and each stays as the account last left it; the processes and the running count (*N running*) open in a panel beside the conversation.
@@ -101,7 +102,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A Slack message shows stamps (*Goes out now*, *Goes out <time>*, *Saved as a draft, not sent*, *In a thread*, *Also sent to the conversation*) and the text with Slack's formatting under the sender's name; HTML in a message shows as text.
   A link whose label is not its own address shows the real address after the label in brackets (the whole address up to 40 characters, else the host; the email address for a mailto link); a mention or channel reference shows the id from the message (*@U04PETRA*, *#C123*), never the label written beside it, while *@here* and the like stay.
   Any other tool shows its arguments as names and values; arguments larger than 64 KiB show as cut JSON with *The arguments were cut: …*.
-  The buttons name the action: *Post* / *Don't post*, *Schedule* / *Don't schedule*, *Save draft* / *Don't save*, and *Allow once* / *Deny* for any other tool; the next call asks again.
+  The buttons are *Allow once* / *Deny* on every card, as on every other approval, and only the title names the action; the next call asks again.
   *Details* opens the connection and the tool, the raw arguments and the note that the answer counts for this call only.
   After the answer the card says what happened, such as *Posted in #launch-team as you*, or that it was not posted and the agent was told.
   The same call sent again while one waits shows as one card with a request count.

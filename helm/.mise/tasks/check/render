@@ -87,9 +87,12 @@ for refused in 'virtualization.imageCache.hostPath=' \
   'controller.gatewayEgress.extraCidrs[0]=::/00' \
   'virtualization.imageCache.peers[0].namespace=registry,virtualization.imageCache.peers[0].podLabels=app=registry,virtualization.imageCache.peers[0].ports[0]=443' \
   'controller.gatewayEgress.extraCidrs[0]=2001:::1/64' \
-  'virtualization.runner.seccomp=permissive'; do
+  'virtualization.runner.seccomp=permissive' \
+  'virtualization.imageCache.minFreePercent=100' \
+  'virtualization.imageCache.minFreePercent=-1' \
+  'virtualization.imageCache.minFreePercent=null'; do
   if helm template platform . "${COMMON[@]}" --set "$refused" >/dev/null 2>&1; then
-    echo "a render setting $refused succeeded, but it leaves the runners no image cache, no reachable registry or no seccomp filter" >&2
+    echo "a render setting $refused succeeded, but it leaves the runners no image cache, no reachable registry, no seccomp filter or no disk reserve the service starts with" >&2
     exit 1
   fi
 done
@@ -179,6 +182,15 @@ jq -e -s '
   | ($pods | map(.volumes[]) | map(select(.name == "image-cache")) | .[0].hostPath.path) as $cacheDir
   | $cacheDir == "/var/lib/platform-images/default/platform" and $runnerDir == $cacheDir' <<<"$cache" >/dev/null ||
   { echo "the cache directory is not this install's own root subdirectory, or a runner is pointed at another: $cache" >&2; exit 1; }
+# A DaemonSet pod that is replaced frees its slot first, and on a node at its pod
+# limit a Pending runner pod takes it unless the DaemonSet's class is above the
+# runners': the stager's upgrade failed that way. So every DaemonSet runs at
+# the node-critical class, and there are the two this render expects.
+jq -e -s '
+  map(select(.kind == "DaemonSet")) as $ds
+  | ($ds | map(.metadata.name) | sort) == ["platform-vm-image-cache", "platform-vm-runner-releases"]
+  and all($ds[]; .spec.template.spec.priorityClassName == "system-node-critical")' <<<"$cache" >/dev/null ||
+  { echo "a DaemonSet runs below the node-critical class, or the chart renders another DaemonSet this check does not know" >&2; exit 1; }
 # One segment each for namespace and release name, so the two installs a dash
 # join would merge keep their own directories: namespace `a-b` with release `c`
 # and namespace `a` with release `b-c` both derived `a-b-c`.
@@ -490,6 +502,7 @@ helm template platform . "${COMMON[@]}" \
   --set apiServer.slackBotToken=t --set apiServer.slackAppToken=t \
   --set apiServer.slackClientId=c --set apiServer.slackClientSecret=s \
   --set apiServer.telegramBotToken=t --set apiServer.imgbbApiKey=k \
+  --set apiServer.webSearch.apiKey=k \
   --set apiServer.oauthAppDefaults.github.clientId=c --set apiServer.oauthAppDefaults.github.clientSecret=s \
   --set apiServer.oauthAppDefaults.githubEnterprise.host=github.example.com \
   --set apiServer.oauthAppDefaults.githubEnterprise.clientId=c --set apiServer.oauthAppDefaults.githubEnterprise.clientSecret=s \
@@ -967,3 +980,58 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# The stores' policy selects the pods the operators create, which they label
+# after the custom resources the subchart names, and admits ambient's kubelet
+# probe address; the ClickHouseCluster reads its `default` user's password from
+# the Secret this chart generates.
+stores=$(helm template rel . "${COMMON[@]}" --set clickstack.enabled=true | yq -o=json)
+jq -e -s '
+  (map(select(.kind == "ClickHouseCluster"))[0]) as $ch
+  | (map(select(.kind == "KeeperCluster"))[0].metadata.name) as $keeper
+  | (map(select(.kind == "MongoDBCommunity"))[0].metadata.name) as $mongo
+  | (map(select(.kind == "NetworkPolicy" and .metadata.name == "rel-platform-clickstack-stores-ingress"))[0].spec.podSelector.matchExpressions[0].values) as $apps
+  | $ch.spec.settings.defaultUserPassword.secret.name as $secret
+  | (map(select(.kind == "NetworkPolicy" and .metadata.name == "rel-platform-clickstack-stores-ingress"))[0].spec.ingress) as $from
+  | $apps == [$ch.metadata.name + "-clickhouse", $keeper + "-keeper", $mongo + "-svc"]
+  and any($from[]; any(.from[]; .ipBlock.cidr == "169.254.7.127/32"))
+  and any(.[]; .kind == "Secret" and .metadata.name == $secret and (.data.password | length) > 0)' <<<"$stores" >/dev/null ||
+  { echo "the stores' NetworkPolicy misses an operator-created pod or the kubelet probe address, or the ClickHouse default user's Secret is not the one the chart renders" >&2; exit 1; }
+# A name override would part the stores from the Secret and the policy, and two
+# password sources would make the operator refuse the cluster: both fail the
+# render. An install with its own ConfigMap source renders no generated Secret.
+for refused in 'clickstack.fullnameOverride=stores' 'clickstack.nameOverride=stores' \
+  'clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.configMap.name=pw,clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.configMap.key=password'; do
+  helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set "$refused" >/dev/null 2>&1 &&
+    { echo "a render setting $refused succeeded, but the ClickHouse default user's password would not resolve" >&2; exit 1; }
+done
+own=$(helm template platform . "${COMMON[@]}" --set clickstack.enabled=true \
+  --set clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.secret=null \
+  --set clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.configMap.name=pw \
+  --set clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.configMap.key=password | yq -o=json)
+jq -e -s 'all(.[]; (.metadata.name // "") | endswith("-clickhouse-default-user") | not)
+  and (map(select(.kind == "ClickHouseCluster"))[0].spec.settings.defaultUserPassword.secret == null)' <<<"$own" >/dev/null ||
+  { echo "an install with its own ConfigMap password source still renders the generated Secret or its reference" >&2; exit 1; }
+# `idleScaleDown: 0` turns scale to zero off. YAML reads it as a number, which
+# `default` treats as unset, and the controller refuses an empty duration at
+# startup, so it has to reach the controller as "0".
+# The render is read into a variable before it is searched: `grep -q` stops at
+# the first match, and helm still writing into the closed pipe then fails the
+# pipeline under pipefail.
+for off in "--set virtualization.runner.idleScaleDown=0" "--set-string virtualization.runner.idleScaleDown=0"; do
+  # shellcheck disable=SC2086
+  rendered=$(helm template platform . "${COMMON[@]}" $off)
+  grep -q '\\"idleScaleDown\\":\\"0\\"' <<<"$rendered" ||
+    { echo "$off did not render idleScaleDown as \"0\": $(grep -o 'idleScaleDown[^,]*' <<<"$rendered" | head -1)" >&2; exit 1; }
+done
+# The collector refuses to start without a positive queue size, so the render
+# refuses it first; and the collector reads its configuration only at start,
+# so a configuration change rolls its pod.
+helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set clickstack.collector.sendingQueueBytes=0 >/dev/null 2>&1 &&
+  { echo "a render with clickstack.collector.sendingQueueBytes=0 succeeded, but the collector would not start" >&2; exit 1; }
+collector_checksum() {
+  helm template platform . "${COMMON[@]}" --set clickstack.enabled=true "$@" --show-only templates/clickstack/collector.yaml \
+    | yq 'select(.kind == "Deployment") | .spec.template.metadata.annotations["checksum/config"]'
+}
+base=$(collector_checksum)
+[ "$base" != null ] && [ "$base" != "$(collector_checksum --set clickstack.collector.sendingQueueBytes=1048576)" ] ||
+  { echo "the collector's checksum/config follows something other than its configuration" >&2; exit 1; }

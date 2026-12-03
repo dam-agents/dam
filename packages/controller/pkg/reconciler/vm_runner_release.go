@@ -59,7 +59,7 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	if err != nil {
 		return err
 	}
-	if dep.DeletionTimestamp != nil || dep.Annotations[annRunnerTemplate] != hash {
+	if dep.DeletionTimestamp != nil || runnerScaledDown(dep) || dep.Annotations[annRunnerTemplate] != hash {
 		return nil
 	}
 	if runnerReleaseOf(dep) == release {
@@ -267,10 +267,11 @@ func (r *AgentReconciler) stallRunnerHandoffOnEnsure(ctx context.Context, owner 
 	r.stallRunnerHandoff(ctx, dep, "an ensure failed: "+err.Error())
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the runner pod as the roll compares it. Its memory limit is the owner's pool, and its memory request is clamped to that pool, and the controller changes both on the running pod in place, so both are left out: a UserBudget that raises or lowers the pool restarts no machine, and a pod created later takes the pool rendered then. The CPU limit the pod is created with and its zero CPU request are left out for the same reason, since the pod's limit is the pool's `cpu` too: a pool that changes only the CPU reaches the pod by that same resize. The pod's PriorityClass is left out as well: the chart sets it for every runner at once, so covering it would reboot every machine of every owner on the install that first set one, and a pod takes the class at its next replacement anyway. The pod's image is only the release it started with — the loader runs whichever one the controller names — so the image, and the env that tells the loader which release it is, are left out too: a new runner image alone changes no pod and restarts no machine.
+// UNIT_BOUNDARY_DESCRIPTION: the runner pod as the roll compares it. Its memory limit is the owner's pool, and its memory request is clamped to that pool, and the controller changes both on the running pod in place, so both are left out: a UserBudget that raises or lowers the pool restarts no machine, and a pod created later takes the pool rendered then. The CPU limit the pod is created with and its zero CPU request are left out for the same reason, since the pod's limit is the pool's `cpu` too: a pool that changes only the CPU reaches the pod by that same resize. The pod's PriorityClass is left out as well: the chart sets it for every runner at once, so covering it would reboot every machine of every owner on the install that first set one, and a pod takes the class at its next replacement anyway. The topology spread is left out for the same reason: it only places a pod, so a runner that is up keeps its node and takes the spread at its next wake from zero or roll. KNOWN CEILING: a pod replaced while the runner is up, after an eviction or a drain, comes from the stored template and has no spread until then. The pod's image is only the release it started with — the loader runs whichever one the controller names — so the image, and the env that tells the loader which release it is, are left out too: a new runner image alone changes no pod and restarts no machine.
 func runnerRollSpec(spec appsv1.DeploymentSpec) appsv1.DeploymentSpec {
 	spec = *spec.DeepCopy()
 	spec.Template.Spec.PriorityClassName = ""
+	spec.Template.Spec.TopologySpreadConstraints = nil
 	for i := range spec.Template.Spec.Containers {
 		c := &spec.Template.Spec.Containers[i]
 		delete(c.Resources.Limits, corev1.ResourceMemory)

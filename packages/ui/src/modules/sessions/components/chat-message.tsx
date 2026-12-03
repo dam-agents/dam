@@ -220,6 +220,7 @@ export const ChatMessage = memo(function ChatMessage({
   const messageBlock = (
     <div
       data-testid="chat-message"
+      data-message-id={message.id}
       data-role={role}
       className={cn(
         "group/message relative flex flex-col gap-1",
@@ -237,7 +238,7 @@ export const ChatMessage = memo(function ChatMessage({
           className={cn(
             isAssistant
               ? "flex flex-col gap-4 w-full max-w-full"
-              : "flex flex-col gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-foreground",
+              : "flex min-w-0 max-w-full flex-col gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-foreground",
             !isAssistant && (undelivered ? "border-danger" : "border-border"),
           )}
         >

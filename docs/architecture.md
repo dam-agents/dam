@@ -1,112 +1,105 @@
 # Architecture
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
-## System context
+DAM runs AI agents on your own Kubernetes cluster.
+Each agent works in a virtual machine of its own and talks to people in the browser, Slack or Telegram.
+It calls GitHub, model providers and other services without ever holding a credential.
+The six pictures below explain the system, and each links to the pages that own its part.
 
-```mermaid
-flowchart LR
-  user[browser user]
-  slack-user[Slack user]
-  cli[dam CLI]
-  satellite[dam satellite worker]
-  llm[LLM APIs]
-  github[GitHub]
+## The platform at a glance
 
-  subgraph cluster[Platform install]
-    api-server[api-server]
-    controller[controller]
-    keycloak[keycloak]
-    postgres[(postgres)]
-    redis[(redis)]
-    k8s-api[(K8s API)]
-    subgraph machine[machine on the owner's vm-runner]
-      agent-runtime
-    end
-    subgraph gatewaypod[gateway pod]
-      envoy[Envoy]
-    end
-  end
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/overview.dark.svg">
+  <img src="diagrams/overview.light.svg" alt="The api-server, the controller, the gateway pod and the agent machine on its VM runner, and the calls between them">
+</picture>
 
-  user -->|HTTP + WS: tRPC, ACP| api-server
-  user -->|OIDC| keycloak
+The **api-server** is the one door for people: it signs them in, relays their chat to the agent and decides what an agent may send out.
+The **controller** turns each Agent into running parts — a machine on its owner's **VM runner** and a **gateway** — and puts idle ones to sleep.
+The two never call each other; they meet in the Agent Store.
+More: [platform-topology](architecture/platform-topology.md), [persistence](architecture/persistence.md).
 
-  slack-user <-->|Slack API| api-server
+## Trust boundaries and identities
 
-  cli -->|tRPC + WS| api-server
-  satellite -->|polls for tool calls| api-server
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/trust-and-identities.dark.svg">
+  <img src="diagrams/trust-and-identities.light.svg" alt="The trust zones: people outside, the trusted platform, the gateway pod holding one owner's Secrets, the runner pod holding none, and the identity each call carries">
+</picture>
 
-  api-server <-->|ACP relay / tRPC proxy| agent-runtime
-  api-server -->|REST| k8s-api
-  api-server -->|JWKS validate| keycloak
-  api-server -->|metadata| postgres
-  api-server -->|BullMQ jobs / pub-sub| redis
+People prove who they are with a Keycloak token or an API key, and the api-server checks one on every call.
+A gateway proves which Agent it serves with its mesh identity.
+The controller reaches a runner with that runner's own token over TLS.
+The machine runs untrusted code, so it holds no platform credential and no Kubernetes token.
+The network alone decides what it can reach.
+An Agent's own `secretRef` is the one way its owner puts a value into it.
+The boundary between agents is per owner: one owner's machines share a runner.
+More: [security-and-credentials](architecture/security-and-credentials.md).
 
-  controller -->|render| k8s-api
-  controller -->|rows| postgres
-  controller -->|machine API| machine
+## Credentials are added at the gateway
 
-  agent-runtime -->|HTTPS_PROXY| envoy
-  envoy -->|ext_authz Check| api-server
-  envoy -->|inject credentials| llm
-  envoy -->|inject credentials| github
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/credential-injection.dark.svg">
+  <img src="diagrams/credential-injection.light.svg" alt="A request leaves the machine with a placeholder; the gateway ends its TLS, asks the api-server whether it may go, adds the real credential from the Secret mounted on the gateway pod, and forwards it">
+</picture>
 
-The cluster boundary is the trust boundary.
-Every agent is a microVM on its owner's VM runner pod.
-Browsers and Slack users reach Platform through the api-server; LLM and GitHub traffic from the agent always exits through its gateway pod, where Envoy injects credentials from K8s Secrets mounted on the gateway only.
-The machine's egress allowlist names only its gateway, and the runner's NetworkPolicy admits no other destination, so credential injection is enforced below the agent — not by the agent honoring its proxy settings.
-The machine has no service-account credentials and no upstream tokens of its own.
+The machine can reach one address, its gateway, and every name it looks up resolves there.
+The gateway asks the api-server about each request: allow it, hold it for a person, or deny it.
+It adds the real credential only on the way out, so a stolen placeholder is worth nothing outside the install.
+More: [credential-gateway](architecture/credential-gateway.md), [connections](architecture/connections.md), [tool-approval](architecture/tool-approval.md), [spend-limits](architecture/spend-limits.md).
 
-## Subsystems
+## An agent's machine
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/machine-and-runner.dark.svg">
+  <img src="diagrams/machine-and-runner.light.svg" alt="One runner pod per owner holds a machine per agent; platform-init mounts the Machine Disk and starts agent-runtime, which runs the harness; the controller drives the runner's machine API, and the machine's only way out is its gateway">
+</picture>
+
+A machine is a microVM, booted by the vm-runner in its owner's runner pod.
+Its Machine Disk keeps the home directory and system changes through sleep; memory and processes do not survive, so a wake is a fresh boot.
+More: [vm-runner](architecture/vm-runner.md), [vm-storage](architecture/vm-storage.md), [vm-memory](architecture/vm-memory.md), [agent-images](architecture/agent-images.md), [agent-processes](architecture/agent-processes.md).
+
+## How an agent is created and run
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/agent-create-and-run.dark.svg">
+  <img src="diagrams/agent-create-and-run.light.svg" alt="Numbered steps: a person creates an agent at the api-server, which writes it to the Agent Store; the controller sees the change and asks the owner's runner for a machine; the machine says hello through its gateway and then receives its state and the chat">
+</picture>
+
+The api-server records what an Agent should be; the controller makes it so.
+A booted machine says hello, and the api-server answers with everything the agent should have — its connections, skills and pending work — over the runtime channel.
+More: [agent-lifecycle](architecture/agent-lifecycle.md), [runtime-delivery](architecture/runtime-delivery.md), [sessions](architecture/sessions.md), [schedules](architecture/schedules.md).
+
+## How DAM connects to the outside
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/integrations.dark.svg">
+  <img src="diagrams/integrations.light.svg" alt="The two doors: the browser, the CLI and satellites call the api-server, which opens its own connections to Slack, Telegram and token endpoints; the agent machine reaches model providers, GitHub, MCP servers and S3 storage only through its gateway">
+</picture>
+
+Nothing outside calls into the install: the api-server opens its own connections to Slack and Telegram, and satellites poll it.
+More: [channels](architecture/channels.md), [cli](architecture/cli.md), [satellites](architecture/satellites.md), [github-connections](architecture/github-connections.md).
+
+## Every page
 
 Each page is the authoritative, self-contained description of its subsystem.
 
-- [platform-topology](architecture/platform-topology.md) — the long-lived components, their protocols, and the resources the controller renders; the [images](architecture/agent-images.md) agents run in.
-- [vm-runner](architecture/vm-runner.md) — the per-owner pods every agent's machine runs on; [Mac](architecture/vm-host-runner.md), [image cache](architecture/vm-image-cache.md), [upgrades](architecture/vm-runner-upgrades.md).
-- [agent-lifecycle](architecture/agent-lifecycle.md) — create → wake → trigger → hibernate → delete; the [processes](architecture/agent-processes.md) inside; [sessions](architecture/sessions.md); the [changes](architecture/agent-changes.md) in its repositories.
-- [schedules](architecture/schedules.md) — recurring and one-time work on an Agent: arming and firing occurrences, the Precheck that declines a fire before any model wakes, and the Session each fire opens.
-- [budgets](architecture/budgets.md) — per-user pool of memory, CPU and storage on the owner's VM runner, enforced when a machine starts; the per-owner rows an operator sets.
-- [persistence](architecture/persistence.md) — the storage substrates (Postgres, the owner's runner claim); [vm storage](architecture/vm-storage.md) — a machine's one disk and the owner's claim under it; what survives each lifecycle event.
-- [security-and-credentials](architecture/security-and-credentials.md) — identity, Secret storage, HITL, boundaries; [credential-gateway](architecture/credential-gateway.md).
-- [channels](architecture/channels.md) — Slack and Telegram adapters inside the api-server, bindings, ambient mode, identity linking.
-- [channel-turns](architecture/channel-turns.md) — a channel message becoming an agent turn: inbound relay, outbound tools, the liveness watch, delivery recovery.
-- [channel-cards](architecture/channel-cards.md) — Slack Block Kit blocks in agents' Slack and Telegram posts: the check, rendering and the text form.
-- Slack in depth: [threads](architecture/slack-threads.md) a Session started, the [channel history](architecture/slack-channel-history.md) an Agent may read, [message edits](architecture/slack-edits.md), the [companion apps](architecture/slack-companion-apps.md) of other installs, [token rotation](architecture/slack-tokens.md), and [what is guaranteed](architecture/slack-guarantees.md).
-- [agent-editors](architecture/agent-editors.md) — the people an Agent's owner names to work on it with them, matched by verified email; the Shared Agent and what an editor may do.
-- [public-agent-page](architecture/public-agent-page.md) — an unauthenticated page from the Slack Agent Footer, naming a channel-bound Agent and its owner.
-- [cli](architecture/cli.md) — `dam` command-line client, an npm-distributed Node package that points at a configured Platform deployment.
-- [satellites](architecture/satellites.md) — MCP servers on machines outside the cluster: a polled queue, tools re-exposed to the agent scoped by machine, and the jobs it starts against them.
-- [skills](architecture/skills.md) — the skills catalog: connectable git-based skill sources, per-Agent install records, reusable named selections a user carries between agents, publish back as a PR.
-- [agent-skills](architecture/agent-skills.md) — the agent-local half: which skill files sit on one agent, the provenance verdict each carries, and the agent-runtime surface that mutates them behind Envoy credential injection.
-- [starter-kits](architecture/starter-kits.md) — a proven way of working applied to a new agent — its connections, channels, schedules and onboarding step — read from git-hosted catalogs or from a link to one kit's repository, never from cluster state.
-- [connections](architecture/connections.md) — unified Connection / Contribution model: templates, grants, credentials, and which rail each Contribution kind takes; the [presets](architecture/connection-presets.md) catalogue; [GitHub](architecture/github-connections.md) sign-ins and App installations and the Connections made from them.
-- [runtime delivery](architecture/runtime-delivery.md) — runtime channel between api-server and agent-runtime, transactional outbox + worker delivery, one-shot events, agent-side driver model.
-- [harness configuration](architecture/harness-config.md) — defaults and the model list: how a choice reaches the harness's file, where models are found, what shows for a stopped agent; [tool approval](architecture/tool-approval.md).
-- [profiles](architecture/profiles.md) — an owner's named harness, provider and model settings: what follows one, and the default a new agent starts on.
-- [owner model catalog](architecture/owner-model-catalog.md) — every model an owner's providers offer, listed by the api-server with no agent, for every routed picker.
-- [invocations](architecture/invocations.md) — one agent spawning another, set up like a kit, for one result.
-- [environments](architecture/environments.md) — sandboxes an agent owns to run software for others to open, at an address per endpoint.
-- [assistant](architecture/assistant.md) — the one ordinary Agent the platform makes for a person under its assistant name: made at their first admitted request, greeted in its first chat, and landed in until it is used.
-- [knowledge-bases](architecture/knowledge-bases.md) — agents marked as knowledge bases that bootstrap their own knowledge tooling from a one-shot install instruction and are worked with through chat.
-- [home-feed](architecture/home-feed.md) — what Home shows since you last looked: a per-owner attention record kept server-side, so hibernated agents still report.
-- [artifact-library](architecture/artifact-library.md) — agents and users publish work products into an owner-scoped library and share them by link — with anyone, or with a named list of viewers who sign in.
-- [chat-forms](architecture/chat-forms.md) — agents put A2UI forms, choices and cards into chat replies, rendered with the app's own components.
-- [case-studies](architecture/case-studies.md) — agents write sanitized weekly accounts of their own use case: the skill that produces them, and the edition store the owner releases them from.
-- [getting-started](architecture/getting-started.md) — a per-user first-run checklist; each task done unlocks an avatar.
-- [features](architecture/features.md) — per-user feature flags, experimental or internal: server-stored, default off, gating pre-release surfaces (progressive disclosure, not authorization).
-- [usage-tracking](architecture/usage-tracking.md) — append-only activity log in Postgres, SQL views as the read interface, HMAC-pseudonymized identifiers, the inspector-gated analytics dashboard.
-- [agent-telemetry](architecture/agent-telemetry.md) — the user-facing read path over raw agent traces and log records, scoped to the agents you own.
-- [metrics](architecture/metrics.md) — the user-facing spend read path behind the global and per-agent Usage surfaces: how much the agents you own have spent.
-- [spend-limits](architecture/spend-limits.md) — Metered Spend: each agent's gateway meters every model call, out of the agent's reach.
-- [provider-status](architecture/provider-status.md) — which model providers fail now, from the calls that the agents' gateways see.
-- [logging](architecture/logging.md) — Pino structured logging to stdout, and the real-identity security audit trail built on it (the forensic counterpart to pseudonymized usage-tracking).
-- [observability](architecture/observability.md) — the optional, bundled agent-telemetry backend: an OTLP collector writing OpenTelemetry signals into a columnar store, gated by the mesh rather than ingestion tokens.
-- [e2e](architecture/e2e.md) — the smoke suite that proves an install end to end: its two gateway lanes, the order the projects run in, and the specs a pull request defers to the push to main and the nightly run.
-- [supply-chain](security/supply-chain.md) — how each external dependency type is scanned for CVEs and defended against supply-chain attacks.
-- [code](security/code.md) — CodeQL SAST and pre-commit hardening.
-- [secrets](security/secrets.md) — GitHub secret storage, scanning, and push protection.
-- [gaps](security/gaps.md) — known security gaps tracked as future work.
+- **Platform:** [platform-topology](architecture/platform-topology.md), [persistence](architecture/persistence.md), [budgets](architecture/budgets.md), [logging](architecture/logging.md), [observability](architecture/observability.md), [e2e](architecture/e2e.md), [acceptance-suite](architecture/acceptance-suite.md).
+- **Machines:** [vm-runner](architecture/vm-runner.md), [vm-host-runner](architecture/vm-host-runner.md) (Mac), [vm-image-cache](architecture/vm-image-cache.md), [vm-runner-upgrades](architecture/vm-runner-upgrades.md), [vm-runner-scale-to-zero](architecture/vm-runner-scale-to-zero.md), [vm-storage](architecture/vm-storage.md), [vm-memory](architecture/vm-memory.md), [agent-images](architecture/agent-images.md).
+- **Agents:** [agent-lifecycle](architecture/agent-lifecycle.md), [agent-processes](architecture/agent-processes.md), [sessions](architecture/sessions.md), [session-loading](architecture/session-loading.md), [agent-changes](architecture/agent-changes.md), [runtime-delivery](architecture/runtime-delivery.md), [schedules](architecture/schedules.md), [invocations](architecture/invocations.md), [environments](architecture/environments.md), [agent-editors](architecture/agent-editors.md), [assistant](architecture/assistant.md), [knowledge-bases](architecture/knowledge-bases.md).
+- **Harness and models:** [harness-config](architecture/harness-config.md), [tool-approval](architecture/tool-approval.md), [profiles](architecture/profiles.md), [owner-model-catalog](architecture/owner-model-catalog.md), [provider-status](architecture/provider-status.md), [web-search-control](architecture/web-search-control.md).
+- **Credentials and connections:** [security-and-credentials](architecture/security-and-credentials.md), [credential-gateway](architecture/credential-gateway.md), [connections](architecture/connections.md), [connection-presets](architecture/connection-presets.md), [github-connections](architecture/github-connections.md).
+- **Channels:** [channels](architecture/channels.md), [channel-turns](architecture/channel-turns.md), [channel-cards](architecture/channel-cards.md), [slack](architecture/slack.md), [slack-outbound-reach](architecture/slack-outbound-reach.md), [slack-owner-requests](architecture/slack-owner-requests.md).
+- **Clients:** [cli](architecture/cli.md), [satellites](architecture/satellites.md), [chat-view](architecture/chat-view.md), [chat-forms](architecture/chat-forms.md), [browser-panel](architecture/browser-panel.md), [home-feed](architecture/home-feed.md), [public-agent-page](architecture/public-agent-page.md), [getting-started](architecture/getting-started.md), [features](architecture/features.md).
+- **Skills and kits:** [skills](architecture/skills.md), [agent-skills](architecture/agent-skills.md), [starter-kits](architecture/starter-kits.md).
+- **Work products:** [artifact-library](architecture/artifact-library.md), [case-studies](architecture/case-studies.md).
+- **Usage and spend:** [usage-tracking](architecture/usage-tracking.md), [agent-telemetry](architecture/agent-telemetry.md), [metrics](architecture/metrics.md), [spend-limits](architecture/spend-limits.md).
+- **Security practice:** [supply-chain](security/supply-chain.md), [code](security/code.md), [secrets](security/secrets.md), [gaps](security/gaps.md).
+
+## About these pages
+
+Every page follows the [architecture style guide](guidelines/architecture-style-guide.md): what a subsystem is, how it works and what it promises, in at most 1,500 words.
+The code and its tests hold the detail.
+Every box in a picture names the code it stands for, and the docs check fails when that code is gone.
 
 ## Strategy
 

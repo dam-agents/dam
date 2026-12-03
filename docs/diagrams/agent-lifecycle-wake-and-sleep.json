@@ -1,0 +1,139 @@
+{
+  "title": "An Agent wakes on use and sleeps when quiet",
+  "desc": "A person sends a prompt to a sleeping Agent. The api-server bumps the Agent's activity in the Agent Store. The controller sees the change, starts the gateway and asks the owner's vm-runner for the machine, which boots, and publishes Ready. The api-server then relays the prompt. Later the controller's idle checker finds the activity signals quiet and asks agent-runtime whether it is idle. Only when both agree does it stop the machine and publish the Agent hibernated.",
+  "numbered": true,
+  "participants": [
+    {
+      "id": "person",
+      "title": "Person",
+      "external": true
+    },
+    {
+      "id": "api",
+      "title": "api-server",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/agents/infrastructure/agent-wake.ts#export function createAgentWake("
+    },
+    {
+      "id": "store",
+      "title": "Agent Store",
+      "kind": "control",
+      "code": "helm/values.yaml#authority: crd"
+    },
+    {
+      "id": "controller",
+      "title": "controller",
+      "kind": "control",
+      "code": [
+        "packages/controller/pkg/reconciler/agent_reconciler.go#func (r *AgentReconciler) Reconcile(",
+        "packages/controller/pkg/reconciler/idlechecker.go#func (c *IdleChecker) check("
+      ]
+    },
+    {
+      "id": "runner",
+      "title": "vm-runner",
+      "kind": "workspace",
+      "code": "packages/vm-runner/src/http.rs#pub fn router("
+    },
+    {
+      "id": "machine",
+      "title": "machine",
+      "kind": "workspace",
+      "code": "packages/agent-runtime"
+    }
+  ],
+  "messages": [
+    {
+      "frame": [
+        {
+          "label": "Wake",
+          "messages": [
+            {
+              "from": "person",
+              "to": "api",
+              "label": "prompt"
+            },
+            {
+              "from": "api",
+              "to": "store",
+              "label": "bump activity"
+            },
+            {
+              "from": "store",
+              "to": "controller",
+              "label": "change",
+              "dashed": true
+            },
+            {
+              "from": "controller",
+              "to": "runner",
+              "label": "start machine",
+              "sub": "gateway first"
+            },
+            {
+              "from": "runner",
+              "to": "machine",
+              "label": "boots"
+            },
+            {
+              "from": "controller",
+              "to": "store",
+              "label": "Ready"
+            },
+            {
+              "from": "api",
+              "to": "machine",
+              "label": "relay the prompt"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "frame": [
+        {
+          "label": "Hibernate",
+          "messages": [
+            {
+              "from": "controller",
+              "to": "store",
+              "label": "signals quiet?"
+            },
+            {
+              "from": "controller",
+              "to": "machine",
+              "label": "idle?"
+            },
+            {
+              "from": "machine",
+              "to": "controller",
+              "label": "idle",
+              "dashed": true
+            },
+            {
+              "from": "controller",
+              "to": "runner",
+              "label": "stop machine"
+            },
+            {
+              "from": "controller",
+              "to": "store",
+              "label": "hibernated",
+              "sub": "once stopped"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "workspace",
+      "label": "Agent workspace"
+    }
+  ]
+}

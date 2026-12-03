@@ -3,13 +3,13 @@ import { Activity, Bot } from "@carbon/icons-react";
 import { ResizeHandle } from "@/components/resize-handle";
 import { cn } from "@/lib/utils";
 
-import { useStore } from "../../../../store.js";
 import { SidebarAgents } from "../../../agents/components/sidebar-agents.js";
 import { SidebarSharedAgents } from "../../../agents/components/sidebar-shared-agents.js";
 import { GettingStartedNavItem } from "../../../getting-started/components/getting-started-nav-item.js";
 import { useActivitySessions } from "../../../home/hooks/use-activity-sessions.js";
 import { SidebarSessions } from "../../../sessions/components/sidebar-sessions.js";
 import { useSidebarDestinations } from "../../hooks/use-sidebar-destinations.js";
+import { useSidebarExpanded } from "../../hooks/use-sidebar-expanded.js";
 import { useSidebarWidth } from "../../hooks/use-sidebar-layout.js";
 import { SIDEBAR_COLLAPSED_W } from "../../lib/sidebar-layout.js";
 import { SidebarContent } from "./sidebar-content.js";
@@ -18,8 +18,7 @@ import { SidebarHeader } from "./sidebar-header.js";
 import { SidebarNavItem } from "./sidebar-nav-item.js";
 
 export function Sidebar() {
-  const expanded = useStore((s) => s.sidebarExpanded);
-  const setExpanded = useStore((s) => s.setSidebarExpanded);
+  const { expanded, toggle } = useSidebarExpanded();
   const { home } = useSidebarDestinations();
   const { width, resizing, resize, endResize } = useSidebarWidth();
 
@@ -34,7 +33,7 @@ export function Sidebar() {
     >
       <SidebarHeader
         expanded={expanded}
-        onToggle={() => setExpanded(!expanded)}
+        onToggle={toggle}
         onHome={home.navigate}
       />
       {expanded ? (

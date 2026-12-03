@@ -91,11 +91,33 @@ describe("slack bind flow", () => {
       ok: true,
       value: { slackChannelId: "C-1", channelTitle: "general" },
     });
-    expect(h.connectShared).toHaveBeenCalledWith("agent-1", "C-1", "T-HERE");
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "C-1",
+      "T-HERE",
+      false,
+    );
     expect(await h.store.peek(h.flowId)).toBe(null);
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("my-agent");
     expect(text).not.toContain("without being mentioned");
+  });
+
+  // TEST_SCENARIO: the person picked "It only posts here" on the bind page. The binding is made post-only from the start, so the channel is told only that the agent posts there, never that everyone can use it.
+  it("binds post-only and tells the channel the agent only posts there", async () => {
+    const h = await harness();
+    const res = await h.run("agent-1", h.flowId, { postOnly: true });
+    expect(res.ok).toBe(true);
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "C-1",
+      "T-HERE",
+      true,
+    );
+    const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
+    expect(text).toContain("can now post here");
+    expect(text).toContain("messages here do not reach it");
+    expect(text).not.toContain("Everyone here can use it");
   });
 
   it("rejects an unknown flow id", async () => {
@@ -134,7 +156,12 @@ describe("slack bind flow", () => {
       ok: true,
       value: { slackChannelId: "C-1", channelTitle: "general" },
     });
-    expect(h.connectShared).toHaveBeenCalledWith("agent-1", "C-1", "T-HERE");
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "C-1",
+      "T-HERE",
+      false,
+    );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("Send `@DAM my-agent` to talk to it.");
     expect(text).toContain("goes to agent-two, the default agent here");
@@ -221,7 +248,12 @@ describe("slack bind flow", () => {
       ok: true,
       value: { slackChannelId: "D-7", channelTitle: null },
     });
-    expect(h.connectShared).toHaveBeenCalledWith("agent-1", "D-7", "T-HERE");
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "D-7",
+      "T-HERE",
+      false,
+    );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
 

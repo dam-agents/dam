@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 901 516" width="901" height="516" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How an agent is created and run</title><desc id="d">A person asks the api-server for an agent. The api-server writes the Agent to the Agent Store. The controller notices the change, creates the agent's gateway and asks the owner's runner for a machine. The runner boots the machine. The machine says hello to the api-server through its gateway, and the api-server then sends it its state and the person's prompts. An idle machine is put to sleep, and the same steps wake it.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="901" height="516" rx="14" fill="#f9f9f7"/>
+<rect x="368" y="24" width="190" height="424" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="380" y="16" width="84.28" height="16" fill="#f9f9f7"/>
+<text x="387" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">PLATFORM</text>
+<rect x="675" y="24" width="202" height="98" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="687" y="16" width="109.72" height="16" fill="#f9f9f7"/>
+<text x="694" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">GATEWAY POD</text>
+<rect x="675" y="148" width="202" height="300" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="687" y="140" width="99.37" height="16" fill="#f9f9f7"/>
+<text x="694" y="151.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">RUNNER POD</text>
+<path d="M292 77 L384 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="309.32" cy="65" r="9" fill="#52514e"/><text x="309.32" y="68.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">1</text>
+<text x="342" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">create</text>
+<path d="M463 230 L463 256" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="482" cy="243" r="9" fill="#52514e"/><text x="482" y="246.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">2</text>
+<text x="497" y="247" font-size="12" font-weight="600" fill="#0b0b0b">writes the Agent</text>
+<path d="M463 331 L463 357" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="482" cy="344" r="9" fill="#52514e"/><text x="482" y="347.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">3</text>
+<text x="497" y="348" font-size="12" font-weight="600" fill="#0b0b0b">change</text>
+<path d="M542 394.5 L691 394.5" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="577.49" cy="382.5" r="9" fill="#52514e"/><text x="577.49" y="386.2" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">4</text>
+<text x="628.5" y="386.5" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">machine API</text>
+<path d="M776 357 L776 230" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="795" cy="293.5" r="9" fill="#52514e"/><text x="795" y="297.2" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">5</text>
+<text x="810" y="297.5" font-size="12" font-weight="600" fill="#0b0b0b">boots</text>
+<path d="M806 172 L806 106" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="825" cy="135" r="9" fill="#52514e"/><text x="825" y="138.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">6</text>
+<text x="840" y="139" font-size="12" font-weight="600" fill="#0b0b0b">hello</text>
+<path d="M691 77 L542 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="616.5" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">hello</text>
+<path d="M542 201 L691 201" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<circle cx="583.82" cy="189" r="9" fill="#52514e"/><text x="583.82" y="192.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">7</text>
+<text x="628.5" y="193" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">state, chat</text>
+<rect x="24" y="48" width="268" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="40" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">You</text>
+<text x="40" y="92" font-size="12" fill="#5c5b57">Browser, CLI or API key</text>
+<text x="26" y="186" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">AN IDLE AGENT SLEEPS, AND WAKES ON</text>
+<circle cx="32" cy="206" r="2.5" fill="#5c5b57"/>
+<text x="47" y="210" font-size="12" fill="#0b0b0b">A prompt</text>
+<circle cx="32" cy="230" r="2.5" fill="#5c5b57"/>
+<text x="47" y="234" font-size="12" fill="#0b0b0b">A Slack or Telegram message</text>
+<circle cx="32" cy="254" r="2.5" fill="#5c5b57"/>
+<text x="47" y="258" font-size="12" fill="#0b0b0b">A schedule</text>
+<circle cx="32" cy="278" r="2.5" fill="#5c5b57"/>
+<text x="47" y="282" font-size="12" fill="#0b0b0b">A call from another agent</text>
+<rect x="384" y="48" width="158" height="182" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="400" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<text x="400" y="92" font-size="12" fill="#5c5b57">Checks who asks</text>
+<text x="400" y="109" font-size="12" fill="#5c5b57">Records what the</text>
+<text x="400" y="126" font-size="12" fill="#5c5b57">agent should be</text>
+<rect x="384" y="256" width="158" height="75" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="400" y="281" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent Store</text>
+<text x="400" y="300" font-size="12" fill="#5c5b57">Custom resources,</text>
+<text x="400" y="317" font-size="12" fill="#5c5b57">or Postgres rows</text>
+<rect x="384" y="357" width="158" height="75" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="400" y="382" font-size="14.5" font-weight="600" fill="#0b0b0b">controller</text>
+<text x="400" y="401" font-size="12" fill="#5c5b57">Creates the gateway</text>
+<text x="400" y="418" font-size="12" fill="#5c5b57">Asks for the machine</text>
+<rect x="691" y="48" width="170" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="707" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">gateway</text>
+<text x="707" y="92" font-size="12" fill="#5c5b57">The machine's way out</text>
+<rect x="691" y="172" width="170" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="707" y="197" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent machine</text>
+<text x="707" y="216" font-size="12" fill="#5c5b57">Runs the harness</text>
+<rect x="691" y="357" width="170" height="75" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="707" y="382" font-size="14.5" font-weight="600" fill="#0b0b0b">vm-runner</text>
+<text x="707" y="401" font-size="12" fill="#5c5b57">One per owner</text>
+<path d="M24 472 H877" stroke="#d7d7cf"/>
+<rect x="24" y="486" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="40" y="495" font-size="11.5" fill="#5c5b57">Platform services</text>
+<rect x="166.76" y="486" width="9" height="9" rx="2" fill="#1baf7a"/>
+<text x="182.76" y="495" font-size="11.5" fill="#5c5b57">Credential boundary</text>
+<rect x="326.74" y="486" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="342.74" y="495" font-size="11.5" fill="#5c5b57">Agent workspace</text>
+</svg>

@@ -258,7 +258,11 @@ export const agentsRouter = t.router({
       const res = await ctx.agents.connectSlack(
         input.id,
         input.slackChannelId,
-        { ambient: input.ambient, history: input.history },
+        {
+          ambient: input.ambient,
+          history: input.history,
+          postOnly: input.postOnly,
+        },
         input.customEmoji,
       );
       if (res.ok) return toAgentView(res.value);
@@ -341,6 +345,7 @@ export const agentsRouter = t.router({
       const res = await ctx.agents.bindSlackChannel(
         input.agentId,
         input.flowId,
+        { postOnly: input.postOnly },
       );
       if (res.ok) return res.value;
       switch (res.error.type) {

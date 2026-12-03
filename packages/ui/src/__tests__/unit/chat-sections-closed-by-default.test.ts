@@ -316,6 +316,23 @@ describe("the chat header", () => {
     expect(end.className).toContain("@5xl/chat:justify-self-start");
   });
 
+  // TEST_SCENARIO: the Agent's status (the running count, a badge) is not part of the agent menu: it starts at the messages' left edge, so one that comes or goes never moves the name, and the menu alone decides whether the header flanks.
+  it("keeps the status out of the agent menu", () => {
+    widths(1400, 200, 100);
+    render(
+      createElement(ClassicChatLayout, {
+        ...(layout().props as object),
+        status: createElement("span", { "data-testid": "a-status" }),
+      } as never),
+    );
+    const start = byTestId("chat-header-start")!;
+    const status = byTestId("chat-header-status")!;
+    expect(start.contains(byTestId("a-status"))).toBe(false);
+    expect(status.contains(byTestId("a-status"))).toBe(true);
+    expect(status.className).toContain("@5xl/chat:col-start-2");
+    expect(status.className).toContain("@5xl/chat:justify-self-start");
+  });
+
   // TEST_SCENARIO: a wide chat whose margin is narrower than the agent menu — a long name, the Shared badge, the running count, the sidebar expanded — keeps the header inside the messages' column, as a narrow chat does, so no part of the menu goes under the sidebar.
   it("moves into the messages' column when the agent menu does not fit beside it", () => {
     widths(1050, 230, 100);

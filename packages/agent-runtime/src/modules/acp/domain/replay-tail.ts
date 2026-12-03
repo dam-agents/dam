@@ -39,18 +39,20 @@ function shapeOf(line: string): FrameShape {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Picks where a replay of the newest `size` frames
- * starts. The plain cut is moved back so it never splits a run of one
- * message's chunks and never parts a tool call from its updates: the client
- * would show half a sentence, or drop updates for a tool call it never saw.
- * An update whose tool_call is not among the frames at all cannot be helped,
- * so it does not move the cut.
+ * starts, counting them as the Replay Log stores them: a run of one message's
+ * streamed chunks counts once, as the one line it becomes there. So a tail of
+ * a live Session, held a chunk per frame, reaches as far back as one read
+ * from its file. The cut is moved back so it never splits such a run and
+ * never parts a tool call from its updates: the client would show half a
+ * sentence, or drop updates for a tool call it never saw. An update whose
+ * tool_call is not among the frames at all cannot be helped, so it does not
+ * move the cut.
  */
 export function tailStart(
   frames: readonly { line: string }[],
   size: number,
 ): number {
   if (frames.length <= size) return 0;
-  const cut = frames.length - size;
   const shapes: FrameShape[] = [];
   const shapeAt = (i: number): FrameShape =>
     (shapes[i] ??= shapeOf(frames[i]!.line));
@@ -63,6 +65,12 @@ export function tailStart(
       here.run === before.run
     );
   };
+  let cut = frames.length;
+  for (let counted = 0; cut > 0 && counted < size;) {
+    cut -= 1;
+    if (cut === 0 || !continuesRun(cut)) counted += 1;
+  }
+  if (cut === 0) return 0;
   const walkBack = (ignored: ReadonlySet<string>) => {
     const unopened = new Set<string>();
     const include = (i: number): void => {

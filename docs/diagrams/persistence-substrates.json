@@ -1,0 +1,99 @@
+{
+  "title": "Where DAM keeps its state",
+  "desc": "The api-server owns Postgres and writes definitions, lifecycle signals and budgets there; the controller reads what it renders and writes only its observations. The api-server holds the only credentials of the object store. The controller renders machines' infrastructure into the Kubernetes API. The agent's only durable surface is its machine disk.",
+  "zones": [
+    { "label": "Platform · the agent holds no credential", "col": [0, 1], "row": [0, 2] },
+    { "label": "Agent machine · untrusted", "col": 2, "row": [0, 1] }
+  ],
+  "nodes": {
+    "store": {
+      "col": 0,
+      "row": 0,
+      "title": "Object store",
+      "text": ["S3-compatible", "Artifacts, snapshots"],
+      "external": true
+    },
+    "api": {
+      "col": 1,
+      "row": 0,
+      "kind": "control",
+      "title": "api-server",
+      "text": "Owns the schema",
+      "code": "packages/api-server"
+    },
+    "pg": {
+      "col": 1,
+      "row": 1,
+      "kind": "neutral",
+      "title": "Postgres",
+      "text": ["Agent Store", "Application state"],
+      "code": "packages/db/src/control-schema.ts#pgSchema(\"control\")"
+    },
+    "controller": {
+      "col": 1,
+      "row": 2,
+      "kind": "control",
+      "title": "controller",
+      "text": "Own login, column grants",
+      "code": "packages/controller"
+    },
+    "k8s": {
+      "col": 0,
+      "row": 2,
+      "title": "Kubernetes API",
+      "text": ["Rendered infrastructure", "Events, Leases"],
+      "external": true
+    },
+    "agent": {
+      "col": 2,
+      "row": 0,
+      "kind": "workspace",
+      "title": "agent-runtime",
+      "text": "Harness, tools, code",
+      "code": "packages/agent-runtime"
+    },
+    "disk": {
+      "col": 2,
+      "row": 1,
+      "kind": "workspace",
+      "title": "Machine Disk",
+      "text": ["Workspace and home", "Kept through sleep"],
+      "code": "packages/vm-runner/platform-init"
+    }
+  },
+  "edges": [
+    {
+      "from": "api",
+      "to": "pg",
+      "label": "definitions, budgets",
+      "code": "packages/db/src/control-schema.ts#export const controlAgents"
+    },
+    {
+      "from": "controller",
+      "to": "pg",
+      "label": "observations",
+      "code": "packages/api-server/src/modules/agent-store/infrastructure/control-grants.ts#export async function reconcileControlGrants"
+    },
+    {
+      "from": "api",
+      "to": "store",
+      "label": "only credential",
+      "code": "packages/api-server/src/modules/artifacts/infrastructure/s3-artifact-store.ts#export function createS3ArtifactStore"
+    },
+    {
+      "from": "controller",
+      "to": "k8s",
+      "label": "renders",
+      "code": "packages/controller/pkg/reconciler/anchor.go#func (r *AgentReconciler) ensureAnchor("
+    },
+    {
+      "from": "agent",
+      "to": "disk",
+      "label": "reads, writes"
+    }
+  ],
+  "legend": [
+    { "kind": "control", "label": "Control plane" },
+    { "kind": "workspace", "label": "Agent workspace" }
+  ]
+}

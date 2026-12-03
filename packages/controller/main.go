@@ -28,6 +28,7 @@ import (
 	"k8s.io/client-go/informers"
 	coreinformers "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
+	coordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/leaderelection"
@@ -147,29 +148,37 @@ func main() {
 		})
 	}
 
-	lock := &resourcelock.LeaseLock{
-		LeaseMeta: metav1.ObjectMeta{Name: cfg.LeaseName, Namespace: cfg.Namespace},
-		Client:    client.CoordinationV1(),
-		LockConfig: resourcelock.ResourceLockConfig{
-			Identity: cfg.PodName,
-		},
+	// UNIT_BOUNDARY_DESCRIPTION: the lease is renewed through a client of its own, whose rate limiter no backlog of reconciles can hold a renewal behind. Each call on it gives up within half the gap between the renew deadline and the lease's end: a leader that failed to renew still tries to release the lease, with one more call, before its workers stop, and that call must end before another candidate may take the lease.
+	leaseCfg := rest.CopyConfig(restCfg)
+	leaseCfg.Timeout = (cfg.LeaseDuration - cfg.LeaseRenewDeadline) / 2
+	leaseClient, err := kubernetes.NewForConfig(leaseCfg)
+	if err != nil {
+		slog.Error("creating the lease client", "error", err)
+		os.Exit(1)
 	}
+	leaderelection.RunOrDie(ctx, leaderElection(cfg, leaseClient.CoordinationV1(), func(ctx context.Context) {
+		run(ctx, client, dynClient, cfg, postgres, marker[agentstore.KeyAbsorbed], health)
+	}))
+}
 
-	leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
-		Lock:            lock,
-		LeaseDuration:   15 * time.Second,
-		RenewDeadline:   10 * time.Second,
-		RetryPeriod:     2 * time.Second,
+func leaderElection(cfg *config.Config, leases coordinationv1.CoordinationV1Interface, lead func(context.Context)) leaderelection.LeaderElectionConfig {
+	return leaderelection.LeaderElectionConfig{
+		Lock: &resourcelock.LeaseLock{
+			LeaseMeta:  metav1.ObjectMeta{Name: cfg.LeaseName, Namespace: cfg.Namespace},
+			Client:     leases,
+			LockConfig: resourcelock.ResourceLockConfig{Identity: cfg.PodName},
+		},
+		LeaseDuration:   cfg.LeaseDuration,
+		RenewDeadline:   cfg.LeaseRenewDeadline,
+		RetryPeriod:     config.LeaseRetryPeriod,
 		ReleaseOnCancel: true,
 		Callbacks: leaderelection.LeaderCallbacks{
-			OnStartedLeading: func(ctx context.Context) {
-				run(ctx, client, dynClient, cfg, postgres, marker[agentstore.KeyAbsorbed], health)
-			},
+			OnStartedLeading: lead,
 			OnStoppedLeading: func() {
 				slog.Info("lost leadership")
 			},
 		},
-	})
+	}
 }
 
 func logLevel() slog.Level {
@@ -190,10 +199,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	// UNIT_BOUNDARY_DESCRIPTION: the custom resources there. Everything else — pods, machines, Secrets,
 	// UNIT_BOUNDARY_DESCRIPTION: nodes — is still Kubernetes, and is wired the same in both modes.
 	var dynFactory dynamicinformer.DynamicSharedInformerFactory
-	var agentInformer informers.GenericInformer
+	var agentInformer, budgetInformer informers.GenericInformer
 	if postgres == nil {
 		dynFactory = dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.Namespace, nil)
 		agentInformer = dynFactory.ForResource(reconciler.AgentsGVR)
+		budgetInformer = dynFactory.ForResource(reconciler.UserBudgetsGVR)
 	}
 
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
@@ -226,7 +236,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 				return postgres.AssertAbsorbed(ctx, absorbedStamp)
 			})
 	} else {
-		agentReconciler.WithAgentCache(agentInformer.Lister()).WithAgentCacheSynced(agentInformer.Informer().HasSynced)
+		agentReconciler.
+			WithBudgetCache(budgetInformer.Lister()).
+			WithBudgetCacheSynced(budgetInformer.Informer().HasSynced).
+			WithAgentCache(agentInformer.Lister()).
+			WithAgentCacheSynced(agentInformer.Informer().HasSynced)
 	}
 
 	var runnerInformer, runnerPodInformer, nodeInformer cache.SharedIndexInformer
@@ -330,6 +344,9 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 				agentReconciler.ForgetVMPools()
 			case event.Delete:
 				deleteQueue.Add(deletedAgent{name: event.Name})
+			// UNIT_BOUNDARY_DESCRIPTION: a feed notification on the definition is always urgent, so a background one on it is the store's relist handing over the fleet.
+			case event.Name != "" && event.Table == "agents" && !event.Urgent:
+				agentQueue.addListed(event.Name)
 			case event.Name != "":
 				agentQueue.add(!event.Urgent, event.Name)
 			}
@@ -354,8 +371,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	} else {
 		agentInformer.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 			AddFunc: func(obj interface{}, isInInitialList bool) {
-				if u := unstructuredFrom(obj); u != nil {
-					agentQueue.add(isInInitialList, u.GetName())
+				switch u := unstructuredFrom(obj); {
+				case u != nil && isInInitialList:
+					agentQueue.addListed(u.GetName())
+				case u != nil:
+					agentQueue.AddUrgent(u.GetName())
 				}
 			},
 			UpdateFunc: func(oldObj, newObj interface{}) {
@@ -377,8 +397,9 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 
 	requeueOwner := func(obj interface{}, isInInitialList bool) {
 		if m, err := meta.Accessor(obj); err == nil {
+			// UNIT_BOUNDARY_DESCRIPTION: a runner that becomes ready is what a waking agent waits for, so the agents whose machine should run go in the urgent lane and their start reaches the new pod before the hibernated agents' stop calls, which hold the same owner lock one after another.
 			for _, name := range agentReconciler.OwnerVMAgents(reconciler.AgentOwner(m.GetLabels())) {
-				agentQueue.add(isInInitialList, name)
+				agentQueue.add(isInInitialList || !agentReconciler.MachineWanted(name), name)
 			}
 		}
 	}
@@ -616,6 +637,16 @@ func (q shardedAgentQueue) add(background bool, name string) {
 	if s, ok := q.shard(name); ok {
 		s.add(background, name)
 	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent handed over with the whole fleet, by the startup list or a store relist, waits in the background lane unless it is not settled: a start or a stop the previous controller was in the middle of, whose own urgent event died with that process, and that a wake or a scheduled run may be waiting on.
+func (q shardedAgentQueue) addListed(name string) {
+	obj, err := q.agents.Get(name)
+	if err != nil {
+		return
+	}
+	u, ok := obj.(*unstructured.Unstructured)
+	q.add(!ok || reconciler.AgentSettled(u), name)
 }
 
 func (q shardedAgentQueue) ShutDown() {

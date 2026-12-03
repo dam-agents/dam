@@ -320,7 +320,7 @@ type ownerGatewayRefusal struct {
 	decided     time.Time
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what decides whether an owner's wide render fits one Secret, in a fixed encoding so the same facts always hash alike: the members and each one's slot and Service address, its granted credentials by name and version, its promoted hosts, its address requirement, its web search control and its attribution, with the template revision and the budget. Content changes reach it through a credential's version; anything else that changes the render's size without changing these is either the templates themselves, which moves the revision, or state the refusal's expiry covers.
+// UNIT_BOUNDARY_DESCRIPTION: what decides whether an owner's wide render fits one Secret, in a fixed encoding so the same facts always hash alike: the members and each one's slot and Service address, its granted credentials by name, labels, annotations and the length of each value, its promoted hosts, its address requirement, its web search control and its attribution, with the template revision and the budget. A credential enters by the length of its values, not its version: a connection whose token the api-server refreshes every minute rewrites its Secret every minute at the same size, and a version in the fingerprint ended the refusal on each write, so the owner was rendered wide and refused again once a minute. A value that changes length still moves it; anything else that changes the render's size without changing these is either the templates themselves, which moves the revision, or state the refusal's expiry covers, and a refusal held too long only keeps the owner's agents on their own gateways.
 func ownerGatewayFingerprint(members map[string]ownerGatewayMember, names []string, budget int) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\n%d\n", ownerGatewayTemplateRev, budget)
@@ -328,7 +328,11 @@ func ownerGatewayFingerprint(members map[string]ownerGatewayMember, names []stri
 		m := members[name]
 		fmt.Fprintf(h, "%q %d %q %d %q %t %t %q\n", name, m.slot, m.clusterIP, len(m.secrets), m.agent.Spec.L7Hosts, m.agent.Spec.RequireConnectionAddress, m.agent.Spec.WebSearchControl, m.agent.Spec.TelemetryAttributionID)
 		for _, secret := range m.secrets {
-			fmt.Fprintf(h, "%q %q\n", secret.Name, secret.ResourceVersion)
+			lengths := make(map[string]int, len(secret.Data))
+			for key, value := range secret.Data {
+				lengths[key] = len(value)
+			}
+			fmt.Fprintf(h, "%q %q %q %v\n", secret.Name, secret.Labels, secret.Annotations, lengths)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -429,18 +433,12 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	if owing := r.ownerGatewayOwesRepair(owner, held, names); len(owing) > 0 {
 		receipts = r.probeOwnerGatewayForRepair(ctx, owner, members, owing)
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: the plan is built from the membership the owner keeps, never from a wider render it may refuse, so a discarded render cannot record a credential as published.
+	// UNIT_BOUNDARY_DESCRIPTION: the plan is built from the membership the owner keeps, never from a wider render it may refuse, so a discarded render cannot record a credential as published. Its requeues are made only for the plan that is kept, below: a refused wide render's plan named every member of the owner, and requeuing them reconciled every agent of a refused owner each time it was refused again.
 	planFor := func(names []string) *ownerGatewayRepairPlan {
-		plan := r.ownerGatewayRepairPlan(owner, memberKeys(held, names), credentialKeysFor(held, names), receipts, r.clockNow())
-		for name, after := range plan.due {
-			if r.requeue != nil {
-				r.requeue(name, max(after, 50*time.Millisecond))
-			}
-		}
-		return plan
+		return r.ownerGatewayRepairPlan(owner, memberKeys(held, names), credentialKeysFor(held, names), receipts, r.clockNow())
 	}
 	budget := cmp.Or(r.ownerGatewayBudget, ownerGatewayConfigBudget) - ownerGatewayHeadroom
-	// UNIT_BOUNDARY_DESCRIPTION: a refusal is remembered against what decides the wide render's size, so an owner that stays too large renders the membership it serves and nothing else: the wide render costs its whole configuration and its plan requeues repairs the discarded render never publishes. A fingerprint that moved (an agent added or removed, a grant, a rotation, a promoted host, a moved Service address) renders wide again. The entry also expires, so an input the fingerprint misses, such as repair state a migration pruned, is re-checked at most once per re-check interval instead of never. In memory only, so a restart decides once more.
+	// UNIT_BOUNDARY_DESCRIPTION: a refusal is remembered against what decides the wide render's size, so an owner that stays too large renders the membership it serves and nothing else: the wide render costs its whole configuration. A fingerprint that moved (an agent added or removed, a grant, a credential of another length, a promoted host, a moved Service address) renders wide again. The entry also expires, so an input the fingerprint misses, such as repair state a migration pruned, is re-checked at most once per re-check interval instead of never. In memory only, so a restart decides once more.
 	fingerprint := ownerGatewayFingerprint(members, names, budget)
 	stillRefused := false
 	if held, ok := r.ownerGatewayRefused.Load(owner); ok && r.config.VM.Gateway.PerOwner {
@@ -473,10 +471,20 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 			}
 		}
 	}
+	for name, after := range plan.due {
+		if r.requeue != nil {
+			r.requeue(name, max(after, 50*time.Millisecond))
+		}
+	}
 	if len(onIt) == 0 && !r.ownerGatewayOn(owner) {
-		r.deleteOwnerGateway(ctx, owner)
+		// UNIT_BOUNDARY_DESCRIPTION: a refused owner with no agent on its owner gateway comes here on every reconcile of every one of its agents, so the nine deletes stop once two passes a quiet period apart have found nothing, until this owner's gateway is applied again below or an agent of the owner is deleted.
+		if !gatewayDeletesSettled(&r.ownerGatewayGone, owner, r.clockNow()) {
+			found, complete := r.deleteOwnerGateway(ctx, owner)
+			recordGatewayDeletes(&r.ownerGatewayGone, owner, found, complete, r.clockNow())
+		}
 		return nil, nil
 	}
+	r.ownerGatewayGone.Delete(owner)
 	if size := secretSize(current.files); size > budget {
 		return nil, fmt.Errorf("the owner gateway's configuration for the %d agents still on it is %d KiB, past the 1 MiB one Secret holds; they keep its last configuration until each moves back", len(onIt), size>>10)
 	}
@@ -576,7 +584,11 @@ func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, 
 		},
 		AutomountServiceAccountToken: &falseVal,
 	}
-	_, err := r.client.CoreV1().ServiceAccounts(desired.Namespace).Create(ctx, desired, metav1.CreateOptions{})
+	sas := r.client.CoreV1().ServiceAccounts(desired.Namespace)
+	if _, err := sas.Get(ctx, desired.Name, metav1.GetOptions{}); !k8serrors.IsNotFound(err) {
+		return err
+	}
+	_, err := sas.Create(ctx, desired, metav1.CreateOptions{})
 	if k8serrors.IsAlreadyExists(err) {
 		return nil
 	}
@@ -689,13 +701,17 @@ func (r *AgentReconciler) settleLegacyOwnerGatewayFiles(ctx context.Context, nam
 		return nil
 	}
 	if legacy.files == nil {
-		// UNIT_BOUNDARY_DESCRIPTION: nothing is left to write, so this render only asks whether the two objects are still there
-		if err := r.deleteLegacyOwnerGatewayFiles(ctx, name); err != nil {
-			return err
+		// UNIT_BOUNDARY_DESCRIPTION: nothing is left to write, so this render only asks whether the two objects are still there. Once both deletes are confirmed the gateway is marked and they are not sent again on every render; whether the layout is in use is still read on every render, since an old ReplicaSet can bring back a pod of that layout, and the write that follows clears the mark.
+		if _, gone := r.legacyOwnerGatewayFilesGone.Load(name); !gone {
+			if err := r.deleteLegacyOwnerGatewayFiles(ctx, name); err != nil {
+				return err
+			}
+			r.legacyOwnerGatewayFilesGone.Store(name, struct{}{})
 		}
 		r.forgetLegacyOwnerGatewayRevisions(members, nil)
 		return nil
 	}
+	r.legacyOwnerGatewayFilesGone.Delete(name)
 	if err := r.applyConfigMap(ctx, ownerGatewayLegacyConfigMap(legacy.files, legacyKeys)); err != nil {
 		return err
 	}
@@ -794,10 +810,11 @@ func mountsLegacyOwnerGatewayFiles(spec corev1.PodSpec, name string) bool {
 	return false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each.
-func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) {
+// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
+func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) (found, complete bool) {
 	name, ns := ownerGatewayName(r.config.ReleaseName, owner), r.config.Namespace
 	r.ownerGatewayOffers.Delete(owner)
+	complete = true
 	opts := metav1.DeleteOptions{}
 	for _, del := range []func() error{
 		func() error { return r.client.AppsV1().Deployments(ns).Delete(ctx, name, opts) },
@@ -812,13 +829,54 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-egress", opts)
 		},
 	} {
-		if err := del(); err != nil && !k8serrors.IsNotFound(err) {
+		switch err := del(); {
+		case err == nil:
+			found = true
+		case !k8serrors.IsNotFound(err):
 			slog.Warn("removing an owner gateway", "owner", owner, "error", err)
+			complete = false
 		}
 	}
 	if err := r.deleteLegacyOwnerGatewayFiles(ctx, name); err != nil {
 		slog.Warn("removing the files of an owner gateway's previous layout", "gateway", name, "error", err)
+		complete = false
 	}
+	return found, complete
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how a gateway's deletes stop. A delete does not stop an issuance cert-manager already started, and that issuance writes the leaf Secret back after the delete; cert-manager gives an issuance ten seconds, so they stop once two passes at least gatewayDeletesQuiet apart find nothing. A queued issuance reading a stale cache can still write later, which no wait bounds, so a stopped cleanup runs one confirming pass every gatewayDeletesRecheck: an object written back is gone within that interval, at one pass per interval instead of one per reconcile.
+const (
+	gatewayDeletesQuiet   = time.Minute
+	gatewayDeletesRecheck = 30 * time.Minute
+)
+
+// UNIT_BOUNDARY_DESCRIPTION: when a gateway's deletes first found nothing, or, once settled, when a pass last confirmed it.
+type gatewayDeletesQuietSince struct {
+	since   time.Time
+	settled bool
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: records one pass of a gateway's deletes against its key. A pass that found something, or could not confirm every delete, forgets the key, so the deletes go on. The first pass that finds nothing starts the quiet period, and the deletes stop only after a pass at its end finds nothing too: anything written back in between is found and deleted by that pass, however long it comes after. A confirming pass after the recheck interval settles the key again from its own time.
+func recordGatewayDeletes(marks *sync.Map, key string, found, complete bool, now time.Time) {
+	if found || !complete {
+		marks.Delete(key)
+		return
+	}
+	held, loaded := marks.LoadOrStore(key, gatewayDeletesQuietSince{since: now})
+	if quiet := held.(gatewayDeletesQuietSince); loaded && now.Sub(quiet.since) >= gatewayDeletesQuiet {
+		marks.Store(key, gatewayDeletesQuietSince{since: now, settled: true})
+	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a pass is skipped. Inside the quiet period a pass is skipped too: only the pass at its end can stop the deletes, and it finds anything written back before it, so the passes in between only repeat deletes, several per agent after every restart.
+func gatewayDeletesSettled(marks *sync.Map, key string, now time.Time) bool {
+	held, ok := marks.Load(key)
+	quiet, _ := held.(gatewayDeletesQuietSince)
+	wait := gatewayDeletesQuiet
+	if quiet.settled {
+		wait = gatewayDeletesRecheck
+	}
+	return ok && now.Sub(quiet.since) < wait
 }
 
 const (
@@ -884,7 +942,12 @@ func (r *AgentReconciler) onOwnerGateway(ctx context.Context, name string) (bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is how the api-server knows the agent. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile.
+// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the seven deletes stop once two passes a quiet period apart have found nothing. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
 func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
+	if gatewayDeletesSettled(&r.ownGatewayGone, name, r.clockNow()) {
+		return
+	}
+	found, complete := false, true
 	ns, opts := r.config.Namespace, metav1.DeleteOptions{}
 	for _, del := range []func() error{
 		func() error { return r.client.AppsV1().StatefulSets(ns).Delete(ctx, GatewayName(name), opts) },
@@ -901,10 +964,15 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 		},
 		func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) },
 	} {
-		if err := del(); err != nil && !k8serrors.IsNotFound(err) {
+		switch err := del(); {
+		case err == nil:
+			found = true
+		case !k8serrors.IsNotFound(err):
 			slog.Warn("owner gateway: removing the agent's own gateway", "agent", name, "error", err)
+			complete = false
 		}
 	}
+	recordGatewayDeletes(&r.ownGatewayGone, name, found, complete, r.clockNow())
 }
 
 func retargetedGatewayService(svc *corev1.Service, owner string, slot int) *corev1.Service {

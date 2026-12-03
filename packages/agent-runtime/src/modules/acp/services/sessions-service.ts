@@ -230,15 +230,13 @@ export function createSessionsService(deps: {
      * UNIT_BOUNDARY_DESCRIPTION: a session's replay read as data rather than
      * over the chat protocol, for a caller that wants to keep the conversation
      * rather than show it. The live transcript answers while the session is
-     * loaded and holds the tail asked for; otherwise the harness image's own
-     * history provider does, which is the same source a cold re-attach replays
-     * from. A live transcript filled from the newest part of that history alone
-     * does not hold the whole conversation, so a read of more than it holds
-     * goes to the provider. A read of a tail asks the provider for the newest
-     * window of the history when it reads windows, so the preview of a long
-     * session does not read all of it. Neither having anything is
-     * an empty answer, not a failure: a harness that declares no provider, or a
-     * session that produced nothing, has nothing to keep.
+     * loaded and holds what is asked for; otherwise the Session's Replay Log
+     * does, then the harness image's own history provider. A read of a tail,
+     * the chat's preview, never reads a whole history: without a Replay Log it
+     * answers what memory holds, since the load the chat runs beside it reads
+     * that history once anyway. Neither having anything is an empty answer, not
+     * a failure: a harness that declares no provider, or a session that
+     * produced nothing, has nothing to keep.
      */
     async history(sessionId, opts): Promise<SessionHistory> {
       const live = deps.sessionFrames(sessionId);
@@ -260,9 +258,14 @@ export function createSessionsService(deps: {
           { frames: window.lines, truncated: window.older !== null },
           tail,
         );
+      if (tail !== undefined)
+        return live.frames.length > 0
+          ? newestTail({ frames: live.frames, truncated: true }, tail)
+          : EMPTY_HISTORY;
       const stored = await deps.historyProvider?.fetch(sessionId);
-      return stored
-        ? newestTail({ frames: stored, truncated: false }, opts?.tail)
+      if (stored) return newestTail({ frames: stored, truncated: false }, tail);
+      return live.frames.length > 0
+        ? newestTail({ frames: live.frames, truncated: true }, tail)
         : EMPTY_HISTORY;
     },
 

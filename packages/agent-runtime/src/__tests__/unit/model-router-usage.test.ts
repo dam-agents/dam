@@ -238,6 +238,7 @@ const record = (over: Partial<ModelCallRecord> = {}): ModelCallRecord => ({
   dialect: "openai-chat",
   harness: "pi",
   session: "sess-1",
+  requestClass: null,
   stream: true,
   status: 200,
   startedAt: "2026-10-12T10:00:00.000Z",

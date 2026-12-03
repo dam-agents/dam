@@ -1,278 +1,150 @@
 # Harness configuration
 
-Last verified: 2026-11-23
+Last verified: 2026-12-02
 
-## Overview
+**Harness configuration** is how an agent's harnesses get their model and settings.
+Each session picks its harness, its model per turn, and settings such as mode and effort; the agent keeps defaults for sessions that pick nothing.
+Inside the machine, `agent-runtime` keeps one **Model Catalog** of every model the agent may run, and a **Model Router** sends every model call to its provider.
+The Config panel sets each harness's own defaults.
 
-How an owner's mode and config-defaults choices for each harness an agent carries — or a driver's, for an agent it spawns — reach that harness's own configuration file, where the model list behind those choices comes from, and what the Config panel shows while the agent is stopped.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/harness-config-model-calls.dark.svg">
+  <img src="../diagrams/harness-config-model-calls.light.svg" alt="The api-server sends each session's pair and settings to agent-runtime; every harness calls the Model Router, which picks the provider from the Model Catalog and sends the call out through the gateway">
+</picture>
 
-The choices travel as a `harness-config` Event over the [runtime channel](runtime-delivery.md) — that page owns delivery and capability gating; this one owns what the event means and everything built on it.
+## How it works
 
-These are each harness's defaults: writing them recycles only the [Harness Leases](sessions.md#session-inside-the-machine) of that harness.
-The model is not among them: each session picks its harness and, per turn, its model, so the Config panel shows the settings of every carried harness and no model setting.
-The runtime applies a session's model inside the live harness through its own per-session call before each prompt and after every cold load ([agent-lifecycle](sessions.md#session-inside-the-machine)), and the [Model Router](#the-model-router) routes every call by that name.
-The runtime advertises its default harness and, per carried harness, the catalog.
-A routed picker, a session's or a [schedule](schedules.md#session-choices)'s, reads its model list from the api-server's [owner catalog](owner-model-catalog.md), so a sleeping agent lists its models too.
-The session picker offers named models, not a generic default-model choice.
-It shows loading, unavailable and empty listings explicitly, with a retry for failed discovery; a failed listing never falls back to the harness's static catalog.
-The catalog remains usable where discovery is not configured.
-Before a session starts, a routed picker picks harness, model, provider and effort in turn: a harness an owner provider runs, its models by family, each once, and a provider, one lacking the model disabled, with the reason; a model the provider lacks moves the pick to one with it, and a provider the agent lacks connects on pick.
-The old runtime lists an attached provider's models and offers to attach one not attached, so a provider never carries another provider's model.
-A web terminal starts from a menu of harnesses: the empty chat's Web terminal card opens it, and so does the Web terminal row on the agent's General page.
-The menu lists the harnesses the agent carries that a provider the owner holds accepts.
-Picking one stores its harness, with the first attached provider it accepts and no model, as the next terminal pair, and the terminal sends that pair when it connects.
-The terminal pair is its own: the menu neither reads nor changes the pair the session picker holds.
-The command palette's new terminal session clears the terminal pair, so it starts on the runtime's default harness with no model.
-A harness that only providers the owner holds but has not attached accept opens the attach dialog, then opens on the provider attached.
-The attach dialog, from the old runtime's picker or the terminal menu, lists only the owner's unattached providers the harness accepts and the agent can take, leaving out one of a kind the agent already holds, each as the agent's Providers section shows it, with the harnesses it runs.
-Its rows start switched off, except the provider the owner clicked in the picker; nothing is attached until at least one is on and the owner confirms.
-An agent holds one provider of a kind, so switching a row on locks the other rows of its kind.
-The UI names a provider by its Settings name, such as Bob Shell, not the connection's own name.
-With no provider Connection the owner holds, the chat opens the provider list in a modal, and the picker's place links to it; the shared CurveBender counts as one the owner holds.
-A send never waits for a model: with none picked it takes the platform's [preferred model](#the-model-router) for that harness on the agent's attached providers, else the first they list.
-With no pair picked or remembered, the picker preselects the default harness on the first granted provider it accepts, else the first carried harness a granted provider fits, with its default model.
-Until the agent has reported the harnesses it carries, as a new agent has not before it first answers, the picker shows the pair a new session is expected to run on, from the Agent's own harness, its granted providers and the harness catalog: the pair picked for the next session, else the remembered pair when it names that harness, otherwise the harness on the first granted provider it accepts, with its default model.
-Opened then, it shows a loader until the list arrives, and a session started meanwhile names its pair only after the harnesses and the remembered pair are read again.
-Until the harness catalog arrives, the picker label is a loader, never a raw harness name.
-A session the UI starts holds the pair it sent until the agent lists the session, so the composer names that pair from the first moment.
-Every chat model picker reads its list from the owner catalog, never from the stored snapshot, so it lists models while the agent sleeps.
-This holds for the session picker, the schedule form and the platform sub-agent model; nothing wakes the agent on its own.
-In an existing session, the picker keeps its harness and offers every owner provider's models: another harness needs a new session, which the picker links to, and context moves over only through a file the agent saves.
+### The Session Pair and its settings
 
-## Session settings
+A session runs on a **Session Pair**: a harness, a provider Connection and a model.
+On a routed runtime the model is a qualified name, `<alias>/<upstream id>`, and the provider follows from it.
+A session's harness is fixed when it starts; its model may change from one turn to the next.
+To move to another harness, a person starts a new session.
 
-A session may also pick the settings its harness manifest lists under `sessionSettings`: mode, effort, thinking level, prompt cache or approvals, each a catalog option.
-The choice belongs to that session alone and starts with its next turn; it is kept in the runtime's session metadata beside the [Session Pair](../ubiquitous-language.md), and `_platform/session/configure` changes it.
-An agent remembers one **chat default**, which preselects the next session, and two pairs of its own, **channel**, which Slack and Telegram turns run on, and **scheduled**, which schedule fires run on; unset, they follow it.
-A pick in a chat saves the chat default, with the slots [profiles](profiles.md) describes.
-**Tool approval** is no part of a pair: a session picks its own, an agent may hold one for all its sessions, and no default, profile, channel, schedule or Config panel holds one ([tool approval](tool-approval.md)).
-An owner's named pairs, the defaults that follow them and a new agent's start are [profiles](profiles.md).
-Detaching a provider lists the defaults, channels, schedules and interactive pages that run on it before it goes.
-With none saved, the chat default is the agent's own harness with no provider and no model: the default harness its runtime reports, or, before the agent's first `hello`, the Agent's own harness, and the catalog's default only when the Agent names none.
-**The automatic model.** With no model saved for the harness (a default **not set**), a run takes the [preferred model](#the-model-router) for that harness across the agent's providers that run the harness, else the first one listed; a "not set" default tries its own provider first while it is held.
-It is never saved; the pickers name it.
-On a routed runtime a default is saved only with a model: a chat's picker offers no unset choice, and a harness picked there waits for its model.
-On a routed runtime (`modelRouter` on hello) the saved model is a qualified name and its provider follows from it; a bare name, a provider the agent does not hold, or a model missing from the harness's last reported list is refused.
-A run nobody picks for stays on the harness asked for, on the saved model and its provider, or on the automatic model.
-A saved model whose provider is gone, and a chat profile that cannot run, fall back to the automatic model on that harness; a pair still without one goes to the runtime to resolve.
-Only an agent holding no model provider fails the run, as `no-default-model`, saying to connect one; with no fitting provider it fails rather than moving to another harness.
-**The shared CurveBender.** Where the deployment has its own CurveBender key, an agent whose providers list nothing for its harness is granted that shared Connection on `hello`, unless it already holds a CurveBender; a run on an agent with no provider asks for the grant and reports still setting up.
-**Conversion of an old default.** An agent from before per-session defaults has no saved pair, nor has a new agent off its owner's [default](profiles.md) before its first `hello`, and once it runs the Model Router the api-server converts its default once, while no model is saved, so a model the person picked is never rewritten.
-It reads what is certain first: the model setting its harness was left with, against the listing of each granted provider that fits its harness on the agent's own runtime; a tier word is that tier's newest model on the first such provider in the harness's provider order that lists one.
-A tier word (`opus`, `opus[1m]`) becomes the provider's newest model containing exactly that word, never another tier; a model id is kept when the provider lists it; the harness's own default becomes the model the agent's calls mostly ran, by output tokens in the last day, week or month of telemetry, when the provider lists it, and no model the calls ran less takes its place.
-A model id the provider does not list is left to the owner rather than met with another version.
-One substitution is made, where no kit names a model: Haiku on a provider that lists no Haiku becomes that provider's newest Sonnet, the model its gateway served Haiku requests on before.
-A default that lands on another tier than its setting named gets a note the owner sees until they save one: that Haiku, and a tier word no provider could answer where the Agent's calls ran that tier, since an image's preset nobody ran was no choice of its owner's.
-A kit may name the model its agent needs (`defaultModel`, [starter kits](starter-kits.md#concepts)), and that model is what the conversion saves when a granted provider lists it, under its own name or as the one listed id ending in it; it is answered before any other source, since it is what the agent was created for, and a declared model no provider lists falls through to the setting, so a kit's pin never becomes a call that fails.
-Whatever the certain sources leave open — a tier word no provider lists a model of, a history the listings do not name, or more than one fitting provider, where no provider's own order can say which one the person meant — is answered by the platform's [preferred model list](#the-model-router) for the Agent's harness, across every fitting provider.
-The list puts that harness's own models first, and its order beats the providers' own.
-An id the setting or the history names is not left to the list: it names the same model wherever it is, so it is resolved against each fitting provider in turn; a tier word goes to the list only where no provider lists that tier.
-Nothing to go on at all saves the default as **not set**; a fitting provider not listed yet is left for a later try.
-A default that is not set runs on the automatic model, and each later `hello` or fire converts it again.
-A new agent holds one provider ([agent-lifecycle](agent-lifecycle.md#create)) and its image presets its harness's model (Claude Code's `opus`), so its default becomes that tier where the provider serves one and the list's pick for its harness where not, saved as a normal default the owner sees in the picker and can change; the save redelivers the agent's pending events, so a kit's setup turn waiting for it goes out at once.
-The owner is told on [Home](home-feed.md#default-model-notices) about an agent with no model provider, a default on a provider the agent no longer holds, and one the conversion changed; the first two only once the agent runs something unattended.
-The conversion runs after each `hello` while nothing is saved, and once per channel turn.
-A schedule fire for an agent moved to a new image and still asleep wakes it first, so the fire is checked, converted and resolved against the new runtime rather than the one its last `hello` came from; when the new runtime does not say hello in time, the fire fails as still setting up instead of going out on the old view.
-Run Now waits for that wake too, for at most 100 s, then refuses with "setting up".
-**A turn with no model.** On a harness that reaches its models through the Model Router, the runtime resolves a session's model in one order: its own while usable, else its kind's default on its harness, else the preferred model its providers list ([sessions](sessions.md)).
-With nothing to serve it, a turn waits up to 30 s for the env, a provider or a listing, then is refused as `no-model`, saying to connect a model provider.
-A harness on a native Connection, or an agent holding no provider whose API the harness speaks, is not refused.
-The turns the platform starts on its own carry the agent's chat default: kit setup, and the result of a satellite Job or of a sub-agent when no waiting session takes it.
-How a kit setup turn takes it: [starter kits](starter-kits.md#concepts).
-A `session/new` that reaches the ACP relay naming no model, as `dam run`, a script or an older client sends it, gets the agent's chat default filled in by the api-server, the same pair the web chat sends: the chat default, or the automatic model, for the harness the frame names, or for the agent's own harness when it names none, and then the session follows the chat default; a pair with no model is filled without one.
-The `session-defaults` event carries the automatic model too.
-The relay holds the frames after it until the default is read, so they reach the runtime in the order the client sent them.
-A session from before the Model Router carries no model, and it ran on the agent's one provider and its default model, so a channel turn or an api-server trigger that continues it pins the agent's default of that kind on it first, and a one-time task or a sub-agent result that continues it pins the model the event names.
-A web terminal is the exception: the person sees its model in the harness's own screen and can switch it there, so a new terminal starts with no session settings, on the chat default's model when that default is on its harness, else with no model.
-Each binding says how the harness takes the value.
-A session-scoped one (`mode`, `configOption`) is sent as ACP `session/set_mode` or `session/set_config_option` to that session only, never by recycling a harness other sessions share.
-The runtime sends it again whenever the session is loaded or resumed into a harness process.
-Settings are sent one at a time, in the order the runtime lists them, each after the harness answered the one before, because a harness reads a setting against the state an earlier one left: a mode is read against the model the session holds.
-A prompt waits for all of them.
-A setting always holds a value: one that neither the session nor its default names runs on the manifest's `default` for the option, which the runtime applies to the session or its process, never on what the harness's own settings file holds.
-A setting whose manifest default a person must approve stays the harness's own, since such a default would stall every unattended turn; its picker starts on the agent's configured value, else the manifest's `default`.
-A default the model does not take is not sent, e.g. an effort on Haiku 4.5; Haiku 5.5 takes it.
-The picker offers no unset choice, so a change always names a value the harness applies.
-A harness change keeps only the settings the new harness offers, effort carried over by meaning.
-The Config panel shows only the settings a harness keeps for all its sessions, such a setting among them; the others are chosen in a session or in its default.
-The platform MCP server tells the agent so, and that editing its settings file does not change its model or effort.
-A session that names no mode starts on the agent's tool approval, else on one the runtime derives from the catalog, whatever the agent's config file names — the option's `default`, and where the session's model cannot use it, the first choice the model's constraints allow — and only for a harness whose manifest opts in with `deriveStartMode`, one that starts on no mode of its own.
-A harness that keeps its own sources of a start mode does not opt in: Pi's ACP mode is its thinking level, which it takes from the resumed session, then a per-model value, then the global default, and Bob's is the persona a Connection pins.
-Claude Code opts in, and its catalog defaults to `auto`, so a chat session starts in auto as its terminal does, and a session on a model that cannot use auto, such as Haiku, starts asking instead.
-The terminal launcher keeps its own fallback, which asks for no model, so a Haiku terminal session still passes `auto`.
-Copilot opts in too, and its catalog defaults to Autopilot, since its ACP sessions start in Agent whatever the command line says; its terminal passes `--autopilot`.
-A session that names no model runs on the model the file names, so that model's constraints are the ones applied.
-The derived mode is the runtime's, not the session's: it never replaces a mode the owner or the session picked, and a change of the session's model derives it again, since the new model may allow another mode than the old one.
-A mode the harness reports is the runtime's own doing while the runtime still owes the harness an answer that produced it: a derived mode in flight, or the model a mode is read against, whose answer carries the mode the harness reconciled.
-Such a report is not saved as a mode the session picked.
-What was chosen against what was worked out is the distinction: a mode someone chose — a client's own request, or the mode the owner saved, which the runtime sends for it — is the session's, and the harness's report of it confirms the choice.
-Work still queued behind a running turn has not reached the harness and cannot have caused a report; but a mode someone chose and that has not been sent yet is newer than a report arriving now, so the report is not saved over it.
-Two settings that name the same mode are not the same event: only the setting that reached the harness can have caused the report it answers.
-Once the runtime owes nothing, a reported mode is the harness's own, as entering plan mode with a tool is, and is saved; a session the runtime derives a mode for then stops deriving, since the session holds a mode now, and a derived mode still queued behind the turn is dropped rather than undoing it.
-A mode report that the runtime did not ask for and that arrives after its work settled is indistinguishable from a mode the harness changed on its own, and is saved as one.
-A refused model is asked for again ahead of the settings that wait on it, and a client's own setting request keeps its place in that queue and is answered as usual.
-A change made mid-turn waits for the turn to end, and the next prompt waits for the harness to answer the change.
-A process-scoped one (`env`) is a value the harness reads only at start, such as Claude Code's prompt-cache TTL or Bob's approvals flag; it joins the Harness Lease key, so the session moves to a process started with it and the other sessions' process is left alone.
-Such a move is refused while the session's turn runs.
-Bob reads one settings file under its home and watches it, so each Bob lease points that file at a copy of its own through a preload.
-Only Bob itself runs with the preload: its bootstrap reads the agent-wide choices from the shared file and writes the copy.
-The task store, rules and MCP configuration under `~/.bob` stay shared.
-A runtime without the `sessionSettings` capability keeps the Config panel's harness defaults instead.
+A session may also pick the settings its harness offers, such as mode, effort, thinking level or prompt cache.
+The choice belongs to that session alone and starts with its next turn.
+The runtime keeps it in the session's metadata, beside the pair.
+A session's [tool approval](tool-approval.md) lives in one of these settings, and no pair, profile or Config panel holds it.
 
-The same record holds the session's **platform sub-agent settings** under `platformSubagent.<id>`: a harness, its model, its mode and its config options, which a runtime that reports `platformSubagentSettings` for the session's harness on hello accepts whatever the manifest binds, since they configure another agent ([invocations](invocations.md#spawning)).
-They join no Harness Lease key and reach no harness; the api-server reads them when the session spawns, and the saved pair and schedules carry them with the rest.
-A mode or config option is checked against the chosen harness's catalog when it is set; the model, and a harness the agent no longer carries, only at spawn, so a stale choice never blocks the session's other settings; a choice the catalog marks `needsApproval` (Claude Code's asking modes, Bob's approvals on ask) is refused, because nobody is there to approve.
-One **Subagent model** choice, a profile's, a model and its provider, or Same as agent, covers both kinds of subagent: its harness, model and settings, never a mode, reach the platform sub-agent, and its model reaches the harness's own subagents where the session's harness can run it, with the choice's effort where the harness offers a subagent effort; otherwise the agent picks.
+A setting always holds a value: one nobody named runs on the harness's catalog default.
+A setting the harness reads only when its process starts, such as Claude Code's prompt-cache lifetime, moves the session to a harness process started with that value.
+The other sessions keep their process.
+A mode the runtime derives, such as Claude Code starting in Auto mode, is the runtime's choice and never overwrites a mode someone picked.
 
-An unreadable setting is unavailable, not an unset default.
-Pi receives its selected provider and model as command-line options, because its extension loads after startup settings have been read; updating the saved defaults alone would leave the first turn on an earlier provider.
-A runtime with a harness that has a harness config but no `sessionSettings` predates per-session routing: its harnesses ignore a lease's model, and Pi then falls back to its built-in Anthropic default.
-For such an agent the chat shows an update notice instead of the picker, and new sessions, schedule fires and channel turns name no Session Pair, so they run on the agent's defaults.
+### Defaults
 
-The ETE LiteLLM proxy answers Claude Code's auto-mode permission check on the model call itself, through the beta header the proxy accepts.
-Only a Claude model answers that check: for any other model the reply carries no verdict, and Claude Code then warns that the session is not eligible and pays for classifier calls of its own.
-So the Claude Code manifest declares `nonClaudeModelEnv` (`CLAUDE_CODE_AUTO_MODE_SERVER=0`), which joins the Harness Lease key of a routed session whose model or subagent model is not Claude: such a session runs in a Claude Code process that does not ask for the check, and the Claude sessions keep it in theirs.
-A model is Claude when its upstream id says `claude`; no model, or a bare tier word, counts as Claude.
-Switching between the two sides moves the session between processes once the running turn ends, as a process-scoped setting does.
-A web terminal on a model that is not Claude starts with the same env.
-A routed provider's own env never reaches the harness, so a preset that sets `CLAUDE_CODE_AUTO_MODE_SERVER` (CurveBender) has no effect on it; only the settings a harness claims from its home Connection (Bob's Advanced settings) do, under the agent's own env.
+An agent remembers one **chat default**, which preselects the next chat session.
+It also keeps a **channel** pair, which Slack and Telegram turns run on, and a **scheduled** pair, which schedule fires run on; unset, they follow the chat default.
+A chat's model pick saves the chat default, and [profiles](profiles.md) describe the slots these defaults hold.
 
-## Provider compatibility
+With no model saved, a run takes the **automatic model**: the platform's preferred model for that harness on the agent's providers, else the first one listed.
+It is never saved, and the pickers name it.
+A saved model whose provider is gone also falls back to the automatic model.
+Only an agent that holds no model provider fails the run, saying to connect one.
 
-Provider compatibility follows the configured harness catalog, shared by the settings view and session selection.
-It also follows the [Connection](connections.md)'s credential mode: an Anthropic API key works with Claude Code and Pi, but a subscription OAuth Connection is offered only to Claude Code.
-Automatic provider selection and scheduled or channel-driven turns apply the same restriction.
-A provider speaking another harness's API dialect is not enough: the Connection must also supply that harness's authentication and endpoint configuration.
+Turns the platform starts on its own run on the chat default: kit setup, and the result of a satellite Job or sub-agent that no waiting session takes.
+A session that a client starts with no model, as `dam run` does, gets the chat default filled in by the api-server.
 
-## The event
+An agent from before per-session defaults has no saved pair.
+After its first `hello` on the Model Router, the api-server converts its old default once, while no model is saved.
+It keeps a model the agent was set to or mostly ran, and a model its starter kit names, where a granted provider lists it.
+Whatever stays open goes to the preferred model list.
+The owner is told on [Home](home-feed.md) when the conversion changed a default, or when an agent has no provider.
 
-`harness-config` is the mode/config-defaults mechanism: a user action in the Config panel fires one event, naming the harness it is for — the api-server refuses one the agent's runtime does not report carrying, and an event naming none means the default harness — and the agent-runtime writes the mapped keys into that harness's own config file once, and — like `workspace-seed` — never re-asserts, so the file stays the user's to edit (a hand-edit via the Files panel or SSH is never reconciled away).
-Because a harness reads that file only when it spawns, a write is followed by a recycle: idle, the process goes at once; mid-turn, after the work drains, on the same deferral the env rail uses, which a kept [Harness Task](agent-processes.md#reported-background-work) holds back until it ends.
-Without it a declared value would sit unread until something else happened to restart the harness, which is the shape of a setting that silently does nothing.
-A spawn is the second producer: a driver may name its child's choices, and the platform queues them ahead of the child's first turn, so that turn already runs on them.
-No person acts there, so it records neither an activity nor a declared snapshot.
-A write that fails is reported back rather than only logged in the machine, and for a spawned child that report fails the spawn, since the turn behind it would otherwise run on the default.
-The Config panel is driven entirely outbound, not over an ACP session: every carried harness's manifest declares its own `harness-config` driver entry, the runtime running one per harness, carrying both the field → file-keyPath mapping — a config option may name several key paths, which one choice writes and unsets together and the first of which is read back as its value, so a harness keeping one setting under two keys (Claude Code's prompt-cache TTL for the conversation and for its subagents) still offers one choice — and an option **catalog** (the available model/mode/config choices and their per-model validity), and the agent advertises that catalog on `hello` (alongside a `harnessConfig` capability flag) for the api-server to serve to the UI; the *current* values are read back live from the config file via the agent-runtime `harnessConfig.current` query.
-A manifest may instead declare a `modelDiscovery` source, in which case that same read fills the model list live from the provider rather than from the static catalog — or, for a source marked as extending it, after the catalog's own models, for a harness whose catalog means something on every provider.
-A source is declared against the env rail: it names, in priority order, the variables a granted connection materializes the provider's base URL into, so *which* endpoint is asked follows from what the agent was granted, and it says which model-listing dialect that provider speaks.
-The order carries weight because an agent can hold several connections at once and the rail settles a name claimed twice by an order nobody chose, so a connection that redirects the harness and one that merely supplies the harness's own endpoint contribute different variables and let the source rank them.
-To be usable a provider has to answer such a listing over the agent's normal egress and let a conversational model be told apart from the rest of what it fronts; nothing else about it matters, and because the request leaves the machine through the credential-injecting gateway like any other, discovery authenticates with the injected credential rather than one the agent holds.
-The source names the variables that hold the connection's credential placeholder, and the listing carries it as a harness request would: a gateway that injects only addressed requests learns the connection from it, and one that injects every request replaces it.
-Once the env rail has materialized, no connection supplying a URL means the agent has no provider to list, so the read reports no list at all and one an earlier provider established is cleared rather than left offering models the agent can no longer reach; before that first materialization a missing URL says nothing about the grant.
-A source may also name a second listing on the same endpoint, asked when the first gives no model list: a LiteLLM key can be barred from the model-information route yet allowed the OpenAI model list, which says nothing of what a model is for, so there only the name keeps an embedding model out.
-A provider that refuses every listing or cannot be reached and a listing with no conversational model in it are one outcome — *unavailable* — which leaves whatever list was last established in place and never fails the read; the first read of a machine's life pays DNS and a TLS handshake before any of that, so it is retried once rather than being written off on a merely slow cold path.
-The runtime keeps the last list each provider endpoint gave a harness, in memory and on the agent's home volume, and answers the model list and the current-values read from it at once, asking the provider again behind the answer, so a slow listing through the gateway never holds the picker or the defaults label.
-When that listing changes a kept list, a watch on the runtime's harness-config surface tells each open chat and agent settings view to read the model lists and current values again; the notice carries no payload, and every subscription opens with one, so a reconnect heals by re-reading.
-A runtime that predates the watch leaves the next read to see what the listing found.
-Reads that overlap share one listing.
-With no kept list, on the first read for an endpoint, the read waits for the listing.
-A kept list can offer a model the provider has since retired.
-A turn on a model the provider no longer serves reports the provider's refusal.
-An existing session's label marks a model its provider no longer lists, so a turn that runs on another model than the pick never does so unseen.
-Which choices a harness offers is its catalog's to say: Codex's offers no mode, because its image runs it never asking for approval, so there is no permission mode to pick and nothing for a [channel turn](channel-turns.md) to refuse.
+### The pickers
 
-## The model catalog
+Every model picker reads its list from the api-server's [owner catalog](owner-model-catalog.md), never from the agent, so a sleeping agent lists its models too.
+Before a session starts, a picker picks harness, model and provider in turn.
+A provider the agent does not hold connects when it is picked.
+Loading, unavailable and empty listings are shown as such, with a retry; a failed listing never falls back to a static list.
 
-agent-runtime keeps one **Model Catalog** per agent: every granted provider Connection's models, listed from that Connection's env layer (the api-server tags each provider layer with its Connection and template), under the **qualified name** `<alias>/<upstream id>`, the alias fixed per preset ([connections](connections.md)).
-Each preset lists the way its key allows: LiteLLM's model info for the LiteLLM proxies and Bob's gateway, Anthropic's and OpenAI's model lists.
-A LiteLLM proxy is listed from `/v1/model/info` on its root with the Connection's placeholder, so the gateway adds the key, and from `/v1/models` when that read fails.
-In a model list, the maximum model length an entry reports is its context window.
-Metadata is layered per model, first answer wins: the listing itself (model info carries limits, reasoning, vision and prices, and a vLLM deployment's list the context window), then a deployment the platform measured, then the vendored LiteLLM price table, then the preset's per-endpoint constants in the layer (`OPENAI_PROXY_CONTEXT_WINDOW` and kin); each value records its layer.
-An Anthropic subscription (OAuth token) Connection is listed from Anthropic's model list like the key Connection and offered to Claude Code alone; the router refuses it to any other harness by name.
-Bedrock is the one **native Connection**: the router lists no models for it, and every harness but Claude Code and Pi sees it as unsupported.
-Claude Code and Pi run on it in their own Bedrock mode with the router as their Bedrock endpoint (`/bedrock/<connection id>`), and the router passes those calls on unchanged.
-Claude Code's view lists it under its alias with Claude Code's own tier names (`bedrock/sonnet`), Pi's with the region's inference profiles ([presets](connection-presets.md#app-preset-aws-bedrock)).
-A session on one runs in a harness process of its own, started with the Connection's env instead of the router's, and switching between it and a routed model moves the session between processes once the running turn ends.
-Beside a routed provider, a turn with no model is resolved from the agent's providers (see **A turn with no model**), and a web terminal with none starts through the router on the harness's own default; Bedrock's env reaches a process only when no routed provider serves the harness.
-One process reaches either the router or Bedrock, so a session's subagent model is offered from, and must come from, the same side as its model.
-No model counts as the router side, since a session without a Bedrock model reaches the router.
-A schedule's pair is checked at save against the model its fire resolves to (the schedule's own, else the scheduled default, else the automatic model; with no model to run on the check passes and the fire reports it), and each harness reports the templates it runs natively in its runtime capabilities.
+A web terminal starts from a menu of the harnesses the agent carries.
+The person sees and switches the model in the harness's own screen, so a terminal keeps a pair of its own.
 
-Each harness's manifest declares in its `modelRouter` section the dialects it speaks (Claude Code: Messages; Codex: Responses; Bob, Copilot and Hermes: chat; Pi: all three) and its name spelling (Claude Code's gateway discovery keeps only ids containing `claude`, lowercased, so it sees `claude/<alias>/<id>`); a harness's view of the catalog is the entries whose provider serves one of its dialects and, where the preset names the harnesses it serves, one of those.
-A harness with no `modelRouter` section, such as a kit image's own, sees every entry no preset keeps to named harnesses, whatever its dialects: it reaches a model by its qualified name in any chat call.
-The catalog is built when the env rail materialises, rebuilt on every env change and on a timer; a failed listing keeps that Connection's last good list, marked unavailable, and never empties another's.
-The catalog is kept on the agent's home volume, beside the env rail, so a boot whose env rail is already there starts the default harness from it at listen.
-A failed listing is retried after two seconds, then twice as long each time up to five minutes, and an env change starts that ladder over: a grant also restarts the agent's egress gateway, so the listings that follow it fail until the gateway is back.
-A Connection granted but not yet listed is in the view at once, unavailable and never listed, and every change to that view sends the harness-config watch notice, so a failed first listing sends none.
-A routed harness answers its model list from the catalog; `harnessConfig.catalog` on the runtime's tRPC returns the same view, for the spawn check and the default conversion.
+### The Model Catalog
 
-## The Model Router
+`agent-runtime` keeps one Model Catalog per agent.
+It lists every granted provider Connection's models under their qualified names, the alias fixed per preset ([connections](connections.md)).
+Each preset lists the way its key allows, such as LiteLLM's model info or a provider's own model list.
+Each model's limits and prices are layered: the listing first, then a deployment the platform measured, then the vendored LiteLLM price table, then the preset's constants.
 
-agent-runtime runs one **Model Router** per agent, a loopback HTTP listener every harness process points its one base URL at, with `X-Platform-Harness` naming the caller.
-It passes through and never translates: the path classifies the dialect (`/v1/messages` and `count_tokens`: Messages; `/v1/chat/completions`: chat; `/v1/responses`: Responses; doubled slashes, pi-ai's `/v1/v1/` and Bob's `/inference` prefix folded first), the `model` resolves to a catalog entry, and the call leaves for that entry's Connection only when it serves the dialect, else it is refused with the reason.
-A qualified name resolves outright, case-insensitively on the upstream id; a bare name is looked for on the session's provider, then the harness's default provider, then the single provider listing it, and refused naming the candidates when several do.
-A bare name no provider lists, in either case, falls back to the entry whose upstream id's last `/`-separated segment is that name, compared without case, so a provider fronting a cloud account answers for the exact model it serves under its deployment prefix (`aws/claude-sonnet-5`), and one that does list the bare name keeps it.
-Two ids of one provider that match that way, like two of its deployments, are refused naming both.
-The session is read from what each harness stamps: Bob's `X-Task-Id` (the root task id is the ACP session id; `X-Parent-Task-Id` marks a subagent's calls), Codex's `session-id` header (its thread id, the ACP session id; a subagent's own `thread-id` beside it), Claude Code's request metadata `user_id` (its `session_id`, or the `_session_<uuid>` an older release ends it with) or its `x-claude-code-session-id` header, with `x-claude-code-agent-id` on a subagent's call, and Pi's `x-platform-session`, which its extension sets to the platform's session id.
-A Claude Code subagent's call belongs to the conversation it runs in when that is a Session, as a rewound Session's copy is, and else to the conversation that one was forked from, as Claude Code's fork subagent runs in a private conversation of its own; the metadata's `parent_session_id` alone marks no subagent, since the copy carries it too.
-In a terminal, Codex and Bob run under their own id, which the router maps back to the platform's session id through the pins that their session-start hooks write; Claude Code's terminal runs under the platform's id, and Pi's extension sends it.
-A Codex terminal also sends the platform's id in `x-platform-session`, which names the session of a thread that has no pin, such as the TUI's title thread; a chat session starts no naming thread of its own and keeps the title the platform derives from its first prompt.
-Copilot stamps nothing on its calls, so a call from its chat process is routed by its qualified name alone, and its manifest's `sessionFromRunningTurn` books it to the one Copilot session running a turn; while several run at once, the call names no session.
-A Copilot terminal runs under the platform's id and sends it in `x-platform-session`.
-A call that names no session, such as one from a `claude -p` or a script started in a session's shell, is booked to the session its process inherited; booking never picks the model.
-The router stamps each forwarded call with `x-platform-session` (the session it booked the call to), `x-platform-harness` and a call id, and it never passes the stamp that a harness sent; the gateway's [meter](spend-limits.md#meter) records the stamp and removes it before the provider.
+The catalog is rebuilt on every change of the agent's environment and on a timer.
+A failed listing keeps that Connection's last good list, marked unavailable, and never empties another's.
 
-The router **owns upstream auth**: the client's credential headers are dropped and the target Connection's placeholder is set in the header it claims at the [credential gateway](credential-gateway.md) (`Authorization: Bearer` for the LiteLLM proxies, OpenAI and the Anthropic subscription, `x-api-key` for the Anthropic key, `Authorization: Apikey` for Bob's gateway); the router never holds a secret.
-It adds Anthropic's OAuth beta flag to a call bound for the subscription Connection, removes it from every other call, and passes the other `anthropic-beta` flags as sent, so one Claude Code process mixes the subscription with any routed provider.
-The body goes out with `model` rewritten to the upstream id; the response comes back with only its model field rewritten to the name the harness asked for, so transcripts record the provider.
-No retries, as a second call is a second bill, but two: a call a model refuses for its images goes again with a note for each, as do that model's later calls, since a Session's history sends an image on every turn; one Claude refuses for another model's thinking goes again without the earlier thinking, later calls too.
-An upstream error keeps its status and headers, and its message gets a lead sentence that names the provider, the model, the API and the harness, so the harness shows where the call failed; a [spend refusal](spend-limits.md#refusal) passes unchanged.
-Each call is reported once on the telemetry rail with its tokens, Connection, upstream model, dialect, harness and session, and no cost: every spend figure reads the gateway's [meter](spend-limits.md#ledger), and the tokens follow its [stream rule](spend-limits.md#meter).
+Each harness sees the models whose provider speaks one of its API dialects.
+Claude Code speaks Messages, Codex Responses, Bob, Copilot and Hermes chat, and Pi all three.
+A Connection must also supply the harness's authentication and endpoint, not just its dialect.
+So a subscription Connection is offered only to Claude Code.
 
-**Replay rules** apply by target, since the router cannot know which model wrote a history: for a Responses target other than OpenAI, reasoning items and `client_metadata` are dropped and a tool-less request's tool items become text; for OpenAI only reasoning items with a non-empty `content` array are dropped; chat completions and Messages replay unchanged.
-The router also fits the output budget to the catalog's limit, drops a reasoning effort that the model or its deployment refuses, and adds `include_usage` to a streamed chat completion so its final chunk carries the usage.
-The effort level Claude Code persists, sent as `output_config.effort`, is rewritten to the nearest level a DeepSeek target's chat template knows, since that template refuses the whole call on a level it does not: Claude Code's `medium` default becomes `high`.
+Bedrock is the one **native Connection**.
+The router lists no models for it, and only Claude Code and Pi run on it, in their own Bedrock mode.
+A session on Bedrock runs in a harness process of its own.
 
-Beyond the model routes the router serves each harness's **catalog endpoint** in the shape it reads, Claude Code's probe, and Pi's measured session cost from the ledger; before the first listing it answers 503, which a harness retries, and a harness with no router binding gets the same view under plain qualified names, the preferred work model first.
-A Bob call it has no route for (profile, team budget, docs search) goes to the Bob Shell Connection's gateway with its placeholder, outside the [meter](spend-limits.md#meter); the profile loses the region that would move Bob off the router and puts the pinned team and instance first, the agent's env over the Connection's; any other unrouted path gets a 404 and one log line.
-A harness whose manifest says `modelFromSession` (Bob, one settings-file model per process) gets the session's model on every call; a tier alias its subagents ask for, and on Codex (`bareNamesFromSession`) any bare name, is mapped the same way.
-Bob's `security` check, still named that, runs on CurveBender's Nemotron where none lists it.
-Claude Code's tier slots (manifest `claudeTiers`) are filled per process from the agent's default provider, and Claude Code resolves its own aliases through them, so a session moved to another provider would send its titles, WebFetch summaries and alias-named subagents to the provider it left.
-The router moves such a **side call**, one Claude Code classes as auxiliary, a subagent's, a workflow agent's or a side reply (`x-claude-code-request-class`, sent since the image turns its gateway hint headers on) or stamps with a subagent's id, to the session provider's model of the same tier, else to the session's own model, when it names a tier of another provider, or a model its own provider no longer lists: the tier of the slot the id fills on that provider, the smallest where one id fills several, else the tier its word carries.
-A bare id Claude Code sends for a skill or an agent definition goes the same way when the session's provider lists neither that id nor a deployment of it; a bare id the provider lists resolves as any bare name does, on the session's provider first.
-A main-conversation turn is never moved: it names the model the session was given, and a switch applies from the next turn.
-On a provider whose models carry no tier word, such as Curve Bender, a tier names nothing, so every slot call of a session there runs on the session's own model, whichever provider filled the slot.
-The auto-mode classifier is not a slot call: Claude Code takes its model from its own knob (manifest `classifierModelEnv`), filled with the platform's preferred classifier on the agent's default provider, so the Sonnet slot keeps meaning what it says; a provider listing none leaves the knob unset.
-The router recognizes that call (auxiliary, no subagent id) and sends it to the session provider's preferred classifier, else to the session's own model; a subagent's or workflow agent's call naming it is work and keeps the side-call rule.
-A session with **server-side auto mode** — a Claude model on a preset flagged `serverAutoMode` (Anthropic and the IBM proxy), and no non-Claude subagent model — leaves the call alone, since that provider answers the check itself.
-The router reads the catalog at each call while the process holds its spawn value, so a replaced listing reaches a running process only when it recycles.
-A title naming the classifier's model, which only a Haiku slot falling back to it sends, cannot be told from the classifier and follows the same rule.
-The platform's **preferred models** are one ordered list per role, `work` and `classifier`, a constant beside the provider presets in `api-server-api`; the list decides only where nothing the person chose does, never an agent that already runs or a model someone saved.
-Within a role the first entry whose model a provider lists wins, and providers are tried in the agent's alias order, so the list's order beats a provider's.
-An entry names the harness it belongs to, or names none, and the list reads in that order: the harness's own models where a granted provider serves them — Claude Code Claude Opus 5.5, Codex GPT 6.1 Sol, Gemini CLI Gemini, Bob's `fast` then `explorer` on Bob's gateway — then DeepSeek V4.1 Flash, which every install serves, then another harness's.
-A harness that carries no models of its own, such as Pi or Hermes or an image's own, takes DeepSeek.
-A model matches by its family, the version right behind it and the variant behind that where the list names one, across the spellings providers use: a deployment prefix, case, separators, a build stamp.
-Another version or another variant is another model, so an older DeepSeek, gpt-6.1-nano or Nemotron 3 Nano never stands in for the one the list names.
-The **context window** reaches a routed Claude Code twice, because it keeps none from `/v1/models`: an env value that is the widest window among the models the harness may run on, which is not a cap but the window an id it does not recognise runs with, and a per-model window in the harness's settings file, re-read per model so a mid-session switch compacts at the right ceiling.
-A model's window is layered like [all its metadata](#the-model-catalog); a model whose Connection declares none gets 200000 rather than the widest one, and the process-wide override is never set, since it replaces every per-model entry.
-A repository's own `.claude/settings.json` that sets a window replaces the map, as settings precedence gives the project file the last word.
-A session's **subagent model** is one setting delivered three ways: Claude Code reads it from the env at process start, forced over the Agent tool's own model argument and an agent definition's model, so the session runs in a process of its own; Bob's and Codex's subagent calls carry a parent marker and the router sends them to the session's choice, nothing written to the harness (manifest binding `router: true`).
-A session's **subagent effort** (Claude Code, Codex) is a `router: true` setting too: the router writes it over the effort a call marked as a subagent's carries, and leaves a call that carries none alone.
-Its catalog option says `subagents: true`, so its model constraints come from the subagent model, not the session's.
-A session on a native Connection (Bedrock) passes through the router unchanged, so subagent effort has no effect.
-Both settings reach only the harness's own subagents; a platform sub-agent follows the session's platform sub-agent settings ([session settings](#session-settings)).
-Pi's image has no subagents, so Pi has neither setting.
+### The Model Router
 
-## Model discovery and the agent's default model
+`agent-runtime` runs one Model Router per agent: a loopback listener that every harness process uses as its one model endpoint.
+It passes calls through and never translates between dialects.
+It resolves the call's model to a catalog entry, and sends the call to that entry's Connection only when the Connection serves the call's dialect.
+Otherwise it refuses the call with the reason.
 
-A harness without a `modelRouter` section (a custom template's or a kit image's own harness) lists its models for its settings from the `modelDiscovery` source its manifest declares, and reads the router's `/v1/models` above for a model to run on: the first source whose variable is set answers, through the OpenAI model list, LiteLLM's model info or Bedrock's inference-profile listing, under the manifest's prefix and case.
-Routed harnesses answer from the [model catalog](#the-model-catalog) instead.
-Nothing is seeded into a harness's config file; a run with no choice gets the agent's default ([session settings](#session-settings)).
-A routed harness that refuses to start without a model names a variable in its manifest's `defaultModelEnv` (Copilot's `COPILOT_MODEL`), and the runtime sets it to the first model of the default provider that serves the harness; the session's own model then reaches it over ACP.
-A routed harness that would start on the router's first model names `preferredModelEnv` (Pi's `PLATFORM_PREFERRED_MODEL`), the list's work model for it, which it starts on when neither its session nor its saved default names a listed model.
-A model the provider does not list fails the turn with the router's reason rather than being replaced.
+The router owns upstream auth.
+It drops the harness's credential headers and sets the target Connection's placeholder, which the [credential gateway](credential-gateway.md) replaces with the real key.
+The router never holds a secret.
 
-A harness process switches to the router only when the runtime marks a granted provider as routed for it, so Pi on Bedrock alone runs its own Bedrock provider.
-Claude Code's catalog is model tiers, which Claude Code itself resolves to the region's Bedrock profiles ([presets](connection-presets.md#app-preset-aws-bedrock)); on the router the runtime fills each tier slot with the agent's default provider's newest model of that tier — or, on a provider whose ids carry no tier word, with the platform's preferred model — and a side call on a slot follows the session's provider ([the Model Router](#the-model-router)).
-The picker offers a tier only where a provider lists a model of exactly that name, as Bedrock's tier ids are, since the router refuses one a gateway would have mapped to another model.
+The router books each call to the session it belongs to, from what each harness stamps on its calls.
+It stamps the call with that session for the gateway's spend [meter](spend-limits.md), and never passes on a stamp the harness sent.
+Booking never picks the model.
+The router retries no failed call, since a second call is a second bill.
+It resends only a call a model refused for content the router can drop, such as an image.
+An upstream error names the provider, model and harness where it failed.
 
-The runtime also reports the harness's **default**, what a session runs on when the config file names no model: a manifest-declared value that selects the harness's built-in default for one session.
-Only a harness that can switch a session's model reports one.
+Claude Code sends some calls on its own tier slots, such as titles, summaries and subagents.
+The router moves such a **side call** to the session's provider, so a session moved to another provider does not keep calling the one it left.
+A turn of the main conversation always runs on the model the session was given.
 
-## Snapshots
+A session's **subagent model** reaches the harness's own subagents, and a platform sub-agent the session spawns follows the session's platform sub-agent settings ([invocations](invocations.md)).
 
-Because the live read needs a running agent, the platform also keeps a **snapshot** of these values, so the Config panel renders the last known configuration while the agent is stopped.
-An apply records what it *declared*; a snapshot is display state and is never re-asserted onto the harness, so the harness's own file stays authoritative and the live read wins whenever the agent is up.
-A snapshot always carries the moment it was captured, and whether the agent has confirmed it or it is merely what an apply asserted — the distinction matters precisely because the event never re-asserts, so a hand-edit can move the file out from under a declared value.
-Snapshots are kept per harness, and the agent reports each carried harness's values at two points, and the split is forced: on `hello` it reports the files' values alone, since a clean boot with nothing pending never applies and a hand-edit would otherwise go unseen for that whole run; the apply reply reports those plus the discovered model list, which can only be resolved once the env driver has materialized the provider's base URL.
-A report omits the model list when it could not be resolved, so a failed read never erases one an earlier read established; a harness with no discovery source, or no provider for one, records that fact instead.
+### Preferred models
+
+The platform's **preferred models** are one ordered list per role: work, and the auto-mode classifier.
+The list decides only where nothing a person chose does.
+It never changes an agent that already runs or a model someone saved.
+A harness's own models come first where a granted provider serves them, then a model every install serves.
+A model matches by family, version and variant, so an older version never stands in for the one the list names.
+
+### The Config panel
+
+The Config panel sets the defaults each carried harness keeps for all its sessions; it shows no model.
+A change fires one `harness-config` event over the [runtime channel](runtime-delivery.md), naming the harness it is for.
+`agent-runtime` writes the mapped keys into that harness's own config file once, and never asserts them again.
+So the file stays the owner's to edit, by hand or in the Files panel.
+
+A harness reads its file only when it starts, so a write recycles that harness's processes.
+An idle process goes at once, and a busy one after its work drains.
+A driver may also name a spawned child's settings, which reach the child before its first turn.
+A write that fails is reported back, and fails a spawn that depends on it.
+
+The panel reads the current values live from the config file.
+While the agent is stopped, it shows a **snapshot** of the last known values.
+A snapshot says when it was taken and whether the agent confirmed it.
+It is display state and is never written back to the harness.
+
+## Guarantees
+
+- A session's settings belong to that session alone, and changing one never recycles a harness process other sessions share.
+- The Model Router never holds a secret; the gateway adds every provider's credential.
+- The router sends a call only to a Connection that serves the call's dialect.
+- The preferred model list never changes a model someone saved or an agent that already runs.
+- A failed listing never empties another Connection's models, and never erases a list established earlier.
+- The platform writes a harness's config file only on a person's or driver's change, so a hand-edit stands.
+- A snapshot is never written back to a harness.
+
+## Related
+
+- [tool-approval](tool-approval.md): the one session setting no pair holds.
+- [profiles](profiles.md): named pairs and the slots the defaults hold.
+- [owner-model-catalog](owner-model-catalog.md): the model list every picker reads.
+- [sessions](sessions.md): Harness Leases and how a session's model is applied.
+- [runtime-delivery](runtime-delivery.md): how the `harness-config` event is delivered.
+- [credential-gateway](credential-gateway.md): where the provider's key is added.
+- [spend-limits](spend-limits.md): the meter the router's stamp feeds.

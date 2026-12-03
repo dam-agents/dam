@@ -1,0 +1,52 @@
+{
+  "title": "How a prompt reaches the harness",
+  "desc": "The chat sends a prompt with an id it minted. The api-server relays it to agent-runtime's prompt scheduler, which answers that it accepted the prompt and whether it queued it. When the Session can take it, the scheduler either starts it as the next turn and reports it started, or, on a harness that steers, hands it into the running turn at a steer point and reports it steered. The end of the turn is reported to every viewer.",
+  "numbered": true,
+  "participants": [
+    { "id": "chat", "title": "Chat", "kind": "control", "code": "packages/ui/src/modules/sessions/lib/prompt-delivery.ts" },
+    {
+      "id": "api",
+      "title": "api-server",
+      "text": "ACP relay",
+      "kind": "control",
+      "code": "packages/api-server/src/apps/api-server/agent-proxies/acp-relay.ts#export function createAcpRelay("
+    },
+    {
+      "id": "scheduler",
+      "title": "agent-runtime",
+      "text": "prompt scheduler",
+      "kind": "workspace",
+      "code": "packages/agent-runtime/src/modules/acp/services/acp-runtime/prompt-scheduler.ts#export function createPromptScheduler("
+    },
+    { "id": "harness", "title": "Harness", "text": "Claude Code, Codex, …", "external": true }
+  ],
+  "messages": [
+    { "from": "chat", "to": "api", "label": "prompt", "sub": "with a prompt id" },
+    { "from": "api", "to": "scheduler", "label": "prompt" },
+    { "from": "scheduler", "to": "chat", "label": "accepted", "sub": "queued, if a turn runs", "dashed": true },
+    {
+      "frame": [
+        {
+          "label": "Session free",
+          "messages": [
+            { "from": "scheduler", "to": "harness", "label": "next turn" },
+            { "from": "scheduler", "to": "chat", "label": "started", "dashed": true }
+          ]
+        },
+        {
+          "label": "Harness steers",
+          "messages": [
+            { "from": "scheduler", "to": "harness", "label": "steer", "sub": "at a steer point" },
+            { "from": "scheduler", "to": "chat", "label": "steered", "dashed": true }
+          ]
+        }
+      ]
+    },
+    { "from": "harness", "to": "scheduler", "label": "turn output", "dashed": true },
+    { "from": "scheduler", "to": "chat", "label": "end of turn", "sub": "to every viewer", "dashed": true }
+  ],
+  "legend": [
+    { "kind": "control", "label": "Platform services" },
+    { "kind": "workspace", "label": "Agent workspace" }
+  ]
+}

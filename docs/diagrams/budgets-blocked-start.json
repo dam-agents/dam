@@ -1,0 +1,95 @@
+{
+  "title": "A start the owner's memory cannot fit",
+  "desc": "A wake writes a new activity stamp to the Agent Store, and the controller asks the owner's VM runner for the machine. The runner refuses it for the owner's memory. When the owner's unattended idle agents hold enough memory, the controller hibernates them and the start is retried. Otherwise the controller parks the Agent as OverBudget with its own sentence, which the api-server shows, and retries until room frees.",
+  "numbered": true,
+  "participants": [
+    {
+      "id": "api",
+      "title": "api-server",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/agents/domain/start-wait.ts#export function startWaitOf("
+    },
+    {
+      "id": "store",
+      "title": "Agent Store",
+      "kind": "neutral",
+      "code": "packages/db/src/control-schema.ts#pgSchema(\"control\")"
+    },
+    {
+      "id": "ctrl",
+      "title": "controller",
+      "kind": "control",
+      "code": "packages/controller/pkg/reconciler/reclaim.go#func (r *AgentReconciler) reclaimableAgents("
+    },
+    {
+      "id": "runner",
+      "title": "Owner's VM runner",
+      "kind": "workspace",
+      "code": "packages/vm-runner"
+    }
+  ],
+  "messages": [
+    {
+      "from": "api",
+      "to": "store",
+      "label": "wake: activity stamp"
+    },
+    {
+      "from": "store",
+      "to": "ctrl",
+      "label": "change feed"
+    },
+    {
+      "from": "ctrl",
+      "to": "runner",
+      "label": "start the machine"
+    },
+    {
+      "from": "runner",
+      "to": "ctrl",
+      "label": "refused: owner's memory",
+      "dashed": true
+    },
+    {
+      "frame": [
+        {
+          "label": "idle agents cover the shortfall",
+          "messages": [
+            {
+              "from": "ctrl",
+              "to": "runner",
+              "label": "hibernate idle agents"
+            },
+            {
+              "from": "ctrl",
+              "to": "runner",
+              "label": "start the machine again"
+            }
+          ]
+        },
+        {
+          "label": "they do not",
+          "messages": [
+            {
+              "from": "ctrl",
+              "to": "store",
+              "label": "parked: OverBudget",
+              "sub": "the controller's sentence"
+            },
+            {
+              "from": "store",
+              "to": "api",
+              "label": "shown to the owner",
+              "dashed": true
+            },
+            {
+              "from": "ctrl",
+              "to": "runner",
+              "label": "retry until room frees"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

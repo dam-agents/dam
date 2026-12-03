@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
 import { ChildRuleRows } from "../../approvals/components/child-rule-rows.js";
+import { SlackPostPreview } from "../../approvals/components/slack-post-preview.js";
 import { useApprovalActions } from "../../approvals/hooks/use-approval-actions.js";
 import { useAppConnections } from "../../connections/api/queries.js";
 import {
@@ -101,6 +102,10 @@ function FeedRequestCard({
       {grouped ? (
         <div className="mt-3">
           <ChildRuleRows approvals={members} />
+        </div>
+      ) : approval.payload.kind === "slack_post" ? (
+        <div className="mt-3">
+          <SlackPostPreview payload={approval.payload} sender={agentName} />
         </div>
       ) : (
         <div className="mt-3 flex min-w-0 items-center gap-2 overflow-hidden rounded-md border border-border/50 bg-muted/40 px-2.5 py-1.5">

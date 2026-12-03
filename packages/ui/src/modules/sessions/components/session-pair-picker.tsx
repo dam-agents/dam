@@ -11,6 +11,7 @@ import type {
   SessionChoiceSlots,
   SessionPair,
 } from "api-server-api";
+import { internalModel } from "api-server-api";
 import { useEffect, useRef, useState } from "react";
 
 import { HarnessIcons } from "@/components/harness-icons";
@@ -1152,8 +1153,9 @@ function ProviderModels({
   const { data, isLoading, isError, operable, answerable, refetch } =
     useProviderModels(agentId, harness, provider.id);
   const [retrying, setRetrying] = useState(false);
-  const models =
-    data?.availableModels === null ? fallback : (data?.availableModels ?? []);
+  const models = (
+    data?.availableModels === null ? fallback : (data?.availableModels ?? [])
+  ).filter((m) => m.value === current || !internalModel(m.value));
   const unavailable = isError || data?.availableModels === undefined;
   return (
     <section aria-label={provider.name} className="flex flex-col px-1">

@@ -89,6 +89,11 @@ links:
   # use to ask for the Slack app in a workspace that does not have it yet.
   # Complete URL. Empty string hides that line; there is no bundled default.
   slackInstallRequest: ""
+  # The community channel "Ask the community" in the sidebar's Help menu
+  # opens. Complete URL. Empty string falls back to
+  # `keycloak.login.community.url`, so the app and the sign-in page name the
+  # same channel; both empty hides the entry.
+  community: ""
 
 # -- Experimental features, one mode each: `user` leaves each user their own
 # switch under Settings › Experimental features; `on` or `off` hides the switch
@@ -588,6 +593,18 @@ virtualization:
     # pool cannot be read. It is the install's figure, not the Agent's: no agent
     # has a size of its own, and a runner pod's machines are half the pool.
     machineMemoryMiB: 2048
+    # How long after an owner's last agent activity, with every agent of that
+    # owner asleep and every machine stopped, their runner pod is scaled to
+    # zero. A runner with no machine running holds a pod slot, its requests
+    # and its reserve on a node for nothing. Its claim (every agent's home),
+    # its credentials and its Service stay. The next wake, schedule fire, new
+    # agent or agent delete scales the pod up again; that cold wake costs the
+    # pod's start, a few seconds, plus the images the node it lands on has not
+    # cached. The controller prefers the node the runner last ran on, and
+    # sizes the new pod for the machines it is about to host, so the first
+    # machine waits for no resize. `0` keeps every runner pod up for as long
+    # as its owner exists.
+    idleScaleDown: 48h
   # One gateway pod per owner serves every Agent of that owner, each on
   # ports of its own behind the agent's own gateway Service, so a wake starts
   # no gateway pod. Off: each Agent keeps a gateway pod of its own, which
@@ -663,7 +680,10 @@ virtualization:
   # else the node runs, so a share of it would let the images eat space that
   # is not theirs. Keep it well under the disk it sits on. A fetch never
   # unpacks more than its image is taken to need, and the directory is closed
-  # to every host uid but root.
+  # to every host uid but root. Trees that running machines hold are never
+  # evicted, so the cache can pass `budget`, but never its ceiling of half
+  # again the budget: a fetch is admitted only if what the cache holds, the
+  # fetches under way and the new tree together stay under it.
   #
   # The service also preloads every enabled `harnessTemplates` image at
   # deploy time and every `preloadInterval` after, and pins them against
@@ -696,6 +716,17 @@ virtualization:
     # new root is normally a sibling of it, not the same one.
     legacyPath: ""
     budget: 20Gi
+    # The share of the cache directory's filesystem, in percent, that a fetch
+    # must leave free, counting the fetches under way. The kubelet evicts pods
+    # once that filesystem's free space falls under its hard-eviction
+    # threshold, and evicting them frees nothing the cache wrote, so keep this
+    # above the node's `nodefs.available`, and above `imagefs.available` when
+    # container images share the disk (as on OpenShift, where both live on
+    # /var and imagefs evicts at 15%). The five points over that cover what
+    # else grows while a fetch runs: pod logs, image pulls, and the blocks a
+    # tree takes beyond the bytes it streamed. A fetch that would end inside
+    # it is refused as out of capacity.
+    minFreePercent: 20
     preloadInterval: 5m
     # How the service resolves the registries it fetches from. `ClusterFirst`
     # puts every lookup through the cluster DNS pods, which its egress policy
@@ -765,7 +796,11 @@ postgres:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: registry.access.redhat.com/hi/postgresql:18
+  # Tag and digest: Red Hat rebuilds an HI tag almost daily, and a node runs the
+  # build it pulled first until the reference changes. `mise run
+  # image:bump-bases` re-pins it, and the nightly "Base image pins are behind"
+  # issue says when it is due.
+  image: registry.access.redhat.com/hi/postgresql:18@sha256:82aa15b3d6a770eac08bdb9ce9fd786527ddef4b3340b7758339136d95a7766e
 
   # -- Four Postgres login roles: one per service, the controller's, plus a
   # dedicated SUPERUSER for DBA work. The app roles are NOSUPERUSER and own only
@@ -894,7 +929,8 @@ redis:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: registry.access.redhat.com/hi/valkey:9.0
+  # Tag and digest, like postgres.image.
+  image: registry.access.redhat.com/hi/valkey:9.0@sha256:8ec03397aef24a08ed708b9f116f96d5a32a98d960f9d757a45ac76b820fac4c
   port: 6379
   storage: 1Gi
   storageClass: ""
@@ -959,9 +995,12 @@ monitoring:
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
 # operator charts installed out-of-band first (the cluster:install task). See docs/architecture/observability.md.
-# Keys other than `enabled`/`collector` are forwarded to the clickstack subchart.
+# Keys other than `enabled`/`operatorNamespace`/`collector` are forwarded to the clickstack subchart.
 clickstack:
   enabled: false
+  # Where the ClickHouse and MongoDB operators run (the cluster:install task's
+  # namespace). The stores' NetworkPolicy admits it beside the release namespace.
+  operatorNamespace: clickstack-operators
 
   # Our own OTLP collector (replaces the subchart's OpAMP/token-gated one): static config,
   # no auth, gated by the AuthorizationPolicy in templates/clickstack/.
@@ -975,9 +1014,15 @@ clickstack:
     # default. Only applied when the exporter creates the tables — changing it later
     # requires ALTER TABLE ... MODIFY TTL by hand.
     ttl: 720h
+    # Cap of each ClickHouse exporter queue, in encoded bytes, counting data in
+    # flight and being retried. There is one queue per signal (logs, traces,
+    # metrics), and the heap copy is larger than the encoded size. Past it the
+    # exporter drops new data instead of holding it. Three queues must stay well
+    # under the memory_limiter's soft limit, 55% of resources.limits.memory.
+    sendingQueueBytes: 67108864
     # The memory_limiter processor refuses OTLP ingest above its soft limit,
     # which upstream defines as limit_percentage minus spike_limit_percentage
-    # of this limit — 55% with the values in templates/clickstack/collector.yaml.
+    # of this limit — 55% with the values in templates/clickstack/collector-config.yaml.
     # At 512Mi that put refusal at 281Mi with the collector idling at 387Mi,
     # which is how it accumulated 99 SIGKILLs. At 1Gi the soft limit is 563Mi.
     resources:
@@ -1006,6 +1051,26 @@ clickstack:
       waitForMongodb:
         image: "quay.io/dam-agents/busybox:1.38.0"
 
+  mongodb:
+    spec:
+      # Overrides the subchart's default (5.0.32), so the server version is a
+      # pin of ours. The operator runs quay.io/mongodb/mongodb-community-server:
+      # <version>-ubi8, and its agent line must still run this major: see
+      # community.agent.version in .mise/tasks/cluster/install. A major
+      # upgrade goes one major at a time, featureCompatibilityVersion between.
+      # Exception to the 7-day floor: 5.0.35 (2026-12-02) clears the 2
+      # critical and 114 of the 120 high findings of 5.0.32. Drop this note
+      # on 2026-12-09.
+      version: "5.0.35"
+      # The release namespace holds a Service per agent, and a pod with
+      # service links on gets ~7 env vars for each. The operator merges this
+      # over the StatefulSet it renders.
+      statefulSet:
+        spec:
+          template:
+            spec:
+              enableServiceLinks: false
+
   clickhouse:
     # Without an explicit image the operator injects its built-in default
     # (docker.io/clickhouse/clickhouse-keeper:latest) — pin to the mirror and
@@ -1026,6 +1091,16 @@ clickstack:
           resources:
             requests:
               storage: 20Gi
+        settings:
+          # The all-grants `default` user's password, from the Secret in
+          # templates/clickstack/clickhouse-default-user.yaml. Plaintext type, so
+          # the operator also writes it into the pod's clickhouse-client config
+          # and `kubectl exec … clickhouse-client` still logs in.
+          defaultUserPassword:
+            passwordType: password
+            secret:
+              name: '{{ include "clickstack.clickhouse.fullname" . }}-default-user'
+              key: password
 
 # -- Keycloak (OIDC identity provider)
 keycloak:
@@ -1426,6 +1501,19 @@ apiServer:
   # named by a hash, never by the agent name. Leave empty and Slack replies
   # still carry the agent's name, with the app's own icon.
   imgbbApiKey: ""
+  webSearch:
+    # -- Search key of the install (Tavily, https://tavily.com). With a key,
+    # an agent with Web search control on searches through the platform's own
+    # `web_search` tool: the api-server sends the query text to the search
+    # provider on this one key, for every such agent, after the agent's rule
+    # or its owner allowed the search. Leave empty and no agent gets the tool.
+    apiKey: ""
+    # -- Price of one platform search in dollars, as each search is written
+    # to spend. The default is Tavily's public pay-as-you-go price of one
+    # basic search: one API credit at $0.008 (https://tavily.com/pricing, read
+    # 2026-12-01). Set your plan's price per credit here; 0 records the
+    # searches at no cost.
+    pricePerSearch: 0.008
   # -- Activity tracking saga: when enabled, the api-server captures user
   # logins and channel turns into the `activity_events` table for the
   # usage reporting endpoints. Disable to stop all writes (the read
@@ -1961,6 +2049,16 @@ controller:
   # chart's probes restart a leader that holds the Lease while its Agent store
   # has not answered for two minutes.
   healthPort: 8081
+
+  # -- How long the controller keeps its leader Lease through a control-plane
+  # stall. The leader gives up after `renewDeadline` without a renewal; a
+  # controller that is gone without releasing the Lease is replaced once
+  # `leaseDuration` has passed. A restart of the same pod and a rollout take
+  # the Lease at once either way. `leaseDuration` must be longer than
+  # `renewDeadline`, and `renewDeadline` longer than 2.4s.
+  leaderElection:
+    leaseDuration: 30s
+    renewDeadline: 20s
 
   db:
     # The controller's own login on the platform database, which it reads

@@ -49,9 +49,10 @@ const HEADER_START_REACH = 8;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: whether the chat header can flank the messages'
- * well, as the design draws a wide chat: the start (the agent menu, the Shared
- * badge, the running count) must fit in the margin left of the well, and the
- * end (New chat) in the margin right of it. Where either does not, the header
+ * well, as the design draws a wide chat: the start (the agent menu and the
+ * Shared badge) must fit in the margin left of the well, and the end (New
+ * chat) in the margin right of it; the Agent's status sits in the well, so it
+ * never counts. Where either does not, the header
  * sits inside the well, as in a narrow chat, so nothing spills past the chat's
  * edge and under the sidebar.
  */

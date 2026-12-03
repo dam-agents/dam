@@ -9,7 +9,6 @@
 import { describe, expect, it } from "vitest";
 import {
   agentActionOf,
-  channelBlockInteractive,
   channelFieldValues,
   channelBlockLinkButtons,
   channelBlocksText,
@@ -169,10 +168,10 @@ describe("checkChannelBlocks", () => {
   });
 
   /**
-   * TEST_SCENARIO: A private answer to a whisper is ephemeral, and a click on
-   * an ephemeral message runs a command of the private menu when its
-   * `action_id` has the menu's prefix. So the id and the value an Agent
-   * writes on a link button must never reach Slack.
+   * TEST_SCENARIO: A click on an ephemeral message runs a command of the
+   * private menu when its `action_id` has the menu's prefix, and Slack sends a
+   * click on a link button too. So the id and the value an Agent writes on a
+   * link button must never reach Slack.
    */
   it("writes its own id on a link button and drops the value", () => {
     const result = checkChannelBlocks(
@@ -229,7 +228,6 @@ describe("checkChannelBlocks", () => {
         ],
       },
     ];
-    expect(channelBlockInteractive(blocks)).toEqual(['the button "Approve"']);
     expect(agentActionOf(`agent-button:${AGENT}:0`)).toEqual({
       kind: "button",
       agentId: AGENT,
@@ -533,32 +531,6 @@ describe("channelFieldValues", () => {
       "b4.reason": "two",
     });
     expect(channelFieldValues(undefined, AGENT)).toEqual({});
-  });
-});
-
-describe("channelBlockInteractive", () => {
-  /**
-   * TEST_SCENARIO: A private answer to a whisper can carry nothing a person
-   * acts on, because an interaction with it cannot reach the Agent. The
-   * elements that would need one are named, and a link button is not one.
-   */
-  it("names the choice buttons and the fields, not the link buttons", () => {
-    expect(
-      channelBlockInteractive([
-        {
-          type: "actions",
-          elements: [
-            { type: "button", text: { type: "plain_text", text: "Approve" } },
-            {
-              type: "button",
-              text: { type: "plain_text", text: "Logs" },
-              url: "https://example.com/logs",
-            },
-            { type: "static_select", options: [] },
-          ],
-        },
-      ]),
-    ).toEqual(['the button "Approve"', 'a "static_select" element']);
   });
 });
 

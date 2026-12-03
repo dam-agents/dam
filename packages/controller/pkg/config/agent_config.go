@@ -65,6 +65,8 @@ type VMRunnerSpec struct {
 	Affinity             *corev1.Affinity              `json:"affinity,omitempty"`
 	Resources            *corev1.ResourceRequirements  `json:"resources,omitempty"`
 	Rollout              VMRunnerRollout               `json:"rollout,omitempty"`
+	// UNIT_BOUNDARY_DESCRIPTION: how long after the owner's last agent activity, with every one of their machines stopped, their runner is scaled to zero. A runner with no machine running holds a pod slot and a node's requests for nothing, so past this the pod goes and its claim, credentials and Service stay; the next start scales it up. `0` turns it off.
+	IdleScaleDown Duration `json:"idleScaleDown,omitempty"`
 	// UNIT_BOUNDARY_DESCRIPTION: set, every vm machine runs on one runner outside the cluster, reached at this address, instead of on per-owner runner pods. It is for a local cluster on a laptop, whose hypervisor the runner uses directly rather than nesting one inside the cluster's VM; the chart renders that runner's token and certificate, and the install starts it.
 	HostAddress string `json:"hostAddress,omitempty"`
 	// UNIT_BOUNDARY_DESCRIPTION: the port that runner answers on. One Mac runs one runner per Platform install, so each install's controller reaches its own; zero keeps the runner pod's Service port, which is what an install without a host runner runs nothing else.

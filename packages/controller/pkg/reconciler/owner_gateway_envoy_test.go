@@ -1,6 +1,7 @@
 package reconciler
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -213,7 +214,7 @@ func TestRenderOwnerGateway_HealthPathServesTheRevision(t *testing.T) {
 	agents := ownerTestAgents()
 	before, err := renderOwnerGateway(agents, bootstrapTestCfg, nil)
 	require.NoError(t, err)
-	assert.Contains(t, before.LDS, "inline_string: "+before.Revisions["agent-a"])
+	assert.Contains(t, before.LDS, `"inline_string":"`+before.Revisions["agent-a"]+`"`)
 	agents[1].Chains = agents[1].Chains[:1]
 	after, err := renderOwnerGateway(agents, bootstrapTestCfg, nil)
 	require.NoError(t, err)
@@ -221,11 +222,22 @@ func TestRenderOwnerGateway_HealthPathServesTheRevision(t *testing.T) {
 	assert.NotEqual(t, before.Revisions["agent-b"], after.Revisions["agent-b"])
 }
 
+// TEST_SCENARIO: every agent of an owner shares one Secret of at most 1 MiB, and an owner past it is refused, so the bootstrap, listener and cluster files are compact JSON, which Envoy reads as YAML: block YAML's indentation made the listener file almost a third larger and refused owners with fewer agents.
+func TestRenderOwnerGateway_FilesAreCompactJSON(t *testing.T) {
+	got, err := renderOwnerGateway(ownerTestAgents(), telemetryTestCfg(), nil)
+	require.NoError(t, err)
+	for name, file := range map[string]string{ownerGatewayBootstrap: got.Bootstrap, ownerGatewayLDSKey: got.LDS, ownerGatewayCDSKey: got.CDS} {
+		assert.True(t, json.Valid([]byte(file)), name)
+		assert.NotContains(t, file, "\n", name)
+	}
+	assert.Len(t, resourcesOf(t, got.LDS), 6, "the YAML reader the tests share reads the same listeners")
+}
+
 // TEST_SCENARIO: the owner's files and its credentials are one Secret mounted once, its credential keys prefixed by the Secret they came from, so the SDS file each chain reads is that flat name beside the listener file that names it, in the one directory the pod mounts.
 func TestRenderOwnerGateway_CredentialsReadFromTheOwnerSecret(t *testing.T) {
 	got, err := renderOwnerGateway(ownerTestAgents(), bootstrapTestCfg, nil)
 	require.NoError(t, err)
-	assert.Contains(t, got.LDS, "path: "+ownerGatewayCredentialRoot+"/platform-conn-gh."+sdsFileKeyForHost("api.github.com"))
+	assert.Contains(t, got.LDS, `"path":"`+ownerGatewayCredentialRoot+"/platform-conn-gh."+sdsFileKeyForHost("api.github.com")+`"`)
 	assert.NotContains(t, got.LDS, "/cred-")
 	assert.Contains(t, got.LDS, "tls_certificate_sds_secret_configs")
 	assert.NotContains(t, got.LDS, "/tls.key")

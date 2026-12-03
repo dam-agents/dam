@@ -18,7 +18,6 @@ import {
 } from "react";
 
 import { getBrand } from "@/brand";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Spinner } from "@/components/ui/spinner";
@@ -132,6 +131,7 @@ import {
   useHarnessCatalogModels,
   useProviderConnections,
 } from "../api/session-pair.js";
+import { AgentConnectingBadge } from "../components/agent-channel-badge.js";
 import { BackgroundWorkIndicator } from "../components/background-work-indicator.js";
 import { ChatColumn } from "../components/chat-column.js";
 import { ChatInputArea } from "../components/chat-input-area.js";
@@ -349,11 +349,20 @@ export function ChatView() {
     !channelLive &&
     !agentStarting &&
     (sessionId !== null || !agentOperable);
-  const channelBlock = channelBlocked
-    ? channelLost
-      ? ("lost" as const)
-      : ("connecting" as const)
-    : null;
+  const sendWaits =
+    channelBlocked && !sessionError
+      ? channelLost
+        ? ("reconnecting" as const)
+        : ("opening" as const)
+      : null;
+  const agentRunning = agentDisplay?.state === "running";
+  const channelProblem =
+    agentRunning &&
+    !sessionError &&
+    (sendWaits === "reconnecting" ||
+      (sendWaits === "opening" && !loadingSession));
+  const channelOpening =
+    agentRunning && !sessionError && sendWaits === "opening" && loadingSession;
 
   const promptGate = {
     agentId: selectedAgent,
@@ -579,7 +588,6 @@ export function ChatView() {
     noGrantedProvider,
     sharedCurveBender: !!shared,
     formLocked: formLocksComposer,
-    channel: channelBlock,
   });
   const sendWithA2uiData = useCallback(
     (...[text, ...rest]: Parameters<typeof sendPrompt>) =>
@@ -905,15 +913,6 @@ export function ChatView() {
 
   const notices = (
     <>
-      {channelBlock !== null &&
-        !sessionError &&
-        agentDisplay?.state === "running" && (
-          <AgentReconnectingNotice
-            name={selectedAgentName ?? "the agent"}
-            state={channelBlock}
-            onRetry={loadingSession ? undefined : retryChannel}
-          />
-        )}
       {runtimeOutdated && <RuntimeOutdatedNotice agentId={selectedAgent} />}
       <ContributionGapNotice agentId={selectedAgent} />
       <WorkspaceFailureNotice agentId={selectedAgent} />
@@ -958,6 +957,15 @@ export function ChatView() {
     ) : (
       <>
         <div className="@container relative flex flex-1 flex-col min-h-0">
+          {channelProblem && (
+            <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-4">
+              <AgentReconnectingNotice
+                name={selectedAgentName ?? "the agent"}
+                state={sendWaits === "reconnecting" ? "lost" : "connecting"}
+                onRetry={retryChannel}
+              />
+            </div>
+          )}
           <div ref={messagesRef} className="flex-1 overflow-y-auto">
             <ChatColumn className="px-2 @xs/chat:px-4 @xl/chat:px-8 py-8 flex flex-col gap-8 min-h-full">
               {!historyShown && !sessionError && (
@@ -1252,6 +1260,7 @@ export function ChatView() {
             onStop={stopAgent}
             onTakeBack={takeBack}
             blockedReason={block?.reason ?? null}
+            sendWaits={sendWaits}
             stopBlockedReason={
               channelBlocked
                 ? "Waiting for the agent's connection — Stop works once it is up."
@@ -1260,7 +1269,8 @@ export function ChatView() {
             channelLive={channelLive}
             harness={sendHarness ?? null}
             emptyPlaceholder={
-              loadingSession
+              (loadingSession || sendWaits === "opening") &&
+              messages.length === 0
                 ? "Loading the conversation — your message sends once it opens."
                 : greeting.kind === "greeting"
                   ? greeting.copy.placeholder
@@ -1480,9 +1490,10 @@ export function ChatView() {
               selectedAgent={selectedAgent}
               agent={agentView}
               busy={busy}
-              channelLost={channelLost}
               sessionId={sessionId}
               processesEnabled={processesEnabled}
+              channelOpening={channelOpening}
+              agentName={selectedAgentName ?? "the agent"}
             />
           </>
         }
@@ -1556,22 +1567,26 @@ function ChatHeaderStatus({
   selectedAgent,
   agent,
   busy,
-  channelLost,
   sessionId,
   processesEnabled,
+  channelOpening,
+  agentName,
 }: {
   selectedAgent: string | null;
   agent: AgentView | null;
   busy: boolean;
-  channelLost: boolean;
   sessionId: string | null;
   processesEnabled: boolean;
+  channelOpening: boolean;
+  agentName: string;
 }) {
   const backgroundWork = useSessionBackgroundWork(selectedAgent, sessionId);
   return (
     <>
       {!processesEnabled && <BackgroundWorkIndicator items={backgroundWork} />}
-      {channelLost && <Badge variant="warning">Reconnecting</Badge>}
+      {channelOpening && (
+        <AgentConnectingBadge key={sessionId ?? "new"} name={agentName} />
+      )}
       <ImportInProgressBadge agentId={selectedAgent} />
       {agent && <GatewayFailureBadge agent={agent} />}
       {!busy && agent && (

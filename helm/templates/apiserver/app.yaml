@@ -109,12 +109,16 @@ spec:
       # the pod when the rendered templates change, making `helm upgrade` of a
       # template take effect instead of serving stale ones until the next restart.
       # Credentials arrive through secretKeyRefs, which a Secret change doesn't
-      # refresh either, so the credentials Secret rolls the pod the same way.
+      # refresh either, so the credentials Secret, and the ClickHouse password
+      # in clickstack.clickstack.secrets, roll the pod the same way.
       {{- $checksums := dict
             "checksum/harness-templates" (include (print $.Template.BasePath "/harness-templates.yaml") . | sha256sum)
             "checksum/starter-kits" (include (print $.Template.BasePath "/starter-kits.yaml") . | sha256sum)
             "checksum/credentials" (include (print $.Template.BasePath "/apiserver/credentials.yaml") . | sha256sum)
             "checksum/extra-cas" (include (print $.Template.BasePath "/apiserver/extra-cas.yaml") . | sha256sum) }}
+      {{- if .Values.clickstack.enabled }}
+      {{- $_ := set $checksums "checksum/clickstack-secrets" (toJson .Values.clickstack.clickstack.secrets | sha256sum) }}
+      {{- end }}
       {{- include "platform.podAnnotations" (dict "root" $ "component" .Values.apiServer "internal" $checksums) | nindent 6 }}
     spec:
       enableServiceLinks: false
@@ -327,6 +331,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "platform.apiserver.secrets.fullname" . }}
                   key: IMGBB_API_KEY
+            {{- end }}
+            {{- if dig "webSearch" "apiKey" "" .Values.apiServer }}
+            - name: WEB_SEARCH_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "platform.apiserver.secrets.fullname" . }}
+                  key: WEB_SEARCH_API_KEY
             {{- end }}
             {{- if .Values.apiServer.telegramBotName }}
             - name: TELEGRAM_BOT_USERNAME
@@ -596,6 +607,8 @@ spec:
               value: {{ .Values.environments.idleTimeout | quote }}
             - name: ENVIRONMENT_IDLE_TIMEOUT_MAX
               value: {{ .Values.environments.idleTimeoutMax | quote }}
+            - name: WEB_SEARCH_PRICE_PER_SEARCH
+              value: {{ dig "webSearch" "pricePerSearch" 0.008 .Values.apiServer | quote }}
             - name: SPEND_PRICE_OVERRIDES
               value: {{ (.Values.apiServer.spend | default dict).priceOverrides | default list | toJson | quote }}
             {{- $defaultUserCeilingUsd := (.Values.apiServer.spend | default dict).defaultUserCeilingUsd }}
@@ -699,6 +712,11 @@ spec:
             {{- if .Values.links.slackInstallRequest }}
             - name: LINKS_SLACK_INSTALL_REQUEST
               value: {{ .Values.links.slackInstallRequest | quote }}
+            {{- end }}
+            {{- $community := .Values.links.community | default (dig "community" "url" "" .Values.keycloak.login) }}
+            {{- if $community }}
+            - name: LINKS_COMMUNITY
+              value: {{ $community | quote }}
             {{- end }}
             {{- if .Values.clickstack.enabled }}
             # The api-server's own operational telemetry (request traces,

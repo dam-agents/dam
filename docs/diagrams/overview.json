@@ -1,0 +1,157 @@
+{
+  "title": "The platform at a glance",
+  "desc": "A person sends work to the api-server from the browser, Slack or the CLI. The api-server relays the conversation to the agent, which runs in its own machine on a VM runner. Everything the agent sends out goes through its gateway, which asks the api-server whether the call may go and adds the real credentials. The controller starts and sleeps machines.",
+  "zones": [
+    {
+      "label": "Platform",
+      "col": 1,
+      "row": [
+        0,
+        3
+      ]
+    },
+    {
+      "label": "Gateway pod",
+      "col": 2,
+      "row": 0
+    },
+    {
+      "label": "VM runner",
+      "col": 2,
+      "row": 1
+    }
+  ],
+  "nodes": {
+    "you": {
+      "col": 0,
+      "row": 0,
+      "title": "You",
+      "text": "Browser, Slack, CLI",
+      "external": true
+    },
+    "api": {
+      "col": 1,
+      "row": [
+        0,
+        1
+      ],
+      "kind": "control",
+      "title": "api-server",
+      "text": [
+        "Signs you in",
+        "Relays the chat",
+        "Decides what may",
+        "leave an agent"
+      ],
+      "code": "packages/api-server"
+    },
+    "controller": {
+      "col": 1,
+      "row": 2,
+      "kind": "control",
+      "title": "controller",
+      "text": "Starts, sleeps agents",
+      "code": "packages/controller"
+    },
+    "also": {
+      "col": 1,
+      "row": 3,
+      "kind": "note",
+      "title": "Also in the install",
+      "items": [
+        {
+          "text": "Keycloak · sign-in"
+        },
+        {
+          "text": "Postgres · data"
+        },
+        {
+          "text": "Redis · queues"
+        },
+        {
+          "text": "Object store · files"
+        }
+      ]
+    },
+    "gateway": {
+      "col": 2,
+      "row": 0,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "Adds credentials",
+      "code": "packages/controller/pkg/reconciler/gateway.go#func BuildGatewayStatefulSet("
+    },
+    "agent": {
+      "col": 2,
+      "row": 1,
+      "kind": "workspace",
+      "title": "Agent machine",
+      "text": "Harness and tools",
+      "code": "packages/agent-runtime"
+    },
+    "outside": {
+      "col": 3,
+      "row": 0,
+      "title": "Outside services",
+      "text": "Models, GitHub, APIs",
+      "external": true
+    }
+  },
+  "edges": [
+    {
+      "from": "you",
+      "to": "api",
+      "both": true,
+      "label": "chat",
+      "code": "packages/api-server/src/apps/api-server/admission/auth.ts#export function createAuth"
+    },
+    {
+      "from": "api",
+      "to": "agent",
+      "both": true,
+      "label": "prompts",
+      "code": "packages/api-server/src/apps/api-server/agent-proxies/acp-relay.ts#export function createAcpRelay("
+    },
+    {
+      "from": "gateway",
+      "to": "api",
+      "label": "check",
+      "code": "packages/api-server/src/apps/ext-authz/grpc.ts#export async function startExtAuthzGrpcApp"
+    },
+    {
+      "from": "agent",
+      "to": "gateway",
+      "label": "all egress",
+      "code": "packages/controller/pkg/reconciler/vm_agent.go#gatewayIP + \"/32\"",
+      "offset": 18
+    },
+    {
+      "from": "gateway",
+      "to": "outside",
+      "label": "allowed calls",
+      "code": "packages/controller/pkg/reconciler/network_policy.go#func BuildGatewayEgressNetworkPolicy("
+    },
+    {
+      "from": "controller",
+      "to": "agent",
+      "route": "hv",
+      "dashed": true,
+      "label": "start, sleep",
+      "code": "packages/controller/pkg/vmrunner/client.go#func (c *Client) Ensure("
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Control plane"
+    },
+    {
+      "kind": "workspace",
+      "label": "Agent workspace"
+    },
+    {
+      "kind": "boundary",
+      "label": "Credential boundary"
+    }
+  ]
+}

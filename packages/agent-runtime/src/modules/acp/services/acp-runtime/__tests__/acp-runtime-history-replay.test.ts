@@ -250,7 +250,7 @@ describe("acp-runtime: history replay", () => {
    * one that starts mid-word, and the older page must end where it starts.
    */
   it("should start the tail where a chunked reply starts", () => {
-    const world = createWorld({ replayTailEvents: 2 });
+    const world = createWorld({ replayTailEvents: 1 });
     warmTranscript(world, ["m1"]);
     for (const chunk of ["It fits with room to sp", "are", "."]) {
       world.harness().emit(frames.agentMessage(SESSION, chunk));

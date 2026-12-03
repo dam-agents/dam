@@ -205,7 +205,7 @@ Leave it empty on a standalone app, which is the only option there: Slack report
 Connecting workspaces from two organizations at once is not supported either way — a Slack conversation id and a Slack user id each identify one thing only inside one organization.
 
 Where another install of the platform shares a workspace with this one, list that install's Slack app id (Basic Information → App ID) in `apiServer.slackCompanionAppIds`.
-Its agents' posts are then read as agents' posts and not as an integration's ([slack-companion-apps](architecture/slack-companion-apps.md)).
+Its agents' posts are then read as agents' posts and not as an integration's ([slack-companion-apps](architecture/slack.md#companion-apps)).
 Each install lists the other for both to read each other's agents, and an unlisted app's post is never read as an agent's.
 
 Connecting a channel does not change: you still paste a conversation id.
@@ -298,6 +298,22 @@ In a direct chat the instance answers every message; in a group it answers messa
 **Access model** — connecting a chat is the owner's consent; anyone in the chat can drive the instance, no account needed.
 Every turn runs under the instance's own credentials, and `/unbind` in the chat disconnects it (the owner can also disconnect it from the web UI).
 Messages in unconnected group chats are ignored.
+
+## Web search
+
+An agent with Web search control on can search the web through the platform's own `web_search` tool, which the api-server runs on one search key for the whole install.
+The search provider is [Tavily](https://tavily.com).
+
+1. Create an API key in the Tavily dashboard.
+2. Deploy with the key: `--set=apiServer.webSearch.apiKey=<key>`.
+
+The key stays in the api-server: no agent machine holds it.
+The query text of each search that the agent's rule or its owner allowed goes to Tavily, and nothing else does.
+With no key, no agent gets the tool, and Web search control holds only the searches described in [Web search control](architecture/web-search-control.md).
+
+Each search is written to spend at `apiServer.webSearch.pricePerSearch` dollars.
+The default, `0.008`, is Tavily's public pay-as-you-go price of one basic search; set your plan's price per credit, or `0` to record the searches at no cost.
+The key has no quota per user: the searches count toward the owner's spend, and a spend limit does not stop a search.
 
 ## Development mode
 

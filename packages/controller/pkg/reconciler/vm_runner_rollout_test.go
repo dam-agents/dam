@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
@@ -71,7 +72,7 @@ func createRolloutRunner(t *testing.T, r *AgentReconciler, owner string) {
 	t.Helper()
 	ctx := context.Background()
 	issueRunnerTLS(t, r, owner)
-	_, _, err := r.ensureRunner(ctx, owner)
+	_, _, err := r.ensureRunner(ctx, owner, nil)
 	require.NoError(t, err)
 	sec, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(owner), metav1.GetOptions{})
 	require.NoError(t, err)
@@ -128,24 +129,24 @@ func TestAChangedRunnerPodRollsOneOwnerAtATime(t *testing.T) {
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	changeRunnerPod(r)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "only one runner is mid-roll at a time")
 
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "the first runner's new pod is not ready yet")
 
 	settleRunnerPod(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "the pod is ready but the machine it had is not back")
 
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "the first runner's machines are asked about on its own owner's turn only")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"), "the first runner settled, so the next one rolls")
 
 	a, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
@@ -158,10 +159,10 @@ func TestANewOwnersRunnerIsCreatedDuringARoll(t *testing.T) {
 	ctx := context.Background()
 	r, _ := setupRolloutReconciler(t, "owner-a")
 	changeRunnerPod(r)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 
 	issueRunnerTLS(t, r, "owner-new")
-	_, _, err := r.ensureRunner(ctx, "owner-new")
+	_, _, err := r.ensureRunner(ctx, "owner-new", nil)
 	require.NoError(t, err)
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-new"))
 }
@@ -173,7 +174,7 @@ func TestAnUnchangedRunnerIsNotWritten(t *testing.T) {
 	cs := r.client.(*fake.Clientset)
 	cs.ClearActions()
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	for _, a := range cs.Actions() {
 		assert.False(t, a.GetVerb() == "update" && a.GetResource().Resource == "deployments", "unexpected %s of %s", a.GetVerb(), a.GetResource().Resource)
 	}
@@ -191,21 +192,21 @@ func TestARunnerRollWaitsForItsAgentsToBeIdle(t *testing.T) {
 	r.busyProbe = func(_ context.Context, name string) bool { return busy[name] }
 	changeRunnerPod(r)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "its agent is busy")
 	heldEvents := eventsOn(t, r, r.runnerName("owner-a"))
 	require.Len(t, heldEvents, 1, "the wait is announced once, not on every pass")
 	assert.Equal(t, reasonRollHeldForIdle, heldEvents[0].Reason)
 	assert.Equal(t, corev1.EventTypeNormal, heldEvents[0].Type)
 	assert.Contains(t, heldEvents[0].Message, "busy-owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"), "a waiting runner holds no place in the roll")
 	settleRunnerPod(t, r, "owner-b")
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "its agent is still busy")
 	busy["busy-owner-a"] = false
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"), "its agent is idle now")
 	a, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
 	require.NoError(t, err)
@@ -213,14 +214,14 @@ func TestARunnerRollWaitsForItsAgentsToBeIdle(t *testing.T) {
 	settleRunnerPod(t, r, "owner-a")
 
 	r.config.VM.Runner.Rollout.MaxConcurrent = 3
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-c", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-c", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-c"))
 	c, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName("owner-c"), metav1.GetOptions{})
 	require.NoError(t, err)
 	c.Annotations[annRunnerBusy] = time.Now().Add(-defaultRunnerIdleWait - time.Minute).UTC().Format(time.RFC3339)
 	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, c, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-c", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-c", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-c"), "the idle wait is over")
 	cEvents := eventsOn(t, r, r.runnerName("owner-c"))
 	require.Len(t, cEvents, 2, "the wait and its end are each announced once")
@@ -243,11 +244,11 @@ func TestARunnerThatCannotReachItsImageCacheRollsWithoutWaitingForIdle(t *testin
 	r.config.VM.Runner.Rollout.MaxConcurrent = 2
 
 	nodes["owner-a"].imageCache = vmrunner.RunnerImageCache{Socket: "/var/lib/platform/images/.cache.sock", Error: "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)"}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "one refused connect is also a cache service restarting")
 
 	backdateRunnerAnnotation(t, r, "owner-a", annRunnerCacheDown, defaultRunnerCacheDownGrace+time.Minute)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"), "a runner whose cache stayed out of reach does not wait for a turn to end")
 
 	events := eventsOn(t, r, r.runnerName("owner-a"))
@@ -260,7 +261,7 @@ func TestARunnerThatCannotReachItsImageCacheRollsWithoutWaitingForIdle(t *testin
 	assert.Contains(t, events[1].Message, "cannot be reached", "the Event does not carry the runner's own refusal")
 	assert.Contains(t, events[1].Message, "without waiting", "the Event does not say the idle wait was skipped")
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "a runner whose cache answers still waits for its agent")
 }
 
@@ -274,18 +275,18 @@ func TestASingleRefusedConnectDoesNotSkipTheIdleWait(t *testing.T) {
 	changeRunnerPod(r)
 
 	nodes["owner-a"].imageCache = vmrunner.RunnerImageCache{Socket: "/var/lib/platform/images/.cache.sock", Error: "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)"}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "a refused connect alone does not roll a busy runner")
 	dep := runnerDeploymentOf(t, r, "owner-a")
 	assert.NotEmpty(t, dep.Annotations[annRunnerCacheDown], "the pass that saw the refusal did not record when")
 
 	nodes["owner-a"].imageCache = vmrunner.RunnerImageCache{Socket: "/var/lib/platform/images/.cache.sock"}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "its agent is busy")
 	assert.Empty(t, runnerDeploymentOf(t, r, "owner-a").Annotations[annRunnerCacheDown], "a cache that answers clears the stamp")
 
 	nodes["owner-a"].imageCache = vmrunner.RunnerImageCache{Socket: "/var/lib/platform/images/.cache.sock", Error: "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)"}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "the grace started over with the second outage")
 
 	events := eventsOn(t, r, r.runnerName("owner-a"))
@@ -330,7 +331,7 @@ func TestAnExpiredGraceRollsTheRunnerInOnePass(t *testing.T) {
 	backdateRunnerAnnotation(t, r, "owner-a", annRunnerCacheDown, defaultRunnerCacheDownGrace+time.Minute)
 	enforceResourceVersions(t, r)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true), "the pass wrote before the roll and lost the roll's write to a conflict")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil), "the pass wrote before the roll and lost the roll's write to a conflict")
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"), "an expired grace must roll the runner, not start it over")
 	assert.Empty(t, runnerAnnotations(t, r, "owner-a")[annRunnerCacheDown], "the roll's own write clears the stamp")
 }
@@ -346,11 +347,11 @@ func TestARollThatStopsBeingNeededClearsTheCacheStamp(t *testing.T) {
 	changeRunnerPod(r)
 
 	nodes["owner-a"].imageCache = vmrunner.RunnerImageCache{Socket: "/var/lib/platform/images/.cache.sock", Error: "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)"}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	require.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerCacheDown], "the refusal was not recorded")
 
 	r.config.VM.Runner.Image, r.config.VM.Runner.BootMiB = runnerV1, boot
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Empty(t, runnerAnnotations(t, r, "owner-a")[annRunnerCacheDown], "a roll nobody needs any more keeps a stamp from the outage it was waiting out")
 }
 
@@ -364,17 +365,17 @@ func TestAnOutageNoPassCouldWatchDoesNotCountTowardTheGrace(t *testing.T) {
 	r.config.VM.Runner.Rollout.MaxConcurrent = 1
 	changeRunnerPod(r)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"), "the only place in the roll is taken")
 
 	nodes["owner-a"].imageCache = vmrunner.RunnerImageCache{Socket: "/var/lib/platform/images/.cache.sock", Error: "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)"}
 	backdateRunnerAnnotation(t, r, "owner-a", annRunnerCacheDown, defaultRunnerCacheDownGrace+time.Minute)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "the pass had no place to roll in")
 	assert.Empty(t, runnerAnnotations(t, r, "owner-a")[annRunnerCacheDown], "a stamp from an outage no pass watched outlived the place it waited for")
 
 	settleRunnerPod(t, r, "owner-b")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "the minute starts over with the outage the pass can watch")
 	for _, event := range eventsOn(t, r, r.runnerName("owner-a")) {
 		assert.NotEqual(t, reasonRollImageCacheUnreachable, event.Reason, "no pass skipped the idle wait on an outage it did not watch")
@@ -391,7 +392,7 @@ func TestARunnerThatCannotBeAskedKeepsTheIdleWait(t *testing.T) {
 	changeRunnerPod(r)
 	nodes["owner-a"].imageCacheFails = true
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "an unanswered runner waits for its agent")
 	dep := runnerDeploymentOf(t, r, "owner-a")
 	assert.Empty(t, dep.Annotations[annRunnerCacheDown], "a read that failed is not an outage to measure")
@@ -420,12 +421,12 @@ func TestTheWaitOverEventFollowsTheRoll(t *testing.T) {
 		return true, nil, k8serrors.NewConflict(appsv1.Resource("deployments"), dep.Name, errors.New("the informer's copy is older"))
 	})
 
-	assert.Error(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true), "the roll's write was refused")
+	assert.Error(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil), "the roll's write was refused")
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "the roll did not land")
 	assert.Empty(t, eventsOn(t, r, r.runnerName("owner-a")), "a roll that did not happen is not announced")
 
 	refused = false
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"))
 	events := eventsOn(t, r, r.runnerName("owner-a"))
 	require.Len(t, events, 1, "the pass that rolled says it once")
@@ -450,12 +451,12 @@ func TestARollWhoseWaitCannotBeRecordedSaysNothing(t *testing.T) {
 		return true, nil, k8serrors.NewConflict(appsv1.Resource("deployments"), r.runnerName("owner-a"), errors.New("the informer's copy is older"))
 	})
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"))
 	assert.Empty(t, eventsOn(t, r, r.runnerName("owner-a")), "a wait that was not recorded is not announced")
 
 	conflicts = false
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	events := eventsOn(t, r, r.runnerName("owner-a"))
 	require.Len(t, events, 1, "the transition is announced on the pass that records it")
 	assert.Equal(t, reasonRollHeldForIdle, events[0].Reason)
@@ -490,8 +491,8 @@ func TestARollHeldForIdleSaysSoOnce(t *testing.T) {
 	r.busyProbe = func(context.Context, string) bool { return true }
 	changeRunnerPod(r)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"))
 	events := eventsOn(t, r, r.runnerName("owner-a"))
 	require.Len(t, events, 1, "a held roll is reported once, not on every pass")
@@ -524,15 +525,15 @@ func TestARollThatNeverSettlesStopsHoldingItsPlace(t *testing.T) {
 	nodes["owner-a"].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	changeRunnerPod(r)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, "owner-a")
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"))
 
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"))
 }
 
@@ -543,12 +544,12 @@ func TestAMachineWhoseAgentIsGoneDoesNotHoldTheRoll(t *testing.T) {
 	nodes["owner-a"].specs["deleted-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("deleted-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	changeRunnerPod(r)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, "owner-a")
 	nodes["owner-a"].set("deleted-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent})
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"))
 }
 
@@ -605,23 +606,23 @@ func TestAMachineWhoseAgentStoppedDoesNotHoldTheRoll(t *testing.T) {
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	addRolloutAgent(t, r, nodes["owner-a"], "late-agent")
 	changeRunnerPod(r)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, "owner-a")
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
 	nodes["owner-a"].set("late-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent})
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "machines the new runner has not booted yet still hold the roll")
 
 	editRolloutAgent(t, r, "my-agent", requestStop)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "the machine still on its way back holds the roll")
 
 	nodes["owner-a"].set("late-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"), "the stopped machine is not waited for, so the roll settles once the other is back")
 }
 
@@ -641,7 +642,7 @@ func TestAMachineWhoseAgentHibernatedDoesNotHoldTheRoll(t *testing.T) {
 			nodes["owner-a"].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 			nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 			changeRunnerPod(r)
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 			settleRunnerPod(t, r, "owner-a")
 			nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
 
@@ -650,8 +651,8 @@ func TestAMachineWhoseAgentHibernatedDoesNotHoldTheRoll(t *testing.T) {
 				activity = time.Now()
 			}
 			editRolloutAgent(t, r, "my-agent", hibernated(activity))
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 			want := runnerV1
 			if tc.settles {
 				want = runnerV2
@@ -669,7 +670,7 @@ func TestTheRollWidthIsTheInstalls(t *testing.T) {
 	changeRunnerPod(r)
 
 	for _, owner := range []string{"owner-a", "owner-b", "owner-c"} {
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"))
@@ -702,17 +703,17 @@ func TestARollWhosePodNeverStartsHaltsTheRoll(t *testing.T) {
 	ctx := context.Background()
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-b")
 	changeRunnerPod(r)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "the next owner does not roll onto a pod that does not start")
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.NotEmpty(t, dep.Annotations[annRunnerStalled])
 
 	settleRunnerPod(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"))
 	dep, err = r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
 	require.NoError(t, err)
@@ -750,7 +751,7 @@ func TestARollStuckOnTheOwnersOwnPodIsSkipped(t *testing.T) {
 			ctx := context.Background()
 			r, _ := setupRolloutReconciler(t, "owner-a", "owner-b")
 			changeRunnerPod(r)
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 			setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
 			pod := tc.pod
 			pod.Name, pod.Namespace, pod.UID, pod.Labels = r.runnerName("owner-a")+"-x", "test-agents", "pod-uid", vmRunnerSelector("owner-a")
@@ -771,7 +772,7 @@ func TestARollStuckOnTheOwnersOwnPodIsSkipped(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 			want := runnerV1
 			if tc.skipped {
 				want = runnerV2
@@ -883,35 +884,35 @@ func TestANewRunnerImageReachesEveryOwnerWithoutAPodRoll(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t)
 	for _, owner := range []string{"owner-a", "owner-b"} {
 		createRolloutRunner(t, r, owner)
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	nodes["owner-a"].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	r.config.VM.Runner.Image = runnerV2
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, namedRelease(t, r, "owner-a"))
 	assert.Equal(t, []string{runnerV2}, nodes["owner-a"].named, "the release is named over the machine API at once")
 	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "only one runner hands off at a time")
 	assert.Empty(t, nodes["owner-b"].named)
 
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV2, Target: runnerV2}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "the first runner runs the release, but its agent has not had an ensure against it yet")
 
 	backdateHandoff(t, r, "owner-a", runnerHandoffObserve+time.Second)
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateCreating})
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "the first runner runs the release but its machine is not back")
 
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "the first runner's hand-off is settled on its own owner's turn only")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	for _, owner := range []string{"owner-a", "owner-b"} {
 		assert.Equal(t, runnerV1, runnerImageOf(t, r, owner), "the pod keeps the image it started with")
 		assert.Equal(t, runnerV2, namedRelease(t, r, owner))
@@ -923,13 +924,13 @@ func TestARunnerThatForgotItsReleaseIsNamedItAgain(t *testing.T) {
 	ctx := context.Background()
 	r, nodes := setupRolloutReconciler(t)
 	createRolloutRunner(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	r.config.VM.Runner.Image = runnerV2
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	require.Equal(t, []string{runnerV2}, nodes["owner-a"].named)
 
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, []string{runnerV2, runnerV2}, nodes["owner-a"].named)
 }
 
@@ -939,12 +940,12 @@ func TestARunnerReleaseThatRefusesEnsuresGoesNoFurther(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t)
 	for _, owner := range []string{testOwner, "owner-b"} {
 		createRolloutRunner(t, r, owner)
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	nodes[testOwner].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	r.config.VM.Runner.Image = runnerV2
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	require.Equal(t, runnerV2, namedRelease(t, r, testOwner))
 
 	nodes[testOwner].release = vmrunner.RunnerRelease{Running: runnerV2, Target: runnerV2}
@@ -953,7 +954,7 @@ func TestARunnerReleaseThatRefusesEnsuresGoesNoFurther(t *testing.T) {
 	agent.Labels = map[string]string{envoyOwnerLabel: testOwner}
 	assert.Error(t, r.Reconcile(ctx, agent))
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "a stalled hand-off halts the release")
 
 	deps := r.client.AppsV1().Deployments("test-agents")
@@ -963,7 +964,7 @@ func TestARunnerReleaseThatRefusesEnsuresGoesNoFurther(t *testing.T) {
 	delete(dep.Annotations, annRunnerHandoffStalled)
 	_, err = deps.Update(ctx, dep, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, namedRelease(t, r, "owner-b"), "clearing the stall resumes the release")
 }
 
@@ -983,20 +984,20 @@ func TestARunnerHandOffInTroubleHaltsTheRelease(t *testing.T) {
 			r, nodes := setupRolloutReconciler(t)
 			for _, owner := range []string{"owner-a", "owner-b"} {
 				createRolloutRunner(t, r, owner)
-				require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+				require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 			}
 			r.config.VM.Runner.Image = runnerV2
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 			trouble(t, r, nodes["owner-a"])
 
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 			assert.Contains(t, runnerAnnotations(t, r, "owner-a"), annRunnerHandoffStalled)
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 			assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "a stalled hand-off halts the release")
 
 			const runnerV3 = "quay.io/dam-agents/vm-runner:3"
 			r.config.VM.Runner.Image = runnerV3
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 			assert.Equal(t, runnerV3, namedRelease(t, r, "owner-a"), "a newer release resumes the roll at the runner that stalled")
 		})
 	}
@@ -1008,25 +1009,25 @@ func TestAHandOffWaitingForItsReleaseToBeStagedDoesNotStall(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t)
 	for _, owner := range []string{"owner-a", "owner-b"} {
 		createRolloutRunner(t, r, owner)
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	r.config.VM.Runner.Image = runnerV2
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged}
 	backdateHandoff(t, r, "owner-a", defaultRunnerSettleTimeout+time.Minute)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	ann := runnerAnnotations(t, r, "owner-a")
 	assert.NotContains(t, ann, annRunnerHandoffStalled)
 	at, err := time.Parse(time.RFC3339, ann[annRunnerHandoffAt])
 	require.NoError(t, err)
 	assert.WithinDuration(t, time.Now(), at, 5*time.Second, "the settle timeout counts from the last time the release was found not staged")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "the waiting hand-off keeps its place")
 
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV2, Target: runnerV2}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, namedRelease(t, r, "owner-b"))
 }
 
@@ -1064,20 +1065,20 @@ func TestARunnerReleaseTheLoaderCannotTakeRollsThePod(t *testing.T) {
 	ctx := context.Background()
 	r, nodes := setupRolloutReconciler(t)
 	createRolloutRunner(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, "owner-a")
 	r.config.VM.Runner.Image = runnerV2
 
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged}
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"))
 
 	nodes["owner-a"].release.Held = vmrunner.HeldFailed
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "a release that failed to take over is not rolled onto")
 
 	nodes["owner-a"].release.Held = vmrunner.HeldRuntime
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"))
 	assert.NotContains(t, runnerAnnotations(t, r, "owner-a"), annRunnerRelease, "the rolled pod runs its own image, so no release is named")
 }
@@ -1087,16 +1088,16 @@ func TestARunnerThatStaysUnreachableAfterANewReleaseRollsThePod(t *testing.T) {
 	ctx := context.Background()
 	r, _ := setupRolloutReconciler(t)
 	createRolloutRunner(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, "owner-a")
 	r.config.VM.Runner.Image = runnerV2
 	r.runnerEndpoint = func(string) string { return "https://127.0.0.1:1" }
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "a runner mid hand-off is not rolled")
 
 	setRunnerAnnotation(t, r, "owner-a", annRunnerReleaseNamedAt, time.Now().Add(-runnerReleaseUnreachableRoll-time.Minute).UTC().Format(time.RFC3339))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"))
 }
 
@@ -1114,18 +1115,18 @@ func aRunnerWithAnOutcomeIsNotRolled(t *testing.T, outcome vmrunner.RunnerReleas
 	ctx := context.Background()
 	r, nodes := setupRolloutReconciler(t)
 	createRolloutRunner(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, "owner-a")
 	r.config.VM.Runner.Image = runnerV2
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	setRunnerAnnotation(t, r, "owner-a", annRunnerReleaseNamedAt, time.Now().Add(-runnerReleaseUnreachableRoll-time.Minute).UTC().Format(time.RFC3339))
 
 	nodes["owner-a"].release = outcome
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.NotContains(t, runnerAnnotations(t, r, "owner-a"), annRunnerReleaseNamedAt)
 
 	r.runnerEndpoint = func(string) string { return "https://127.0.0.1:1" }
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"))
 }
 
@@ -1140,11 +1141,11 @@ func TestAHungRunnerDuringAReleaseHoldsUpNoOtherOwner(t *testing.T) {
 			r, _ := setupRolloutReconciler(t)
 			for _, owner := range []string{"owner-a", "owner-b"} {
 				createRolloutRunner(t, r, owner)
-				require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+				require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 			}
 			r.config.VM.Runner.Image = runnerV2
 			if name == "mid hand-off" {
-				require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+				require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 				require.Equal(t, runnerV2, namedRelease(t, r, "owner-a"))
 			}
 
@@ -1171,7 +1172,7 @@ func TestAHungRunnerDuringAReleaseHoldsUpNoOtherOwner(t *testing.T) {
 			delete(r.runners, "owner-a")
 			done := make(chan struct{})
 			go func() {
-				_ = r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), false)
+				_ = r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), false, nil)
 				close(done)
 			}()
 			t.Cleanup(func() {
@@ -1186,7 +1187,7 @@ func TestAHungRunnerDuringAReleaseHoldsUpNoOtherOwner(t *testing.T) {
 
 			finished := make(chan struct{})
 			go func() {
-				_ = r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true)
+				_ = r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil)
 				close(finished)
 			}()
 			select {
@@ -1208,7 +1209,7 @@ func TestOneSweepTakesAReleaseToEveryOwnerWithNothingRunning(t *testing.T) {
 		if owner != testOwner {
 			createRolloutRunner(t, r, owner)
 		}
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 		settleRunnerPod(t, r, owner)
 		nodes[owner].release = vmrunner.RunnerRelease{Running: runnerV2, Target: runnerV2}
 	}
@@ -1235,10 +1236,10 @@ func TestTheSweepFollowsOwnersHandOffsInParallel(t *testing.T) {
 	owners := []string{"owner-a", "owner-b", "owner-c"}
 	for _, owner := range owners {
 		createRolloutRunner(t, r, owner)
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 		settleRunnerPod(t, r, owner)
 	}
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, testOwner)
 	r.runnerEndpoint(testOwner)
 	r.config.VM.Runner.Image = runnerV2
@@ -1325,20 +1326,20 @@ func TestASettledHandOffKeepsARunnerThatIsStillMidRoll(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t)
 	for _, owner := range []string{"owner-a", "owner-b"} {
 		createRolloutRunner(t, r, owner)
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	r.config.VM.Runner.Image = runnerV2
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	require.Equal(t, runnerV2, namedRelease(t, r, "owner-a"))
 	setRolledAt(t, r, "owner-a", time.Now())
 	setRunnerAnnotation(t, r, "owner-a", annRunnerAwaiting, vmAgentCR().Name)
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV2, Target: runnerV2}
 	r.rollViewTTL = runnerRollViewTTL
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	require.NotContains(t, runnerAnnotations(t, r, "owner-a"), annRunnerHandoffAt, "the hand-off settled")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "the first runner is still mid-roll")
 }
 
@@ -1347,7 +1348,7 @@ func TestARunnerPodWithTheOldReleaseMountRollsOnce(t *testing.T) {
 	ctx := context.Background()
 	r, nodes := setupRolloutReconciler(t)
 	createRolloutRunner(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, "owner-a")
 	deps := r.client.AppsV1().Deployments("test-agents")
 	dep, err := deps.Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
@@ -1362,7 +1363,7 @@ func TestARunnerPodWithTheOldReleaseMountRollsOnce(t *testing.T) {
 	require.NoError(t, err)
 	r.config.VM.Runner.Image = runnerV2
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"), "the old pod rolls onto the configured image")
 	assert.Empty(t, nodes["owner-a"].named, "a pod whose loader reads the ConfigMap is not named a release")
 	_, err = r.client.CoreV1().ConfigMaps("test-agents").Get(ctx, r.runnerName("owner-a")+legacyRunnerReleaseSuffix, metav1.GetOptions{})
@@ -1398,8 +1399,9 @@ func TestARunnerThatCarriedConfiguredCPUDoesNotRollOnTheUpgrade(t *testing.T) {
 			}
 			pod := configured.Template.DeepCopy()
 
-			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped.
+			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped. Neither vintage rendered a topology spread.
 			old := configured.DeepCopy()
+			old.Template.Spec.TopologySpreadConstraints = nil
 			for i := range old.Template.Spec.Containers {
 				c := &old.Template.Spec.Containers[i]
 				c.Image = ""
@@ -1421,7 +1423,7 @@ func TestARunnerThatCarriedConfiguredCPUDoesNotRollOnTheUpgrade(t *testing.T) {
 			_, err = deps.Update(ctx, updated, metav1.UpdateOptions{})
 			require.NoError(t, err)
 
-			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 			after, err := deps.Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
 			require.NoError(t, err)
 			assert.Empty(t, after.Annotations[annRunnerRolledAt], "the runner rolled, rebooting every machine of the owner")
@@ -1446,6 +1448,23 @@ func TestARunnerPodTakesTheInstallsAffinity(t *testing.T) {
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, offGPU, dep.Spec.Template.Spec.Affinity)
+}
+
+// TEST_SCENARIO: a runner pod with no spread of its own gets the scheduler's default one, whose zone term pulls every new runner onto the nodes with no zone label. Every runner pod carries an explicit spread by node, which replaces the default. It selects only the owner's own runner, so it adds no count of other owners' runners over the scheduler's resource scoring. The pinned template hash above holds, so a runner that is up keeps its pod.
+func TestARunnerPodReplacesTheDefaultSpread(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	spread := getRunnerDeployment(t, r).Spec.Template.Spec.TopologySpreadConstraints
+	require.Len(t, spread, 1)
+	assert.Equal(t, corev1.LabelHostname, spread[0].TopologyKey)
+	assert.Equal(t, corev1.ScheduleAnyway, spread[0].WhenUnsatisfiable)
+	assert.EqualValues(t, 1, spread[0].MaxSkew)
+	selector, err := metav1.LabelSelectorAsSelector(spread[0].LabelSelector)
+	require.NoError(t, err)
+	assert.True(t, selector.Matches(labels.Set(vmRunnerLabels(testOwner, ""))), "the spread does not select the owner's own runner")
+	assert.False(t, selector.Matches(labels.Set(vmRunnerLabels("another-owner", ""))), "the spread counts another owner's runner")
 }
 
 // TEST_SCENARIO: the roll's width is a count or a share of the install's runners. A share is rounded up, so a share of a few owners still moves one at a time, and a share of none is one rather than none.
@@ -1486,7 +1505,7 @@ func TestARollWidthInPercentRollsThatManyOwnersAtOnce(t *testing.T) {
 	assert.Equal(t, 3, runnerRollWidth(r.config.VM.Runner, total))
 
 	for _, owner := range []string{"owner-a", "owner-b", "owner-c", ours} {
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	for _, owner := range []string{"owner-a", "owner-b", "owner-c"} {
 		assert.Equal(t, runnerV2, runnerImageOf(t, r, owner), "half of five rounds up to three runners mid-roll")
@@ -1495,8 +1514,8 @@ func TestARollWidthInPercentRollsThatManyOwnersAtOnce(t *testing.T) {
 
 	setRolledAt(t, r, "owner-a", time.Now())
 	settleRunnerPod(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, ours, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, ours, r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, ours), "a settled roll frees its place")
 }
 
@@ -1505,24 +1524,24 @@ func TestAReleaseWhoseMachinesMustRebootRollsThePodWithoutWaitingForIdle(t *test
 	ctx := context.Background()
 	r, nodes := setupRolloutReconciler(t)
 	createRolloutRunner(t, r, testOwner)
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, testOwner)
 	nodes[testOwner].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	r.busyProbe = func(context.Context, string) bool { return true }
 	r.config.VM.Runner.Image = runnerV2
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	require.Equal(t, []string{runnerV2}, nodes[testOwner].named, "the release is named first, as any release is")
 	nodes[testOwner].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldReboot}
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, testOwner), "the pod rolls onto the release, which reboots the machine")
 	assert.NotContains(t, runnerAnnotations(t, r, testOwner), annRunnerBusy, "the roll waits for no agent's turn")
 	assert.Equal(t, []string{runnerV2}, nodes[testOwner].named, "the hand-off ends: the release is not named again")
 
 	settleRunnerPod(t, r, testOwner)
 	nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	assert.NotContains(t, runnerAnnotations(t, r, testOwner), annRunnerRolledAt, "the roll settles once the machine is back on the new pod")
 }
 
@@ -1536,7 +1555,7 @@ func TestAChangedPodStillWaitsForIdleWithARebootReleasePending(t *testing.T) {
 	changeRunnerPod(r)
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldReboot}
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "an agent mid-turn holds a shape change, a reboot release or not")
 	assert.Contains(t, runnerAnnotations(t, r, "owner-a"), annRunnerBusy)
 	assert.Empty(t, nodes["owner-a"].named, "a release that reboots machines is not handed off")
@@ -1547,7 +1566,7 @@ func TestARebootReleaseRollsForwardAndBack(t *testing.T) {
 	ctx := context.Background()
 	r, nodes := setupRolloutReconciler(t)
 	createRolloutRunner(t, r, testOwner)
-	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, testOwner)
 	nodes[testOwner].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
@@ -1556,15 +1575,15 @@ func TestARebootReleaseRollsForwardAndBack(t *testing.T) {
 	roll := func(t *testing.T, want string) {
 		t.Helper()
 		r.config.VM.Runner.Image = want
-		require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 		require.Equal(t, want, namedRelease(t, r, testOwner), "the release is named, and held as one that reboots")
 		nodes[testOwner].release = vmrunner.RunnerRelease{Running: running, Target: want, Held: vmrunner.HeldReboot}
 
-		require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 		assert.Equal(t, want, runnerImageOf(t, r, testOwner), "the pod rolls onto the release")
 		settleRunnerPod(t, r, testOwner)
 		nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-		require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 		assert.NotContains(t, runnerAnnotations(t, r, testOwner), annRunnerRolledAt, "the roll settles once the machine is back")
 		running = want
 	}
@@ -1588,16 +1607,16 @@ func TestARebootReleaseRollsOneOwnerAtATime(t *testing.T) {
 		nodes[owner].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldReboot}
 	}
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"), "the first owner's runner rolls onto the release")
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "the second waits for a place in the roll")
 
 	setRolledAt(t, r, "owner-a", time.Now())
 	settleRunnerPod(t, r, "owner-a")
 	nodes["owner-a"].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"), "a settled roll frees its place")
 }
 
@@ -1610,7 +1629,7 @@ func TestAStalledRollKeepsItsPlaceWhenTheFleetShrinks(t *testing.T) {
 	r.config.VM.Runner.Rollout.MaxConcurrentPercent = 50
 	changeRunnerPod(r)
 	for _, owner := range owners {
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	var broken, idle []string
 	for _, owner := range owners {
@@ -1631,7 +1650,7 @@ func TestAStalledRollKeepsItsPlaceWhenTheFleetShrinks(t *testing.T) {
 
 	r.config.VM.Runner.BootMiB += 512
 	for _, owner := range broken {
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	for _, owner := range broken {
 		assert.NotEqual(t, old.UTC().Format(time.RFC3339), runnerAnnotations(t, r, owner)[annRunnerRolledAt], "a runner mid-roll takes a corrective roll in the place it holds, where a share of a shrunken fleet would hold all three back")
@@ -1647,7 +1666,7 @@ func TestAShrunkenShareStillOffersAStuckRunnerTheCorrectedRelease(t *testing.T) 
 	r.config.VM.Runner.Rollout.MaxConcurrentPercent = 50
 	r.config.VM.Runner.Image = runnerV2
 	for _, owner := range owners {
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	var stuck, idle []string
 	for _, owner := range owners {
@@ -1669,7 +1688,7 @@ func TestAShrunkenShareStillOffersAStuckRunnerTheCorrectedRelease(t *testing.T) 
 	const corrected = "quay.io/dam-agents/vm-runner:3"
 	r.config.VM.Runner.Image = corrected
 	for _, owner := range stuck {
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	for _, owner := range stuck {
 		assert.Equal(t, corrected, namedRelease(t, r, owner), "a runner mid-hand-off takes the corrected release in the place it holds")
@@ -1682,10 +1701,10 @@ func TestARebootHoldKeepsTheTimeItsReleaseWasNamedUntilThePodRolls(t *testing.T)
 	r, nodes := setupRolloutReconciler(t, "owner-a", "owner-b")
 	r.config.VM.Runner.Rollout.MaxConcurrent = 1
 	for _, owner := range []string{"owner-a", "owner-b"} {
-		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	}
 	r.config.VM.Runner.Image = runnerV2
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	require.Equal(t, runnerV2, namedRelease(t, r, "owner-a"))
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldReboot}
 	r.followIdleRunnerHandoff(ctx, "owner-a")
@@ -1693,19 +1712,19 @@ func TestARebootHoldKeepsTheTimeItsReleaseWasNamedUntilThePodRolls(t *testing.T)
 	setRolledAt(t, r, "owner-b", time.Now())
 	setRunnerAnnotation(t, r, "owner-b", annRunnerAwaiting, vmAgentCR().Name)
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "the width's one place is the other runner's")
 	assert.Contains(t, runnerAnnotations(t, r, "owner-a"), annRunnerReleaseNamedAt, "a pod roll that takes no place yet keeps the time its release was named")
 
 	require.NoError(t, r.client.AppsV1().Deployments("test-agents").Delete(ctx, r.runnerName("owner-b"), metav1.DeleteOptions{}))
 	reads := nodes["owner-a"].releaseReadCount()
 	nodes["owner-a"].refuseReleaseReads()
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Greater(t, nodes["owner-a"].releaseReadCount(), reads, "the controller read the release again, and the read failed")
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "a loader that has only just stopped answering keeps its pod")
 
 	setRunnerAnnotation(t, r, "owner-a", annRunnerReleaseNamedAt, time.Now().Add(-runnerReleaseUnreachableRoll-time.Minute).UTC().Format(time.RFC3339))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"), "the runner that never answered is rolled onto the release it was named")
 }
 
@@ -1765,9 +1784,9 @@ func setRunnerImage(t *testing.T, r *AgentReconciler, owner, image string) {
 func readyRunnerOnCandidate(t *testing.T, r *AgentReconciler, owner string) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, owner)
-	require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 	settleRunnerPod(t, r, owner)
 }
 
@@ -1777,11 +1796,11 @@ func TestARunnerRefusedBesideAReadyPeerOnTheSameTemplateDoesNotStallTheRoll(t *t
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer", "owner-b")
 	changeRunnerPod(r)
 	readyRunnerOnCandidate(t, r, "owner-peer")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"))
 }
 
@@ -1791,11 +1810,11 @@ func TestARunnerWithNoPodAndNoRefusalHaltsTheRoll(t *testing.T) {
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer", "owner-b")
 	changeRunnerPod(r)
 	readyRunnerOnCandidate(t, r, "owner-peer")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	runnerReplicaSet(t, r, "owner-a", "")
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"))
 }
 
@@ -1804,11 +1823,11 @@ func TestARefusalThatBreaksEveryRunnerHaltsTheRoll(t *testing.T) {
 	ctx := context.Background()
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-b")
 	changeRunnerPod(r)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "no peer runs the template, so the refusal halts the roll")
 	assert.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerStalled])
 }
@@ -1818,10 +1837,10 @@ func TestAReadyPeerOnAnotherImageDoesNotReleaseTheRoll(t *testing.T) {
 	ctx := context.Background()
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
 	r.config.VM.Runner.Image = runnerV2
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-peer", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-peer", r.runnerOwnerRef(ctx), true, nil))
 	setRunnerImage(t, r, "owner-peer", "quay.io/dam-agents/vm-runner:peer")
 	settleRunnerPod(t, r, "owner-peer")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	setRunnerImage(t, r, "owner-a", runnerV2)
 	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
@@ -1836,7 +1855,7 @@ func TestARefusalOfAnOlderPodShapeDoesNotReleaseTheRoll(t *testing.T) {
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
 	changeRunnerPod(r)
 	readyRunnerOnCandidate(t, r, "owner-peer")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	runnerReplicaSet(t, r, "owner-a", "FailedCreate", func(rs *appsv1.ReplicaSet) {
 		rs.Spec.Template.Spec.Containers[0].Image = runnerV1
 	})
@@ -1860,14 +1879,14 @@ func TestAStalledRollGivesUpItsPlaceAtTheStalledTimeout(t *testing.T) {
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer", "owner-b")
 	changeRunnerPod(r)
 	readyRunnerOnCandidate(t, r, "owner-peer")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "the roll halts at the first runner while the stall is fresh")
 	assert.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerStalled])
 
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerStalledTimeout-time.Minute))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"), "past the stalled timeout the place is released")
 	annotations := runnerAnnotations(t, r, "owner-a")
 	assert.NotEmpty(t, annotations[annRunnerStalled], "the stalled mark stays, as the signal that this runner's release went no further")
@@ -1884,16 +1903,16 @@ func TestARunnerThatGaveUpItsPlaceClearsItsMarkWhenItsPodIsReady(t *testing.T) {
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer", "owner-b")
 	changeRunnerPod(r)
 	readyRunnerOnCandidate(t, r, "owner-peer")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerStalledTimeout-time.Minute))
 	setRunnerAnnotation(t, r, "owner-a", annRunnerStalled, time.Now().UTC().Format(time.RFC3339))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	given := runnerAnnotations(t, r, "owner-a")
 	require.Empty(t, given[annRunnerRolledAt], "beside a ready peer the stalled roll gives up its place")
 	require.NotEmpty(t, given[annRunnerStalled])
 
 	settleRunnerPod(t, r, "owner-a")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.Empty(t, runnerAnnotations(t, r, "owner-a")[annRunnerStalled])
 }
 
@@ -1902,16 +1921,16 @@ func TestARefusalOfEveryNewPodNeverRollsASecondOwner(t *testing.T) {
 	ctx := context.Background()
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-b", "owner-c")
 	changeRunnerPod(r)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	require.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerStalled])
 
 	setRolledAt(t, r, "owner-a", time.Now().Add(-10*defaultRunnerStalledTimeout))
 	for range 3 {
 		for _, owner := range []string{"owner-a", "owner-b", "owner-c"} {
-			require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true))
+			require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
 		}
 	}
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "no runner on the new pod is ready, so the release goes no further")
@@ -1936,9 +1955,9 @@ func TestAFailedGiveUpWriteKeepsThePlace(t *testing.T) {
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer", "owner-b")
 	changeRunnerPod(r)
 	readyRunnerOnCandidate(t, r, "owner-peer")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	require.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerStalled])
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerStalledTimeout-time.Minute))
 
@@ -1952,7 +1971,7 @@ func TestAFailedGiveUpWriteKeepsThePlace(t *testing.T) {
 		return true, nil, k8serrors.NewConflict(appsv1.Resource("deployments"), dep.Name, errors.New("the informer's copy is older"))
 	})
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-b"), "a place whose release did not land is still taken")
 	assert.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerRolledAt], "the annotations the release would have cleared are still there")
 	for _, event := range eventsOn(t, r, r.runnerName("owner-a")) {
@@ -1960,7 +1979,7 @@ func TestAFailedGiveUpWriteKeepsThePlace(t *testing.T) {
 	}
 
 	refused = false
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-b"), "the pass that lands the release frees the place")
 	givenUp := 0
 	for _, event := range eventsOn(t, r, r.runnerName("owner-a")) {
@@ -1976,7 +1995,7 @@ func TestAStallThatCannotBeRecordedSaysNothing(t *testing.T) {
 	ctx := context.Background()
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-b")
 	changeRunnerPod(r)
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
 
 	cs := r.client.(*fake.Clientset)
@@ -1989,13 +2008,13 @@ func TestAStallThatCannotBeRecordedSaysNothing(t *testing.T) {
 		return true, nil, k8serrors.NewConflict(appsv1.Resource("deployments"), dep.Name, errors.New("the informer's copy is older"))
 	})
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	assert.Empty(t, runnerAnnotations(t, r, "owner-a")[annRunnerStalled], "the mark did not land")
 	assert.Empty(t, eventsOn(t, r, r.runnerName("owner-a")), "a stall that was not recorded is not announced")
 
 	refused = false
 	for range 2 {
-		require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true))
+		require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
 	}
 	assert.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerStalled])
 	stalled := 0
@@ -2013,15 +2032,15 @@ func TestTheLastRunnerWithNoMachinesIsStillBounded(t *testing.T) {
 	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
 	changeRunnerPod(r)
 	readyRunnerOnCandidate(t, r, "owner-peer")
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	require.Empty(t, runnerAnnotations(t, r, "owner-a")[annRunnerAwaiting], "a runner with no ready machine waits on no machine")
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerSettleTimeout-time.Minute))
 
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	assert.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerStalled], "its own turn marks the stall")
 
 	setRolledAt(t, r, "owner-a", time.Now().Add(-defaultRunnerStalledTimeout-time.Minute))
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true))
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
 	annotations := runnerAnnotations(t, r, "owner-a")
 	assert.Empty(t, annotations[annRunnerRolledAt], "its own turn gives up the place past the bound")
 	assert.NotEmpty(t, annotations[annRunnerStalled], "the stalled mark stays")

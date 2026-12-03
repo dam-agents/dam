@@ -22,6 +22,9 @@ struct Args {
     socket: PathBuf,
     #[arg(long = "image-budget", default_value = "")]
     image_budget: String,
+    // UNIT_BOUNDARY_DESCRIPTION: the share of the cache directory's filesystem, in percent, that a fetch must leave free: above the kubelet's hard-eviction threshold for that filesystem, so the cache alone never takes the node into DiskPressure.
+    #[arg(long = "min-free-percent", default_value_t = 20, value_parser = clap::value_parser!(u64).range(0..100))]
+    min_free_percent: u64,
     #[arg(long, default_value = "")]
     images: String,
     #[arg(long, default_value = "5m")]
@@ -85,6 +88,7 @@ fn main() -> anyhow::Result<()> {
                 hold_lease: HOLD_LEASE,
                 hold_grace: HOLD_LEASE,
                 fetch_ceiling: node_fetch_ceiling(budget),
+                min_free_percent: args.min_free_percent,
             }));
             tracing::info!(image_dir = %args.image_dir.display(), socket = %args.socket.display(), images = images.len(), pull_secrets = secrets.is_some(), interval = %args.interval, "VM image cache serving");
             let preloading = tokio::spawn(preload::run(
@@ -137,6 +141,7 @@ mod tests {
         for expected in [
             "image-dir",
             "socket",
+            "min-free-percent",
             "images",
             "pull-secret-dir",
             "selinux-label",

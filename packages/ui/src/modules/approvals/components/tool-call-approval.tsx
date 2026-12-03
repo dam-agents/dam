@@ -48,7 +48,7 @@ function Stamps({ stamps }: { stamps: readonly string[] }) {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: a held tool call as one card that reads as what it will do, the same in the chat and on Home: who wants to do what where, the account it acts as and the time left before it is refused; a Slack message as Slack will show it, or the arguments as names and values; two buttons that name the action; and the Connection, the exact tool, the raw arguments and the once-only note behind "Details". The answer is approve once or deny once; the card reports the line to show after it through `onAnswered`.
+ * UNIT_BOUNDARY_DESCRIPTION: a held tool call as one card that reads as what it will do, the same in the chat and on Home: who wants to do what where, the account it acts as and the time left before it is refused; a Slack message as Slack will show it, or the arguments as names and values; the Allow once and Deny buttons; and the Connection, the exact tool, the raw arguments and the once-only note behind "Details". The answer is approve once or deny once; the card reports the line to show after it through `onAnswered`.
  */
 export function ToolCallApproval({
   approval,

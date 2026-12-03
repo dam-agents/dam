@@ -1,180 +1,152 @@
 # Per-user resource budgets
 
-Last verified: 2026-11-30
+Last verified: 2026-12-02
 
-## Overview
+A **Budget** is a per-user pool of memory, CPU and storage that the user's agents share: the limits of their [VM runner](vm-runner.md).
+The cluster has a fixed compute pool, and without a pool per user the first users to start agents could starve everyone else.
+A Budget constrains starting a machine, never running one.
+It bounds compute and storage only; model spend has its own Spend Ceiling ([spend-limits](spend-limits.md)).
 
-A **Budget** is a per-user pool of the memory, CPU and storage that user's agents share: the limits of their [VM runner](vm-runner.md), on which every one of their agents is a machine.
-The cluster has a fixed compute pool and all agents share one namespace, so without a pool per user the first users to spin up agents can starve everyone else.
-Within their pool a user is free: deploy whatever they want, for as long as they want — the Budget constrains **starting** a machine, never running one, with one exception: a blocked start, and a pool near its limit, may **reclaim** room by hibernating that same owner's unattended idle agents early (see [Reclaiming room](#reclaiming-room-for-a-blocked-start)).
-No owner's demand touches another owner's agents.
-A Budget limits compute and storage only; model spend has its own per-user Spend Ceiling ([spend-limits](spend-limits.md#spend-ceiling)).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/budgets-blocked-start.dark.svg">
+  <img src="../diagrams/budgets-blocked-start.light.svg" alt="A wake reaches the controller, the owner's runner refuses the start for memory, and the controller either hibernates the owner's idle agents and starts again, or parks the Agent as OverBudget and retries">
+</picture>
 
-Enforcement lives in the **controller and the owner's runner, at the start of a machine**.
-The reconciler is the single actuator that brings an agent's machine up, so every wake path — UI, ACP/terminal/SSH relays, channels, the scheduler, or a bare activity stamp — converges on one admission that no api-server code path can bypass.
-The api-server's role is legibility: it translates the controller's refusal into a typed, immediate error and serves the visibility surface.
-(Kubernetes offers no native per-user primitive here: `ResourceQuota` is namespace-scoped and all agents share one namespace.)
+## How it works
 
-## What is counted
+### What is counted
 
-An Agent has no size of its own: its machine draws on its owner's runner and may grow to half its memory ([vm-memory](vm-memory.md)), so the pool, not a sum of sizes, is what a Budget bounds.
+An Agent has no size of its own.
+Its machine draws on its owner's runner and may grow to half its memory ([vm-memory](vm-memory.md)).
+So the Budget bounds the pool, not a sum of sizes.
 
-- **Memory** is the runner's memory limit, and machines are counted by what they use rather than by their sizes, so an owner may run more machines than their sizes add up to; a start that does not fit is refused by the runner ([vm-memory](vm-memory.md)).
-- **CPU** is the runner's CPU limit, which follows the machines that should be running up to the owner's CPU pool; it is never refused on, since a short CPU only slows agents down.
-- **Storage** is the owner's claim, which every machine disk may grow into ([vm storage](vm-storage.md#the-owners-claim)); a create is refused once it is nearly full.
+- **Memory** is the runner's memory limit.
+  Machines count by what they use, so an owner may run more machines than their sizes add up to.
+  The runner refuses a start that does not fit.
+- **CPU** is the runner's CPU limit, which follows the running machines up to the owner's CPU pool.
+  A start is never refused for CPU, since short CPU only slows agents down.
+- **Storage** is the owner's claim, which every Machine Disk grows into ([vm-storage](vm-storage.md)).
+  A create is refused once the claim is nearly full.
 
-The budget endpoint carries the pool: the memory it holds and what it has committed, its storage used and usable, the owner's CPU pool and a machine's vCPUs, the runner's CPU limit and use, how often that limit held it back and its CPU pressure — the share of the last minute its agents waited for a CPU — over the last minute, and each of the owner's agents' measured memory, CPU and disk share, read from the runner on demand and never stored.
-Each pool carries a level, warning from 75% and critical from 90%, defined once so the home dashboard, the create refusal and the resource alerts agree; CPU's pressure is named as congestion instead — low, moderate from 20% (the warning level), high from 50% and severe from 75% (both critical) — with a fill that grows with the log of the slowdown and is full at four times slower.
-**Deliberate exclusion:** each agent's gateway pod, a uniform per-agent platform overhead outside the runner that operators price into the install.
+Each agent's gateway pod is outside the runner and not counted.
+It is a uniform per-agent overhead that operators price into the install.
 
-## The pool
+### The pool
 
-Install-wide defaults live in `virtualization.runner`.
-A **UserBudget** row overrides them for one user (a custom resource on an install that has not switched its authority):
+The install's defaults live under `virtualization.runner` in the chart.
+A **UserBudget** overrides them for one user: one row per owner, with an optional `cpu`, `memory` and `storage`.
+Each field falls back to the default on its own, and a budget with no field set does not exist.
+The schema validates the quantities, so a malformed pool is refused rather than read as zero.
 
-```yaml
-# control.user_budgets — one row per owner subject
-owner_sub: "<keycloak-sub>"      # exact plaintext sub, as on the Agent's owner label
-cpu: "16"
-memory: "32Gi"
-storage: "500Gi"                 # their VM runner claim's size
-```
+Budgets are operator-managed, with no self-service path.
+A platform operator sets them in the Operator tab of Settings or with `dam budget`, and needs no cluster access.
+The api-server writes the row and records who changed it and when.
+The controller reads it from the Agent Store ([persistence](persistence.md)), so it enforces the one record the api-server owns.
 
-Every field but `owner_sub` is optional, and each falls back on its own: `memory` is their runner's memory limit, `cpu` caps its CPU limit and `storage` is their storage pool, which their claim is created at and grows to ([vm-memory](vm-memory.md), [vm storage](vm-storage.md#the-owners-claim)).
+### Enforcement at start
 
-The key makes one-budget-per-user structural (a second row is a primary-key collision), and the schema validates quantities, so a malformed pool is rejected rather than silently parsed to zero.
-A budget with no override does not exist; a row written outside the platform carries no invented audit time.
-UserBudgets are operator-managed; there is no self-service path.
-A platform operator ([security-and-credentials](security-and-credentials.md#identity)) lists, sets, changes and removes them in the Operator tab of Settings or with `dam budget`, with no cluster access; on an install that has not switched, `kubectl` and GitOps reach the custom resource instead.
-The api-server writes the budget row for them, and the controller reads it from the store it reconciles from — the `control.user_budgets` row, or the custom resource on an install that has not switched — so the controller enforces the one record the api-server owns.
-A new budget names its user by email, which the api-server looks up in Keycloak; an existing one can also be named by the user's id, so a typo never creates a budget for nobody.
-A change sets only the fields it names, a field taken back to the default is cleared from the row, and a budget left with no field is deleted.
-Each write records the operator and the time in the row's own columns (`set_by_sub`, `operator_updated_at`), and the api-server logs it with the sizes before and after (`budgets.user_budget_changed`); a row written outside the platform has no such record and shows as set outside the platform.
-The list is found, sorted and paged by the api-server, so the screen asks for one page at a time and the identity directory is asked for that page's emails alone; a search by part of an email asks Keycloak which users match.
-Role-based budgets and approval flows are out of scope — when they arrive, richer policy in the api-server will *materialize* its results as UserBudget rows, and the controller's contract stays a dumb numeric invariant.
+Enforcement lives in the controller and the owner's runner, at the start of a machine.
+Every wake path ends in the controller's one admission: the UI, terminal relays, channels, the scheduler and a bare activity stamp.
+No api-server path can bypass it.
+Kubernetes offers no per-user primitive for this, since all agents share one namespace.
 
-## Enforcement
+The controller reconciles all of one owner's agents on the same worker, one at a time.
+So two starts of the same owner never race for the same room.
+Different owners reconcile in parallel, and a change a person waits for goes ahead of background re-checks, even across a controller restart.
 
-On each reconcile that wants an agent up (`shouldRun` true), the controller asks the owner's runner for the machine, and the runner admits it or refuses it for the owner's memory ([vm-memory](vm-memory.md)).
-The pool it decides from is the one the store last answered; a controller whose feed is down makes no hibernation or reclaim decision and leaves running machines alone, so a stale budget can never shrink a live pool.
-Admission cannot interleave for two same-owner agents because every agent of one owner is reconciled by the **same worker**, one at a time: the leader-elected instance runs a fixed eight workers, each with its own queue, and an agent's owner label picks its worker; a per-owner mutex backs it up.
-Different owners' agents reconcile in parallel, so a VM runner that hangs holds up only the owners that share its worker, not the whole install.
-The exception is a runner roll: its install-wide lock is held across runner calls while it decides, so during a release that rolls runners a hung runner can hold every worker that reaches the roll ([#4939](https://github.com/dam-agents/dam/issues/4939) narrows it).
-A name the agent cache does not hold yet is not queued at all, so no agent is ever on two workers at once; the cache's own add for it queues it once it lands.
-The owner label is set at create and never changes, which keeps an agent on one worker for its whole life.
-Each worker orders its queue: a change a person is waiting on — a wake bumping last-activity, a new Agent, a definition or signal write, a pod or machine moving — goes ahead of background re-checks (the startup list after a controller restart, the drift sweep, the retry and memory ticks, the controller's own status writes echoing back), so a wake waits behind at most the reconcile its worker is already running, never behind the whole fleet.
-What the workers share across owners is serialized where it is decided: the runner roll's place count takes one install-wide lock, and every worker draws on the one Kubernetes client rate limiter, so more workers add no API throughput.
+When the runner refuses a start for the owner's memory, the controller first tries to make room ([below](#reclaiming-room)).
+If it cannot, the Agent is **parked**: its gateway scales to zero and it reads `OverBudget`.
+The condition carries the controller's own sentence: how much of the owner's memory is in use and how much more the start needs.
 
-A machine the runner refuses for the owner's memory (`MachineOutOfCapacity`) is **parked**: its gateway is scaled to zero and the Agent reads `Ready=False, reason=OverBudget`, carrying the controller's own sentence — how much of the owner's memory is in use and how much more this start needs.
-`Reconciled` stays true — the render succeeded; the start was refused.
-Before that refusal is published the owner's idle agents are hibernated to free the room ([below](#reclaiming-room-for-a-blocked-start)), and the parked retry starts it once their machines have stopped.
-A consumer must treat the condition message as the explanation of `OverBudget`, not derive one from figures.
+A parked Agent starts by itself once room frees, whatever woke it.
+A retry tick re-checks parked agents, so a controller restart or a runner roll that brings many agents back needs nobody to press Start again.
+An over-budget Invocation queues until room frees ([invocations](invocations.md)).
+If a parked Agent's activity window lapses, it becomes an ordinary sleeping Agent.
 
-A machine the runner had room for but the node has not yet granted the runner pod (`MachineAwaitingAllocation`) is not published on this condition.
-The pod's limit is the owner's whole pool, and what the node has allocated the pod follows the machines' use, so a start can wait a few seconds for the resize that covers it ([vm-memory](vm-memory.md)).
-A start still waiting after a minute is published under `MachineAllocationUnreadable` instead, which names the node that never reported the grant and is retried at the parked tick; no budget is to blame, so the page says so rather than offering a bigger pool, and a wake fails on it at once rather than at its timeout.
-It reads as a start in progress, not as a refusal: the Agent carries `AwaitingAllocation` on `Ready` instead, its sentence says the agent is waiting for the node and starts on its own once it does, no refusal is announced, and a wake waits for it the way it waits for any start in progress.
-No idle agent is hibernated while the node is still enacting that resize: deleting an Agent frees no memory the node has not handed over, and the controller asks the node for it in the reconcile that saw the wait.
-A deferred or refused resize lands on nothing, so from then on nothing is pending and the wait ends on its own the way an `OverBudget` park does: the owner's idle agents are hibernated for the room the node did grant, and the start is retried at the machine watch's few seconds with the parked tick under it, so one that outlasts the wait still comes back.
+Some waits read as a start in progress rather than a refusal.
+The node may not have granted the runner the room yet, a restarted runner may be warming its machines up, or a reclaim may be freeing memory.
+The Agent then names what it waits for, and a wake waits rather than fails.
 
-A runner that has just restarted is refused under a reason of its own instead: for ten minutes after the owner's runner pod started, a refusal for room is the machines the restart is bringing back holding the pool at their warm-up floors rather than the owner's memory being full ([vm-memory](vm-memory.md)).
-The Agent then carries `AwaitingWarmUp` on `Ready`, its sentence names the wave, and the owner's idle agents are left alone until the window is over, which the 90% pass holds to as well.
-Past the window it is an `OverBudget` refusal again, hibernating idle agents under the same rules as above.
-A refusal that hibernated one of those agents is published as `AwaitingMemory` instead, and reads as a start in progress: the memory the agent it put to sleep holds frees within seconds, so the owner is told the platform is making room rather than asked to delete an agent.
-A refusal that hibernated nobody is published that way for twenty seconds first, so a peer going idle a moment later is reclaimed rather than refused in the second the owner takes to read it; the grace is kept per start in the controller's memory and spent once, so a retry of the same refusal reads the refusal.
-That wait lasts the minute after the last agent a reclaim hibernated for the start; past it the start is an `OverBudget` refusal with the message that says what frees it.
+A machine already running is never re-checked.
+A pool that falls is met by admission and reclaim, never by eviction.
+Creates are refused only for storage; a create the memory pool cannot start lands parked.
 
-A parked agent **starts by itself** once room frees, whatever woke it, the Start button included: a runner roll, a controller restart or a schedule retry brings many of an owner's agents back at once with no fresh activity bump, the runner admits as many as the warm-up floor lets warm up together ([vm-memory](vm-memory.md)), and nobody presses Start again for the rest.
-A dedicated retry tick re-enqueues parked agents every ~30 s, and starts the first ones that fit once others have warmed up or idle agents have been hibernated, as its message tells the owner.
-A start waiting for the node is retried before the parked tick reaches it, so it comes back as soon as the node grants the room ([above](#enforcement)).
-An over-budget Invocation spawn therefore simply queues until room frees (e.g. earlier invocations completing); it may wait as long as its liveness deadline, which starts only once it has started ([invocations](invocations.md#outcomes)).
-If a parked agent's activity window lapses, the idle checker's sweep restamps plain `Hibernated` and it becomes an ordinary sleeping agent.
-Already-running machines are never re-checked by resyncs or pool changes: a pool that falls is the target of admission and reclaim, never an eviction ([vm-memory](vm-memory.md)).
+### Reclaiming room
 
-Creates are refused only for storage, once the owner's claim passes its critical level ([vm storage](vm-storage.md#the-owners-claim)); a create the memory pool cannot start simply lands parked, and the UI's job is to make "free some room" obvious.
-This also means the whole enforcement path is invisible on the happy path: users with room never touch it.
+Before it publishes a refusal, the controller hibernates the owner's own **unattended idle** agents early, longest idle first, then asks the runner again.
+The room a start needs is usually held by agents the owner has finished with, waiting out their idle timeout.
+Every start path gets this, schedules and channel wakes included, where nobody is present to free room by hand.
+The same rules bound the passes that free memory on their own, when an owner's memory runs high or the runner signals pressure ([vm-memory](vm-memory.md)).
 
-The home dashboard's resource card shows the pools: memory and storage as bars showing how much is used of how much, each agent's share a segment largest first, with what the pool counts beyond the agents' own shares — headroom for memory; for storage logs and system — as the last.
-Its header carries the operator's budget-request link, or no link when the install names none.
-Once storage reaches the warning level, or an agent reports its own disk full, a list under its bar says what fills it, largest first: each agent's disk, which only deleting the agent or having it delete files frees and which leads to that agent, and what is left.
-An agent whose own disk is full says so on its row — its writes are failing while it keeps running — so the owner sees which agent to open where they go to free space.
-CPU's bar is a use against the owner's CPU pool too — their UserBudget's `cpu`, else the install's default, which the budget endpoint carries beside the runner's figures — with each running agent's CPU as a segment, and what the runner and the machines' I/O used beyond them as the last; not against the runner's own limit, which moves with the machines running.
-Its colour is still its congestion's, since agents can wait for a CPU on a bar short of full, and the meter's spoken value names the congestion beside the use; with no pool to read the bar falls back to the congestion's fill.
-The bar's colour and the meter's spoken value carry the level; at warning or critical a warning sign beside the pool's name says what to do — delete agents no longer in use or have them clean their disks, or, for CPU from moderate congestion, which agents use the most, and also, at any congestion, which agent uses nine tenths or more of the vCPUs its machine gets (`virtualization.runner.machineCPUs`), since that agent is slow however empty the pool is — and at critical what the platform does: idle agents are put to sleep for memory, and new agents are refused for storage, plus, for a user who has not linked Slack where the install has it, how to link it to get these alerts there.
-Each agent's row carries its own memory and storage, and the dashboard reads the figures again every 15 s while it is open.
-A start the controller parks raises a dialog that names the cause and sends the user to the agent list on the home dashboard to free room.
-First-time users with no agents see none of it.
+Four rules bound a reclaim:
 
-## Reclaiming room for a blocked start
+- **Unattended only.** An Agent with a session pin, an active Invocation, or a driver waiting on its result is never a candidate.
+  Neither is an Agent set never to hibernate.
+  Candidates are probed like any hibernation, and only one that reports itself idle is taken.
+- **An idle floor.** Nothing is reclaimed that was used moments ago, with a shorter floor when a blocked start asks.
+- **Enough, or nothing.** The candidates must cover the shortfall before any is touched, so no agent sleeps for a start that fails anyway.
+  A runner's own memory pressure is the exception: it hibernates what it can, since an out-of-memory kill would be worse.
+- **A reclaimed agent stays down.** It is marked as having spent its last activity, and only newer activity wakes it, through admission like any start.
+  That is what stops two agents from evicting each other in turn.
 
-Before a refusal is published, the controller tries to make the room itself: it hibernates the owner's own **unattended idle** agents ahead of their idle timeout, longest-idle first, then asks the runner again.
-The blocked start is usually blocked by room its owner has already finished with, sitting behind a timeout that hasn't lapsed — an hour on the chart default — and the alternative is asking the user to go stop something they thought they were done with.
-Every start path gets this, including schedule fires and channel-driven wakes, which is where a manual "free some room" resolution is worst: nobody is present to perform it.
-The same rules bound the passes that free memory on their own initiative — an owner whose counted memory passes 90% of the runner's limit, and a runner's pressure signal ([vm-memory](vm-memory.md)).
+Each victim is read again just before it sleeps.
+One that gained a pin, fresh activity or a stop request meanwhile is left running.
 
-Four rules bound it:
+A reclaim is neither asked nor announced.
+It only hibernates an agent sooner than its own timer would, which the agent's settings already allow.
+The agent shows as idle and wakes on its next use.
+Its risk is hibernation's existing blind spot, work the agent never reported, arriving earlier.
+The escape is the same: disable hibernation on agents whose real work runs outside a session.
 
-- **Unattended only.** A session pin (`active-session`), an Invocation pin, or a sweepable Invocation target (whose driver is blocked on its result) is never a candidate, and neither is a **never-hibernate** agent — effective timeout `0` declares "always run", not a default to be overridden.
-  The pins carry this weight because the runtime's own idle flag reads an attached-but-turnless chat as idle: probe alone would reclaim a machine somebody is watching.
-  Candidates are then probed as an ordinary hibernation probes, so declared in-flight work is spared, but only a candidate whose status says it is idle is reclaimed.
-  Hibernation takes a silence for the machine's state and never for its activity: a machine that reads unready hibernates on its silence, while one that reads ready holds its machine until the runtime answers, so a guest saturated by a long turn, or one whose address just moved, is spared either way.
-- **An idle floor** (3 minutes) beneath which nothing is reclaimed, for the passes that free room on their own initiative.
-  The reclaim a blocked start asks for is the owner asking for a machine now, so its floor is half a minute, and none at all for a peer whose machine began holding memory inside that half minute: a machine woken to answer one request and left idle is the room it holds, while a readiness that recovered from a failed request is no wake and keeps the half minute.
-  What makes reclaim **non-recursive** is not the floor but the state a reclaim leaves: the agent it took is down, its gateway at zero and its activity stamp spent, by a stamp written to the sub-second precision the activity carries, so a reclaim in the activity's own second still outdates it; it is then neither up as a candidate nor holding anything, and the start that displaced it holds nothing while it waits.
-  That is what stops A-evicting-B-evicting-A from cycling, and a start whose machine is booting is not a victim either.
-- **Provably sufficient, or nothing.** The candidates' counted memory must cover the shortfall before any of them is touched, so no agent is ever hibernated for a start that was going to be refused regardless.
-  The one exception is a runner's own memory pressure signal, which hibernates what it can rather than nothing, since an OOM kill would take a machine down ([vm-memory](vm-memory.md)).
-- **A reclaimed agent stays down.** Its activity stamp is still inside its own timeout — that is the premise of reclaiming it early — so it is marked as having *spent* that stamp and only a **newer** activity bump revives it, back through admission like any other start.
-  Without that, the victim's own next reconcile would take the room straight back.
-  The mark is self-clearing: a deliberate touch outdates it.
+### What callers see
 
-Each victim is read again immediately before it is put to sleep, because the idle probe takes time and the api-server writes pins and activity without taking the controller's owner lock.
-A victim that gained a pin, fresh activity or a stop request since it was chosen is left running, and the reclaim stamp is written only onto the version of the Agent that read saw, so a write landing between that read and the stamp fails it and spares the victim too.
-The floor that read is held to is the one that chose the victim, so a peer freed for a blocked start is still judged by the half minute.
-The other victims are still reclaimed, since the room the start needs is freed by whichever of them holds it.
-A victim left running counts nothing as room made: only the machines a reclaim actually put to sleep earn the start its wait.
+The api-server turns `OverBudget` into a typed wake failure that fails fast, so the UI, relays and the scheduler all show the same sentence.
+A wake counts a refusal as its own only when it saw the refusal appear, or the refusal outlasts a short grace.
+So an earlier attempt's refusal never fails a new one.
+A channel reply goes to whoever wrote in, who need not be the owner.
+It says only that the owner's agents are using all their room, never the owner's figures.
+A scheduled fire on a parked agent records a failed fire, and its event is delivered again once room frees.
 
-Reclaiming is **neither asked nor announced**.
-The eligibility rules confine it to agents with no attached viewer, and the outcome — hibernated somewhat sooner than its own timer said — is one the agent's settings already sanction, so nobody is asked first.
-The victim lands in ordinary `Hibernated` state, which the web UI shows as idle like any other, and its next use wakes it, so there is nothing for the owner to act on.
-While its reclaim mark stands the api-server still reads it off the Agent; a deliberate touch outdates the mark.
-A Sleep removes the mark, since it stales last activity behind it.
-The exposure this adds is hibernation's existing blind spot (unreported work, which no signal sees) arriving earlier than advertised; the floor bounds it and the escape is unchanged: disable hibernation on agents whose real work runs off-session.
+### The resource card
 
-## Failure semantics upstream
+The home dashboard shows memory, CPU and storage as bars, with each agent's share as a segment, largest first.
+Each pool has a warning and a critical level, defined once so the dashboard, the create refusal and the alerts agree.
+For CPU, the level is congestion: the share of recent time its agents waited for a CPU.
+At warning, the card says what to do: delete agents no longer in use, or have them clean their disks.
+At critical it says what the platform does: idle agents sleep for memory, and new agents are refused for storage.
+The card links to the operator's budget-request page when the install names one.
+A start the controller parks raises a dialog that names the cause and points to the agent list.
 
-The api-server classifies the `OverBudget` condition reason into a typed wake-failure (non-transient, fail-fast — a denied wake errors in about a reconcile round-trip, not a wake-timeout), so the UI, relays and scheduler all inherit the same message, and that message is the producer's own.
-For a machine the runner refused for the owner's memory (`MachineOutOfCapacity`) it is the controller's sentence, giving in GiB how much of the pool is in use out of the same total Home shows and how much more the start needs, when the controller can read them, rather than the runner's accounting.
-A machine the node has not granted yet (`MachineAwaitingAllocation`) is not a denial at all: the controller publishes it under its own `AwaitingAllocation` reason, which the api-server reads as a start in progress, so a wake waits for it rather than failing, no scheduled fire is recorded as failed, and a channel reply says nothing about the owner's room.
-Its message names no figures: the pool has room, and the wait ends when the node enacts the resize, or when the room the node did grant is freed from the owner's idle agents.
-A channel reply goes to whoever wrote in, who need not be the owner, so it says only that the owner's agents are using all their room, never the owner's figures or what the owner should do.
-A scheduled fire on an over-budget agent records a failed fire; the trigger event is already durably committed to the outbox, so it redelivers once room frees, or expires when the schedule's next occurrence supersedes it.
+Users free room by deleting an agent or letting it hibernate ([agent-lifecycle](agent-lifecycle.md)).
+Only deleting an agent, or having it delete files, frees storage, since a stopped machine keeps its disk.
 
-The fail-fast is a **heuristic**, not a raw condition read: a parked agent keeps its `OverBudget` condition standing, and the condition doesn't say which wake attempt it applies to — so a fresh wake's first poll would otherwise see the *previous* attempt's denial and fail a start that room now permits.
-The wake therefore treats `OverBudget` as its own denial only when it *observed the condition appear* during its own poll (the controller ruled on this attempt), or once a short grace window (~10s, comfortably above the informer-driven reconcile latency) passes with the refusal still standing.
-A stale denial inside the grace rides through to the reconcile of the wake's activity bump, which admits or re-denies well within the window.
-Deliberately local to the api-server: the alternative — echoing the denied activity value through the Agent's observations — buys exactness at the price of a store column and a cross-component contract, which this failure mode doesn't warrant.
+### Resource alerts
 
-## Freeing room
+An owner hears about a severe problem in a Slack direct message, even with the web app closed ([channels](channels.md)).
+The platform sends one when shared storage is so full that no agent can be created, and again when writes fail.
+It also sends one when the runner was killed for running out of memory.
+Each message names the figures or the agents affected, and what to do.
 
-Users free capacity by [deleting](agent-lifecycle.md#delete) an agent they no longer use or letting it hibernate — and, for a start they are blocked on, the controller frees it for them where it can ([above](#reclaiming-room-for-a-blocked-start)).
-Storage is freed only by deleting an agent or having it delete files, since a stopped machine keeps its disk.
+The api-server evaluates alerts unattended, on one replica at a time.
+Messages are limited, so an owner near a threshold is not messaged at every reading.
+A message goes out only after a write of the alert's next state wins, so two evaluations never send it twice.
+A user who never linked Slack gets no message.
 
-## Resource alerts
+## Guarantees
 
-An owner hears about a severe resource problem even when nobody is looking at the web app: the platform sends them a Slack direct message ([channels](channels.md)) when their agents' shared storage passes 90% — no new agent can be created — or 95% — writes are failing ([vm storage](vm-storage.md#the-owners-claim)), and when their runner was killed for running out of memory ([vm-memory](vm-memory.md)).
-Each message gives the figures or the agents affected, and what to do.
-Lower levels show only in the web app.
+- A Budget limits starting a machine; a running machine is never stopped because a pool fell.
+- Every start goes through the controller's admission; no api-server path bypasses it.
+- A reclaim only ever hibernates the same owner's agents, so no owner's demand touches another owner's agents.
+- A reclaim takes only unattended idle agents, and only when they free enough room.
+- A reclaimed agent wakes only on newer activity.
+- One UserBudget per user: a second row for the same owner is refused.
+- A channel reply never shows the owner's figures to someone else.
 
-The api-server evaluates them unattended, on one replica at a time.
-Storage is read every five minutes from each owner's runner, through the same read-only usage read the create refusal uses, ten runners at a time so a pass over many unreachable runners still ends well inside its interval; a runner it cannot read changes nothing, and one owner's failed evaluation is logged without stopping the others.
-An out-of-memory kill is seen on the agents the controller marks with it, collected over a short window so one message names every affected agent.
+## Related
 
-Messages are limited so an owner near a threshold is not messaged at every reading:
-
-- **Storage** sends once per rise past the level last told, at most once a day, except one escalation from 90% to 95% inside the day; the level holds between 80% and 90%, and a reading under 80% re-arms it.
-- **Out of memory** sends once per episode, which ends when no agent carries the mark, and again only six hours after the last message, so a runner killed in a loop sends one.
-
-Each alert's state is a Postgres row per owner and kind.
-A message goes out only after a compare-and-set write of the next state wins, so two evaluations racing, or a lease handover, never send it twice; a send that then fails is lost rather than repeated.
-A user who never linked Slack (`/platform login`) gets no message; there is no opt-out, and a reply to one is not handled.
+- [vm-memory](vm-memory.md): how a runner admits machines and what pressure does.
+- [vm-storage](vm-storage.md): the owner's claim and its levels.
+- [vm-runner](vm-runner.md): the runner a Budget sizes.
+- [agent-lifecycle](agent-lifecycle.md): hibernation, waking and deleting.
+- [spend-limits](spend-limits.md): the separate ceiling on model spend.
+- [persistence](persistence.md): where the UserBudget row lives.
