@@ -97,6 +97,7 @@ An editor may pick one of the owner's profiles for the Agent, but never saves, r
 - Only a verified email from a sign-in matches an Editor List; no API key ever does.
 - No access to an Agent reads exactly like an Agent that does not exist.
 - An editor never sees a secret of the owner's connections.
+- An editor reads only the artifacts the Shared Agent published, never the owner's other work.
 - Only the owner changes the Editor List, deletes the Agent, opens a terminal or SSH, or continues a spend limit.
 - Only the relay writes a Sender, and attribution never depends on the Agent being shared now.
 - Every change of the list, every change an editor makes, every socket they open and every refusal is an audit record naming the editor and the owner ([logging](logging.md)).

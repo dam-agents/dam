@@ -20,9 +20,7 @@ Bytes live in the object store ([persistence](persistence.md)) and metadata in P
 
 An artifact is attributed to the Agent that published it, or to the sandbox's Agent when a person promotes a workspace file, or to the user for an upload.
 An Agent's own artifact tools see only the artifacts that Agent published, so a person who talks to a shared Agent cannot reach the owner's other work through it.
-The owner sees the whole library on the **Artifacts** page, and an Agent's chat lists that Agent's artifacts alone.
-In a Shared Agent's chat, an [Agent Editor](agent-editors.md) lists and opens the artifacts that Agent published, read from the owner's library.
-Their reads reach only that Agent's artifacts, never the owner's uploads or the work of the owner's other Agents.
+The owner sees the whole library on the **Artifacts** page, and an Agent's chat lists its artifacts alone, to [Agent Editors](agent-editors.md) too.
 
 Every publish appends a version, and the owner reads the whole history in the app, or edits a text artifact's current version.
 A version records who wrote it and, when known, the Session that produced it, which the Home feed shows.
@@ -128,7 +126,6 @@ Sharing counts only when an artifact leaves private.
 ## Guarantees
 
 - An Agent's artifact tools reach only the artifacts that Agent published.
-- An Agent Editor reads only the artifacts the Shared Agent published.
 - An artifact's kind never changes after creation.
 - A share link only ever serves the current version.
 - Only the owner, in the Share dialog, lifts a restriction or widens an interactive page's audience.
