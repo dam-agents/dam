@@ -761,7 +761,14 @@ func (r *AgentReconciler) applyRunnerDeployment(ctx context.Context, owner strin
 					NodeSelector:                  spec.NodeSelector,
 					Tolerations:                   spec.Tolerations,
 					Affinity:                      spec.Affinity,
-					ImagePullSecrets:              spec.ImagePullSecrets,
+					// UNIT_BOUNDARY_DESCRIPTION: a pod with no spread of its own gets the scheduler's default spread, which selects only the pods of its own Deployment, one runner, so it counts nothing; its zone term still scores a node with no zone label above every node that has one, and that pulled every new runner onto the unlabelled nodes. An explicit spread replaces the default. It selects the same pods, this owner's runner, so it counts nothing either and adds no preference of its own: placement is left to the scheduler's resource scoring, which weighs a node's size, and to the install's own affinity.
+					TopologySpreadConstraints: []corev1.TopologySpreadConstraint{{
+						MaxSkew:           1,
+						TopologyKey:       corev1.LabelHostname,
+						WhenUnsatisfiable: corev1.ScheduleAnyway,
+						LabelSelector:     &metav1.LabelSelector{MatchLabels: vmRunnerSelector(owner)},
+					}},
+					ImagePullSecrets: spec.ImagePullSecrets,
 					Containers: []corev1.Container{{
 						Name:            vmRunnerComponent,
 						Image:           spec.Image,
