@@ -20,15 +20,15 @@ export function ParentDeleteImpact({ noun, childConnections }: Props) {
   if (childConnections.length === 0)
     return (
       <p>
-        This {noun} will be deleted. No connection is made from it, so no agent
-        loses access.
+        This {noun} will be deleted. Every agent that holds it loses access.
       </p>
     );
   return (
     <>
       <p>
-        This {noun} will be deleted, together with every connection made from
-        it. The agents that hold those connections all lose access.
+        This {noun} will be deleted, together with every connection an earlier
+        release made from it. Every agent that holds it, or one of those
+        connections, loses access.
       </p>
       <Callout tone="muted" className="mt-4">
         <SectionLabel>Connections deleted with it</SectionLabel>

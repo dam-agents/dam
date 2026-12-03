@@ -30,14 +30,17 @@ export interface RowGrantControls {
 }
 
 export interface RowToolAccess {
-  summary: AccessSummary;
+  summary?: AccessSummary;
   onEdit?: () => void;
+  editLabel?: string;
+  actsAsItself?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: what is wrong with this Agent's own grant, shown as a warning beside the name: GitHub refused the access the grant asks for. */
+  refused?: string;
 }
 
 export interface RowMaintenanceActions {
   onReauthenticate?: () => void;
   onUpdateCredential?: () => void;
-  onEditScope?: () => void;
   onMoveHost?: () => void;
   onRotateKey?: () => void;
   busy?: boolean;
@@ -137,6 +140,12 @@ export function CatalogConnectionRow({
             ) : (
               <StatusBadges connection={connection} />
             )}
+            {toolAccess?.refused && (
+              <WarningMark
+                label={toolAccess.refused}
+                testId={`grant-refused-${connection.id}`}
+              />
+            )}
             <WritesWithoutAskingMarks
               connectionId={connection.id}
               grant={toolAccess?.summary}
@@ -148,7 +157,6 @@ export function CatalogConnectionRow({
               connection={connection}
               grant={grant}
               maintenance={maintenance}
-              chooseAccessAgain={refused}
               toolAccess={toolAccess}
               usedBy={
                 agentAccess ? (
@@ -182,7 +190,8 @@ export function CatalogConnectionRow({
           <>
             <ConnectionRowDetail
               connection={connection}
-              grantAccess={toolAccess?.summary.text}
+              grantAccess={toolAccess?.summary?.text}
+              actsAsItself={toolAccess?.actsAsItself}
             />
             {note && (
               <p

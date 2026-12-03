@@ -82,6 +82,7 @@ import {
 } from "./modules/agents/infrastructure/labels.js";
 import {
   childrenMirroringConnections,
+  childrenTakingConnections,
   connectionsParentOf,
   inheritanceCleanup,
   nearestOwnEgress,
@@ -445,6 +446,11 @@ import {
   createConnectionNames,
   createGrantedConnectionTemplates,
   createPricedConnections,
+  damKeyPortOf,
+  convertGitHubChildConnections,
+  listAgentIdsWithDerivedCredentials,
+  listConnectionsDerivedForAgent,
+  listGitHubParentsGrantedTo,
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolCallLabels,
@@ -453,10 +459,10 @@ import {
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
-import { damKeyPortFor } from "./modules/connections/domain/dam-connection.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
+import { grantPlatformDefaults } from "./modules/connections/sagas/platform-default-grants.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
 import { composeFeaturesForOwner } from "./modules/features/index.js";
 import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
@@ -513,10 +519,16 @@ export async function bootstrap() {
     config.agentStoreMarker ?? agentStoreMarkerName(config.releaseName);
   const k8sClient = createK8sClient(api, config.namespace);
   const leaseApi = createLeaseApi();
+  const bootRetry = {
+    budgetMs: 120_000,
+    delayMs: 2_000,
+    log: (msg: string) => getLogger().warn(msg),
+  };
   const agentStoreMarker = await readAgentStoreMarker(
     api,
     config.namespace,
     markerName,
+    bootRetry,
   );
   if (config.agentStore === "crd") {
     const refusal = agentStoreRefusal(config.agentStore, agentStoreMarker);
@@ -538,11 +550,6 @@ export async function bootstrap() {
     ca: config.databaseCaCertPath
       ? readFileSync(config.databaseCaCertPath, "utf8")
       : undefined,
-  };
-  const bootRetry = {
-    budgetMs: 120_000,
-    delayMs: 2_000,
-    log: (msg: string) => getLogger().warn(msg),
   };
   await retryWhileUnreachable(
     "migrations",
@@ -640,7 +647,7 @@ export async function bootstrap() {
         writeMarker: (data) =>
           writeAgentStoreMarker(api, config.namespace, markerName, data),
         readMarker: () =>
-          readAgentStoreMarker(api, config.namespace, markerName),
+          readAgentStoreMarker(api, config.namespace, markerName, bootRetry),
         install: {
           releaseName: config.releaseName,
           namespace: config.namespace,
@@ -666,6 +673,7 @@ export async function bootstrap() {
       api,
       config.namespace,
       markerName,
+      bootRetry,
     );
     const refusal = agentStoreRefusal(config.agentStore, switched);
     if (refusal) throw new Error(refusal);
@@ -761,12 +769,15 @@ export async function bootstrap() {
     );
   });
   let agentHint: (agentId: string, ownerSub: string) => void = () => {};
+  // UNIT_BOUNDARY_DESCRIPTION: each replica's Slack worker forgets the name it holds for an Agent that changed, so a rename shows in Slack at once whichever replica posts. The row feed tells every replica of a change as it lands; with custom resources, every replica's informer observes it.
+  let slackAgentChanged: (agentId: string | null) => void = () => {};
   const observe = ((kind: "add" | "update" | "delete", obj: KubeObject) => {
     outOfMemoryWatch(kind, obj);
     readyWatch(kind, obj);
     agentRemovalWatch(kind, obj);
     const agentId = obj.metadata?.name;
     const ownerSub = obj.metadata?.labels?.[LABEL_OWNER];
+    if (agentId && !readsRows(config.agentStore)) slackAgentChanged(agentId);
     if (agentId && ownerSub) agentHint(agentId, ownerSub);
   }) as (kind: "add" | "update" | "delete", obj: KubeObject) => void;
   const agentStateCache = readsRows(config.agentStore)
@@ -776,7 +787,10 @@ export async function bootstrap() {
         const feed = createAgentChangeFeed({
           source: postgresChangeSource(sql),
           snapshot: () => refresh(),
-          onChange: (id) => invalidate(id),
+          onChange: (id) => {
+            invalidate(id);
+            slackAgentChanged(id);
+          },
           log: (message, fields) =>
             getLogger().warn(fields ?? {}, `[agents] ${message}`),
         });
@@ -1357,19 +1371,13 @@ export async function bootstrap() {
     },
   });
   const damKeyFor = (ownerId: string) =>
-    damKeyPortFor(
-      apiKeysModule.createService({ ownerSub: ownerId, surface: "platform" }),
-      {
-        activeKeyIds: apiKeysModule.activeKeyIds,
-        ledger: apiKeysModule.keyLedger(ownerId),
-      },
-      config.brand.name,
-    );
+    damKeyPortOf(apiKeysModule, ownerId, config.brand.name);
   const connectionsServiceFor = (ownerId: string) =>
     composeConnectionsForOwner({
       ownerId,
       db,
       mirroredChildren: childrenMirroringConnections(db),
+      connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       templates: connectionsBoot.templates,
       oauthEngine: connectionsBoot.oauthEngine,
@@ -1407,6 +1415,20 @@ export async function bootstrap() {
     .catch((err) => {
       getLogger().error(
         `periodic job api-key-revocation-sweep registration failed: ${formatError(err)}`,
+      );
+      process.exit(1);
+    });
+  await periodicJobs
+    .register("github-child-connection-conversion", 3_600_000, async () => {
+      await convertGitHubChildConnections({
+        db,
+        serviceFor: connectionsServiceFor,
+        log: (message) => getLogger().info(message),
+      });
+    })
+    .catch((err) => {
+      getLogger().error(
+        `periodic job github-child-connection-conversion registration failed: ${formatError(err)}`,
       );
       process.exit(1);
     });
@@ -2354,6 +2376,8 @@ export async function bootstrap() {
         },
       })
     : undefined;
+  if (slackWorker)
+    slackAgentChanged = (agentId) => slackWorker.agentChanged(agentId);
 
   const resolveSlackWorkspace = createSlackWorkspaceProbe({
     listInstalledWorkspaces: async () => [
@@ -2844,7 +2868,27 @@ export async function bootstrap() {
     {
       name: "connection-grants",
       listAgentIds: () => listConnectionGrantAgentIds(db),
-      cleanup: createConnectionGrantsCleanupHook(db),
+      cleanup: async (agentId) => {
+        const parents = await listGitHubParentsGrantedTo(db)(agentId);
+        await createConnectionGrantsCleanupHook(db)(agentId);
+        const byOwner = new Map<string, string[]>();
+        for (const { owner, connectionId } of parents)
+          byOwner.set(owner, [...(byOwner.get(owner) ?? []), connectionId]);
+        for (const [owner, ids] of byOwner)
+          await connectionsServiceFor(owner).forgetAgentDerived(agentId, ids);
+      },
+    },
+    {
+      name: "connection-derived-credentials",
+      listAgentIds: listAgentIdsWithDerivedCredentials(db),
+      cleanup: async (agentId) => {
+        const held = await listConnectionsDerivedForAgent(db)(agentId);
+        const byOwner = new Map<string, string[]>();
+        for (const { owner, connectionId } of held)
+          byOwner.set(owner, [...(byOwner.get(owner) ?? []), connectionId]);
+        for (const [owner, ids] of byOwner)
+          await connectionsServiceFor(owner).forgetAgentDerived(agentId, ids);
+      },
     },
     {
       name: "satellite-grants",
@@ -3037,6 +3081,11 @@ export async function bootstrap() {
         );
       });
     });
+  await periodicJobs.register("platform-default-grants", 60 * 60_000, () =>
+    grantPlatformDefaults(() => agentsRepo.list(), connectionsServiceFor).then(
+      () => undefined,
+    ),
+  );
   await periodicJobs.register(
     "agent-legacy-disabled-cleanup",
     10 * 60_000,

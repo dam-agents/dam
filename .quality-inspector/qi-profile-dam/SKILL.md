@@ -33,6 +33,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **The navigation rail** — expanded by default, with labels; its header carries the install's brand mark, which opens Home, and a *Collapse navigation* chevron beside it.
   Collapsed, the header carries only an *Expand navigation* chevron, always drawn rather than swapped in on hover, and no brand mark or brand text.
   This change opens the rail expanded once in every browser, whatever the person had collapsed before, and their next collapse sticks for that browser.
+  While an item is docked on the right of a chat (an artifact, a file, the browser, processes, Git changes), the rail shows collapsed without storing it, and closing the item brings back the rail as it was; *Expand navigation* keeps it expanded until that item closes.
   In the chat's header the agent's avatar, name and state dot open the agent menu: *Rename* (a dialog), a divider, *Artifacts* and *File tree*, which open those sections beside the conversation, stacked when both are open, and show a check while open, *Browser* and *Processes* for an agent that has them, *Git Changes* once the agent has a repository, *Add editors* and *Agent settings*; *Rename* and *Add editors* show only to a viewer who may use them.
   An agent's row in the sidebar and an agent card on Home have an **Agent actions** ⋮ menu: *Rename*, *Add to Slack channel* and *Add to Telegram chat* where the installation has them, *Add editors*, *Agent settings*, then *Delete*, or *Leave* for an agent editor; an item the viewer may not use is hidden.
   Files and Artifacts start closed for an account that never opened them, and each stays as the account last left it; the processes and the running count (*N running*) open in a panel beside the conversation.
@@ -66,7 +67,11 @@ Builds published before these accounts were added have only `qa-owner`; there an
   *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack* while the install leaves that a switch.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
-- **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from the Connections page, where it is offered like any other connection and its pane has no field to fill.
+- **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
+  On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
+  On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour for an agent that was given that before or with the CLI.
+  The row has no *Change* button, and the app has no way to change how an agent acts.
+  An agent that acts as itself does not raise the "can act as you" warnings on its Connections, People or channel binding.
 - **Home** — what changed since the user last looked; agents, usage, spend.
 - **Tool-call approval** — an agent's call of an MCP connection's tool whose rule for that agent is *Ask* (the rules are set per agent in the *Tool access* dialog, see the Slack Account below).
   A tool set to *Allow* passes at once, with no card; a tool set to *Block* is refused at once, and the agent's reply says the tool is blocked for this agent on that connection.
@@ -74,7 +79,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Owner request in Slack** — the experimental feature `slack-owner-requests`, off by default: the owner turns it on with `/dam approvals on` (or the *Owner requests in Slack* switch in Experimental features) and needs a Slack link made with `/dam login`; a link from the DM Bridge's email pairing gets no card and no `/dam approvals` list, and its clicks answer nothing; `/dam approvals` and `/dam approvals on` from it say to run `/dam login` once.
   Without the feature, everything is as before: a Slack-turn request is refused at once and waits in the app, and no card goes out.
   With it, when a person's Slack mention or DM makes an agent need its owner's approval, the request waits instead of being refused: the owner gets a card in their DM with the app, in the workspace of that thread only, and the thread shows a line that the agent asked its owner, with *Don't wait*; the line changes when the agent's tool gives up, and at once after *Don't wait*.
-  Once every request on the card settled, the line names the outcome: *<owner> allowed the step.*, *<owner> denied the step.
+  Once every request of that thread settled (the requests that came while its turn was open), the line names the outcome: *<owner> allowed the step.*, *<owner> denied the step.
   <agent> went on without it.*, *No answer came.
   <agent> went on without the step.* or *<owner> answered some steps.
   <agent> went on without the rest.*; after Stop it reads *The wait ended.*
@@ -89,7 +94,9 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A held network request or web search reaches a linked owner as a row of the turn card or of the background card, where one row holds every request to one host and its *Allow once* and *Deny* answer only the waiting paths the row lists; *Always deny…* and a path rule that restarts the agent's network access ask to confirm.
   A note after a click on a card (*Already answered.*, *That didn't work.
   Try again.*, a rule that says the opposite, *Pick an option or write an answer.*) shows as a line in the card until the card is drawn again; in the `/dam approvals` list it stays private.
-  A request answered anywhere else shows its outcome on the card within seconds (*… in the app by <name>*); after the agent went on without the step, an allow posts a reply in the thread that mentions who asked and says when to ask again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
+  A request answered anywhere else shows its outcome on the card within seconds (*… in the app by <name>*); after the agent went on without the step, an allow posts one reply in each thread that held the request: *@person <owner> allowed the step that <agent> asked for.
+  To try again, mention @DAM <agent> in this thread before <time>.
+  After that time, the step needs a new approval.* (no time after a rule, and no owner name when an editor allowed it); it mentions only people who are not the owner, so the owner's own thread gets no reply, and a thread gets none for a request that Stop ended there until the agent asks for it there again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
   A request of a run nobody watches (a schedule fire) reaches the owner in Slack about a minute later, and not while the owner uses the web UI, which tells the server every minute while its tab is visible and used; a Slack-turn request still arrives at once.
   A sub-agent's `ask_owner` question reaches the owner the same way, as a card with the options as a radio list, *Other*, a text field and *Send answer*; a Driver's network rule for a one-off sub-agent's launch is a row of the Driver's background card.
   A harness's permission prompt in a run nobody watches (Bob asks before a write into `~/.bob`, also on Auto) is a row of the agent's background card after a minute, with the call's input, *Answer by …* and a button for each option the harness offered (*Allow once*, *Always allow*, *Deny*, *Always deny*).
@@ -101,7 +108,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A Slack message shows stamps (*Goes out now*, *Goes out <time>*, *Saved as a draft, not sent*, *In a thread*, *Also sent to the conversation*) and the text with Slack's formatting under the sender's name; HTML in a message shows as text.
   A link whose label is not its own address shows the real address after the label in brackets (the whole address up to 40 characters, else the host; the email address for a mailto link); a mention or channel reference shows the id from the message (*@U04PETRA*, *#C123*), never the label written beside it, while *@here* and the like stay.
   Any other tool shows its arguments as names and values; arguments larger than 64 KiB show as cut JSON with *The arguments were cut: …*.
-  The buttons name the action: *Post* / *Don't post*, *Schedule* / *Don't schedule*, *Save draft* / *Don't save*, and *Allow once* / *Deny* for any other tool; the next call asks again.
+  The buttons are *Allow once* / *Deny* on every card, as on every other approval, and only the title names the action; the next call asks again.
   *Details* opens the connection and the tool, the raw arguments and the note that the answer counts for this call only.
   After the answer the card says what happened, such as *Posted in #launch-team as you*, or that it was not posted and the agent was told.
   The same call sent again while one waits shows as one card with a request count.
@@ -142,8 +149,12 @@ Builds published before these accounts were added have only `qa-owner`; there an
     With OAuth the install's GitHub OAuth App is the sandbox's, so the form needs no client ID; the browser leaves DAM for GitHub's sign-in.
     Right after the step that sends it there, call `githubSignIn({ screen, browser })` from `suite/lib/sandbox.ts`: it signs in as the test user (password and a fresh authenticator code), gives the App's consent when GitHub asks, and returns once the browser is back on DAM.
     Never drive GitHub's pages yourself, never type a GitHub value in a test, and never open another GitHub page: only the sign-in's own pages are reachable.
-    Back on DAM, the sign-in is not yet a connection an agent can hold: DAM asks what the connection reaches.
+    Back on DAM, on an agent's own page, DAM asks at once what that agent reaches through the sign-in: the dialog *What <agent> reaches on GitHub*, whose button *Add to agent* stays off until a choice is made.
     Choose **Full access**: an OAuth App's sign-in cannot be narrowed to repositories, and the test user reaches only the sandbox organization.
+    The agent's row for the sign-in then reads *Full access — everything the app can reach on every account*, and *Change* on that row opens the same dialog, with *Save*.
+    Back on Settings → Connections, with no agent in view, DAM only says the sign-in is there; give it to an agent on the agent's **Connections**: *Add connection*, then *Add to agent* on the sign-in's card.
+    No connection is made from a sign-in any more: the card has no *New connection*, and on Settings → Connections its header says *Used by 1 agent* once an agent holds it.
+    An install that had connections made from a sign-in, by an earlier release, lists them under the sign-in's card until DAM turns each into a grant of the sign-in, within the hour; they have no *Edit repositories & permissions* and no *Narrow access*, and can only be removed.
     The connection then shows the test user's login (`sandbox.githubLogin()`) as its account; `sandbox.githubUser()` says whether this instance has the test user.
     A **second test user** (`github2`), a member of the same organization who may write the same repository, signs in through the same App: `githubSignIn({ screen, browser, who: 'second' })`, its login `sandbox.githubLogin('second')`, its token `E2E_SANDBOX_GITHUB2_TOKEN`, `sandbox.githubUser('second')` whether this instance has it.
     GitHub stays signed in, so each test user signs in from a session of its own: the second from another DAM account's session (say `outsider`) than the first, never after the first in the same one.

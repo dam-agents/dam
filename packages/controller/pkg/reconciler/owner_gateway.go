@@ -389,7 +389,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 			svc.Annotations = map[string]string{annOwnerGatewaySlot: strconv.Itoa(slot), annOwnerGatewayOwner: owner}
 			services = append(services, svc)
 		}
-		secrets := filterByGrants(agent.Name, ownerSecrets, agent.Spec.GrantedSecretIDs, agent.Spec.GrantedConnectionIDs)
+		secrets := filterByGrants(agent.Name, ownerSecrets, agent.Spec.GrantedSecretIDs, agent.Spec.GrantedConnectionIDs, agent.Spec.DerivedCredentials)
 		members[agent.Name] = ownerGatewayMember{agent: agent, secrets: secrets, slot: slot, clusterIP: svc.Spec.ClusterIP, served: served}
 		names = append(names, agent.Name)
 		if served {
@@ -584,7 +584,11 @@ func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, 
 		},
 		AutomountServiceAccountToken: &falseVal,
 	}
-	_, err := r.client.CoreV1().ServiceAccounts(desired.Namespace).Create(ctx, desired, metav1.CreateOptions{})
+	sas := r.client.CoreV1().ServiceAccounts(desired.Namespace)
+	if _, err := sas.Get(ctx, desired.Name, metav1.GetOptions{}); !k8serrors.IsNotFound(err) {
+		return err
+	}
+	_, err := sas.Create(ctx, desired, metav1.CreateOptions{})
 	if k8serrors.IsAlreadyExists(err) {
 		return nil
 	}
@@ -864,9 +868,15 @@ func recordGatewayDeletes(marks *sync.Map, key string, found, complete bool, now
 	}
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: whether a pass is skipped. Inside the quiet period a pass is skipped too: only the pass at its end can stop the deletes, and it finds anything written back before it, so the passes in between only repeat deletes, several per agent after every restart.
 func gatewayDeletesSettled(marks *sync.Map, key string, now time.Time) bool {
 	held, ok := marks.Load(key)
-	return ok && held.(gatewayDeletesQuietSince).settled && now.Sub(held.(gatewayDeletesQuietSince).since) < gatewayDeletesRecheck
+	quiet, _ := held.(gatewayDeletesQuietSince)
+	wait := gatewayDeletesQuiet
+	if quiet.settled {
+		wait = gatewayDeletesRecheck
+	}
+	return ok && now.Sub(quiet.since) < wait
 }
 
 const (

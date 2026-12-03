@@ -159,46 +159,10 @@ export function useProbeGitHubAppInstallationForConnection() {
   });
 }
 
-export function useUpdateGitHubAppScope() {
-  return useMutation({
-    ...trpc.connections.updateGitHubAppScope.mutationOptions(),
-    meta: {
-      invalidates: [
-        trpc.connections.list.queryKey(),
-        trpc.connections.getAgentConnections.queryKey(),
-      ],
-      suppressErrorToast: true,
-    },
-  });
-}
-
-export function useCreateConnectionFromParent() {
-  return useMutation({
-    ...trpc.connections.createFromParent.mutationOptions(),
-    meta: {
-      invalidates: [trpc.connections.list.queryKey()],
-      suppressErrorToast: true,
-    },
-  });
-}
-
 export function useProbeGitHubUserToken() {
   return useMutation({
     ...trpc.connections.probeGitHubUserTokenForConnection.mutationOptions(),
     meta: { suppressErrorToast: true },
-  });
-}
-
-export function useUpdateGitHubUserTokenScope() {
-  return useMutation({
-    ...trpc.connections.updateGitHubUserTokenScope.mutationOptions(),
-    meta: {
-      invalidates: [
-        trpc.connections.list.queryKey(),
-        trpc.connections.getAgentConnections.queryKey(),
-      ],
-      suppressErrorToast: true,
-    },
   });
 }
 
@@ -210,6 +174,17 @@ export function useRefreshConnectionTools() {
         trpc.connections.list.queryKey(),
         trpc.connections.getAgentConnections.queryKey(),
       ],
+      suppressErrorToast: true,
+    },
+  });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: sets or clears one Agent's own scope on its grant of a Connection. The server lets only the signed-in owner do it; the Agent's grants are read again before the mutation settles, so the row shows what was stored. */
+export function useSetGrantScope() {
+  return useMutation({
+    ...trpc.connections.setGrantScope.mutationOptions(),
+    meta: {
+      invalidates: [trpc.connections.getAgentConnections.queryKey()],
       suppressErrorToast: true,
     },
   });

@@ -1,16 +1,15 @@
+import { createHash } from "node:crypto";
 import type {
   Connection,
   ConnectionAuthConfig,
+  DerivedCredential,
   GitHubUserTokenScope,
 } from "api-server-api";
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
 import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
 import type { SecretStore } from "../../secret-store/index.js";
 import { buildConnectionSdsFields } from "../domain/connection-sds.js";
-import {
-  earliestExpiry,
-  gitHubUserTokenApiBase,
-} from "../domain/github-user-token-scope.js";
+import { earliestExpiry } from "../domain/github-user-token-scope.js";
 import {
   isPermanentTokenRejection,
   nextRefreshBackoff,
@@ -83,45 +82,6 @@ export async function writeChildToken(
   });
 }
 
-export async function describedUserTokenScope(
-  engine: GitHubAppEngine,
-  connectionRef: string,
-  auth: OAuthAuth,
-  scope: GitHubUserTokenScope,
-  userToken: string,
-  accountLogin: string | undefined,
-): Promise<GitHubUserTokenScope> {
-  const described: GitHubUserTokenScope = {
-    ...scope,
-    ...(accountLogin ? { targetLogin: accountLogin } : {}),
-  };
-  delete described.repositoryNames;
-  const ids = scope.repositoryIds;
-  if (!ids) return described;
-  try {
-    const probe = await engine.readUserInstallations({
-      id: connectionRef,
-      apiBaseUrl: gitHubUserTokenApiBase(auth.host),
-      accessToken: userToken,
-    });
-    const names = new Map(
-      (
-        probe.installations.find((i) => i.targetId === scope.targetId)
-          ?.repositories ?? []
-      ).map((r) => [r.id, r.name] as const),
-    );
-    const repositoryNames = ids.flatMap((id) => {
-      const name = names.get(id);
-      return name ? [name] : [];
-    });
-    return repositoryNames.length === ids.length
-      ? { ...described, repositoryNames }
-      : described;
-  } catch {
-    return described;
-  }
-}
-
 export async function rederiveGitHubChildren(
   deps: ChildTokenDeps,
   parent: Connection,
@@ -190,4 +150,116 @@ function isRefusal(err: unknown, parent: Connection): boolean {
     ownsClientSecret:
       parent.auth.kind === "oauth" && parent.auth.clientSecretRef !== undefined,
   });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the key a GitHub sign-in records the token for a grant's scope under. Grants with the same scope share it, so the same scope always gives the same key; a grant with no scope reaches all the sign-in does and shares the key for that. */
+export function githubGrantKey(scope: GitHubUserTokenScope | null): string {
+  if (scope === null) return "github-full";
+  const canonical = JSON.stringify({
+    targetId: scope.targetId,
+    repositoryIds: [...(scope.repositoryIds ?? [])].sort((a, b) => a - b),
+    permissions: Object.fromEntries(
+      Object.entries(scope.permissions ?? {}).sort(([a], [b]) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      ),
+    ),
+  });
+  return `github-${createHash("sha256").update(canonical).digest("hex").slice(0, 16)}`;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scope a grant token of a sign-in was made for, read back from its record: null for the token that reaches all the sign-in does. */
+export function grantTokenScopeOf(
+  entry: DerivedCredential,
+): GitHubUserTokenScope | null {
+  const raw = entry.inputs.scope;
+  return raw === undefined || raw === "full"
+    ? null
+    : (JSON.parse(raw) as GitHubUserTokenScope);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a token for one grant scope of a sign-in, from the sign-in's user token: the user token itself for a grant with no scope, otherwise the token GitHub derives for the scope, as for a connection made from the sign-in. */
+export function grantUserToken(
+  deps: Pick<ChildTokenDeps, "githubAppEngine">,
+  parent: Pick<Connection, "id" | "templateId">,
+  auth: OAuthAuth,
+  scope: GitHubUserTokenScope | null,
+  userToken: UserToken,
+  client: OAuthClient,
+): Promise<{ accessToken: string; expiresAt?: number; accountLogin?: string }> {
+  const asChild: OAuthAuth = { ...auth };
+  delete asChild.githubUserTokenScope;
+  delete asChild.fullAccess;
+  return childUserToken(
+    deps,
+    parent,
+    scope === null
+      ? { ...asChild, fullAccess: true }
+      : { ...asChild, githubUserTokenScope: scope },
+    userToken,
+    client,
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a derived credential's record with the mark that GitHub refused to renew it, or with that mark gone once it renews. The mark is what the owner is shown; the scope that was refused stays, so a repaired account renews it again. */
+export function refusalMarked(
+  entry: DerivedCredential,
+  refusedAt: number | null,
+): DerivedCredential {
+  const inputs = { ...entry.inputs };
+  delete inputs.refusedAt;
+  return {
+    ...entry,
+    inputs:
+      refusedAt === null ? inputs : { ...inputs, refusedAt: String(refusedAt) },
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: after a sign-in's user token changes, every grant token recorded with the sign-in gets a token from the new one, under the sign-in's refresh lock. A token GitHub fails to give is logged and the others are still renewed; one GitHub refuses is marked on its record, for the owner to see, and one that failed for another reason keeps its record as it was. It answers the earliest expiry and the records to write back. */
+export async function rederiveGitHubGrantTokens(
+  deps: Pick<ChildTokenDeps, "secretStore" | "githubAppEngine">,
+  parent: Connection,
+  userToken: UserToken,
+  client: OAuthClient,
+): Promise<{ expiresAt: number | undefined; derived?: DerivedCredential[] }> {
+  if (parent.auth.kind !== "oauth" || !parent.auth.derived?.length)
+    return { expiresAt: userToken.expiresAt };
+  const auth = parent.auth;
+  let earliest = userToken.expiresAt;
+  const derived: DerivedCredential[] = [];
+  for (const entry of auth.derived ?? []) {
+    try {
+      const next = await grantUserToken(
+        deps,
+        parent,
+        auth,
+        grantTokenScopeOf(entry),
+        userToken,
+        client,
+      );
+      await deps.secretStore.putFields(entry.valueRef, {
+        [entry.valueRef.field]: next.accessToken,
+        ...buildConnectionSdsFields(parent.contributions, next.accessToken),
+      });
+      earliest = earliestExpiry(earliest, next.expiresAt);
+      derived.push(refusalMarked(entry, null));
+    } catch (err) {
+      const refused = isRefusal(err, parent);
+      derived.push(
+        refused ? refusalMarked(entry, Math.floor(Date.now() / 1000)) : entry,
+      );
+      securityLog("warn", "connection.grant_token_failed", {
+        category: "credential",
+        actor: "system:oauth-refresh",
+        actorKind: "system",
+        target: parent.id,
+        result: "failure",
+        ...(refused ? { decision: "expired" } : {}),
+        detail: {
+          key: entry.key,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+    }
+  }
+  return { expiresAt: earliest, derived };
 }

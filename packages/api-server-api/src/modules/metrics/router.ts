@@ -1,7 +1,7 @@
 import { t } from "../../trpc.js";
 import {
   checkAgentBinding,
-  readAgentProcedure,
+  readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
   metricsOverviewInputSchema,
@@ -9,13 +9,13 @@ import {
 } from "./schemas.js";
 
 export const metricsRouter = t.router({
-  overview: readAgentProcedure
+  overview: readBoundAgentProcedure
     .input(metricsOverviewInputSchema)
     .query(({ ctx, input }) => {
       if (input.agentId) checkAgentBinding(ctx, input.agentId);
       return ctx.metrics.overview(input);
     }),
-  spendBreakdown: readAgentProcedure
+  spendBreakdown: readBoundAgentProcedure
     .input(metricsSpendBreakdownInputSchema)
     .query(({ ctx, input }) => {
       if (input.agentId) checkAgentBinding(ctx, input.agentId);

@@ -94,7 +94,7 @@ export function createAssistantsService(deps: {
         assistantName: deps.assistantName,
         brandName: deps.brandName,
       }),
-      ...(dam !== null ? { connectionIds: [dam] } : {}),
+      ...(dam !== null ? { connectionIds: [dam], platformAsOwner: true } : {}),
     });
   };
 

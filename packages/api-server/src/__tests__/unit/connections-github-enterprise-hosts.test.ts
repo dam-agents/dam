@@ -625,6 +625,37 @@ describe("moving a GitHub Enterprise sign-in to another host", () => {
     );
   });
 
+  // TEST_SCENARIO: a sign-in an agent holds has a grant token in a derived Secret. A move to another host drops that token like the sign-in's own and points the Secret's injection at the new host, so the old host's token is not sent to the new one and nothing is injected on the old host.
+  it("drops a grant token and repoints its Secret", async () => {
+    const signIn = signInOn(OLD);
+    if (signIn.auth.kind !== "oauth") throw new Error("not a sign-in");
+    signIn.auth = {
+      ...signIn.auth,
+      derived: [
+        {
+          key: "github-full",
+          valueRef: { storeId: "test", path: "secret-grant", field: "value" },
+          inputs: { scope: "full" },
+        },
+      ],
+    };
+    const { svc, secrets } = harness([signIn]);
+    secrets.set("secret-grant", {
+      fields: { value: "ghu_old" },
+      annotations: {},
+      labels: {},
+      purpose: "connection:github-enterprise",
+    });
+    await svc.moveToHost({ id: "conn-signin", host: NEW });
+
+    const grant = secrets.get("secret-grant")!;
+    expect(grant.fields.value).toBe("");
+    expect(JSON.stringify(grant.fields)).not.toContain("ghu_old");
+    expect(Object.keys(grant.fields)).toContain(sdsFileKeyForHost(NEW));
+    expect(Object.keys(grant.fields)).not.toContain(sdsFileKeyForHost(OLD));
+    expect(grant.labels?.["agent-platform.ai/derived-key"]).toBe("github-full");
+  });
+
   // TEST_SCENARIO: a sign-in stored with its host in other letter case is already on that host; moving it there must not rewrite its credential or drop its token.
   it("leaves a sign-in alone when it is already on the host in other case", async () => {
     const signIn = signInOn(NEW);

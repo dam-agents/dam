@@ -1209,15 +1209,36 @@
     {
       "idx": 172,
       "version": "7",
-      "when": 1796056830490,
-      "tag": "0172_ui_events",
+      "when": 1796115435827,
+      "tag": "0172_grant_scope",
       "breakpoints": true
     },
     {
       "idx": 173,
       "version": "7",
-      "when": 1796056832238,
-      "tag": "0173_ui_events_views",
+      "when": 1796115439319,
+      "tag": "0173_agent_connection_grants_derived_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1796115497065,
+      "tag": "0174_api_key_belongs_to_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1796315959100,
+      "tag": "0175_ui_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1796315960892,
+      "tag": "0176_ui_events_views",
       "breakpoints": true
     }
   ]

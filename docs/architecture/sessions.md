@@ -35,9 +35,9 @@ A model never changes in the middle of a turn.
 
 ### The Session log
 
-Each Session is an append-only log in the runtime's memory.
+Each Session is an append-only log, the **Session Transcript**, held in memory over the Session's **Replay Log** file.
 New entries fan out to every engaged connection.
-A load can ask for the newest tail only, so opening a long Session costs the same however long it grew.
+A load reads the newest tail, and older pages reach the first message ([session-loading](session-loading.md)).
 
 An image may declare a **session-history provider**, which fills the log from the harness's own store with no harness process running.
 It may also declare a **session-cut provider**, which cuts a stored conversation in place.
@@ -73,6 +73,7 @@ A prompt never waits for a reader, so an accepted prompt runs, and its answer la
 A harness that can **steer** takes a prompt into the turn it is running.
 The steer waits for a **steer point**, right after the agent's tool calls finish, so no reply is cut off.
 Prompts waiting together go as one batch, and a turn that ends first starts them as the next turn.
+A steer keeps its prompts in the queue as **steering**, and nobody can change them.
 A harness steers either **natively** or by **interrupt and continue**.
 The second cancels the turn at a steer point and sends the messages as a continued prompt, still one turn to every client.
 Scheduled fires, Invocation outcomes and CLI runs always queue.

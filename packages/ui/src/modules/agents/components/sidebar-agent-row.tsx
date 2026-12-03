@@ -31,9 +31,9 @@ interface Props {
 }
 
 const ACTIONS_PADDING = {
-  shown: "pr-[60px]",
+  shown: "pr-[34px]",
   revealed:
-    "group-hover/agent:pr-[60px] group-focus-within/agent:pr-[60px] group-has-[[data-state=open]]/agent:pr-[60px]",
+    "group-hover/agent:pr-[34px] group-focus-within/agent:pr-[34px] group-has-[[data-state=open]]/agent:pr-[34px]",
 } as const;
 
 const HOVER_REVEAL =

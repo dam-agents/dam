@@ -80,6 +80,19 @@ function parse(data: Buffer | string): unknown {
   }
 }
 
+function historyOf(frame: unknown): { source: string; readMs: number } | null {
+  const history = (
+    frame as {
+      result?: { _meta?: { platform?: { history?: unknown } } };
+    } | null
+  )?.result?._meta?.platform?.history as
+    { source?: unknown; readMs?: unknown } | undefined;
+  return typeof history?.source === "string" &&
+    typeof history.readMs === "number"
+    ? { source: history.source, readMs: history.readMs }
+    : null;
+}
+
 export interface RequestSpans {
   sent(data: Buffer | string, queuedMs: number): void;
   answered(data: Buffer | string): void;
@@ -95,7 +108,9 @@ export interface RequestSpans {
  * waited for the hold first is an attribute, and the span links to that
  * hold. Only small text frames are read for a request, and the agent's
  * frames only while one is open. An answer is told by its head alone, the id and whether
- * it is a result or an error, so a large answer is never parsed here. A
+ * it is a result or an error, so a large answer is never parsed here; an
+ * answer small enough to read also gives the span where the agent read the
+ * history from and how long that took, as the load reports it. A
  * socket that closes first ends its open spans as unanswered.
  */
 export function createRequestSpans(
@@ -148,6 +163,13 @@ export function createRequestSpans(
       const entry = pending.get(id);
       if (!entry) return;
       pending.delete(id);
+      if (data.length <= MAX_WATCHED_FRAME_BYTES) {
+        const history = historyOf(parse(data));
+        if (history) {
+          entry.span.setAttribute("platform.history.source", history.source);
+          entry.span.setAttribute("platform.history.read_ms", history.readMs);
+        }
+      }
       finish(entry, answer[2] === "error" ? "error" : "ok");
     },
     close() {

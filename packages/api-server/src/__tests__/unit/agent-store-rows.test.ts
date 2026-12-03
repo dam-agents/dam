@@ -64,6 +64,7 @@ const stored: KubeObject = {
     imagePullSecretRef: "registry-pull",
     l7Hosts: ["*.example.test", "api.example.test"],
     grantedConnectionIds: ["conn-1", "conn-2"],
+    derivedCredentials: [{ connectionId: "conn-2", key: "agent-agent-abc" }],
   },
   status: {
     observedGeneration: 12,
@@ -83,7 +84,7 @@ const stored: KubeObject = {
 };
 
 describe("an Agent crossing to rows and back", () => {
-  // TEST_SCENARIO: The api-server's readers, its tRPC contracts and the UI read one Agent; after the switch they must read the same one from rows. Every field a reader decides from has to survive both directions, including the ones only the controller writes.
+  // TEST_SCENARIO: The api-server's readers, its tRPC contracts and the UI read one Agent; after the switch they must read the same one from rows. Every field a reader decides from has to survive both directions, including the ones only the controller writes. The grant that has a derived credential of its own keeps it, because an Environment created from the Agent decides from it which grants it may take.
   it("keeps everything a reader decides from", () => {
     const mapped = rowsFromResource(stored, DEFAULTS, SWITCHED_AT);
     expect(mapped.refusal).toBeUndefined();
@@ -124,6 +125,7 @@ describe("an Agent crossing to rows and back", () => {
       imagePullSecretRef: "registry-pull",
       l7Hosts: ["*.example.test", "api.example.test"],
       grantedConnectionIds: ["conn-1", "conn-2"],
+      derivedCredentials: [{ connectionId: "conn-2", key: "agent-agent-abc" }],
     });
     expect(rebuilt.starterKitSeed).toEqual(before.starterKitSeed);
     expect(rebuilt.kitUpdatePending?.targetCommit).toBe(

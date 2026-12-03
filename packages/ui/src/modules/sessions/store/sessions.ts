@@ -28,6 +28,7 @@ import { acpSessionsKeys } from "../api/keys.js";
 import { removeSessionFromCache } from "../api/queries.js";
 import { draftKey, EMPTY_DRAFT, type SessionDraft } from "../lib/draft-key.js";
 import { draftWriter, loadDraftSnapshot } from "../lib/draft-snapshot.js";
+import { sessionCache } from "../lib/session-cache.js";
 import type { SkillCommand } from "../lib/skill-commands.js";
 import type { TerminalLaunch } from "../lib/terminal-launch.js";
 import {
@@ -92,6 +93,7 @@ export interface SessionsSlice {
   harnessForks: boolean;
   sessionSteering: SessionSteering | null;
   rewriting: Rewriting | null;
+  historyReloadRequest: { sessionId: string; seq: number } | null;
   rewritePending: PendingRewrite | null;
   nextSessionPair: Record<string, SessionPair>;
   nextTerminalLaunch: Record<string, TerminalLaunch | null>;
@@ -132,6 +134,7 @@ export interface SessionsSlice {
   setHarnessForks: (forks: boolean) => void;
   setSessionSteering: (steering: SessionSteering | null) => void;
   setRewriting: (rewriting: Rewriting | null) => void;
+  requestHistoryReload: (sessionId: string) => void;
   setRewritePending: (pending: PendingRewrite | null) => void;
   addRunStart: (at: string) => void;
   setNextSessionPair: (agentId: string, pair: SessionPair) => void;
@@ -215,6 +218,7 @@ export const createSessionsSlice: StateCreator<
       queryKey: acpSessionsKeys.agent(agentId),
     });
     removeSessionFromCache(agentId, sessionId);
+    sessionCache.forget(agentId, sessionId);
     get().clearDraft(draftKey(agentId, sessionId));
     queryClient.invalidateQueries({
       queryKey: acpSessionsKeys.agent(agentId),
@@ -232,6 +236,7 @@ export const createSessionsSlice: StateCreator<
     harnessForks: false,
     sessionSteering: null,
     rewriting: null,
+    historyReloadRequest: null,
     rewritePending: null,
     nextSessionPair: {},
     nextTerminalLaunch: {},
@@ -313,6 +318,13 @@ export const createSessionsSlice: StateCreator<
     setHarnessForks: (forks) => set({ harnessForks: forks }),
     setSessionSteering: (steering) => set({ sessionSteering: steering }),
     setRewriting: (rewriting) => set({ rewriting }),
+    requestHistoryReload: (sessionId) =>
+      set((state) => ({
+        historyReloadRequest: {
+          sessionId,
+          seq: (state.historyReloadRequest?.seq ?? 0) + 1,
+        },
+      })),
     setRewritePending: (pending) => set({ rewritePending: pending }),
     setNextSessionPair: (agentId, pair) =>
       set((state) => ({

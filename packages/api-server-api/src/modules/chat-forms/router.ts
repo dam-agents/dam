@@ -4,7 +4,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
   chatFormPreferencesGetInputSchema,
@@ -12,7 +12,7 @@ import {
 } from "./preferences.js";
 
 export const chatFormsRouter = t.router({
-  preferences: readAgentProcedure
+  preferences: readBoundAgentProcedure
     .input(chatFormPreferencesGetInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {

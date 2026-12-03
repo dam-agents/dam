@@ -1,4 +1,5 @@
 import { avatarSchema, starterKitScheduleOverrideSchema } from "api-server-api";
+import { grantScopeSchema } from "api-server-api";
 import { useCallback, useEffect, useState } from "react";
 import { match } from "ts-pattern";
 import { z } from "zod";
@@ -13,6 +14,11 @@ const setupFormSchema = z.object({
   name: z.string(),
   avatar: avatarSchema.nullable().default(null).catch(null),
   connectionIds: z.array(z.string()).default([]),
+  /* UNIT_BOUNDARY_DESCRIPTION: what the new Agent reaches through each GitHub sign-in or installation chosen for it, by Connection id: a scope, or null for full access, named on purpose. It is kept with the form, so a sign-in that leaves the page and comes back loses no choice; an account with no entry here was never given a choice and is not granted. */
+  connectionScopes: z
+    .record(z.string(), grantScopeSchema.nullable())
+    .default({})
+    .catch({}),
   slackChannelIds: z.array(z.string()).default([]),
   skippedSchedules: z.array(z.string()).default([]),
   scheduleOverrides: z.array(starterKitScheduleOverrideSchema).default([]),
@@ -96,11 +102,14 @@ export function useSetupForm(
   const toggleConnection = useCallback(
     (id: string, granted: boolean) => {
       setForm((prev) => {
+        const connectionScopes = { ...prev.connectionScopes };
+        if (!granted) delete connectionScopes[id];
         const next = {
           ...prev,
           connectionIds: granted
             ? [...new Set([...prev.connectionIds, id])]
             : prev.connectionIds.filter((x) => x !== id),
+          connectionScopes,
         };
         save(key, next);
         return next;

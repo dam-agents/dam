@@ -99,40 +99,47 @@ func runnerRollWidth(spec config.VMRunnerSpec, total int) int {
 
 // UNIT_BOUNDARY_DESCRIPTION: a runner's machines are its processes, so every change to its pod reboots every machine the owner has. Applied as it is rendered, one runner image bump or one controller release that renders the pod differently would reboot every vm machine in the install at the same moment. So a runner is created at once, and left alone while what it would be rendered as is what it was, but a changed pod waits for a free place in the roll: at most the roll's width (`rollout.maxConcurrent`, or `rollout.maxConcurrentPercent` of the install's runners) are mid-roll at once, and a runner stays mid-roll until its new pod is ready and every machine that was ready before the roll is ready again. The rendered spec is hashed onto the Deployment, because the stored spec carries the API server's defaults and never equals the rendered one. A new runner image alone is not a changed pod (runnerRollSpec): the pod's loader takes it in place, and the pod rolls only for a release its loader can never take.
 // UNIT_BOUNDARY_DESCRIPTION: a reconcile reads the Deployment from the cache first. A cache that is behind sends a create for a Deployment that exists or an update from an old resourceVersion, and the API server refuses both, so the roll is then decided again from a live read. The rollout sweep, the one caller that never creates, reads live: it first runs before the caches sync, and a runner it cannot see is skipped until the next sweep.
-func (r *AgentReconciler) rollRunnerDeployment(ctx context.Context, owner string, dep *appsv1.Deployment, create bool) error {
-	err := r.rollRunnerDeploymentFrom(ctx, owner, dep, create, create)
+// UNIT_BOUNDARY_DESCRIPTION: it answers whether it wrote the pod of a runner that was scaled to zero, which is no roll: there was nothing to reboot, so the rendered pod is written at once, and the caller has nothing left to hand off.
+func (r *AgentReconciler) rollRunnerDeployment(ctx context.Context, owner string, dep *appsv1.Deployment, create bool, up *runnerDemand) (woke bool, err error) {
+	woke, err = r.rollRunnerDeploymentFrom(ctx, owner, dep, create, create, up)
 	if r.runnerDeploys != nil && (k8serrors.IsConflict(err) || k8serrors.IsAlreadyExists(err)) {
-		err = r.rollRunnerDeploymentFrom(ctx, owner, dep, create, false)
+		woke, err = r.rollRunnerDeploymentFrom(ctx, owner, dep, create, false, up)
 	}
-	return err
+	return woke, err
 }
 
-func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner string, dep *appsv1.Deployment, create, fromCache bool) error {
+func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner string, dep *appsv1.Deployment, create, fromCache bool, up *runnerDemand) (bool, error) {
 	hash, err := runnerTemplateHash(runnerRollSpec(dep.Spec))
 	if err != nil {
-		return err
+		return false, err
 	}
 	cli := r.client.AppsV1().Deployments(dep.Namespace)
 	existing, err := r.runnerDeployment(ctx, dep.Name, fromCache)
 	if k8serrors.IsNotFound(err) {
 		if !create {
-			return nil
+			return false, nil
 		}
 		dep.Annotations = map[string]string{annRunnerTemplate: hash}
 		_, err = cli.Create(ctx, dep, metav1.CreateOptions{})
-		return err
+		return false, err
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if existing.DeletionTimestamp != nil {
-		return errRunnerTerminating
+		return false, errRunnerTerminating
+	}
+	if runnerScaledDown(existing) {
+		if up == nil {
+			return false, nil
+		}
+		return true, r.startRunnerFromZero(ctx, owner, dep, existing, hash, *up)
 	}
 	if stored := existing.Annotations[annRunnerTemplate]; stored != "" && stored != hash && slices.Contains(legacyRunnerTemplateHashes(dep.Spec, existing.Spec), stored) {
 		existing.Annotations[annRunnerTemplate] = hash
 		updated, err := cli.Update(ctx, existing, metav1.UpdateOptions{})
 		if err != nil {
-			return err
+			return false, err
 		}
 		if r.runnerDeploys != nil {
 			r.runnerDeploys.Mutation(updated)
@@ -146,7 +153,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 		forRelease, reboots = r.runnerNeedsPodForRelease(ctx, owner, existing)
 	}
 	if unchanged && !forRelease {
-		return r.repairRunnerDeploymentMeta(ctx, owner, existing, dep)
+		return false, r.repairRunnerDeploymentMeta(ctx, owner, existing, dep)
 	}
 
 	const waiting = "vm runner: the pod changed, waiting for other runners to finish rolling"
@@ -157,18 +164,18 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 		if !free {
 			r.forgetRunnerCacheOutage(ctx, existing)
 		}
-		return err
+		return false, err
 	}
 	ready := r.readyMachines(ctx, owner)
 	interrupted, waits, over := r.runnerRollWaitsForIdle(ctx, owner, existing, reboots, ready)
 	if waits {
-		return nil
+		return false, nil
 	}
 	r.runnerRollMu.Lock()
 	defer r.runnerRollMu.Unlock()
 	rolling, free, err := r.runnerRollPlace(ctx, owner, dep.Name, waiting, true)
 	if err != nil || !free {
-		return err
+		return false, err
 	}
 	dep.Annotations = map[string]string{}
 	for k, v := range existing.Annotations {
@@ -189,7 +196,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	dep.ResourceVersion, dep.Status = existing.ResourceVersion, existing.Status
 	updated, err := cli.Update(ctx, dep, metav1.UpdateOptions{})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if r.runnerDeploys != nil {
 		r.runnerDeploys.Mutation(updated)
@@ -208,6 +215,43 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	if reboots && len(interrupted) > 0 {
 		slog.Warn("vm runner: the roll ended the turns of the owner's busy agents, as the release reboots the machines booted before it", "owner", owner, "release", r.config.VM.Runner.Image, "busy", interrupted)
 	}
+	return false, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a runner that was scaled to zero has no pod to reboot, so the next start writes the pod the controller renders now, at once and outside the roll's width: the machines it will boot are not running, so no turn is ended and no owner waits for a place. The annotations of a roll, a hand-off or a scale-down describe a pod that no longer exists and are dropped; the rest of the Deployment's own state stays. The node it last ran on is preferred and the pod is sized for the demand, so the wake neither pulls the image cache again nor waits for a resize. Writing the rendered image also means the new pod boots the configured release, which is why no hand-off follows it.
+func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string, rendered, existing *appsv1.Deployment, hash string, up runnerDemand) error {
+	retired, err := r.runnerPods(ctx, owner, false)
+	if err != nil {
+		return fmt.Errorf("listing the pods a scaled-down runner may still have: %w", err)
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a conflict retries the roll with the rendered Deployment, which it hashes again, so the size and node written here go on a copy.
+	dep := rendered.DeepCopy()
+	dep.Annotations = map[string]string{}
+	for k, v := range existing.Annotations {
+		dep.Annotations[k] = v
+	}
+	for _, ann := range []string{annRunnerAwaiting, annRunnerStalled, annRunnerBusy, annRunnerCacheDown, annRunnerRelease, annRunnerReleaseNamedAt, annRunnerHandoffAt, annRunnerHandoffAwaiting, annRunnerHandoffStalled, annRunnerRolledAt, annRunnerScaledDownAt} {
+		delete(dep.Annotations, ann)
+	}
+	dep.Annotations[annRunnerTemplate] = hash
+	dep.Spec.Replicas = new(int32(1))
+	dep.ResourceVersion, dep.Status = existing.ResourceVersion, existing.Status
+	if dep.Spec.Template.Annotations == nil {
+		dep.Spec.Template.Annotations = map[string]string{}
+	}
+	dep.Spec.Template.Annotations[annRunnerStartedAt] = time.Now().UTC().Format(time.RFC3339Nano)
+	r.presizeRunnerTemplate(dep, up)
+	preferRunnerNode(dep, existing.Annotations[annRunnerLastNode])
+	updated, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, dep, metav1.UpdateOptions{})
+	if err != nil {
+		return err
+	}
+	if r.runnerDeploys != nil {
+		r.runnerDeploys.Mutation(updated)
+	}
+	r.resetRunnerRollView()
+	r.fenceRetiredRunnerPods(owner, updated.UID, retired)
+	slog.Info("vm runner: scaling the owner's runner up from zero", "owner", owner, "node", existing.Annotations[annRunnerLastNode], "machines", up.memoryMiB)
 	return nil
 }
 
@@ -736,14 +780,19 @@ func (r *AgentReconciler) runnerRollPlace(ctx context.Context, owner, name, wait
 		return nil, false, err
 	}
 	limit := runnerRollWidth(r.config.VM.Runner, total)
-	if inPlace && slices.Contains(rolling, name) {
-		return rolling, true, nil
-	}
 	others := slices.DeleteFunc(slices.Clone(rolling), func(n string) bool { return n == name })
-	if len(others) >= limit {
-		slog.Info(waiting, "owner", owner, "rolling", others, "width", limit)
+	if !(inPlace && slices.Contains(rolling, name)) && len(others) >= limit {
+		// UNIT_BOUNDARY_DESCRIPTION: a runner waiting for a place finds none on every turn until one frees, which across a fleet rolling one runner at a time is hundreds of lines a minute, so a wait is logged once, when it starts, and again only after the runner has had a place or waits for the other kind of change.
+		if r.runnerRollWaitLogged[name] != waiting {
+			slog.Info(waiting, "owner", owner, "rolling", others, "width", limit)
+			if r.runnerRollWaitLogged == nil {
+				r.runnerRollWaitLogged = map[string]string{}
+			}
+			r.runnerRollWaitLogged[name] = waiting
+		}
 		return rolling, false, nil
 	}
+	delete(r.runnerRollWaitLogged, name)
 	return rolling, true, nil
 }
 
@@ -936,7 +985,7 @@ func (r *AgentReconciler) ReconcileRunnerRollout(ctx context.Context) {
 			for owner := range turns {
 				lock := r.ownerLock(owner)
 				lock.Lock()
-				err := r.applyRunnerDeployment(ctx, owner, refs, false)
+				err := r.applyRunnerDeployment(ctx, owner, refs, false, nil)
 				lock.Unlock()
 				if err != nil && !errors.Is(err, errRunnerTerminating) {
 					slog.Warn("vm runner rollout: applying a runner failed", "owner", owner, "error", err)

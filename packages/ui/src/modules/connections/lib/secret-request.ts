@@ -132,7 +132,7 @@ export function secretRequestUsedBy(
 ): { label: string; text: string } {
   if (view.action === "update")
     return {
-      label: view.isParent ? "Used by (through its connections)" : "Used by",
+      label: "Used by",
       text:
         view.grantedAgents.length > 0
           ? view.grantedAgents.map((a) => a.name).join(", ")
@@ -141,7 +141,7 @@ export function secretRequestUsedBy(
   if (savesParentOnly(view))
     return {
       label: "Used by",
-      text: "no agent until you make a connection from it",
+      text: "no agent until you give it to one",
     };
   return {
     label: "Used by",
@@ -155,5 +155,5 @@ export function grantFailedCopy(view: SubjectView): string {
   if (!savesParentOnly(view))
     return "The agent that asked for it did not get it. Grant the connection in the agent's Connections section.";
   const noun = parentNoun(view);
-  return `The agent that asked for it did not get it: an agent never holds a ${noun} itself. Make a connection from the ${noun} on the Connections page, then add that connection to the agent.`;
+  return `The agent that asked for it did not get it. Give the ${noun} to the agent in its Connections section, and choose what it reaches.`;
 }

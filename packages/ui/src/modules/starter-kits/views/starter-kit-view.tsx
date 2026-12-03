@@ -2,7 +2,9 @@ import { ArrowLeft, Gift, Launch, WarningAlt } from "@carbon/icons-react";
 import {
   ChannelType,
   type ConnectionTemplateView,
+  type ConnectionView,
   formatEgressRuleInline,
+  type GrantScope,
   LINKED_KIT_CATALOG,
   requirementAccepts,
   type StarterKitView,
@@ -35,7 +37,7 @@ import {
 } from "../../connections/api/queries.js";
 import { ConnectionCatalogModal } from "../../connections/components/connection-catalog-modal.js";
 import { ConnectionIcon } from "../../connections/components/connection-icon.js";
-import { SignedInParentDialog } from "../../connections/components/signed-in-parent-dialog.js";
+import { GrantGithubScopeDialog } from "../../connections/components/grant-github-scope-dialog.js";
 import { isGrantable } from "../../connections/lib/connection-hierarchy.js";
 import { useUnlockedAvatars } from "../../getting-started/hooks/use-unlocked-avatars.js";
 import { routeToPath } from "../../platform/lib/routes.js";
@@ -385,9 +387,29 @@ function KitDetail({
     () => new Map((templates.data ?? []).map((t) => [t.id, t])),
     [templates.data],
   );
+  /* UNIT_BOUNDARY_DESCRIPTION: what the setup may hold: every Connection that is added as it is, and a GitHub sign-in or installation only once the owner chose what the new Agent reaches through it. An account with no such choice is left out, also of the Agent the setup creates, so it is never granted without one. */
   const owned = useMemo(
-    () => (connections.data ?? []).filter(isGrantable),
-    [connections.data],
+    () =>
+      (connections.data ?? []).filter(
+        (c) => isGrantable(c) || c.id in form.connectionScopes,
+      ),
+    [connections.data, form.connectionScopes],
+  );
+  const chooseScope = useMemo(
+    () => ({
+      agentName: form.name.trim() || "the new agent",
+      onChoose: (connection: ConnectionView, scope: GrantScope | null) =>
+        update({
+          connectionScopes: {
+            ...form.connectionScopes,
+            [connection.id]: scope,
+          },
+        }),
+    }),
+    [form.name, form.connectionScopes, update],
+  );
+  const signedInAccount = (connections.data ?? []).find(
+    (c) => c.id === signedInParentId && c.isParent,
   );
   const grantedIds = useMemo(
     () => new Set(form.connectionIds),
@@ -435,8 +457,17 @@ function KitDetail({
   const create = async () => {
     if (!canCreate) return;
     try {
+      const input = buildStarterKitApplyInput(kit, form, owned, templateById);
+      const chosen = new Set(owned.map((c) => c.id));
+      const scopes = Object.fromEntries(
+        Object.entries(form.connectionScopes).flatMap(([id, scope]) =>
+          scope !== null && chosen.has(id) ? [[id, scope] as const] : [],
+        ),
+      );
       const result = await apply.mutateAsync({
-        ...buildStarterKitApplyInput(kit, form, owned, templateById),
+        ...input,
+        connectionIds: input.connectionIds.filter((id) => chosen.has(id)),
+        ...(Object.keys(scopes).length > 0 ? { connectionScopes: scopes } : {}),
         avatar,
       });
       reset();
@@ -769,18 +800,21 @@ function KitDetail({
             onRevoke: (ids) => {
               for (const id of ids) toggleConnection(id, false);
             },
+            chooseScope,
           }}
           oauthReturnView={returnPath}
         />
       )}
-      {signedInParentId && (
-        <SignedInParentDialog
-          connectionId={signedInParentId}
-          onClose={clearSignedIn}
-          onCreated={(id) => {
-            clearSignedIn();
-            toggleConnection(id, true);
+      {signedInAccount && (
+        <GrantGithubScopeDialog
+          agent={{ id: "", name: chooseScope.agentName }}
+          connection={signedInAccount}
+          onGrantFull={() => {}}
+          onChoose={(scope) => {
+            toggleConnection(signedInAccount.id, true);
+            chooseScope.onChoose(signedInAccount, scope);
           }}
+          onClose={clearSignedIn}
         />
       )}
     </div>

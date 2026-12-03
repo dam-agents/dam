@@ -6,7 +6,11 @@ import { contentDisposition } from "../../core/content-disposition.js";
 import { downloadFileName } from "./domain/artifact-kind.js";
 import { stagingKey } from "./domain/storage-key.js";
 import { parseVersion } from "./viewer/authorize.js";
-import type { ArtifactLibraryServiceImpl } from "./services/artifact-library-service.js";
+import {
+  artifactScopeOf,
+  type ArtifactLibraryServiceImpl,
+  type ArtifactScope,
+} from "./services/artifact-library-service.js";
 import type { ApiVariables } from "../../core/http-context.js";
 
 const tooLargeBody = (maxBytes: number) => ({
@@ -18,6 +22,7 @@ export interface ArtifactLibraryRoutesDeps {
   artifactLibraryFor: (
     owner: string,
     surface: string,
+    opts?: { scope?: ArtifactScope },
   ) => ArtifactLibraryServiceImpl;
   artifacts: ArtifactService;
 }
@@ -81,8 +86,9 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
         },
       );
 
+    const scope = artifactScopeOf(user.agentIds);
     const ref = await deps
-      .artifactLibraryFor(user.sub, c.get("surface"))
+      .artifactLibraryFor(user.sub, c.get("surface"), scope ? { scope } : {})
       .resolveContentRef(id, parseVersion(c.req.query("v")));
     if (!ref) {
       audit("failure", {}, "artifact or version not found");

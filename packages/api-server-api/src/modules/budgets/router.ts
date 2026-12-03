@@ -1,7 +1,7 @@
 import { t } from "../../trpc.js";
 import {
   operatorProcedure,
-  readAgentProcedure,
+  readOwnerProcedure,
 } from "../../auth-procedures.js";
 import {
   userBudgetRemoveInputSchema,
@@ -10,7 +10,7 @@ import {
 } from "./schemas.js";
 
 export const budgetsRouter = t.router({
-  reserved: readAgentProcedure.query(({ ctx }) => ctx.budgets.reserved()),
+  reserved: readOwnerProcedure.query(({ ctx }) => ctx.budgets.reserved()),
 
   users: t.router({
     list: operatorProcedure

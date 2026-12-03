@@ -6,7 +6,7 @@ import {
   Download,
   Edit,
   FolderMoveTo,
-  Popup,
+  Launch,
   RequestQuote,
   TrashCan,
   View,
@@ -82,7 +82,7 @@ export function ArtifactBarActions({
             target="_blank"
             rel="noopener noreferrer"
           >
-            <Popup size={16} />
+            <Launch size={16} />
           </a>
         </Button>
       )}

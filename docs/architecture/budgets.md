@@ -52,7 +52,7 @@ Kubernetes offers no per-user primitive for this, since all agents share one nam
 
 The controller reconciles all of one owner's agents on the same worker, one at a time.
 So two starts of the same owner never race for the same room.
-Different owners reconcile in parallel, and a change a person waits for goes ahead of background re-checks.
+Different owners reconcile in parallel, and a change a person waits for goes ahead of background re-checks, even across a controller restart.
 
 When the runner refuses a start for the owner's memory, the controller first tries to make room ([below](#reclaiming-room)).
 If it cannot, the Agent is **parked**: its gateway scales to zero and it reads `OverBudget`.

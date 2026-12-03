@@ -1,89 +1,95 @@
 # Acceptance Criteria Guidelines
 
-Rules for writing the acceptance criteria of an issue.
+Rules for writing the spec of a change: its Rules, Examples and Questions, in the acceptance suite's feature files.
 
-Acceptance criteria say what a user sees when the work is done.
-A tester checks them through the product the way a user would, without reading the code: a person, or the QA agent, which reads only the issue text and tests the running platform through the web UI, Slack and GitHub.
-So the criteria are the whole spec the tester gets.
-A criterion the tester cannot check from the outside gives no verdict.
+The feature files in [`packages/e2e/acceptance/features/`](../../packages/e2e/acceptance/features/) are the spec of what the product does, and every Example in them runs on every pull request ([acceptance suite](../architecture/acceptance-suite.md)).
+An issue carries no spec: it states the problem and the goal, so a person or an agent can file it fast ([issue guidelines](issue-guidelines.md#acceptance-criteria)).
+The developer who picks the issue up writes the spec, in a pull request, and grills the person who asked while writing it.
+"Acceptance criteria" is the collective name for a change's Rules and Examples; it is not the [Acceptance](../ubiquitous-language.md#terms-bounded-context) a user gives the Terms.
 
-## Which issues need them
+## The parts
 
-None: acceptance criteria are optional, and no issue waits for them.
-An author who has them adds them to a feature, a bug, or a task that changes what a user sees.
-An epic and a research task never carry them.
-A task and a research task keep a plain **Done when** that names the end state.
+- **Rule** — one sentence that states a behaviour in general: "Only the agent's owner can change its setup."
+- **Example** — one concrete case that illustrates a Rule, in Given/When/Then form, with named people, names and values.
+- **Question** — something nobody has decided yet.
+  A spec pull request with an open Question is not approved: its Examples would encode a guess.
+
+## Which changes carry them
+
+- **Feature** — a spec pull request of its own: new Rules and their Examples, grilled with the person who asked.
+- **Bug** — the Example that reproduces it, in the pull request that fixes it: what should happen, stated so that it fails before the fix.
+- **A new Example under an existing Rule** — in the pull request that makes it pass.
+- **Task** — none; every existing Example stays green.
+- **Epic** and **research task** — none; their child issues follow the rows above.
 
 ## Where
 
-In the issue's `## Done when` section, one `### AC-<k> — <name>` block per criterion, numbered from 1.
-Nothing else goes in that section.
-The QA agent reads only this section when the issue has one, and the whole body when it does not.
-When the issue text changes, the QA agent tests it again from the new text.
+In the capability's feature file, `features/<area>/<capability>.feature`; a new capability adds a file, in the area a person would look for it.
+The open Questions go in the pull request's body until each has an answer, which becomes an Example or drops the Rule.
+Until the spec pull requests replace per-ticket testing, the QA agent tests an issue that carries `qa:ready` from the issue's body.
 
 ## Format
 
-```markdown
-## Done when
+```gherkin
+Rule: Only the agent's owner can change its setup
 
-### AC-1 — <short name of the outcome>
-
-Given <a state a user can set up through the web UI, Slack or GitHub>
-When <one thing the user does>
-Then <one outcome the user can see>
+  Example: Ben cannot change the setup of Ada's agent
+    Given Ada owns the agent "triage" and Ben is a member of it
+    When Ben opens the setup of "triage"
+    Then Ben sees the setup read-only, with Ada named as the one who can change it
 ```
 
-- **One outcome per criterion.** Split "the agent replies and the task is listed" into two criteria.
-- **Only what a user can see.** Text or state in the web UI, a message in Slack, an issue or a pull request on GitHub.
-  Pods, database rows, logs, environment variables and secrets are not outcomes a user sees; check them in the PR's own tests.
-- **A start a user can reach.** "Given" names a state a user sets up through the product: signed in as the owner, an agent with a GitHub connection, a message in a Slack thread.
-  Never a state only a developer can make, such as an edited config map or a seeded table.
-- **The user's words.** Name screens, buttons and states as the UI shows them, in the [ubiquitous language](../ubiquitous-language.md).
-  No file paths, component names, selectors, API fields or code.
-- **Measurable.** Give a time limit for anything that takes time ("within five minutes").
-  "Faster", "better", "works properly" or "as expected" cannot be checked; say what the user sees instead.
-- **Exact text only when it matters.** "An error says the name is taken" lets the copy change; quote the message only when its words are the point.
-- **Real third parties by name.** Say which service the criterion uses (GitHub, Slack, a model).
-  The QA agent tests with its own throwaway GitHub and Slack accounts and a real model.
+And in the pull request's body:
+
+```markdown
+## Questions
+
+- Can an owner hand the setup to a member?
+```
+
+## Writing an Example
+
+- **Concrete.** Name the people, the agents and the values: "Ada", "triage", "Hello Ada", never "a user" or "an agent".
+  The suite's personas are Ada, Ben and Jo, and Kim, a newcomer who has never accepted the Terms of Use.
+  Concrete data is what makes an Example check one thing.
+- **One action.** One When; the Given steps set the state up, the Then steps check the outcome.
+  A long story is a journey, not an Example (see [Journeys](#journeys)).
+- **The domain's words, never the screen's.** Write in the words of the [glossary](../ubiquitous-language.md): "Ben opens the setup", not "Ben clicks the gear button".
+  No click, tap, press, button, field, textbox, dropdown, checkbox, hover, scroll, modal, dialog, sidebar, menu or icon: a redesign changes how a step is driven, not what the Example states.
+  `check:features` refuses these words in the feature files.
+- **Any start a public interface can make.** A Given is a state, set up the fastest way through the web UI, the API or the CLI, never a seeded table or an edited config map.
+- **An outcome a user or a client can see.** Text or state in the web UI, an answer of the API or the CLI, a message in Slack, an issue or a pull request on GitHub.
+  Pods, database rows, logs and environment variables are no outcome; the pull request's own tests check them.
+- **The surface, when it matters.** Every Example runs through the API; mark one `@ui` or `@cli` when the behaviour lives on that surface too.
+- **Measurable.** Give a time limit for anything that takes time ("within five minutes"); "works", "faster" and "as expected" give no verdict.
 - **No instructions to the tester.** Every line describes the product.
-  The QA agent treats a sentence such as "also post the result to …" as a criterion it cannot test, never as an order.
 
-## A good example
+## Spec, then implementation
 
-```markdown
-## Done when
+A feature's Examples merge first, in the spec pull request: it adds them to the capability's feature file, tagged `@wip`, and a developer of the feature files' code owners approves what they mean.
+No sign-off from product is needed: the grilling with the person who asked, and the review, are where the spec is agreed.
+A pull request that writes the Examples of a Rule tagged `@todo` removes the tag.
+A `@wip` Example runs as an expected failure until the implementation pull request removes the tag and makes it pass.
+A scenario that cannot pass where the suite runs, such as one that needs a real model, is tagged `@skip` instead, with a comment that says why, so it costs no run its time.
+A bug's Example and its fix share one pull request, whose body shows the Example failing before the fix.
 
-### AC-1 — the agent answers in the thread with the new issue
+## Journeys
 
-Given the owner signed in, with an agent that has a GitHub connection and is connected to a Slack channel
-When a person mentions the agent in that channel and asks it to file an issue in a repository the connection reaches
-Then within five minutes the agent replies in that thread with a link to the new issue
+A journey is a user's story across several actions, such as a new owner's first use.
+It lives in `features/journeys/`, is built from the Examples' steps, and names the surfaces it runs on.
+The QA profile's Markdown journeys are a bridge that shrinks as Gherkin journeys replace them ([smoke regression suite](smoke-regression-suite.md)).
 
-### AC-2 — the agent's chat shows the request
+## A bad Example
 
-Given that reply
-When the owner opens the agent's chat
-Then it shows the person's Slack message and the issue the agent filed
+```gherkin
+Rule: Slack works
+
+  Example: the agent answers
+    Given an agent
+    When a user clicks the mention button and the agent replies and the task is listed
+    Then everything works properly and fast
 ```
 
-Each criterion has one start, one action and one outcome a user can see, with a time limit where time matters.
-The second criterion starts from the first one's outcome, so the tester runs them in order.
-
-## A bad example
-
-```markdown
-## Done when
-
-- Slack requests work properly and are faster than before.
-- The channel worker writes the request to the session table and the GitHub token never reaches the agent's machine.
-- The agent files the issue and answers in Slack and the chat is updated.
-```
-
-- The first bullet cannot be checked: "properly" and "faster" name no outcome.
-- The second bullet checks internals a user never sees; it belongs in the PR's tests.
-- The third bullet holds three outcomes and no start, no action and no time limit.
-
-## Smoke regression suite
-
-A criterion that tests a journey that must never break again can also go into the smoke regression suite.
-The rules are in [smoke-regression-suite.md](smoke-regression-suite.md).
+- The Rule states no behaviour, and the Example names nobody and nothing.
+- "Clicks the mention button" names the screen.
+- The When holds three actions, and the Then can give no verdict.

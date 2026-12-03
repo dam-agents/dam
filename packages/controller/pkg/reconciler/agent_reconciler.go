@@ -57,6 +57,7 @@ type AgentReconciler struct {
 	runnerEndpoint        func(owner string) string
 	runnerRollMu          sync.Mutex
 	runnerRoll            runnerRollView
+	runnerRollWaitLogged  map[string]string
 	rollViewTTL           time.Duration
 	requeue               func(name string, after time.Duration)
 	lifetime              context.Context
@@ -69,6 +70,8 @@ type AgentReconciler struct {
 	releaseNsOrphanSince  sync.Map
 	agentCache            cache.GenericLister
 	agentCacheSynced      cache.InformerSynced
+	budgetCache           cache.GenericLister
+	budgetCacheSynced     cache.InformerSynced
 	podCache              corelisters.PodLister
 	statefulSets          cache.MutationCache
 	runnerDeploys         cache.MutationCache
@@ -79,6 +82,7 @@ type AgentReconciler struct {
 	vmLive                sync.Map
 	vmAnswers             sync.Map
 	grantHolds            sync.Map
+	waitRaises            sync.Map
 	holdHeld              sync.Map
 	grantProbes           sync.Map
 	noNodeResize          sync.Map
@@ -91,6 +95,7 @@ type AgentReconciler struct {
 	claimNotices          sync.Map
 	runnerCapacity        sync.Map
 	runnerUnavailable     sync.Map
+	runnerWakes           sync.Map
 	nodeLostNotices       sync.Map
 	nodeLostLast          atomic.Int64
 	unavailableLast       atomic.Int64
@@ -149,6 +154,18 @@ func (r *AgentReconciler) WithAgentCache(lister cache.GenericLister) *AgentRecon
 // UNIT_BOUNDARY_DESCRIPTION: a cache that has not listed yet reads as an owner with no agents, and that is a different statement from an owner whose agents are gone: rendering on it drains a serving owner's listeners, and tearing down on it deletes a gateway that still serves. So work the controller starts before the caches are synced asks here first and waits.
 func (r *AgentReconciler) WithAgentCacheSynced(synced cache.InformerSynced) *AgentReconciler {
 	r.agentCacheSynced = synced
+	return r
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the UserBudget cache the memory pass may read from, in the same shape as the
+// UNIT_BOUNDARY_DESCRIPTION: Agent cache. Only the memory pass reads it: a start and a claim are sized live.
+func (r *AgentReconciler) WithBudgetCache(lister cache.GenericLister) *AgentReconciler {
+	r.budgetCache = lister
+	return r
+}
+
+func (r *AgentReconciler) WithBudgetCacheSynced(synced cache.InformerSynced) *AgentReconciler {
+	r.budgetCacheSynced = synced
 	return r
 }
 
@@ -229,6 +246,13 @@ func (r *AgentReconciler) backendHealthy() error {
 // UNIT_BOUNDARY_DESCRIPTION: whether the agent cache can answer at all. A reconciler built without one — the tests — reads agents live, so it can always answer.
 func (r *AgentReconciler) agentCacheReady() bool {
 	return r.agentCache == nil || r.agentCacheSynced == nil || r.agentCacheSynced()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the UserBudget cache may answer a memory pass: only a listed one, since
+// UNIT_BOUNDARY_DESCRIPTION: an unlisted cache says every owner has no budget. A reconciler built without one —
+// UNIT_BOUNDARY_DESCRIPTION: the tests, and every install whose store is the rows — reads the budget live.
+func (r *AgentReconciler) budgetCacheReady() bool {
+	return r.budgetCache != nil && r.budgetCacheSynced != nil && r.budgetCacheSynced()
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a reconcile reads an agent's pods up to three times, and every change to those pods already requeues the agent through the pod informer, so the informer's cache answers instead of the API server. A reconciler built without the cache — the tests — reads them live.
@@ -330,8 +354,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	}
 	agentSpec := &agent.Spec
 
-	credentialSecrets, err := listAgentCredentialSecrets(ctx, r.client, r.config.Namespace, name, owner,
-		agentSpec.GrantedSecretIDs, agentSpec.GrantedConnectionIDs)
+	credentialSecrets, err := listAgentCredentialSecrets(ctx, r.client, r.config.Namespace, name, owner, agentSpec)
 	if err != nil {
 		return r.setError(ctx, name, fmt.Sprintf("listing credential secrets: %v", err))
 	}
@@ -527,6 +550,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		if machineRuns, err = r.pairAwake(ctx, name); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("reading gateway statefulset: %v", err))
 		}
+		// UNIT_BOUNDARY_DESCRIPTION: a gateway kept up for a start waiting for the node is no awake pair once the wake has lapsed: nobody waits for that start, and asking for it here would boot a machine nobody wants the moment the node grants. The pair is taken down before the runner is asked anything, so the machine is asked to stay stopped.
+		if machineRuns && readReason(agent.Status.Conditions, apiv1.ConditionReady) == apiv1.ReasonAwaitingAllocation {
+			if err := scaleAgentPairToZero(ctx, r.client, nil, owner, r.config.Namespace, name); err != nil {
+				return r.setError(ctx, name, fmt.Sprintf("scaling down the pair of a lapsed wake: %v", err))
+			}
+			machineRuns = false
+		}
 		pairAtRest = !machineRuns
 	}
 	machine, runnerReached, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, machineRuns)
@@ -674,7 +704,14 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		timer.mark("readiness")
 		return err
 	}
-	if parked {
+	if machineRuns && !parked {
+		if published, err := r.publishKeptUpReadiness(ctx, agent, owner, machine, runnerReached); published || err != nil {
+			timer.mark("readiness")
+			return err
+		}
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node's grant keeps the gateway a wake started ahead of the runner call: the node grants within seconds, and taking the gateway down would make the wake wait for a second gateway start and the node create its pod twice. Its retries keep the parked order and start no gateway, so none is cycled, and the start it waits for holds nothing to stop. Once the wake's activity has lapsed nobody waits for that start, and the gateway goes down as before, or the pair it keeps awake would start a machine nobody asked for when the grant lands.
+	if parked && (awaitingReason != apiv1.ReasonAwaitingAllocation || !shouldRun(agent.Annotations, idleTimeout, time.Now().UTC())) {
 		if err := scaleAgentPairToZero(ctx, r.client, r.HaltMachine, owner, r.config.Namespace, name); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("scaling down parked agent pair: %v", err))
 		}
@@ -699,6 +736,18 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether the idle checker has yet to hibernate the Agent, read off its gateway, which the checker scales to zero with the machine. A lapsed idle timeout alone must not stop a vm machine, as it never scales a container down: only the checker also asks agent-runtime whether it is busy. A gateway at zero whose machine did not stop, because the runner was unreachable, is stopped here on the next reconcile. It is read live: the checker scales the gateway down and then writes the status that requeues the Agent, and a cache that has not seen the scale yet would start the machine the checker just stopped.
+// UNIT_BOUNDARY_DESCRIPTION: a machine kept up past its idle timeout, until the idle check decides on it, is published as the machine it is: the readiness a start cut short left behind would otherwise read as a boot in progress until the machine stops. The idle check and the reclaim stop a pair under the owner's lock, so the pair is read again under it, and a hibernation that landed since this reconcile read the pair keeps its status.
+func (r *AgentReconciler) publishKeptUpReadiness(ctx context.Context, agent *apiv1.Agent, owner string, machine vmrunner.MachineStatus, runnerReached bool) (bool, error) {
+	lock := r.ownerLock(owner)
+	lock.Lock()
+	defer lock.Unlock()
+	awake, err := r.pairAwake(ctx, agent.Name)
+	if err != nil || !awake {
+		return false, err
+	}
+	return true, r.publishVMReadiness(ctx, agent, machine, runnerReached)
+}
+
 func (r *AgentReconciler) pairAwake(ctx context.Context, name string) (bool, error) {
 	if up, ok, err := r.servedDesiredUp(ctx, name); err != nil || ok {
 		return up, err
@@ -1056,7 +1105,6 @@ func stampRollRev(ss *appsv1.StatefulSet, rollRev string) {
 
 // UNIT_BOUNDARY_DESCRIPTION: writes an agent's or gateway's StatefulSet only when it would change. Every reconcile renders both, and one agent worker serves many owners, so an update that waits holds up the start of every agent behind it on that worker. An update waits for every admission webhook that matches StatefulSets, even when it changes nothing, and a webhook whose service has no ready endpoint can hold it until the webhook's timeout (10-12 s measured). The stored template carries the API server's defaults and never equals the rendered one, so the rendered template and update strategy are hashed onto the StatefulSet, and an unchanged hash with the right replica count sends nothing. The cost: a hand edit to the template stays until the rendered template next changes.
 func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.StatefulSet, running bool) error {
-	hash := templateHash(desired.Spec.Template, desired.Spec.UpdateStrategy)
 	fromCache := r.statefulSets != nil
 	return retry.OnError(retry.DefaultRetry, func(err error) bool {
 		stale := fromCache && (errors.IsAlreadyExists(err) || errors.IsNotFound(err))
@@ -1064,6 +1112,12 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 		return stale || errors.IsConflict(err)
 	}, func() error {
 		existing, err := r.statefulSet(ctx, desired.Name, fromCache)
+		template := desired.Spec.Template
+		// UNIT_BOUNDARY_DESCRIPTION: an awake gateway whose template predates the node spread keeps it: writing the spread would restart its pod, a reconnect for its agent, so it takes the spread when it next sleeps and is written at zero replicas. KNOWN CEILING: an agent that never sleeps keeps its node until another template change restarts its gateway.
+		if err == nil && (existing.Spec.Replicas == nil || *existing.Spec.Replicas > 0) && len(existing.Spec.Template.Spec.TopologySpreadConstraints) == 0 {
+			template.Spec.TopologySpreadConstraints = nil
+		}
+		hash := templateHash(template, desired.Spec.UpdateStrategy)
 		if errors.IsNotFound(err) {
 			replicas := int32(0)
 			if running {
@@ -1079,13 +1133,21 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 		}
 		scaled := !running || (existing.Spec.Replicas != nil && *existing.Spec.Replicas == 1)
 		if scaled && existing.Annotations[annStatefulSetTemplate] == hash {
-			if !r.anchors || len(desired.OwnerReferences) == 0 {
+			// UNIT_BOUNDARY_DESCRIPTION: the revision history limit is outside the template hash, so a sleeping gateway takes it here, written at zero replicas: most gateways would otherwise take it only at their next template change. An awake one is left alone, because a spec write raises the StatefulSet's generation ahead of its observed one, and readiness reads that lag as a gateway not current, which would publish a ready agent as not ready; it takes the limit when it next sleeps. The limit is compared only when rendered, since the API server defaults a nil one to 10 and a nil render would update forever. It is not part of the pod template, so writing it restarts nothing, and the StatefulSet controller never prunes the revisions a rollout or a pod uses.
+			adoptOwner := r.anchors && len(desired.OwnerReferences) > 0 &&
+				!slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID })
+			history := desired.Spec.RevisionHistoryLimit
+			asleep := existing.Spec.Replicas != nil && *existing.Spec.Replicas == 0
+			adoptHistory := history != nil && asleep && (existing.Spec.RevisionHistoryLimit == nil || *existing.Spec.RevisionHistoryLimit != *history)
+			if !adoptOwner && !adoptHistory {
 				return nil
 			}
-			if slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID }) {
-				return nil
+			if adoptOwner {
+				existing.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
 			}
-			existing.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
+			if adoptHistory {
+				existing.Spec.RevisionHistoryLimit = history
+			}
 			updated, err := r.client.AppsV1().StatefulSets(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
 			if err == nil && r.statefulSets != nil {
 				r.statefulSets.Mutation(updated)
@@ -1096,7 +1158,8 @@ func (r *AgentReconciler) applyStatefulSet(ctx context.Context, desired *appsv1.
 			one := int32(1)
 			existing.Spec.Replicas = &one
 		}
-		existing.Spec.Template = desired.Spec.Template
+		existing.Spec.Template = template
+		existing.Spec.RevisionHistoryLimit = desired.Spec.RevisionHistoryLimit
 		existing.Spec.UpdateStrategy = desired.Spec.UpdateStrategy
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, annStatefulSetTemplate, hash)
 		updated, err := r.client.AppsV1().StatefulSets(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})

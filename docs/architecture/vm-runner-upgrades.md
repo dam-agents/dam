@@ -1,6 +1,6 @@
 # VM runner upgrades
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 A change to the [runner](vm-runner.md) reaches owners whose machines are running in one of two ways.
 A **roll** restarts the runner pod, which reboots every machine of that owner.
@@ -14,7 +14,8 @@ Both spread across owners a few at a time, so one broken release cannot stop eve
 
 A runner pod's machines are its processes, so a pod restart reboots them all.
 The controller records a hash of the pod it rendered on each runner and leaves a runner alone while the hash is unchanged.
-The hash leaves out what the controller changes on a running pod in place: the memory and CPU limits and requests, and the PriorityClass.
+The hash leaves out what the controller changes on a running pod in place: the memory and CPU limits and requests.
+It also leaves out the PriorityClass and the topology spread, which a runner takes at its next wake from zero or roll.
 None of those alone rolls a runner.
 A published chart pins the runner image by digest, and a rebuild that changes nothing keeps the digest, so it rolls nothing.
 
@@ -24,6 +25,7 @@ A runner is mid-roll until its new pod is ready and every machine that was ready
 A machine whose Agent no longer asks to run is not waited for, and `settleTimeout` bounds the wait for the rest.
 The idle checker leaves the machines a roll waits on awake, so the roll sees each one come back on the new pod.
 A new owner's runner is created at once, since there is nothing of theirs to protect.
+A runner [scaled to zero](vm-runner-scale-to-zero.md) is not rolled either: its next start renders the pod fresh, on the configured release.
 
 A roll ends the turn an agent is in, so a changed runner first waits for its owner's agents to be idle.
 The controller asks each ready machine whether it is idle, and a machine that does not answer counts as idle.
@@ -63,6 +65,10 @@ A machine's init is therefore always the release that wrote its share.
 The **stager** is a DaemonSet that copies the release the chart's runner image carries into a node directory, `virtualization.runner.releaseHostPath`.
 It is the only writer there, and keeps the newest few releases in the install's own subdirectory.
 Runner pods mount the directory read-only, so an escaped guest cannot replace a release another owner's runner takes next.
+A chart upgrade replaces every stager pod at once.
+The stager runs at the node-critical priority, as the image cache does.
+On a node at its pod limit, its new pod then wins the slot the old one freed.
+If another pod took the slot first, the stager preempts lower-priority pods there, which can be a runner pod.
 
 The loader is the runner pod's entrypoint.
 The controller names a release over the runner's machine API, and the runner passes the name to its loader (steps 1 and 2).

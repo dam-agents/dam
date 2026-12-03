@@ -35,6 +35,7 @@ import {
   type TemplateUpdate,
   type UpgradeAgentError,
   type SessionChoiceSlots,
+  type GrantScope,
   ChannelType,
   isSlackDirectMessageId,
 } from "api-server-api";
@@ -800,8 +801,21 @@ export function createAgentsService(deps: {
     }>;
     applyAfterCreate(
       agentId: string,
-      sel: { connectionIds: string[] },
+      sel: {
+        connectionIds: string[];
+        scopes?: ReadonlyMap<string, GrantScope>;
+        asOwner?: ReadonlySet<string>;
+      },
     ): Promise<void>;
+    /* UNIT_BOUNDARY_DESCRIPTION: how the launching Agent holds these Connections: the scopes of its scoped grants, which a child carries on its own grants, and the Connections it holds with no scope, so a child holds the platform Connection as its owner only when its launcher does. */
+    inherited(
+      parentAgentId: string,
+      connectionIds: readonly string[],
+    ): Promise<{ scopes: Map<string, GrantScope>; asOwner: string[] }>;
+    /* UNIT_BOUNDARY_DESCRIPTION: the owner's platform Connection, made if the owner has none yet, which every new Agent holds as itself; null on an install without one, or when it could not be made. */
+    platformConnection(): Promise<string | null>;
+    /* UNIT_BOUNDARY_DESCRIPTION: which of these Connections are GitHub sign-ins or installations: an Agent's grant of one always names a token made for that grant, never the account's own credential. */
+    accounts(connectionIds: readonly string[]): Promise<string[]>;
     /* UNIT_BOUNDARY_DESCRIPTION: the harnesses of the catalog each of the given model-provider Connections runs, in catalog order; a Connection that is no provider is absent. */
     providerHarnesses(
       connectionIds: readonly string[],
@@ -1818,11 +1832,56 @@ export function createAgentsService(deps: {
           message: "provider validation is unavailable",
         });
       }
+      /* UNIT_BOUNDARY_DESCRIPTION: the grants a new Agent starts with that name a credential of their own: one with a scope, whether its launcher holds the Connection with it or the create names it, and every grant of a GitHub sign-in or installation. That credential can only be issued once the Agent exists, so the Agent is created without those grants and they are written after, each with its credential: the Agent is never granted a Connection's own, wider credential, not even for a moment. A launcher's scope wins over one the create names, so a child never gets more than its launcher. */
+      const scopes = new Map<string, GrantScope>();
+      const deferred = new Set<string>();
+      const asOwner = new Set<string>(
+        input.platformAsOwner ? grantSel.connectionIds : [],
+      );
+      if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
+        const granted = new Set(grantSel.connectionIds);
+        for (const [id, scope] of Object.entries(input.connectionScopes ?? {}))
+          if (granted.has(id)) scopes.set(id, scope);
+        if (launcher !== undefined) {
+          const inherited = await deps.grantProvisioner.inherited(
+            launcher,
+            grantSel.connectionIds,
+          );
+          for (const [id, scope] of inherited.scopes) scopes.set(id, scope);
+          for (const id of inherited.asOwner) asOwner.add(id);
+        }
+      }
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning or a launcher that holds it as its owner says otherwise. A child that keeps in step with its parent's Connections follows the parent instead, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      const platform =
+        deps.grantProvisioner && input.environmentOf === undefined
+          ? await deps.grantProvisioner.platformConnection()
+          : null;
+      let platformDefaulted = false;
+      if (
+        platform !== null &&
+        !asOwner.has(platform) &&
+        !scopes.has(platform)
+      ) {
+        if (grantSel.connectionIds.includes(platform)) {
+          scopes.set(platform, { kind: "platform", reach: "own" });
+        } else if (input.inheritance?.connectionsFrom !== "parent") {
+          grantSel.connectionIds.push(platform);
+          scopes.set(platform, { kind: "platform", reach: "own" });
+          platformDefaulted = true;
+        }
+      }
       const hasInitialGrants = grantSel.connectionIds.length > 0;
       if (deps.grantProvisioner && hasInitialGrants) {
+        for (const id of scopes.keys()) deferred.add(id);
+        for (const id of await deps.grantProvisioner.accounts(
+          grantSel.connectionIds,
+        ))
+          deferred.add(id);
         const g = await deps.grantProvisioner.resolveSpecGrants(grantSel);
-        if (g.grantedConnectionIds.length)
-          spec.grantedConnectionIds = g.grantedConnectionIds;
+        const atCreate = g.grantedConnectionIds.filter(
+          (id) => !deferred.has(id),
+        );
+        if (atCreate.length) spec.grantedConnectionIds = atCreate;
       }
       const startHarness =
         typeof spec.harness === "string" ? spec.harness : null;
@@ -1948,7 +2007,25 @@ export function createAgentsService(deps: {
       if (input.inheritance)
         await deps.inheritance?.record(infra.id, input.inheritance);
       if (deps.grantProvisioner && hasInitialGrants) {
-        await deps.grantProvisioner.applyAfterCreate(infra.id, grantSel);
+        const apply = (connectionIds: string[]) =>
+          deps.grantProvisioner!.applyAfterCreate(infra.id, {
+            ...grantSel,
+            connectionIds,
+            ...(scopes.size > 0 ? { scopes } : {}),
+            ...(asOwner.size > 0 ? { asOwner } : {}),
+          });
+        try {
+          await apply(grantSel.connectionIds);
+        } catch (err) {
+          /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection an Agent gets without asking must not cost the create: when the set fails with it, the Connections the create named are applied without it, and a failure of those is the create's own. */
+          if (!platformDefaulted) throw err;
+          getLogger().warn(
+            { err, agentId: infra.id },
+            "agents: a new agent did not get the platform connection as itself",
+          );
+          const named = grantSel.connectionIds.filter((id) => id !== platform);
+          if (named.length > 0) await apply(named);
+        }
       }
 
       let startModel: string | null = startsOnDefault?.model ?? null;

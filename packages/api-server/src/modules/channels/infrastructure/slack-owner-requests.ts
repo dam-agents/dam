@@ -16,6 +16,8 @@ import {
   ownerCard,
   rowOffersRule,
   rowWaits,
+  slackRedirect,
+  threadHolds,
   threadLine,
   type ButtonTarget,
   type CardRow,
@@ -595,10 +597,12 @@ export function createSlackOwnerRequests(deps: {
     }).catch(() => false);
   }
 
+  // UNIT_BOUNDARY_DESCRIPTION: the card's threads after a request joined it: each open addressed turn in the card's workspace names its thread on the card and records the request there, because any of them may have sent it, while a thread whose turn is not open keeps what it held. A request that comes again to a thread where a Stop ended it is no longer stopped there, because the person there started the work again. `added` says whether a thread is new to the card.
   function threadsWith(
     card: OwnerCard,
     turns: AddressedTurnThread[],
     teamId: SlackWorkspace,
+    requestId: string,
   ): { threads: OwnerCardThread[]; added: boolean } {
     const threads = [...card.threads];
     let added = false;
@@ -609,6 +613,10 @@ export function createSlackOwnerRequests(deps: {
       );
       if (known) {
         known.askers = [...new Set([...known.askers, ...turn.askers])];
+        if (known.requestIds && !known.requestIds.includes(requestId))
+          known.requestIds = [...known.requestIds, requestId];
+        if (known.stoppedIds?.includes(requestId))
+          known.stoppedIds = known.stoppedIds.filter((id) => id !== requestId);
         continue;
       }
       threads.push({
@@ -618,6 +626,7 @@ export function createSlackOwnerRequests(deps: {
         startedBy: turn.startedBy,
         startedByName: null,
         askers: turn.askers,
+        requestIds: [requestId],
         lineTs: null,
         releasedAt: null,
         wentOnAt: null,
@@ -627,11 +636,29 @@ export function createSlackOwnerRequests(deps: {
     return { threads, added };
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: the states of a turn card's thread lines: `open` for a thread whose turn is still open and whose person did not press "Don't wait", which says that the agent asked while anyone waits on a pending request, and `closed` for any other thread, which never says that the agent asked, because nobody there waits. Both say that the agent went on without the step while a request is pending, and how the requests ended once none is.
-  async function lineStatesOf(
-    card: OwnerCard,
-  ): Promise<{ open: ThreadLineState; closed: ThreadLineState }> {
-    const rows = await rowsOf(card);
+  async function withPermalinks(threads: OwnerCardThread[]): Promise<void> {
+    const gw = await deps.gateway();
+    if (!gw) return;
+    for (const thread of threads) {
+      if (thread.permalink) continue;
+      const permalink = await gw
+        .getPermalink(thread.channelId, thread.threadTs, thread.teamId)
+        .catch((err: unknown) => {
+          getLogger().warn(
+            { channelId: thread.channelId, error: formatError(err) },
+            "owner_request.permalink_failed",
+          );
+          return null;
+        });
+      if (permalink) thread.permalink = permalink;
+    }
+  }
+
+  // UNIT_BOUNDARY_DESCRIPTION: the states of one thread's line, from the rows of the requests that thread holds: `open` for a thread whose turn is still open and whose person did not press "Don't wait", which says that the agent asked while anyone waits on a pending request, and `closed` for any other thread, which never says that the agent asked, because nobody there waits. Both say that the agent went on without the step while a request is pending, and how the requests ended once none is.
+  function lineStatesOf(rows: readonly CardRow[]): {
+    open: ThreadLineState;
+    closed: ThreadLineState;
+  } {
     const pending = rows.filter((row) => row.view.status === "pending");
     if (pending.length === 0) {
       const ended: ThreadLineState = {
@@ -693,23 +720,30 @@ export function createSlackOwnerRequests(deps: {
     ownerSub: string,
   ): Promise<void> {
     if (
-      turn.startedBy &&
-      card.dmChannel &&
-      card.messageTs &&
-      (await deps.ownerSentBy(turn.startedBy, ownerSub).catch(() => false))
+      !turn.startedBy ||
+      !card.dmChannel ||
+      !card.messageTs ||
+      !(await deps.ownerSentBy(turn.startedBy, ownerSub).catch(() => false))
     )
-      await deps
-        .ephemeral(
-          turn.channelId,
-          turn.startedBy,
-          turn.threadTs,
-          `Your card for this request: https://slack.com/app_redirect?channel=${card.dmChannel}&message_ts=${card.messageTs}`,
-          turn.teamId,
-        )
-        .catch(() => {});
+      return;
+    const gw = await deps.gateway();
+    const permalink = gw
+      ? await gw
+          .getPermalink(card.dmChannel, card.messageTs, card.teamId)
+          .catch(() => null)
+      : null;
+    await deps
+      .ephemeral(
+        turn.channelId,
+        turn.startedBy,
+        turn.threadTs,
+        `Your card for this request: ${permalink ?? slackRedirect(card.teamId, card.dmChannel)}`,
+        turn.teamId,
+      )
+      .catch(() => {});
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: posts the line of each open addressed turn of the card's agent in the card's workspace that has none yet, and records it only once it is posted, so a failed post is tried again at the next placement; the owner's lock orders placements, so a line is never posted twice. A posted line whose thread the card does not name yet joins the card's threads, so later drawings find it. A turn whose line an earlier, sealed turn card posted gives that line to this card. A thread that was released and is addressed again, because its person wrote again, waits again, so its line asks again. The person who started the turn, when that is the owner, gets a private link to the card with a posted or taken-over line.
+  // UNIT_BOUNDARY_DESCRIPTION: posts the line of each open addressed turn of the card's agent in the card's workspace that has none yet, and records it only once it is posted, so a failed post is tried again at the next placement; the owner's lock orders placements, so a line is never posted twice. Only a thread the card names gets a line, because only a thread that was open when a request came holds it; a turn that opened after the placement read the open turns waits for a request of its own. A turn whose line an earlier, sealed turn card posted gives that line to this card. A thread that was released and is addressed again, because its person wrote again, waits again, so its line asks again. The person who started the turn, when that is the owner, gets a private link to the card with a posted or taken-over line.
   async function postLines(card: OwnerCard, ownerSub: string) {
     const gw = await deps.gateway();
     if (!gw) return;
@@ -722,14 +756,15 @@ export function createSlackOwnerRequests(deps: {
       if (turn.teamId !== card.teamId) continue;
       if (turn.channelId === card.dmChannel) continue;
       const thread = card.threads.find((t) => sameThread(t, turn));
+      if (!thread) continue;
       const lined = linedTurns.get(turn.turnKey);
       if (lined) {
-        if (thread?.releasedAt && thread.lineTs) {
+        if (thread.releasedAt && thread.lineTs) {
           thread.releasedAt = null;
           changed = true;
           redraw = true;
         }
-        if (lined.cardId !== card.id && thread && !thread.lineTs) {
+        if (lined.cardId !== card.id && !thread.lineTs) {
           await takeOverLine(card, thread, lined);
           linedTurns.set(turn.turnKey, {
             cardId: card.id,
@@ -761,21 +796,8 @@ export function createSlackOwnerRequests(deps: {
           teamId: turn.teamId,
         });
         if (posted) {
-          if (thread) {
-            thread.lineTs = posted.ts;
-            thread.releasedAt = null;
-          } else
-            card.threads.push({
-              channelId: turn.channelId,
-              threadTs: turn.threadTs,
-              teamId: turn.teamId,
-              startedBy: turn.startedBy,
-              startedByName: null,
-              askers: turn.askers,
-              lineTs: posted.ts,
-              releasedAt: null,
-              wentOnAt: null,
-            });
+          thread.lineTs = posted.ts;
+          thread.releasedAt = null;
           linedTurns.set(turn.turnKey, { cardId: card.id, lineTs: posted.ts });
           changed = true;
           await postCardLink(turn, card, ownerSub);
@@ -794,13 +816,16 @@ export function createSlackOwnerRequests(deps: {
   async function refreshLines(card: OwnerCard) {
     const gw = await deps.gateway();
     if (!gw) return;
-    const states = await lineStatesOf(card);
+    const rows = await rowsOf(card);
     const turns = deps.addressedTurns(card.agentId);
     const agentName = await deps.agentName(card.agentId);
     const ownerName = await deps.ownerName(card.agentId, card.teamId);
     let changed = false;
     for (const thread of card.threads) {
       if (!thread.lineTs) continue;
+      const states = lineStatesOf(
+        rows.filter((row) => threadHolds(thread, row.view.id)),
+      );
       const open =
         !thread.releasedAt && turns.some((turn) => sameThread(turn, thread));
       const state = open ? states.open : states.closed;
@@ -885,17 +910,47 @@ export function createSlackOwnerRequests(deps: {
     return view.decidedBy?.startsWith("system:") ? "system" : "app";
   }
 
+  // UNIT_BOUNDARY_DESCRIPTION: the threads that get a reply after an allow of one request: a turn card's threads whose line said that the agent went on without the step, that held the request, and where no Stop ended the request since it last came there. A request of a sub-agent or an Environment gets no reply, because a new try in the thread does not send it again.
+  function lateAllowThreads(
+    card: OwnerCard,
+    view: Omit<OwnerRequestView, "agentName">,
+  ): OwnerCardThread[] {
+    if (card.kind !== "turn" || view.from !== null) return [];
+    return card.threads.filter(
+      (t) =>
+        t.lineTs !== null &&
+        t.wentOnAt !== null &&
+        threadHolds(t, view.id) &&
+        !t.stoppedIds?.includes(view.id),
+    );
+  }
+
+  // UNIT_BOUNDARY_DESCRIPTION: posts the reply after a late allow in one thread, once per thread for one click. It mentions only the people who asked there and are not the owner, and it posts nothing when no such person is left, because the owner clicked and knows. It names the owner only when the owner gave the answer.
   async function postLateAllow(
     card: OwnerCard,
     thread: OwnerCardThread,
     view: Omit<OwnerRequestView, "agentName">,
+    replied: Set<string>,
   ): Promise<void> {
+    const key = `${thread.teamId} ${thread.channelId} ${thread.threadTs}`;
+    if (replied.has(key)) return;
+    replied.add(key);
     const gw = await deps.gateway();
     if (!gw) return;
+    const askers: string[] = [];
+    for (const asker of thread.askers)
+      if (!(await deps.ownerSentBy(asker, card.ownerSub).catch(() => false)))
+        askers.push(asker);
+    if (askers.length === 0) return;
     const decided = view.resolvedAt ? Date.parse(view.resolvedAt) : Date.now();
     const reply = lateAllowReply({
-      ownerName: await deps.ownerName(card.agentId, card.teamId),
-      askers: thread.askers,
+      agentName: await deps.agentName(card.agentId),
+      ownerName:
+        view.decidedBy === view.ownerSub
+          ? await deps.ownerName(card.agentId, card.teamId)
+          : null,
+      askers,
+      botUserId: await gw.getBotUserId(thread.teamId).catch(() => null),
       askBy:
         view.verdict === "allow_once"
           ? new Date(decided + deps.holdWindowMs).toISOString()
@@ -928,10 +983,11 @@ export function createSlackOwnerRequests(deps: {
     await cards.close(card.id);
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: settles one request's items on every card that holds them, under the owner's lock: the item's state, the card drawn again, the thread lines, the reply after a late allow, one log line, and the close rule. An item in a final state is left alone, so a click and the settle event never both edit a card; a card that cannot be edited keeps the item's old state, so the sweep tries again.
+  // UNIT_BOUNDARY_DESCRIPTION: settles one request's items on every card that holds them, under the owner's lock: the item's state, the card drawn again, the thread lines, the reply after a late allow, which `replied` keeps to one per thread for all requests of one click, one log line, and the close rule. An item in a final state is left alone, so a click and the settle event never both edit a card; a card that cannot be edited keeps the item's old state, so the sweep tries again.
   async function settleItems(
     view: Omit<OwnerRequestView, "agentName">,
     outcome: ItemOutcome,
+    replied = new Set<string>(),
   ): Promise<void> {
     const links = await workspaceLinks(view.ownerSub);
     const allowed =
@@ -950,9 +1006,7 @@ export function createSlackOwnerRequests(deps: {
           : outcome;
       if (item.state === next) continue;
       const lateThreads =
-        card.kind === "turn" && allowed && item.state === "waiting"
-          ? card.threads.filter((t) => t.lineTs !== null && t.wentOnAt !== null)
-          : [];
+        allowed && item.state === "waiting" ? lateAllowThreads(card, view) : [];
       await cards.setItemState(card.id, view.id, next);
       const link = links.find((l) => l.teamId === card.teamId);
       if (link && card.messageTs) {
@@ -966,8 +1020,9 @@ export function createSlackOwnerRequests(deps: {
       if (card.kind === "turn") {
         await refreshLines(card);
         for (const thread of lateThreads)
-          await postLateAllow(card, thread, view);
+          await postLateAllow(card, thread, view, replied);
       }
+      const held = card.threads.filter((t) => threadHolds(t, view.id));
       getLogger().info(
         {
           card: card.id,
@@ -977,8 +1032,8 @@ export function createSlackOwnerRequests(deps: {
           where: settledWhere(view, outcome),
           ...(card.kind === "turn"
             ? {
-                waited: card.threads.some((t) => t.wentOnAt === null),
-                released: card.threads.some((t) => t.releasedAt !== null),
+                waited: held.some((t) => t.wentOnAt === null),
+                released: held.some((t) => t.releasedAt !== null),
                 lateAllow: lateThreads.length > 0,
               }
             : {}),
@@ -1025,7 +1080,7 @@ export function createSlackOwnerRequests(deps: {
       card.kind !== "call" &&
       !settledHere &&
       Date.now() - card.lastChange.getTime() > DAY_MS &&
-      !(await rowsOf(card)).some((row) => rowWaits(row.view))
+      !(await cardWaits(card))
     )
       await cards.close(card.id);
   }
@@ -1179,8 +1234,10 @@ export function createSlackOwnerRequests(deps: {
         card,
         deps.addressedTurns(view.cardAgentId),
         link.teamId,
+        view.id,
       );
       newThread = merged.added;
+      await withPermalinks(merged.threads);
       card.threads = merged.threads;
       await cards.setThreads(card.id, card.threads);
     }
@@ -1281,12 +1338,14 @@ export function createSlackOwnerRequests(deps: {
       return { placed: await placeEverywhere(view, route) };
     },
 
+    // UNIT_BOUNDARY_DESCRIPTION: draws the cards and thread lines of a request's agent again after its waits changed. A `turn` request that someone waits on again is placed again, because a retry from a turn that opened since may have joined it; a request whose last wait ended is not, so the threads that are open now never get a request they did not send.
     async waitChanged(approvalId: string): Promise<void> {
       const view = await deps.ports.view(approvalId);
       if (!view) return;
       if (
         view.status === "pending" &&
         view.route === "turn" &&
+        (await waitsFor(view)) &&
         (await deps.reachOf(view.cardAgentId).catch(() => "unlinked")) === "ok"
       )
         await placeEverywhere(view, "turn");
@@ -1405,6 +1464,7 @@ export function createSlackOwnerRequests(deps: {
             until: new Date(Date.now() + DISMISS_DAYS * 24 * 60 * 60 * 1000),
           });
         const links = await workspaceLinks(ownerSub);
+        const replied = new Set<string>();
         for (const view of mine) {
           const fresh = (await deps.ports.view(view.id)) ?? view;
           const applied = decided.some(
@@ -1414,6 +1474,7 @@ export function createSlackOwnerRequests(deps: {
             await settleItems(
               fresh,
               input.answer === "dismiss" ? "dismissed" : "answered",
+              replied,
             );
             continue;
           }
@@ -1765,6 +1826,33 @@ export function createSlackOwnerRequests(deps: {
           );
           if (link && card.messageTs) await show(card, link, false);
           await refreshLines(card);
+        }
+      });
+    },
+
+    // UNIT_BOUNDARY_DESCRIPTION: records that a person pressed Stop on the agent's turn in a thread: on each open turn card of the agent that names the thread, every request the thread holds is stopped there, so a later allow of one posts no reply there, because the person ended that work. The approval of a request sent again keeps its first time, so the record names the requests, not the time of the press.
+    async stopped(input: {
+      agentId: string;
+      ownerSub: string;
+      teamId: string;
+      channelId: string;
+      threadTs: string;
+    }): Promise<void> {
+      await withOwnerLock(input.ownerSub, async () => {
+        for (const card of await cards.findOpenCards({
+          ownerSub: input.ownerSub,
+          agentId: input.agentId,
+          kind: "turn",
+        })) {
+          const thread = card.threads.find((t) => sameThread(t, input));
+          if (!thread) continue;
+          const held =
+            thread.requestIds ??
+            (await cards.items(card.id)).map((item) => item.requestId);
+          thread.stoppedIds = [
+            ...new Set([...(thread.stoppedIds ?? []), ...held]),
+          ];
+          await cards.setThreads(card.id, card.threads);
         }
       });
     },

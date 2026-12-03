@@ -2,7 +2,8 @@ import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
 import {
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
 } from "../../auth-procedures.js";
 import { toAgentView } from "../agents/view.js";
 import {
@@ -14,9 +15,9 @@ import {
 } from "./schemas.js";
 
 export const starterKitsRouter = t.router({
-  list: readAgentProcedure.query(({ ctx }) => ctx.starterKits.list()),
+  list: readBoundAgentProcedure.query(({ ctx }) => ctx.starterKits.list()),
 
-  get: readAgentProcedure
+  get: readBoundAgentProcedure
     .input(starterKitGetInputSchema)
     .query(async ({ ctx, input }) => {
       const kit = await ctx.starterKits.get(input.catalog, input.id);
@@ -24,7 +25,7 @@ export const starterKitsRouter = t.router({
       return kit;
     }),
 
-  inspect: readAgentProcedure
+  inspect: readOwnerProcedure
     .input(starterKitInspectInputSchema)
     .query(({ ctx, input }) => ctx.starterKits.inspect(input.url)),
 
@@ -51,9 +52,9 @@ export const starterKitsRouter = t.router({
       return { ...result, agent: toAgentView(result.agent) };
     }),
 
-  updates: readAgentProcedure.query(({ ctx }) => ctx.starterKits.updates()),
+  updates: readOwnerProcedure.query(({ ctx }) => ctx.starterKits.updates()),
 
-  updateChanges: readAgentProcedure
+  updateChanges: readOwnerProcedure
     .input(kitUpdateAgentInputSchema)
     .query(({ ctx, input }) => ctx.starterKits.updateChanges(input.agentId)),
 

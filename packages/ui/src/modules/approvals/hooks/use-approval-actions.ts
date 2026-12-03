@@ -308,7 +308,7 @@ export function useApprovalActions(
   const slackPostActions: ApprovalAction[] = [
     {
       id: "allow-once",
-      label: "Post",
+      label: "Allow once",
       icon: Checkmark,
       danger: false,
       disabled: inflight || !live,
@@ -320,7 +320,7 @@ export function useApprovalActions(
     },
     {
       id: "dismiss",
-      label: "Don't post",
+      label: "Deny",
       icon: Close,
       danger: true,
       disabled: inflight || !live,

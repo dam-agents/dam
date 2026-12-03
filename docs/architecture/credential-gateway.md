@@ -143,5 +143,6 @@ Only a template change, such as a new image, restarts the owner gateway, paced a
 
 - [security-and-credentials](security-and-credentials.md): the trust model, the egress gate and its rules.
 - [connections](connections.md): Connections, grants, placeholders and addresses.
+- [grant-scopes](grant-scopes.md): which Secret a scoped grant sends.
 - [spend-limits](spend-limits.md): the spend meter on model-provider chains.
 - [harness-config](harness-config.md#the-model-router): the Model Router, which sends model calls here with a placeholder.

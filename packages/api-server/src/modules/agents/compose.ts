@@ -1,3 +1,4 @@
+import { getLogger } from "../../core/logger.js";
 import {
   PROVIDER_TEMPLATE_IDS,
   type AgentDefaultProvider,
@@ -252,6 +253,9 @@ type ProvisionerConnections = Pick<
   | "validateProviderConnection"
   | "validateGrantSet"
   | "setAgentConnections"
+  | "grantScopesOf"
+  | "unscopedGrantsOf"
+  | "ensureDamConnection"
   | "defaultProviderConnections"
   | "listConnections"
 >;
@@ -334,7 +338,36 @@ export function connectionGrantProvisioner(
     },
     async applyAfterCreate(agentId, sel) {
       if (sel.connectionIds.length)
-        await connections.setAgentConnections(agentId, sel.connectionIds);
+        await connections.setAgentConnections(agentId, sel.connectionIds, {
+          ...(sel.scopes ? { scopes: sel.scopes } : {}),
+          ...(sel.asOwner ? { asOwner: sel.asOwner } : {}),
+        });
+    },
+    async inherited(parentAgentId, connectionIds) {
+      return {
+        scopes: await connections.grantScopesOf(parentAgentId, connectionIds),
+        asOwner: await connections.unscopedGrantsOf(
+          parentAgentId,
+          connectionIds,
+        ),
+      };
+    },
+    async platformConnection() {
+      try {
+        return await connections.ensureDamConnection();
+      } catch (err) {
+        getLogger().warn(
+          { err },
+          "agents: no platform connection for a create",
+        );
+        return null;
+      }
+    },
+    async accounts(connectionIds) {
+      const wanted = new Set(connectionIds);
+      return (await connections.listConnections())
+        .filter((c) => wanted.has(c.id) && c.isParent === true)
+        .map((c) => c.id);
     },
     async providerHarnesses(connectionIds) {
       const wanted = new Set(connectionIds);
@@ -448,6 +481,14 @@ export function childrenMirroringConnections(
 ): (parentAgentId: string) => Promise<string[]> {
   const repo = createInheritanceRepository(db);
   return (parentAgentId) => repo.childrenMirroringConnections(parentAgentId);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every child that took connections from an Agent, by `parent` or `subset`, for the connections module to carry a change of the Agent's scope on a Connection to the child's grant of it.
+export function childrenTakingConnections(
+  db: Db,
+): (parentAgentId: string) => Promise<string[]> {
+  const repo = createInheritanceRepository(db);
+  return (parentAgentId) => repo.childrenTakingConnections(parentAgentId);
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or null for an Agent that took none from a parent, for the connections module to copy that parent's tool access onto the child's new grants.

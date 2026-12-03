@@ -9,12 +9,14 @@ import {
 import {
   childEgressGrants,
   childrenMirroringConnections,
+  childrenTakingConnections,
   connectionsParentOf,
   composeAgentsModule,
   composeEditorStanding,
   connectionGrantProvisioner,
   inheritanceOf,
 } from "../../../modules/agents/index.js";
+import { artifactScopeOf } from "../../../modules/artifact-library/index.js";
 import { composeAssistantsForOwner } from "../../../modules/assistants/index.js";
 import { assistantProvisioningGuard } from "../../../modules/assistants/services/provisioning-guard-instance.js";
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
@@ -80,11 +82,11 @@ import {
 import { composeSkillsModule } from "../../../modules/skills/compose.js";
 import { composeFilesModule } from "../../../modules/files/files-service.js";
 import {
+  damKeyPortOf,
   composeConnectionsForOwner,
   composeSecretRequestsForOwner,
 } from "../../../modules/connections/compose.js";
 import { oauthCallbackUrl } from "../../../modules/connections/domain/oauth-callback-url.js";
-import { damKeyPortFor } from "../../../modules/connections/domain/dam-connection.js";
 import {
   composeApprovalsService,
   composeChildEgressRelease,
@@ -249,6 +251,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const connections = composeConnectionsForOwner({
       ownerId: user.sub,
       mirroredChildren: childrenMirroringConnections(db),
+      connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
@@ -266,17 +269,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       curveBenderDeploymentKey: config.curveBenderDeployment?.apiKey ?? null,
       harnesses,
       providerModelCatalog: connectionsBoot.providerModelCatalog,
-      damKey: damKeyPortFor(
-        apiKeysModule.createService({
-          ownerSub: user.sub,
-          surface: "platform",
-        }),
-        {
-          activeKeyIds: apiKeysModule.activeKeyIds,
-          ledger: apiKeysModule.keyLedger(user.sub),
-        },
-        config.brand.name,
-      ),
+      damKey: damKeyPortOf(apiKeysModule, user.sub, config.brand.name),
       mcpToolLister: connectionsBoot.mcpToolLister,
       newAgentProvider: async () => {
         const chosen = await newAgentDefault();
@@ -688,7 +681,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         contributionsProgress.progress(agentId).then((p) => p.settled),
       hiddenHarnesses: async () => hiddenHarnessesFor(await features.flags()),
     });
+    const scope = artifactScopeOf(user.agentIds);
     const artifactLibrary = artifactLibraryFor(user.sub, surface, {
+      ...(scope ? { scope } : {}),
       agentExists,
       validateChoice: (agentId, pair, references) =>
         harnessConfig.validateChoice(agentId, pair, references),

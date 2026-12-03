@@ -113,8 +113,8 @@ describe("the secret page of a GitHub App installation", () => {
     ).toBe("");
   });
 
-  // TEST_SCENARIO: replacing an installation's key reaches the agents that hold connections made from it, so the notice says they use those connections.
-  it("says the agents use the connections made from it when its key is replaced", () => {
+  // TEST_SCENARIO: replacing an installation's key reaches every agent that holds the installation, so the notice says they use the installation.
+  it("says the agents use the installation when its key is replaced", () => {
     expect(
       text(
         view({
@@ -126,7 +126,7 @@ describe("the secret page of a GitHub App installation", () => {
         }),
       ),
     ).toBe(
-      "Editor alice@example.com, and anyone in the Slack channel #team-x, can ask Release helper to use the connections made from this GitHub App installation, with your access.",
+      "Editor alice@example.com, and anyone in the Slack channel #team-x, can ask Release helper to use this GitHub App installation, with your access.",
     );
   });
 });

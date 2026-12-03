@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: a provider's GitHub connections read at a glance, in an agent's connection catalog and on the Connections page. The provider's name and New sit on one line above its cards. Each GitHub sign-in or App installation is a card: a header with the account or app, how it was made, New connection and its ⋮ menu, and below it the connections made from it, each read by what it reaches. A token is a card of one row and no header. In the catalog a row offers Add to agent; on the Connections page it says which agents use it instead. A broken sign-in shows its badge and its one fix on the header, in place of New connection, and its connections turn grey and say what they wait for; a connection GitHub refused on its own offers Choose access again. In each row the name and its badges sit in one block and the actions in another that wraps below it when the row is narrow. The header lists the accounts the sign-in's app is installed on — a count that opens the list, the summary counting a suspended one and the list flagging it — or says, with the install link, that the app is installed nowhere yet; the create form says the same two steps in the same words.
+// TEST_OVERVIEW: a provider's GitHub connections read at a glance, in an agent's connection catalog and on the Connections page. The provider's name and New sit on one line above its cards. Each GitHub sign-in or App installation is a card: a header with the account or app, how it was made and its ⋮ menu, and below it the connections made from it, each read by what it reaches. A token is a card of one row and no header. In the catalog a row offers Add to agent; on the Connections page it says which agents use it instead. A broken sign-in shows its badge and its one fix on the header, and its connections turn grey and say what they wait for; a connection an earlier release made that GitHub refused says so, and nothing changes its access any more. In each row the name and its badges sit in one block and the actions in another that wraps below it when the row is narrow. The header lists the accounts the sign-in's app is installed on — a count that opens the list, the summary counting a suspended one and the list flagging it — or says, with the install link, that the app is installed nowhere yet; the create form says the same two steps in the same words.
 import type {
   ConnectionTemplateView,
   ConnectionView,
@@ -9,6 +9,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { RowToolAccess } from "../../modules/connections/components/catalog-connection-row.js";
 import type { ConnectionHolder } from "../../modules/connections/hooks/use-connection-holders.js";
 
 const fake = vi.hoisted(() => ({
@@ -127,29 +128,26 @@ afterEach(() => {
 const byTestId = (id: string, within: ParentNode = host) =>
   within.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
-function openMenu(id: string) {
-  act(() => {
-    byTestId(`catalog-menu-${id}`)!.dispatchEvent(
-      new PointerEvent("pointerdown", { bubbles: true }),
-    );
-  });
-}
-
 interface Maintenance {
   onReauthenticate?: () => void;
-  onEditScope?: () => void;
 }
 
 function render(
   connections: ConnectionView[],
   {
-    maintenance = () => ({ onReauthenticate: () => {}, onEditScope: () => {} }),
+    maintenance = () => ({ onReauthenticate: () => {} }),
     holders,
-    onNewChild = () => {},
+    grantScope,
+    scopeFor,
+    chooseScope = false,
+    grantedIds = [],
   }: {
     maintenance?: (connection: ConnectionView) => Maintenance;
     holders?: Map<string, ConnectionHolder[]>;
-    onNewChild?: (parent: ConnectionView) => void;
+    grantScope?: (connection: ConnectionView) => RowToolAccess | undefined;
+    scopeFor?: { id: string; name: string };
+    chooseScope?: boolean;
+    grantedIds?: string[];
   } = {},
 ) {
   act(() =>
@@ -165,16 +163,25 @@ function render(
           ? { holders }
           : {
               sandbox: {
-                grantedIds: new Set<string>(),
+                grantedIds: new Set<string>(grantedIds),
                 onToggleGrant: () => {},
                 onRevoke: () => {},
+                ...(grantScope ? { grantScope } : {}),
+                ...(scopeFor ? { scopeFor } : {}),
+                ...(chooseScope
+                  ? {
+                      chooseScope: {
+                        agentName: "the new agent",
+                        onChoose: () => {},
+                      },
+                    }
+                  : {}),
               },
             }),
         onNew: () => {},
         onDelete: () => {},
         deletingId: null,
         maintenance,
-        onNewChild,
       }),
     ),
   );
@@ -199,10 +206,9 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
     ]);
   });
 
-  // TEST_SCENARIO: the header names the GitHub login and how it was made, never the sign-in's own name or anything about agents, and carries New connection and the sign-in's menu.
+  // TEST_SCENARIO: the header names the GitHub login and how it was made, never the sign-in's own name, and carries the sign-in's menu; it has no button that makes a connection from the sign-in.
   it("titles the card by the login and keeps agents off the header", () => {
-    const made: ConnectionView[] = [];
-    render([SIGN_IN, NARROW], { onNewChild: (p) => made.push(p) });
+    render([SIGN_IN, NARROW]);
 
     expect(byTestId(`connection-parent-title-${SIGN_IN.id}`)!.textContent).toBe(
       "octocat",
@@ -217,9 +223,7 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
     expect(header.textContent).not.toContain("agent ");
     expect(header.contains(byTestId(`catalog-menu-${SIGN_IN.id}`))).toBe(true);
 
-    act(() => byTestId(`connection-new-child-${SIGN_IN.id}`)!.click());
-
-    expect(made).toEqual([SIGN_IN]);
+    expect(byTestId(`connection-new-child-${SIGN_IN.id}`)).toBeNull();
   });
 
   // TEST_SCENARIO: a connection made from the sign-in reads by the account and repositories it reaches, with its permission count and its own name below, and no kind badge.
@@ -239,16 +243,81 @@ describe("a GitHub sign-in's card", RENDER_TIMEOUT, () => {
     );
   });
 
-  // TEST_SCENARIO: a sign-in with no connection yet says in one grey row what to do; New connection on the header is the one button, so the row has none.
+  // TEST_SCENARIO: on the Connections page a sign-in no agent uses yet says in one grey row what to do: add it to an agent and choose there what that agent reaches. The row has no button of its own.
   it("says what an empty sign-in needs, with no second button", () => {
-    render([SIGN_IN]);
+    render([SIGN_IN], { holders: new Map() });
     const empty = byTestId(`connection-parent-empty-${SIGN_IN.id}`)!;
 
     expect(empty.textContent).toBe(
-      "No agent can use this sign-in yet. Make a connection from it and choose what it reaches.",
+      "No agent uses this sign-in yet. Add it to an agent, and choose there what that agent reaches.",
     );
     expect(empty.querySelector("button")).toBeNull();
     expect(byTestId(`connection-choose-reach-${SIGN_IN.id}`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: where an Agent's Connections are chosen, a row of a Connection the Agent holds says what this Agent's own grant reaches, the same line the Agent's own list shows, and not what the Connection reaches for everyone.
+  it("reads a row the Agent holds by the Agent's own grant", () => {
+    render([TOKEN], {
+      grantScope: (c) =>
+        c.id === TOKEN.id
+          ? {
+              summary: {
+                text: "only what this agent may reach",
+                tone: "quiet",
+              },
+            }
+          : undefined,
+    });
+    expect(byTestId(`connection-scope-${TOKEN.id}`)!.textContent).toBe(
+      "only what this agent may reach",
+    );
+  });
+
+  // TEST_SCENARIO: on the Connections page a sign-in that agents hold says so on its header, with their names on a click, and has no grey row telling the user to add it.
+  it("says on the header which agents hold the sign-in itself", () => {
+    render([SIGN_IN], {
+      holders: new Map([[SIGN_IN.id, [{ id: "agent-1", name: "coder" }]]]),
+    });
+    expect(byTestId(`connection-used-by-${SIGN_IN.id}`)!.textContent).toContain(
+      "1 agent",
+    );
+    expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: where an Agent's Connections are chosen, the Agents that hold a sign-in are not read, so the card never says that no agent uses it: its header says In this agent, or offers Add to agent, and that is all. Before, a sign-in the Agent held said In this agent above "No agent uses this sign-in yet".
+  it("never says no agent uses a sign-in where an agent's connections are chosen", () => {
+    const scopeFor = { id: "agent-1", name: "coder" };
+    render([SIGN_IN], { scopeFor, grantedIds: [SIGN_IN.id] });
+    expect(byTestId(`connection-parent-${SIGN_IN.id}`)!.textContent).toContain(
+      "In this agent",
+    );
+    expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)).toBeNull();
+
+    render([SIGN_IN], { scopeFor });
+    expect(byTestId(`catalog-add-${SIGN_IN.id}`)!.textContent).toContain(
+      "Add to agent",
+    );
+    expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: where the viewer may set the scope of the Agent's grants, a sign-in's card offers Add to agent on its header, and says In this agent once the Agent holds it; where neither the viewer may set it nor a setup takes the choice for an Agent it is about to create, the sign-in itself is not offered.
+  it("offers a sign-in to an agent only where its scope can be chosen", () => {
+    const scopeFor = { id: "agent-1", name: "coder" };
+    render([SIGN_IN], { scopeFor });
+    expect(byTestId(`catalog-add-${SIGN_IN.id}`)!.textContent).toContain(
+      "Add to agent",
+    );
+
+    render([SIGN_IN], { scopeFor, grantedIds: [SIGN_IN.id] });
+    expect(byTestId(`connection-parent-${SIGN_IN.id}`)!.textContent).toContain(
+      "In this agent",
+    );
+
+    render([SIGN_IN]);
+    expect(byTestId(`catalog-add-${SIGN_IN.id}`)).toBeNull();
+
+    render([SIGN_IN], { chooseScope: true });
+    expect(byTestId(`catalog-add-${SIGN_IN.id}`)).not.toBeNull();
   });
 
   // TEST_SCENARIO: a token is held by an agent directly, so it is a card of one row and no header, and keeps the row text it had.
@@ -360,12 +429,14 @@ describe("a broken GitHub card", RENDER_TIMEOUT, () => {
     expect(byTestId(`catalog-fix-${SIGN_IN.id}`)!.textContent).toBe("Sign in");
   });
 
-  // TEST_SCENARIO: a broken sign-in with no connection cannot make one until it is fixed, so its grey row does not tell the user to make one.
-  it("does not ask for a connection from a broken empty sign-in", () => {
-    render([{ ...SIGN_IN, status: "expired" as const }]);
+  // TEST_SCENARIO: a broken sign-in cannot be added to an agent until it is fixed, so its grey row does not tell the user to add it.
+  it("does not ask to add a broken sign-in no agent uses", () => {
+    render([{ ...SIGN_IN, status: "expired" as const }], {
+      holders: new Map(),
+    });
 
     expect(byTestId(`connection-parent-empty-${SIGN_IN.id}`)!.textContent).toBe(
-      "No agent can use this sign-in yet.",
+      "No agent uses this sign-in yet.",
     );
   });
 
@@ -388,35 +459,10 @@ describe("a broken GitHub card", RENDER_TIMEOUT, () => {
       "Check failed",
     );
   });
-
-  // TEST_SCENARIO: GitHub refused one connection while its sign-in still works: the row says Expired and that GitHub refused it, and its fix is Choose access again, which opens the access dialog.
-  it("offers Choose access again on a refused connection", () => {
-    let chosen = 0;
-    render([SIGN_IN, { ...NARROW, status: "expired" }], {
-      maintenance: () => ({
-        onReauthenticate: () => {},
-        onEditScope: () => chosen++,
-      }),
-    });
-
-    expect(
-      byTestId(`catalog-connection-expired-${NARROW.id}`)!.textContent,
-    ).toBe("Expired");
-    expect(
-      byTestId(`catalog-connection-account-${NARROW.id}`)!.textContent,
-    ).toBe("2 permissions · named github-hello · GitHub refused this access");
-
-    act(() => byTestId(`catalog-fix-${NARROW.id}`)!.click());
-
-    expect(byTestId(`catalog-fix-${NARROW.id}`)!.textContent).toBe(
-      "Choose access again",
-    );
-    expect(chosen).toBe(1);
-  });
 });
 
 describe("a GitHub connection row", RENDER_TIMEOUT, () => {
-  // TEST_SCENARIO: a full-access connection shows Full access, In this agent or Add to agent, and Narrow access at once. The badge stays in the name's block and every button in the actions block, which may wrap onto its own line, so the two never share space.
+  // TEST_SCENARIO: a full-access connection an earlier release made shows Full access and In this agent or Add to agent, and no longer offers to narrow it. The badge stays in the name's block and every button in the actions block, which may wrap onto its own line, so the two never share space.
   it("keeps the badges with the name and the buttons in their own block", () => {
     render([SIGN_IN, CHILD]);
     const row = byTestId(`catalog-connection-${CHILD.id}`)!;
@@ -428,28 +474,10 @@ describe("a GitHub connection row", RENDER_TIMEOUT, () => {
       "Everything the app can reach, on every accountFull access",
     );
     expect(nameBlock!.querySelector("button")).toBeNull();
-    for (const id of [`catalog-narrow-${CHILD.id}`, `catalog-add-${CHILD.id}`])
-      expect(actionsBlock!.contains(byTestId(id))).toBe(true);
-  });
-
-  // TEST_SCENARIO: Narrow access leaves a narrow row, so the row keeps one control rather than stacking two; the menu's Edit repositories & permissions opens the same dialog there.
-  it("leaves Narrow access to the menu on a narrow row", () => {
-    let narrowed = 0;
-    render([SIGN_IN, CHILD], {
-      maintenance: () => ({
-        onReauthenticate: () => {},
-        onEditScope: () => narrowed++,
-      }),
-    });
-
-    expect(
-      byTestId(`catalog-narrow-${CHILD.id}`)!.className.split(" "),
-    ).toContain("@max-md:hidden");
-
-    openMenu(CHILD.id);
-    act(() => byTestId(`catalog-edit-scope-${CHILD.id}`, document)!.click());
-
-    expect(narrowed).toBe(1);
+    expect(actionsBlock!.contains(byTestId(`catalog-add-${CHILD.id}`))).toBe(
+      true,
+    );
+    expect(byTestId(`catalog-narrow-${CHILD.id}`)).toBeNull();
   });
 
   // TEST_SCENARIO: the Full access badge is a warning, not an error, and is said once: the title says what it reaches.

@@ -56,8 +56,7 @@ const LIST_CLASS = "flex flex-col gap-1";
  * until the rows fill the window or the list ends, at most five pages per
  * click before it offers Keep looking; a changed filter starts again at
  * five. The Agent's filter goes with the page request, so the runtime pages
- * matching Sessions only, except Needs attention, which only the browser can
- * tell; the list names the filter and offers to clear it.
+ * matching Sessions only; the list names the filter and offers to clear it.
  */
 export function SidebarAgentSessions({
   agentId,
@@ -206,7 +205,6 @@ function AgentSessionList({
               session,
               working: state.working,
               unread: state.unread,
-              needsApproval: state.needsApproval,
             },
             filter,
           );
@@ -290,6 +288,9 @@ function AgentSessionList({
         })}
       onRename={() => sessionActions.rename(s)}
       onDelete={() => void sessionActions.delete(s)}
+      {...(s.mode !== SessionMode.Terminal && {
+        onReloadHistory: () => sessionActions.reloadHistory(s),
+      })}
       {...(sessionActions.exportTimeline && {
         onExportTimeline: () => sessionActions.exportTimeline?.(s),
       })}

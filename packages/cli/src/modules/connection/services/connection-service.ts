@@ -10,6 +10,7 @@ import type {
   GitHubAppInstallationProbe,
   GrantToolAccess,
   GitHubUserTokenProbe,
+  GrantScope,
   SecretRequestState,
   SecretRequestTicket,
   ToolMode,
@@ -57,36 +58,18 @@ export interface ConnectionService {
   disconnect(id: string): Promise<ConnResult<void>>;
   probeGitHubUserToken(id: string): Promise<ConnResult<GitHubUserTokenProbe>>;
   probeGitHubApp(id: string): Promise<ConnResult<GitHubAppInstallationProbe>>;
-  updateGitHubUserTokenScope(input: {
-    id: string;
-    targetId?: number;
-    repositoryIds?: string;
-    permissions?: string;
-    fullAccess?: boolean;
-  }): Promise<ConnResult<void>>;
-  updateGitHubAppScope(input: {
-    id: string;
-    repositories?: string;
-    repositoryIds?: string;
-    permissions?: string;
-    fullAccess?: boolean;
-  }): Promise<ConnResult<void>>;
   setToolMode(input: { id: string; mode: ToolMode }): Promise<ConnResult<void>>;
   setGrantToolAccess(input: {
     agentId: string;
     connectionId: string;
     access: GrantToolAccess;
   }): Promise<ConnResult<void>>;
+  setGrantScope(input: {
+    agentId: string;
+    connectionId: string;
+    scope: GrantScope | null;
+  }): Promise<ConnResult<void>>;
   refreshTools(id: string): Promise<ConnResult<ConnectionToolAccess>>;
-  createFromParent(input: {
-    parentId: string;
-    name: string;
-    fullAccess?: boolean;
-    targetId?: number;
-    repositories?: string;
-    repositoryIds?: string;
-    permissions?: string;
-  }): Promise<ConnResult<{ id: string }>>;
 }
 
 export function createConnectionService(deps: {
@@ -151,11 +134,12 @@ export function createConnectionService(deps: {
         (
           await deps.trpc.connections.getAgentConnections.query({ agentId })
         ).connections.map(
-          ({ connectionId, grantedAt, preferred, toolAccess }) => ({
+          ({ connectionId, grantedAt, preferred, toolAccess, scope }) => ({
             connectionId,
             grantedAt,
             preferred,
             ...(toolAccess && { toolAccess }),
+            ...(scope && { scope }),
           }),
         ),
       );
@@ -210,11 +194,6 @@ export function createConnectionService(deps: {
         }),
       );
     },
-    async updateGitHubUserTokenScope(input) {
-      return trpcCall(async () => {
-        await deps.trpc.connections.updateGitHubUserTokenScope.mutate(input);
-      });
-    },
     async setToolMode(input) {
       return trpcCall(async () => {
         await deps.trpc.connections.setToolMode.mutate(input);
@@ -225,18 +204,13 @@ export function createConnectionService(deps: {
         await deps.trpc.connections.setGrantToolAccess.mutate(input);
       });
     },
-    async refreshTools(id) {
-      return trpcCall(() => deps.trpc.connections.refreshTools.mutate({ id }));
-    },
-    async updateGitHubAppScope(input) {
+    async setGrantScope(input) {
       return trpcCall(async () => {
-        await deps.trpc.connections.updateGitHubAppScope.mutate(input);
+        await deps.trpc.connections.setGrantScope.mutate(input);
       });
     },
-    async createFromParent(input) {
-      return trpcCall(() =>
-        deps.trpc.connections.createFromParent.mutate(input),
-      );
+    async refreshTools(id) {
+      return trpcCall(() => deps.trpc.connections.refreshTools.mutate({ id }));
     },
   };
 }

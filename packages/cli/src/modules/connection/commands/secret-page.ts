@@ -20,7 +20,13 @@ export const PAGE_SECRET_FIELDS: Partial<
 };
 
 export type SecretPageResult =
-  | { kind: "saved"; connectionId: string; check?: CredentialCheck }
+  | {
+      kind: "saved";
+      connectionId: string;
+      check?: CredentialCheck;
+      /* UNIT_BOUNDARY_DESCRIPTION: set when an Agent asked: whether that Agent was given the Connection the secret was saved for. */
+      granted?: boolean;
+    }
   | { kind: "unsupported" };
 
 export async function enterSecretOnPage(args: {
@@ -68,6 +74,7 @@ export async function enterSecretOnPage(args: {
             kind: "saved",
             connectionId: state.connectionId,
             ...(state.check ? { check: state.check } : {}),
+            ...(state.granted !== undefined ? { granted: state.granted } : {}),
           };
         }
         break;

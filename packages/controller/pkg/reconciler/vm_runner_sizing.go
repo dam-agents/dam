@@ -142,6 +142,12 @@ func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string) ([]runt
 	return items, nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run, as its own last reconcile decided. The queue that wakes an owner's agents when their runner changes reads it to send the waking agent's start before the hibernated agents' stops; an agent this process has not reconciled yet is not one of those, and it is read from the cluster by its gateway instead (peerShouldRun).
+func (r *AgentReconciler) MachineWanted(name string) bool {
+	running, ok := r.vmRunning.Load(name)
+	return ok && running.(bool)
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run is the decision its own last reconcile made, which this controller keeps in memory. Only an agent not reconciled since the controller started is read from the cluster, by its gateway, which is scaled up exactly when its machine should run.
 func (r *AgentReconciler) peerShouldRun(ctx context.Context, name string) (bool, error) {
 	if running, ok := r.vmRunning.Load(name); ok {
@@ -182,9 +188,9 @@ func (r *AgentReconciler) waitingForRoom(a *apiv1.Agent) bool {
 	return recorded && (reason == vmrunner.ReasonAwaitingAllocation || reason == apiv1.ReasonAwaitingAllocation || reason == apiv1.ReasonAllocationUnreadable)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the reason an answer leaves for the predicates below. The runner keeps a refusal's reason after it admits the retry — it clears it only when that action completes — so a reason counts only while nothing runs or is in flight; a machine that boots, restarts or stops holds its memory whatever the reason says. A start waiting for the node is the exception: the runner answers it while the machine is not started at all, so that reason stands as it answers it. The controller's own spelling of a hold that outlasted the bound stands the same way: it is published while the machine is not started either, and the start keeps holding.
+// UNIT_BOUNDARY_DESCRIPTION: the reason an answer leaves for the predicates below. The runner keeps a refusal's reason after it admits the retry — it clears it only when that action completes — so a reason counts only while nothing runs or is in flight; a machine that boots, restarts or stops holds its memory whatever the reason says, a start the runner admitted after it answered that the start waits for the node included: the runner counts that boot among what its machines commit, and so does the controller. A wait for the node otherwise stands as the runner answers it, whatever state the machine reads in. The controller's own spelling of a hold that outlasted the bound stands the same way: it is published while the machine is not started either, and the start keeps holding.
 func answerReason(st vmrunner.MachineStatus) string {
-	if st.Reason == vmrunner.ReasonAwaitingAllocation {
+	if st.Reason == vmrunner.ReasonAwaitingAllocation && !holdsMemory(st.State) {
 		return st.Reason
 	}
 	switch st.State {
@@ -663,4 +669,43 @@ func resizeNodeUnsupported(err error) bool {
 func (r *AgentReconciler) podResizeAvailable(ctx context.Context) bool {
 	available, _ := r.podResizeSupport(ctx)
 	return available
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the held figure a waiting start's ask is raised to, kept for one runner pod.
+type waitRaise struct {
+	pod  types.UID
+	held int
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node is admitted against the runner's own count of what its machines commit, which can be above the controller's: a machine warming up counts at the warm-up floor there, and a machine no Agent names any more, one booted by a start that crossed its Agent's delete, counts there and nowhere here. An ask from the lower count is granted and still refused, so the start waits until a grace reclaims an idle agent, or for ever where nothing idle is left. So while a start waits, what the machines hold is the larger of the two; a start the runner already boots is held in both, never a waiting start in the controller's (answerReason). The raised figure never falls while a start waits on the same runner pod, a failed read included: the stepped ask has no hysteresis of its own, and a count that moves by a few MiB across a step would resize the pod on every retry. KNOWN CEILING: a machine that stops while a start waits keeps its room asked for until no start waits; the plain request's own hysteresis then brings it down.
+func (r *AgentReconciler) raiseToRunnerCount(ctx context.Context, owner string, demand runnerDemand) runnerDemand {
+	var pod types.UID
+	if pods, err := r.runnerPods(ctx, owner, true); err == nil {
+		for i := range pods {
+			if pods[i].DeletionTimestamp == nil && pods[i].Status.Phase == corev1.PodRunning {
+				pod = pods[i].UID
+				break
+			}
+		}
+	}
+	held := -1
+	if runner, err := r.runnerFor(ctx, owner); err == nil {
+		if usage, err := runner.Usage(ctx); err == nil {
+			held = int(usage.Memory.CommittedMiB)
+		} else {
+			slog.WarnContext(ctx, "vm runner: reading the runner's committed memory for a start waiting for the node", "owner", owner, "error", err)
+		}
+	}
+	if was, ok := r.waitRaises.Load(owner); ok && was.(waitRaise).pod == pod {
+		held = max(held, was.(waitRaise).held)
+	}
+	if held < 0 {
+		return demand
+	}
+	r.waitRaises.Store(owner, waitRaise{pod: pod, held: held})
+	if held > demand.heldMiB {
+		demand.memoryMiB += held - demand.heldMiB
+		demand.heldMiB = held
+	}
+	return demand
 }
