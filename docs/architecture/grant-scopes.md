@@ -38,7 +38,7 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 ### The platform Connection
 
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
-Its derived credential is an API key that belongs to that one Agent.
+Its derived credential is an [API key](api-keys.md) that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
 With it the Agent reads itself and changes nothing.
 

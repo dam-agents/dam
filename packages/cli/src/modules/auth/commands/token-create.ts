@@ -7,6 +7,7 @@ import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
 } from "../../shared/exit-codes.js";
+import { accessLines } from "../domain/key-access.js";
 
 export interface TokenCreateCommandDeps {
   configService: ConfigService;
@@ -81,12 +82,8 @@ export function buildTokenCreateCommand(deps: TokenCreateCommandDeps): Command {
             process.stderr.write(`${result.plaintext}\n`);
             process.stderr.write(`id: ${result.key.id}\n`);
             process.stderr.write(`name: ${result.key.name}\n`);
-            process.stderr.write(`scopes: ${result.key.scopes.join(", ")}\n`);
-            const binding =
-              result.key.agentIds === "*"
-                ? "all owned agents"
-                : result.key.agentIds.join(", ");
-            process.stderr.write(`agents: ${binding}\n`);
+            for (const line of accessLines(result.key.access))
+              process.stderr.write(`${line}\n`);
             if (result.key.expiresAt)
               process.stderr.write(`expires: ${result.key.expiresAt}\n`);
           }

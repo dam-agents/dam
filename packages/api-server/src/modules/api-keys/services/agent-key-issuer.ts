@@ -3,7 +3,12 @@ import { err, ok, type Result } from "../../../core/result.js";
 import { emit, EventType } from "../../../events.js";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
-export const AGENT_KEY_SCOPES = ["agents:read"] as const;
+import type { AccessEntry } from "api-server-api";
+
+/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent. It is stored as access entries, with no scopes and an empty binding, so each later reach of an Agent's key is one more entry here. */
+export function agentKeyAccess(agentId: string): AccessEntry[] {
+  return [{ area: "agents", action: "read", reach: [agentId] }];
+}
 
 export type AgentKeyRefusal = "not-owned";
 
@@ -16,9 +21,10 @@ export interface IssuedAgentKey {
  * UNIT_BOUNDARY_DESCRIPTION: Issues and revokes the API keys that belong to an
  * Agent. Only the platform calls it, when a scoped grant of the platform
  * Connection needs its derived credential; nothing a person or a key can call
- * reaches it, so no key is ever made on an Agent's behalf by hand. A key is
- * bound to its Agent alone and reads that Agent and nothing else in this
- * step; what more it may do comes with the platform's reach (#6882).
+ * reaches it, so no key is ever made on an Agent's behalf by hand. Its access
+ * entries are the only ones the platform writes: it reads its Agent and
+ * nothing else in this step; what more it may do comes with the platform's
+ * reach (#6882).
  */
 export function createAgentKeyIssuer(deps: {
   insert: (row: NewApiKey) => Promise<ApiKeyRow>;
@@ -43,9 +49,10 @@ export function createAgentKeyIssuer(deps: {
         ownerSub,
         name,
         hash,
-        scopes: [...AGENT_KEY_SCOPES],
-        agentIds: [agentId],
+        scopes: [],
+        agentIds: [],
         agentId,
+        access: agentKeyAccess(agentId),
         expiresAt: null,
       });
       emit({

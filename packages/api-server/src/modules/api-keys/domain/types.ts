@@ -1,4 +1,4 @@
-import type { Scope } from "api-server-api";
+import type { AccessEntry, Scope } from "api-server-api";
 
 export interface ApiKeyRow {
   id: string;
@@ -8,6 +8,7 @@ export interface ApiKeyRow {
   scopes: readonly Scope[];
   agentIds: readonly string[] | null;
   agentId: string | null;
+  access: readonly AccessEntry[] | null;
   expiresAt: Date | null;
   createdAt: Date;
   lastUsedAt: Date | null;
@@ -23,5 +24,6 @@ export type NewApiKey = Pick<
   | "scopes"
   | "agentIds"
   | "agentId"
+  | "access"
   | "expiresAt"
 >;

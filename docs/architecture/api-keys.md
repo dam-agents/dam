@@ -1,0 +1,76 @@
+# API keys
+
+Last verified: 2026-12-02
+
+An **API key** is a long-lived credential for a caller with no browser session: the `dam` CLI in a pipeline, a cron job, a Satellite's worker.
+A key acts for its owner and carries what it may do.
+A person makes one, and the platform issues one to an Agent that calls the platform as itself.
+The api-server checks a key on every call, as it checks a sign-in.
+
+## How it works
+
+### What a key may do
+
+What a caller may do is a list of **access entries**.
+Each entry names an area of the API, an action in it, and a reach.
+The areas are agents, credentials and satellites.
+The actions are read, operate, manage and serve.
+The reach is every Agent, or a list of them.
+
+Entries add up, and each keeps its own reach.
+A wider reach for one action never widens another.
+Reading an area comes with operating or managing it.
+Operating and managing are separate: a key that manages Agents does not run work in them.
+A signed-in person holds every entry on every Agent.
+
+### Two kinds of key
+
+A **person's key** is made in Settings or with `dam auth token create`.
+The person picks **scopes**, each the name of one area and action, and optionally the Agents the key is bound to.
+The key then holds one entry for each scope, and the binding is the reach of every one.
+A key that manages Agents or serves Satellites reaches every Agent, because that work spans the owner's Agents.
+
+An **Agent's API key** belongs to one Agent, and a call made with it is that Agent's call.
+Only the platform issues one, as the derived credential of the Agent's grant of the platform Connection ([grant-scopes](grant-scopes.md#the-platform-connection)).
+It holds entries the platform writes, so each action can have its own reach.
+It reads its own Agent and nothing else.
+No person states entries: what an Agent's key may do follows its grant.
+
+### Gates
+
+Every procedure of the API sits behind a gate that names the area and action it needs.
+Some gates also need the reach to be every Agent.
+The gate refuses a caller with no entry that covers the need.
+Otherwise the procedure runs bound to the reach of the covering entries.
+Code behind the gate reads that binding and nothing else, so one call never mixes the reach of two actions.
+The relays to an Agent ask whether the key operates that Agent: its live sockets, its runtime relay and its file routes.
+A part of the API that names no area and action sees only the Agents that every entry of the key reaches.
+
+Two kinds of procedure are closed to every key.
+Making and revoking keys needs an interactive sign-in, so a leaked key cannot make another.
+Operator actions need the operator role, which only a sign-in carries.
+
+### Lifetime
+
+The plaintext of a key is shown once, and the platform keeps only its hash.
+A key outlives its owner's sign-in, so the api-server asks the identity provider whether the owner may still act.
+When the provider does not answer, the call fails as unavailable and retryable.
+Every long-lived stream re-checks its key while it runs, and ends once the key is revoked or expired.
+Deleting an Agent removes it from every key that names it, so a later Agent of the same name is not covered.
+A key that belongs to the deleted Agent is revoked with it.
+
+## Guarantees
+
+- A key never makes or revokes a key, and never acts as an operator or an [Agent Editor](agent-editors.md).
+- A wider reach for one action never widens another action.
+- Only the platform issues an Agent's key and writes its entries.
+- A procedure never sees more Agents than the entries that cover its need reach.
+- A revoked key loses its open streams at their next re-check.
+- A key never covers an Agent created after the one it named was deleted.
+
+## Related
+
+- [security-and-credentials](security-and-credentials.md): identities and the trust model.
+- [grant-scopes](grant-scopes.md): how an Agent gets a key of its own.
+- [cli](cli.md): the client that uses a key.
+- [satellites](satellites.md): the workers a key serves.

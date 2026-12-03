@@ -7,7 +7,10 @@ import type {
 } from "./modules/agents/permissions.js";
 import {
   accessOf,
-  allows,
+  bindingOf,
+  reachOf,
+  reachOfBinding,
+  sameReach,
   scopesThatAllow,
   type AccessAction,
   type AccessArea,
@@ -16,13 +19,16 @@ import {
 function requireAccess(area: AccessArea, action: AccessAction) {
   const need = { area, action };
   return t.middleware(({ ctx, next }) => {
-    if (!allows(accessOf(ctx.user), need)) {
+    const reach = reachOf(accessOf(ctx.user), need);
+    if (reach === null) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: `Requires one of: ${scopesThatAllow(need).join(", ")}`,
       });
     }
-    return next();
+    return sameReach(reach, reachOfBinding(ctx.user.agentIds))
+      ? next()
+      : next({ ctx: ctx.withReach(bindingOf(reach)) });
   });
 }
 
