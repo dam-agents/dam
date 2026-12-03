@@ -61,7 +61,7 @@ An owner's Agent names are unique, so a name matches one Agent or none.
 
 The commands cover what the web UI does, in groups that each belong to a subsystem's page:
 
-- Agents: create, update, restart and delete, their providers and models, their name and avatar ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
+- Agents: create, update, restart, disable, enable and delete, their providers and models, their name and avatar ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
 - [Starter kits](starter-kits.md): apply a kit and take or skip its updates.
 - Sessions, telemetry and [metrics](metrics.md): an Agent's Sessions, their turns and their spend.
 - Files: upload folders into an Agent's workspace, and get, put and list single files.

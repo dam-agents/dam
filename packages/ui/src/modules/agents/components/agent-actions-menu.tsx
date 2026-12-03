@@ -1,6 +1,7 @@
 import {
   Edit,
   Exit,
+  Power,
   Settings,
   TrashCan,
   UserFollow,
@@ -45,8 +46,8 @@ const ISOLATE = {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The Agent actions ⋮ of an Agent wherever a list
  * shows it, a sidebar row or a Home card: Rename and Add to Slack channel or
- * Telegram chat, then Add editors and Agent settings, then Delete, or Leave
- * for an Agent Editor. An item the viewer may not use is hidden, never
+ * Telegram chat, then Add editors and Agent settings, then Disable (Enable
+ * for a disabled Agent) and Delete, or Leave for an Agent Editor. An item the viewer may not use is hidden, never
  * disabled; Agent settings always shows, so the menu is never empty. A click
  * in the menu or in a dialog it opens never reaches the row or card behind it.
  */
@@ -117,6 +118,19 @@ export function AgentActionsMenu({
       </DropdownMenuItem>,
     ],
     [
+      holds(access, "lifecycle") && (
+        <DropdownMenuItem
+          key="disable"
+          disabled={management.togglingDisabled}
+          onSelect={() => {
+            opening.current = true;
+            if (agent.disabled) management.enable(agent);
+            else void management.disable(agent);
+          }}
+        >
+          <Power size={13} /> {agent.disabled ? "Enable" : "Disable"}
+        </DropdownMenuItem>
+      ),
       holds(access, "delete") && (
         <DropdownMenuItem
           key="delete"

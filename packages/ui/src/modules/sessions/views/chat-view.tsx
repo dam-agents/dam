@@ -47,6 +47,7 @@ import {
   useIsAgentInaccessible,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
+import { AgentDisabledNotice } from "../../agents/components/agent-disabled-notice.js";
 import { AgentInaccessibleOverlay } from "../../agents/components/agent-inaccessible-overlay.js";
 import { AgentReconnectingNotice } from "../../agents/components/agent-reconnecting-notice.js";
 import {
@@ -57,7 +58,10 @@ import {
   AgentUnavailableOverlay,
   takesOverChat,
 } from "../../agents/components/agent-unavailable-overlay.js";
-import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import {
+  AgentAvatar,
+  avatarMood,
+} from "../../agents/components/avatar/agent-avatar.js";
 import {
   agentFailures,
   ContributionFailuresBadge,
@@ -251,6 +255,8 @@ export function ChatView() {
     [restartingAgents],
   );
   const agentView = useAgent(selectedAgent);
+  /* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent's machine is stopped and nothing starts it, so its chat offers nothing that reads from or connects to the machine — the file tree, the browser, the processes, Git Changes, a docked file or process output, and the ways to open a session elsewhere — while what the platform holds, its artifacts and settings, stays. A section or dock left open shows again once it is enabled. */
+  const agentDisabled = agentView?.disabled === true;
   const runtimeOutdated = agentView?.features.liveUpdates === false;
   const agentDisplay = agentView
     ? resolveAgentDisplay(agentView, restartingIds, slowStartIds)
@@ -303,12 +309,13 @@ export function ChatView() {
   const closeBrowser = useStore((s) => s.setOpenBrowser);
   const chatSections = useChatSections(selectedAgent);
   const filesSectionOpen =
-    chatSections.find((x) => x.id === "files")?.open ?? false;
+    !agentDisabled &&
+    (chatSections.find((x) => x.id === "files")?.open ?? false);
   const artifactsSectionOpen =
     chatSections.find((x) => x.id === "artifacts")?.open ?? false;
   const toggleChanges = useToggleChanges();
   const toggleProcesses = useToggleProcesses();
-  const processesEnabled = useProcessesEnabled();
+  const processesEnabled = useProcessesEnabled() && !agentDisabled;
   useProcessesLiveUpdates(selectedAgent, processesEnabled);
   const goBack = useStore((s) => s.goBack);
   const sidePanelTab = useStore((s) => s.sidePanelTab);
@@ -355,6 +362,12 @@ export function ChatView() {
         : ("opening" as const)
       : null;
   const agentRunning = agentDisplay?.state === "running";
+  /* UNIT_BOUNDARY_DESCRIPTION: a past session of a disabled Agent cannot open, since its transcript is read from the stopped machine; the chat says so and why, rather than waiting on a load that never comes or showing the refusal as an error. */
+  const disabledSessionBlocked =
+    agentDisabled &&
+    sessionId !== null &&
+    messages.length === 0 &&
+    (loadingSession || sessionError !== null);
   const channelProblem =
     agentRunning &&
     !sessionError &&
@@ -582,6 +595,7 @@ export function ChatView() {
   useA2uiAutoReplies(a2uiConversation, sendFormPrompt);
   const block = composerBlock({
     agentId: selectedAgent,
+    agentDisabled: agentView?.disabled === true,
     providers,
     noProviders,
     noGrantedProvider,
@@ -666,6 +680,29 @@ export function ChatView() {
     setPendingResumeSessionId,
     setSessionMode,
     setSessionId,
+    resumeSession,
+  ]);
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a session left open while its Agent was disabled never loaded; once the Agent is enabled the chat opens it again at once, which wakes the Agent, rather than showing the refusal it got while disabled and waiting for Retry. */
+  const wasDisabled = useRef<{ agentId: string | null; disabled: boolean }>({
+    agentId: null,
+    disabled: false,
+  });
+  useEffect(() => {
+    const before = wasDisabled.current;
+    wasDisabled.current = { agentId: selectedAgent, disabled: agentDisabled };
+    if (before.agentId !== selectedAgent || !before.disabled || agentDisabled)
+      return;
+    if (!sessionId || sessionMode === SessionMode.Terminal) return;
+    if (messages.length > 0 && !sessionError) return;
+    resumeSession(sessionId);
+  }, [
+    selectedAgent,
+    agentDisabled,
+    sessionId,
+    sessionMode,
+    messages.length,
+    sessionError,
     resumeSession,
   ]);
 
@@ -770,15 +807,18 @@ export function ChatView() {
     setMobileScreen("chat");
   }, [resetSession, setSessionId, setSessionMode, setMobileScreen]);
 
-  const canOpenBrowser = agentView?.requireConnectionAddress === true;
+  const canOpenBrowser =
+    agentView?.requireConnectionAddress === true && !agentDisabled;
   const sessionsElsewhere =
     agentView === null ||
     holds(agentView.access, "terminal") ||
     holds(agentView.access, "channels");
-  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
+  const changesAvailable =
+    useChangesAvailable(selectedAgent, sessionId) && !agentDisabled;
   // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here, and neither does a Git Changes panel while the agent has no repository.
   const shownDock =
-    dock === null
+    dock === null ||
+    (agentDisabled && (dock.kind === "file" || dock.kind === "process-output"))
       ? null
       : dock.kind === "browser" ||
           dock.kind === "changes" ||
@@ -967,7 +1007,17 @@ export function ChatView() {
           )}
           <div ref={messagesRef} className="flex-1 overflow-y-auto">
             <ChatColumn className="px-2 @xs/chat:px-4 @xl/chat:px-8 py-8 flex flex-col gap-8 min-h-full">
-              {!historyShown && !sessionError && (
+              {disabledSessionBlocked && (
+                <p
+                  className="py-20 text-center text-sm text-muted-foreground"
+                  data-testid="disabled-session-notice"
+                >
+                  {selectedAgentName} is disabled, so this session can't be
+                  opened: its conversation is kept on the agent's stopped
+                  machine. Enable it to read and continue the session.
+                </p>
+              )}
+              {!historyShown && !sessionError && !disabledSessionBlocked && (
                 <div className="py-20 flex items-center justify-center gap-3 text-sm text-muted-foreground">
                   <Spinner size={20} />
                   {sessionOpenWaitLabel(agentDisplay?.state)}
@@ -976,7 +1026,7 @@ export function ChatView() {
               {loadingSession && startNotice && (
                 <div className="flex justify-center">{startNotice}</div>
               )}
-              {!loadingSession && sessionError && (
+              {!loadingSession && sessionError && !disabledSessionBlocked && (
                 <SessionErrorCard
                   error={sessionError}
                   onRetry={() => resumeSession(sessionError.sessionId)}
@@ -1013,6 +1063,7 @@ export function ChatView() {
                           name={agentView.name}
                           avatar={agentView.avatar}
                           size={96}
+                          mood={avatarMood(agentDisplay?.state, agentView)}
                           className="transition-opacity group-hover:opacity-80"
                         />
                       )}
@@ -1024,11 +1075,13 @@ export function ChatView() {
                     </button>
                   </h2>
                   <p className="text-sm text-muted-foreground">
-                    {sessionsElsewhere
-                      ? "Send a message to begin or open a new session in:"
-                      : "Send a message to begin."}
+                    {agentDisabled
+                      ? `${selectedAgentName} is disabled. Enable it to chat or open a session.`
+                      : sessionsElsewhere
+                        ? "Send a message to begin or open a new session in:"
+                        : "Send a message to begin."}
                   </p>
-                  {agentView && (
+                  {agentView && !agentDisabled && (
                     <NewSessionOptions
                       agent={agentView}
                       onNewTerminal={handleNewTerminal}
@@ -1222,6 +1275,7 @@ export function ChatView() {
               covered={providerPromptOpen || dialog !== null}
             />
           )}
+          {agentView?.disabled && <AgentDisabledNotice agent={agentView} />}
           <KitUpdateBar agentId={selectedAgent} />
           <HomeVolumeBar agentId={selectedAgent} />
           <CurveBenderAlert
@@ -1430,10 +1484,14 @@ export function ChatView() {
               open: artifactsSectionOpen,
               onToggle: () => toggleSection("artifacts"),
             }}
-            files={{
-              open: filesSectionOpen,
-              onToggle: () => toggleSection("files"),
-            }}
+            files={
+              agentDisabled
+                ? null
+                : {
+                    open: filesSectionOpen,
+                    onToggle: () => toggleSection("files"),
+                  }
+            }
             browser={
               canOpenBrowser && selectedAgent
                 ? {
@@ -1517,6 +1575,7 @@ export function ChatView() {
         agentId={selectedAgent}
         agentName={selectedAgentName}
         processesEnabled={processesEnabled}
+        filesAvailable={!agentDisabled}
         onOpenFile={openFileHandler}
         panel={shownClassicPanel}
         dockHiddenOnPhone={dockHiddenOnPhone}

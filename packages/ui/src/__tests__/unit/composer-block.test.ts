@@ -1,11 +1,15 @@
-// TEST_OVERVIEW: The composer holds a prompt until the agent's provider lists are read, so a send never plans its provider on lists still loading or failed. Once they are read, it holds a prompt only for an agent with no provider and nothing to attach, and for a chat form that locks it.
+// TEST_OVERVIEW: The composer holds a prompt until the agent's provider lists are read, so a send never plans its provider on lists still loading or failed. Once they are read, it holds a prompt only for an agent with no provider and nothing to attach, and for a chat form that locks it. A disabled agent takes no prompt, whatever else holds.
 import { describe, expect, it } from "vitest";
 
 import { COMPOSER_LOCKED_REASON } from "../../modules/a2ui/lib/composer-lock.js";
-import { composerBlock } from "../../modules/sessions/lib/composer-block.js";
+import {
+  AGENT_DISABLED_REASON,
+  composerBlock,
+} from "../../modules/sessions/lib/composer-block.js";
 
 const settled = {
   agentId: "agent-1",
+  agentDisabled: false,
   providers: { loaded: true, failed: false },
   noProviders: false,
   noGrantedProvider: false,
@@ -84,6 +88,18 @@ describe("the composer block", () => {
       kind: "form",
       reason: COMPOSER_LOCKED_REASON,
     });
+  });
+
+  // TEST_SCENARIO: a disabled agent refuses every prompt, so the composer says how to send one before it says anything about providers or forms.
+  it("holds the prompt for a disabled agent before anything else", () => {
+    expect(
+      composerBlock({
+        ...settled,
+        agentDisabled: true,
+        providers: { loaded: false, failed: false },
+        formLocked: true,
+      }),
+    ).toEqual({ kind: "agent-disabled", reason: AGENT_DISABLED_REASON });
   });
 
   it("lets a settled agent with a provider send", () => {

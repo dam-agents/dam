@@ -15,7 +15,7 @@ This page follows an Agent from create through wake and hibernation to delete.
 ## Who drives an Agent
 
 - **People manage it** from the UI, the [CLI](cli.md) and the API with an API key.
-  Creating, configuring and deleting all go through the api-server, the only writer of an Agent's definition.
+  Creating, configuring, disabling and deleting all go through the api-server, the only writer of an Agent's definition.
 - **People talk to it** in Sessions, from the UI or from a connected channel such as Slack or Telegram.
   A channel reaches only the api-server's ACP relay, as the messenger user who wrote, and never the management endpoints ([channels](channels.md)).
 - **The api-server's scheduler** fires Schedules and wakes the Agent, so a fire lands even on a sleeping Agent ([schedules](schedules.md)).
@@ -126,6 +126,28 @@ When the budget gate refuses a start, it may hibernate idle, unattended Agents o
 It takes the longest idle first, only when the freed memory covers the shortfall, and only an Agent whose runtime answers idle.
 A reclaimed Agent stays down until a newer activity arrives.
 
+## Disable
+
+A **disabled** Agent is stopped, and nothing starts it until it is enabled: no chat, terminal, SSH, Slack or Telegram message, Environment visit, connection event, Schedule fire or Invocation outcome.
+A person who holds the Agent's `lifecycle` permission disables and enables it from the Agent actions menu of a sidebar row or a Home card, from the chat's agent menu, or with `dam agent disable` and `dam agent enable` ([CLI](cli.md)).
+The platform enforces it, not the Agent: an Agent cannot undo its own disable.
+
+Disabling stamps the `agent-platform.ai/disabled` mark (the store's `disabled_at`) together with a stop request, clears the session and Invocation pins, and stales the activity, so the controller stops the machine exactly as for a Sleep; the controller never reads the mark itself.
+No settle-watcher runs, so the stop request stands for as long as the Agent is disabled.
+Every path that would clear the stop request — an explicit wake, a Schedule poke, a workspace retry — writes nothing while the mark is set, and the write's own predicate is the mark, so a disable landing in between is never undone.
+An explicit wake answers with a typed *disabled* error, and `ensureReady` fails with the *stopped* error, which says the Agent is disabled, so a channel tells its sender that the owner can enable it again.
+A recurring Schedule fire is skipped and the next one armed, and a one-time task due meanwhile is recorded missed; a run asked for by hand is refused ([schedules](schedules.md)).
+Spend and outage alerts leave a disabled Agent out.
+
+Nothing about the Agent changes: its definition, Schedules, channels, Sessions and disk stay as they are.
+Enabling clears both marks and leaves the activity stale, so the Agent stays stopped until its next use starts it.
+
+The web UI leaves a disabled Agent out of the sidebar and lists it on Home under *Disabled*.
+Its chat still opens, with its avatar grey, a notice that it is disabled and an *Enable* button for a person who may enable it, and a composer that takes no prompt.
+The chat offers nothing that needs the stopped machine — no file tree, browser, processes, Git Changes or ways to open a session elsewhere — while its artifacts and settings, which the platform holds, stay.
+A past Session does not open either, since its transcript is read from the machine; its chat says so and points to *Enable*, rather than waiting on a load that never comes.
+The *Disable* and *Enable* action is also on the *Manage* list of the Agent's settings.
+
 ## Delete
 
 The api-server deletes the Agent's definition and its rows.
@@ -137,6 +159,7 @@ The api-server never touches the machine's disk.
 
 - The api-server is the only writer of an Agent's definition; the controller writes only what it observes.
 - Whether an Agent runs is derived from its activity and never stored.
+- A disabled Agent is never started, whatever asks; only an enable lifts it.
 - `Ready` is the one answer to whether an Agent can be called.
 - The idle checker hibernates only when the activity signals and agent-runtime both say idle; missing data keeps an Agent running.
 - An Agent is published hibernated only after its runner confirmed the machine stopped.

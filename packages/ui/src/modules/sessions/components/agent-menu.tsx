@@ -6,7 +6,9 @@ import {
   Edit,
   Folder,
   Globe,
+  Power,
   Settings,
+  TrashCan,
   UserFollow,
 } from "@carbon/icons-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -20,11 +22,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import type { AgentView } from "../../../types.js";
-import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import {
+  AgentAvatar,
+  avatarMood,
+} from "../../agents/components/avatar/agent-avatar.js";
 import { RenameAgentDialog } from "../../agents/components/rename-agent-dialog.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
 import { ArtifactIcon } from "../../artifacts/lib/artifact-icon.js";
 import type { SandboxSection } from "../../platform/lib/routes.js";
+import { useAgentManagement } from "../../sandboxes/hooks/use-agent-management.js";
 
 /** UNIT_BOUNDARY_DESCRIPTION: an item of the agent menu that opens or closes something beside the conversation, with whether it shows now; absent when the Agent has nothing for it. */
 export interface AgentMenuToggle {
@@ -36,11 +42,12 @@ export interface AgentMenuToggle {
  * UNIT_BOUNDARY_DESCRIPTION: The agent's avatar, name and state dot at the
  * start of the chat's header, as one button that opens the agent menu, as the
  * design's chat refresh draws it: Rename, set apart by a divider, then
- * Artifacts and File tree (checked while open), Git Changes, Add editors and
- * Agent settings. The design has no other way to open the browser or the
+ * Artifacts and File tree (checked while open), Git Changes, Add editors,
+ * Agent settings, then Disable (Enable for a disabled Agent) and Delete. The design has no other way to open the browser or the
  * processes, so they are items of the same menu, checked the same way, for an
- * Agent that has them. Rename and Add editors show only to a viewer whose
- * Agent Permissions allow them, with no divider left over.
+ * Agent that has them; a disabled Agent has no File tree, Browser, Processes
+ * or Git Changes, since each reads its stopped machine. Rename, Add editors, Disable and Delete show only to a
+ * viewer whose Agent Permissions allow them, with no divider left over.
  */
 export function AgentMenu({
   agent,
@@ -53,7 +60,7 @@ export function AgentMenu({
 }: {
   agent: AgentView;
   artifacts: AgentMenuToggle;
-  files: AgentMenuToggle;
+  files: AgentMenuToggle | null;
   browser: AgentMenuToggle | null;
   processes: AgentMenuToggle | null;
   changes: (() => void) | null;
@@ -62,6 +69,9 @@ export function AgentMenu({
   const [renaming, setRenaming] = useState(false);
   const mayRename = holds(agent.access, "settings");
   const mayAddEditors = holds(agent.access, "editors");
+  const mayDisable = holds(agent.access, "lifecycle");
+  const mayDelete = holds(agent.access, "delete");
+  const management = useAgentManagement();
   /* UNIT_BOUNDARY_DESCRIPTION: a menu closed with the keyboard hands focus back to its button, so the next key goes on from there; one closed with the pointer does not, so the button shows no focus ring after a click. */
   const byPointer = useRef(false);
   return (
@@ -81,6 +91,7 @@ export function AgentMenu({
               name={agent.name}
               avatar={agent.avatar}
               size={24}
+              mood={avatarMood(undefined, agent)}
               className="shrink-0"
             />
             <span className="min-w-0 truncate text-sm font-semibold text-foreground">
@@ -114,9 +125,11 @@ export function AgentMenu({
           <ToggleItem icon={<ArtifactIcon size={13} />} toggle={artifacts}>
             Artifacts
           </ToggleItem>
-          <ToggleItem icon={<Folder size={13} />} toggle={files}>
-            File tree
-          </ToggleItem>
+          {files && (
+            <ToggleItem icon={<Folder size={13} />} toggle={files}>
+              File tree
+            </ToggleItem>
+          )}
           {browser && (
             <ToggleItem icon={<Globe size={13} />} toggle={browser}>
               Browser
@@ -144,6 +157,28 @@ export function AgentMenu({
           <DropdownMenuItem onSelect={() => onOpenSettings("setup")}>
             <Settings size={13} /> Agent settings
           </DropdownMenuItem>
+          {(mayDisable || mayDelete) && <DropdownMenuSeparator />}
+          {mayDisable && (
+            <DropdownMenuItem
+              disabled={management.togglingDisabled}
+              onSelect={() =>
+                agent.disabled
+                  ? management.enable(agent)
+                  : void management.disable(agent)
+              }
+            >
+              <Power size={13} /> {agent.disabled ? "Enable" : "Disable"}
+            </DropdownMenuItem>
+          )}
+          {mayDelete && (
+            <DropdownMenuItem
+              tone="danger"
+              disabled={management.deleting}
+              onSelect={() => void management.remove(agent)}
+            >
+              <TrashCan size={13} /> Delete
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

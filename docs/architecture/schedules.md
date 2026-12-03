@@ -42,6 +42,7 @@ When a fire is due:
 
 A fire can be **held**: on an Agent whose [starter kit](starter-kits.md) onboarding is still pending, or whose payer is at a [spend limit](spend-limits.md).
 A held fire starts nothing, arms the next occurrence, and the Schedule shows it as held rather than failed.
+A fire on a [disabled](agent-lifecycle.md#disable) Agent is skipped the same way and reads `skipped: agent disabled`: the occurrence is dropped, not run once the Agent is enabled again.
 A fire whose saved choices no longer hold, or that no granted provider can run, is refused.
 It records the reason and arms the next occurrence.
 
@@ -115,6 +116,7 @@ A single occurrence has no next one to make up for a lost fire, which changes fo
 - **Its delivery window is a day**, so an Agent down for a while still gets the task.
 - **Nothing may skip it.** It takes no Precheck and no quiet hours, and the onboarding hold does not apply.
   A spend limit only delays it until the limit resets.
+  The one exception is a [disabled](agent-lifecycle.md#disable) Agent: a task due while it is disabled is recorded missed, since nothing may start it.
 
 An agent may tie a one-time schedule to the Session that scheduled it.
 *Continue* runs the task as a new turn in that Session, keeping its context.
@@ -130,7 +132,7 @@ The owner can fire a Schedule now, to try a reworded task or Precheck without wa
 It is the same fire on the same rail, decided by the Precheck as usual, so what allows here allows there.
 It leaves the cadence alone, ignores quiet hours, and expires on its own window.
 A run that happens moves the last-run time, and a declined one counts toward the declines.
-It is refused, with the reason, for a one-time schedule, on an Agent still onboarding or at a spend limit, and for choices that no longer hold.
+It is refused, with the reason, for a one-time schedule, on an Agent still onboarding, disabled or at a spend limit, and for choices that no longer hold.
 
 ## Guarantees
 

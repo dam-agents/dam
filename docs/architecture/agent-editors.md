@@ -12,7 +12,7 @@ A Channel Binding never makes an Agent shared; that is Shared Access ([channels]
 ### What an editor may do
 
 An editor changes the Agent's set-up much as its owner does.
-That covers its settings, environment variables, Egress Rules, skills, schedules, chat forms, Environments and spend limits, and restarting and updating it.
+That covers its settings, environment variables, Egress Rules, skills, schedules, chat forms, Environments and spend limits, and restarting, disabling, enabling and updating it.
 An editor also uses its sessions as the owner does: they start and continue them, chat, and answer the approvals the Agent asks for in the chat.
 
 What reaches the owner's credentials, or decides who can talk to the Agent, stays with the owner.

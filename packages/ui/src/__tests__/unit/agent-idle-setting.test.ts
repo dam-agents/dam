@@ -115,7 +115,7 @@ const generalSection = (minutes: number) =>
     }),
   );
 
-// TEST_SCENARIO: the General section renders its lifecycle actions but no idle-sleep field, no disable action and no "Always on" tag, for an Agent on the install's default, one that never slept, and one with a window the old menu had no option for.
+// TEST_SCENARIO: the General section renders its lifecycle actions, Disable among them, but no idle-sleep field and no "Always on" tag, for an Agent on the install's default, one that never slept, and one with a window the old menu had no option for.
 it("offers no idle-sleep setting on the agent's General section", () => {
   for (const minutes of [5, 0, 15, 42]) {
     const html = renderToStaticMarkup(
@@ -126,7 +126,7 @@ it("offers no idle-sleep setting on the agent's General section", () => {
       ),
     );
     expect(html).toContain("Restart agent");
-    expect(html).not.toContain("Disable agent");
+    expect(html).toContain("Disable agent");
     expect(html).not.toMatch(/sleep after|idle for/i);
     expect(html).not.toContain("sleep-after-idle");
     expect(html).not.toContain("Always on");

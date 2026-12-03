@@ -32,6 +32,7 @@ import {
   agentSetWhisperInputSchema,
   agentSetWebSearchControlInputSchema,
   agentSleepInputSchema,
+  agentSetDisabledInputSchema,
   agentUpgradeInputSchema,
   agentWakeInputSchema,
   agentRetryWorkspaceInputSchema,
@@ -201,8 +202,13 @@ export const agentsRouter = t.router({
     .use(agentPermission("lifecycle", (input) => agentTarget(input.id)))
     .mutation(async ({ ctx, input }) => {
       const res = await ctx.agents.wake(input.id);
-      if (!res.ok) throw new TRPCError({ code: "NOT_FOUND" });
-      return toAgentView(res.value);
+      if (res.ok) return toAgentView(res.value);
+      if (res.error.type === "AgentNotFound")
+        throw new TRPCError({ code: "NOT_FOUND" });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This agent is disabled; enable it to wake it",
+      });
     }),
 
   retryWorkspace: manageAgentsProcedure
@@ -212,6 +218,15 @@ export const agentsRouter = t.router({
       const agent = await ctx.agents.retryWorkspace(input.id, input.kind);
       if (!agent) throw new TRPCError({ code: "NOT_FOUND" });
       return toAgentView(agent);
+    }),
+
+  setDisabled: manageAgentsProcedure
+    .input(agentSetDisabledInputSchema)
+    .use(agentPermission("lifecycle", (input) => agentTarget(input.id)))
+    .mutation(async ({ ctx, input }) => {
+      const res = await ctx.agents.setDisabled(input.id, input.disabled);
+      if (res.ok) return toAgentView(res.value);
+      throw new TRPCError({ code: "NOT_FOUND" });
     }),
 
   sleep: manageAgentsProcedure

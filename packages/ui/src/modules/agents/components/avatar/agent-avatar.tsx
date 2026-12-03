@@ -11,8 +11,17 @@ import { useMemo } from "react";
 import { cn } from "@/lib/utils";
 
 import { getUser } from "../../../../auth.js";
+import type { AgentView } from "../../../../types.js";
+import type { AgentDisplayState } from "../../utils/agent-resolver.js";
 
 export type AgentAvatarMood = AvatarMood | "disabled";
+
+export function avatarMood(
+  state: AgentDisplayState | undefined,
+  agent: Pick<AgentView, "disabled"> | null | undefined,
+): AgentAvatarMood {
+  return agent?.disabled || state === "disabled" ? "disabled" : "awake";
+}
 
 export function resolveCharacter(
   name: string,

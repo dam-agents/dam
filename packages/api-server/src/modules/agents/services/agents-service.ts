@@ -2307,6 +2307,29 @@ export function createAgentsService(deps: {
       return project((await deps.repo.get(id)) ?? infra);
     },
 
+    async setDisabled(id, disabled) {
+      if (!(await ownsOrDeny(id, "agent.setDisabled")))
+        return err({ type: "AgentNotFound" });
+      const current = await deps.repo.get(id, deps.owner);
+      if (!current) return err({ type: "AgentNotFound" });
+      if (current.disabled === disabled) return ok(await project(current));
+      const infra = await deps.repo.setDisabled(id, disabled);
+      if (!infra) return err({ type: "AgentNotFound" });
+      securityLog("info", disabled ? "agent.disable" : "agent.enable", {
+        category: "privileged",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        agentId: id,
+        result: "success",
+      });
+      emit({
+        type: EventType.AgentUpdated,
+        agentId: id,
+        ...(deps.owner ? { ownerSub: deps.owner } : {}),
+      });
+      return ok(await project(infra));
+    },
+
     async sleep(id) {
       if (!(await ownsOrDeny(id, "agent.sleep"))) return null;
       const current = await deps.repo.get(id, deps.owner);
