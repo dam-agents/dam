@@ -115,7 +115,6 @@ import { useProfiles } from "../../profiles/api/queries.js";
 import { ProviderSettingsModal } from "../../providers/components/provider-settings-modal.js";
 import { useTurnSpend } from "../../spend/api/queries.js";
 import { KitUpdateBar } from "../../starter-kits/components/kit-update-bar.js";
-import { OnboardingBar } from "../../starter-kits/components/onboarding-bar.js";
 import { useTurns } from "../../telemetry/api/queries.js";
 import { matchTurnsToReplies } from "../../telemetry/lib/align-turns.js";
 import { useSessionBackgroundWork } from "../api/background-work.js";
@@ -1223,10 +1222,6 @@ export function ChatView() {
               covered={providerPromptOpen || dialog !== null}
             />
           )}
-          <OnboardingBar
-            key={selectedAgent ?? "none"}
-            agentId={selectedAgent}
-          />
           <KitUpdateBar agentId={selectedAgent} />
           <HomeVolumeBar agentId={selectedAgent} />
           <CurveBenderAlert
