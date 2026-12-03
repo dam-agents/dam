@@ -11,7 +11,7 @@ import {
   type ApiKeyView,
   type Scope,
 } from "api-server-api";
-import { resolvedAccess } from "../domain/stored-access.js";
+import { accessOfRow } from "../domain/stored-access.js";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
 const MAX_ACTIVE_KEYS_PER_OWNER = 50;
@@ -24,19 +24,20 @@ interface ApiKeysServiceDeps {
   revoke: (id: string, ownerSub: string) => Promise<boolean>;
   mintToken: () => { token: string; hash: string };
   isAgentOwnedBy: (agentId: string, ownerSub: string) => Promise<boolean>;
+  subAgentsOf: (agentId: string) => Promise<string[]>;
 }
 
-function rowToView(r: ApiKeyRow): ApiKeyView {
+function rowToView(
+  r: ApiKeyRow,
+  access: readonly AccessEntry[] | null,
+): ApiKeyView {
   const agentIds = r.agentIds === null ? "*" : r.agentIds;
   return {
     id: r.id,
     name: r.name,
     scopes: r.scopes,
     agentIds,
-    access:
-      r.access === null
-        ? accessOfScopes(r.scopes, agentIds)
-        : resolvedAccess(r.access, r.agentId),
+    access: access ?? accessOfScopes(r.scopes, agentIds),
     ...(r.agentId === null ? {} : { agentId: r.agentId }),
     expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
@@ -59,7 +60,19 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
   return {
     async list() {
       const rows = await deps.list(deps.ownerSub);
-      return rows.map(rowToView);
+      return Promise.all(
+        rows.map(async (r) =>
+          rowToView(
+            r,
+            r.access === null
+              ? null
+              : await accessOfRow(
+                  { agentId: r.agentId, access: r.access },
+                  deps.subAgentsOf,
+                ),
+          ),
+        ),
+      );
     },
 
     async create(input: ApiKeyCreateInput): Promise<ApiKeyCreateResult> {
@@ -120,7 +133,7 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
         actorSub: deps.ownerSub,
         surface: deps.surface,
       });
-      return { key: rowToView(row), plaintext: token };
+      return { key: rowToView(row, null), plaintext: token };
     },
 
     async revoke(id: string) {

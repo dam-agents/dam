@@ -32,6 +32,7 @@ Before you rely on it, compare that with the CLI you have: see [Match this skill
    When the user asks for one of those, don't run it: say what is lost, ask once whether to go ahead, and end your turn.
    The request is not that answer, however plainly it was put: only their yes to that question, in a later message, is.
    Then run it with `--yes`, which the CLI needs from you because you have no terminal ([Without a terminal](#without-a-terminal) lists those commands).
+   A sub-agent you made yourself is the one exception: you delete it once its work is done, without asking ([Inside a DAM agent](#inside-a-dam-agent)).
    Reversible changes you make when they ask, with no second confirmation: renaming or updating an agent, running a task, setting up or changing a schedule, granting a connection.
 4. **Approvals and the Terms of Use are the user's to decide.**
    Don't approve or deny a pending request, and don't accept the Terms of Use, unless the user told you to after seeing what is being asked.
@@ -54,6 +55,9 @@ Never run `dam auth login` there.
 
 By default that credential is a key of your own: as yourself you see your own agent on DAM, its settings, schedules and network rules, with commands such as `dam agent list` and `dam agent get`.
 You also manage your own schedules with `dam schedule`, naming yourself by your agent's id, which is `$PLATFORM_AGENT_ID`.
+You make sub-agents of your own with `dam agent create <name> --sub-agent-of "$PLATFORM_AGENT_ID"`, to hand them work that runs beside yours.
+A sub-agent holds only connections you hold, runs under your network rules and spend, and is deleted once it has slept a week; it makes no sub-agents itself.
+`dam run <sub-agent> -p "<prompt>" --json` gives it work, `dam ssh connect <sub-agent> -- <command>` runs a command in it, and `dam agent delete <sub-agent> --yes` deletes it once its work is done.
 Every other command is refused.
 When a command is refused, tell the user what you could not do; never look for another credential.
 When the user who owns you has let you act as them, every command acts as that user, yourself included: `dam run`, `dam session show --follow` and `dam ssh connect` work from inside an agent as they do from the user's machine.

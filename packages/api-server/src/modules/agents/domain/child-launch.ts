@@ -1,5 +1,6 @@
 import type {
   AgentCreateInput,
+  AgentCreateSubAgentInput,
   ChildEgress,
   ChildInheritance,
   HarnessFamily,
@@ -92,6 +93,42 @@ export function subAgentCreateInput(launch: SubAgentLaunch): AgentCreateInput {
     ...(launch.providerConnectionId
       ? { providerConnectionId: launch.providerConnectionId }
       : {}),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the longest a sub-agent that belongs to its parent may sleep before the Agent Sweep deletes it. */
+export const OWN_SUB_AGENT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+
+// UNIT_BOUNDARY_DESCRIPTION: a sub-agent that belongs to its parent, as agents.createSubAgent makes it: what the create asked for to set it up, the parent, and the Connections of the parent it is granted.
+export type OwnSubAgentLaunch = Omit<AgentCreateSubAgentInput, "parentId"> & {
+  parentAgentId: string;
+  connectionIds: string[];
+};
+
+// UNIT_BOUNDARY_DESCRIPTION: the one place the create input of a sub-agent that belongs to its parent is built, from the base every child shares: it is its parent's, under its parent's egress rules and spend, and the Agent Sweep takes it after it has slept a week at most.
+export function ownSubAgentCreateInput(
+  launch: OwnSubAgentLaunch,
+): AgentCreateInput {
+  const { parentAgentId, lifetimeMs, ...setup } = launch;
+  return {
+    ...setup,
+    ...childBase({
+      parentAgentId,
+      connectionsFrom: "subset",
+      connectionIds: launch.connectionIds,
+    }),
+    inheritance: {
+      parentAgentId,
+      connectionsFrom: "subset",
+      egressFrom: "parent",
+      belongsToParent: true,
+    },
+    sweepable: true,
+    lifetimeMs: Math.min(
+      lifetimeMs ?? OWN_SUB_AGENT_LIFETIME_MS,
+      OWN_SUB_AGENT_LIFETIME_MS,
+    ),
+    telemetryAttributionId: parentAgentId,
   };
 }
 

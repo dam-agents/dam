@@ -107,6 +107,24 @@ export const agentCreateInputSchema = z.object({
   sweepable: z.boolean().optional(),
   lifetimeMs: z.number().int().min(0).optional(),
 });
+/* UNIT_BOUNDARY_DESCRIPTION: a sub-agent that belongs to the Agent `parentId` names, as `dam agent create --sub-agent-of` makes it. It takes what an ordinary create takes to set an Agent up, and nothing that reaches past its parent: no Secret, image, registry credential, storage, egress preset or scope of its own, and its Connections are ones its parent holds. */
+export const agentCreateSubAgentInputSchema = agentCreateInputSchema
+  .pick({
+    name: true,
+    templateId: true,
+    harness: true,
+    model: true,
+    settings: true,
+    description: true,
+    avatar: true,
+    env: true,
+    gitRepo: true,
+    connectionIds: true,
+    providerConnectionId: true,
+    lifetimeMs: true,
+  })
+  .extend({ parentId: z.string().min(1) });
+
 export const agentPatchSchema = z.object({
   id: z.string().min(1),
   name: agentNameSchema.max(255).optional(),

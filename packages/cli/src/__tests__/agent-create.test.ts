@@ -33,10 +33,14 @@ const agent = {
 function setup(connections: ConnectionView[] = [provider]) {
   const listConnections = vi.fn().mockResolvedValue(connections);
   const create = vi.fn().mockResolvedValue(agent);
+  const createSubAgent = vi.fn().mockResolvedValue(agent);
   const getAgent = vi.fn().mockResolvedValue({ ok: true, value: agent });
   const trpc = {
     connections: { list: { query: listConnections } },
-    agents: { create: { mutate: create } },
+    agents: {
+      create: { mutate: create },
+      createSubAgent: { mutate: createSubAgent },
+    },
   } as unknown as TrpcClient;
   const command = buildCreateCommand({
     compatService: {
@@ -87,7 +91,7 @@ function setup(connections: ConnectionView[] = [provider]) {
       }),
     ).rejects.toThrow(`exit ${exitCode}`);
   }
-  return { run, create, listConnections, getAgent };
+  return { run, create, createSubAgent, listConnections, getAgent };
 }
 
 describe("dam agent create provider selection (#3786)", () => {
@@ -100,6 +104,32 @@ describe("dam agent create provider selection (#3786)", () => {
   });
 
   afterEach(() => vi.restoreAllMocks());
+
+  /** TEST_SCENARIO: With --sub-agent-of the CLI resolves the parent and asks
+   * the platform for a sub-agent of it, never for an ordinary agent; the
+   * platform decides what the sub-agent gets from its parent. */
+  it("makes a sub-agent of the agent --sub-agent-of names", async () => {
+    const { run, create, createSubAgent, getAgent } = setup();
+    await run(["--sub-agent-of", "agent-0123456789abcdef"], EXIT_SUCCESS);
+    expect(getAgent).toHaveBeenCalledWith("agent-0123456789abcdef");
+    expect(createSubAgent).toHaveBeenCalledWith({
+      name: "via cli",
+      templateId: "claude-code",
+      parentId: agent.id,
+    });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  /** TEST_SCENARIO: a sub-agent is made from a template, so --sub-agent-of
+   * with --kit is refused before anything is asked of the platform. */
+  it("refuses --sub-agent-of with --kit", async () => {
+    const { run, createSubAgent } = setup();
+    await run(
+      ["--sub-agent-of", "bot", "--kit", "some-kit"],
+      EXIT_INVALID_INPUT,
+    );
+    expect(createSubAgent).not.toHaveBeenCalled();
+  });
 
   /** TEST_SCENARIO: Without --provider the create names none, and the
    * platform grants the caller's default provider Connection itself. */

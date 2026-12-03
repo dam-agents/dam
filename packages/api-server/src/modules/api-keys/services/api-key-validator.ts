@@ -1,6 +1,6 @@
 import type { AccessEntry, Scope } from "api-server-api";
 import { err, ok, type Result } from "../../../core/result.js";
-import { resolvedAccess } from "../domain/stored-access.js";
+import { accessOfRow } from "../domain/stored-access.js";
 import type { ApiKeyRow } from "../domain/types.js";
 
 export interface ValidatedApiKey {
@@ -18,6 +18,7 @@ interface ApiKeyValidatorDeps {
   hashToken: (token: string) => string;
   findByHash: (hash: string) => Promise<ApiKeyRow | null>;
   touchLastUsed: (id: string) => Promise<void>;
+  subAgentsOf: (agentId: string) => Promise<string[]>;
 }
 
 export type ApiKeyValidator = (
@@ -45,7 +46,12 @@ export function createApiKeyValidator(
       agentIds: row.agentIds === null ? "*" : row.agentIds,
       ...(row.access === null
         ? {}
-        : { access: resolvedAccess(row.access, row.agentId) }),
+        : {
+            access: await accessOfRow(
+              { agentId: row.agentId, access: row.access },
+              deps.subAgentsOf,
+            ),
+          }),
       ...(row.agentId === null ? {} : { agentId: row.agentId }),
     });
   };

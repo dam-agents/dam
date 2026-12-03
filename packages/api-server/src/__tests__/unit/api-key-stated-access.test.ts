@@ -48,6 +48,7 @@ function keysDeps(owned: string[] = ["bot", "other"]) {
     revoke: async () => true,
     mintToken: () => ({ token: "pk_token", hash: "hash" }),
     isAgentOwnedBy: async (id: string) => owned.includes(id),
+    subAgentsOf: async (_id: string): Promise<string[]> => [],
   };
 }
 
@@ -65,7 +66,7 @@ function service(owned?: string[]) {
 }
 
 describe("the key the platform issues to an Agent", () => {
-  // TEST_SCENARIO: an Agent's key reads its Agent and manages its schedules. Its entries are stored with the reach `self`, and the owner sees them in the key list with that reach worked out to the key's Agent.
+  // TEST_SCENARIO: an Agent's key reads its Agent, manages its schedules and its sub-agents, and runs work in and deletes the sub-agents that belong to it. Its entries are stored with the reaches `self` and `subAgents`, and the owner sees them in the key list with each reach worked out: the key's Agent, and the sub-agents it has now.
   it("shows its entries in the key list", async () => {
     const access = agentKeyAccess();
     expect(access).toEqual([
@@ -74,7 +75,14 @@ describe("the key the platform issues to an Agent", () => {
         area: "agents",
         action: "manage",
         reach: "self",
-        permissions: ["schedules"],
+        permissions: ["schedules", "subAgents"],
+      },
+      { area: "agents", action: "operate", reach: "subAgents" },
+      {
+        area: "agents",
+        action: "manage",
+        reach: "subAgents",
+        permissions: ["delete"],
       },
     ]);
     const row = rowOf({
@@ -91,6 +99,7 @@ describe("the key the platform issues to an Agent", () => {
     const view = createApiKeysService({
       ...keysDeps(),
       list: async () => [row],
+      subAgentsOf: async (id) => (id === "bot" ? ["sub-1"] : []),
     });
     expect((await view.list())[0]?.access).toEqual([
       { area: "agents", action: "read", reach: ["bot"] },
@@ -98,7 +107,14 @@ describe("the key the platform issues to an Agent", () => {
         area: "agents",
         action: "manage",
         reach: ["bot"],
-        permissions: ["schedules"],
+        permissions: ["schedules", "subAgents"],
+      },
+      { area: "agents", action: "operate", reach: ["sub-1"] },
+      {
+        area: "agents",
+        action: "manage",
+        reach: ["sub-1"],
+        permissions: ["delete"],
       },
     ]);
   });
@@ -166,6 +182,7 @@ function login(access: readonly AccessEntry[] | null) {
     {
       verifyApiKey: createApiKeyValidator({
         hashToken: (token) => token,
+        subAgentsOf: async () => [],
         findByHash: async () => row,
         touchLastUsed: async () => {},
       }),
@@ -188,7 +205,7 @@ describe("the caller a key with entries becomes", () => {
     });
   });
 
-  // TEST_SCENARIO: the agents every entry reaches. Entries that all reach every agent give every agent, named reaches give what they share, and a principal with no entry reaches no agent.
+  // TEST_SCENARIO: the agents every entry reaches. Entries that all reach every agent give every agent, named reaches give what they share, and a principal with no entry reaches no agent. An entry that reaches no agent narrows nothing, and entries that all reach none reach no agent, never every agent.
   it("is bound to the agents all its entries share", () => {
     const entry = (reach: AccessEntry["reach"]): AccessEntry => ({
       area: "agents",
@@ -201,6 +218,9 @@ describe("the caller a key with entries becomes", () => {
     ).toEqual(["b"]);
     expect(narrowestReach([entry(["a"]), entry(["b"])])).toEqual([]);
     expect(narrowestReach([])).toEqual([]);
+    expect(narrowestReach([entry(["a"]), entry([])])).toEqual(["a"]);
+    expect(narrowestReach([entry("all"), entry([])])).toBe("*");
+    expect(narrowestReach([entry([]), entry([])])).toEqual([]);
   });
 
   // TEST_SCENARIO: a key made of scopes logs in as before: no entries on the caller, and the binding the key was given.

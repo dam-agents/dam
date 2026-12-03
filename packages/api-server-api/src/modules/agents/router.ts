@@ -4,6 +4,7 @@ import { match } from "ts-pattern";
 import {
   onAgent,
   agentTarget,
+  manageAgentProcedure,
   manageAgentsProcedure,
   readBoundAgentProcedure,
   signedInProcedure,
@@ -16,6 +17,7 @@ import {
   agentUnbindTelegramChatInputSchema,
   agentConnectSlackInputSchema,
   agentCreateInputSchema,
+  agentCreateSubAgentInputSchema,
   agentDeleteInputSchema,
   agentDisconnectSlackInputSchema,
   agentGetInputSchema,
@@ -152,6 +154,27 @@ export const agentsRouter = t.router({
       };
     }),
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent of the Agent the input names, which belongs to it: it acts on that Agent, with the Agent Permission `subAgents`, so an Agent's own key makes one of itself and of no other Agent. What the sub-agent may get is the agents service's to decide. */
+  createSubAgent: onAgent(
+    manageAgentProcedure,
+    "subAgents",
+    agentCreateSubAgentInputSchema,
+    (input) => agentTarget(input.parentId),
+  ).mutation(async ({ ctx, input }) => {
+    const agent = await ctx.agents.createSubAgent(input);
+    return {
+      ...toListedAgentView({
+        agent,
+        access: {
+          role: "owner",
+          editors: [],
+          permissions: [...AGENT_PERMISSIONS],
+        },
+      }),
+      ...(agent.startsOn && { startsOn: agent.startsOn }),
+    };
+  }),
+
   update: onAgent(
     manageAgentsProcedure,
     "settings",
@@ -195,7 +218,7 @@ export const agentsRouter = t.router({
   ).mutation(({ ctx, input }) => updated(ctx, input)),
 
   delete: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "delete",
     agentDeleteInputSchema,
     (input) => agentTarget(input.id),

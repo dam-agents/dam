@@ -14,7 +14,7 @@ export type PlatformAccessChange = "as-itself" | "as-owner";
 function describe(agent: string, scope: GrantScope | null): string {
   return scope === null
     ? `${agent} acts as you: it can do on the platform whatever you can`
-    : `${agent} acts as itself, with a key of its own, which reads that agent and manages its schedules on the platform, and changes nothing else`;
+    : `${agent} acts as itself, with a key of its own, which reads that agent, manages its schedules and its sub-agents, and runs work in and deletes those sub-agents on the platform, and changes nothing else`;
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own that reads that Agent and manages its schedules, or as its owner, with the Connection's own key. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */

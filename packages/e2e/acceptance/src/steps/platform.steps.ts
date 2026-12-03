@@ -40,6 +40,38 @@ Given(
     }),
 );
 
+Given(
+  "{word} has a running agent called {string} that makes a sub-agent called {string} of its own on the platform when it answers",
+  async ({ setup, world }, persona: Persona, name: string, made: string) =>
+    setup.runningAgent(persona, name, {
+      shell: onThePlatform(
+        `agent create ${world.unique(made)} --template ${mockTemplateId} --sub-agent-of "$PLATFORM_AGENT_ID"`,
+      ),
+    }),
+);
+
+/** UNIT_BOUNDARY_DESCRIPTION: a sub-agent its parent's owner makes, as the parent would with its own key; it is deleted when the example ends. */
+Given(
+  "{string} has a sub-agent called {string}",
+  async ({ person, world }, parent: string, name: string) => {
+    const of = world.agent(parent);
+    const owner = await person(of.owner);
+    const made = await owner.api.agents.createSubAgent.mutate({
+      parentId: of.id,
+      name: world.unique(name),
+      templateId: mockTemplateId,
+    });
+    world.agents.set(name, { owner: of.owner, name: made.name, id: made.id });
+    world.made.push({ kind: "agent", owner: of.owner, id: made.id });
+    world.note({
+      step: "sub-agent made",
+      parent,
+      name: made.name,
+      id: made.id,
+    });
+  },
+);
+
 /** UNIT_BOUNDARY_DESCRIPTION: the CLI command that makes a daily schedule on an agent, named by its id; inside the agent's machine its own id is `PLATFORM_AGENT_ID`. */
 const scheduleOn = (agentRef: string, schedule: string) =>
   onThePlatform(
@@ -189,5 +221,18 @@ Then(
     if (made !== undefined)
       world.made.push({ kind: "agent", owner: persona, id: made.id });
     expect(made, `${name} was made`).toBeUndefined();
+  },
+);
+
+Then(
+  "{word} finds an agent called {string}",
+  async ({ person, world }, persona: Persona, name: string) => {
+    const owner = await person(persona);
+    const made = (await owner.api.agents.list.query()).find(
+      (a) => a.name === world.unique(name),
+    );
+    if (made !== undefined)
+      world.made.push({ kind: "agent", owner: persona, id: made.id });
+    expect(made, `${name} was not made`).toBeDefined();
   },
 );

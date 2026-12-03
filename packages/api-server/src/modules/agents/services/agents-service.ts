@@ -47,6 +47,7 @@ import type { AgentServiceStatusClient } from "../infrastructure/agent-service-s
 import type { AgentEditorsRepository } from "../infrastructure/agent-editors-repository.js";
 import { accessTo, namesOwner } from "../domain/agent-access.js";
 import { permissionsOf } from "../domain/agent-permissions.js";
+import { ownSubAgentCreateInput } from "../domain/child-launch.js";
 import { minutesToDuration } from "../../../duration.js";
 import { getLogger } from "../../../core/logger.js";
 import {
@@ -778,6 +779,7 @@ export function createAgentsService(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: where a child Agent's inheritance from the Agent that launched it is recorded at create, before its grants are applied, so a change of the parent's grants made meanwhile already reaches it. */
   inheritance?: {
     record(agentId: string, inheritance: ChildInheritance): Promise<void>;
+    get(agentId: string): Promise<{ parentAgentId: string } | null>;
   };
   /* UNIT_BOUNDARY_DESCRIPTION: the rules a child whose egress is its own starts with, written once it exists. */
   childEgress?: {
@@ -812,6 +814,8 @@ export function createAgentsService(deps: {
       parentAgentId: string,
       connectionIds: readonly string[],
     ): Promise<{ scopes: Map<string, GrantScope>; asOwner: string[] }>;
+    /* UNIT_BOUNDARY_DESCRIPTION: the Connections an Agent is granted, which are all a sub-agent that belongs to it may be granted. */
+    held(agentId: string): Promise<string[]>;
     /* UNIT_BOUNDARY_DESCRIPTION: the owner's platform Connection, made if the owner has none yet, which every new Agent holds as itself; null on an install without one, or when it could not be made. */
     platformConnection(): Promise<string | null>;
     /* UNIT_BOUNDARY_DESCRIPTION: which of these Connections are GitHub sign-ins or installations: an Agent's grant of one always names a token made for that grant, never the account's own credential. */
@@ -1015,6 +1019,22 @@ export function createAgentsService(deps: {
         ...(input.settings !== undefined && { settings: input.settings }),
       },
       grantedConnectionIds,
+    );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the provider a sub-agent runs on when its create names none: the first of its parent's model providers that runs the sub-agent's harness, else the parent's first provider; none when the parent holds no provider. */
+  async function parentsProvider(
+    held: readonly string[],
+    harness: string | undefined,
+  ): Promise<string | undefined> {
+    const harnesses =
+      (await deps.grantProvisioner?.providerHarnesses(held)) ??
+      new Map<string, string[]>();
+    const providers = held.filter((id) => harnesses.has(id));
+    return (
+      providers.find(
+        (id) => harness !== undefined && harnesses.get(id)!.includes(harness),
+      ) ?? providers[0]
     );
   }
 
@@ -1679,6 +1699,46 @@ export function createAgentsService(deps: {
       agentServiceStatus: deps.agentServiceStatus,
     }),
 
+    /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent that belongs to its parent, one level deep: a parent that is itself a child of any kind is refused before anything is written. The sub-agent may be granted only Connections its parent holds, each with no more than the parent's scope; it runs on the provider the create names, else on the first of its parent's providers that runs its harness, never on an owner's default the parent does not hold. Its network requests fall under its parent's rules, its model calls count for its parent, and the Agent Sweep deletes it once it has slept a week, or the shorter time the create asks for. */
+    async createSubAgent(input) {
+      const { parentId, ...rest } = input;
+      const parent = await deps.repo.get(parentId, deps.owner);
+      if (!parent || parent.spec.environmentOf)
+        throw new TRPCError({ code: "NOT_FOUND", message: "agent not found" });
+      if ((await deps.inheritance?.get(parentId)) != null)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "A sub-agent cannot create sub-agents of its own.",
+        });
+      const held = new Set((await deps.grantProvisioner?.held(parentId)) ?? []);
+      const asked = [
+        ...(rest.connectionIds ?? []),
+        ...(rest.providerConnectionId ? [rest.providerConnectionId] : []),
+      ];
+      const notHeld = asked.filter((id) => !held.has(id));
+      if (notHeld.length > 0)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `A sub-agent gets only connections its parent holds; ${parentId} does not hold ${notHeld.join(", ")}.`,
+        });
+      const harness =
+        rest.harness ??
+        (typeof parent.spec.harness === "string"
+          ? parent.spec.harness
+          : undefined);
+      const provider =
+        rest.providerConnectionId ??
+        (await parentsProvider([...held], harness));
+      return this.create(
+        ownSubAgentCreateInput({
+          ...rest,
+          parentAgentId: parentId,
+          connectionIds: [...new Set(rest.connectionIds ?? [])],
+          ...(provider === undefined ? {} : { providerConnectionId: provider }),
+        }),
+      );
+    },
+
     async create(input: AgentCreateInput) {
       if (input.vm === false)
         throw new TRPCError({
@@ -1851,7 +1911,7 @@ export function createAgentsService(deps: {
           for (const id of inherited.asOwner) asOwner.add(id);
         }
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which reads that Agent and manages its schedules. A create that names the Connection gets the same, unless the platform's provisioning or a launcher that holds it as its owner says otherwise. A child that keeps in step with its parent's Connections follows the parent instead, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which reads that Agent, manages its schedules and its sub-agents, and runs work in and deletes those sub-agents. A create that names the Connection gets the same, unless the platform's provisioning or a launcher that holds it as its owner says otherwise. A child that keeps in step with its parent's Connections follows the parent instead, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
       const platform =
         deps.grantProvisioner && input.environmentOf === undefined
           ? await deps.grantProvisioner.platformConnection()

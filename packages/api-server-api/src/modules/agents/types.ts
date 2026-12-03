@@ -13,6 +13,7 @@ import type {
   agentCreateInputSchema,
   agentKindSchema,
   agentPatchSchema,
+  agentCreateSubAgentInputSchema,
 } from "./schemas.js";
 
 export { ChannelType };
@@ -263,6 +264,8 @@ export interface ChildInheritance {
   egressFrom: "parent" | "open" | "scoped";
   // UNIT_BOUNDARY_DESCRIPTION: what a child with egress of its own starts with: for `open`, the rules its launching agent set; for `scoped`, the hosts whose rules it copies from its parent, or all of them.
   egressSeed?: { rules: ChildEgressRuleSeed[] } | { hosts: string[] | "all" };
+  // UNIT_BOUNDARY_DESCRIPTION: a sub-agent that belongs to its parent, made with `agents.createSubAgent`: its parent reads, runs and deletes it, and it is deleted with its parent. One the sub-agent tools launched does not: its Invocation removes it.
+  belongsToParent?: boolean;
 }
 
 export interface ChildEgressRuleSeed {
@@ -273,6 +276,9 @@ export interface ChildEgressRuleSeed {
   verdict: "allow" | "deny";
 }
 export type AgentUpdateInput = z.infer<typeof agentPatchSchema>;
+export type AgentCreateSubAgentInput = z.infer<
+  typeof agentCreateSubAgentInputSchema
+>;
 
 export interface BackgroundWorkItemView {
   id: string;
@@ -410,6 +416,7 @@ export interface AgentsService {
   get: (id: string) => Promise<Agent | null>;
   backgroundWork: (id: string) => Promise<AgentBackgroundWork | null>;
   create: (input: AgentCreateInput) => Promise<Agent>;
+  createSubAgent: (input: AgentCreateSubAgentInput) => Promise<Agent>;
   update: (input: AgentUpdateInput) => Promise<Agent | null>;
   delete: (id: string) => Promise<void>;
   restart: (id: string) => Promise<boolean>;

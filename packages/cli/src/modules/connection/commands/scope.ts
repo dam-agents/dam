@@ -142,7 +142,7 @@ export function buildScopeCommand(deps: {
     )
     .option(
       "--as-itself",
-      "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own, which reads that agent and manages its schedules on the platform, and changes nothing else",
+      "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own, which reads that agent, manages its schedules and its sub-agents, and runs work in and deletes those sub-agents on the platform, and changes nothing else",
     )
     .option(
       "--as-owner",

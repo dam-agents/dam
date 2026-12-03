@@ -1,6 +1,6 @@
 Feature: An agent on the platform
   Every agent holds the platform's own connection, and calls the platform through it with a key of its own.
-  With that key the agent acts as itself: it sees itself on the platform and manages its own schedules, and changes nothing else.
+  With that key the agent acts as itself: it sees itself on the platform, manages its own schedules and its own sub-agents, and changes nothing else.
 
   Rule: An agent holds the platform's connection as itself from the start
 
@@ -38,6 +38,29 @@ Feature: An agent on the platform
       When Ada sends "Schedule nightly" to "helper"
       Then the platform refuses "helper"
       And "scratch" has no schedule called "nightly"
+
+  Rule: An agent makes sub-agents of its own, and deletes them
+
+    Example: helper makes a sub-agent of its own
+      Given Ada has a running agent called "helper" that makes a sub-agent called "minion" of its own on the platform when it answers
+      When Ada sends "Make minion" to "helper"
+      Then the platform answers "helper"
+      And Ada finds an agent called "minion"
+
+    Example: helper cannot delete a sub-agent of scratch
+      Given Ada has an agent called "scratch"
+      And "scratch" has a sub-agent called "minion"
+      And Ada has a running agent called "helper" that deletes "minion" on the platform when it answers
+      When Ada sends "Delete minion" to "helper"
+      Then the platform refuses "helper"
+
+    Example: helper deletes its sub-agent
+      Given Ada has a running agent called "helper"
+      And "helper" has a sub-agent called "minion"
+      And Ada has a running agent called "helper" that deletes "minion" on the platform when it answers
+      When Ada sends "Delete minion" to "helper"
+      Then the platform answers "helper"
+      And Ada has no agent called "minion"
 
   Rule: An agent changes nothing else on the platform as itself
 
