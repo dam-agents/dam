@@ -875,7 +875,10 @@ describe("library service — an Agent Editor reaches only the shared agent's ar
       artifactScopeFor({ actingEditor: "bob", agentIds: "*" }),
     ).toThrow(/exactly one Agent/);
     expect(() =>
-      artifactScopeFor({ actingEditor: "bob", agentIds: ["agent-a", "agent-b"] }),
+      artifactScopeFor({
+        actingEditor: "bob",
+        agentIds: ["agent-a", "agent-b"],
+      }),
     ).toThrow(/exactly one Agent/);
   });
 });
