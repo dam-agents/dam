@@ -13,7 +13,10 @@ import type {
   ScheduleUpdateRRuleInput,
 } from "api-server-api";
 import { OnceResult, SPEC_VERSION } from "api-server-api";
-import type { SchedulesRepository } from "../infrastructure/schedules-repository.js";
+import type {
+  ScheduleScope,
+  SchedulesRepository,
+} from "../infrastructure/schedules-repository.js";
 import type { RunNowResult, SchedulerRunner } from "./scheduler-runner.js";
 import {
   nextFire,
@@ -217,7 +220,18 @@ export function createSchedulesService(deps: {
   now?: () => Date;
 }): SchedulesService {
   const now = deps.now ?? (() => new Date());
-  const binding = deps.agentBinding;
+  const scope: ScheduleScope = {
+    owner: deps.owner,
+    agents: deps.agentBinding,
+  };
+  /* UNIT_BOUNDARY_DESCRIPTION: a new schedule is of an Agent the caller is bound to; the repository holds every later read and change of it to the same Agents. */
+  function ensureReached(agentId: string): void {
+    if (scope.agents !== "*" && !scope.agents.includes(agentId))
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `the caller does not reach agent ${agentId}`,
+      });
+  }
   async function ensureAgent(agentId: string): Promise<void> {
     if (!deps.agentExists) return;
     const ok = await deps.agentExists(agentId);
@@ -331,20 +345,21 @@ export function createSchedulesService(deps: {
 
   return {
     list: async (agentId) =>
-      (await deps.repo.list(agentId, deps.owner)).map(withStopReason),
+      (await deps.repo.list(agentId, scope)).map(withStopReason),
     listForOwner: async (limit) =>
       (
-        await deps.repo.listForOwner(deps.owner, {
-          ...(limit === undefined ? {} : { limit }),
-          ...(binding === "*" ? {} : { agentIds: binding }),
-        })
+        await deps.repo.listForOwner(
+          scope,
+          limit === undefined ? {} : { limit },
+        )
       ).map(withStopReason),
     get: async (id) => {
-      const schedule = await deps.repo.get(id, deps.owner);
+      const schedule = await deps.repo.get(id, scope);
       return schedule && withStopReason(schedule);
     },
 
     async createCron(input: ScheduleCreateCronInput, createdBy = "user") {
+      ensureReached(input.agentId);
       asBadRequest(() => validateCron(input.cron));
       await ensureAgent(input.agentId);
       await ensureProfileRuns(input.profile, input.agentId);
@@ -396,6 +411,7 @@ export function createSchedulesService(deps: {
     },
 
     async createRRule(input: ScheduleCreateRRuleInput, createdBy = "user") {
+      ensureReached(input.agentId);
       asBadRequest(() => validateTimezone(input.timezone));
       asBadRequest(() =>
         validateRRule(input.rrule, input.timezone, input.quietHours ?? []),
@@ -457,6 +473,7 @@ export function createSchedulesService(deps: {
       createdBy = "user",
       origin?: ScheduleOnceOrigin,
     ) {
+      ensureReached(input.agentId);
       asBadRequest(() => validateTimezone(input.timezone));
       const at = resolveMoment(input.at, input.timezone, now());
       await ensureAgent(input.agentId);
@@ -508,12 +525,12 @@ export function createSchedulesService(deps: {
           inSession: origin?.mode ?? "fresh",
         },
       });
-      return (await deps.repo.get(schedule.id, deps.owner)) ?? schedule;
+      return (await deps.repo.get(schedule.id, scope)) ?? schedule;
     },
 
     async updateOnce(input: ScheduleUpdateOnceInput) {
       asBadRequest(() => validateTimezone(input.timezone));
-      const current = await deps.repo.get(input.id, deps.owner);
+      const current = await deps.repo.get(input.id, scope);
       if (!current) return null;
       if (current.spec.type !== "once")
         throw badRequest("not a one-time schedule");
@@ -546,8 +563,8 @@ export function createSchedulesService(deps: {
       applySubagent(spec, input);
       if (choicesChanged(spec, current.spec))
         await ensureSpecChoices(current.agentId, spec, current.spec.origin);
-      await deps.repo.updateName(input.id, deps.owner, input.name);
-      const updated = await deps.repo.updateSpec(input.id, deps.owner, spec);
+      await deps.repo.updateName(input.id, scope, input.name);
+      const updated = await deps.repo.updateSpec(input.id, scope, spec);
       if (!updated) return null;
       await deps.runner.sync(updated.id);
       emit({
@@ -556,12 +573,12 @@ export function createSchedulesService(deps: {
         agentId: updated.agentId,
         ownerSub: deps.owner,
       });
-      return deps.repo.get(updated.id, deps.owner);
+      return deps.repo.get(updated.id, scope);
     },
 
     async updateCron(input: ScheduleUpdateCronInput) {
       asBadRequest(() => validateCron(input.cron));
-      const current = await deps.repo.get(input.id, deps.owner);
+      const current = await deps.repo.get(input.id, scope);
       if (!current) return null;
       if (current.spec.type !== "cron")
         throw badRequest("only a cron schedule is edited with updateCron");
@@ -590,8 +607,8 @@ export function createSchedulesService(deps: {
         await ensureSpecChoices(current.agentId, spec, undefined);
       if (input.sessionTitle) spec.sessionTitle = input.sessionTitle;
       else if (input.sessionTitle !== undefined) delete spec.sessionTitle;
-      await deps.repo.updateName(input.id, deps.owner, input.name);
-      const updated = await deps.repo.updateSpec(input.id, deps.owner, spec);
+      await deps.repo.updateName(input.id, scope, input.name);
+      const updated = await deps.repo.updateSpec(input.id, scope, spec);
       if (updated && spec.precheck !== current.spec.precheck)
         await deps.repo.clearPrecheckStatus(input.id);
       if (updated) {
@@ -611,7 +628,7 @@ export function createSchedulesService(deps: {
       asBadRequest(() =>
         validateRRule(input.rrule, input.timezone, input.quietHours ?? []),
       );
-      const current = await deps.repo.get(input.id, deps.owner);
+      const current = await deps.repo.get(input.id, scope);
       if (!current) return null;
       if (current.spec.type === "once")
         throw badRequest("a one-time schedule is edited with updateOnce");
@@ -650,8 +667,8 @@ export function createSchedulesService(deps: {
         await ensureSpecChoices(current.agentId, spec, undefined);
       if (input.sessionTitle) spec.sessionTitle = input.sessionTitle;
       else if (input.sessionTitle !== undefined) delete spec.sessionTitle;
-      await deps.repo.updateName(input.id, deps.owner, input.name);
-      const updated = await deps.repo.updateSpec(input.id, deps.owner, spec);
+      await deps.repo.updateName(input.id, scope, input.name);
+      const updated = await deps.repo.updateSpec(input.id, scope, spec);
       if (updated && spec.precheck !== current.spec.precheck)
         await deps.repo.clearPrecheckStatus(input.id);
       if (updated) {
@@ -667,32 +684,33 @@ export function createSchedulesService(deps: {
     },
 
     async delete(id) {
-      const current = await deps.repo.get(id, deps.owner);
+      const current = await deps.repo.get(id, scope);
+      /* UNIT_BOUNDARY_DESCRIPTION: a schedule the caller does not reach is left as it is, its queued fire too: the runner cancels by id alone, so the lookup within the caller's scope is what holds the cancel to the caller's own schedules. */
+      if (!current) return;
       await deps.runner.cancel(id);
-      await deps.repo.delete(id, deps.owner);
-      if (current) {
-        emit({
-          type: EventType.ScheduleDeleted,
-          scheduleId: id,
-          agentId: current.agentId,
-          ownerSub: deps.owner,
-        });
-      }
+      await deps.repo.delete(id, scope);
+      emit({
+        type: EventType.ScheduleDeleted,
+        scheduleId: id,
+        agentId: current.agentId,
+        ownerSub: deps.owner,
+      });
       securityLog("info", "schedule.delete", {
         category: "privileged",
         actor: deps.owner,
         actorKind: "user",
+        agentId: current.agentId,
         target: id,
         result: "success",
       });
     },
 
     async toggle(id, enabled) {
-      const current = await deps.repo.get(id, deps.owner);
+      const current = await deps.repo.get(id, scope);
       if (!current) return null;
       if (current.spec.type === "once")
         throw badRequest("a one-time schedule cannot be paused; delete it");
-      const next = await deps.repo.updateSpec(id, deps.owner, {
+      const next = await deps.repo.updateSpec(id, scope, {
         ...current.spec,
         enabled: enabled ?? !current.spec.enabled,
       });
@@ -721,7 +739,7 @@ export function createSchedulesService(deps: {
     },
 
     async clearSessionChoices(id) {
-      const current = await deps.repo.get(id, deps.owner);
+      const current = await deps.repo.get(id, scope);
       if (!current) return null;
       if (
         current.spec.type === "once" &&
@@ -738,7 +756,7 @@ export function createSchedulesService(deps: {
         migrationNote: _note,
         ...spec
       } = current.spec;
-      const next = await deps.repo.updateSpec(id, deps.owner, spec);
+      const next = await deps.repo.updateSpec(id, scope, spec);
       if (!next) return null;
       emit({
         type: EventType.ScheduleUpdated,
@@ -758,13 +776,13 @@ export function createSchedulesService(deps: {
     },
 
     async resetSession(id) {
-      const sched = await deps.repo.get(id, deps.owner);
+      const sched = await deps.repo.get(id, scope);
       if (!sched) return;
       await deps.runner.resetSession(id);
     },
 
     async runNow(id) {
-      const sched = await deps.repo.get(id, deps.owner);
+      const sched = await deps.repo.get(id, scope);
       if (!sched)
         throw new TRPCError({
           code: "NOT_FOUND",

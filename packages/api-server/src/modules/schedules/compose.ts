@@ -185,6 +185,6 @@ export function composeSchedulesForOwner(opts: ComposeSchedulesForOwnerOpts): {
       resolveProfile: boot.resolveProfile,
     }),
     isOwnedSchedule: async (scheduleId) =>
-      (await boot.repo.get(scheduleId, owner)) !== null,
+      (await boot.repo.get(scheduleId, { owner, agents: "*" })) !== null,
   };
 }
