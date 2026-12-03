@@ -201,7 +201,7 @@ def start_model_run():
                  for e in waiting.values())
     delay = max((s.get("autorunAt") or 0) + AUTORUN_GAP, newest + AUTORUN_SETTLE) - time.time()
     if delay > 0:  # come back when the gap is over / the burst settled
-        if not (_timer and _timer.is_alive()):
+        if not (_timer and _timer.is_alive() and _timer is not threading.current_thread()):
             _timer = threading.Timer(delay + 1, start_model_run)
             _timer.daemon = True
             _timer.start()

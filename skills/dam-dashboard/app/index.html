@@ -513,8 +513,8 @@ function render() {
 }
 
 document.addEventListener('click', async ev => {
-  const t = ev.target.closest('[data-tab]');
-  if (t) { tab = t.dataset.tab; savePrefs({tab}); actionErr = null; render(); if (tab === 'approvals') AP.load(); if (tab === 'search') SR.load(); return; }
+  const tabEl = ev.target.closest('[data-tab]');
+  if (tabEl) { tab = tabEl.dataset.tab; savePrefs({tab}); actionErr = null; render(); if (tab === 'approvals') AP.load(); if (tab === 'search') SR.load(); return; }
   const el = ev.target.closest('[data-a]'); if (!el) return;
   const a = el.dataset.a;
   const post = async (path, body) => { actionErr = null; try { const r = await api('POST', path, body); if (r.status >= 400) actionErr = errMsg(r); return r; } catch (e) { actionErr = t('err.noServer'); } };
