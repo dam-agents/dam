@@ -187,17 +187,31 @@ export interface OwnerRequestView {
 export type PromptOption =
   "allow_once" | "allow_always" | "reject_once" | "reject_always";
 
-// UNIT_BOUNDARY_DESCRIPTION: a Slack thread a turn card holds requests from: where it is, who started the turn, the people whose messages the turn carried, the line the app posted there, and when its person pressed "Don't wait" or the line last said that the agent went on without the step.
+// UNIT_BOUNDARY_DESCRIPTION: a Slack thread a turn card holds requests from: where it is and its Slack permalink, who started the turn, the people whose messages the turn carried, the requests that came while its turn was open, the line the app posted there, when a person pressed "Don't wait" or Stop there, and when the line last said that the agent went on without the step. A thread stored before the record named its requests has no `requestIds` and holds every request of its card.
 export interface OwnerCardThread {
   channelId: string;
   threadTs: string;
   teamId: string;
+  permalink?: string;
   startedBy: string | null;
   startedByName: string | null;
   askers: string[];
+  requestIds?: string[];
   lineTs: string | null;
   releasedAt: string | null;
+  stoppedAt?: string;
   wentOnAt: string | null;
+}
+
+export function threadHolds(
+  thread: Pick<OwnerCardThread, "requestIds">,
+  requestId: string,
+): boolean {
+  return thread.requestIds?.includes(requestId) ?? true;
+}
+
+export function slackRedirect(teamId: string, channelId: string): string {
+  return `https://slack.com/app_redirect?team=${teamId}&channel=${channelId}`;
 }
 
 export interface CardRow {
@@ -1034,7 +1048,7 @@ export function rowBlocks(
     : fallbackRow(row, appUrl);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: where a turn card's requests were asked: the threads grouped by the person who started them, one phrase per person, such as "a thread started by @A" or "2 threads started by @B (1, 2)", where "a thread" and each number link to its thread.
+// UNIT_BOUNDARY_DESCRIPTION: where a turn card's requests were asked: the threads grouped by the person who started them, one phrase per person, such as "a thread started by @A" or "2 threads started by @B (1, 2)", where "a thread" and each number link to its thread. A link is the thread's Slack permalink, which names the workspace; without one it opens the thread's channel in the thread's workspace.
 function threadContext(threads: readonly OwnerCardThread[]): SlackBlock[] {
   if (threads.length === 0) return [];
   const byStarter = new Map<string | null, OwnerCardThread[]>();
@@ -1044,7 +1058,7 @@ function threadContext(threads: readonly OwnerCardThread[]): SlackBlock[] {
       thread,
     ]);
   const link = (thread: OwnerCardThread, label: string) =>
-    `<https://slack.com/app_redirect?channel=${thread.channelId}&message_ts=${thread.threadTs}|${label}>`;
+    `<${thread.permalink ?? slackRedirect(thread.teamId, thread.channelId)}|${label}>`;
   const named = [...byStarter].map(([starter, started]) => {
     const by = starter ? ` started by <@${starter}>` : "";
     return started.length === 1
@@ -1232,7 +1246,7 @@ export function noteBlock(note: string): SlackBlock {
   return { type: "context", elements: [plainText(cut(note, 3000))] };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a card in the owner's DM, as text and blocks: the turn card holds the requests of the agent's addressed Slack turns, one row per request, names its threads by the people who started them, and says that the agent waits in Slack while a row waits, else that it asked in Slack; the background card holds the agent's other requests, with one row per host and source for network requests and one per source for web searches. Rows that still wait come first, then rule rows, then settled rows, at most ten, then a count with "Open in app". The note of the click that drew the card goes under the header, or last on a call card. Agent-written text never appears as Slack markup, and a call card's notification text names only the agent and the Connection.
+// UNIT_BOUNDARY_DESCRIPTION: a card in the owner's DM, as text and blocks: the turn card holds the requests of the agent's addressed Slack turns, one row per request, names its threads by the people who started them, and says that the agent waits in Slack, with the count of rows a person in a thread still waits for, while there is one, else that it asked in Slack; the background card holds the agent's other requests, with one row per host and source for network requests and one per source for web searches. Rows that still wait come first, then rule rows, then settled rows, at most ten, then a count with "Open in app". The note of the click that drew the card goes under the header, or last on a call card. Agent-written text never appears as Slack markup, and a call card's notification text names only the agent and the Connection.
 export function ownerCard(input: {
   kind: OwnerCardKind;
   agentName: string;
@@ -1254,11 +1268,13 @@ export function ownerCard(input: {
       blocks: [...(row ? rowBlocks(row, input.appUrl) : []), ...note],
     };
   }
-  const count = waiting.length > 0 ? `: ${requestCount(waiting.length)}` : "";
+  const counted =
+    input.kind === "turn" ? waiting.filter((row) => !row.nobodyWaits) : waiting;
+  const count = counted.length > 0 ? `: ${requestCount(counted.length)}` : "";
   const header =
     input.kind !== "turn"
       ? `${input.agentName} needs you${count}`
-      : waiting.length > 0
+      : counted.length > 0
         ? `${input.agentName} waits in Slack${count}`
         : `${input.agentName} asked in Slack`;
   const above = [
@@ -1285,7 +1301,7 @@ export type ThreadLineState =
   | { kind: "went-on"; until: string }
   | { kind: "ended"; outcome?: LineOutcome | null };
 
-// UNIT_BOUNDARY_DESCRIPTION: how the requests of a turn card ended, for the last words of its thread lines: all allowed; all denied by a person; none answered, because they expired, "Don't wait" ended them, or the platform refused them; or some of each; and whether the owner gave every answer, since an editor can answer in the web. Null for a card with no rows, or when a harness prompt on it ended because the turn was stopped, so the line keeps "The wait ended.".
+// UNIT_BOUNDARY_DESCRIPTION: how the requests of one thread of a turn card ended, for the last words of its line: all allowed; all denied by a person; none answered, because they expired, "Don't wait" ended them, or the platform refused them; or some of each; and whether the owner gave every answer, since an editor can answer in the web. Null for a thread with no rows, or when a harness prompt of it ended because the turn was stopped, so the line keeps "The wait ended.".
 export function lineOutcomeOf(
   views: readonly OwnerRequestView[],
 ): LineOutcome | null {
@@ -1411,29 +1427,41 @@ export function threadLine(input: {
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the reply the app posts in a thread after the owner allowed a request that nobody waited for any more, because Slack sends no notice for an edit: it mentions the people whose messages the turn carried and says by when to ask again for an approve once, or to ask again for a rule.
+// UNIT_BOUNDARY_DESCRIPTION: the reply the app posts in a thread after a request that nobody waited for any more was allowed, because Slack sends no notice for an edit. It mentions the people who asked, says who allowed the step (the owner by name, else nobody), and tells them to mention the agent in the thread to try again: before the end of the approve once, after which the step needs a new approval, or with no time for a rule. It shows nothing of the request and does not promise that a new try passes, because a request that differs waits again.
 export function lateAllowReply(input: {
+  agentName: string;
   ownerName: string | null;
   askers: readonly string[];
+  botUserId: string | null;
   askBy: string | null;
 }): { text: string; blocks: SlackBlock[] } {
+  const said = (agent: string, owner: string | null, mention: string) => {
+    const allowed =
+      owner === null
+        ? `The step that ${agent} asked for was allowed.`
+        : `${owner} allowed the step that ${agent} asked for.`;
+    return `${allowed} To try again, ${mention} in this thread`;
+  };
+  const agent = escapeMrkdwn(input.agentName);
+  const owner = input.ownerName === null ? null : escapeMrkdwn(input.ownerName);
+  const mention = input.botUserId
+    ? `mention <@${input.botUserId}> ${agent}`
+    : `ask ${agent} again`;
   const mentions = input.askers.map((user) => `<@${user}>`).join(" ");
-  const owner =
-    input.ownerName === null
-      ? "The agent's owner"
-      : escapeMrkdwn(input.ownerName);
-  const next = input.askBy
-    ? `Ask again by ${slackDate(input.askBy)}.`
-    : "Ask again to use it.";
-  const text = `${input.ownerName ?? "The agent's owner"} allowed it. ${input.askBy ? "Ask again soon." : "Ask again to use it."}`;
+  const until = input.askBy
+    ? ` before ${slackDate(input.askBy)}. After that time, the step needs a new approval.`
+    : ".";
+  const plainUntil = input.askBy
+    ? ` before ${input.askBy.slice(11, 16)} UTC.`
+    : ".";
   return {
-    text,
+    text: `${said(input.agentName, input.ownerName, `ask ${input.agentName} again`)}${plainUntil}`,
     blocks: [
       {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `${mentions ? `${mentions} ` : ""}${owner} allowed it. ${next}`,
+          text: `${mentions} ${said(agent, owner, mention)}${until}`,
         },
       },
     ],
