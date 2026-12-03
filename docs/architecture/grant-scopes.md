@@ -52,6 +52,11 @@ Only the platform issues an Agent's key, when the scope is set.
 The owner sees it among their API keys, under the Agent's name, and can revoke it there.
 Clearing the scope, revoking the grant, or deleting the Agent or the Connection revokes it.
 
+### GitHub
+
+A grant of a GitHub sign-in or App installation carries repositories and permissions as its scope.
+Its derived credential is a token GitHub makes for that scope ([github-connections](github-connections.md#a-parent-granted-to-an-agent)).
+
 ### Children
 
 A [sub-agent](invocations.md) or an [Environment](environments.md) that takes a Connection from its launcher takes the launcher's scope with it.
@@ -78,5 +83,6 @@ Widening never does: a child keeps the scope it has until the owner changes it.
 - [connections](connections.md): Connections, grants and tool access.
 - [credential-gateway](credential-gateway.md): how the gateway adds a credential from its Secret.
 - [connection-presets](connection-presets.md#platform-preset-this-install-itself): the platform's own Connection.
+- [github-connections](github-connections.md): scopes on a GitHub sign-in or App installation.
 - [invocations](invocations.md), [environments](environments.md): the children that take a launcher's Connections.
 - [security-and-credentials](security-and-credentials.md): where a Connection's credential is stored.

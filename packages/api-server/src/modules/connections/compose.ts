@@ -530,4 +530,5 @@ export function damKeyPortOf(
 export {
   listAgentIdsWithDerivedCredentials,
   listConnectionsDerivedForAgent,
+  listGitHubParentsGrantedTo,
 } from "./infrastructure/connections-repository.js";

@@ -8,7 +8,10 @@ import {
   type Connection,
   type ConnectionAuthConfig,
 } from "api-server-api";
-import { remintGitHubAppOne } from "../../modules/connections/services/oauth-refresh.js";
+import {
+  remintGitHubAppGrantTokens,
+  remintGitHubAppOne,
+} from "../../modules/connections/services/oauth-refresh.js";
 import { gitHubAppMintLockKey } from "../../modules/connections/services/github-app.js";
 import { createGitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
 import { sdsFileKeyForHost } from "../../modules/connections/domain/connection-sds.js";
@@ -379,4 +382,99 @@ describe("github-app re-mint refused on the installation's key", () => {
     expect(deps.lockKeys).toEqual([gitHubAppMintLockKey(CONN.id)]);
     expect(deps.dbUpdates).toHaveLength(0);
   });
+});
+
+describe("an installation's grant tokens", () => {
+  const PARENT_AUTH: Extract<ConnectionAuthConfig, { kind: "github-app" }> = {
+    ...AUTH,
+    derived: [
+      {
+        key: "github-app-full",
+        valueRef: { storeId: "test", path: "derived-full", field: "value" },
+        inputs: { scope: "full" },
+      },
+      {
+        key: "github-app-docs",
+        valueRef: { storeId: "test", path: "derived-docs", field: "value" },
+        inputs: { scope: JSON.stringify({ repositories: ["docs"] }) },
+      },
+    ],
+  };
+  const PARENT: Connection = { ...CONN, isParent: true, auth: PARENT_AUTH };
+
+  // TEST_SCENARIO: the renewal mints every grant token of an installation again with the App's key, each for its own scope, writes it to that token's derived Secret with the installation's injection, never the installation's own Secret, and moves the installation's renewal date to the new expiry.
+  it("mints every grant token again, each for its scope", async () => {
+    const deps = makeDeps({
+      privateKey: PRIVATE_KEY_PEM,
+      reReadAuth: PARENT_AUTH,
+    });
+    await remintGitHubAppGrantTokens(PARENT, PARENT_AUTH, deps);
+
+    expect(deps.putCalls.map((c) => c.path)).toEqual([
+      "derived-full",
+      "derived-docs",
+    ]);
+    expect(deps.putCalls[0]!.fields.value).toBe("ghs_next");
+    expect(
+      deps.putCalls[1]!.fields[sdsFileKeyForHost("api.github.com")],
+    ).toContain("Bearer ghs_next");
+    expect(deps.tokenBodies[0]).toBeUndefined();
+    expect(JSON.parse(deps.tokenBodies[1]!)).toMatchObject({
+      repositories: ["docs"],
+    });
+    expect(deps.dbUpdates[0]!.auth).toMatchObject({
+      expiresAt: Math.floor(Date.parse("2027-01-15T13:00:00Z") / 1000),
+    });
+  });
+
+  // TEST_SCENARIO: GitHub fails to give a grant token. The installation is not marked failed, and it is due again a few minutes past the renewal's lead time, not on the very next tick.
+  it("tries a failed grant token again later, not on the next tick", async () => {
+    const deps = makeDeps({
+      privateKey: PRIVATE_KEY_PEM,
+      reReadAuth: PARENT_AUTH,
+      tokenStatus: 500,
+    });
+    const before = Math.floor(Date.now() / 1000);
+    await remintGitHubAppGrantTokens(PARENT, PARENT_AUTH, deps);
+
+    const written = deps.dbUpdates[0]!.auth as { expiresAt: number };
+    expect(written.expiresAt).toBeGreaterThan(before + 5 * 60);
+    expect(written).not.toHaveProperty("refreshFailedAt");
+    expect(deps.putCalls).toEqual([]);
+  });
+
+  // TEST_SCENARIO: GitHub refuses a grant token. A refused scope (422) marks only the token that has a scope, since the token for the whole installation asks for none; a refused key (401) marks every token. The mark is what the owner is shown on the agent's row, and it goes when the token renews again.
+  it.each([
+    [401, [true, true]],
+    [422, [false, true]],
+  ])(
+    "marks the grant tokens GitHub refuses with %i, and clears the mark when they renew",
+    async (tokenStatus, refused) => {
+      const refusing = makeDeps({
+        privateKey: PRIVATE_KEY_PEM,
+        reReadAuth: PARENT_AUTH,
+        tokenStatus,
+      });
+      await remintGitHubAppGrantTokens(PARENT, PARENT_AUTH, refusing);
+      const marked = (refusing.dbUpdates[0]!.auth as typeof PARENT_AUTH)
+        .derived!;
+      expect(marked.map((d) => d.inputs.refusedAt !== undefined)).toEqual(
+        refused,
+      );
+
+      const markedAuth = { ...PARENT_AUTH, derived: marked };
+      const renewing = makeDeps({
+        privateKey: PRIVATE_KEY_PEM,
+        reReadAuth: markedAuth,
+      });
+      await remintGitHubAppGrantTokens(
+        { ...PARENT, auth: markedAuth },
+        markedAuth,
+        renewing,
+      );
+      const cleared = (renewing.dbUpdates[0]!.auth as typeof PARENT_AUTH)
+        .derived!;
+      expect(cleared.every((d) => d.inputs.refusedAt === undefined)).toBe(true);
+    },
+  );
 });

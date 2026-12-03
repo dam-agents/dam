@@ -76,7 +76,7 @@ export interface ConnectionsRepository {
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess | null,
-    own?: { scope: GrantScope; derivedKey: string },
+    own?: { scope: GrantScope | null; derivedKey: string },
   ): Promise<void>;
   revoke(connectionId: string, agentId: string): Promise<void>;
   listAgentGrants(agentId: string): Promise<
@@ -113,6 +113,8 @@ export interface ConnectionsRepository {
   ): Promise<void>;
   listConnectionsForAgent(agentId: string): Promise<Connection[]>;
   listAgentsForConnection(connectionId: string): Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credentials the grants of a Connection name, each once; a derived credential none of them names is no longer used. */
+  listGrantKeys(connectionId: string): Promise<string[]>;
   revokeAllForAgent(agentId: string): Promise<void>;
   listDistinctGrantAgentIds(): Promise<string[]>;
   listOwnersOfTemplate(templateId: string): Promise<string[]>;
@@ -505,6 +507,14 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
       return connectionsOf(rows);
     },
 
+    async listGrantKeys(connectionId) {
+      const rows = await db
+        .selectDistinct({ key: connectionGrantsTable.derivedKey })
+        .from(connectionGrantsTable)
+        .where(eq(connectionGrantsTable.connectionId, connectionId));
+      return rows.flatMap((r) => (r.key === null ? [] : [r.key]));
+    },
+
     async listAgentsForConnection(connectionId): Promise<string[]> {
       const rows = (await db
         .select({ agentId: connectionGrantsTable.agentId })
@@ -574,6 +584,29 @@ export function listConnectionsDerivedForAgent(db: Db) {
       );
     return rows;
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the GitHub parents an Agent holds a grant of, with their owners: the Connections whose shared tokens may lose their last grant when the Agent goes. */
+export function listGitHubParentsGrantedTo(db: Db) {
+  return async (
+    agentId: string,
+  ): Promise<{ connectionId: string; owner: string }[]> =>
+    db
+      .select({
+        connectionId: connectionsTable.id,
+        owner: connectionsTable.owner,
+      })
+      .from(connectionsTable)
+      .innerJoin(
+        connectionGrantsTable,
+        eq(connectionGrantsTable.connectionId, connectionsTable.id),
+      )
+      .where(
+        and(
+          eq(connectionGrantsTable.agentId, agentId),
+          eq(connectionsTable.isParent, true),
+        ),
+      );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: every Agent a derived credential of any Connection was made for, for the orphan sweep of Agent cleanup. */

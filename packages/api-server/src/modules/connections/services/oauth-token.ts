@@ -1,4 +1,5 @@
 import type {
+  DerivedCredential,
   Connection,
   ConnectionAuthConfig,
   GitHubUserTokenScope,
@@ -21,6 +22,7 @@ import type { SecretStore } from "../../secret-store/index.js";
 import { scopeGitHubUserToken, type OAuthClient } from "./github-user-token.js";
 import {
   rederiveGitHubChildren,
+  rederiveGitHubGrantTokens,
   type ChildTokenDeps,
 } from "./github-children.js";
 
@@ -156,7 +158,10 @@ export async function refreshOAuthAccessToken(opts: {
   templates: ConnectionTemplateRegistry;
   secretStore: SecretStore;
   children: ChildTokenDeps["repo"];
-}): Promise<{ expiresAt: number | undefined }> {
+}): Promise<{
+  expiresAt: number | undefined;
+  derived?: DerivedCredential[];
+}> {
   const { conn, auth, secretStore } = opts;
   const connectionRef = `connection:${conn.id}:${conn.templateId}`;
   const provider = await oauthProviderFor(opts);
@@ -192,7 +197,7 @@ export async function refreshOAuthAccessToken(opts: {
   if (next.refreshToken) fields.refresh_token = next.refreshToken;
   if (conn.isParent) {
     await secretStore.putFields(auth.accessTokenRef, fields);
-    const expiresAt = await rederiveGitHubChildren(
+    const childrenExpireAt = await rederiveGitHubChildren(
       {
         repo: opts.children,
         secretStore,
@@ -202,7 +207,16 @@ export async function refreshOAuthAccessToken(opts: {
       next,
       client,
     );
-    return { expiresAt };
+    const grants = await rederiveGitHubGrantTokens(
+      { secretStore, githubAppEngine: opts.githubAppEngine },
+      conn,
+      next,
+      client,
+    );
+    return {
+      expiresAt: earliestExpiry(childrenExpireAt, grants.expiresAt),
+      ...(grants.derived ? { derived: grants.derived } : {}),
+    };
   }
   if (!scope) {
     await secretStore.putFields(auth.accessTokenRef, {
