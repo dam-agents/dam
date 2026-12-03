@@ -173,6 +173,13 @@ rules:
   - apiGroups: ["cert-manager.io"]
     resources: ["certificates"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # An idle runner's claim is trimmed through csi-addons while its pod still
+  # mounts it, right before the runner scales to zero: a claim nothing mounts
+  # cannot be trimmed. A cluster without csi-addons serves no such resource,
+  # and the runner scales down untrimmed.
+  - apiGroups: ["csiaddons.openshift.io"]
+    resources: ["reclaimspacejobs"]
+    verbs: ["get", "create", "delete"]
 ---
 {{- if ne .Values.agentStore.authority "contract" }}
 # CRDs are cluster-scoped, so the startup schema assert needs a
