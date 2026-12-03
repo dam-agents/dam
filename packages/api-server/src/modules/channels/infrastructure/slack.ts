@@ -4346,7 +4346,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       hasThread: m.inThread,
       hadAttachments: ctx.images.length > 0 || ctx.files.length > 0,
       ...(ctx.whisper ? { whisper: ctx.whisper } : {}),
-      addressed: !ctx.ambient && m.sender?.kind === "person",
+      addressed: m.sender?.kind === "person",
     }));
     const replyThreadTs = turnRefs.at(-1)!.threadTs;
     const hasThread = ctx.messages[0]!.inThread;
@@ -8738,7 +8738,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 : {}),
               steered: true,
               speaker: msg.speaker,
-              addressed: !msg.turn.ambient && msg.sender.kind === "person",
+              addressed: msg.sender.kind === "person",
             };
             beginTurn(conversation.instanceName, ref);
             steeredRefs.push(ref);
