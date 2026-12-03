@@ -38,6 +38,7 @@ export const ID_TESTID_PREFIXES = [
   "env-group-",
   "github-app-repo-",
   "github-user-account-",
+  "grant-refused-",
   "grant-tool-access-",
   "grant-writes-mark-",
   "prefer-connection-",
