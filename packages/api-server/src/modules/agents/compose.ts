@@ -253,8 +253,7 @@ type ProvisionerConnections = Pick<
   | "validateProviderConnection"
   | "validateGrantSet"
   | "setAgentConnections"
-  | "grantScopesOf"
-  | "unscopedGrantsOf"
+  | "childScopesOf"
   | "ensureDamConnection"
   | "defaultProviderConnections"
   | "listConnections"
@@ -343,14 +342,8 @@ export function connectionGrantProvisioner(
           ...(sel.asOwner ? { asOwner: sel.asOwner } : {}),
         });
     },
-    async inherited(parentAgentId, connectionIds) {
-      return {
-        scopes: await connections.grantScopesOf(parentAgentId, connectionIds),
-        asOwner: await connections.unscopedGrantsOf(
-          parentAgentId,
-          connectionIds,
-        ),
-      };
+    inherited(parentAgentId, connectionIds) {
+      return connections.childScopesOf(parentAgentId, connectionIds);
     },
     async platformConnection() {
       try {

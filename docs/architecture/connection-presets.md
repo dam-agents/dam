@@ -124,7 +124,7 @@ It sets no env, so the agent holds no placeholder for it ([connections](connecti
 
 - No preset puts a real credential into the machine; the agent holds placeholders only.
 - A DAM Connection's key is revoked when the Connection is deleted.
-- An Agent acts as its owner on this install only where the owner chose it, as the assistant's agent, or as a child of such an Agent.
+- An Agent acts as its owner on this install only where the owner chose it, or as the assistant's agent; a child of such an Agent acts as itself.
 - The deployment's shared CurveBender key reaches only the inference paths.
 - A storage key pair is proven by use before it replaces a working one.
 - A cluster CA configures the gateway only and never reaches the agent.

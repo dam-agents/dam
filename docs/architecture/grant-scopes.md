@@ -61,11 +61,13 @@ Its derived credential is a token GitHub makes for that scope ([github-connectio
 
 A [sub-agent](invocations.md) or an [Environment](environments.md) that takes a Connection from its parent takes the parent's scope with it.
 It gets a derived credential of its own, never the parent's.
+On the DAM Connection a child always acts as itself, also when its parent acts as its owner.
+Owner access never passes to a child, and the owner cannot give it to one.
 Its scoped grant is written once the child exists, with its credential, so the child never holds the Connection's own.
 
 A child's grant keeps following its parent's scope.
 Narrowing the parent's scope reaches every child that holds the Connection, and their children.
-Widening never does: a child keeps the scope it has until the owner changes it.
+Widening never does.
 
 ## Guarantees
 
@@ -76,7 +78,7 @@ Widening never does: a child keeps the scope it has until the owner changes it.
 - Only the platform issues an Agent's key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
 - The platform refuses every call made with an Agent's own key.
-- A child never gets more than its parent's scope, and never the parent's credential.
+- A child never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
 - Narrowing reaches children, and widening never does.
 
 ## Related

@@ -217,7 +217,7 @@ function setup(
       }).resolveSpecGrants,
       defaultProviders,
       applyAfterCreate: applyGrants,
-      inherited: async () => ({ scopes: new Map(), asOwner: [] }),
+      inherited: async () => new Map(),
       platformConnection: async () => null,
       accounts: async () => [],
       providerHarnesses,
