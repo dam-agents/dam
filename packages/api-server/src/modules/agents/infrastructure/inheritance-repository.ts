@@ -4,6 +4,9 @@ import type { ChildInheritance } from "api-server-api";
 
 export interface InheritanceRepository {
   record(agentId: string, inheritance: ChildInheritance): Promise<void>;
+  subAgentsCreatedBy(parentAgentId: string): Promise<string[]>;
+  listSubAgentCreatorIds(): Promise<string[]>;
+  creatorOf(agentId: string): Promise<string | null>;
   childrenMirroringConnections(parentAgentId: string): Promise<string[]>;
   childrenTakingConnections(parentAgentId: string): Promise<string[]>;
   connectionsParentOf(agentId: string): Promise<string | null>;
@@ -26,8 +29,44 @@ export function createInheritanceRepository(db: Db): InheritanceRepository {
           parentAgentId: inheritance.parentAgentId,
           connectionsFrom: inheritance.connectionsFrom,
           egressFrom: inheritance.egressFrom,
+          createdWithKey: inheritance.createdWithKey === true,
         })
         .onConflictDoNothing();
+    },
+
+    async subAgentsCreatedBy(parentAgentId) {
+      const rows = await db
+        .select({ agentId: agentInheritance.agentId })
+        .from(agentInheritance)
+        .where(
+          and(
+            eq(agentInheritance.parentAgentId, parentAgentId),
+            eq(agentInheritance.createdWithKey, true),
+          ),
+        );
+      return rows.map((r) => r.agentId);
+    },
+
+    async listSubAgentCreatorIds() {
+      const rows = await db
+        .selectDistinct({ agentId: agentInheritance.parentAgentId })
+        .from(agentInheritance)
+        .where(eq(agentInheritance.createdWithKey, true));
+      return rows.map((r) => r.agentId);
+    },
+
+    async creatorOf(agentId) {
+      const [row] = await db
+        .select({ parentAgentId: agentInheritance.parentAgentId })
+        .from(agentInheritance)
+        .where(
+          and(
+            eq(agentInheritance.agentId, agentId),
+            eq(agentInheritance.createdWithKey, true),
+          ),
+        )
+        .limit(1);
+      return row?.parentAgentId ?? null;
     },
 
     async childrenMirroringConnections(parentAgentId) {

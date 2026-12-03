@@ -33,7 +33,9 @@ A key that manages Agents or serves Satellites reaches every Agent, because that
 An **Agent's API key** belongs to one Agent, and a call made with it is that Agent's call.
 Only the platform issues one, as the derived credential of the Agent's grant of the platform Connection ([grant-scopes](grant-scopes.md#the-platform-connection)).
 It holds entries the platform writes, so each action can have its own reach.
-It reads its own Agent and nothing else.
+A reach of such an entry may name a relation instead of a list: the key's own Agent, or the sub-agents that Agent created with its key.
+The relation is resolved each time the key is checked, so a new sub-agent is in reach from the next request.
+The key reads its own Agent, and operates and manages those sub-agents.
 No person states entries: what an Agent's key may do follows its grant.
 
 ### Gates
@@ -44,11 +46,33 @@ The gate refuses a caller with no entry that covers the need.
 Otherwise the procedure runs bound to the reach of the covering entries.
 Code behind the gate reads that binding and nothing else, so one call never mixes the reach of two actions.
 The relays to an Agent ask whether the key operates that Agent: its live sockets, its runtime relay and its file routes.
-A part of the API that names no area and action sees only the Agents that every entry of the key reaches.
+A part of the API that names no area and action sees only the Agents that the key reaches for every action it holds.
 
 Two kinds of procedure are closed to every key.
 Making and revoking keys needs an interactive sign-in, so a leaked key cannot make another.
 Operator actions need the operator role, which only a sign-in carries.
+
+### Sub-agents an Agent creates
+
+An Agent creates a sub-agent with its own key, through the `dam` CLI in its machine.
+It creates one with `dam agent create`, runs work in it with `dam run`, enters it with `dam ssh`, and deletes it with `dam agent delete`.
+Creating and deleting need managing Agents, on the caller's reach.
+A create by a key that does not reach every Agent makes a sub-agent of the key's own Agent.
+A delete runs only on an Agent in the caller's reach.
+Running work and entering go through the relays, which ask whether the key operates that Agent.
+
+A sub-agent gets no more than its creator holds:
+
+- It holds only Connections its creator holds, each with no more than the creator's scope.
+- Its network requests fall under its creator's egress rules and approvals.
+- Its model calls count for its creator's spend ([spend-limits](spend-limits.md)).
+- It runs on the provider the create names, else on one of its creator's providers.
+- It takes no secret of the owner's.
+
+A sub-agent belongs to its creator for as long as it lives, and it creates no sub-agents of its own.
+The platform deletes it once it has slept for its lifetime, which is a week unless the create asks for less.
+Deleting an Agent deletes the sub-agents it created.
+A sub-agent that the [sub-agent tools](invocations.md) launched, or an [Environment](environments.md), is removed by its own launch, and an Agent's key does not reach it.
 
 ### Lifetime
 
@@ -64,6 +88,9 @@ A key that belongs to the deleted Agent is revoked with it.
 - A key never makes or revokes a key, and never acts as an operator or an [Agent Editor](agent-editors.md).
 - A wider reach for one action never widens another action.
 - Only the platform issues an Agent's key and writes its entries.
+- An Agent's key reaches its own Agent and the sub-agents that Agent created with it, and no other Agent.
+- A sub-agent never holds a Connection, a scope or an egress rule that its creator lacks.
+- Sub-agents go one level deep, and none outlives its creator.
 - A procedure never sees more Agents than the entries that cover its need reach.
 - A revoked key loses its open streams at their next re-check.
 - A key never covers an Agent created after the one it named was deleted.
@@ -73,4 +100,6 @@ A key that belongs to the deleted Agent is revoked with it.
 - [security-and-credentials](security-and-credentials.md): identities and the trust model.
 - [grant-scopes](grant-scopes.md): how an Agent gets a key of its own.
 - [cli](cli.md): the client that uses a key.
+- [agent-lifecycle](agent-lifecycle.md): create, sleep and delete of an Agent, and so of a sub-agent.
+- [invocations](invocations.md): the sub-agent tools.
 - [satellites](satellites.md): the workers a key serves.

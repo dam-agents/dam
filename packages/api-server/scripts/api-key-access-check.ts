@@ -3,8 +3,9 @@
  * suite models the store; what only a real server can show is that a key's
  * entries come back as they were written, that deleting an Agent takes it out
  * of every entry that names it and leaves every other entry and key as it
- * was, and that the Agents all keys name are listed from the bindings and the
- * entries alike.
+ * was, that the Agents all keys name are listed from the bindings and the
+ * entries alike, and that the Agents an Agent created are the sub-agents it
+ * created with its key, not those the tools launched.
  *
  * Run by `mise run //packages/api-server:test:api-key-access` against a
  * disposable database with this branch's migrations applied.
@@ -16,9 +17,11 @@ import { createDb, sql } from "db";
 import {
   findActiveApiKeyByHash,
   insertApiKey,
+  listAgentsCreatedBy,
   listScopedAgentIds,
   removeAgentIdFromScopes,
 } from "../src/modules/api-keys/infrastructure/api-keys-repository.js";
+import { createInheritanceRepository } from "../src/modules/agents/infrastructure/inheritance-repository.js";
 
 const url = process.env.API_KEY_ACCESS_DATABASE_URL;
 if (!url) {
@@ -45,6 +48,7 @@ function check(name: string, got: unknown, want: unknown): void {
 const OWNER = "sub-key-access-check";
 const GONE = "agent-key-access-gone";
 const KEPT = "agent-key-access-kept";
+const CREATOR = "agent-key-access-creator";
 
 const STATED: AccessEntry[] = [
   { area: "agents", action: "read", reach: "all" },
@@ -77,6 +81,45 @@ const read = async (id: string) =>
 
 async function cleanup(): Promise<void> {
   await db.execute(sql`delete from api_keys where owner_sub = ${OWNER}`);
+  await db.execute(
+    sql`delete from agent_inheritance where parent_agent_id = ${CREATOR}`,
+  );
+}
+
+async function createdSubAgents(): Promise<void> {
+  const inheritance = createInheritanceRepository(db);
+  const child = (createdWithKey: boolean) => ({
+    parentAgentId: CREATOR,
+    connectionsFrom: "subset" as const,
+    egressFrom: "parent" as const,
+    createdWithKey,
+  });
+  await inheritance.record(`${CREATOR}-created`, child(true));
+  await inheritance.record(`${CREATOR}-launched`, child(false));
+
+  check(
+    "the agents an agent created are those it created with its key",
+    await listAgentsCreatedBy(db)(CREATOR),
+    [`${CREATOR}-created`],
+  );
+  check(
+    "those are deleted with it",
+    await inheritance.subAgentsCreatedBy(CREATOR),
+    [`${CREATOR}-created`],
+  );
+  check(
+    "a sub-agent created with a key names its creator, for the launch chain",
+    [
+      await inheritance.creatorOf(`${CREATOR}-created`),
+      await inheritance.creatorOf(`${CREATOR}-launched`),
+    ],
+    [CREATOR, null],
+  );
+  check(
+    "the orphan sweep checks the agents that created any",
+    (await inheritance.listSubAgentCreatorIds()).filter((id) => id === CREATOR),
+    [CREATOR],
+  );
 }
 
 async function main(): Promise<void> {
@@ -135,6 +178,7 @@ async function main(): Promise<void> {
     (await listScopedAgentIds(db)()).filter((id) => id === GONE),
     [],
   );
+  await createdSubAgents();
 }
 
 await main()

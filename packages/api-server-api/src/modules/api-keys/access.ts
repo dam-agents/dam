@@ -81,15 +81,17 @@ export function scopeOf(need: AccessNeed): Scope {
   return `${need.area}:${need.action}` as Scope;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: The Agents every entry of a principal reaches. It is what a part of the API that states no area and action may let the principal reach: never more than its narrowest entry. */
+/* UNIT_BOUNDARY_DESCRIPTION: The Agents a principal reaches whatever it does: for each area and action it holds, the Agents its entries for it reach together, and of those the ones every area and action shares. It is what a part of the API that states no area and action may let the principal reach: never more than its narrowest action. */
 export function narrowestReach(
   access: readonly AccessEntry[],
 ): readonly string[] | "*" {
-  const named = access.flatMap((entry) =>
-    entry.reach === "all" ? [] : [entry.reach],
+  if (access.length === 0) return [];
+  const perNeed = [...new Set(access.map(scopeOf))].map((scope) =>
+    reachOf(access, NEED_OF_SCOPE[scope])!,
   );
+  const named = perNeed.filter((reach) => reach !== "all");
   const [first, ...rest] = named;
-  if (first === undefined) return access.length === 0 ? [] : "*";
+  if (first === undefined) return "*";
   return first.filter((id) => rest.every((reach) => reach.includes(id)));
 }
 

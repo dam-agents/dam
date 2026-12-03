@@ -150,7 +150,7 @@ export const grantToolAccess = z.object({
 });
 export type GrantToolAccess = z.infer<typeof grantToolAccess>;
 
-// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself, and in this step the key reads the Agent and nothing else; more reach and helper Agents come with #6882.
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself, and the key reads the Agent and drives the sub-agents it created with the key; more reach comes with #6882.
 export const platformGrantScope = z.strictObject({
   kind: z.literal("platform"),
   reach: z.literal("own"),

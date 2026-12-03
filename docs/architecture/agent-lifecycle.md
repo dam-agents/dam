@@ -132,6 +132,7 @@ The api-server deletes the Agent's definition and its rows.
 The controller removes the owned parts and asks the runner to delete the machine and its disk, retrying until it can.
 Sessions are files on that disk and go with it.
 The api-server never touches the machine's disk.
+Its [own sub-agents](api-keys.md#sub-agents-an-agent-creates) are deleted after it.
 
 ## Guarantees
 

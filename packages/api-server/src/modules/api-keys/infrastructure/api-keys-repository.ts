@@ -1,4 +1,5 @@
 import {
+  agentInheritance,
   apiKeyRevocations,
   apiKeys,
   and,
@@ -9,8 +10,12 @@ import {
   sql,
   type Db,
 } from "db";
-import type { AccessEntry, Scope } from "api-server-api";
-import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
+import type { Scope } from "api-server-api";
+import type {
+  ApiKeyRow,
+  NewApiKey,
+  StoredAccessEntry,
+} from "../domain/types.js";
 
 function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
   return {
@@ -21,7 +26,7 @@ function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
     scopes: r.scopes as readonly Scope[],
     agentIds: r.agentIds as readonly string[] | null,
     agentId: r.agentId,
-    access: r.access as readonly AccessEntry[] | null,
+    access: r.access as readonly StoredAccessEntry[] | null,
     expiresAt: r.expiresAt,
     createdAt: r.createdAt,
     lastUsedAt: r.lastUsedAt,
@@ -222,5 +227,21 @@ export function listScopedAgentIds(db: Db) {
       FROM api_keys, jsonb_array_elements(access) AS entry
       WHERE jsonb_typeof(entry->'reach') = 'array'`);
     return (rows as unknown as { agent_id: string }[]).map((r) => r.agent_id);
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Agents an Agent created, which the `created` reach of its key names: the sub-agents it created with its own key, whose inheritance names it as their parent. A sub-agent the tools launched, or an Environment, is not one: what launched it removes it. */
+export function listAgentsCreatedBy(db: Db) {
+  return async (agentId: string): Promise<string[]> => {
+    const rows = await db
+      .select({ agentId: agentInheritance.agentId })
+      .from(agentInheritance)
+      .where(
+        and(
+          eq(agentInheritance.parentAgentId, agentId),
+          eq(agentInheritance.createdWithKey, true),
+        ),
+      );
+    return rows.map((r) => r.agentId);
   };
 }

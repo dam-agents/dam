@@ -263,6 +263,8 @@ export interface ChildInheritance {
   egressFrom: "parent" | "open" | "scoped";
   // UNIT_BOUNDARY_DESCRIPTION: what a child with egress of its own starts with: for `open`, the rules its launching agent set; for `scoped`, the hosts whose rules it copies from its parent, or all of them.
   egressSeed?: { rules: ChildEgressRuleSeed[] } | { hosts: string[] | "all" };
+  // UNIT_BOUNDARY_DESCRIPTION: a sub-agent its parent created with its own API key, as `dam agent create` does: its parent reads and deletes it, and it is deleted with its parent. One the sub-agent tools launched is not: its Invocation removes it.
+  createdWithKey?: boolean;
 }
 
 export interface ChildEgressRuleSeed {

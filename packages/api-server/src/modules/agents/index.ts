@@ -9,6 +9,8 @@ export {
   childrenTakingConnections,
   connectionsParentOf,
   inheritanceCleanup,
+  createdSubAgentsCleanup,
+  subAgentCreatorOf,
   nearestOwnEgress,
   inheritanceOf,
   ownEgressAgentIds,

@@ -6,6 +6,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
+  manageReachedAgentsProcedure,
   readBoundAgentProcedure,
   signedInProcedure,
 } from "../../auth-procedures.js";
@@ -37,7 +38,10 @@ import {
   agentRetryWorkspaceInputSchema,
 } from "./schemas.js";
 import type { ApiContext } from "../../context.js";
-import type { AgentUpdateInput } from "./types.js";
+import type { AgentCreateInput, AgentUpdateInput } from "./types.js";
+import type { AgentConnections } from "../connections/types.js";
+import { providerTypeForTemplateId } from "../connections/providers.js";
+import { orderByAlias } from "../harness-config/default-provider.js";
 import { AGENT_PERMISSIONS } from "./permissions.js";
 import { listedAgents, toAgentView, toListedAgentView } from "./view.js";
 
@@ -45,6 +49,74 @@ async function updated(ctx: ApiContext, patch: AgentUpdateInput) {
   const agent = await ctx.agents.update(patch);
   if (!agent) throw new TRPCError({ code: "NOT_FOUND" });
   return toAgentView(agent);
+}
+
+const SUB_AGENT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: a create made with an Agent's own key, which makes a sub-agent of that Agent. The sub-agent belongs to its creator for as long as it lives: its connections are ones the creator holds, each with no more than the creator's scope, it runs on the provider the create names or else on its creator's, never on a default of the owner's that the creator does not hold, it takes no Secret of the owner's, its network access follows the creator's rules, its gateway stamps its model calls with the creator's id so they count for the creator's spend, and the Agent Sweep deletes it once it has slept a week, or the shorter time the create asks for. */
+async function subAgentOf(
+  ctx: ApiContext,
+  input: AgentCreateInput,
+): Promise<AgentCreateInput> {
+  const creator = ctx.user.actingAgent;
+  if (creator === undefined)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only an agent's own key creates a sub-agent.",
+    });
+  if (input.secretRef)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "A sub-agent takes no secretRef: it would read a Secret of the owner that its creator does not hold.",
+    });
+  const grants = (await ctx.connections.getAgentConnections(creator))
+    .connections;
+  const held = new Set(grants.map((grant) => grant.connectionId));
+  const asked = [
+    ...(input.connectionIds ?? []),
+    ...(input.providerConnectionId ? [input.providerConnectionId] : []),
+  ];
+  const notHeld = asked.filter((id) => !held.has(id));
+  if (notHeld.length > 0)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `A sub-agent gets only connections its creator holds; ${creator} does not hold ${notHeld.join(", ")}.`,
+    });
+  const provider =
+    input.providerConnectionId ?? creatorsProvider(grants, input.harness);
+  return {
+    ...input,
+    ...(provider === undefined ? {} : { providerConnectionId: provider }),
+    inheritance: {
+      parentAgentId: creator,
+      connectionsFrom: "subset",
+      egressFrom: "parent",
+      createdWithKey: true,
+    },
+    noDefaultProvider: true,
+    telemetryAttributionId: creator,
+    egressPreset: "none",
+    sweepable: true,
+    lifetimeMs: Math.min(
+      input.lifetimeMs ?? SUB_AGENT_LIFETIME_MS,
+      SUB_AGENT_LIFETIME_MS,
+    ),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the provider a sub-agent runs on when its create names none: the first of its creator's providers, in the order of the harness the sub-agent starts on. A creator with no provider gives none, and the sub-agent is created without one. */
+function creatorsProvider(
+  grants: AgentConnections["connections"],
+  harness: string | undefined,
+): string | undefined {
+  const providers = grants.flatMap((grant) => {
+    const type = grant.connection
+      ? providerTypeForTemplateId(grant.connection.templateId)
+      : null;
+    return type === null ? [] : [{ id: grant.connectionId, type }];
+  });
+  return orderByAlias(providers, harness)[0]?.id;
 }
 
 export const agentsRouter = t.router({
@@ -131,10 +203,12 @@ export const agentsRouter = t.router({
       return work;
     }),
 
-  create: manageAgentsProcedure
+  create: manageReachedAgentsProcedure
     .input(agentCreateInputSchema)
     .mutation(async ({ ctx, input }) => {
-      const agent = await ctx.agents.create(input);
+      const agent = await ctx.agents.create(
+        ctx.user.agentIds === "*" ? input : await subAgentOf(ctx, input),
+      );
       return {
         ...toListedAgentView({
           agent,
@@ -183,10 +257,13 @@ export const agentsRouter = t.router({
     .use(agentPermission("egressRules", (input) => agentTarget(input.id)))
     .mutation(({ ctx, input }) => updated(ctx, input)),
 
-  delete: manageAgentsProcedure
+  delete: manageReachedAgentsProcedure
     .input(agentDeleteInputSchema)
     .use(agentPermission("delete", (input) => agentTarget(input.id)))
-    .mutation(({ ctx, input }) => ctx.agents.delete(input.id)),
+    .mutation(({ ctx, input }) => {
+      checkAgentBinding(ctx, input.id);
+      return ctx.agents.delete(input.id);
+    }),
 
   restart: manageAgentsProcedure
     .input(agentRestartInputSchema)

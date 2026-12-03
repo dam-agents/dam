@@ -30,7 +30,7 @@ interface Props {
   onClose: () => void;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner chooses how one Agent reaches the platform: as itself, with an API key of its own that reads only itself and that the security log names, or as the owner, with the owner's key. Save changes this Agent's grant only; choosing the owner again revokes the Agent's key.
+// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner chooses how one Agent reaches the platform: as itself, with an API key of its own that reads itself, drives the sub-agents it created and that the security log names, or as the owner, with the owner's key. Save changes this Agent's grant only; choosing the owner again revokes the Agent's key.
 export function GrantScopeDialog({
   agent,
   connection,

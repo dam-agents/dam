@@ -1,13 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { err, ok, type Result } from "../../../core/result.js";
 import { emit, EventType } from "../../../events.js";
-import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
+import type {
+  ApiKeyRow,
+  NewApiKey,
+  StoredAccessEntry,
+} from "../domain/types.js";
 
-import type { AccessEntry } from "api-server-api";
-
-/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent. It is stored as access entries, with no scopes and an empty binding, so each later reach of an Agent's key is one more entry here. */
-export function agentKeyAccess(agentId: string): AccessEntry[] {
-  return [{ area: "agents", action: "read", reach: [agentId] }];
+/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent, and create, run work in, enter and delete the sub-agents it created. Its reaches name those relations, not ids, so a sub-agent the Agent creates later is in reach without the key being written again; an Agent that created none reads itself alone, and can create its first. It changes nothing on itself or on any other Agent. */
+export function agentKeyAccess(): StoredAccessEntry[] {
+  return [
+    { area: "agents", action: "read", reach: "self" },
+    { area: "agents", action: "operate", reach: "created" },
+    { area: "agents", action: "manage", reach: "created" },
+  ];
 }
 
 export type AgentKeyRefusal = "not-owned";
@@ -22,9 +28,9 @@ export interface IssuedAgentKey {
  * Agent. Only the platform calls it, when a scoped grant of the platform
  * Connection needs its derived credential; nothing a person or a key can call
  * reaches it, so no key is ever made on an Agent's behalf by hand. Its access
- * entries are the only ones the platform writes: it reads its Agent and
- * nothing else in this step; what more it may do comes with the platform's
- * reach (#6882).
+ * entries are the only ones the platform writes: it reads its Agent, and
+ * creates, runs, enters and deletes the sub-agents that Agent created, by
+ * relation; what more it may do comes with the platform's reach (#6882).
  */
 export function createAgentKeyIssuer(deps: {
   insert: (row: NewApiKey) => Promise<ApiKeyRow>;
@@ -52,7 +58,7 @@ export function createAgentKeyIssuer(deps: {
         scopes: [],
         agentIds: [],
         agentId,
-        access: agentKeyAccess(agentId),
+        access: agentKeyAccess(),
         expiresAt: null,
       });
       emit({

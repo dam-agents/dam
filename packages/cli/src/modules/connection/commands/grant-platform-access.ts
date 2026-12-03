@@ -14,10 +14,10 @@ export type PlatformAccessChange = "as-itself" | "as-owner";
 function describe(agent: string, scope: GrantScope | null): string {
   return scope === null
     ? `${agent} acts as you: it can do on the platform whatever you can`
-    : `${agent} acts as itself, with a key of its own: it can read itself and change nothing`;
+    : `${agent} acts as itself, with a key of its own: it can read itself and create, run and remove sub-agents of its own, and change nothing else`;
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own that reads only itself, or as its owner, with the Connection's own key. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
+/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own that reads itself and drives the sub-agents it created, or as its owner, with the Connection's own key. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
 export async function scopeGrantPlatformAccess(deps: {
   createAgentService: (host: string) => AgentService;
   svc: ConnectionService;

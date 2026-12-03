@@ -1085,6 +1085,8 @@ export const agentInheritance = pgTable(
     parentAgentId: text("parent_agent_id").notNull(),
     connectionsFrom: text("connections_from").notNull(),
     egressFrom: text("egress_from").notNull().default("parent"),
+    /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent its parent created with its own API key: one its parent reads and deletes, and one deleted with it. A sub-agent the tools launched, or an Environment, is not: what launched it removes it. */
+    createdWithKey: boolean("created_with_key").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

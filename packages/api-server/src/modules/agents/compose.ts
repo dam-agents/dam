@@ -29,6 +29,7 @@ import { readsRows, type AgentStoreMode } from "../agent-store/fence.js";
 import { createAgentsRuntimeRepo } from "../runtime-delivery/infrastructure/outbox-repo.js";
 import { createAgentEnvRepository } from "./infrastructure/agent-env-repository.js";
 import { createInheritanceRepository } from "./infrastructure/inheritance-repository.js";
+import { createSubAgentCascade } from "./services/sub-agent-cascade.js";
 import { createChildEgressGrantsRepository } from "./infrastructure/child-egress-grants-repository.js";
 import { createAgentEditorsRepository } from "./infrastructure/agent-editors-repository.js";
 import { accessTo } from "./domain/agent-access.js";
@@ -508,6 +509,36 @@ export function inheritanceCleanup(db: Db): {
     listAgentIds: () => repo.listAgentIds(),
     cleanup: (agentId) => repo.deleteForAgent(agentId),
   };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the sub-agents a deleted Agent created with its own key, deleted with it. The Agents that created any are what the orphan sweep checks, so a delete that stopped before they went is finished on the sweep's next pass.
+export function createdSubAgentsCleanup(deps: {
+  db: Db;
+  ownerOf: (agentId: string) => Promise<string | null>;
+  agentsFor: Parameters<typeof createSubAgentCascade>[0]["agentsFor"];
+}): {
+  listAgentIds: () => Promise<string[]>;
+  cleanup: (agentId: string) => Promise<void>;
+} {
+  const repo = createInheritanceRepository(deps.db);
+  return {
+    listAgentIds: () => repo.listSubAgentCreatorIds(),
+    cleanup: createSubAgentCascade({
+      subAgentsCreatedBy: (parentAgentId) =>
+        repo.subAgentsCreatedBy(parentAgentId),
+      forget: (agentId) => repo.deleteForAgent(agentId),
+      ownerOf: deps.ownerOf,
+      agentsFor: deps.agentsFor,
+    }),
+  };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the Agent that created a sub-agent with its own key, or null for any other Agent. Such a sub-agent has no Invocation to name who launched it, so whoever walks a launch chain asks here for that link: the egress gate, to decide its requests under its creator's rules, and the spend meter, to count its model calls for its creator.
+export function subAgentCreatorOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const repo = createInheritanceRepository(db);
+  return (agentId) => repo.creatorOf(agentId);
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the nearest Agent on a child's launch chain, the child itself first, whose egress is its own (open or scoped), for the egress gate to decide its requests under; null when every Agent up the chain follows its parent, so the gate resolves the chain as it always has. A chain is walked through the inheritance records alone, which every child that can have egress of its own carries, and at most MAX_INHERITANCE_DEPTH Agents up.
