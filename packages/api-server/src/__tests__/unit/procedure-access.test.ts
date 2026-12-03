@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import {
+  namesPermissions,
   narrowestReach,
   type AccessEntry,
   type ApiContext,
@@ -46,12 +47,34 @@ const PERSON: User = {
   agentIds: "*",
 };
 
-const PRINCIPALS: User[] = [...KEYS, PERSON, { ...PERSON, isOperator: true }];
+const PERMITTED: User = {
+  sub: "owner-1",
+  preferredUsername: "owner-1",
+  scopes: [],
+  agentIds: [],
+  access: [
+    {
+      area: "agents",
+      action: "manage",
+      reach: ["agent-a"],
+      permissions: ["schedules"],
+    },
+  ],
+  keyId: "key-1",
+};
+
+const PRINCIPALS: User[] = [
+  ...KEYS,
+  PERSON,
+  { ...PERSON, isOperator: true },
+  PERMITTED,
+];
 
 const any = (user: User, ...scopes: Scope[]) =>
   scopes.some((s) => user.scopes.includes(s));
 const everyAgent = (user: User) => user.agentIds === "*";
 const person = (user: User) => user.keyId === undefined;
+const permitted = (user: User) => namesPermissions(user.access ?? []);
 
 const GATES: Record<string, (user: User) => boolean> = {
   "agents: read": (u) =>
@@ -64,6 +87,8 @@ const GATES: Record<string, (user: User) => boolean> = {
   "agents: manage": (u) => any(u, "agents:manage"),
   "agents: manage, every agent": (u) =>
     any(u, "agents:manage") && everyAgent(u),
+  "agents: manage, every agent, or its permission on the agent": (u) =>
+    (any(u, "agents:manage") && everyAgent(u)) || permitted(u),
   "credentials: read": (u) => any(u, "credentials:read", "credentials:manage"),
   "credentials: read, every agent": (u) =>
     any(u, "credentials:read", "credentials:manage") && everyAgent(u),
@@ -161,7 +186,9 @@ const GIVES: Record<string, AccessEntry["action"][]> = {
 
 function gateAdmits(gate: string, access: AccessEntry[]): boolean {
   if (gate === "anyone") return true;
-  const named = /^(\w+): (\w+)(, every agent)?$/.exec(gate);
+  const named = /^(\w+): (\w+)(, every agent)?$/.exec(
+    gate.replace(", or its permission on the agent", ""),
+  );
   if (!named) return false;
   const [, area, action, everyAgent] = named;
   const covering = access.filter(

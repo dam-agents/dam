@@ -1,5 +1,7 @@
 import {
+  accessOf,
   editorEmailOf,
+  permitsOnAgent,
   type AgentPermission,
   type AgentTarget,
   type ApiContext,
@@ -16,7 +18,12 @@ import type { ResolvedTarget } from "./agent-target.js";
  * gets a context made for the Agent's owner, bound to
  * that one Agent and naming the editor as the person acting. Each change an
  * editor makes, and each refusal, is an audit record naming the editor, the
- * owner and the procedure.
+ * owner and the procedure. A principal that reached the procedure by the
+ * Agent Permissions its entries name is answered by those entries alone: it
+ * needs the permission, and any the target's records need, for the Agent the
+ * target belongs to, and then gets its own context bound to that one Agent.
+ * A target that names no Agent refuses it. Each change it makes, and each
+ * refusal, is an audit record too.
  */
 export function createActOnAgent(deps: {
   user: UserIdentity;
@@ -29,6 +36,34 @@ export function createActOnAgent(deps: {
   contextFor: (identity: UserIdentity) => ApiContext;
 }): ApiContext["actOnAgent"] {
   return async (target, permission, call) => {
+    if (call.byPermission) {
+      const resolved = await deps.agentOfTarget(target);
+      if (resolved === null) return { ok: false, error: "Forbidden" };
+      const required = [...new Set([permission, ...resolved.needs])];
+      const access = accessOf(deps.user);
+      const allowed = required.every((p) =>
+        permitsOnAgent(access, p, resolved.agentId),
+      );
+      if (call.mutation || !allowed)
+        securityLog(allowed ? "info" : "warn", "agent.key_act", {
+          category: "authz",
+          actor: deps.user.actingAgent ?? deps.user.keyId ?? deps.user.sub,
+          actorKind: deps.user.actingAgent ? "agent" : "user",
+          agentId: resolved.agentId,
+          result: allowed ? "success" : "failure",
+          decision: allowed ? "allow" : "deny",
+          detail: {
+            ownerSub: deps.user.sub,
+            permission: required.join(","),
+            procedure: call.path,
+          },
+        });
+      if (!allowed) return { ok: false, error: "Forbidden" };
+      return {
+        ok: true,
+        ctx: deps.contextFor({ ...deps.user, agentIds: [resolved.agentId] }),
+      };
+    }
     const asCaller = { ok: true as const, ctx: deps.self() };
     const editorEmail = editorEmailOf(deps.user);
     if (editorEmail === null) return asCaller;

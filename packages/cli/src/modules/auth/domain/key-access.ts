@@ -1,4 +1,4 @@
-import { sameReach, scopeOf, type AccessEntry } from "api-server-api";
+import { entryLabel, sameReach, type AccessEntry } from "api-server-api";
 
 type Reach = AccessEntry["reach"];
 
@@ -17,19 +17,19 @@ export function accessLines(access: readonly AccessEntry[]): string[] {
   const shared = sharedReach(access);
   if (shared !== null)
     return [
-      `scopes: ${access.map(scopeOf).join(", ")}`,
+      `scopes: ${access.map(entryLabel).join(", ")}`,
       `agents: ${agents(shared)}`,
     ];
-  return access.map((entry) => `${scopeOf(entry)}: ${agents(entry.reach)}`);
+  return access.map((entry) => `${entryLabel(entry)}: ${agents(entry.reach)}`);
 }
 
 export function accessColumns(access: readonly AccessEntry[]): string {
   const agents = (reach: Reach) => (reach === "all" ? "*" : reach.join(","));
   const shared = sharedReach(access);
   if (shared !== null || access.length === 0)
-    return `[${access.map(scopeOf).join(",")}]\tagents=${shared === null ? "" : agents(shared)}`;
+    return `[${access.map(entryLabel).join(",")}]\tagents=${shared === null ? "" : agents(shared)}`;
   const each = access.map(
-    (entry) => `${scopeOf(entry)}=${agents(entry.reach)}`,
+    (entry) => `${entryLabel(entry)}=${agents(entry.reach)}`,
   );
   return `[${each.join(" ")}]\tagents=per-scope`;
 }
