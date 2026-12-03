@@ -95,6 +95,17 @@ When(
 );
 
 When(
+  "{word} reads the egress rules of {string} with the key {string}",
+  async ({ world }, _persona: Persona, agent: string, name: string) => {
+    world.outcome = await attempt(() =>
+      key(world, name).egressRules.listForAgent.query({
+        agentId: world.agent(agent).id,
+      }),
+    );
+  },
+);
+
+When(
   "{word} makes an agent called {string} with the key {string}",
   async ({ world }, persona: Persona, agent: string, name: string) => {
     world.outcome = await attempt(async () => {
@@ -210,6 +221,14 @@ Then(
   async ({ world }, _persona: Persona, agent: string) => {
     expect(world.outcome?.refused).toBeUndefined();
     expect(world.outcome?.value).toContain(world.nameOf(agent));
+  },
+);
+
+Then(
+  "{word} does not see {string} through the key",
+  async ({ world }, _persona: Persona, agent: string) => {
+    expect(world.outcome?.refused).toBeUndefined();
+    expect(world.outcome?.value).not.toContain(world.nameOf(agent));
   },
 );
 

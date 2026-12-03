@@ -59,6 +59,28 @@ Feature: API keys
       When Ada reads "scratch" with the key "ci"
       Then Ada is refused as not allowed
 
+    Example: Ada's key for helper lists helper and not scratch
+      Given Ada has a running agent called "helper"
+      And Ada has an agent called "scratch"
+      And Ada has an API key called "ci" that may read agents, bound to "helper"
+      When Ada looks at the agents with the key "ci"
+      Then Ada sees "helper" through the key
+      And Ada does not see "scratch" through the key
+
+    Example: Ada's key for helper cannot read the egress rules of scratch
+      Given Ada has a running agent called "helper"
+      And Ada has an agent called "scratch"
+      And Ada has an API key called "ci" that may read agents, bound to "helper"
+      When Ada reads the egress rules of "scratch" with the key "ci"
+      Then Ada is refused as not allowed
+
+    Example: Ada's operating key for helper cannot put a file in scratch
+      Given Ada has a running agent called "helper"
+      And Ada has a running agent called "scratch"
+      And Ada has an API key called "runner" that may operate agents, bound to "helper"
+      When Ada puts a file in "scratch" with the key "runner"
+      Then Ada is refused as not allowed
+
   Rule: Deleting an agent drops it from every key bound to it
 
     Example: Ada's key for scratch no longer names it once scratch is deleted
