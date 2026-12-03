@@ -26,15 +26,6 @@ export function childrenOf<T extends HierarchyFields>(
   return connections.filter((c) => c.parentId === parentId);
 }
 
-export function awaitingFirstConnection<T extends HierarchyFields>(
-  connectionId: string,
-  connections: readonly T[],
-): T | null {
-  const parent = connections.find((c) => c.id === connectionId);
-  if (!parent?.isParent) return null;
-  return childrenOf(parent.id, connections).length === 0 ? parent : null;
-}
-
 export function nestConnections<T extends HierarchyFields>(
   connections: readonly T[],
 ): ConnectionEntry<T>[] {
@@ -66,7 +57,7 @@ export function parentAddedMessage(
     .with("installation", () => "GitHub App installation added.")
     .with("sign-in", () => "Signed in to GitHub.")
     .exhaustive();
-  return `${done} Pick New connection on it when an agent needs one.`;
+  return `${done} Add it to an agent, and choose there what that agent reaches.`;
 }
 
 const NAME_MAX = 63;

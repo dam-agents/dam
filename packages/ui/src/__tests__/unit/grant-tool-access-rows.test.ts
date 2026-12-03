@@ -223,7 +223,7 @@ describe("a connection's row on the Connections page", () => {
       connection,
       template: undefined,
       usedBy: holders,
-      maintenance: { onEditScope: () => {} },
+      maintenance: { onReauthenticate: () => {} },
     });
 
   const agentLines = () =>

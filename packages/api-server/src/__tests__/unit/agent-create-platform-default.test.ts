@@ -32,6 +32,7 @@ function service(
       inherited: async () => ({ scopes: new Map(), asOwner: [] }),
       platformConnection: async () =>
         opts.platform === undefined ? PLATFORM : opts.platform,
+      accounts: async () => [],
       providerHarnesses: async () => new Map(),
     },
   });

@@ -814,6 +814,8 @@ export function createAgentsService(deps: {
     ): Promise<{ scopes: Map<string, GrantScope>; asOwner: string[] }>;
     /* UNIT_BOUNDARY_DESCRIPTION: the owner's platform Connection, made if the owner has none yet, which every new Agent holds as itself; null on an install without one, or when it could not be made. */
     platformConnection(): Promise<string | null>;
+    /* UNIT_BOUNDARY_DESCRIPTION: which of these Connections are GitHub sign-ins or installations: an Agent's grant of one always names a token made for that grant, never the account's own credential. */
+    accounts(connectionIds: readonly string[]): Promise<string[]>;
     /* UNIT_BOUNDARY_DESCRIPTION: the harnesses of the catalog each of the given model-provider Connections runs, in catalog order; a Connection that is no provider is absent. */
     providerHarnesses(
       connectionIds: readonly string[],
@@ -1830,21 +1832,25 @@ export function createAgentsService(deps: {
           message: "provider validation is unavailable",
         });
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: a child holds a Connection its launcher holds with a scope of its own with the same scope, under a credential of the child's own. That credential can only be issued once the child exists, so the Agent is created without those grants and they are written after, with their scope: the child is never granted the Connection's own, wider credential, not even for a moment. */
-      const inherited =
-        launcher !== undefined &&
-        deps.grantProvisioner &&
-        grantSel.connectionIds.length > 0
-          ? await deps.grantProvisioner.inherited(
-              launcher,
-              grantSel.connectionIds,
-            )
-          : { scopes: new Map<string, GrantScope>(), asOwner: [] };
-      const scopes = inherited.scopes;
-      const asOwner = new Set([
-        ...inherited.asOwner,
-        ...(input.platformAsOwner ? grantSel.connectionIds : []),
-      ]);
+      /* UNIT_BOUNDARY_DESCRIPTION: the grants a new Agent starts with that name a credential of their own: one with a scope, whether its launcher holds the Connection with it or the create names it, and every grant of a GitHub sign-in or installation. That credential can only be issued once the Agent exists, so the Agent is created without those grants and they are written after, each with its credential: the Agent is never granted a Connection's own, wider credential, not even for a moment. A launcher's scope wins over one the create names, so a child never gets more than its launcher. */
+      const scopes = new Map<string, GrantScope>();
+      const deferred = new Set<string>();
+      const asOwner = new Set<string>(
+        input.platformAsOwner ? grantSel.connectionIds : [],
+      );
+      if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
+        const granted = new Set(grantSel.connectionIds);
+        for (const [id, scope] of Object.entries(input.connectionScopes ?? {}))
+          if (granted.has(id)) scopes.set(id, scope);
+        if (launcher !== undefined) {
+          const inherited = await deps.grantProvisioner.inherited(
+            launcher,
+            grantSel.connectionIds,
+          );
+          for (const [id, scope] of inherited.scopes) scopes.set(id, scope);
+          for (const id of inherited.asOwner) asOwner.add(id);
+        }
+      }
       /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own that reads only itself. A create that names the Connection gets the same, unless the platform's provisioning or a launcher that holds it as its owner says otherwise. A child that keeps in step with its parent's Connections follows the parent instead, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
       const platform =
         deps.grantProvisioner && input.environmentOf === undefined
@@ -1866,9 +1872,16 @@ export function createAgentsService(deps: {
       }
       const hasInitialGrants = grantSel.connectionIds.length > 0;
       if (deps.grantProvisioner && hasInitialGrants) {
+        for (const id of scopes.keys()) deferred.add(id);
+        for (const id of await deps.grantProvisioner.accounts(
+          grantSel.connectionIds,
+        ))
+          deferred.add(id);
         const g = await deps.grantProvisioner.resolveSpecGrants(grantSel);
-        const unscoped = g.grantedConnectionIds.filter((id) => !scopes.has(id));
-        if (unscoped.length) spec.grantedConnectionIds = unscoped;
+        const atCreate = g.grantedConnectionIds.filter(
+          (id) => !deferred.has(id),
+        );
+        if (atCreate.length) spec.grantedConnectionIds = atCreate;
       }
       const startHarness =
         typeof spec.harness === "string" ? spec.harness : null;

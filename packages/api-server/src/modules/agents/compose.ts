@@ -363,6 +363,12 @@ export function connectionGrantProvisioner(
         return null;
       }
     },
+    async accounts(connectionIds) {
+      const wanted = new Set(connectionIds);
+      return (await connections.listConnections())
+        .filter((c) => wanted.has(c.id) && c.isParent === true)
+        .map((c) => c.id);
+    },
     async providerHarnesses(connectionIds) {
       const wanted = new Set(connectionIds);
       return new Map(

@@ -19,6 +19,7 @@ import {
   createConnectionsRepository,
   listDerivedKeys,
   listConnectionsByTemplate,
+  listOwnersWithChildConnections,
 } from "./infrastructure/connections-repository.js";
 import { readConnectionTemplateIds } from "./infrastructure/connection-template-ids.js";
 import { createProviderBalanceSource } from "./infrastructure/provider-balance-source.js";
@@ -197,6 +198,30 @@ export function createConnectionGrantsCleanupHook(
 
 export function listConnectionGrantAgentIds(db: Db): Promise<string[]> {
   return createConnectionsRepository(db).listDistinctGrantAgentIds();
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: one pass of the conversion of connections made from a GitHub account into grants of the account, for every owner who still has one. An owner whose conversion fails is logged and tried again on the next pass; the others are still converted. It answers how many grants it wrote. */
+export async function convertGitHubChildConnections(opts: {
+  db: Db;
+  serviceFor: (ownerId: string) => ManagedProviderConnections;
+  log: (message: string) => void;
+}): Promise<number> {
+  let grants = 0;
+  for (const ownerId of await listOwnersWithChildConnections(opts.db)()) {
+    try {
+      const done = await opts.serviceFor(ownerId).convertChildConnections();
+      grants += done.grants;
+      if (done.removed > 0 || done.unconvertible > 0)
+        opts.log(
+          `github child conversion: ${done.grants} grant(s), ${done.removed} connection(s) removed, ${done.dropped} dropped for an agent that held several, ${done.unconvertible} left with no stated reach`,
+        );
+    } catch (err) {
+      opts.log(
+        `github child conversion failed for one owner: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return grants;
 }
 
 export async function listManagedConnectionOwners(db: Db): Promise<string[]> {
@@ -461,7 +486,11 @@ export function composeSecretRequestsForOwner(opts: {
   templates: ReturnType<typeof createConnectionTemplateRegistry>;
   connections: Pick<
     ConnectionsService,
-    "createFromTemplate" | "update" | "getConnection" | "updateAgentConnections"
+    | "createFromTemplate"
+    | "update"
+    | "getConnection"
+    | "updateAgentConnections"
+    | "setGrantScope"
   >;
   agentName: (agentId: string) => Promise<string | null>;
 }): SecretRequestsService {

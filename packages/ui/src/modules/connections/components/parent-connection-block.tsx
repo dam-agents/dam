@@ -1,4 +1,4 @@
-import { Add, Information } from "@carbon/icons-react";
+import { Information } from "@carbon/icons-react";
 import type { ConnectionView } from "api-server-api";
 
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,6 @@ interface Props extends ConnectionRowControls {
   parent: ConnectionView;
   title: string;
   childConnections: readonly ConnectionView[];
-  onNewChild?: () => void;
 }
 
 /**
@@ -37,14 +36,13 @@ interface Props extends ConnectionRowControls {
  * Connections page, a card that no Agent holds and that has no rows says so;
  * where an Agent's Connections are chosen, the header's own action says
  * whether this Agent holds it. A broken sign-in or installation shows what is wrong
- * and the one fix on the header, in place of New connection, and its rows
+ * and the one fix on the header, and its rows
  * turn grey and say they are paused until the fix is made.
  */
 export function ParentConnectionBlock({
   parent,
   title,
   childConnections,
-  onNewChild,
   ...controls
 }: Props) {
   const { templateById, onDelete, deletingId, maintenance, holders } = controls;
@@ -123,18 +121,7 @@ export function ParentConnectionBlock({
                     {repair.fix.label}
                   </Button>
                 )
-              : onNewChild && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={onNewChild}
-                    data-testid={`connection-new-child-${parent.id}`}
-                  >
-                    New connection
-                    <Add size={16} />
-                  </Button>
-                )}
+              : null}
           </div>
         </div>
         <div className="flex h-8 shrink-0 items-center">

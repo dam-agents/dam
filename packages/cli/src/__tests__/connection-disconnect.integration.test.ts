@@ -99,7 +99,7 @@ const AGENTS = [
 const GRANTS: Record<string, string[]> = {
   "agent-00000000000000aa": [CONNECTION.id, FULL.id],
   "agent-00000000000000bb": [DOCS.id],
-  "agent-00000000000000cc": ["conn-000000000000", CONNECTION.id],
+  "agent-00000000000000cc": ["conn-000000000000", CONNECTION.id, SIGN_IN.id],
 };
 
 async function startFixture(
@@ -280,16 +280,19 @@ describe("dam connection disconnect (integration)", () => {
     expect(r.stdout).toBe("✓ Disconnected github-scout (conn-12878a3d36d4).\n");
   });
   /** TEST_SCENARIO: An agent's shell has no terminal. Removing a GitHub
-   * sign-in without `--yes` exits 2 and names every connection made from it
+   * sign-in without `--yes` exits 2 and names the agents that hold the
+   * sign-in itself, then every connection an earlier release made from it
    * with the agents that lose it, and nothing is deleted. The sign-in is
-   * named by its id, since its name means its first connection. */
-  it("names a sign-in's connections and their agents without --yes", async () => {
+   * named by its id, since its name means such a connection while one is
+   * left. */
+  it("names a sign-in's agents, its connections and their agents without --yes", async () => {
     const r = await run([SIGN_IN.id], false);
 
     expect(r.exitCode).toBe(2);
     expect(deleted).toEqual([]);
     expect(r.stderr).toContain(
-      'The GitHub sign-in "github" (conn-5191000000aa) has 2 connection(s) made from it, which go with it:\n' +
+      'The GitHub sign-in "github" (conn-5191000000aa). It is granted to 1 agent(s), which lose it: reviewer.\n' +
+        "An earlier release made 2 connection(s) from it, which go with it:\n" +
         "  github (conn-5191000000bb): granted to 1 agent(s), which lose it: scout.\n" +
         "  github-docs (conn-5191000000cc): granted to 1 agent(s), which lose it: writer.\n",
     );

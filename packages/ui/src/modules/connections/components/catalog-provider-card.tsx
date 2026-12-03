@@ -1,5 +1,9 @@
 import { Add } from "@carbon/icons-react";
-import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
+import type {
+  ConnectionTemplateView,
+  ConnectionView,
+  GrantScope,
+} from "api-server-api";
 
 import { SlackAccountExplainer } from "@/components/channel-connection-explainer";
 import { Button } from "@/components/ui/button";
@@ -23,6 +27,11 @@ export interface SandboxGrantControls {
   grantScope?: (connection: ConnectionView) => RowToolAccess | undefined;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent the catalog grants to, when the viewer may set the scope of its grants. A GitHub sign-in or installation is added to it through the dialog that asks what the Agent reaches; without it such an account is not offered. */
   scopeFor?: GrantAgent;
+  /* UNIT_BOUNDARY_DESCRIPTION: the same choice for an Agent that does not exist yet, such as one a starter kit is about to create: the account is added to the setup with the scope chosen, and the setup grants it with that scope. */
+  chooseScope?: {
+    agentName: string;
+    onChoose: (connection: ConnectionView, scope: GrantScope | null) => void;
+  };
 }
 
 interface Props {
@@ -37,7 +46,6 @@ interface Props {
     connection: ConnectionView,
   ) => RowMaintenanceActions | undefined;
   onGoToChannels?: () => void;
-  onNewChild?: (parent: ConnectionView) => void;
   holders?: ConnectionHolders | null;
 }
 
@@ -52,7 +60,6 @@ export function CatalogProviderCard({
   deletingId,
   maintenance,
   onGoToChannels,
-  onNewChild,
   holders,
 }: Props) {
   const { provider, templates, connections } = group;
@@ -102,7 +109,7 @@ export function CatalogProviderCard({
             grant={
               sandbox &&
               ((c) =>
-                !c.isParent || sandbox.scopeFor
+                !c.isParent || sandbox.scopeFor || sandbox.chooseScope
                   ? {
                       granted: sandbox.grantedIds.has(c.id),
                       onToggle: (on) => sandbox.onToggleGrant(c.id, on),
@@ -114,7 +121,6 @@ export function CatalogProviderCard({
             deletingId={deletingId}
             maintenance={maintenance}
             toolAccess={sandbox?.grantScope}
-            onNewChild={onNewChild}
             holders={holders}
           />
         </div>

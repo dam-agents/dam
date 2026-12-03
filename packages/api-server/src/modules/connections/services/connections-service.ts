@@ -75,7 +75,6 @@ import {
   gitHubAppApiBase,
   normalizePrivateKeyPem,
 } from "../domain/build-connection.js";
-import { parseGitHubAppScope } from "../domain/github-app-scope.js";
 import {
   grantAccessOf,
   isMcpConnection,
@@ -99,22 +98,18 @@ import {
   type DamKeyPort,
 } from "../domain/dam-connection.js";
 import {
-  childAuthOf,
-  childScopeOf,
-  hasAppScope,
   isGitHubInstallation,
   isGitHubParent,
   isGitHubSignIn,
   isGrantable,
+  INSTALLATION_CONNECTED_WHOLE,
+  namesInstallationReach,
   splitsIntoParent,
-  withScope,
   withoutParentScope,
   withoutScope,
-  type ChildScope,
 } from "../domain/github-parent.js";
 import {
   gitHubUserTokenApiBase,
-  parseGitHubUserTokenScope,
   supportsGitHubUserTokenScope,
 } from "../domain/github-user-token-scope.js";
 import {
@@ -175,14 +170,10 @@ import {
   resolveOAuthClient,
   type OAuthAuth,
 } from "./oauth-token.js";
-import { scopeGitHubUserToken } from "./github-user-token.js";
 import {
-  childUserToken,
-  describedUserTokenScope,
   githubGrantKey,
   grantUserToken,
   refusalMarked,
-  writeChildToken,
 } from "./github-children.js";
 import { connectionRefreshLockKey } from "./oauth-refresh.js";
 import {
@@ -210,6 +201,10 @@ import {
 import { emit, EventType } from "../../../events.js";
 import { getLogger } from "../../../core/logger.js";
 import { securityLog } from "../../../core/security-log.js";
+import {
+  type ChildGrant,
+  planChildConversion,
+} from "../domain/github-child-conversion.js";
 import { isUniqueViolation } from "../../../core/db-errors.js";
 
 const MAX_SHARED_KB_CONNECTIONS_PER_OWNER = 20;
@@ -292,6 +287,13 @@ export const REMOVED_PROVIDER_TEMPLATE_IDS: readonly string[] = [
   "platform-llm",
 ];
 
+export interface ChildConversionResult {
+  grants: number;
+  removed: number;
+  dropped: number;
+  unconvertible: number;
+}
+
 export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already, as its owner or as itself, is left as it is. Null when the install has no platform Connection or the owner's Agents were given it before. Server-side only. */
@@ -303,6 +305,8 @@ export interface ManagedProviderConnections {
     agentId: string,
     connectionIds: readonly string[],
   ): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: turns every connection made from one of the owner's GitHub sign-ins or installations into grants of the account itself, and removes those connections. It answers what it did. Server-side only, safe to run again: what is already converted is left alone. */
+  convertChildConnections(): Promise<ChildConversionResult>;
 }
 
 export function createConnectionsService(deps: {
@@ -1118,134 +1122,6 @@ export function createConnectionsService(deps: {
     }
   }
 
-  function refuseOnParent(conn: Connection): void {
-    if (!conn.isParent) return;
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `'${conn.name}' is a ${parentKindOf(conn)}, which reaches everything it can. Change a connection made from it, or make a new one.`,
-    });
-  }
-
-  async function lowerParentExpiry(
-    parent: Connection,
-    expiresAt: number | undefined,
-  ): Promise<void> {
-    if (parent.auth.kind !== "oauth" || expiresAt === undefined) return;
-    if (
-      parent.auth.expiresAt !== undefined &&
-      parent.auth.expiresAt <= expiresAt
-    ) {
-      return;
-    }
-    await deps.repo.updateAuth(parent.id, { ...parent.auth, expiresAt });
-  }
-
-  async function rescopeSignInConnection(
-    conn: Connection,
-    scope: ChildScope,
-  ): Promise<void> {
-    const parent = await parentOf(conn);
-    await deps.connectionLock(connectionRefreshLockKey(parent.id), async () => {
-      const [freshParent, fresh] = await Promise.all([
-        deps.repo.get(parent.id, deps.ownerId),
-        deps.repo.get(conn.id, deps.ownerId),
-      ]);
-      if (freshParent?.auth.kind !== "oauth" || fresh?.auth.kind !== "oauth") {
-        return;
-      }
-      const parentAuth = freshParent.auth;
-      const userToken = await readGitHubUserToken(parentAuth);
-      const next = withScope(withoutRefreshFailureMarker(fresh.auth), scope);
-      const minted = await rejectIfInvalid(async () =>
-        childUserToken(
-          deps,
-          fresh,
-          next,
-          { accessToken: userToken, expiresAt: parentAuth.expiresAt },
-          await resolveOAuthClient({
-            conn: freshParent,
-            auth: parentAuth,
-            templates: deps.templates,
-            secretStore: deps.secretStore,
-          }),
-        ),
-      );
-      await writeChildToken(deps.secretStore, fresh, next, minted.accessToken);
-      const narrowed = next.githubUserTokenScope;
-      const stored: OAuthAuth = {
-        ...next,
-        ...(narrowed
-          ? {
-              githubUserTokenScope: await describedUserTokenScope(
-                deps.githubAppEngine,
-                `connection:${conn.id}:${conn.templateId}`,
-                parentAuth,
-                narrowed,
-                userToken,
-                minted.accountLogin,
-              ),
-            }
-          : {}),
-      };
-      delete stored.expiresAt;
-      await deps.repo.updateAuth(conn.id, {
-        ...stored,
-        ...(minted.expiresAt !== undefined
-          ? { expiresAt: minted.expiresAt }
-          : {}),
-      });
-      await lowerParentExpiry(freshParent, minted.expiresAt);
-    });
-  }
-
-  async function rescopeLegacySignIn(
-    conn: Connection,
-    scope: GitHubUserTokenScope | undefined,
-  ): Promise<void> {
-    await deps.connectionLock(connectionRefreshLockKey(conn.id), async () => {
-      const fresh = await deps.repo.get(conn.id, deps.ownerId);
-      if (!fresh || fresh.auth.kind !== "oauth") return;
-      const auth = fresh.auth;
-      const accessToken = await readGitHubUserToken(auth);
-      const scoped = scope
-        ? await rejectIfInvalid(async () =>
-            scopeGitHubUserToken(deps.githubAppEngine, {
-              connectionRef: `connection:${conn.id}:${conn.templateId}`,
-              auth,
-              scope,
-              client: await resolveOAuthClient({
-                conn: fresh,
-                auth,
-                templates: deps.templates,
-                secretStore: deps.secretStore,
-              }),
-              accessToken,
-            }),
-          )
-        : undefined;
-
-      await deps.secretStore.putFields(
-        auth.accessTokenRef,
-        buildConnectionSdsFields(
-          fresh.contributions,
-          scoped?.accessToken ?? accessToken,
-        ),
-      );
-
-      const nextAuth: OAuthAuth = { ...withoutRefreshFailureMarker(auth) };
-      delete nextAuth.githubUserTokenScope;
-      if (scope) {
-        nextAuth.githubUserTokenScope = scoped?.accountLogin
-          ? { ...scope, targetLogin: scoped.accountLogin }
-          : scope;
-      }
-      if (scoped?.expiresAt !== undefined) {
-        nextAuth.expiresAt = scoped.expiresAt;
-      }
-      await deps.repo.updateAuth(conn.id, nextAuth);
-    });
-  }
-
   async function retireSharedToken(conn: Connection): Promise<void> {
     if (conn.auth.kind !== "oauth" && conn.auth.kind !== "github-app") return;
     const ref = conn.auth.accessTokenRef;
@@ -1960,19 +1836,6 @@ export function createConnectionsService(deps: {
     }
   }
 
-  async function requireParent(id: string): Promise<Connection> {
-    const parent = await deps.repo.get(id, deps.ownerId);
-    if (!parent) throw new TRPCError({ code: "NOT_FOUND" });
-    if (!parent.isParent) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "Connections are made only from a GitHub sign-in or a GitHub App installation.",
-      });
-    }
-    return parent;
-  }
-
   async function parentOf(child: Connection): Promise<Connection> {
     const parent = child.parentId
       ? await deps.repo.get(child.parentId, deps.ownerId)
@@ -1986,61 +1849,15 @@ export function createConnectionsService(deps: {
     return parent;
   }
 
-  function childScopeOrReject(
-    input: Parameters<typeof childScopeOf>[0],
-  ): ChildScope {
-    try {
-      return childScopeOf(input);
-    } catch (err) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: err instanceof Error ? err.message : "Invalid scope.",
-      });
-    }
-  }
-
-  function firstAppChildScope(
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses a GitHub App installation created with a scope. An installation is connected whole and reaches no Agent by being connected; what an Agent reaches is chosen on that Agent's grant of it. */
+  function refuseScopeOnInstallation(
     input: Extract<ConnectionCreateInput, { authKind: "github-app" }>,
-  ): ChildScope | null {
-    let appScope: ReturnType<typeof parseGitHubAppScope>;
-    try {
-      appScope = parseGitHubAppScope(input);
-    } catch (err) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: err instanceof Error ? err.message : "Invalid scope.",
-      });
-    }
-    if (!input.fullAccess && !hasAppScope(appScope)) return null;
-    return childScopeOrReject({ fullAccess: input.fullAccess, appScope });
-  }
-
-  async function insertChild(
-    record: Connection,
-    secretPath: string,
-    token: string,
-  ): Promise<void> {
-    await putConnectionSecret(
-      record,
-      secretPath,
-      {
-        access_token: token,
-        ...buildConnectionSdsFields(record.contributions, token),
-      },
-      record.contributions,
-    );
-    try {
-      await deps.repo.insert(record);
-    } catch (err) {
-      await deps.secretStore.delete({ path: secretPath }).catch(() => {});
-      if (isUniqueViolation(err)) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: `A connection named "${record.name}" already exists. Names must be unique per user.`,
-        });
-      }
-      throw err;
-    }
+  ): void {
+    if (!namesInstallationReach(input)) return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: INSTALLATION_CONNECTED_WHOLE,
+    });
   }
 
   async function rehost(
@@ -2093,166 +1910,6 @@ export function createConnectionsService(deps: {
     await deps.repo.updateContributions(conn.id, contributions);
     await deps.repo.mergeInputs(conn.id, { host: to });
     await deps.repo.updateAuth(conn.id, next);
-  }
-
-  /**
-   * UNIT_BOUNDARY_DESCRIPTION: a connection made from a GitHub sign-in or a
-   * GitHub App installation gets its own per-Connection Secret holding only
-   * its own token, so siblings never share an injected value. A sign-in's
-   * connection gets the token GitHub derives from the sign-in's user token for
-   * its scope, or the user token itself for full access; it is made under the
-   * sign-in's refresh lock, so a renewal that rotates the user token sees it.
-   * An installation's connection mints its own installation token with the
-   * installation's private key, which stays in the installation's Secret.
-   */
-  async function createChild(
-    parent: Connection,
-    name: string,
-    scope: ChildScope,
-  ): Promise<string> {
-    if (deriveStatus(parent) === "pending") {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message:
-          "This GitHub sign-in has not finished. Sign in first, then choose what a connection from it reaches.",
-      });
-    }
-    const id = `conn-${randomBytes(6).toString("hex")}`;
-    const ref = deps.secretStore.mintRef({
-      owner: deps.ownerId,
-      purpose: `connection:${parent.templateId}`,
-    });
-    const connectedAt = Math.floor(Date.now() / 1000);
-    let childAuth: ReturnType<typeof childAuthOf>;
-    try {
-      childAuth = childAuthOf(
-        parent.auth,
-        scope,
-        { ...ref, field: "access_token" },
-        connectedAt,
-      );
-    } catch (err) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: err instanceof Error ? err.message : "Invalid scope.",
-      });
-    }
-    const inputs: Record<string, unknown> = { ...parent.inputs, name };
-    delete inputs[CREDENTIAL_CHECK_INPUT_KEY];
-    const base = {
-      id,
-      ownerId: deps.ownerId,
-      templateId: parent.templateId,
-      name,
-      contributions: parent.contributions,
-      parentId: parent.id,
-    };
-    const connectionRef = `connection:${id}:${parent.templateId}`;
-
-    if (childAuth.kind === "oauth") {
-      const oauthChild = childAuth;
-      await deps.connectionLock(
-        connectionRefreshLockKey(parent.id),
-        async () => {
-          const fresh = await deps.repo.get(parent.id, deps.ownerId);
-          if (!fresh || fresh.auth.kind !== "oauth") {
-            throw new TRPCError({ code: "NOT_FOUND" });
-          }
-          const parentAuth = fresh.auth;
-          const userToken = await readGitHubUserToken(parentAuth);
-          const minted = await rejectIfInvalid(async () =>
-            childUserToken(
-              deps,
-              { id, templateId: parent.templateId },
-              oauthChild,
-              { accessToken: userToken, expiresAt: parentAuth.expiresAt },
-              await resolveOAuthClient({
-                conn: fresh,
-                auth: parentAuth,
-                templates: deps.templates,
-                secretStore: deps.secretStore,
-              }),
-            ),
-          );
-          const narrowed = oauthChild.githubUserTokenScope;
-          const auth: OAuthAuth = {
-            ...oauthChild,
-            ...(narrowed
-              ? {
-                  githubUserTokenScope: await describedUserTokenScope(
-                    deps.githubAppEngine,
-                    connectionRef,
-                    parentAuth,
-                    narrowed,
-                    userToken,
-                    minted.accountLogin,
-                  ),
-                }
-              : {}),
-            ...(minted.expiresAt !== undefined
-              ? { expiresAt: minted.expiresAt }
-              : {}),
-          };
-          await insertChild(
-            { ...base, inputs, auth },
-            ref.path,
-            minted.accessToken,
-          );
-          await lowerParentExpiry(fresh, minted.expiresAt);
-        },
-      );
-    } else {
-      const appChild = childAuth;
-      const privateKeyPem = await readPrivateKey(appChild);
-      const minted = await rejectIfInvalid(() =>
-        mintGitHubAppToken(deps.githubAppEngine, {
-          connectionRef,
-          auth: appChild,
-          privateKeyPem,
-        }),
-      );
-      const check = stampCheck(
-        parent.templateId,
-        id,
-        await describeGitHubAppToken(deps.githubAppEngine, {
-          connectionRef,
-          auth: appChild,
-          privateKeyPem,
-          accessToken: minted.accessToken,
-        }),
-      );
-      await insertChild(
-        {
-          ...base,
-          inputs: { ...inputs, [CREDENTIAL_CHECK_INPUT_KEY]: check },
-          auth: { ...appChild, expiresAt: minted.expiresAt },
-        },
-        ref.path,
-        minted.accessToken,
-      );
-    }
-
-    securityLog("info", "connection.create", {
-      category: "credential",
-      actor: deps.ownerId,
-      actorKind: "user",
-      target: id,
-      result: "success",
-      detail: {
-        templateId: parent.templateId,
-        authKind: childAuth.kind,
-        parentId: parent.id,
-        fullAccess: "fullAccess" in scope,
-      },
-    });
-    emit({
-      type: EventType.ConnectionCreated,
-      actorSub: deps.ownerId,
-      connectionKey: id,
-      templateId: parent.templateId,
-      kind: "oauth_app",
-    });
-    return id;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: removes a Connection and everything hanging off it — its Secret, its grants, its egress rules and its Agents' state. */
@@ -2322,7 +1979,7 @@ export function createConnectionsService(deps: {
       },
     });
     for (const c of removed) {
-      if (c.isParent || deriveStatus(c) === "pending") continue;
+      if (c.parentId || deriveStatus(c) === "pending") continue;
       emit({
         type: EventType.ConnectionRemoved,
         actorSub: deps.ownerId,
@@ -2896,6 +2553,145 @@ export function createConnectionsService(deps: {
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: carries out the conversion of one GitHub account's connections, under the account's lock. It follows the plan and adds nothing to it: each Agent's grant of the account gets the scope the plan names and a token for exactly that scope, which is the token the kept connection already holds, copied into a derived Secret of the account, so nothing is asked of GitHub and no token is made for a scope no connection had. The grant is written with its scope and token in one row. Then the connections' grants are revoked, the connections are removed with their Secrets, and each Agent's gateway is told. A run that stops part way is finished by the next one. */
+  async function convertAccountChildren(
+    accountId: string,
+  ): Promise<ChildConversionResult> {
+    const nothing = { grants: 0, removed: 0, dropped: 0, unconvertible: 0 };
+    const account = await deps.repo.get(accountId, deps.ownerId);
+    if (!account || !isGitHubParent(account)) return nothing;
+    const auth = account.auth;
+    if (auth.kind !== "oauth" && auth.kind !== "github-app") return nothing;
+    const children = await deps.repo.listChildren(account.id);
+    if (children.length === 0) return nothing;
+    const childIds = new Set(children.map((c) => c.id));
+    const childById = new Map(children.map((c) => [c.id, c]));
+
+    const agents = new Set<string>();
+    for (const child of children)
+      for (const agentId of await deps.repo.listAgentsForConnection(child.id))
+        agents.add(agentId);
+    const childGrants: ChildGrant[] = [];
+    for (const agentId of agents)
+      for (const g of await deps.repo.listAgentGrants(agentId))
+        if (childIds.has(g.connectionId))
+          childGrants.push({
+            agentId,
+            connectionId: g.connectionId,
+            grantedAt: g.grantedAt,
+            preferred: g.preferred,
+          });
+    const plan = planChildConversion(
+      children,
+      childGrants,
+      new Set(await deps.repo.listAgentsForConnection(account.id)),
+    );
+
+    const keyOf = (scope: GrantScope | null): string =>
+      auth.kind === "github-app"
+        ? githubAppGrantKey(
+            scope?.kind === "github-installation" ? scope.scope : null,
+          )
+        : githubGrantKey(scope?.kind === "github-sign-in" ? scope.scope : null);
+    const derived = [...(auth.derived ?? [])];
+    let expiresAt = auth.expiresAt;
+    for (const grant of plan.grants) {
+      const key = keyOf(grant.scope);
+      if (derived.some((d) => d.key === key)) continue;
+      const child = childById.get(grant.keptChildId)!;
+      const childAuth = child.auth;
+      if (childAuth.kind !== "oauth" && childAuth.kind !== "github-app")
+        continue;
+      const token =
+        (await deps.secretStore.getField(childAuth.accessTokenRef)) ?? "";
+      const ref = deps.secretStore.mintRef({
+        owner: deps.ownerId,
+        purpose: `connection:${account.templateId}`,
+      });
+      await putConnectionSecret(
+        account,
+        ref.path,
+        {
+          value: token,
+          ...buildConnectionSdsFields(
+            account.contributions,
+            token === "" ? CONNECTION_TOKEN_PLACEHOLDER : token,
+          ),
+        },
+        account.contributions,
+        key,
+      );
+      const scoped =
+        grant.scope === null || grant.scope.kind === "platform"
+          ? "full"
+          : JSON.stringify(grant.scope.scope);
+      derived.push(
+        refusalMarked(
+          {
+            key,
+            valueRef: { ...ref, field: "value" },
+            inputs: { scope: scoped },
+          },
+          childAuth.refreshFailedAt ?? null,
+        ),
+      );
+      const due =
+        token === "" ? Math.floor(Date.now() / 1000) : childAuth.expiresAt;
+      expiresAt =
+        expiresAt === undefined
+          ? due
+          : due === undefined
+            ? expiresAt
+            : Math.min(expiresAt, due);
+    }
+    await deps.repo.updateAuth(account.id, {
+      ...auth,
+      derived,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+    });
+
+    for (const grant of plan.grants) {
+      await deps.repo.grant(account.id, grant.agentId, null, {
+        scope: grant.scope,
+        derivedKey: keyOf(grant.scope),
+      });
+      if (grant.preferred)
+        await deps.repo.setPreferred(grant.agentId, account.id, []);
+      securityLog("info", "connection.child_converted", {
+        category: "authz-list",
+        actor: "system:child-conversion",
+        actorKind: "system",
+        agentId: grant.agentId,
+        target: account.id,
+        result: "success",
+        detail: {
+          from: grant.keptChildId,
+          dropped: grant.droppedChildIds,
+          scope: grant.scope,
+        },
+      });
+    }
+    for (const childId of plan.removedChildIds)
+      for (const agentId of await deps.repo.listAgentsForConnection(childId))
+        await deps.repo.revoke(childId, agentId);
+    for (const childId of plan.removedChildIds)
+      await removeConnection(childById.get(childId)!);
+
+    const after = await deps.repo.listByOwner(deps.ownerId);
+    await fanOutToAgents(
+      account.id,
+      [...agents],
+      new Set([...after.map((c) => c.id), ...plan.removedChildIds]),
+      "connection.child_conversion.fanout_failed",
+    );
+    return {
+      grants: plan.grants.length,
+      removed: plan.removedChildIds.length,
+      dropped: plan.grants.reduce((n, g) => n + g.droppedChildIds.length, 0),
+      unconvertible: plan.unconvertibleChildIds.length,
+    };
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: deletes the platform Connection and every key it holds. Its own key goes first, and a failure there stops the deletion with nothing changed. The Agents' keys come after, each through the key ledger, so one that cannot be revoked is left to the sweep instead of stopping a deletion that has already revoked the Connection's own key. */
   async function deleteDamConnection(id: string): Promise<void> {
     const conn = await deps.repo.get(id, deps.ownerId);
@@ -3344,15 +3140,16 @@ export function createConnectionsService(deps: {
       return scopes;
     },
 
-    async updateAgentConnections(
-      agentId: string,
-      change: { grant: string[]; revoke: string[] },
-    ): Promise<void> {
+    async updateAgentConnections(agentId, change, opts): Promise<void> {
       const revoked = new Set(change.revoke);
-      await applyGrants(agentId, (current) => [
-        ...current.filter((id) => !revoked.has(id)),
-        ...change.grant,
-      ]);
+      await applyGrants(
+        agentId,
+        (current) => [
+          ...current.filter((id) => !revoked.has(id)),
+          ...change.grant,
+        ],
+        opts ?? {},
+      );
     },
 
     async setPreferredConnection(
@@ -3478,10 +3275,8 @@ export function createConnectionsService(deps: {
       );
 
       const isParent = splitsIntoParent(template.id, built.auth.kind);
-      const firstChild =
-        isParent && effectiveInput.authKind === "github-app"
-          ? firstAppChildScope(effectiveInput)
-          : null;
+      if (isParent && effectiveInput.authKind === "github-app")
+        refuseScopeOnInstallation(effectiveInput);
 
       const id = input.id ?? `conn-${randomBytes(6).toString("hex")}`;
       const contributions = built.contributions.map((c): Contribution =>
@@ -3742,7 +3537,7 @@ export function createConnectionsService(deps: {
         result: "success",
         detail: { templateId: template.id, authKind: built.auth.kind },
       });
-      if (built.auth.kind !== "oauth" && !isParent) {
+      if (built.auth.kind !== "oauth") {
         emit({
           type: EventType.ConnectionCreated,
           actorSub: deps.ownerId,
@@ -3755,14 +3550,6 @@ export function createConnectionsService(deps: {
         await recordAccountLabel(record, headerValue, deps);
       }
       if (record.auth.kind !== "oauth") await readToolsAfterConnect(record);
-      if (firstChild) {
-        try {
-          return await createChild(record, connectionName, firstChild);
-        } catch (err) {
-          await service.deleteConnection(id).catch(() => {});
-          throw err;
-        }
-      }
       return id;
     },
 
@@ -3893,48 +3680,6 @@ export function createConnectionsService(deps: {
         result: "success",
         detail: { templateId: DAM_TEMPLATE_ID },
       });
-    },
-
-    async createFromParent(input): Promise<string> {
-      const parent = await requireParent(input.parentId);
-      let scope: ChildScope;
-      if (parent.auth.kind === "oauth") {
-        if (input.repositories) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "A GitHub sign-in narrows to repositories by id. Choose them with repositoryIds.",
-          });
-        }
-        let userTokenScope: ReturnType<typeof parseGitHubUserTokenScope>;
-        try {
-          userTokenScope = parseGitHubUserTokenScope(input);
-        } catch (err) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: err instanceof Error ? err.message : "Invalid scope.",
-          });
-        }
-        scope = childScopeOrReject({
-          fullAccess: input.fullAccess,
-          userTokenScope,
-        });
-      } else {
-        if (input.targetId !== undefined) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "A GitHub App installation reaches one account already; it takes no account to narrow to.",
-          });
-        }
-        scope = childScopeOrReject({
-          fullAccess: input.fullAccess,
-          appScope: await rejectIfInvalid(async () =>
-            parseGitHubAppScope(input),
-          ),
-        });
-      }
-      return createChild(parent, input.name, scope);
     },
 
     async discoverMcp(input): Promise<{ auth: "oauth" | "none" }> {
@@ -4084,70 +3829,6 @@ export function createConnectionsService(deps: {
           from: from ?? null,
           to,
           connectionsMoved: rehosted,
-        },
-      });
-    },
-
-    async updateGitHubAppScope(input) {
-      const { conn, auth } = await requireGitHubAppConnection(input.id);
-      refuseOnParent(conn);
-      const privateKeyPem = await readPrivateKey(auth);
-
-      const parsed = await rejectIfInvalid(async () =>
-        parseGitHubAppScope(input),
-      );
-      const childScope = conn.parentId
-        ? childScopeOrReject({ fullAccess: input.fullAccess, appScope: parsed })
-        : null;
-      const scoped = (current: typeof auth): typeof auth =>
-        childScope
-          ? withScope(current, childScope)
-          : { ...withoutScope(current), ...parsed };
-      let checked: Parameters<typeof recordGitHubAppCheck>[1] | undefined;
-      await mintUnderLock(
-        conn,
-        auth,
-        {
-          ...writerDeps(gitHubAppMintLockKey(conn.id)),
-          standDownOnKindChangeOnly: true,
-        },
-        async (fresh, freshAuth) => {
-          const next = scoped(freshAuth);
-          const token = await rejectIfInvalid(() =>
-            mintGitHubAppToken(deps.githubAppEngine, {
-              connectionRef: `connection:${conn.id}:${conn.templateId}`,
-              auth: next,
-              privateKeyPem,
-            }),
-          );
-          await writeToken(
-            deps.secretStore,
-            fresh,
-            freshAuth,
-            token.accessToken,
-          );
-          checked = {
-            auth: next,
-            privateKeyPem,
-            accessToken: token.accessToken,
-          };
-          return renewedAuth(next, token.expiresAt);
-        },
-      );
-      if (checked) await recordGitHubAppCheck(conn, checked);
-
-      securityLog("info", "connection.scope_update", {
-        category: "credential",
-        actor: deps.ownerId,
-        actorKind: "user",
-        target: conn.id,
-        result: "success",
-        detail: {
-          templateId: conn.templateId,
-          fullAccess: childScope !== null && "fullAccess" in childScope,
-          repositories: parsed.repositories?.length ?? 0,
-          repositoryIds: parsed.repositoryIds?.length ?? 0,
-          permissions: Object.keys(parsed.permissions ?? {}).length,
         },
       });
     },
@@ -4329,46 +4010,6 @@ export function createConnectionsService(deps: {
         });
       }
       return view;
-    },
-
-    async updateGitHubUserTokenScope(input) {
-      const { conn } = await requireGitHubUserTokenConnection(input.id);
-      refuseOnParent(conn);
-      let scope: ReturnType<typeof parseGitHubUserTokenScope>;
-      try {
-        scope = parseGitHubUserTokenScope(input);
-      } catch (err) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: err instanceof Error ? err.message : "Invalid scope.",
-        });
-      }
-
-      if (conn.parentId) {
-        await rescopeSignInConnection(
-          conn,
-          childScopeOrReject({
-            fullAccess: input.fullAccess,
-            userTokenScope: scope,
-          }),
-        );
-      } else {
-        await rescopeLegacySignIn(conn, scope);
-      }
-
-      securityLog("info", "connection.scope_update", {
-        category: "credential",
-        actor: deps.ownerId,
-        actorKind: "user",
-        target: conn.id,
-        result: "success",
-        detail: {
-          templateId: conn.templateId,
-          narrowed: scope !== undefined,
-          repositoryIds: scope?.repositoryIds?.length ?? 0,
-          permissions: Object.keys(scope?.permissions ?? {}).length,
-        },
-      });
     },
   };
 
@@ -4573,6 +4214,30 @@ export function createConnectionsService(deps: {
           [PLATFORM_DEFAULTS_INPUT]: new Date().toISOString(),
         });
       return { granted, failed };
+    },
+
+    async convertChildConnections() {
+      const total: ChildConversionResult = {
+        grants: 0,
+        removed: 0,
+        dropped: 0,
+        unconvertible: 0,
+      };
+      for (const account of await deps.repo.listByOwner(deps.ownerId)) {
+        if (!isGitHubParent(account)) continue;
+        const lockKey =
+          account.auth.kind === "github-app"
+            ? gitHubAppMintLockKey(account.id)
+            : connectionRefreshLockKey(account.id);
+        const done = await deps.connectionLock(lockKey, () =>
+          convertAccountChildren(account.id),
+        );
+        total.grants += done.grants;
+        total.removed += done.removed;
+        total.dropped += done.dropped;
+        total.unconvertible += done.unconvertible;
+      }
+      return total;
     },
 
     async forgetAgentDerived(agentId, connectionIds) {

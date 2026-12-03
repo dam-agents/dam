@@ -159,46 +159,10 @@ export function useProbeGitHubAppInstallationForConnection() {
   });
 }
 
-export function useUpdateGitHubAppScope() {
-  return useMutation({
-    ...trpc.connections.updateGitHubAppScope.mutationOptions(),
-    meta: {
-      invalidates: [
-        trpc.connections.list.queryKey(),
-        trpc.connections.getAgentConnections.queryKey(),
-      ],
-      suppressErrorToast: true,
-    },
-  });
-}
-
-export function useCreateConnectionFromParent() {
-  return useMutation({
-    ...trpc.connections.createFromParent.mutationOptions(),
-    meta: {
-      invalidates: [trpc.connections.list.queryKey()],
-      suppressErrorToast: true,
-    },
-  });
-}
-
 export function useProbeGitHubUserToken() {
   return useMutation({
     ...trpc.connections.probeGitHubUserTokenForConnection.mutationOptions(),
     meta: { suppressErrorToast: true },
-  });
-}
-
-export function useUpdateGitHubUserTokenScope() {
-  return useMutation({
-    ...trpc.connections.updateGitHubUserTokenScope.mutationOptions(),
-    meta: {
-      invalidates: [
-        trpc.connections.list.queryKey(),
-        trpc.connections.getAgentConnections.queryKey(),
-      ],
-      suppressErrorToast: true,
-    },
   });
 }
 

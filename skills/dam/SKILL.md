@@ -443,26 +443,31 @@ Creating one, rotating its credential, and removing it are `dam connection conne
 `dam connection disconnect` can't be undone: ask first, and pass `--yes` only after the user says yes (hard rule 3).
 Without `--yes` it names the agents that would lose the connection.
 
-A GitHub sign-in (`github`, `github-enterprise`) or a GitHub App installation (`github-app`, `github-enterprise-app`) holds the credential, and no agent is ever granted one.
-Agents are granted the connections made from it, each with its own scope: an account, repositories and permissions.
-`dam connection list` shows each sign-in or installation with the connections made from it underneath; in `--json` it has `"isParent": true`, and each connection made from it has a `parentId`.
-A sign-in and its first connection often share a name, and that name means the connection, except after `--from`: elsewhere, name the sign-in or installation by its id.
+A GitHub sign-in (`github`, `github-enterprise`) or a GitHub App installation (`github-app`, `github-enterprise-app`) holds the credential and is connected whole.
+What an agent reaches through it is the scope on that agent's grant: an account, repositories and permissions.
+`dam connection list` shows each sign-in or installation, with `"isParent": true` in `--json`, and `dam connection list <agent>` shows in SCOPE what that agent reaches through it (`grantScope` in `--json`, `null` for full access).
 
-A grant gives the agent everything the connection reaches, so choose what a GitHub connection reaches when you make it:
+Choose what an agent reaches when you give it the sign-in or installation:
 
 ```sh
-dam connection connect github --account acme --repositories api,web --permissions contents:read,pull_requests:write
-dam connection connect github-app --app-id 123456 --installation-id 987654 --repositories api
-dam connection connect --from github --account acme --repositories docs --name github-docs
+dam connection connect github
+dam connection connect github-app --app-id 123456 --installation-id 987654
 dam connection scope github --json
-dam connection scope github --repositories api
+dam connection scope github --agent my-agent --account acme --repositories api,web --permissions contents:read,pull_requests:write
+dam connection scope my-app --agent my-agent --repositories api
+dam connection scope github --agent my-agent --json
 ```
 
-Without a scope, `dam connection connect github` keeps the sign-in alone and shows what it reaches; then make its connection with `--from`.
-`dam connection connect --from <sign-in-id>` makes another connection next to those the sign-in or installation has, instead of replacing one.
-`--full-access` gives a connection everything its sign-in or installation reaches: every account, repository and permission.
-Pass it only when the user asks for that, and tell them what it reaches.
-`dam connection list` marks such a connection `FULL ACCESS`, and in `--json` its `scope` is `{ "restricted": false, "fullAccess": true }`.
+`dam connection connect github` connects the sign-in and shows what it reaches; no agent holds it yet.
+`dam connection scope <sign-in or installation> --agent <agent>` with the scope flags gives that agent the sign-in or installation with that scope in one step, or changes the scope of an agent that holds it; with no flags it shows what the agent reaches.
+`dam connection grant <agent> --connection <sign-in or installation>` gives the agent everything it reaches: every account, repository and permission.
+`--full-access` with `--agent` does the same for an agent that holds it with a scope.
+Use either only when the user asks for that, and tell them what it reaches.
+`dam connection list <agent>` marks such a grant `FULL ACCESS`.
+When you are an agent and ask for a GitHub App installation for yourself, name what you need with `--repositories` and `--permissions` on `dam connection connect github-app`: your owner sees it on the page where they enter the key, and you are given the installation with that scope.
+An install may still list a connection that an earlier release made from a sign-in or installation, under it and with a `parentId`.
+The platform turns each one into a grant with the same scope, and nothing changes one any more.
+While one is there, a name it shares with its sign-in means that connection: name the sign-in or installation by its id.
 
 Each agent that holds an MCP connection has its own tool access to it, which the platform enforces for every harness, and a change for one agent never reaches another.
 Each tool has a rule: `allow` lets the call through, `ask` holds it until someone approves it, and `block` refuses it.
@@ -488,14 +493,13 @@ An agent granted the connection later gets the mode while tool access per agent 
 Pass `--mode allow-all`, `--write allow`, or `--tool <name>=allow` for a tool that writes, only when the user asks for it, and tell them that anyone who can talk to the agent can then post and change things as them.
 `needs-approval` is an experimental feature; the server refuses it while the feature is off for the user.
 
-`dam connection scope <connection>` with no flags changes nothing: it shows the current scope and, under `available`, the accounts, repositories and permissions you can choose from.
-A flag you leave out keeps that part of the scope.
-A connection made from a sign-in reaches one account, given with `--account`; when the app is installed on one account only, you can leave it out.
-A GitHub App is checked again with a token minted for the new scope: after a change with `--repositories` or `--permissions`, read the `check` in the `--json` output.
+`dam connection scope <sign-in or installation> --agent <agent>` with no flags changes nothing: it shows what that agent reaches, and `dam connection scope <sign-in or installation>` shows, under `available`, the accounts, repositories and permissions you can choose from.
+A flag you leave out keeps that part of the agent's scope.
+Through a sign-in an agent reaches one account, given with `--account`; when the app is installed on one account only, you can leave it out.
 
-`dam connection disconnect <sign-in-id>` removes the sign-in or installation and every connection made from it.
-Without `--yes` it names each of those connections and the agents that lose it: show the user that list before you pass `--yes`.
-`dam connection reauth <connection>` signs in again for the connection's sign-in, which renews every connection made from it.
+`dam connection disconnect <sign-in-id>` removes the sign-in or installation, and takes it from every agent that holds it.
+Without `--yes` it names those agents: show the user that list before you pass `--yes`.
+`dam connection reauth <sign-in>` signs in again, which renews the token of every agent that holds it.
 An installation's private key is replaced with `dam connection update <installation-id>`.
 
 When a DAM agent's calls with a connection fail, for example GitHub answers `401 Bad credentials`, check the stored credential before you look elsewhere:
