@@ -66,6 +66,35 @@ func TestLoadFromEnv_LeaseTimings(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: the controller's kube client rate limits default to 500 requests a second with a burst of 1000, an install can set them, and a limit that is not a positive finite number fails at startup with the setting named.
+func TestLoadFromEnv_KubeClientRateLimits(t *testing.T) {
+	setEnv(t, map[string]string{"PLATFORM_RELEASE_NAME": "platform", "POD_NAME": "controller-0"})
+	cfg, err := LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, float32(500), cfg.KubeQPS)
+	assert.Equal(t, 1000, cfg.KubeBurst)
+
+	setEnv(t, map[string]string{"PLATFORM_RELEASE_NAME": "platform", "POD_NAME": "controller-0", "PLATFORM_KUBE_QPS": "750.5", "PLATFORM_KUBE_BURST": "1500"})
+	cfg, err = LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, float32(750.5), cfg.KubeQPS)
+	assert.Equal(t, 1500, cfg.KubeBurst)
+
+	for _, bad := range []map[string]string{
+		{"PLATFORM_KUBE_QPS": "0"},
+		{"PLATFORM_KUBE_QPS": "-1"},
+		{"PLATFORM_KUBE_QPS": "fast"},
+		{"PLATFORM_KUBE_QPS": "+Inf"},
+		{"PLATFORM_KUBE_BURST": "0"},
+		{"PLATFORM_KUBE_BURST": "1.5"},
+	} {
+		bad["PLATFORM_RELEASE_NAME"], bad["POD_NAME"] = "platform", "controller-0"
+		setEnv(t, bad)
+		_, err = LoadFromEnv()
+		assert.ErrorContains(t, err, "PLATFORM_KUBE_", "%v", bad)
+	}
+}
+
 func TestLoadFromEnv_Telemetry(t *testing.T) {
 	setEnv(t, map[string]string{
 		"PLATFORM_RELEASE_NAME": "platform",
@@ -264,7 +293,7 @@ func setEnv(t *testing.T, vars map[string]string) {
 		"PLATFORM_TELEMETRY_COLLECTOR_HOST", "PLATFORM_TELEMETRY_COLLECTOR_PORT",
 		"PLATFORM_GATEWAY_UPSTREAM_EXTRA_CAS",
 		"PLATFORM_AGENT_STORE", "PLATFORM_AGENT_STORE_MARKER",
-		"PLATFORM_DATABASE_URL", "PLATFORM_HEALTH_PORT",
+		"PLATFORM_DATABASE_URL", "PLATFORM_HEALTH_PORT", "PLATFORM_KUBE_QPS", "PLATFORM_KUBE_BURST",
 	} {
 		os.Unsetenv(key)
 		t.Cleanup(func() { os.Unsetenv(key) })

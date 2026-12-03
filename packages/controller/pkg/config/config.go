@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -30,6 +31,10 @@ type Config struct {
 	// UNIT_BOUNDARY_DESCRIPTION: how long the leader's lease holds without a renewal, and how long the leader keeps trying to renew before it gives up leading. A stall of the control plane shorter than the renew deadline keeps the leader; a leader that is gone is replaced once its lease runs out.
 	LeaseDuration      time.Duration
 	LeaseRenewDeadline time.Duration
+
+	// UNIT_BOUNDARY_DESCRIPTION: the rate limit of the controller's kube clients, in requests a second and the burst above it. Every reconcile issues its reads and writes through this limiter, so a fleet that needs more requests than it allows waits in the limiter on every reconcile, an agent start among them.
+	KubeQPS   float32
+	KubeBurst int
 
 	AgentBase AgentBase
 
@@ -220,6 +225,14 @@ func LoadFromEnv() (*Config, error) {
 	// UNIT_BOUNDARY_DESCRIPTION: the leader election's own rules, with the controller's two-second retry period: refused here so the error names the settings rather than a panic at the first election. The lease records its duration in whole seconds, so that is what has to outlast the renew deadline.
 	if cfg.LeaseDuration.Truncate(time.Second) <= cfg.LeaseRenewDeadline || cfg.LeaseRenewDeadline <= LeaseRetryPeriod*6/5 {
 		return nil, fmt.Errorf("PLATFORM_LEASE_DURATION (%s) must be longer than PLATFORM_LEASE_RENEW_DEADLINE (%s), which must be longer than %s", cfg.LeaseDuration, cfg.LeaseRenewDeadline, LeaseRetryPeriod*6/5)
+	}
+	qps, err := strconv.ParseFloat(envOrDefault("PLATFORM_KUBE_QPS", "500"), 32)
+	if err != nil || !(qps > 0) || math.IsInf(qps, 1) {
+		return nil, fmt.Errorf("PLATFORM_KUBE_QPS (%q) must be a positive finite number", os.Getenv("PLATFORM_KUBE_QPS"))
+	}
+	cfg.KubeQPS = float32(qps)
+	if cfg.KubeBurst, err = strconv.Atoi(envOrDefault("PLATFORM_KUBE_BURST", "1000")); err != nil || cfg.KubeBurst <= 0 {
+		return nil, fmt.Errorf("PLATFORM_KUBE_BURST (%q) must be a positive whole number", os.Getenv("PLATFORM_KUBE_BURST"))
 	}
 	if (cfg.AgentStore == "postgres" || cfg.AgentStore == "contract") && cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("PLATFORM_DATABASE_URL is required when PLATFORM_AGENT_STORE is postgres or contract")
