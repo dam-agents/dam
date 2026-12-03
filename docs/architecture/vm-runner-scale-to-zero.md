@@ -1,6 +1,6 @@
 # VM runner scale to zero
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 An owner whose Agents all sleep keeps no [VM runner](vm-runner.md) pod.
 After the owner has been idle for a while, the controller scales the runner's Deployment to zero, and keeps everything else of it.
@@ -31,6 +31,8 @@ The controller makes the cold start short:
 - The new pod is sized for the machines about to run, so the first start waits for no resize ([vm-memory](vm-memory.md)).
   A pod no node has room for at that size falls back to the install's request.
 - The pod prefers the node the runner last ran on, whose [image cache](vm-image-cache.md) already holds the owner's images.
+  Every runner pod also prefers the node with the fewest runners of the install, whatever its zone labels.
+  A runner that is up takes that preference at its next start, not in a roll.
 - The controller dials the ready pod's own address, because the mesh can keep answering the Service's name with a pod that is gone.
   The certificate it checks still names the Service.
 - When the pod is ready, the Agents that should run are reconciled before the sleeping ones.
