@@ -780,14 +780,19 @@ func (r *AgentReconciler) runnerRollPlace(ctx context.Context, owner, name, wait
 		return nil, false, err
 	}
 	limit := runnerRollWidth(r.config.VM.Runner, total)
-	if inPlace && slices.Contains(rolling, name) {
-		return rolling, true, nil
-	}
 	others := slices.DeleteFunc(slices.Clone(rolling), func(n string) bool { return n == name })
-	if len(others) >= limit {
-		slog.Info(waiting, "owner", owner, "rolling", others, "width", limit)
+	if !(inPlace && slices.Contains(rolling, name)) && len(others) >= limit {
+		// UNIT_BOUNDARY_DESCRIPTION: a runner waiting for a place finds none on every turn until one frees, which across a fleet rolling one runner at a time is hundreds of lines a minute, so a wait is logged once, when it starts, and again only after the runner has had a place or waits for the other kind of change.
+		if r.runnerRollWaitLogged[name] != waiting {
+			slog.Info(waiting, "owner", owner, "rolling", others, "width", limit)
+			if r.runnerRollWaitLogged == nil {
+				r.runnerRollWaitLogged = map[string]string{}
+			}
+			r.runnerRollWaitLogged[name] = waiting
+		}
 		return rolling, false, nil
 	}
+	delete(r.runnerRollWaitLogged, name)
 	return rolling, true, nil
 }
 

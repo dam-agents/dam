@@ -161,12 +161,15 @@ func (r *AgentReconciler) settleRunnerHandoff(ctx context.Context, owner string,
 		return
 	}
 	if settled {
-		delete(dep.Annotations, annRunnerHandoffAt)
-		delete(dep.Annotations, annRunnerHandoffAwaiting)
-		if err := r.updateRunnerDeployment(ctx, dep); err != nil {
+		// UNIT_BOUNDARY_DESCRIPTION: the clear is written from a copy, so a refused write, such as a conflict with a write that moved the Deployment on, leaves the caller's copy still carrying the hand-off: the sweep then keeps following it and clears it from a fresh read on its next poll, rather than leaving its place held until the next sweep.
+		cleared := dep.DeepCopy()
+		delete(cleared.Annotations, annRunnerHandoffAt)
+		delete(cleared.Annotations, annRunnerHandoffAwaiting)
+		if err := r.updateRunnerDeployment(ctx, cleared); err != nil {
 			slog.Warn("vm runner: clearing a settled hand-off", "runner", dep.Name, "error", err)
 			return
 		}
+		*dep = *cleared
 		r.resetRunnerRollView()
 		return
 	}
