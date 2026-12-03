@@ -37,6 +37,27 @@ func TestAMachineComingUpIsWatchedAndAChangeRequeuesTheAgent(t *testing.T) {
 	assert.Eventually(t, func() bool { return !r.watchingMachine("my-agent") }, 5*time.Second, time.Millisecond)
 }
 
+// TEST_SCENARIO: a start the runner refused while it waited for the node's grant, and then admitted, is a boot in flight whose status still carries the refusal's reason until the boot ends. It is on its way up all the same, so it is watched, a stopping machine refused a start is not, and the guest answering requeues the Agent at once: left to the three-second retry, the Agent waited behind the background lane for minutes after its machine was up, and the wake that asked for it timed out.
+func TestABootAdmittedAfterAWaitForTheNodeIsWatched(t *testing.T) {
+	agent := vmAgentCR()
+	r, node, requeued := setupVMReconciler(t, agent)
+	ctx := context.Background()
+
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStarting, Port: 31000, Reason: vmrunner.ReasonAwaitingAllocation, Message: "this machine's 2048 MiB does not fit the 1024 MiB the node has allocated this runner so far"})
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.True(t, r.watchingMachine("my-agent"), "a boot in flight is watched whatever reason the runner still reports on it")
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopping, Port: 31000, Reason: vmrunner.ReasonAwaitingAllocation})
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.False(t, r.watchingMachine("my-agent"), "a stopping machine refused a start is not on its way up: the runner moves its version at every refusal")
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStarting, Port: 31000, Reason: vmrunner.ReasonAwaitingAllocation})
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.True(t, r.watchingMachine("my-agent"))
+
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Port: 31000, Ready: true})
+	require.Eventually(t, func() bool { return slices.Contains(requeued.all(), time.Duration(0)) }, 5*time.Second, time.Millisecond,
+		"the guest answering requeues the Agent at once")
+}
+
 // TEST_SCENARIO: a watch belongs to a machine on its way up and ends with it. Hibernating the Agent once its machine has stopped, or deleting it, ends the watch without a requeue, since whatever did that reconciles the Agent itself; a machine that failed is not watched, and waits for the health poll.
 func TestAMachineWatchEndsWhenTheAgentStopsOrGoes(t *testing.T) {
 	agent := vmAgentCR()
