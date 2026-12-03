@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -35,7 +35,7 @@ It holds because the derived credential is a separate credential, which its issu
 A Connection whose provider offers no such credential is granted whole.
 What an Agent does with it is then limited where the platform enforces: tool access and egress rules.
 
-### The platform Connection
+### The DAM Connection
 
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an API key that belongs to that one Agent.
@@ -59,8 +59,8 @@ Its derived credential is a token GitHub makes for that scope ([github-connectio
 
 ### Children
 
-A [sub-agent](invocations.md) or an [Environment](environments.md) that takes a Connection from its launcher takes the launcher's scope with it.
-It gets a derived credential of its own, never the launcher's.
+A [sub-agent](invocations.md) or an [Environment](environments.md) that takes a Connection from its parent takes the parent's scope with it.
+It gets a derived credential of its own, never the parent's.
 Its scoped grant is written once the child exists, with its credential, so the child never holds the Connection's own.
 
 A child's grant keeps following its parent's scope.
@@ -74,15 +74,16 @@ Widening never does: a child keeps the scope it has until the owner changes it.
 - A derived credential is never a Connection of its own, and no owner grants one.
 - A scope exists only where the issuer of the credential enforces it.
 - Only the platform issues an Agent's key, and it belongs to that Agent alone.
-- A key never sets or clears a scope, so an Agent cannot widen its own reach.
-- A child never gets more than its launcher's scope, and never the launcher's credential.
+- A key never sets or clears a scope.
+- The platform refuses every call made with an Agent's own key.
+- A child never gets more than its parent's scope, and never the parent's credential.
 - Narrowing reaches children, and widening never does.
 
 ## Related
 
 - [connections](connections.md): Connections, grants and tool access.
 - [credential-gateway](credential-gateway.md): how the gateway adds a credential from its Secret.
-- [connection-presets](connection-presets.md#platform-preset-this-install-itself): the platform's own Connection.
+- [connection-presets](connection-presets.md#platform-preset-this-install-itself): the DAM Connection.
 - [github-connections](github-connections.md): scopes on a GitHub sign-in or App installation.
-- [invocations](invocations.md), [environments](environments.md): the children that take a launcher's Connections.
+- [invocations](invocations.md), [environments](environments.md): the children that take a parent's Connections.
 - [security-and-credentials](security-and-credentials.md): where a Connection's credential is stored.

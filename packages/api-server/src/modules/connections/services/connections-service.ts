@@ -2247,7 +2247,7 @@ export function createConnectionsService(deps: {
     }
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: refuses a scope on a Connection that has none to give one Agent: only the platform's own Connection has one so far. */
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses a scope on a Connection that has none to give one Agent: the platform's own Connection, a GitHub sign-in and an App installation have one. */
   function assertScopable(conn: Connection, scope?: GrantScope | null): void {
     const kind =
       isDamConnection(conn.templateId) && conn.parentId === undefined

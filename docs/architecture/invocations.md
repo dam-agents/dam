@@ -1,6 +1,6 @@
 # Invocations
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 An **Invocation** is a run-once request from one Agent to another.
 A **Driver** asks a **target** to do one piece of work and return one result that matches a JSON Schema the Driver supplied.
@@ -38,7 +38,7 @@ A spawn on a routed provider that ends with no model is refused at once.
 The target gets the Driver's Connection for the provider its model names, else the first its harness can run on.
 A harness none of the Driver's providers can run is refused before anything is created (step 2).
 
-**Connections and network.** A spawn says which of the Driver's connections its target holds: all of them kept in step (`parent`), a copied list, or none, the default.
+**Connections and network.** A spawn says which of the Driver's connections its target holds: all of them kept in step (`parent`), a copied list, or none of them, the default.
 By default a target has no egress identity of its own and runs under its Driver's network rules.
 A spawn may give it egress of its own, open or scoped.
 **A child never reaches more than its Driver unless the owner agreed**: an allow rule that goes past the Driver's own rules waits for the owner's approval.

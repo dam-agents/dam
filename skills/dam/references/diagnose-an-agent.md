@@ -2,7 +2,7 @@
 
 Read this when the user asks why one of their agents failed, stopped answering, got slower or costs so much, and when they ask you to report a problem that turned out to be the platform's.
 
-Any agent that holds this install's DAM connection can do this, not only the personal assistant.
+Any agent that acts as the user on this install can do this, not only the personal assistant; an agent that acts as itself cannot.
 The reads are the user's own, made through their `dam` CLI: you see and change only what they could.
 
 ## Rules
