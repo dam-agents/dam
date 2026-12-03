@@ -1,7 +1,8 @@
 import { t } from "../../trpc.js";
 import {
+  agentTarget,
+  onAgent,
   browserOnlyProcedure,
-  checkAgentBinding,
   readBoundAgentProcedure,
   readOwnerProcedure,
 } from "../../auth-procedures.js";
@@ -14,21 +15,25 @@ import {
 } from "./schemas.js";
 
 export const kbSharesRouter = t.router({
-  status: readBoundAgentProcedure
-    .input(kbShareAgentInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.kbShares.status(input.agentId);
-    }),
+  status: onAgent(
+    readBoundAgentProcedure,
+    null,
+    kbShareAgentInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).query(({ ctx, input }) => {
+    return ctx.kbShares.status(input.agentId);
+  }),
 
   list: readOwnerProcedure.query(({ ctx }) => ctx.kbShares.list()),
 
-  defaults: readBoundAgentProcedure
-    .input(kbShareAgentInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.kbShares.defaults(input.agentId);
-    }),
+  defaults: onAgent(
+    readBoundAgentProcedure,
+    null,
+    kbShareAgentInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).query(({ ctx, input }) => {
+    return ctx.kbShares.defaults(input.agentId);
+  }),
 
   create: browserOnlyProcedure
     .input(kbShareCreateInputSchema)

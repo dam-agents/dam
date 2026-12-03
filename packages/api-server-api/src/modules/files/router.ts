@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { t } from "../../trpc.js";
 import {
-  checkAgentBinding,
+  agentTarget,
+  onAgent,
   operateAgentsProcedure,
 } from "../../auth-procedures.js";
 
@@ -27,11 +28,11 @@ export interface FilesService {
 }
 
 export const filesRouter = t.router({
-  upload: operateAgentsProcedure
-    .input(uploadInputSchema)
+  upload: onAgent(operateAgentsProcedure, null, uploadInputSchema, (input) =>
+    agentTarget(input.agentId),
+  )
     .output(uploadOutputSchema)
     .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.files.upload(input);
     }),
 });

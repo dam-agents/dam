@@ -1,7 +1,6 @@
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
 } from "../../auth-procedures.js";
@@ -31,7 +30,6 @@ export const harnessConfigRouter = t.router({
   )
     .output(harnessConfigStatusSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.status(input.agentId);
     }),
 
@@ -43,7 +41,6 @@ export const harnessConfigRouter = t.router({
   )
     .output(harnessConfigSettledSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.settled(input.agentId);
     }),
 
@@ -55,7 +52,6 @@ export const harnessConfigRouter = t.router({
   )
     .output(harnessConfigSnapshotResultSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.snapshot(input.agentId, input.harness);
     }),
 
@@ -67,7 +63,6 @@ export const harnessConfigRouter = t.router({
   )
     .output(sessionPairSchema.nullable())
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.sessionPair(input.agentId, input.kind);
     }),
 
@@ -79,7 +74,6 @@ export const harnessConfigRouter = t.router({
   )
     .output(sessionDefaultsViewSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.sessionDefaults(input.agentId);
     }),
 
@@ -91,7 +85,6 @@ export const harnessConfigRouter = t.router({
   )
     .output(sessionPairSchema.nullable())
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.defaultFor(
         input.agentId,
         input.kind,

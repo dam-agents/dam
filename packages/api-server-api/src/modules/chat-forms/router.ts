@@ -2,7 +2,6 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
 } from "../../auth-procedures.js";
@@ -18,7 +17,6 @@ export const chatFormsRouter = t.router({
     chatFormPreferencesGetInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.chatFormPreferences.get(input.agentId);
   }),
 

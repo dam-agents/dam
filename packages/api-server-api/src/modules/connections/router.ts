@@ -5,7 +5,6 @@ import { hiddenHarnessesFor } from "../features/modes.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   manageCredentialsProcedure,
   readBoundAgentProcedure,
@@ -75,7 +74,6 @@ export const connectionsRouter = t.router({
     connectionAgentCatalogInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.connections.modelCatalog(
       input.unattached && ctx.user.agentIds === "*" ? undefined : input.agentId,
     );
@@ -209,7 +207,6 @@ export const connectionsRouter = t.router({
     connectionGetAgentConnectionsInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.connections.getAgentConnections(input.agentId);
   }),
 

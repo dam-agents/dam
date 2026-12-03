@@ -3,7 +3,6 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
 } from "../../auth-procedures.js";
@@ -32,7 +31,6 @@ export const egressRulesRouter = t.router({
     egressRuleListForAgentInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.egressRules.listForAgent(input.agentId);
   }),
 
@@ -44,7 +42,6 @@ export const egressRulesRouter = t.router({
   ).query(async ({ ctx, input }) => {
     const rule = await ctx.egressRules.get(input.id);
     try {
-      checkAgentBinding(ctx, rule.agentId);
     } catch {
       throw new TRPCError({
         code: "NOT_FOUND",
@@ -60,7 +57,6 @@ export const egressRulesRouter = t.router({
     egressRuleCurrentPresetInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.egressRules.currentPreset(input.agentId);
   }),
 
@@ -100,7 +96,6 @@ export const egressRulesRouter = t.router({
     egressPlatformRuleInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.egressRules.platformRule(input.agentId);
   }),
 
@@ -110,7 +105,6 @@ export const egressRulesRouter = t.router({
     egressPlatformRuleInputSchema,
     (input) => agentTarget(input.agentId),
   ).mutation(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.egressRules.restorePlatformRule(input.agentId);
   }),
 
@@ -120,7 +114,6 @@ export const egressRulesRouter = t.router({
     egressChildEgressInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.egressRules.childEgress(input.agentId);
   }),
 
@@ -130,7 +123,6 @@ export const egressRulesRouter = t.router({
     egressSetChildEgressInputSchema,
     (input) => agentTarget(input.agentId),
   ).mutation(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.egressRules.setChildEgress(input.agentId, input.on);
   }),
 

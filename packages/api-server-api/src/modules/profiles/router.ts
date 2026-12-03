@@ -3,7 +3,6 @@ import { TRPCError } from "@trpc/server";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
   readOwnerProcedure,
@@ -26,7 +25,6 @@ export const profilesRouter = t.router({
   )
     .output(profileViewSchema.array())
     .query(({ ctx, input }) => {
-      if (input?.agentId !== undefined) checkAgentBinding(ctx, input.agentId);
       return ctx.profiles.list(input);
     }),
 
@@ -38,7 +36,6 @@ export const profilesRouter = t.router({
   )
     .output(profileUsageSchema)
     .query(({ ctx, input }) => {
-      if (input.agentId !== undefined) checkAgentBinding(ctx, input.agentId);
       return ctx.profiles.usage(input.id);
     }),
 

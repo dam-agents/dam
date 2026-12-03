@@ -1,7 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import { t } from "./trpc.js";
-import type { ApiContext } from "./context.js";
 import type {
   AgentPermission,
   AgentTarget,
@@ -141,16 +140,6 @@ export const signedInProcedure = gated({ who: "person" }).use(
 
 /* UNIT_BOUNDARY_DESCRIPTION: a procedure that is not about Agents and asks nothing of the caller but a valid sign-in or key: the Terms, the usage note, the operator status, and the test hooks an install mounts only for its own end-to-end suite. */
 export const anyoneProcedure = gated({ who: "anyone" });
-
-export function checkAgentBinding(ctx: ApiContext, agentId: string): void {
-  if (ctx.user.agentIds === "*") return;
-  if (!ctx.user.agentIds.includes(agentId)) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `API key is not bound to agent ${agentId}`,
-    });
-  }
-}
 
 export function agentTarget(agentId: string | undefined): AgentTarget | null {
   return agentId === undefined ? null : { kind: "agent", agentId };
