@@ -1,13 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { err, ok, type Result } from "../../../core/result.js";
 import { emit, EventType } from "../../../events.js";
-import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
+import type {
+  ApiKeyRow,
+  NewApiKey,
+  StoredAccessEntry,
+} from "../domain/types.js";
 
-import type { AccessEntry } from "api-server-api";
-
-/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent. It is stored as access entries, with no scopes and an empty binding, so each later reach of an Agent's key is one more entry here. */
-export function agentKeyAccess(agentId: string): AccessEntry[] {
-  return [{ area: "agents", action: "read", reach: [agentId] }];
+/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent, and manage that Agent's schedules. It is stored as access entries whose reach is `self`, the key's own Agent, with no scopes and an empty binding, so each later reach of an Agent's key is one more entry here. A key keeps the entries it was issued with, so a change here comes with a migration that writes the same entries on the keys already issued. */
+export function agentKeyAccess(): StoredAccessEntry[] {
+  return [
+    { area: "agents", action: "read", reach: "self" },
+    {
+      area: "agents",
+      action: "manage",
+      reach: "self",
+      permissions: ["schedules"],
+    },
+  ];
 }
 
 export type AgentKeyRefusal = "not-owned";
@@ -22,8 +32,8 @@ export interface IssuedAgentKey {
  * Agent. Only the platform calls it, when a scoped grant of the platform
  * Connection needs its derived credential; nothing a person or a key can call
  * reaches it, so no key is ever made on an Agent's behalf by hand. Its access
- * entries are the only ones the platform writes: one entry, which reads its
- * Agent. The door lets such a key through only to the API and to the routes
+ * entries are the only ones the platform writes: they read its Agent and
+ * manage that Agent's schedules. The door lets such a key through only to the API and to the routes
  * of one Agent, where the procedures' declared rules and the check that the
  * key operates the Agent answer it from these entries.
  */
@@ -53,7 +63,7 @@ export function createAgentKeyIssuer(deps: {
         scopes: [],
         agentIds: [],
         agentId,
-        access: agentKeyAccess(agentId),
+        access: agentKeyAccess(),
         expiresAt: null,
       });
       emit({

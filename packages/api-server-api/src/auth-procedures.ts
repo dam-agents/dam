@@ -77,6 +77,11 @@ export const operateOwnerProcedure = gated(
   .use(requireAccess("agents", "operate"))
   .use(requireWildcardBinding);
 
+/* UNIT_BOUNDARY_DESCRIPTION: managing one Agent's own resources, made with onAgent alone: the call runs on the Agents the caller's managing entries reach, and the check before it holds the input to them. A person's key that manages Agents always reaches every Agent, so only an entry the platform writes, which names Agent Permissions, is narrower; it then manages only what the procedure declares. A change that spans the owner's Agents, or that would let a narrower key widen what it reaches, stays a manageAgentsProcedure. */
+export const manageAgentProcedure = gated(
+  accessGate("agents", "manage", false),
+).use(requireAccess("agents", "manage"));
+
 export const manageAgentsProcedure = gated(accessGate("agents", "manage", true))
   .use(requireAccess("agents", "manage"))
   .use(requireWildcardBinding);

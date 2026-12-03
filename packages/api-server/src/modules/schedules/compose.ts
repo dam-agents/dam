@@ -1,7 +1,7 @@
 import type { ConnectionOptions } from "bullmq";
 import type { Db } from "db";
 import type { Redis } from "ioredis";
-import type { SchedulesService } from "api-server-api";
+import type { ScheduleCreator, SchedulesService } from "api-server-api";
 import type { SessionChoicesValidator } from "../harness-config/index.js";
 import { OnceResult } from "api-server-api";
 import { emit, EventType } from "../../events.js";
@@ -158,6 +158,7 @@ export interface ComposeSchedulesForOwnerOpts {
   boot: SchedulesBoot;
   owner: string;
   agentBinding: readonly string[] | "*";
+  creator?: ScheduleCreator;
   agentExists?: (agentId: string) => Promise<boolean>;
 }
 
@@ -172,6 +173,7 @@ export function composeSchedulesForOwner(opts: ComposeSchedulesForOwnerOpts): {
       runner: boot.runner,
       owner,
       agentBinding: opts.agentBinding,
+      ...(opts.creator ? { creator: opts.creator } : {}),
       agentOnceLimits: boot.agentOnceLimits,
       ...(boot.validateSessionChoices
         ? { validateSessionChoices: boot.validateSessionChoices }

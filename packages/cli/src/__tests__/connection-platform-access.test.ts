@@ -87,7 +87,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       scope: OWN_SCOPE,
     });
     expect(out).toBe(
-      "✓ Set dam (conn-dam): helper acts as itself, with a key of its own, which reads that agent on the platform and changes nothing\n",
+      "✓ Set dam (conn-dam): helper acts as itself, with a key of its own, which reads that agent and manages its schedules on the platform, and changes nothing else\n",
     );
   });
 

@@ -11,6 +11,7 @@ import {
   type ApiKeyView,
   type Scope,
 } from "api-server-api";
+import { resolvedAccess } from "../domain/stored-access.js";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
 const MAX_ACTIVE_KEYS_PER_OWNER = 50;
@@ -32,7 +33,10 @@ function rowToView(r: ApiKeyRow): ApiKeyView {
     name: r.name,
     scopes: r.scopes,
     agentIds,
-    access: r.access ?? accessOfScopes(r.scopes, agentIds),
+    access:
+      r.access === null
+        ? accessOfScopes(r.scopes, agentIds)
+        : resolvedAccess(r.access, r.agentId),
     ...(r.agentId === null ? {} : { agentId: r.agentId }),
     expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),

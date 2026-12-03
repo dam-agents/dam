@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An Agent's own key on the API, after the door lets it through. The key holds the access entries the platform wrote for it, and the procedures' declared rules answer it as any other key: it reads its own Agent, is refused every other Agent, and changes nothing. An act the owner makes in their own name, such as accepting the Terms of Use, is refused to it, and so is everything that needs a person signed in.
+// TEST_OVERVIEW: An Agent's own key on the API, after the door lets it through. The key holds the access entries the platform wrote for it, and the procedures' declared rules answer it as any other key: it reads its own Agent and manages that Agent's schedules, is refused every other Agent, and changes nothing else. An act the owner makes in their own name, such as accepting the Terms of Use, is refused to it, and so is everything that needs a person signed in.
 import { describe, expect, it } from "vitest";
 import {
   narrowestReach,
@@ -12,8 +12,9 @@ import { TRPCError } from "@trpc/server";
 import { createActOnAgent } from "../../apps/api-server/trpc/act-on-agent.js";
 import { createAgentTargetResolver } from "../../apps/api-server/trpc/agent-target.js";
 import { agentKeyAccess } from "../../modules/api-keys/index.js";
+import { resolvedAccess } from "../../modules/api-keys/domain/stored-access.js";
 
-const access = agentKeyAccess("agent-a");
+const access = resolvedAccess(agentKeyAccess(), "agent-a");
 
 /* UNIT_BOUNDARY_DESCRIPTION: the caller the door makes of the key of agent-a, as `verifyApiKey` builds it. */
 const AGENT_KEY: UserIdentity = {
@@ -27,7 +28,11 @@ const AGENT_KEY: UserIdentity = {
 };
 
 const resolveTarget = createAgentTargetResolver({
-  schedules: { getById: async () => ({ agentId: "agent-a" }) },
+  schedules: {
+    getById: async (id) => ({
+      agentId: id === "sched-z" ? "agent-z" : "agent-a",
+    }),
+  },
   egressRules: { getById: async () => null },
   environments: { get: async () => null },
   approvals: { getPending: async () => null },
@@ -117,12 +122,36 @@ describe("an Agent's own key on the API", () => {
     expect(seen).toEqual([]);
   });
 
-  // TEST_SCENARIO: it changes nothing, not even on its own Agent: every write needs an action its entries do not hold.
+  // TEST_SCENARIO: it manages its own Agent's schedules: a change of one of them runs, bound to that one Agent.
+  it.each([
+    ["schedules.toggle", { id: "sched-a", enabled: false }],
+    ["schedules.delete", { id: "sched-a" }],
+    ["schedules.runNow", { id: "sched-a" }],
+  ])("changes a schedule of its own Agent through %s", async (path, input) => {
+    const { refused, seen } = await call(path, input);
+    expect(refused).toBeNull();
+    expect(seen[0]?.agentIds).toEqual(["agent-a"]);
+  });
+
+  // TEST_SCENARIO: a schedule of another Agent of the same owner is refused before the procedure runs.
+  it.each([
+    ["schedules.toggle", { id: "sched-z", enabled: false }],
+    ["schedules.delete", { id: "sched-z" }],
+  ])(
+    "is refused a schedule of another Agent through %s",
+    async (path, input) => {
+      const { refused, seen } = await call(path, input);
+      expect(refused).toBe("API key is not bound to agent agent-z");
+      expect(seen).toEqual([]);
+    },
+  );
+
+  // TEST_SCENARIO: it changes nothing else, not even on its own Agent: every other write needs an action or a permission its entries do not hold.
   it.each([
     ["agents.update", { id: "agent-a", description: "x" }],
     ["agents.delete", { id: "agent-a" }],
+    ["agents.restart", { id: "agent-a" }],
     ["agents.create", { name: "minion" }],
-    ["schedules.delete", { id: "sched-1" }],
     ["files.upload", { agentId: "agent-a" }],
   ])("is refused the write %s", async (path, input) => {
     const { refused, seen } = await call(path, input);
