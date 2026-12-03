@@ -17,6 +17,11 @@ The activity counts the Agent's last use and the last time its machine started o
 `0` turns scaling down off, and a [host runner](vm-host-runner.md) never scales.
 A runner keeps its pod while it holds a machine no Agent names, such as a deleted Agent's disk, and while a release hand-off is stalled.
 
+Before the pod goes, the controller trims the claim through a csi-addons ReclaimSpaceJob, while the pod still mounts it.
+Once nothing mounts the claim, nothing can trim it, and the blocks the guests freed would stay on the storage under it while the owner is away ([vm-storage](vm-storage.md#the-owners-claim)).
+The scale-down waits for the job to end, ten minutes at most, and goes on whatever its result.
+A cluster without csi-addons scales down untrimmed.
+
 Only the pod goes.
 The claim with every Machine Disk, the token, the certificate, the Service and the NetworkPolicy stay, so a wake finds every home as it was left.
 
@@ -48,6 +53,7 @@ The upgrades leave it alone, and the unavailable-runner alert does not count it.
 
 - Scaling a runner to zero never deletes its claim or its credentials.
 - A runner scales to zero only when the runner itself reports every machine stopped.
+- On a cluster with csi-addons, a runner scales to zero only after a trim of its claim ended or ran for ten minutes.
 - A sleeping Agent never scales a runner up.
 - A start reaches only a pod that did not exist when the runner scaled up, never the pod that is going away.
 - The delete of an Agent removes its disk even when the runner was at zero.

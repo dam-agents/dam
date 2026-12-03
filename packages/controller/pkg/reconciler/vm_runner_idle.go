@@ -9,7 +9,10 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -105,6 +108,9 @@ func (r *AgentReconciler) scaleDownIdleRunner(ctx context.Context, owner string,
 			return 0
 		}
 	}
+	if wait := r.trimRunnerClaim(ctx, owner, dep, newest); wait > 0 {
+		return wait
+	}
 	updated := dep.DeepCopy()
 	updated.Spec.Replicas = new(int32(0))
 	if updated.Annotations == nil {
@@ -130,6 +136,63 @@ func (r *AgentReconciler) scaleDownIdleRunner(ctx context.Context, owner string,
 		idleFor = time.Since(newest)
 	}
 	slog.Info("vm runner: scaled the idle owner's runner to zero; its claim, credentials and Service stay", "owner", owner, "idleFor", idleFor.Round(time.Second))
+	return 0
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the csi-addons job that trims one claim. On a claim a node has mounted, it runs fstrim there, which returns to the storage under the claim the blocks its filesystem has freed: the guests' discards punch holes in the machine disks, and ext4 under them frees those blocks but discards nothing without a trim. Where the storage also schedules this job, it trims only the claims mounted when it fires.
+var reclaimSpaceJobGVR = schema.GroupVersionResource{Group: "csiaddons.openshift.io", Version: "v1alpha1", Resource: "reclaimspacejobs"}
+
+const (
+	// UNIT_BOUNDARY_DESCRIPTION: how often a scale-down that waits for its trim looks again. A trim of a claim whose machines are stopped takes seconds.
+	runnerTrimPoll = 15 * time.Second
+	// UNIT_BOUNDARY_DESCRIPTION: the longest a scale-down waits for its trim, csi-addons' own default retry deadline. A trim that has not finished by then does not keep the pod up.
+	runnerTrimWait = 10 * time.Minute
+)
+
+// UNIT_BOUNDARY_DESCRIPTION: trims the owner's claim while its pod still mounts it, right before the scale-down, because a claim that is not mounted cannot be trimmed: the runner itself has no capability to trim, and a scheduled trim reaches only mounted claims. It answers how long to wait before the next look, or zero when the runner may scale down: the trim finished or failed, it outlasted runnerTrimWait, or the cluster has no csi-addons, where nothing trims and the scale-down goes on as before. The job is named after the runner and owned by its Deployment, so a deleted runner takes it along; a job created before the owner's last activity trimmed less than the owner has freed since, so it is replaced.
+func (r *AgentReconciler) trimRunnerClaim(ctx context.Context, owner string, dep *appsv1.Deployment, idleSince time.Time) time.Duration {
+	jobs := r.dynamic.Resource(reclaimSpaceJobGVR).Namespace(dep.Namespace)
+	name := dep.Name + "-trim"
+	job, err := jobs.Get(ctx, name, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		job = &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": reclaimSpaceJobGVR.GroupVersion().String(),
+			"kind":       "ReclaimSpaceJob",
+			"metadata": map[string]any{
+				"name":            name,
+				"namespace":       dep.Namespace,
+				"labels":          map[string]any{"app.kubernetes.io/component": vmRunnerComponent, envoyOwnerLabel: owner},
+				"ownerReferences": []any{map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "name": dep.Name, "uid": string(dep.UID)}},
+			},
+			"spec": map[string]any{"target": map[string]any{"persistentVolumeClaim": r.runnerName(owner)}},
+		}}
+		if _, err := jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
+			if !k8serrors.IsNotFound(err) {
+				slog.Warn("vm runner: trimming the idle owner's claim before scaling the runner to zero, it scales down untrimmed", "owner", owner, "error", err)
+			}
+			return 0
+		}
+		slog.Info("vm runner: trimming the idle owner's claim before scaling the runner to zero", "owner", owner)
+		return runnerTrimPoll
+	}
+	if err != nil {
+		slog.Warn("vm runner: reading the trim of the idle owner's claim, the runner scales down untrimmed", "owner", owner, "error", err)
+		return 0
+	}
+	created := job.GetCreationTimestamp().Time
+	result, _, _ := unstructured.NestedString(job.Object, "status", "result")
+	if created.Before(idleSince) {
+		_ = jobs.Delete(ctx, name, metav1.DeleteOptions{})
+		return runnerTrimPoll
+	}
+	if result == "" && time.Since(created) < runnerTrimWait {
+		return runnerTrimPoll
+	}
+	message, _, _ := unstructured.NestedString(job.Object, "status", "message")
+	slog.Info("vm runner: the trim of the idle owner's claim ended, scaling the runner to zero", "owner", owner, "result", result, "message", message, "took", time.Since(created).Round(time.Second))
+	if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
+		slog.Warn("vm runner: removing the finished trim of the idle owner's claim", "owner", owner, "error", err)
+	}
 	return 0
 }
 
