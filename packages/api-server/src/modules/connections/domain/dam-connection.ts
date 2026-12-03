@@ -14,7 +14,7 @@ import { isIpLiteral } from "./kubernetes-contributions.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the Connection that lets an Agent holding it
- * drive this install as its owner. Its upstream is the api-server's own public
+ * call this install. Its upstream is the api-server's own public
  * Service, named over HTTPS: the Agent's gateway terminates that TLS with the
  * install's leaf and takes the request to the Service inside the cluster, so
  * the route works on every install, a plain-HTTP localhost one included. The
