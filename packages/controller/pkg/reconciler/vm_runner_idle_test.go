@@ -12,10 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	dynfake "k8s.io/client-go/dynamic/fake"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -51,6 +56,31 @@ func scaleRunnerToZero(t *testing.T, r *AgentReconciler) {
 	})
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a cluster with no csi-addons answers a ReclaimSpaceJob with NotFound, since it serves no such resource.
+func withoutCSIAddons(r *AgentReconciler) {
+	r.dynamic.(*dynfake.FakeDynamicClient).PrependReactor("*", "reclaimspacejobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewNotFound(reclaimSpaceJobGVR.GroupResource(), "")
+	})
+}
+
+func runnerTrimJob(t *testing.T, r *AgentReconciler) (*unstructured.Unstructured, error) {
+	t.Helper()
+	return r.dynamic.Resource(reclaimSpaceJobGVR).Namespace("test-agents").Get(context.Background(), r.runnerName(testOwner)+"-trim", metav1.GetOptions{})
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what csi-addons writes on a job: its creation time, which the fake client does not set, and the result once it ended.
+func settleRunnerTrimJob(t *testing.T, r *AgentReconciler, created time.Time, result string) {
+	t.Helper()
+	job, err := runnerTrimJob(t, r)
+	require.NoError(t, err)
+	job.SetCreationTimestamp(metav1.NewTime(created))
+	if result != "" {
+		require.NoError(t, unstructured.SetNestedField(job.Object, result, "status", "result"))
+	}
+	_, err = r.dynamic.Resource(reclaimSpaceJobGVR).Namespace("test-agents").Update(context.Background(), job, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
 func runnerReplicas(t *testing.T, r *AgentReconciler) int32 {
 	t.Helper()
 	dep := getRunnerDeployment(t, r)
@@ -67,6 +97,7 @@ func TestAnIdleOwnersRunnerIsScaledToZero(t *testing.T) {
 	agent.Annotations[annLastActivity] = time.Now().Add(-49 * time.Hour).UTC().Format(time.RFC3339)
 	r, _, _ := setupVMReconciler(t, agent)
 	r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
+	withoutCSIAddons(r)
 	runnerPod(t, r, "1Gi", "8Gi")
 	client, err := r.runnerFor(ctx, testOwner)
 	require.NoError(t, err)
@@ -79,6 +110,129 @@ func TestAnIdleOwnersRunnerIsScaledToZero(t *testing.T) {
 	assert.Equal(t, int32(0), *dep.Spec.Replicas)
 	assert.Equal(t, "kvm-1", dep.Annotations[annRunnerLastNode], "the node the runner ran on is kept for the wake")
 	assert.NotEmpty(t, dep.Annotations[annRunnerScaledDownAt])
+}
+
+// TEST_SCENARIO: the claim is trimmed while the idle runner's pod still mounts it, and only then is the pod scaled away: a claim nothing mounts cannot be trimmed, so the blocks the guests freed would stay on the storage under it for as long as the owner stays away. The scale-down waits for the job's result, scales down on a failed trim as on a good one, and removes the job it read.
+func TestAnIdleOwnersClaimIsTrimmedBeforeTheRunnerScalesToZero(t *testing.T) {
+	for _, result := range []string{"Succeeded", "Failed"} {
+		t.Run(result, func(t *testing.T) {
+			ctx := context.Background()
+			agent := vmAgentCR()
+			agent.Annotations[annLastActivity] = time.Now().Add(-49 * time.Hour).UTC().Format(time.RFC3339)
+			r, _, _ := setupVMReconciler(t, agent)
+			r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
+			client, err := r.runnerFor(ctx, testOwner)
+			require.NoError(t, err)
+
+			assert.Equal(t, runnerTrimPoll, r.scaleDownIdleRunner(ctx, testOwner, client))
+
+			assert.Equal(t, int32(1), runnerReplicas(t, r), "the pod went before its claim was trimmed")
+			job, err := runnerTrimJob(t, r)
+			require.NoError(t, err)
+			target, _, _ := unstructured.NestedString(job.Object, "spec", "target", "persistentVolumeClaim")
+			assert.Equal(t, r.runnerName(testOwner), target, "the job trims another claim than the runner's")
+			require.Len(t, job.GetOwnerReferences(), 1)
+			assert.Equal(t, getRunnerDeployment(t, r).Name, job.GetOwnerReferences()[0].Name, "a deleted runner would leave its trim job behind")
+
+			settleRunnerTrimJob(t, r, time.Now(), "")
+			assert.Equal(t, runnerTrimPoll, r.scaleDownIdleRunner(ctx, testOwner, client), "a trim still running was not waited for")
+			assert.Equal(t, int32(1), runnerReplicas(t, r))
+
+			settleRunnerTrimJob(t, r, time.Now(), result)
+			assert.Zero(t, r.scaleDownIdleRunner(ctx, testOwner, client))
+			assert.Equal(t, int32(0), runnerReplicas(t, r))
+			_, err = runnerTrimJob(t, r)
+			assert.True(t, k8serrors.IsNotFound(err), "the finished job was kept: %v", err)
+		})
+	}
+}
+
+// TEST_SCENARIO: a trim that does not end keeps no pod up past runnerTrimWait, and a trim job left from before the owner's last activity is not taken as this scale-down's trim, since the owner freed blocks after it ran.
+func TestARunnerTrimIsBoundedAndFresh(t *testing.T) {
+	setup := func(t *testing.T) (*AgentReconciler, *vmrunner.Client) {
+		agent := vmAgentCR()
+		agent.Annotations[annLastActivity] = time.Now().Add(-49 * time.Hour).UTC().Format(time.RFC3339)
+		r, _, _ := setupVMReconciler(t, agent)
+		r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
+		client, err := r.runnerFor(context.Background(), testOwner)
+		require.NoError(t, err)
+		require.Equal(t, runnerTrimPoll, r.scaleDownIdleRunner(context.Background(), testOwner, client))
+		return r, client
+	}
+	t.Run("a trim past the wait", func(t *testing.T) {
+		r, client := setup(t)
+		settleRunnerTrimJob(t, r, time.Now().Add(-runnerTrimWait-time.Second), "")
+		assert.Zero(t, r.scaleDownIdleRunner(context.Background(), testOwner, client))
+		assert.Equal(t, int32(0), runnerReplicas(t, r))
+	})
+	t.Run("a trim from before the last activity", func(t *testing.T) {
+		r, client := setup(t)
+		settleRunnerTrimJob(t, r, time.Now().Add(-50*time.Hour), "Succeeded")
+		assert.Equal(t, runnerTrimPoll, r.scaleDownIdleRunner(context.Background(), testOwner, client))
+		assert.Equal(t, int32(1), runnerReplicas(t, r), "an old trim let the runner scale down")
+		_, err := runnerTrimJob(t, r)
+		assert.True(t, k8serrors.IsNotFound(err), "the old job was kept: %v", err)
+		assert.Equal(t, runnerTrimPoll, r.scaleDownIdleRunner(context.Background(), testOwner, client), "no new trim was started")
+		_, err = runnerTrimJob(t, r)
+		assert.NoError(t, err)
+	})
+}
+
+// TEST_SCENARIO: the sweep is often what finds an owner idle, and it runs every ten minutes. When it starts the trim, it asks one of the owner's agents to be reconciled when the trim is due, since that reconcile is what scales the runner down once the trim has ended, seconds later rather than at the next sweep.
+func TestTheSweepLooksAgainWhenItsTrimIsDue(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	agent.Annotations[annLastActivity] = time.Now().Add(-49 * time.Hour).UTC().Format(time.RFC3339)
+	r, _, requeues := setupVMReconciler(t, agent)
+	r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
+
+	r.ReconcileOrphanMachines(ctx)
+
+	_, err := runnerTrimJob(t, r)
+	require.NoError(t, err, "the sweep started no trim")
+	assert.Contains(t, requeues.all(), runnerTrimPoll, "nothing looks at the trim again before the next sweep")
+	assert.Equal(t, int32(1), runnerReplicas(t, r))
+}
+
+// TEST_SCENARIO: a trim job left from an earlier idle spell must be removed before a new trim starts. A removal the controller is refused, or one that has not ended within runnerTrimWait, would otherwise keep the pod up forever, so the runner scales down untrimmed.
+func TestAnOldTrimThatCannotBeRemovedDoesNotHoldTheRunner(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(t *testing.T, r *AgentReconciler)
+	}{{
+		name: "the removal is refused",
+		arrange: func(t *testing.T, r *AgentReconciler) {
+			r.dynamic.(*dynfake.FakeDynamicClient).PrependReactor("delete", "reclaimspacejobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, k8serrors.NewForbidden(reclaimSpaceJobGVR.GroupResource(), "", errors.New("no RBAC"))
+			})
+		},
+	}, {
+		name: "the removal has not ended",
+		arrange: func(t *testing.T, r *AgentReconciler) {
+			job, err := runnerTrimJob(t, r)
+			require.NoError(t, err)
+			deleting := metav1.NewTime(time.Now().Add(-runnerTrimWait - time.Second))
+			job.SetDeletionTimestamp(&deleting)
+			_, err = r.dynamic.Resource(reclaimSpaceJobGVR).Namespace("test-agents").Update(context.Background(), job, metav1.UpdateOptions{})
+			require.NoError(t, err)
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			agent := vmAgentCR()
+			agent.Annotations[annLastActivity] = time.Now().Add(-49 * time.Hour).UTC().Format(time.RFC3339)
+			r, _, _ := setupVMReconciler(t, agent)
+			r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
+			client, err := r.runnerFor(ctx, testOwner)
+			require.NoError(t, err)
+			require.Equal(t, runnerTrimPoll, r.scaleDownIdleRunner(ctx, testOwner, client))
+			settleRunnerTrimJob(t, r, time.Now().Add(-50*time.Hour), "Succeeded")
+			tc.arrange(t, r)
+
+			assert.Zero(t, r.scaleDownIdleRunner(ctx, testOwner, client))
+			assert.Equal(t, int32(0), runnerReplicas(t, r))
+		})
+	}
 }
 
 // TEST_SCENARIO: scaling a runner down is only ever the idle case, and every one of these is not it: an install that turned the threshold off, an agent that should run, an agent active inside the threshold, a machine still running, a roll or a hand-off in flight, and the host runner, which is one process for the whole install.
