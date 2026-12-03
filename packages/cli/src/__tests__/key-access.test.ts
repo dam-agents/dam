@@ -40,4 +40,24 @@ describe("what a key may do, in print", () => {
       "agents:operate: bot, other",
     ]);
   });
+
+  // TEST_SCENARIO: one entry of the key names Agent Permissions. It is printed with them, as one word, so it does not read as managing the agent whole and a list line still splits on spaces and commas.
+  it("names the Agent Permissions of an entry that holds only those", () => {
+    const access: AccessEntry[] = [
+      { area: "agents", action: "read", reach: ["bot"] },
+      {
+        area: "agents",
+        action: "manage",
+        reach: ["bot"],
+        permissions: ["schedules", "skills"],
+      },
+    ];
+    expect(accessColumns(access)).toBe(
+      "[agents:read,agents:manage[schedules+skills]]\tagents=bot",
+    );
+    expect(accessLines(access)).toEqual([
+      "scopes: agents:read, agents:manage[schedules+skills]",
+      "agents: bot",
+    ]);
+  });
 });

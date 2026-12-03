@@ -34,4 +34,19 @@ describe("the summary of what a key may do", () => {
       "agents:read, credentials:read · all owned agents; agents:operate · 1 agent",
     );
   });
+
+  // TEST_SCENARIO: the key reads one agent and holds two Agent Permissions on it. The entry that names permissions is printed with them, so it does not read as managing the agent whole.
+  it("names the Agent Permissions of an entry that holds only those", () => {
+    expect(
+      accessSummary([
+        { area: "agents", action: "read", reach: ["bot"] },
+        {
+          area: "agents",
+          action: "manage",
+          reach: ["bot"],
+          permissions: ["schedules", "skills"],
+        },
+      ]),
+    ).toBe("agents:read, agents:manage[schedules+skills] · 1 agent");
+  });
 });

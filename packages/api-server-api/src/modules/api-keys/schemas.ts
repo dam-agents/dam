@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { agentPermissionSchema } from "../agents/permissions.js";
+
 export const AGENT_SCOPES = [
   "agents:read",
   "agents:operate",
@@ -42,10 +44,21 @@ export const accessEntrySchema = z
         .max(256)
         .transform((arr) => Array.from(new Set(arr))),
     ]),
+    permissions: z
+      .array(agentPermissionSchema)
+      .min(1)
+      .transform((arr) => Array.from(new Set(arr)))
+      .optional(),
   })
   .refine(
     (entry) => scopeSchema.safeParse(`${entry.area}:${entry.action}`).success,
     { message: "this area has no such action" },
+  )
+  .refine(
+    (entry) =>
+      entry.permissions === undefined ||
+      (entry.area === "agents" && entry.action === "manage"),
+    { message: "only managing agents is narrowed to agent permissions" },
   );
 
 export const apiKeyCreateInputSchema = z.object({

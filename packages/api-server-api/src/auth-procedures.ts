@@ -1,4 +1,5 @@
 import { TRPCError, type TRPCMiddlewareFunction } from "@trpc/server";
+import type { z } from "zod";
 import { t } from "./trpc.js";
 import type { ApiContext } from "./context.js";
 import type {
@@ -8,6 +9,7 @@ import type {
 import {
   accessOf,
   bindingOf,
+  namesPermissions,
   reachOf,
   reachOfBinding,
   sameReach,
@@ -32,12 +34,14 @@ function requireAccess(area: AccessArea, action: AccessAction) {
   });
 }
 
+const WILDCARD_ONLY =
+  "this operation spans all of the owner's agents and requires an unrestricted (wildcard) principal; agent-bound API keys are refused.";
+
 export const requireWildcardBinding = t.middleware(({ ctx, next }) => {
   if (ctx.user.agentIds !== "*") {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message:
-        "this operation spans all of the owner's agents and requires an unrestricted (wildcard) principal; agent-bound API keys are refused.",
+      message: WILDCARD_ONLY,
     });
   }
   return next();
@@ -150,4 +154,73 @@ export function agentPermission<TInput>(
       });
     return acting.ctx === ctx ? next() : next({ ctx: acting.ctx });
   };
+}
+
+const MANAGE_AGENTS = { area: "agents", action: "manage" } as const;
+
+function managesEveryAgent(ctx: ApiContext): boolean {
+  return reachOf(accessOf(ctx.user), MANAGE_AGENTS) === "all";
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a change to one Agent's own resource, such as a
+ * schedule of it, stated whole: the Agent Permission it needs, its input, and
+ * the Agent that input acts on. A principal that manages every Agent runs it
+ * as it runs any managing procedure, an Agent Editor included. Any other
+ * principal runs it only when one of its access entries names the permission
+ * for the Agent the input acts on, and then bound to that one Agent; it gets
+ * FORBIDDEN when no entry does or the input names no one Agent. A principal
+ * that neither manages every Agent nor names any permission is refused before
+ * the input is read.
+ */
+export function agentResourceProcedure<TSchema extends z.ZodType>(
+  permission: AgentPermission,
+  input: TSchema,
+  targetOf: (input: z.output<TSchema>) => AgentTarget | null,
+) {
+  const targetOfParsed = (parsed: unknown) =>
+    targetOf(parsed as z.output<TSchema>);
+  const asManager = agentPermission(permission, targetOfParsed);
+  const check: TRPCMiddlewareFunction<
+    ApiContext,
+    object,
+    object,
+    object,
+    unknown
+  > = async (opts) => {
+    if (managesEveryAgent(opts.ctx)) return asManager(opts);
+    const target = targetOfParsed(opts.input);
+    const acting =
+      target &&
+      (await opts.ctx.actOnAgent(target, permission, {
+        path: opts.path,
+        mutation: opts.type === "mutation",
+        byPermission: true,
+      }));
+    if (!acting?.ok)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `This key does not hold the ${permission} permission on that agent.`,
+      });
+    return opts.next({ ctx: acting.ctx });
+  };
+  return t.procedure
+    .use(({ ctx, next }) => {
+      const access = accessOf(ctx.user);
+      const reach = reachOf(access, MANAGE_AGENTS);
+      if (reach === "all")
+        return ctx.user.agentIds === "*"
+          ? next()
+          : next({ ctx: ctx.withReach("*") });
+      if (namesPermissions(access)) return next();
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          reach === null
+            ? `Requires one of: ${scopesThatAllow(MANAGE_AGENTS).join(", ")}`
+            : WILDCARD_ONLY,
+      });
+    })
+    .input(input)
+    .use(check);
 }

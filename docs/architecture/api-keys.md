@@ -1,6 +1,6 @@
 # API keys
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 An **API key** is a long-lived credential for a caller with no browser session: the `dam` CLI in a pipeline, a cron job, a Satellite's worker.
 A key acts for its owner and carries what it may do.
@@ -16,6 +16,8 @@ Each entry names an area of the API, an action in it, and a reach.
 The areas are agents, credentials and satellites.
 The actions are read, operate, manage and serve.
 The reach is every Agent, or a list of them.
+An entry that manages Agents may also name [Agent Permissions](agent-editors.md#agent-permissions), such as `schedules`.
+It then stands for those permissions alone on the Agents it reaches, and covers no other need.
 
 Entries add up, and each keeps its own reach.
 A wider reach for one action never widens another.
@@ -47,6 +49,13 @@ Otherwise the procedure runs bound to the reach of the covering entries.
 Code behind the gate reads that binding and nothing else, so one call never mixes the reach of two actions.
 The relays to an Agent ask whether the key operates that Agent: its live sockets, its runtime relay and its file routes.
 A part of the API that names no area and action sees only the Agents that the key reaches for every action it holds.
+
+A change to one Agent's own resource, such as a [Schedule](schedules.md) of it, names the Agent Permission it needs.
+A caller that manages every Agent makes the change as before.
+Any other caller needs an entry that names that permission for the Agent the change acts on.
+Its call then runs bound to that one Agent.
+The store of Schedules never reads a key.
+Each query is handed the owner and the Agents in reach and carries both, so a call bound to one Agent matches no Schedule of another.
 
 Two kinds of procedure are closed to every key.
 Making and revoking keys needs an interactive sign-in, so a leaked key cannot make another.
@@ -87,6 +96,7 @@ A key that belongs to the deleted Agent is revoked with it.
 
 - A key never makes or revokes a key, and never acts as an operator or an [Agent Editor](agent-editors.md).
 - A wider reach for one action never widens another action.
+- An entry that names Agent Permissions gives those permissions on its reach, and nothing else.
 - Only the platform issues an Agent's key and writes its entries.
 - An Agent's key reaches its own Agent and the sub-agents that Agent created with it, and no other Agent.
 - A sub-agent never holds a Connection, a scope or an egress rule that its creator lacks.

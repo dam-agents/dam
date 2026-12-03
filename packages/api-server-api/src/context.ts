@@ -141,7 +141,7 @@ export interface ApiContext {
   actOnAgent: (
     target: AgentTarget,
     permission: AgentPermission,
-    call: { path: string; mutation: boolean },
+    call: { path: string; mutation: boolean; byPermission?: boolean },
   ) => Promise<AgentActing>;
   /* UNIT_BOUNDARY_DESCRIPTION: the same principal's context, bound to the Agents one of its access entries reaches. A gate that needs an area and an action runs its procedure in it, so everything the procedure reads of the caller's binding is the reach of that need. */
   withReach: (agentIds: readonly string[] | "*") => ApiContext;

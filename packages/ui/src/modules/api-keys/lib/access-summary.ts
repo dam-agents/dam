@@ -1,4 +1,4 @@
-import { type AccessEntry, sameReach, scopeOf } from "api-server-api";
+import { type AccessEntry, entryLabel, sameReach } from "api-server-api";
 
 type Reach = AccessEntry["reach"];
 
@@ -11,7 +11,7 @@ const reachLabel = (reach: Reach): string =>
 export function accessSummary(access: readonly AccessEntry[]): string {
   const groups: { reach: Reach; scopes: string[] }[] = [];
   for (const entry of access) {
-    const scope = scopeOf(entry);
+    const scope = entryLabel(entry);
     const group = groups.find((g) => sameReach(g.reach, entry.reach));
     if (group) group.scopes.push(scope);
     else groups.push({ reach: entry.reach, scopes: [scope] });
