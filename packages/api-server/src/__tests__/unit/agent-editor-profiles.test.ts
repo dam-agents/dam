@@ -27,6 +27,7 @@ const resolveTarget = createAgentTargetResolver({
   schedules: { getById: async () => null },
   egressRules: { getById: async () => null },
   environments: { get: async () => null },
+  artifacts: { getAgentOf: async () => null },
   approvals: { getPending: async () => null },
 });
 

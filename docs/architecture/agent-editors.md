@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -46,7 +46,7 @@ The services then work as they do for the owner, on the owner's budget, connecti
 An editor without the permission is refused as forbidden, never as not found.
 The owner, an API key and a stranger keep their own context, so nothing changes for them.
 
-Reading the Agent's set-up needs `view`.
+Reading the Agent's set-up needs `view`, and so does reading the artifacts it published ([artifact library](artifact-library.md)).
 Reading its connections gives an editor each granted connection's display fields, never a secret.
 An approval adds the permission of what it lets through: `sessions` for a tool call, and `egressRules` for network access, a proposed rule or a web search ([web-search-control](web-search-control.md)).
 A spend limit question stays with the owner, because continuing it raises the owner's own spending.
@@ -105,6 +105,7 @@ An editor may pick one of the owner's profiles for the Agent, but never saves, r
 
 - An expired connection stops the Agent until its owner fixes it.
 - Editors have no CLI or API access to Shared Agents.
+- An editor reads a Shared Agent's artifacts but does not change, share, upload or download them, and sees them outside the owner's folders.
 - An editor's turns count toward the owner's own spend limits.
 - An editor can delete any session of the Agent, the owner's included.
 - Two people saving the whole Editor List at once: the last save wins.
