@@ -98,7 +98,6 @@ Their telemetry carries no trusted agent id, which is how the read path tells it
   Its leader also reports each owner's VM pool: what runners commit against what the nodes hold, and runners that cannot start or fit.
 - The `api-server` sends a trace per request with a span per procedure, procedure metrics, runtime health and its logs.
   A schedule fire, a channel turn and an agent relay's wait each get a trace of their own.
-  A Session load's span names where its history came from ([session-loading](session-loading.md)).
 
 The `api-server` also sends **usage counters**, fed from the same events that [usage-tracking](usage-tracking.md) stores.
 They count events such as turns, active people per day, schedule fires, Connection changes and approval outcomes.
