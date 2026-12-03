@@ -21,6 +21,9 @@ import {
 import type { K8sClient } from "../../modules/agents/infrastructure/k8s.js";
 import { LABEL_OWNER } from "../../modules/agents/infrastructure/labels.js";
 
+/* UNIT_BOUNDARY_DESCRIPTION: the person every call here is made by, so a procedure's gate lets the call through to the input parser the limits are about. */
+const SIGNED_IN = { sub: "owner-1", preferredUsername: "owner-1" };
+
 const servers: Server[] = [];
 const sockets: WebSocket[] = [];
 
@@ -45,7 +48,7 @@ async function userTrpc() {
     createTrpcHttpRoutes({
       composeApiContext: async () => {
         composed.count++;
-        return {} as ApiContext;
+        return { user: SIGNED_IN } as ApiContext;
       },
     }),
   );
@@ -188,7 +191,7 @@ describe("request body bounds", () => {
         return { ok: false, kind: "unauthorized" };
       },
       surfaceAttribution: { uiClientId: "ui", cliClientId: "cli" },
-      composeApiContext: async () => ({}) as ApiContext,
+      composeApiContext: async () => ({ user: SIGNED_IN }) as ApiContext,
     });
     const server = createServer();
     server.on("upgrade", (req, socket, head) =>
@@ -233,7 +236,7 @@ describe("request body bounds", () => {
         },
       }),
       surfaceAttribution: { uiClientId: "ui", cliClientId: "cli" },
-      composeApiContext: async () => ({}) as ApiContext,
+      composeApiContext: async () => ({ user: SIGNED_IN }) as ApiContext,
     });
     const server = createServer();
     server.on("upgrade", (req, socket, head) =>
