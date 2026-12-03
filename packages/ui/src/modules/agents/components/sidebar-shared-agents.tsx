@@ -102,12 +102,8 @@ export function SidebarSharedAgents({
   );
 }
 
-const ACTIONS_PADDING = {
-  withStart:
-    "group-hover/agent:pr-[60px] group-focus-within/agent:pr-[60px] group-has-[[data-state=open]]/agent:pr-[60px]",
-  menuOnly:
-    "group-hover/agent:pr-[34px] group-focus-within/agent:pr-[34px] group-has-[[data-state=open]]/agent:pr-[34px]",
-} as const;
+const ACTIONS_PADDING =
+  "group-hover/agent:pr-[34px] group-focus-within/agent:pr-[34px] group-has-[[data-state=open]]/agent:pr-[34px]";
 
 function SharedAgentRow({
   agent,
@@ -125,7 +121,6 @@ function SharedAgentRow({
   actions: ReactNode;
 }) {
   useAutoWakeOnSidebarOpen(agent, selected);
-  const canStart = holds(agent.access, "sessions");
   return (
     <li data-testid="sidebar-shared-agent" data-agent-id={agent.id}>
       <div
@@ -140,7 +135,7 @@ function SharedAgentRow({
           data-testid="sidebar-shared-agent-row"
           className={cn(
             "flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg pr-2 pl-3 text-left select-none",
-            canStart ? ACTIONS_PADDING.withStart : ACTIONS_PADDING.menuOnly,
+            ACTIONS_PADDING,
             selected
               ? "text-foreground"
               : "text-foreground/90 hover:text-foreground",
