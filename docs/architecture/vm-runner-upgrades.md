@@ -1,6 +1,6 @@
 # VM runner upgrades
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 A change to the [runner](vm-runner.md) reaches owners whose machines are running in one of two ways.
 A **roll** restarts the runner pod, which reboots every machine of that owner.
@@ -14,7 +14,8 @@ Both spread across owners a few at a time, so one broken release cannot stop eve
 
 A runner pod's machines are its processes, so a pod restart reboots them all.
 The controller records a hash of the pod it rendered on each runner and leaves a runner alone while the hash is unchanged.
-The hash leaves out what the controller changes on a running pod in place: the memory and CPU limits and requests, and the PriorityClass.
+The hash leaves out what the controller changes on a running pod in place: the memory and CPU limits and requests.
+It also leaves out the PriorityClass and the topology spread, which a pod takes at its next start.
 None of those alone rolls a runner.
 A published chart pins the runner image by digest, and a rebuild that changes nothing keeps the digest, so it rolls nothing.
 
