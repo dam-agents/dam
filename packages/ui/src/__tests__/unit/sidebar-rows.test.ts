@@ -133,7 +133,7 @@ describe("unread markers", () => {
     expect(agentRow({ viewing: false, selected: false })).not.toContain(
       'aria-current="page"',
     );
-    expect(agentRow({ viewing: true, selected: true })).toContain("pr-[60px]");
+    expect(agentRow({ viewing: true, selected: true })).toContain("pr-[34px]");
   });
 
   const unreadDotClass = (html: string) =>
@@ -148,7 +148,7 @@ describe("unread markers", () => {
       "group-has-[[data-state=open]]/agent",
     ]) {
       expect(unreadDotClass(html)).toContain(`${reveal}:hidden`);
-      expect(html).toContain(`${reveal}:pr-[60px]`);
+      expect(html).toContain(`${reveal}:pr-[34px]`);
     }
   });
 

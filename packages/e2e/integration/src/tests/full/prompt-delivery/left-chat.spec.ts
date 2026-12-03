@@ -58,7 +58,7 @@ test("a message sent before leaving the chat runs while the person is away (#622
 
   await test.step("open a new session and stay there for two minutes", async () => {
     await sidebarAgentRow(page, agentName)
-      .getByRole("button", { name: "New session" })
+      .getByTestId("sidebar-agent-row")
       .click();
     await expect(page.getByText(promptB)).toBeHidden();
     await page.waitForTimeout(AWAY_MS);
