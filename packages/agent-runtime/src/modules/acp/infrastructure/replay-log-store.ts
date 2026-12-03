@@ -326,11 +326,15 @@ export function createReplayLogStore(opts: {
       void enqueue(sessionId, state, async () => {
         await releaseHandle(state);
         const probe = await open(path, "r+").catch(() => null);
-        const header = probe ? await readHeader(probe) : null;
-        const same =
-          header !== null && (epoch ?? header.epoch) === header.epoch;
-        const size = probe && same ? await wholeLinesEnd(probe) : 0;
-        await probe?.close().catch(() => {});
+        let same = false;
+        let size = 0;
+        try {
+          const header = probe ? await readHeader(probe) : null;
+          same = header !== null && (epoch ?? header.epoch) === header.epoch;
+          size = probe && same ? await wholeLinesEnd(probe) : 0;
+        } finally {
+          await probe?.close().catch(() => {});
+        }
         if (same) {
           state.handle = await open(path, "a");
           state.size = size;

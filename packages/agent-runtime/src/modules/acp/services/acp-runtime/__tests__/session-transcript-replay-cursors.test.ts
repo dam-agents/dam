@@ -83,7 +83,8 @@ describe("Replay Log cursors", () => {
       },
     });
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await files.closeAll();
     rmSync(dir, { recursive: true, force: true });
   });
 
