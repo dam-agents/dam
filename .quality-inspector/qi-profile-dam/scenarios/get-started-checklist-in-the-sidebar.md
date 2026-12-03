@@ -4,7 +4,7 @@
 
 Given a fresh platform and the owner signed in
 When they look at the sidebar
-Then Get started sits above Documentation and Settings, with a ring that shows how many of the eight tasks are done
+Then Get started sits above Help and Settings, with a ring that shows how many of the eight tasks are done
 
 ## AC-2 — a click opens the checklist beside the sidebar, and the close button shuts it
 

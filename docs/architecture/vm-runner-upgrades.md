@@ -24,6 +24,7 @@ A runner is mid-roll until its new pod is ready and every machine that was ready
 A machine whose Agent no longer asks to run is not waited for, and `settleTimeout` bounds the wait for the rest.
 The idle checker leaves the machines a roll waits on awake, so the roll sees each one come back on the new pod.
 A new owner's runner is created at once, since there is nothing of theirs to protect.
+A runner [scaled to zero](vm-runner-scale-to-zero.md) is not rolled either: its next start renders the pod fresh, on the configured release.
 
 A roll ends the turn an agent is in, so a changed runner first waits for its owner's agents to be idle.
 The controller asks each ready machine whether it is idle, and a machine that does not answer counts as idle.
@@ -63,6 +64,10 @@ A machine's init is therefore always the release that wrote its share.
 The **stager** is a DaemonSet that copies the release the chart's runner image carries into a node directory, `virtualization.runner.releaseHostPath`.
 It is the only writer there, and keeps the newest few releases in the install's own subdirectory.
 Runner pods mount the directory read-only, so an escaped guest cannot replace a release another owner's runner takes next.
+A chart upgrade replaces every stager pod at once.
+The stager runs at the node-critical priority, as the image cache does.
+On a node at its pod limit, its new pod then wins the slot the old one freed.
+If another pod took the slot first, the stager preempts lower-priority pods there, which can be a runner pod.
 
 The loader is the runner pod's entrypoint.
 The controller names a release over the runner's machine API, and the runner passes the name to its loader (steps 1 and 2).

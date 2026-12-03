@@ -754,7 +754,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return undelivered;
     },
     queueOf(sessionId) {
-      return promptScheduler.snapshot(sessionId);
+      return promptScheduler.listing(sessionId);
     },
     supersededFor(sessionId) {
       return [...(supersededEchoes.get(sessionId) ?? [])];
@@ -2159,7 +2159,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const line = JSON.stringify(
       buildPlatformQueueChangedNotification({
         sessionId,
-        items: promptScheduler.snapshot(sessionId),
+        items: promptScheduler.listing(sessionId),
       }),
     );
     for (const channel of engagedViewersOf(sessionId)) channel.send(line);

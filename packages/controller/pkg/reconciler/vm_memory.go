@@ -284,7 +284,7 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 	if err != nil {
 		return "", false
 	}
-	r.refreshVMPool(ctx, owner)
+	r.refreshVMPoolFromCache(ctx, owner)
 	var first *apiv1.Agent
 	var up []string
 	lock := r.ownerLock(owner)

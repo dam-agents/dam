@@ -14,7 +14,7 @@ This page follows an Agent from create through wake and hibernation to delete.
 
 ## Who drives an Agent
 
-- **People manage it** from the UI and the [CLI](cli.md).
+- **People manage it** from the UI, the [CLI](cli.md) and the API with an API key.
   Creating, configuring and deleting all go through the api-server, the only writer of an Agent's definition.
 - **People talk to it** in Sessions, from the UI or from a connected channel such as Slack or Telegram.
   A channel reaches only the api-server's ACP relay, as the messenger user who wrote, and never the management endpoints ([channels](channels.md)).
@@ -61,7 +61,10 @@ Every caller that sends work to an Agent goes through one reachability step in t
 The controller's `Ready` condition is the one answer to "can I call this Agent?".
 That step bumps the Agent's activity in the Agent Store (steps 1 and 2).
 The controller sees the change and starts any Agent with recent activity, its gateway first because the gateway is slower to start (steps 3 to 6).
+The gateway keeps starting while the machine waits for the node's memory.
+Gateway pods prefer the node with the fewest gateways, so a node that cannot start pods holds up fewer wakes.
 Waits on one Agent share one wake, and every successful call bumps the activity again, so any caller keeps the Agent warm.
+When the owner's runner was [scaled to zero](vm-runner-scale-to-zero.md), the wake starts its pod first, which adds a few seconds.
 
 The wait is bounded, and fails at once on a start that cannot succeed, such as an owner over budget.
 A wake that fails returns a typed cause, transient or hard, and each caller shows it in its own words.
@@ -88,6 +91,7 @@ The idle checker hibernates an Agent only when two independent checks agree it i
    A probe that gets no answer never permits hibernation on its own while the runner reports the machine running.
 
 The checker also leaves alone a machine a [runner roll](vm-runner-upgrades.md) waits on, and an [Invocation](invocations.md) target still parked for room.
+Until the checker decides, a machine past its idle timeout keeps running and keeps publishing its own readiness.
 
 ### What counts as activity
 

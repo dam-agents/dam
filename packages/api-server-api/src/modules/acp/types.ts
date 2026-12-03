@@ -554,6 +554,7 @@ export const queuedPromptSchema = z.object({
   queuedAt: z.string(),
   editable: z.boolean(),
   starting: z.boolean().optional(),
+  steering: z.boolean().optional(),
   sender: senderSchema.optional(),
 });
 export type QueuedPrompt = z.infer<typeof queuedPromptSchema>;

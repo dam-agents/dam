@@ -608,10 +608,7 @@ export function createFakeSlackGateway(): FakeSlackGateway {
             commandMessage = { text: response.text, blocks: response.blocks };
         },
         async (text, blocks) => {
-          if (blocks) {
-            commandMessage = { text, blocks };
-            return;
-          }
+          if (blocks) commandMessage = { text, blocks };
           outbound.push({
             kind: "ephemeral",
             teamId: command.teamId,

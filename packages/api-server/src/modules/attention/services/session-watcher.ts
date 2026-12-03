@@ -11,6 +11,7 @@ import type {
 } from "../infrastructure/session-watch-client.js";
 
 const RECONCILE_BACKSTOP_MS = 60_000;
+const RECONCILE_COALESCE_MS = 250;
 const CAPTURE_DEBOUNCE_MS = 250;
 const CAPTURE_RETRY_MS = 15_000;
 const COMPAT_POLL_MS = 15_000;
@@ -18,6 +19,13 @@ const COMPAT_POLL_MS = 15_000;
 export interface SessionWatcher {
   start(): void;
   stop(): void;
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: Notices are coalesced into one re-list per
+   * window: a new leader's agent watch replays every Agent as a change, and a
+   * re-list per notice parses the whole fleet each time, so the replay costs
+   * the square of the fleet on the event loop. The re-list reads the full
+   * state, so a coalesced notice is never lost.
+   */
   agentsChanged(): void;
 }
 
@@ -99,6 +107,7 @@ export function createSessionWatcher(deps: {
   let running = false;
   let reconciling = false;
   let again = false;
+  let due: ReturnType<typeof setTimeout> | null = null;
 
   async function capture(agentId: string): Promise<void> {
     const entry = held.get(agentId);
@@ -284,11 +293,18 @@ export function createSessionWatcher(deps: {
       running = false;
       if (backstop) clearInterval(backstop);
       backstop = null;
+      if (due) clearTimeout(due);
+      due = null;
       again = false;
       for (const agentId of [...held.keys()]) release(agentId);
     },
     agentsChanged() {
-      if (running) void reconcile();
+      if (!running || due) return;
+      due = setTimeout(() => {
+        due = null;
+        void reconcile();
+      }, RECONCILE_COALESCE_MS);
+      due.unref?.();
     },
   };
 }

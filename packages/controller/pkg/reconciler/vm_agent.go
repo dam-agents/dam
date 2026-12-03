@@ -80,6 +80,19 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	if err != nil {
 		return vmrunner.MachineStatus{}, false, fmt.Errorf("sizing the owner's VM runner: %w", err)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: an agent that should not run has nothing to say to a runner the idle rule took to zero: every one of its machines was stopped before the pod went, every start goes through this lock and scales it up first, so the machine is stopped and the pod stays down. Dialling it here would wait out a dial to a Service with no endpoint behind it.
+	if !running {
+		if dep, err := r.runnerDeployment(ctx, r.runnerName(owner), true); err == nil && runnerScaledDown(dep) {
+			r.unwatchMachine(name)
+			return vmrunner.MachineStatus{State: vmrunner.StateStopped}, true, nil
+		}
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: only a start needs the pod, and it carries the demand that sizes it.
+	var up *runnerDemand
+	if running {
+		wake := demand
+		up = &wake
+	}
 	var (
 		runner                   *vmrunner.Client
 		ready                    bool
@@ -89,7 +102,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	)
 	// UNIT_BOUNDARY_DESCRIPTION: what the machine spec reads from the cluster does not depend on the runner, so it is read beside the runner's preparation rather than after it: each is a few serial API reads on every reconcile of a waking machine. A runner that is not ready or not reached still wins over a missing leaf, as it did when these came after it.
 	_ = concurrently(
-		func() error { runner, ready, err = r.ensureRunner(ctx, owner); return nil },
+		func() error { runner, ready, err = r.ensureRunner(ctx, owner, up); return nil },
 		func() error { sec, secErr = r.ownedSecretRef(ctx, agent); return nil },
 		func() error {
 			leaf, leafErr = r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, EnvoyLeafSecretName(name), metav1.GetOptions{})
@@ -112,6 +125,9 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	}
 	if !ready {
 		reason, msg := r.runnerNotReady(ctx, owner)
+		if reason == apiv1.ReasonMachineRunnerUnschedulable {
+			r.dropRunnerPresize(ctx, owner)
+		}
 		if problems := r.vmPreflightProblems(); problems != "" {
 			msg += "; this install cannot run VM runners as configured: " + problems
 		}
@@ -249,6 +265,13 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		r.vmDiskGrows.Store(name, true)
 	}
 	if r.config.VM.Runner.HostAddress == "" {
+		switch {
+		case err != nil:
+		case demand.nextStartMiB > 0:
+			demand = r.raiseToRunnerCount(ctx, owner, demand)
+		default:
+			r.waitRaises.Delete(owner)
+		}
 		// UNIT_BOUNDARY_DESCRIPTION: the step down's grace is recorded here, from the same demand the pod is sized from, so every reconcile maintains it: the reclaim below reads it only while a resize is pending, and a wave the node granted reaches that read never.
 		r.noteSteppedAsk(ctx, owner, demand)
 		r.resizeRunnerPod(ctx, owner, demand)
@@ -275,6 +298,12 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		r.watchMachine(runner, name, st.Version)
 	} else {
 		r.unwatchMachine(name)
+	}
+	if !running && machineStopped(st) {
+		// UNIT_BOUNDARY_DESCRIPTION: the machine that just stopped may have been the owner's last busy one, so the runner is looked at here, under the lock this reconcile holds; a wait short enough to be worth a timer is requeued, and the longer ones are left to the five-minute pass and the ten-minute sweep, which would otherwise pile forty-eight hours of timers on the queue after every sweep.
+		if left := r.scaleDownIdleRunner(ctx, owner, runner); left > 0 && left <= 5*time.Minute && r.requeue != nil {
+			r.requeue(name, left)
+		}
 	}
 	return st, true, nil
 }
@@ -401,6 +430,16 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 		return
 	}
 	var ids []string
+	// UNIT_BOUNDARY_DESCRIPTION: a scaled-down runner has no pod, so listing its machines would wait out a dial to nothing. An owner with no agent left has no start to wake it, so the sweep starts it here to collect what it kept — the next sweep deletes its machines and then the runner — while an owner with agents leaves it down until one of them wakes.
+	if runner.scaledDown {
+		if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
+			return
+		}
+		if _, _, err := r.ensureRunner(ctx, owner, &runnerDemand{}); err != nil {
+			slog.Warn("orphan machine GC: scaling up a scaled-down runner whose owner has no agents failed", "owner", owner, "error", err)
+		}
+		return
+	}
 	if runner.client != nil {
 		ids, err = runner.client.List(ctx)
 	}
@@ -411,6 +450,7 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 	r.ownerless.Delete(owner)
 	r.sweepMachines(ctx, owner, ids, agents, runner.client.Delete)
 	if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
+		r.scaleDownIdleRunner(ctx, owner, runner.client)
 		return
 	}
 	r.deleteOwnerGateway(ctx, owner)
@@ -566,12 +606,23 @@ func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string)
 		return r.deleteMachineEverywhere(ctx, name)
 	}
 	if r.config.VM.Runner.HostAddress == "" {
-		_, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+		dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{})
 		if k8serrors.IsNotFound(err) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("reading the owner's VM runner: %w", err)
+		}
+		// UNIT_BOUNDARY_DESCRIPTION: a scaled-down runner has no pod, so the machine's disk is removed by the retry this asks for. The pod is started here, under the owner's lock, and never deleted from: the disk of a deleted agent is the one thing that must go.
+		if runnerScaledDown(dep) {
+			lock := r.ownerLock(owner)
+			lock.Lock()
+			_, _, err := r.ensureRunner(ctx, owner, &runnerDemand{})
+			lock.Unlock()
+			if err != nil {
+				return fmt.Errorf("starting the owner's VM runner so the machine can be deleted: %w", err)
+			}
+			return errors.New("the owner's VM runner was scaled to zero; it is starting so the machine can be deleted")
 		}
 	}
 	client, err := r.runnerFor(ctx, owner)
@@ -591,7 +642,7 @@ func (r *AgentReconciler) deleteMachineEverywhere(ctx context.Context, name stri
 	}
 	var errs []error
 	for _, runner := range runners {
-		if runner.client == nil {
+		if runner.client == nil || runner.scaledDown {
 			continue
 		}
 		if err := runner.client.Delete(ctx, name); err != nil {
@@ -641,10 +692,21 @@ func (r *AgentReconciler) HaltMachine(ctx context.Context, owner, name string) e
 		return err
 	}
 	if r.config.VM.Runner.HostAddress == "" {
-		if _, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+		dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+		if k8serrors.IsNotFound(err) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("reading the owner's VM runner: %w", err)
+		}
+		// UNIT_BOUNDARY_DESCRIPTION: a runner scaled to zero stopped every machine before its pod went, so the halt is already done; dialling it would fail on a Service with no pod and report a stopped agent as one that cannot be reached.
+		if runnerScaledDown(dep) {
+			if agent.GetAnnotations()[annMachineDown] == "" {
+				down := time.Now().UTC().Format(time.RFC3339Nano)
+				if err := r.patchAgent(ctx, name, map[string]*string{annMachineDown: &down}); err != nil {
+					slog.Warn("stamping the end of a machine's episode", "agent", name, "error", err)
+				}
+			}
+			return nil
 		}
 	}
 	client, err := r.runnerFor(ctx, owner)
