@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionRowDetail } from "../../modules/connections/components/connection-row-detail.js";
 import type { GrantDetails } from "../../modules/connections/components/default-accounts-callout.js";
 import type { ConnectionHolder } from "../../modules/connections/hooks/use-connection-holders.js";
+import { catalogRowScope } from "../../modules/connections/hooks/use-grant-row-scope.js";
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -408,6 +409,14 @@ describe("an Agent's platform connection", () => {
     const line = byTestId(`catalog-connection-account-${DAM.id}`)!;
     expect(line.textContent).toMatch(/^Agents act as themselves on /);
     expect(line.className).not.toContain("text-warning-fg");
+  });
+
+  // TEST_SCENARIO: in the catalog where an Agent's Connections are chosen, the platform Connection's row takes no line from this Agent's grant, so it keeps the line that holds for every Agent and never says how this one acts; another Connection's row keeps what its grant says.
+  it("keeps how this Agent acts out of the catalog", () => {
+    const scope = catalogRowScope(() => ({ actsAsItself: false }))!;
+    expect(scope(DAM)).toBeUndefined();
+    expect(scope(SLACK)).toEqual({ actsAsItself: false });
+    expect(catalogRowScope(undefined)).toBeUndefined();
   });
 
   // TEST_SCENARIO: a viewer who is not the owner reads the line but gets no Access, since only the owner may change it.

@@ -95,6 +95,8 @@ vi.mock("../../modules/agents/api/queries.js", async (importOriginal) => {
 });
 
 const { queryClient } = await import("../../query-client.js");
+const { trpc } = await import("../../trpc.js");
+const { DAM_TEMPLATE_ID } = await import("api-server-api");
 const { useAgentConnectionGrants } =
   await import("../../modules/sandboxes/hooks/use-agent-connection-grants.js");
 
@@ -213,6 +215,28 @@ describe("a grant or a revoke", () => {
     await releaseNext(false);
     expect(server.granted).toEqual(["c-gh"]);
     expect([...grants.grantedIds]).toEqual(["c-gh"]);
+  });
+});
+
+describe("a grant of the platform Connection", () => {
+  // TEST_SCENARIO: the owner adds the platform Connection to an Agent. Before the server answers, the shown grant already carries the Agent's own scope, the one the server gives a new grant, so the row never says the Agent acts as its owner; a Connection of another kind added the same way carries none.
+  it("shows as the Agent's own from the first moment", async () => {
+    queryClient.setQueryData(trpc.connections.list.queryKey(), [
+      { id: "c-dam", templateId: DAM_TEMPLATE_ID },
+      { id: "c-lin", templateId: "linear" },
+    ] as never);
+    await render();
+    await settle();
+    act(() => grants.toggleGrant("c-dam", true));
+    act(() => grants.toggleGrant("c-lin", true));
+    await settle();
+    expect(server.release.length).toBeGreaterThan(0);
+    expect(grants.grants.get("c-dam")?.scope).toEqual({
+      kind: "platform",
+      reach: "own",
+    });
+    expect(grants.grants.has("c-lin")).toBe(true);
+    expect(grants.grants.get("c-lin")?.scope).toBeUndefined();
   });
 });
 
