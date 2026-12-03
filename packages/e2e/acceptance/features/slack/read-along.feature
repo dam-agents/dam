@@ -20,7 +20,7 @@ Feature: An agent reading along in a Slack channel
       And Ada has connected "helper" to the Slack channel "#launch"
       And Ben is in the Slack channel "#launch"
       When Ben posts "chatting amongst ourselves" in "#launch" without mentioning the bot
-      Then nobody answers Ben's message in "#launch" within one minute
+      Then nobody answers Ben's message in "#launch" within ten seconds
 
   Rule: Turning ambient mode on or off is confirmed privately and never announced in the channel
 

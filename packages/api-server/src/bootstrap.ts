@@ -763,12 +763,15 @@ export async function bootstrap() {
     );
   });
   let agentHint: (agentId: string, ownerSub: string) => void = () => {};
+  // UNIT_BOUNDARY_DESCRIPTION: each replica's Slack worker forgets the name it holds for an Agent that changed, so a rename shows in Slack at once whichever replica posts. The row feed tells every replica of a change as it lands; with custom resources, every replica's informer observes it.
+  let slackAgentChanged: (agentId: string | null) => void = () => {};
   const observe = ((kind: "add" | "update" | "delete", obj: KubeObject) => {
     outOfMemoryWatch(kind, obj);
     readyWatch(kind, obj);
     agentRemovalWatch(kind, obj);
     const agentId = obj.metadata?.name;
     const ownerSub = obj.metadata?.labels?.[LABEL_OWNER];
+    if (agentId && !readsRows(config.agentStore)) slackAgentChanged(agentId);
     if (agentId && ownerSub) agentHint(agentId, ownerSub);
   }) as (kind: "add" | "update" | "delete", obj: KubeObject) => void;
   const agentStateCache = readsRows(config.agentStore)
@@ -778,7 +781,10 @@ export async function bootstrap() {
         const feed = createAgentChangeFeed({
           source: postgresChangeSource(sql),
           snapshot: () => refresh(),
-          onChange: (id) => invalidate(id),
+          onChange: (id) => {
+            invalidate(id);
+            slackAgentChanged(id);
+          },
           log: (message, fields) =>
             getLogger().warn(fields ?? {}, `[agents] ${message}`),
         });
@@ -2345,6 +2351,8 @@ export async function bootstrap() {
         },
       })
     : undefined;
+  if (slackWorker)
+    slackAgentChanged = (agentId) => slackWorker.agentChanged(agentId);
 
   const resolveSlackWorkspace = createSlackWorkspaceProbe({
     listInstalledWorkspaces: async () => [

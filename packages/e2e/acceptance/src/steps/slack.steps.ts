@@ -191,14 +191,18 @@ for (const [phrase, ambient] of [
         `no notice in ${channel} that ${agent} was connected`,
         60_000,
       );
-      // UNIT_BOUNDARY_DESCRIPTION: a warm agent renamed for this example reaches Slack's own view of the conversation a moment later, so the Given waits until the conversation names it as the example does.
+      // UNIT_BOUNDARY_DESCRIPTION: a warm agent is renamed for each example, and Slack's view of the conversation names it by its new name at once, so the steps after this one see the agent as the example names it.
       await expect
         .poll(
           async () => {
             await command(world, owner, "who", channel);
             return slackOf(world).ack;
           },
-          { timeout: 60_000, intervals: [3_000] },
+          {
+            timeout: 5_000,
+            intervals: [500],
+            message: `Slack still names ${agent} by the name it had before this example`,
+          },
         )
         .toContain(world.nameOf(agent));
     },
@@ -499,11 +503,12 @@ Then(
 );
 
 Then(
-  "nobody answers {word}'s message in {string} within one minute",
+  "nobody answers {word}'s message in {string} within ten seconds",
   async ({ person, world }, persona: Persona, channel: string) => {
     const someone = await person(persona);
     const ts = slackOf(world).threads.get(`${persona}/${channel}`);
-    await new Promise((resolve) => setTimeout(resolve, 60_000));
+    // UNIT_BOUNDARY_DESCRIPTION: a message that reaches an agent reading along is answered in about two seconds, so ten seconds of silence shows that this one reached none.
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
     const answers = (await postsSinceWhen(someone, world)).filter(
       (r) =>
         (r.kind === "message" &&
