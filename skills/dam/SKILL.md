@@ -49,10 +49,12 @@ Before you rely on it, compare that with the CLI you have: see [Match this skill
 
 When you are a DAM agent yourself, and `DAM_SERVER` and `DAM_TOKEN` are set in your environment, the CLI is already set up: skip [Set up](#set-up).
 `dam` is on your PATH, built from the same commit as the server, and this skill came with it, so it matches the CLI.
-`DAM_TOKEN` is a placeholder that your machine's network gateway swaps for the user's real credential on the way out: it works, and it is not a secret you can see.
+`DAM_TOKEN` is a placeholder that your machine's network gateway swaps for a real credential on the way out: it works, and it is not a secret you can see.
 Never run `dam auth login` there.
 
-Every command acts as the user who owns you, yourself included: `dam run`, `dam session show --follow` and `dam ssh connect` work from inside an agent as they do from the user's machine.
+By default that credential is a key of your own, and every command acts as you, the agent: you can read your own settings, sessions and artifacts, and nothing else, and a command that changes something or reads another agent is refused.
+When a command you need is refused, tell the user what you could not do, and that they can let you act as them on your **Connections** page (the row of this install's own connection, **Change**, **As you**); never look for another credential.
+Once the user has done that, every command acts as the user who owns you, yourself included: `dam run`, `dam session show --follow` and `dam ssh connect` work from inside an agent as they do from the user's machine.
 To prompt yourself or another of the user's agents, use `dam run <agent> -p "<prompt>" --json`; a sleeping agent wakes for it.
 To run a command on another agent, use `dam ssh connect <agent> -- <command>`.
 You have no terminal, so `dam chat` and an interactive `dam ssh connect` shell are not for you ([Without a terminal](#without-a-terminal)).

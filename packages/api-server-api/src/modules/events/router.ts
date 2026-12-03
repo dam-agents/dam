@@ -1,12 +1,12 @@
 import {
-  readAgentProcedure,
+  readOwnerProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
 import { t } from "../../trpc.js";
 import { editorEmailOf } from "../agents/editor-email.js";
 
 export const eventsRouter = t.router({
-  owner: readAgentProcedure
+  owner: readOwnerProcedure
     .use(requireWildcardBinding)
     .subscription(({ ctx, signal }) =>
       ctx.liveEvents.ownerStream(

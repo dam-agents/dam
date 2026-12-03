@@ -5,6 +5,7 @@ import type { ChildInheritance } from "api-server-api";
 export interface InheritanceRepository {
   record(agentId: string, inheritance: ChildInheritance): Promise<void>;
   childrenMirroringConnections(parentAgentId: string): Promise<string[]>;
+  childrenTakingConnections(parentAgentId: string): Promise<string[]>;
   connectionsParentOf(agentId: string): Promise<string | null>;
   get(agentId: string): Promise<{
     parentAgentId: string;
@@ -37,6 +38,19 @@ export function createInheritanceRepository(db: Db): InheritanceRepository {
           and(
             eq(agentInheritance.parentAgentId, parentAgentId),
             eq(agentInheritance.connectionsFrom, "parent"),
+          ),
+        );
+      return rows.map((r) => r.agentId);
+    },
+
+    async childrenTakingConnections(parentAgentId) {
+      const rows = await db
+        .select({ agentId: agentInheritance.agentId })
+        .from(agentInheritance)
+        .where(
+          and(
+            eq(agentInheritance.parentAgentId, parentAgentId),
+            inArray(agentInheritance.connectionsFrom, ["parent", "subset"]),
           ),
         );
       return rows.map((r) => r.agentId);
