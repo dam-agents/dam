@@ -59,7 +59,12 @@ function fakeRuntime(opts: { refuses?: string; reason?: string } = {}): {
     hasSessionWork: () => false,
     toolCallsOpen: () => false,
     harnessBusy: () => false,
-    sessionFrames: () => ({ frames: [], truncated: false, partial: false }),
+    sessionFrames: () => ({
+      frames: [],
+      truncated: false,
+      partial: false,
+      needsHistory: false,
+    }),
     status: () => ({
       idle: true,
       backgroundWork: [],

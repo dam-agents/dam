@@ -1,7 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { rewriteAuthError } from "../../domain/mappers.js";
-import { tailStart } from "../../domain/replay-tail.js";
+import { historyTailStart, tailStart } from "../../domain/replay-tail.js";
+import {
+  dropInlineMedia,
+  droppedIn,
+  mayHoldInlineMedia,
+  mediaOfHistory,
+  restoreMedia,
+} from "../../domain/dropped-media.js";
 import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import { withPlatform } from "../../domain/platform-meta.js";
 import { continuesRun } from "../../domain/replay-merge.js";
@@ -12,6 +19,7 @@ interface LogEntry {
   line: string;
   bytes: number;
   binary: boolean;
+  dropped: boolean;
   filePos?: number;
 }
 
@@ -45,6 +53,14 @@ export type PageReplay = { ok: true; clip: ReplayClip } | { ok: false };
 export interface ReplayOpts {
   tail?: boolean;
   replayFor?: string;
+  history?: readonly string[];
+}
+
+export interface SessionFrames {
+  frames: string[];
+  truncated: boolean;
+  partial: boolean;
+  needsHistory: boolean;
 }
 
 export interface SessionTranscript {
@@ -60,12 +76,18 @@ export interface SessionTranscript {
     sessionId: string,
     opts?: ReplayOpts,
   ): ReplayClip;
+  catchUpNeedsHistory(
+    channel: ClientChannel,
+    sessionId: string,
+    opts?: { tail?: boolean },
+  ): boolean;
   replayPage(
     channel: ClientChannel,
     sessionId: string,
     cursor: string,
-    opts?: { replayFor?: string },
+    opts?: { replayFor?: string; history?: readonly string[] },
   ): PageReplay;
+  pageNeedsHistory(sessionId: string, cursor: string): boolean;
   advanceToTail(channel: ClientChannel, sessionId: string): void;
   continuesBefore(sessionId: string, before: string): void;
   historyStart(sessionId: string): string | null;
@@ -87,6 +109,10 @@ export interface SessionTranscript {
     truncated: boolean;
     partial: boolean;
   };
+  linesWithMedia(
+    sessionId: string,
+    opts?: { tail?: number; history?: readonly string[] },
+  ): SessionFrames;
   settle(sessionId: string): Promise<void> | null;
   servedFromFile(sessionId: string): boolean;
   fillSource(
@@ -134,29 +160,8 @@ function decodePageCursor(
   return { generation: text.slice(0, at), seq };
 }
 
-const INLINE_BINARY_RE = /"data"\s*:\s*"/;
-
-function withoutBinary(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutBinary);
-  if (typeof value !== "object" || value === null) return value;
-  const block = value as Record<string, unknown>;
-  if (
-    (block.type === "image" || block.type === "audio") &&
-    typeof block.data === "string"
-  ) {
-    return { type: "text", text: `[${block.type} not kept in history]` };
-  }
-  return Object.fromEntries(
-    Object.entries(block).map(([key, inner]) => [key, withoutBinary(inner)]),
-  );
-}
-
-function stripBinary(line: string): string {
-  try {
-    return JSON.stringify(withoutBinary(JSON.parse(line)));
-  } catch {
-    return line;
-  }
+function sha256Of(data: string): string {
+  return createHash("sha256").update(data).digest("hex");
 }
 
 function withPlatformMeta(
@@ -185,9 +190,15 @@ function withPlatformMeta(
  * reconnects receives only what it missed. Sequence numbers, the size cap,
  * eviction, and the clip accounting all stay inside. Over the cap, the
  * oldest entry still holding inline image or audio bytes first has each
- * replaced by a text placeholder, and whole entries are evicted only once
- * none is left, so one large paste cannot push the text history out; live
- * fan-out still carries the bytes. A fresh viewer that opts
+ * replaced by a reference — their hash and length — and whole entries are
+ * evicted only once none is left, so one large paste cannot push the text
+ * history out; live fan-out still carries the bytes. A replay or a read of
+ * the lines that reaches a referenced block takes its bytes from the
+ * harness's own history, which the caller reads from the session-history
+ * provider when catchUpNeedsHistory, pageNeedsHistory or linesWithMedia says
+ * it is needed, and passes in; with no such history, or none holding those
+ * bytes, the block shows as a text placeholder. lines keeps the references,
+ * for a caller that reads only text and ids. A fresh viewer that opts
  * into the tail gets only the newest replayTailEvents entries, moved back so
  * the cut never splits a run of one message's chunks or parts a tool call
  * from its updates, since the client would show half a sentence or drop the
@@ -280,7 +291,8 @@ export function createSessionTranscript(
       seq,
       line,
       bytes,
-      binary: INLINE_BINARY_RE.test(line),
+      binary: mayHoldInlineMedia(line),
+      dropped: false,
     };
     if (replayed && log.persist === "live") {
       const next = log.replayPositions[log.replayAt++];
@@ -302,7 +314,8 @@ export function createSessionTranscript(
       const heavy = log.entries.find((entry) => entry.binary);
       if (heavy) {
         heavy.binary = false;
-        heavy.line = stripBinary(heavy.line);
+        heavy.dropped = true;
+        heavy.line = dropInlineMedia(heavy.line, sha256Of);
         log.totalBytes += heavy.line.length - heavy.bytes;
         heavy.bytes = heavy.line.length;
         continue;
@@ -365,6 +378,55 @@ export function createSessionTranscript(
     return floor === null
       ? { clipped: log.truncated || log.spilled }
       : { clipped: true, older: cursorBefore(log, floor) };
+  }
+
+  function render(
+    entries: readonly LogEntry[],
+    history: readonly string[] | undefined,
+  ): string[] {
+    const lines = entries.map((entry) => entry.line);
+    if (!entries.some((entry) => entry.dropped)) return lines;
+    const media =
+      history === undefined
+        ? new Map<string, string>()
+        : mediaOfHistory(
+            history,
+            droppedIn(
+              entries.filter((entry) => entry.dropped).map((e) => e.line),
+            ),
+            sha256Of,
+          );
+    return entries.map((entry) =>
+      entry.dropped ? restoreMedia(entry.line, media) : entry.line,
+    );
+  }
+
+  function catchUpPending(
+    channel: ClientChannel,
+    log: SessionLog,
+    sessionId: string,
+    tail: boolean,
+  ): { current: number; pending: LogEntry[]; capped: boolean } {
+    const current = cursorFor(channel, sessionId);
+    let pending = log.entries.filter((entry) => entry.seq > current);
+    const start =
+      current === 0 && tail ? tailStart(pending, deps.replayTailEvents) : 0;
+    const capped = start > 0;
+    if (capped) pending = pending.slice(start);
+    return { current, pending, capped };
+  }
+
+  function pageOf(
+    log: SessionLog,
+    cursor: string,
+  ): { older: LogEntry[]; page: LogEntry[] } | null {
+    const decoded = decodePageCursor(cursor);
+    if (!decoded || decoded.generation !== log.generation) return null;
+    const older = log.entries.filter((entry) => entry.seq < decoded.seq);
+    return {
+      older,
+      page: older.slice(tailStart(older, deps.replayTailEvents)),
+    };
   }
 
   function cursorFor(channel: ClientChannel, sessionId: string): number {
@@ -430,27 +492,37 @@ export function createSessionTranscript(
         pendingSources.set(sessionId, { source, positions, older, epoch });
     },
 
+    catchUpNeedsHistory(channel, sessionId, opts) {
+      const log = sessionLogs.get(sessionId);
+      if (!log) return false;
+      return catchUpPending(
+        channel,
+        log,
+        sessionId,
+        opts?.tail ?? false,
+      ).pending.some((entry) => entry.dropped);
+    },
+
     catchUp(channel, sessionId, opts) {
       const log = sessionLogs.get(sessionId);
       if (!log) return { clipped: false };
-      const current = cursorFor(channel, sessionId);
-      let pending = log.entries.filter((entry) => entry.seq > current);
-      const start =
-        current === 0 && (opts?.tail ?? false)
-          ? tailStart(pending, deps.replayTailEvents)
-          : 0;
-      const capped = start > 0;
-      if (capped) pending = pending.slice(start);
+      const { current, pending, capped } = catchUpPending(
+        channel,
+        log,
+        sessionId,
+        opts?.tail ?? false,
+      );
+      const lines = render(pending, opts?.history);
       let lastSeq = current;
-      for (const entry of pending) {
-        if (!channel.isOpen()) break;
+      pending.forEach((entry, i) => {
+        if (!channel.isOpen()) return;
         channel.send(
-          withPlatformMeta(rewriteAuthError(entry.line), {
+          withPlatformMeta(rewriteAuthError(lines[i]!), {
             replayFor: opts?.replayFor,
           }),
         );
         lastSeq = entry.seq;
-      }
+      });
       if (lastSeq !== current) setCursor(channel, sessionId, lastSeq);
       if (current !== 0) return { clipped: false };
       if (capped) {
@@ -462,21 +534,24 @@ export function createSessionTranscript(
       return olderThanLog(sessionId, log);
     },
 
+    pageNeedsHistory(sessionId, cursor) {
+      const log = sessionLogs.get(sessionId);
+      const planned = log ? pageOf(log, cursor) : null;
+      return planned?.page.some((entry) => entry.dropped) ?? false;
+    },
+
     replayPage(channel, sessionId, cursor, opts) {
       const log = sessionLogs.get(sessionId);
-      const decoded = decodePageCursor(cursor);
-      if (!log || !decoded || decoded.generation !== log.generation) {
-        return { ok: false };
-      }
-      const older = log.entries.filter((entry) => entry.seq < decoded.seq);
-      const page = older.slice(tailStart(older, deps.replayTailEvents));
+      const planned = log ? pageOf(log, cursor) : null;
+      if (!log || !planned) return { ok: false };
+      const { older, page } = planned;
       const first = page[0];
       if (first === undefined)
         return { ok: true, clip: olderThanLog(sessionId, log) };
-      for (const entry of page) {
+      for (const line of render(page, opts?.history)) {
         if (!channel.isOpen()) break;
         channel.send(
-          withPlatformMeta(rewriteAuthError(entry.line), {
+          withPlatformMeta(rewriteAuthError(line), {
             replayFor: opts?.replayFor,
           }),
         );
@@ -556,6 +631,31 @@ export function createSessionTranscript(
         frames: log.entries.map((entry) => entry.line),
         truncated: log.truncated,
         partial: log.before !== null || log.spilled,
+      };
+    },
+
+    linesWithMedia(sessionId, opts) {
+      const log = sessionLogs.get(sessionId);
+      if (!log)
+        return {
+          frames: [],
+          truncated: false,
+          partial: false,
+          needsHistory: false,
+        };
+      const start =
+        opts?.tail === undefined
+          ? 0
+          : historyTailStart(
+              log.entries.map((entry) => entry.line),
+              opts.tail,
+            );
+      const entries = log.entries.slice(start);
+      return {
+        frames: render(entries, opts?.history),
+        truncated: log.truncated || start > 0,
+        partial: log.before !== null || log.spilled,
+        needsHistory: entries.some((entry) => entry.dropped),
       };
     },
 

@@ -96,6 +96,7 @@ export interface SessionBootstrapDeps {
   loadTimeoutMs: number;
   log(msg: string): void;
   historyProvider?: HistoryProvider;
+  mediaHistory?: (sessionId: string) => Promise<string[] | null>;
   historyPageFrames: number;
   onProviderServed(sessionId: string): void;
   harnessLoadOrphaned(sessionId: string): boolean;
@@ -164,6 +165,12 @@ export interface SessionBootstrapDeps {
  * of a log filled that way first replays the history before it.
  * fill runs the same cold fill for the runtime itself, with no client
  * waiting: it reports whether the transcript now holds the session.
+ * A load or a page whose replay reaches an image the transcript dropped
+ * over its cap first reads the harness's own history through mediaHistory,
+ * the image's session-history provider, and hands it over, so the image
+ * keeps its bytes; a load just filled hands over the lines it was filled
+ * from. With no provider, or one that fails, the replay goes on from the
+ * transcript alone.
  */
 const WRITTEN_WAIT_MS = 1_000;
 
@@ -256,6 +263,7 @@ export function createSessionBootstrap(
     loadToken?: string,
     olderSent = false,
     served: ServedHistory = { source: "memory", readMs: 0 },
+    history?: readonly string[],
   ): void {
     const metadata = deps.transcript.metadataOf(sessionId);
     if (!metadata.cached) {
@@ -269,6 +277,7 @@ export function createSessionBootstrap(
         clip = deps.transcript.catchUp(channel, sessionId, {
           tail,
           replayFor: loadToken,
+          ...(history && { history }),
         });
         if (olderSent) clip = { clipped: false };
         deps.engage(channel, sessionId);
@@ -298,6 +307,59 @@ export function createSessionBootstrap(
       ),
     });
     if (channel.isOpen()) channel.send(rewriteAuthError(response));
+  }
+
+  function withMediaHistory(
+    sessionId: string,
+    needed: boolean,
+    then: (history: readonly string[] | undefined) => void,
+  ): void {
+    if (!needed || !deps.mediaHistory) {
+      then(undefined);
+      return;
+    }
+    void deps
+      .mediaHistory(sessionId)
+      .catch(() => null)
+      .then((history) => then(history ?? undefined));
+  }
+
+  function loadFromLog(
+    channel: ClientChannel,
+    originalId: JsonRpcId,
+    sessionId: string,
+    tail: boolean,
+    loadToken: string | undefined,
+    olderSent = false,
+  ): void {
+    withMediaHistory(
+      sessionId,
+      deps.transcript.catchUpNeedsHistory(channel, sessionId, { tail }),
+      (history) => {
+        if (!channel.isOpen()) return;
+        if (!deps.transcript.metadataOf(sessionId).cached) {
+          park(sessionId, {
+            kind: "load",
+            channel,
+            originalId,
+            tail,
+            loadToken,
+          });
+          return;
+        }
+        respondFromLog(
+          "load",
+          channel,
+          originalId,
+          sessionId,
+          tail,
+          loadToken,
+          olderSent,
+          undefined,
+          history,
+        );
+      },
+    );
   }
 
   function withUnstoredData(sessionId: string, frame: unknown): unknown {
@@ -379,6 +441,7 @@ export function createSessionBootstrap(
           waiter.loadToken,
           false,
           history,
+          served,
         );
       }
     });
@@ -496,8 +559,7 @@ export function createSessionBootstrap(
         deps.transcript.replayLines(channel, older.lines, {
           replayFor: loadToken,
         });
-      respondFromLog(
-        "load",
+      loadFromLog(
         channel,
         originalId,
         sessionId,
@@ -588,14 +650,7 @@ export function createSessionBootstrap(
         return;
       }
       if (deps.transcript.metadataOf(sessionId).cached) {
-        respondFromLog(
-          "load",
-          channel,
-          originalId,
-          sessionId,
-          tail,
-          opts?.loadToken,
-        );
+        loadFromLog(channel, originalId, sessionId, tail, opts?.loadToken);
         return;
       }
       park(sessionId, {
@@ -623,16 +678,27 @@ export function createSessionBootstrap(
         );
         return;
       }
-      if (metadata.cached) {
-        const page = deps.transcript.replayPage(channel, sessionId, cursor, {
-          replayFor: opts?.loadToken,
-        });
-        if (page.ok) {
+      withMediaHistory(
+        sessionId,
+        metadata.cached && deps.transcript.pageNeedsHistory(sessionId, cursor),
+        (history) => {
+          if (!channel.isOpen()) return;
+          const current = deps.transcript.metadataOf(sessionId);
+          const page = current.cached
+            ? deps.transcript.replayPage(channel, sessionId, cursor, {
+                replayFor: opts?.loadToken,
+                ...(history && { history }),
+              })
+            : ({ ok: false } as const);
+          if (!current.cached || !page.ok) {
+            channel.send(expiredPage(originalId));
+            return;
+          }
           const response = JSON.stringify({
             jsonrpc: "2.0",
             id: originalId,
             result: withReplayMeta(
-              metadata.value,
+              current.value,
               page.clip,
               null,
               [],
@@ -644,11 +710,9 @@ export function createSessionBootstrap(
               deps.capabilities(),
             ),
           });
-          if (channel.isOpen()) channel.send(rewriteAuthError(response));
-          return;
-        }
-      }
-      if (channel.isOpen()) channel.send(expiredPage(originalId));
+          channel.send(rewriteAuthError(response));
+        },
+      );
     },
 
     fill(sessionId, done, adjustLines) {
