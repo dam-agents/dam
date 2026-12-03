@@ -597,7 +597,7 @@ export function createSlackOwnerRequests(deps: {
     }).catch(() => false);
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: the card's threads after a request joined it: each open addressed turn in the card's workspace names its thread on the card and records the request there, because any of them may have sent it, while a thread whose turn is not open keeps what it held. `added` says whether a thread is new to the card.
+  // UNIT_BOUNDARY_DESCRIPTION: the card's threads after a request joined it: each open addressed turn in the card's workspace names its thread on the card and records the request there, because any of them may have sent it, while a thread whose turn is not open keeps what it held. A request that comes again to a thread where a Stop ended it is no longer stopped there, because the person there started the work again. `added` says whether a thread is new to the card.
   function threadsWith(
     card: OwnerCard,
     turns: AddressedTurnThread[],
@@ -615,6 +615,8 @@ export function createSlackOwnerRequests(deps: {
         known.askers = [...new Set([...known.askers, ...turn.askers])];
         if (known.requestIds && !known.requestIds.includes(requestId))
           known.requestIds = [...known.requestIds, requestId];
+        if (known.stoppedIds?.includes(requestId))
+          known.stoppedIds = known.stoppedIds.filter((id) => id !== requestId);
         continue;
       }
       threads.push({
@@ -908,19 +910,18 @@ export function createSlackOwnerRequests(deps: {
     return view.decidedBy?.startsWith("system:") ? "system" : "app";
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: the threads that get a reply after an allow of one request: a turn card's threads whose line said that the agent went on without the step, that held the request, and where nobody pressed Stop after the request came. A request of a sub-agent or an Environment gets no reply, because a new try in the thread does not send it again.
+  // UNIT_BOUNDARY_DESCRIPTION: the threads that get a reply after an allow of one request: a turn card's threads whose line said that the agent went on without the step, that held the request, and where no Stop ended the request since it last came there. A request of a sub-agent or an Environment gets no reply, because a new try in the thread does not send it again.
   function lateAllowThreads(
     card: OwnerCard,
     view: Omit<OwnerRequestView, "agentName">,
   ): OwnerCardThread[] {
     if (card.kind !== "turn" || view.from !== null) return [];
-    const came = Date.parse(view.createdAt);
     return card.threads.filter(
       (t) =>
         t.lineTs !== null &&
         t.wentOnAt !== null &&
         threadHolds(t, view.id) &&
-        !(t.stoppedAt && Date.parse(t.stoppedAt) >= came),
+        !t.stoppedIds?.includes(view.id),
     );
   }
 
@@ -1829,7 +1830,7 @@ export function createSlackOwnerRequests(deps: {
       });
     },
 
-    // UNIT_BOUNDARY_DESCRIPTION: records that a person pressed Stop on the agent's turn in a thread, on each open turn card of the agent that names the thread, so a later allow of a request that came before the press posts no reply there: the person ended that work.
+    // UNIT_BOUNDARY_DESCRIPTION: records that a person pressed Stop on the agent's turn in a thread: on each open turn card of the agent that names the thread, every request the thread holds is stopped there, so a later allow of one posts no reply there, because the person ended that work. The approval of a request sent again keeps its first time, so the record names the requests, not the time of the press.
     async stopped(input: {
       agentId: string;
       ownerSub: string;
@@ -1845,7 +1846,12 @@ export function createSlackOwnerRequests(deps: {
         })) {
           const thread = card.threads.find((t) => sameThread(t, input));
           if (!thread) continue;
-          thread.stoppedAt = new Date().toISOString();
+          const held =
+            thread.requestIds ??
+            (await cards.items(card.id)).map((item) => item.requestId);
+          thread.stoppedIds = [
+            ...new Set([...(thread.stoppedIds ?? []), ...held]),
+          ];
           await cards.setThreads(card.id, card.threads);
         }
       });

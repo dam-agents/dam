@@ -101,8 +101,8 @@ The reply mentions the people who asked there, except the owner, and asks them t
 After an allow once it says by when, because the allow lasts for the hold window.
 It shows nothing of the request and promises nothing, because a new try that differs waits again.
 The app does not retry by itself, because it cannot tell which conversation sent the request.
-A thread where a person pressed Stop after the request came gets no reply.
-A request of a sub-agent or an Environment gets none, because a new try in the thread does not send it again.
+A request that Stop ended in a thread gets no reply there until it comes again.
+A request of a sub-agent or an Environment gets none, because a new try in the thread does not send it.
 One click posts at most one reply in a thread.
 A sweep on the channels leader repairs what a lost event missed, and closes cards that nothing waits on.
 Deleting an agent closes its cards; `/dam logout` closes the owner's cards in that workspace.

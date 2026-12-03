@@ -187,7 +187,7 @@ export interface OwnerRequestView {
 export type PromptOption =
   "allow_once" | "allow_always" | "reject_once" | "reject_always";
 
-// UNIT_BOUNDARY_DESCRIPTION: a Slack thread a turn card holds requests from: where it is and its Slack permalink, who started the turn, the people whose messages the turn carried, the requests that came while its turn was open, the line the app posted there, when a person pressed "Don't wait" or Stop there, and when the line last said that the agent went on without the step. A thread stored before the record named its requests has no `requestIds` and holds every request of its card.
+// UNIT_BOUNDARY_DESCRIPTION: a Slack thread a turn card holds requests from: where it is and its Slack permalink, who started the turn, the people whose messages the turn carried, the requests that came while its turn was open, the line the app posted there, when a person pressed "Don't wait" there, the requests a Stop there ended and that did not come there again since, and when the line last said that the agent went on without the step. A thread stored before the record named its requests has no `requestIds` and holds every request of its card.
 export interface OwnerCardThread {
   channelId: string;
   threadTs: string;
@@ -199,7 +199,7 @@ export interface OwnerCardThread {
   requestIds?: string[];
   lineTs: string | null;
   releasedAt: string | null;
-  stoppedAt?: string;
+  stoppedIds?: string[];
   wentOnAt: string | null;
 }
 
