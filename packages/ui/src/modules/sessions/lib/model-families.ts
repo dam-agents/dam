@@ -77,6 +77,11 @@ export const MODEL_FAMILIES: readonly ModelFamily[] = [
     versionless: true,
   },
   {
+    name: "Inkling",
+    token: "inkling",
+    sizes: ["small"],
+  },
+  {
     name: "Bob",
     token: "bob",
     sizes: [],
