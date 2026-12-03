@@ -138,6 +138,20 @@ export const signedInProcedure = gated({ who: "person" }).use(
   },
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: an act the owner makes in their own name, such as accepting the Terms of Use: a person signed in or with a key of their own makes it, and an Agent's own key is refused, because a call made with it is the Agent's call. */
+export const ownerActProcedure = gated({ who: "owner" }).use(
+  ({ ctx, next }) => {
+    if (ctx.user.actingAgent !== undefined) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "An agent's own key cannot do this: only its owner does it, in their own name.",
+      });
+    }
+    return next();
+  },
+);
+
 /* UNIT_BOUNDARY_DESCRIPTION: a procedure that is not about Agents and asks nothing of the caller but a valid sign-in or key: the Terms, the usage note, the operator status, and the test hooks an install mounts only for its own end-to-end suite. */
 export const anyoneProcedure = gated({ who: "anyone" });
 

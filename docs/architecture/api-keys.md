@@ -1,6 +1,6 @@
 # API keys
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 An **API key** is a long-lived credential for a caller with no browser session: the `dam` CLI in a pipeline, a cron job, a Satellite's worker.
 A key acts for its owner and carries what it may do.
@@ -36,8 +36,10 @@ A key that manages Agents or serves Satellites reaches every Agent, because that
 An **Agent's API key** belongs to one Agent, and a call made with it is that Agent's call.
 Only the platform issues one, as the derived credential of the Agent's grant of the DAM Connection ([grant-scopes](grant-scopes.md#the-dam-connection)).
 It holds entries the platform writes, so each action can have its own reach.
-Its one entry reads its own Agent.
-Admission refuses every call made with such a key, so the entry opens nothing yet.
+Its one entry reads its own Agent, so it changes nothing.
+Admission lets such a key reach the API and the routes to one Agent.
+Every other address, such as a sign-in flow, an upload or a report, decides by its owner alone, so admission refuses the key there.
+An act in the owner's own name, such as accepting the Terms of Use, is refused to it.
 No person states entries: what an Agent's key may do follows its grant.
 
 ### Gates
@@ -72,6 +74,7 @@ A key that belongs to the deleted Agent is revoked with it.
 - A key never makes or revokes a key, and never acts as an operator or an [Agent Editor](agent-editors.md).
 - A wider reach for one action never widens another action.
 - Only the platform issues an Agent's key and writes its entries.
+- An Agent's key reaches only addresses that answer it by a declared rule or by asking whether it operates the Agent.
 - A procedure never sees more Agents than the entries that cover its need reach.
 - A revoked key loses its open streams at their next re-check.
 - A key never covers an Agent created after the one it named was deleted.

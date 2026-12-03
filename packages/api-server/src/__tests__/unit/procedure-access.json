@@ -295,10 +295,10 @@
   "templates.get": "agents: read",
   "templates.harnesses": "agents: read",
   "templates.list": "agents: read",
-  "terms.accept": "anyone",
+  "terms.accept": "the owner, not an agent's key",
   "terms.current": "anyone",
   "terms.latestAcceptance": "anyone",
-  "usage.entryPointChosen": "anyone",
+  "usage.entryPointChosen": "the owner, not an agent's key",
   "webSearch.setRule": "agents: manage, every agent; on one agent, editors with egressRules",
   "webSearch.state": "agents: read; on one agent, editors with view"
 }

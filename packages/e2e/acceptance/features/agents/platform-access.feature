@@ -1,6 +1,6 @@
 Feature: An agent on the platform
   Every agent holds the platform's own connection, and calls the platform through it with a key of its own.
-  With that key the agent acts as itself, and the platform lets an agent do nothing as itself.
+  With that key the agent acts as itself: it sees itself on the platform, and changes nothing.
 
   Rule: An agent holds the platform's connection as itself from the start
 
@@ -14,13 +14,17 @@ Feature: An agent on the platform
       When Ada looks at the connections of "helper"
       Then "helper" holds the platform's connection as itself
 
-  Rule: The platform refuses every call an agent makes as itself
+  Rule: An agent sees itself on the platform, and no other agent
 
-    Example: helper cannot see the agents, not even itself
-      Given Ada has a running agent called "helper" that answers with the agents it sees on the platform
+    Example: helper sees itself and not scratch
+      Given Ada has an agent called "scratch"
+      And Ada has a running agent called "helper" that answers with the agents it sees on the platform
       When Ada sends "Which agents do you see?" to "helper"
-      Then the platform refuses "helper"
-      And Ada sees "helper" answer without "helper"
+      Then the platform answers "helper"
+      And Ada sees "helper" answer with the name of "helper"
+      And Ada sees "helper" answer without the name of "scratch"
+
+  Rule: An agent changes nothing on the platform as itself
 
     Example: helper cannot delete scratch
       Given Ada has an agent called "scratch"
