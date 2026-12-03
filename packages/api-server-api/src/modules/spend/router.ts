@@ -5,7 +5,8 @@ import {
   checkAgentBinding,
   manageAgentsProcedure,
   operatorProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
 } from "../../auth-procedures.js";
 import {
   spendBreakdownInputSchema,
@@ -25,7 +26,7 @@ function limitTarget(scope: SpendLimitScope) {
 }
 
 export const spendRouter = t.router({
-  daily: readAgentProcedure
+  daily: readBoundAgentProcedure
     .input(spendDailyInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -33,7 +34,7 @@ export const spendRouter = t.router({
       return ctx.spend.daily(input);
     }),
 
-  breakdown: readAgentProcedure
+  breakdown: readBoundAgentProcedure
     .input(spendBreakdownInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -41,7 +42,7 @@ export const spendRouter = t.router({
       return ctx.spend.breakdown(input);
     }),
 
-  sessions: readAgentProcedure
+  sessions: readBoundAgentProcedure
     .input(spendSessionsInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -49,7 +50,7 @@ export const spendRouter = t.router({
       return ctx.spend.sessions(input);
     }),
 
-  subAgents: readAgentProcedure
+  subAgents: readBoundAgentProcedure
     .input(spendSubAgentsInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -57,7 +58,7 @@ export const spendRouter = t.router({
       return ctx.spend.subAgents(input);
     }),
 
-  turns: readAgentProcedure
+  turns: readBoundAgentProcedure
     .input(spendTurnsInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -65,7 +66,7 @@ export const spendRouter = t.router({
       return ctx.spend.turns(input);
     }),
 
-  calls: readAgentProcedure
+  calls: readBoundAgentProcedure
     .input(spendCallsInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {
@@ -73,9 +74,9 @@ export const spendRouter = t.router({
       return ctx.spend.calls(input);
     }),
 
-  metering: readAgentProcedure.query(({ ctx }) => ctx.spend.metering()),
+  metering: readBoundAgentProcedure.query(({ ctx }) => ctx.spend.metering()),
 
-  status: readAgentProcedure
+  status: readOwnerProcedure
     .input(spendStatusInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
     .query(({ ctx, input }) => {
@@ -83,7 +84,7 @@ export const spendRouter = t.router({
       return ctx.spend.status(input);
     }),
 
-  stopped: readAgentProcedure.query(({ ctx }) => ctx.spend.stopped()),
+  stopped: readBoundAgentProcedure.query(({ ctx }) => ctx.spend.stopped()),
 
   setLimit: manageAgentsProcedure
     .input(spendSetLimitInputSchema)

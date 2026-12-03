@@ -82,6 +82,7 @@ import {
 } from "./modules/agents/infrastructure/labels.js";
 import {
   childrenMirroringConnections,
+  childrenTakingConnections,
   connectionsParentOf,
   inheritanceCleanup,
   nearestOwnEgress,
@@ -445,6 +446,9 @@ import {
   createConnectionNames,
   createGrantedConnectionTemplates,
   createPricedConnections,
+  damKeyPortOf,
+  listAgentIdsWithDerivedCredentials,
+  listConnectionsDerivedForAgent,
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolCallLabels,
@@ -453,10 +457,10 @@ import {
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
-import { damKeyPortFor } from "./modules/connections/domain/dam-connection.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
+import { grantPlatformDefaults } from "./modules/connections/sagas/platform-default-grants.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
 import { composeFeaturesForOwner } from "./modules/features/index.js";
 import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
@@ -1365,19 +1369,13 @@ export async function bootstrap() {
     },
   });
   const damKeyFor = (ownerId: string) =>
-    damKeyPortFor(
-      apiKeysModule.createService({ ownerSub: ownerId, surface: "platform" }),
-      {
-        activeKeyIds: apiKeysModule.activeKeyIds,
-        ledger: apiKeysModule.keyLedger(ownerId),
-      },
-      config.brand.name,
-    );
+    damKeyPortOf(apiKeysModule, ownerId, config.brand.name);
   const connectionsServiceFor = (ownerId: string) =>
     composeConnectionsForOwner({
       ownerId,
       db,
       mirroredChildren: childrenMirroringConnections(db),
+      connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       templates: connectionsBoot.templates,
       oauthEngine: connectionsBoot.oauthEngine,
@@ -2846,6 +2844,18 @@ export async function bootstrap() {
       cleanup: createConnectionGrantsCleanupHook(db),
     },
     {
+      name: "connection-derived-credentials",
+      listAgentIds: listAgentIdsWithDerivedCredentials(db),
+      cleanup: async (agentId) => {
+        const held = await listConnectionsDerivedForAgent(db)(agentId);
+        const byOwner = new Map<string, string[]>();
+        for (const { owner, connectionId } of held)
+          byOwner.set(owner, [...(byOwner.get(owner) ?? []), connectionId]);
+        for (const [owner, ids] of byOwner)
+          await connectionsServiceFor(owner).forgetAgentDerived(agentId, ids);
+      },
+    },
+    {
       name: "satellite-grants",
       listAgentIds: () => satellitesBoot.listAgentIds(),
       cleanup: satellitesBoot.onAgentDeleted,
@@ -3036,6 +3046,11 @@ export async function bootstrap() {
         );
       });
     });
+  await periodicJobs.register("platform-default-grants", 60 * 60_000, () =>
+    grantPlatformDefaults(() => agentsRepo.list(), connectionsServiceFor).then(
+      () => undefined,
+    ),
+  );
   await periodicJobs.register(
     "agent-legacy-disabled-cleanup",
     10 * 60_000,

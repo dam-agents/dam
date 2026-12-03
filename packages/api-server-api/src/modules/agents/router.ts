@@ -6,7 +6,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
   signedInProcedure,
 } from "../../auth-procedures.js";
 import {
@@ -48,7 +48,7 @@ async function updated(ctx: ApiContext, patch: AgentUpdateInput) {
 }
 
 export const agentsRouter = t.router({
-  list: readAgentProcedure
+  list: readBoundAgentProcedure
     .input(agentListInputSchema)
     .query(async ({ ctx, input }) => {
       const [listed, targets] = await Promise.all([
@@ -71,13 +71,13 @@ export const agentsRouter = t.router({
         );
     }),
 
-  runtimeFleet: readAgentProcedure.query(({ ctx }) =>
+  runtimeFleet: readBoundAgentProcedure.query(({ ctx }) =>
     ctx.agents.runtimeFleet(
       ctx.user.agentIds === "*" ? undefined : ctx.user.agentIds,
     ),
   ),
 
-  get: readAgentProcedure
+  get: readBoundAgentProcedure
     .input(agentGetInputSchema)
     .query(async ({ ctx, input }) => {
       checkAgentBinding(ctx, input.id);
@@ -121,7 +121,7 @@ export const agentsRouter = t.router({
         .exhaustive();
     }),
 
-  backgroundWork: readAgentProcedure
+  backgroundWork: readBoundAgentProcedure
     .input(agentBackgroundWorkInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.id)))
     .query(async ({ ctx, input }) => {

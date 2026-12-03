@@ -5,7 +5,8 @@ import {
   checkAgentBinding,
   operateAgentsProcedure,
   requireWildcardBinding,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
   serveSatellitesProcedure,
 } from "../../auth-procedures.js";
 import {
@@ -26,9 +27,9 @@ import {
 } from "./schemas.js";
 
 export const satellitesRouter = t.router({
-  list: readAgentProcedure.query(({ ctx }) => ctx.satellites.list()),
+  list: readOwnerProcedure.query(({ ctx }) => ctx.satellites.list()),
 
-  jobs: readAgentProcedure
+  jobs: readBoundAgentProcedure
     .input(satelliteNameSchema)
     .query(({ ctx, input }) => ctx.satellites.listJobs(input)),
 

@@ -4,7 +4,8 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
 import {
@@ -23,7 +24,7 @@ function environmentTarget(environmentId: string): AgentTarget {
 }
 
 export const environmentsRouter = t.router({
-  list: readAgentProcedure
+  list: readBoundAgentProcedure
     .input(environmentListInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.owningAgentId)))
     .query(({ ctx, input }) => {
@@ -31,11 +32,11 @@ export const environmentsRouter = t.router({
       return ctx.environments.list(input.owningAgentId);
     }),
 
-  listAll: readAgentProcedure
+  listAll: readOwnerProcedure
     .use(requireWildcardBinding)
     .query(({ ctx }) => ctx.environments.listAll()),
 
-  agentMembers: readAgentProcedure
+  agentMembers: readOwnerProcedure
     .use(requireWildcardBinding)
     .input(environmentListInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.owningAgentId)))
@@ -72,7 +73,7 @@ export const environmentsRouter = t.router({
     ),
 
   // UNIT_BOUNDARY_DESCRIPTION: names the Agent an id a person typed into a list stands for, before they save it. An id is unguessable, so its holder already knew it; the answer says no more than the Public Agent Page does for the same id.
-  lookupAgent: readAgentProcedure
+  lookupAgent: readOwnerProcedure
     .use(requireWildcardBinding)
     .input(environmentAgentLookupInputSchema)
     .query(({ ctx, input }) => ctx.environments.lookupAgent(input.agentId)),

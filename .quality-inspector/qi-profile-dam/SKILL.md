@@ -67,7 +67,11 @@ Builds published before these accounts were added have only `qa-owner`; there an
   *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack* while the install leaves that a switch.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
-- **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from the Connections page, where it is offered like any other connection and its pane has no field to fill.
+- **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
+  On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
+  On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour once the owner chose that; the owner changes it in the dialog *How <agent> acts on <brand>* (subtitle *<connection>*, choices *As itself* and *As you*), opened from the *Change* button on that row, whatever `mcp-tool-approval` says.
+  The dialog has two cards, *Acts as itself on <brand>* (a key of the agent's own that reads only itself, named in the security log) and *Acts as you on <brand>* in the danger tone; choosing the owner again on an agent that acts as itself says its own key is revoked on save; *Save* stays disabled until the choice changes.
+  An agent that acts as itself does not raise the "can act as you" warnings on its Connections, People or channel binding.
 - **Home** — what changed since the user last looked; agents, usage, spend.
 - **Tool-call approval** — an agent's call of an MCP connection's tool whose rule for that agent is *Ask* (the rules are set per agent in the *Tool access* dialog, see the Slack Account below).
   A tool set to *Allow* passes at once, with no card; a tool set to *Block* is refused at once, and the agent's reply says the tool is blocked for this agent on that connection.

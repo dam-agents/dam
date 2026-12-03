@@ -47,7 +47,7 @@ The token is tried against the cluster when it is saved.
 
 ### Platform preset: this install itself
 
-The **DAM Connection** lets an agent drive this install as its owner, through the `dam` CLI in its image ([cli](cli.md#agent-skill)).
+The **DAM Connection** lets an agent call this install, through the `dam` CLI in its image ([cli](cli.md#agent-skill)).
 Each owner has at most one, and the catalog offers it to everyone.
 The platform mints its credential, an **owner API key** the owner sees in Settings, and the owner fills in nothing.
 The key carries every scope a person's own key can, but no satellite scope and never the operator role.
@@ -58,8 +58,12 @@ The agent dials the api-server's own Service name, and its gateway takes the req
 So the route needs no public address and works on every install.
 No other Connection may name that host.
 A grant also delivers the `dam` skill as files, so only an agent that holds the Connection reads it.
-Granting it lets the agent act as its owner, and so does anyone who can drive that agent.
-The agent the [assistant](assistant.md) creates holds this Connection from the start.
+
+Every Agent with a harness holds this Connection **as itself**.
+Its grant carries a scope, so its gateway sends a key of the Agent's own, not the owner's ([grant-scopes](grant-scopes.md#the-platform-connection)).
+Such an Agent reads itself and changes nothing.
+The owner may let one Agent act **as its owner** instead, and then anyone who can drive that agent acts as the owner too.
+The agent the [assistant](assistant.md) creates acts as its owner from the start.
 
 ### App preset: IBM LiteLLM proxy
 
@@ -123,6 +127,7 @@ It sets no env, so the agent holds no placeholder for it ([connections](connecti
 
 - No preset puts a real credential into the machine; the agent holds placeholders only.
 - A DAM Connection's key is revoked when the Connection is deleted.
+- An Agent acts as its owner on this install only where the owner chose it, or as the assistant's agent.
 - The deployment's shared CurveBender key reaches only the inference paths.
 - A storage key pair is proven by use before it replaces a working one.
 - A cluster CA configures the gateway only and never reaches the agent.
@@ -130,6 +135,7 @@ It sets no env, so the agent holds no placeholder for it ([connections](connecti
 ## Related
 
 - [connections](connections.md): templates, grants, Contributions and addressing.
+- [grant-scopes](grant-scopes.md): how an Agent holds the platform's Connection as itself.
 - [github-connections](github-connections.md): the GitHub presets.
 - [credential-gateway](credential-gateway.md): header injection, request signing and the chain to the install's own Service.
 - [harness-config](harness-config.md): the model catalog and the Model Router.

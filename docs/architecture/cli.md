@@ -123,8 +123,8 @@ A command that shares a connection or a chat with others warns who can now use w
 
 Every Agent image puts `dam` on the path, with no configuration of its own.
 The install's own Connection ([connection-presets](connection-presets.md)) sets the server and a placeholder token for an Agent that holds it, and adds the `dam` skill.
-The Agent's gateway swaps the placeholder for a real owner API key on the wire, so the key never reaches the Agent.
-The WebSocket doors also send the bearer as a header, where the gateway swaps it, so they act as the owner too.
+The Agent's gateway swaps the placeholder for a real API key on the wire, the Agent's own or its owner's ([grant-scopes](grant-scopes.md#the-platform-connection)).
+The WebSocket doors also send the bearer as a header, where the gateway swaps it, so they carry the same key.
 
 An agent reaches an install only through the CLI, never through the API directly.
 A task the CLI cannot do is a gap in its parity with the web UI, closed in the CLI.
