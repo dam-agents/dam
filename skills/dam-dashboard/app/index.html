@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAM dashboard</title>
+<style>
+  /* ---- shared design system: every tab uses these classes only ---- */
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --fg:#1b1f24; --mut:#667085; --line:#e4e7ec;
+          --acc:#3b5bdb; --accfg:#fff; --ok:#1a7f4b; --okbg:#e6f6ee; --warn:#b54708; --warnbg:#fff4e5; --err:#c0392b; --errbg:#fdecea; --chip:#eef1f6;
+          --r:10px; --gap:8px; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171c; --card:#1c2027; --fg:#e6e9ee; --mut:#98a2b3;
+          --line:#2b313b; --acc:#7c93f5; --accfg:#10131a; --ok:#4cc38a; --okbg:#1c3a2c; --warn:#f2b266; --warnbg:#2c2418; --err:#ff8a7a; --errbg:#3a1f1c; --chip:#262c36; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 16px 16px 100px; }
+  a { color:var(--acc); }
+  /* header + tabs */
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  .sub { color:var(--mut); font-size:12px; margin-top:1px; min-height:17px; }
+  .hbtns { display:flex; gap:8px; align-items:center; }
+  .live { width:8px; height:8px; border-radius:50%; background:var(--line); flex:none; cursor:help; }
+  .live.on { background:var(--ok); box-shadow:0 0 0 3px var(--okbg); }
+  .live.flash { animation: lvflash .9s ease-out; }
+  @keyframes lvflash { from { box-shadow:0 0 0 7px var(--okbg); } to { box-shadow:0 0 0 3px var(--okbg); } }
+  .tabs { display:flex; gap:2px; margin:12px 0 14px; border-bottom:1px solid var(--line); overflow-x:auto; }
+  .tab { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; padding:8px 12px; font-weight:600; color:var(--mut); white-space:nowrap; height:auto; }
+  .tab:hover:not(:disabled) { border-color:transparent; color:var(--fg); }
+  .tab.on { color:var(--fg); border-bottom-color:var(--acc); }
+  .cnt { display:inline-block; min-width:20px; padding:0 6px; margin-left:4px; border-radius:99px; background:var(--chip); color:var(--mut); font-size:12px; text-align:center; }
+  .cnt:empty { display:none; }
+  .cnt.hot { background:var(--acc); color:var(--accfg); }
+  /* controls */
+  button { font:inherit; font-size:13px; cursor:pointer; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:8px; padding:0 12px; height:32px; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:disabled { opacity:.5; cursor:default; }
+  button.primary, a.btn { background:var(--acc); color:var(--accfg); border:1px solid var(--acc); font-weight:600; }
+  button.primary { padding:0 18px; height:36px; }
+  button.primary.confirm, button.conf { background:var(--warn); border-color:var(--warn); color:#fff; }
+  button.danger { color:var(--err); } button.primary.danger { background:var(--err); border-color:var(--err); color:#fff; }
+  button.link { border:0; background:none; color:var(--acc); padding:0 4px; height:auto; }
+  a.btn { display:inline-flex; align-items:center; height:32px; text-decoration:none; border-radius:8px; padding:0 12px; white-space:nowrap; font-size:13px; }
+  a.btn.ghost { background:none; color:var(--acc); font-weight:500; }
+  input, select { font:inherit; font-size:13px; height:32px; padding:0 8px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--card); flex:none; }
+  .seg button { border:0; border-radius:0; background:none; padding:0 11px; height:30px; color:var(--mut); }
+  .seg button + button { border-left:1px solid var(--line); }
+  .seg button.on { background:var(--acc); color:var(--accfg); font-weight:600; }
+  .lang button { font-size:12px; font-weight:600; letter-spacing:.04em; padding:0 9px; }
+  .toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 12px; color:var(--mut); font-size:13px; }
+  .toolbar .grow { flex:1; }
+  /* tiles */
+  .stats { display:grid; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:var(--gap); margin:0 0 14px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:8px 12px; }
+  .stat b { font-size:20px; display:block; line-height:1.15; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--mut); font-size:12px; }
+  .stat.hot b { color:var(--acc); } .stat.warn b { color:var(--warn); }
+  /* cards: one look for every list item; .act = needs you (accent stripe) */
+  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:10px 14px; margin:0 0 var(--gap); }
+  .card.act { border-left:3px solid var(--acc); }
+  .card.r-low { border-left:3px solid var(--ok); } .card.r-medium { border-left:3px solid var(--warn); } .card.r-high { border-left:3px solid var(--err); }
+  .card.dim { padding:7px 14px; }
+  .card.flush { padding:0; overflow:hidden; }
+  .card-h { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .card-h .grow { flex:1; min-width:0; }
+  .card-h b { font-size:14px; }
+  .grp-h { display:flex; justify-content:space-between; align-items:center; padding:8px 14px; border-bottom:1px solid var(--line); font-weight:600; }
+  .row { display:flex; gap:10px; padding:9px 14px; border-top:1px solid var(--line); align-items:flex-start; }
+  .grp-h + .row { border-top:0; }
+  .row input[type=checkbox] { margin-top:3px; width:16px; height:16px; accent-color:var(--acc); flex:none; }
+  .body { flex:1; min-width:0; }
+  .title { font-weight:600; }
+  .acts { display:flex; gap:6px; flex:none; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+  /* chips */
+  .chip { display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:500; padding:1px 8px; border-radius:99px; background:var(--chip); color:var(--mut); white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
+  .chip.ok { background:var(--okbg); color:var(--ok); } .chip.warn { background:var(--warnbg); color:var(--warn); } .chip.err { background:var(--errbg); color:var(--err); }
+  .chip.solid { color:#fff; font-weight:600; }
+  .chip.solid.ok { background:var(--ok); } .chip.solid.warn { background:var(--warn); } .chip.solid.err { background:var(--err); }
+  .chip.kit { background:#e7ecff; color:#3b5bdb; font-weight:600; } .chip.skill { background:var(--okbg); color:var(--ok); font-weight:600; }
+  @media (prefers-color-scheme: dark) { .chip.kit { background:#242d52; color:#a5b4fc; } }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:6px; }
+  /* text */
+  .meta { color:var(--mut); font-size:12px; }
+  .meta.warn, .warn { color:var(--warn); }
+  .note { color:var(--mut); font-size:12px; margin:4px 0; }
+  .lbl, .section > h3, .grp { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); font-weight:600; margin:0 0 6px; }
+  .section { margin-top:20px; }
+  .grp { margin:16px 0 6px; }
+  .info-i { cursor:help; color:var(--mut); font-weight:400; text-transform:none; letter-spacing:0; margin-left:4px; }
+  details { margin-top:6px; } summary { cursor:pointer; color:var(--acc); font-size:13px; }
+  pre { white-space:pre-wrap; word-break:break-word; background:var(--chip); padding:8px 10px; border-radius:8px; font-size:12px; max-height:240px; overflow:auto; margin:6px 0; }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; word-break:break-all; }
+  /* tables */
+  table.tbl { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; }
+  table.tbl th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); font-weight:600; padding:7px 10px; }
+  table.tbl td { padding:6px 10px; border-top:1px solid var(--line); vertical-align:top; }
+  table.tbl .r { text-align:right; font-variant-numeric:tabular-nums; }
+  @media (max-width:640px) { table.tbl .hide-s { display:none; } }
+  /* states */
+  .banner { margin:0 0 12px; padding:8px 12px; border-radius:8px; background:var(--warnbg); color:var(--warn); display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; font-size:13px; }
+  .banner.err { background:var(--errbg); color:var(--err); }
+  .banner.run { background:var(--chip); color:var(--acc); }
+  .banner input { flex:1; min-width:220px; }
+  .empty { text-align:center; padding:40px 10px; color:var(--mut); font-size:15px; }
+  .spin { display:inline-block; animation: sp 1s linear infinite; } @keyframes sp { to { transform:rotate(360deg); } }
+  .res { margin-top:4px; font-size:12px; }
+  a.lnk { font-size:12px; color:var(--acc); text-decoration:none; margin-left:6px; white-space:nowrap; } a.lnk:hover { text-decoration:underline; }
+  .res.done { color:var(--ok); } .res.waiting { color:var(--warn); } .res.failed { color:var(--err); } .res.run { color:var(--acc); }
+  .hist { font-size:12px; margin:3px 0; } .hist time { color:var(--mut); }
+  .bar { position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:10px 16px; }
+  .bar > div { max-width:880px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  /* sessions tab: expandable card with the agent's answer, its form and the reply box */
+  .scard { cursor:pointer; } .scard.open { cursor:default; }
+  .scard .sx { font-size:15px; width:24px; color:var(--mut); }
+  .kconv { margin-top:6px; } .kconv > .meta { margin-top:2px; } .kconv .sdet { cursor:auto; }
+  .sdet { margin-top:10px; padding-top:10px; border-top:1px solid var(--line); cursor:auto; }
+  .sd-text { max-height:50vh; overflow:auto; font-size:13px; line-height:1.5; }
+  .sd-text p, .sf-t p { margin:0 0 8px; } .sd-text ul, .sd-text ol { margin:0 0 8px; padding-left:20px; }
+  .sd-text code, .sf code { background:var(--chip); padding:0 4px; border-radius:4px; font-size:12px; }
+  .md-h { font-weight:700; font-size:14px; margin:10px 0 4px; } .md-q { border-left:3px solid var(--line); padding-left:8px; color:var(--mut); }
+  table.md-t { margin:0 0 8px; } hr { border:0; border-top:1px solid var(--line); margin:8px 0; }
+  .sf { margin-top:10px; padding:10px 12px; border:1px solid var(--acc); border-radius:var(--r); background:var(--bg); }
+  .sf-col { display:flex; flex-direction:column; gap:8px; } .sf-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .sf-card { display:flex; flex-direction:column; gap:8px; }
+  .sf-t .md-h:first-child { margin-top:0; }
+  .sf-f { display:flex; flex-direction:column; gap:4px; } .sf-l { font-weight:600; font-size:13px; }
+  .sf-f textarea, .sd-reply textarea { font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); resize:vertical; width:100%; }
+  .sf-opts { display:flex; gap:6px; flex-wrap:wrap; }
+  .sf-opt { height:auto; min-height:32px; padding:4px 12px; text-align:left; border-radius:8px; }
+  .sf-opt.on { border-color:var(--acc); background:var(--acc); color:var(--accfg); font-weight:600; }
+  .sf-cb { display:flex; gap:8px; align-items:flex-start; font-size:13px; } .sf-cb input { width:16px; height:16px; margin-top:2px; accent-color:var(--acc); }
+  .sf-call { padding:6px 10px; border-radius:8px; background:var(--chip); font-size:13px; }
+  .sf-call.ok { background:var(--okbg); color:var(--ok); } .sf-call.warn { background:var(--warnbg); color:var(--warn); } .sf-call.err { background:var(--errbg); color:var(--err); }
+  .sd-qr { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  .sd-qr button { height:auto; min-height:32px; padding:4px 12px; text-align:left; }
+  .sd-reply { display:flex; gap:8px; align-items:flex-end; margin-top:10px; } .sd-reply textarea { flex:1; min-height:36px; }
+  .sd-sent { margin-top:10px; font-size:13px; color:var(--acc); } .sd-sent.sent { color:var(--ok); } .sd-sent.failed { color:var(--err); }
+/*RUNTIME_CSS*/
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1 data-i18n="title">DAM dashboard</h1><div class="sub" id="sub">Loading…</div></div>
+    <div class="hbtns">
+      <span class="live" id="live"></span>
+      <button id="refresh" data-a="refresh">↻</button>
+      <span class="seg lang" role="group" aria-label="Jazyk / Language"><button data-lang="en" title="English">EN</button><button data-lang="cs" title="Čeština">CS</button></span>
+    </div>
+  </header>
+  <nav class="tabs">
+    <button class="tab" data-tab="updates"><span data-i18n="tab.updates">Updates</span> <span class="cnt" id="cnt-updates"></span></button>
+    <button class="tab" data-tab="sessions"><span data-i18n="tab.sessions">Waiting for you</span> <span class="cnt" id="cnt-sessions"></span></button>
+    <button class="tab" data-tab="runtime"><span data-i18n="tab.runtime">Agent runtime</span> <span class="cnt" id="cnt-runtime"></span></button>
+    <button class="tab" data-tab="approvals"><span data-i18n="tab.approvals">Approvals</span> <span class="cnt" id="cnt-approvals"></span></button>
+    <button class="tab" data-tab="search"><span data-i18n="tab.search">Search</span> <span class="cnt" id="cnt-search"></span></button>
+  </nav>
+  <div id="app"></div>
+  <div id="sessapp" hidden></div>
+  <div id="rtapp" hidden></div>
+  <div id="apapp" hidden></div>
+  <div id="srapp" hidden></div>
+</main>
+<div class="bar" id="bar" hidden><div>
+  <div id="barinfo"></div>
+  <button class="primary" id="applybtn" data-a="apply">Update</button>
+</div></div>
+
+<script>
+/*I18N_JS*/
+const SNAPSHOT = /*SNAPSHOT*/null;
+const SNAP_S = /*SNAPSHOT_SESSIONS*/null;
+let S = SNAPSHOT, live = false, loadErr = null, loading = true;
+let sel = new Set((SNAPSHOT && SNAPSHOT.selected) || []);
+let dirty = false, saveTimer = null, confirmTimer = null, confirming = false, pollTimer = null, actionErr = null;
+const openSet = new Set();
+const TABS = ['updates', 'sessions', 'runtime', 'approvals', 'search'];
+let tab = (PREFS && TABS.includes(PREFS.tab)) ? PREFS.tab : 'updates';
+try { const t = localStorage.getItem('dashboard-tab'); if (TABS.includes(t)) tab = t; } catch (e) {}
+let SS = SNAP_S, sLive = false, sLoading = true, sErr = null, sPoll = null, sMsg = null, editBase = false, baseDraft = '';
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDate = iso => iso ? new Date(iso).toLocaleDateString(LOC(), {day:'numeric', month:'numeric'}) : '';
+const fmtTime = iso => iso ? new Date(iso).toLocaleString(LOC(), {day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+function ago(iso) {
+  if (!iso) return t('ago.never');
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (m < 1) return t('ago.now');
+  if (m < 60) return t('ago.min', {n: m});
+  const h = Math.round(m / 60);
+  return h < 24 ? t('ago.hour', {n: h}) : fmtTime(iso);
+}
+// a session's one-line summary in the page's language: the model writes it in English plus translations
+const summaryOf = e => (LANG !== 'en' && e.summaries && e.summaries[LANG]) || (e.auto ? srv(e.summary || '') : (e.summary || ''));
+const errMsg = r => (r.json && r.json.error) ? srv(r.json.error) : t('err.http', {n: r.status});
+
+// language + last tab: kept on the server (/prefs) so they survive new artifact versions and other browsers
+let prefsTouched = false;
+function savePrefs(p) {
+  prefsTouched = true;
+  try { if (p.lang) localStorage.setItem('dashboard-lang', p.lang); if (p.tab) localStorage.setItem('dashboard-tab', p.tab); } catch (e) {}
+  if (typeof platform !== 'undefined') api('POST', '/prefs', p).catch(() => {});
+}
+async function loadPrefs() {
+  if (typeof platform === 'undefined') return;
+  try {
+    const {status, json} = await api('GET', '/prefs');
+    if (status !== 200 || !json || prefsTouched) return;
+    let ch = false;
+    if (LANGS.includes(json.lang) && json.lang !== LANG) { LANG = json.lang; ch = true; }
+    if (TABS.includes(json.tab) && json.tab !== tab) { tab = json.tab; ch = true; if (tab === 'approvals') AP.load(); if (tab === 'search') SR.load(); }
+    try { localStorage.setItem('dashboard-lang', LANG); localStorage.setItem('dashboard-tab', tab); } catch (e) {}
+    if (ch) { applyStatic(); render(); }
+  } catch (e) {}
+}
+function setLang(l) {
+  if (!LANGS.includes(l)) return;
+  LANG = l;
+  savePrefs({lang: l});
+  applyStatic();
+  render();
+}
+function applyStatic() {
+  document.documentElement.lang = LANG;
+  document.title = t('title');
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-lang]').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
+}
+document.addEventListener('click', ev => { const b = ev.target.closest('[data-lang]'); if (b) setLang(b.dataset.lang); });
+const busy = () => !!S && (S.collect.status === 'running' || S.apply.status === 'running');
+
+async function api(method, path, body) {
+  const r = await platform.request({method, path, body: body === undefined ? undefined : JSON.stringify(body)});
+  let json = null; try { json = JSON.parse(r.body); } catch (e) {}
+  return {status: r.status, json};
+}
+
+async function load() {
+  if (typeof platform === 'undefined') { loading = false; loadErr = 'offline'; render(); return; }
+  try {
+    const {status, json} = await api('GET', '/state');
+    if (status === 200) {
+      S = json; live = true; loadErr = null;
+      if (!dirty) sel = new Set(S.selected);
+    } else { loadErr = 'HTTP ' + status; live = false; }
+  } catch (e) {
+    live = false; loadErr = e.reason === 'app-not-listening' ? 'down' : (e.reason || e.message || 'error');
+  }
+  loading = false;
+  render();
+  clearTimeout(pollTimer);
+  if (live && busy()) pollTimer = setTimeout(load, 1500);
+}
+
+function saveSelection() {
+  dirty = true; clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try { await api('POST', '/selection', {selected: [...sel]}); } catch (e) {}
+    dirty = false;
+  }, 400);
+}
+
+const isLocked = it => busy() || ['queued', 'running'].includes(((S.results || {})[it.id] || {}).status);
+const bulkable = it => !(it.type === 'kit' && it.state === 'pending');
+
+function setSel(pred) {
+  sel = new Set(S.items.filter(it => !isLocked(it) && pred(it)).map(i => i.id));
+  saveSelection(); render();
+}
+
+document.addEventListener('click', async ev => {
+  const el = ev.target.closest('[data-a]'); if (!el) return;
+  const a = el.dataset.a;
+  actionErr = null;
+  if (a === 'all') setSel(bulkable);
+  else if (a === 'skills') setSel(i => i.type === 'skill');
+  else if (a === 'kits') setSel(i => i.type === 'kit' && bulkable(i));
+  else if (a === 'none') setSel(() => false);
+  else if (a === 'agent') { const ids = S.items.filter(i => i.agentId === el.dataset.id && !isLocked(i)).map(i => i.id);
+    const all = ids.every(i => sel.has(i)); ids.forEach(i => all ? sel.delete(i) : sel.add(i)); saveSelection(); render(); }
+  else if (a === 'retry') { loading = true; render(); load(); }
+  else if (a === 'refresh') {
+    try { const r = await api('POST', '/refresh'); if (r.status >= 400) actionErr = errMsg(r); } catch (e) { actionErr = t('err.noServer'); }
+    load();
+  } else if (a === 'apply') {
+    if (!confirming) { confirming = true; render(); clearTimeout(confirmTimer); confirmTimer = setTimeout(() => { confirming = false; render(); }, 5000); return; }
+    confirming = false; clearTimeout(confirmTimer);
+    try { clearTimeout(saveTimer); const r = await api('POST', '/apply', {ids: [...sel]}); if (r.status >= 400) actionErr = errMsg(r); } catch (e) { actionErr = t('err.noServer'); }
+    dirty = false; load();
+  }
+});
+document.addEventListener('change', ev => {
+  const cb = ev.target.closest('input[data-id]'); if (!cb) return;
+  cb.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
+  saveSelection(); render();
+});
+document.addEventListener('toggle', ev => {
+  const d = ev.target; if (d.tagName === 'DETAILS' && d.dataset.k) d.open ? openSet.add(d.dataset.k) : openSet.delete(d.dataset.k);
+}, true);
+window.addEventListener('focus', () => { if (!dirty) load(); });
+
+function resultHtml(it) {
+  const r = (S.results || {})[it.id]; if (!r) return '';
+  const m = {queued: ['run', t('res.queued')], running: ['run', t('res.running')], done: ['done', t('res.done')],
+             waiting: ['waiting', t('res.waiting')], failed: ['failed', t('res.failed')]}[r.status] || ['run', esc(r.status)];
+  const long = r.message && r.status !== 'failed';
+  return `<div class="res ${m[0]}" ${long ? `title="${esc(srv(r.message))}"` : ''}>${m[1]}${r.message && !long ? ' – ' + esc(srv(r.message)) : ''}</div>`;
+}
+
+function itemLink(it) {   // kit: the session the update asks its questions in; skill: the agent's Settings › Skills
+  let b = null; try { b = webBase(); } catch (e) {}
+  if (!b) return '';
+  const a = encodeURIComponent(it.agentId), r = (S.results || {})[it.id] || {};
+  let url, lbl;
+  if (it.type === 'skill') { url = `${b}/sandboxes/${a}/skills`; lbl = t('u.lnkSkills'); }
+  else {
+    const sid = r.sessionId || (it.state === 'pending' ? it.sessionId : null);
+    if (sid) { url = `${b}/chat/${a}/${encodeURIComponent(sid)}`; lbl = t('u.lnkSession'); }
+    else if (it.state === 'pending' || r.status === 'waiting') { url = `${b}/chat/${a}`; lbl = t('u.lnkChat'); }
+    else return '';
+  }
+  return ` <a class="lnk" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(lbl)}</a>`;
+}
+
+function itemHtml(it) {
+  const locked = isLocked(it) || !live;
+  const checked = sel.has(it.id) ? 'checked' : '';
+  let title, meta = '', extra = '';
+  if (it.type === 'kit') {
+    title = `<span class="chip kit">kit</span> <span class="title">${esc(it.name)}</span> <span class="meta">${esc(it.versionFrom)} → ${esc(it.versionTo)}</span>`;
+    if (it.state === 'pending') title += ` <span class="chip warn">${esc(t('u.kitPending', {date: fmtDate(it.pendingSince), behind: it.behindLatest ? t('u.behind') : ''}))}</span>`;
+    if (it.changelog || it.compareUrl) {
+      const k = 'cl:' + it.id;
+      extra = `<details data-k="${esc(k)}" ${openSet.has(k) ? 'open' : ''}><summary>${esc(t('u.changes'))}</summary>${it.changelog ? `<pre>${esc(it.changelog)}</pre>` : ''}${it.compareUrl ? `<a href="${esc(it.compareUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('u.compare'))}</a>` : ''}</details>`;
+    }
+  } else {
+    title = `<span class="chip skill">skill</span> <span class="title">${esc(it.name)}</span> <span class="meta">· ${esc(t('u.skillNewer', {src: it.sourceName}))}</span>`;
+  }
+  const cid = 'cb-' + it.id.replace(/[^a-z0-9]/gi, '_');
+  return `<div class="row"><input type="checkbox" id="${cid}" data-id="${esc(it.id)}" ${checked} ${locked ? 'disabled' : ''}><div class="body"><label for="${cid}" style="cursor:pointer;display:block" ${it.type === 'kit' ? `title="${esc(t('u.kitAsk'))}"` : ''}>${title}${itemLink(it)}${meta}</label>${resultHtml(it)}${it.type === 'kit' ? kConvHtml(it) : ''}${extra}</div></div>`;
+}
+
+function renderUpdates() {
+  const app = document.getElementById('app'), sub = document.getElementById('sub');
+  const bar = document.getElementById('bar'), btn = document.getElementById('applybtn');
+  document.getElementById('refresh').disabled = !live || busy();
+  if (!S) {
+    sub.textContent = '';
+    app.innerHTML = loading ? `<div class="empty">${esc(t('loading.wake'))}</div>`
+      : `<div class="banner err"><span>${esc(loadErr === 'down' ? t('err.down') : t('err.load', {e: loadErr}))}${esc(t('err.askStart'))}</span><button data-a="retry">${esc(t('btn.retry'))}</button></div>`;
+    bar.hidden = true; return;
+  }
+  const c = S.collect || {}, ap = S.apply || {};
+  sub.innerHTML = c.status === 'running' ? `<span class="spin">↻</span> ${esc(t('u.checking'))}`
+    : esc(t('u.checked', {ago: ago(S.generatedAt), n: S.agentsTotal})) + (live ? '' : t('snapshot'));
+  let h = '';
+  if (!live) h += `<div class="banner"><span>${esc(loading ? t('conn.connecting') : t('conn.snapshot'))}</span>${loading ? '' : `<button data-a="retry">${esc(t('btn.retry'))}</button>`}</div>`;
+  if (actionErr) h += `<div class="banner err"><span>${esc(actionErr)}</span></div>`;
+  if (c.status === 'failed') h += `<div class="banner err"><span>${esc(t('last.failed', {e: c.error}))}</span></div>`;
+  if (ap.status === 'running') h += `<div class="banner run"><span><span class="spin">↻</span> ${esc(t('u.applying'))}</span></div>`;
+
+  const items = S.items, kits = items.filter(i => i.type === 'kit').length, skills = items.length - kits;
+  h += `<div class="stats"><div class="stat ${kits ? 'hot' : ''}"><b>${kits}</b><span>${esc(tn('u.stat.kits', kits))}</span></div><div class="stat ${skills ? 'hot' : ''}"><b>${skills}</b><span>${esc(tn('u.stat.skills', skills))}</span></div></div>`;
+  if (!items.length) {
+    h += `<div class="empty">${esc(t('u.allDone'))}</div>`;
+  } else {
+    const dis = !live || busy() ? 'disabled' : '';
+    h += `<div class="toolbar" title="${esc(t('u.sel.hint'))}">${esc(t('u.select'))} <span class="seg">${['all', 'kits', 'skills', 'none'].map(k => `<button data-a="${k}" ${dis}>${esc(t('u.sel.' + k))}</button>`).join('')}</span></div>`;
+    const byAgent = {};
+    items.forEach(i => (byAgent[i.agentId] = byAgent[i.agentId] || {name: i.agentName, list: []}).list.push(i));
+    for (const [id, g] of Object.entries(byAgent)) {
+      h += `<section class="card flush"><div class="grp-h"><span>${esc(g.name)}</span><button class="link" data-a="agent" data-id="${esc(id)}" ${dis}>${esc(t('u.selAgent'))}</button></div>${g.list.map(itemHtml).join('')}</section>`;
+    }
+  }
+  if ((S.notes || []).length) { const k = 'notes'; h += `<div class="section"><details data-k="${k}" ${openSet.has(k) ? 'open' : ''}><summary>${esc(t('u.notes'))} (${S.notes.length})</summary>${S.notes.map(n => `<div class="note">${esc(srv(n))}</div>`).join('')}</details></div>`; }
+  if ((S.history || []).length) {
+    const recent = Date.now() - new Date(S.history[0].at) < 15 * 60000, k = 'hist';
+    h += `<div class="section"><details data-k="${k}" ${(recent || openSet.has(k)) ? 'open' : ''}><summary>${esc(t('u.history', {n: S.history.length}))}</summary>${S.history.slice(0, 30).map(x =>
+      `<div class="hist"><time>${esc(fmtTime(x.at))}</time> ${x.status === 'done' ? '✓' : x.status === 'waiting' ? '💬' : '✗'} ${esc(x.label)} – ${esc(srv(x.message))}</div>`).join('')}</details></div>`;
+  }
+  sKeepFocus(() => { app.innerHTML = h; });
+
+  const n = [...sel].filter(id => items.some(i => i.id === id)).length;
+  bar.hidden = !items.length;
+  const nk = items.filter(i => sel.has(i.id) && i.type === 'kit').length;
+  document.getElementById('barinfo').innerHTML = n ? t('bar.selected', {n, nk, ns: n - nk}) : `<span style="color:var(--mut)">${esc(t('bar.hint'))}</span>`;
+  btn.disabled = !live || busy() || !n;
+  btn.classList.toggle('confirm', confirming);
+  btn.textContent = confirming ? t('bar.confirm') : t('bar.apply');
+}
+
+// ------------------------------------------------------------ sessions tab ----
+function detectBase() {
+  try { const ao = location.ancestorOrigins; if (ao && ao.length) { const o = ao[ao.length - 1]; if (/^https?:\/\//.test(o)) return o; } } catch (e) {}
+  try { if (document.referrer) { const u = new URL(document.referrer); if (/^https?:$/.test(u.protocol)) return u.origin; } } catch (e) {}
+  return null;
+}
+const autoBase = detectBase();
+const webBase = () => (SS && SS.settings && SS.settings.webBase) || autoBase;
+const sessUrl = e => { const b = webBase(); return b ? `${b}/chat/${encodeURIComponent(e.agentId)}/${encodeURIComponent(e.sessionId)}` : null; };
+const sBusy = () => !!SS && !!SS.collect && SS.collect.status === 'running';
+const questions = () => ((SS && SS.sessions) || []).filter(x => x.verdict === 'question' && !x.dismissed);
+const openQs = () => questions().filter(x => !sAnswered(x));
+
+async function loadSessions() {
+  if (typeof platform === 'undefined') { sLoading = false; sErr = 'offline'; render(); return; }
+  try {
+    const {status, json} = await api('GET', '/sessions');
+    if (status === 200) { SS = json; sLive = true; sErr = null; }
+    else { sLive = false; sErr = status === 403 ? 'forbidden' : 'HTTP ' + status; }
+  } catch (e) { sLive = false; sErr = e.reason === 'app-not-listening' ? 'down' : (e.reason || e.message || 'error'); }
+  sLoading = false;
+  render();
+  clearTimeout(sPoll);
+  if (sLive && sBusy()) sPoll = setTimeout(loadSessions, 2000);
+  sdSchedule();
+}
+
+function sRowHtml(e, info) {
+  const url = sessUrl(e), open = sOpen.has(e.key), ans = sAnswered(e);
+  const link = url ? `<a class="btn ${info || open ? 'ghost' : ''}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(t('s.openChat'))}">${esc(t('s.open'))}</a>` : '';
+  const hide = !sLive ? '' : e.dismissed ? `<button class="link" data-a="sundismiss" data-key="${esc(e.key)}">${esc(t('s.restore'))}</button>`
+                                         : info ? '' : `<button class="link" data-a="sdismiss" data-key="${esc(e.key)}">${esc(t('s.hide'))}</button>`;
+  const what = esc(summaryOf(e));
+  const st = e.reply ? `<span class="chip ${e.reply.status === 'failed' ? 'err' : e.reply.status === 'sent' ? 'ok' : ''}">${esc(e.reply.status === 'sending' ? t('s.chipSending') : e.reply.status === 'sent' ? (e.running ? t('s.chipWorking') : t('s.chipSent')) : t('s.chipFail'))}</span>` : '';
+  const form = e.form && !ans ? `<span class="chip kit" title="${esc(t('s.formHint'))}">${esc(t('s.chipForm'))}</span>` : '';
+  return `<div class="card scard ${info || ans ? 'dim' : 'act'}${open ? ' open' : ''}" data-sopen="${esc(e.key)}" title="${esc(open ? '' : t('s.expand'))}"><div class="card-h"><div class="grow">
+    <span class="title">${esc(e.agentName)}</span> <span class="meta">· ${esc(srv(e.title))} · ${esc(ago(e.updatedAt))}${e.dismissed ? ' · ' + esc(t('s.hidden')) : ''}</span> ${form}${st}
+    <div ${info || ans ? 'class="meta"' : 'style="margin-top:3px"'}>${what}</div></div>
+    <div class="acts">${link}${hide}<button class="link sx" data-a="stoggle" data-key="${esc(e.key)}" aria-expanded="${open}" title="${esc(open ? t('s.collapse') : t('s.expand'))}">${open ? '▾' : '▸'}</button></div></div>
+    ${open ? sDetailHtml(e) : ''}</div>`;
+}
+
+function renderSessions() {
+  const el = document.getElementById('sessapp'), sub = document.getElementById('sub'), btn = document.getElementById('refresh');
+  btn.disabled = !sLive || sBusy();
+  if (!SS) {
+    sub.textContent = '';
+    el.innerHTML = sLoading ? `<div class="empty">${esc(t('loading.wake'))}</div>`
+      : `<div class="banner err"><span>${esc(sErr === 'forbidden' ? t('err.owner') : sErr === 'down' ? t('err.down') : t('err.load', {e: sErr}))}${esc(t('err.askStart'))}</span><button data-a="sretry">${esc(t('btn.retry'))}</button></div>`;
+    return;
+  }
+  const all = SS.sessions || [], q = questions(), nq = openQs().length;
+  const rest = all.filter(x => !(x.verdict === 'question' && !x.dismissed) && x.verdict !== null);
+  const pend = all.filter(x => x.verdict === null).length;
+  sub.innerHTML = sBusy() ? `<span class="spin">↻</span> ${esc(t('s.reading'))}`
+    : esc(t('s.checked', {ago: ago(SS.generatedAt), n: SS.windowDays})) + (sLive ? '' : t('snapshot'));
+  let h = '';
+  if (!sLive) h += `<div class="banner"><span>${esc(sLoading ? t('conn.connecting') : t('conn.snapshotS'))}</span>${sLoading ? '' : `<button data-a="sretry">${esc(t('btn.retry'))}</button>`}</div>`;
+  if (actionErr) h += `<div class="banner err"><span>${esc(actionErr)}</span></div>`;
+  if (SS.collect && SS.collect.status === 'failed') h += `<div class="banner err"><span>${esc(t('last.failed', {e: SS.collect.error}))}</span></div>`;
+  if (sLive && (!webBase() || editBase)) {
+    h += `<div class="banner"><span>${esc(webBase() ? t('s.baseKnown') : t('s.baseUnknown'))}</span><input id="baseinput" placeholder="https://…" value="${esc(baseDraft || (SS.settings && SS.settings.webBase) || '')}"><button data-a="savebase">${esc(t('btn.save'))}</button>${editBase ? `<button class="link" data-a="cancelbase">${esc(t('btn.cancel'))}</button>` : ''}</div>`;
+  }
+  h += `<div class="stats"><div class="stat ${nq ? 'hot' : ''}"><b>${nq}</b><span>${esc(t('s.stat.q'))}</span></div><div class="stat"><b>${rest.length}</b><span>${esc(t('s.stat.info'))}</span></div><div class="stat"><b>${pend}</b><span>${esc(t('s.stat.pend'))}</span></div></div>`;
+  if (pend && sLive) h += `<div class="toolbar" title="${esc(t('s.evalHourly'))}"><button data-a="evalnow">${esc(t('s.evalNow'))}</button>${sMsg ? `<span>${esc(t(sMsg))}</span>` : ''}</div>`;
+  const weekAgo = Date.now() - 7 * 86400000;
+  const fresh = q.filter(e => new Date(e.updatedAt) >= weekAgo), stale = q.filter(e => new Date(e.updatedAt) < weekAgo);
+  if (!q.length) h += `<div class="empty">${all.length || !sLoading ? esc(t('s.none')) : ''}</div>`;
+  else if (fresh.length) h += fresh.map(e => sRowHtml(e, false)).join('');
+  if (stale.length) {
+    const k = 'stale';
+    h += `<div class="section"><details data-k="${k}" ${openSet.has(k) || !fresh.length ? 'open' : ''}><summary>${esc(t('s.stale', {n: stale.length}))}</summary><div style="margin-top:8px">${stale.map(e => sRowHtml(e, false)).join('')}</div></details></div>`;
+  }
+  if (rest.length) {
+    const k = 'rest';
+    h += `<div class="section"><details data-k="${k}" ${openSet.has(k) ? 'open' : ''}><summary>${esc(t('s.rest', {n: rest.length}))}</summary><div style="margin-top:8px">${rest.map(e => sRowHtml(e, true)).join('')}</div></details></div>`;
+  }
+  if (webBase() && !editBase) h += `<div class="note" style="margin-top:20px">${esc(t('s.linksTo', {base: webBase()}))}${SS.settings && SS.settings.webBase ? '' : esc(t('s.auto'))}${sLive ? ` · <button class="link" data-a="editbase">${esc(t('s.change'))}</button>` : ''}</div>`;
+  sKeepFocus(() => { el.innerHTML = h; });
+}
+
+/*SESSIONS_JS*/
+
+/*RUNTIME_JS*/
+
+/*APPROVALS_JS*/
+
+/*SEARCH_JS*/
+
+function renderTabs() {
+  const n = ((S && S.items) || []).length, m = openQs().length;
+  const u = document.getElementById('cnt-updates'), s2 = document.getElementById('cnt-sessions');
+  u.textContent = S ? n : ''; u.classList.toggle('hot', n > 0);
+  s2.textContent = SS ? m : ''; s2.classList.toggle('hot', m > 0);
+  const rc = RT.count(); document.getElementById('cnt-runtime').textContent = rc === null ? '' : rc;
+  const ac = AP.count(), ae = document.getElementById('cnt-approvals'); ae.textContent = ac === null ? '' : ac; ae.classList.toggle('hot', ac > 0);
+  const qc = SR.count(); document.getElementById('cnt-search').textContent = qc === null ? '' : qc;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+}
+
+function render() {
+  const upd = tab === 'updates', ses = tab === 'sessions', btn = document.getElementById('refresh');
+  renderTabs();
+  document.getElementById('app').hidden = !upd;
+  document.getElementById('sessapp').hidden = !ses;
+  document.getElementById('rtapp').hidden = tab !== 'runtime';
+  const apr = tab === 'approvals';
+  document.getElementById('apapp').hidden = !apr;
+  const srch = tab === 'search';
+  document.getElementById('srapp').hidden = !srch;
+  btn.dataset.a = upd ? 'refresh' : ses ? 'srefresh' : apr ? 'arefresh' : srch ? 'qrefresh' : 'rrefresh';
+  btn.textContent = t('btn.refresh');
+  if (upd) renderUpdates();
+  else if (ses) { document.getElementById('bar').hidden = true; renderSessions(); }
+  else if (apr) { document.getElementById('bar').hidden = true; btn.disabled = AP.busy();
+    document.getElementById('sub').innerHTML = AP.sub(); AP.render(); }
+  else if (srch) { document.getElementById('bar').hidden = true; btn.disabled = SR.busy();
+    document.getElementById('sub').innerHTML = SR.sub(); SR.render(); }
+  else { document.getElementById('bar').hidden = true; btn.disabled = RT.busy();
+    document.getElementById('sub').innerHTML = RT.sub(); RT.render(); }
+}
+
+document.addEventListener('click', async ev => {
+  const t = ev.target.closest('[data-tab]');
+  if (t) { tab = t.dataset.tab; savePrefs({tab}); actionErr = null; render(); if (tab === 'approvals') AP.load(); if (tab === 'search') SR.load(); return; }
+  const el = ev.target.closest('[data-a]'); if (!el) return;
+  const a = el.dataset.a;
+  const post = async (path, body) => { actionErr = null; try { const r = await api('POST', path, body); if (r.status >= 400) actionErr = errMsg(r); return r; } catch (e) { actionErr = t('err.noServer'); } };
+  if (a === 'srefresh') { await post('/sessions/refresh'); loadSessions(); }
+  else if (a === 'sretry') { sLoading = true; render(); loadSessions(); }
+  else if (a === 'sdismiss' || a === 'sundismiss') { await post(a === 'sdismiss' ? '/sessions/dismiss' : '/sessions/undismiss', {key: el.dataset.key}); loadSessions(); }
+  else if (a === 'editbase') { editBase = true; baseDraft = ''; render(); }
+  else if (a === 'cancelbase') { editBase = false; baseDraft = ''; render(); }
+  else if (a === 'savebase') {
+    const v = (document.getElementById('baseinput') || {}).value || '';
+    const r = await post('/sessions/settings', {webBase: v});
+    if (r && r.status < 400) { editBase = false; baseDraft = ''; }
+    loadSessions();
+  } else if (a === 'evalnow') {
+    try {
+      platform.sendPrompt(t('s.evalPrompt'), {newSession: true});
+      sMsg = 's.evalSent';
+    } catch (e) { sMsg = 's.evalFail'; }
+    render();
+  }
+});
+document.addEventListener('input', ev => { if (ev.target.id === 'baseinput') baseDraft = ev.target.value; });
+window.addEventListener('focus', () => { if (!editBase && !(document.activeElement && document.activeElement.dataset && document.activeElement.dataset.draft !== undefined)) loadSessions(); });
+
+// live: the server follows the DAM event stream (live.py); the page asks it every few seconds what changed
+// (GET /live = mtimes of the state files, cheap) and reloads only the parts that did
+let LV = null, lvTimer = null;
+const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' || (a.dataset && a.dataset.draft !== undefined)); };
+function renderLive(flash) {
+  const el = document.getElementById('live'); if (!el) return;
+  const on = !!(LV && LV.connected);
+  el.classList.toggle('on', on);
+  el.title = on ? t('live.on', {ago: ago(LV.lastEventAt || LV.since)}) : LV ? t('live.off') : t('live.none');
+  if (flash && on) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+}
+async function liveTick() {
+  clearTimeout(lvTimer);
+  if (typeof platform === 'undefined') return;
+  let next = 4000;
+  if (document.visibilityState === 'visible') {
+    try {
+      const {status, json} = await api('GET', '/live');
+      if (status === 200 && json && json.rev) {
+        const old = LV && LV.rev, rev = json.rev, ch = k => !!old && rev[k] !== old[k];
+        const any = ['u', 's', 'rt', 'ap', 'sr'].some(ch);
+        if (ch('u') && !busy()) load();
+        if (ch('s')) { if (editBase || typing()) rev.s = old.s; else loadSessions(); }  // not while typing: next tick
+        if (ch('rt') && !RT.busy()) RT.load();
+        if (ch('ap')) AP.load();
+        if (ch('sr') && !SR.busy()) SR.load();
+        LV = json; renderLive(any);
+      } else { LV = null; renderLive(); next = 15000; }
+    } catch (e) { LV = null; renderLive(); next = 15000; }
+  } else next = 15000;
+  lvTimer = setTimeout(liveTick, next);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') liveTick(); });
+
+applyStatic();
+render();
+loadPrefs();
+liveTick();
+load();
+loadSessions();
+RT.load();
+AP.load();
+SR.load();
+</script>
+</body>
+</html>
