@@ -28,8 +28,8 @@ const onAgent = (agentId: string | undefined | null): ResolvedTarget | null =>
  * Agent Permission check. Some procedures name only a schedule, an Egress
  * Rule, an Environment, an artifact or approvals, so the Agent is read from
  * that record without any owner scope; an artifact acts on the Agent that
- * published it, and one a person uploaded with no Agent has no target. Records given together must all belong to one
- * Agent. An approval also needs the permission of what it lets through: a
+ * published it, and one a person uploaded with no Agent has no target.
+ * Records given together must all belong to one Agent. An approval also needs the permission of what it lets through: a
  * harness tool call needs `sessions`; network access, a web search, a
  * proposed rule and a call of an MCP Connection's tool need `egressRules`. A spend limit question has no target, because continuing it
  * raises the owner's own spending. Null when a record is gone, records span
