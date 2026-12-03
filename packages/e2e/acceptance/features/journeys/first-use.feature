@@ -2,10 +2,11 @@
 Feature: First use
   A new owner meets a first agent, gets an answer, and tidies up.
 
-  # @wip: the agent made in one click from the Generalist card gets no grant
-  # of the owner's model provider, which agents made through the API get,
-  # so its chat takes no message (found by this journey on #6740).
-  @wip
+  # @skip: the Generalist card makes an agent on the default image, with a
+  # real harness, and the suite's accounts hold only a dummy model provider
+  # key, so the agent cannot answer here: the journey would boot a whole
+  # machine to fail (#7070).
+  @skip
   Scenario: Jo meets a first agent
     Given Jo has a model provider connected
     When Jo signs in

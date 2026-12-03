@@ -41,3 +41,25 @@ test("journeys cross capabilities, so the report leaves them out", () => {
   const journey = capabilityOf("journeys", "first-use", "@journey @ui\nFeature: j\n  Scenario: s\n    Given a\n    When b\n    Then c\n");
   assert.deepEqual(report([journey]), []);
 });
+
+test("a scenario tagged @skip, on itself or on its Rule, is listed as skipped", () => {
+  const source = `Feature: f
+  Rule: a
+    @skip
+    Example: alone
+      Given x
+      When y
+      Then z
+    Example: runs
+      Given x
+      When y
+      Then z
+  @skip
+  Rule: b
+    Example: under the rule
+      Given x
+      When y
+      Then z
+`;
+  assert.deepEqual(capabilityOf("agents", "f", source).skipped, ["alone", "under the rule"]);
+});

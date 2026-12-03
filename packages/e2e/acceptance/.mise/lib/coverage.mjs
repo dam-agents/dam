@@ -10,18 +10,26 @@ import { IdGenerator } from "@cucumber/messages";
 export const skewFactor = 3;
 
 
-/** UNIT_BOUNDARY_DESCRIPTION: one capability's row: its area, its name, its Rules and Examples, and how many Rules still wait for examples. */
+/** UNIT_BOUNDARY_DESCRIPTION: one capability's row: its area, its name, its Rules and Examples, how many Rules still wait for examples, and the scenarios tagged @skip, which playwright-bdd leaves out of the run and so out of Playwright's report. */
 export function capabilityOf(area, capability, source) {
   const parser = new Parser(new AstBuilder(IdGenerator.uuid()), new GherkinClassicTokenMatcher());
   const feature = parser.parse(source).feature;
-  const row = { area, capability, title: feature.name, rules: 0, examples: 0, todo: 0 };
+  const row = { area, capability, title: feature.name, rules: 0, examples: 0, todo: 0, skipped: [] };
+  const skips = (node) => node.tags.some((t) => t.name === "@skip");
+  const noteSkip = (scenario, inherited) => {
+    if (inherited || skips(scenario)) row.skipped.push(scenario.name);
+  };
   for (const child of feature.children) {
-    if (child.scenario) row.examples += Math.max(1, ...(child.scenario.examples ?? []).map((t) => t.tableBody.length));
+    if (child.scenario) {
+      row.examples += Math.max(1, ...(child.scenario.examples ?? []).map((t) => t.tableBody.length));
+      noteSkip(child.scenario, skips(feature));
+    }
     if (!child.rule) continue;
     row.rules += 1;
     const examples = child.rule.children.filter((c) => c.scenario);
     row.examples += examples.length;
     if (examples.length === 0) row.todo += 1;
+    for (const example of examples) noteSkip(example.scenario, skips(feature) || skips(child.rule));
   }
   return row;
 }
@@ -72,6 +80,8 @@ function main() {
   }
   const covered = lines.filter((r) => r.examples > 0).length;
   console.log(`\n${covered} of ${lines.length} capabilities have examples; ${lines.length - covered} are todo`);
+  const skipped = rows.flatMap((r) => r.skipped.map((name) => `  ${r.area}/${r.capability}: ${name}`));
+  if (skipped.length > 0) console.log(`\nSkipped (@skip), never run:\n${skipped.join("\n")}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

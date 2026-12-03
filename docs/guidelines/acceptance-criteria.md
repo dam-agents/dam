@@ -70,6 +70,7 @@ A feature's Examples merge first, in the spec pull request: it adds them to the 
 No sign-off from product is needed: the grilling with the person who asked, and the review, are where the spec is agreed.
 A pull request that writes the Examples of a Rule tagged `@todo` removes the tag.
 A `@wip` Example runs as an expected failure until the implementation pull request removes the tag and makes it pass.
+A scenario that cannot pass where the suite runs, such as one that needs a real model, is tagged `@skip` instead, with a comment that says why, so it costs no run its time.
 A bug's Example and its fix share one pull request, whose body shows the Example failing before the fix.
 
 ## Journeys

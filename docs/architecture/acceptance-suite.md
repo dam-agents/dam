@@ -28,6 +28,9 @@ A team of people owns the feature files, so a change to what an Example means ne
 
 An Example tagged `@wip` states behaviour the product does not have yet, and is expected to fail.
 It turns the run red when the behaviour arrives, and the tag goes then.
+A scenario tagged `@skip` cannot run where the suite runs, such as one that needs a real model.
+It never runs, and a comment above it says why.
+The coverage report lists it, since Playwright's report leaves it out.
 
 ### Surfaces and Drivers
 

@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherkin";
 import { IdGenerator } from "@cucumber/messages";
 
-// UNIT_BOUNDARY_DESCRIPTION: @todo marks a Rule, or a whole capability, that has no examples yet.
-export const allowedTags = new Set(["@ui", "@cli", "@api", "@wip", "@real-model", "@journey", "@todo"]);
+// UNIT_BOUNDARY_DESCRIPTION: @todo marks a Rule, or a whole capability, that has no examples yet. @skip, which playwright-bdd makes a skipped test, marks a scenario that cannot run where the suite runs.
+export const allowedTags = new Set(["@ui", "@cli", "@api", "@wip", "@skip", "@real-model", "@journey", "@todo"]);
 export const surfaceTags = new Set(["@ui", "@cli", "@api"]);
 export const screenWords =
   /\b(click(s|ed|ing)?|tap(s|ped|ping)?|press(es|ed|ing)?|buttons?|fields?|textbox(es)?|dropdowns?|checkbox(es)?|hover(s|ed|ing)?|scroll(s|ed|ing)?|modals?|dialogs?|sidebars?|menus?|icons?)\b/i;
