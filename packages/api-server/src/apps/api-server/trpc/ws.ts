@@ -6,6 +6,7 @@ import type { ApiContext, UserIdentity } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
+  AGENT_KEY_REFUSAL,
   clientSurface,
   emitUserAuthenticated,
   logWsAttach,
@@ -36,6 +37,7 @@ const trpcDenial: Record<
   },
   unauthorized: { code: "UNAUTHORIZED", message: "authentication failed" },
   forbidden: { code: "FORBIDDEN", message: "authentication failed" },
+  "agent-key": { code: "FORBIDDEN", message: AGENT_KEY_REFUSAL },
   "auth-unavailable": {
     code: "INTERNAL_SERVER_ERROR",
     message: "authentication unavailable",

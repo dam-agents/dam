@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: every new Agent with a harness holds its owner's platform Connection as itself: a key of its own that reads only itself, written once the Agent exists, so its first spec never names the Connection's own key. A create that names the Connection gets the same. Only the platform's own provisioning of the assistant holds it with the owner's access. An Environment gets none, a child that keeps in step with its parent follows the parent, and a default that cannot be written never costs the create.
+// TEST_OVERVIEW: every new Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing, written once the Agent exists, so its first spec never names the Connection's own key. A create that names the Connection gets the same. Only the platform's own provisioning of the assistant holds it with the owner's access. An Environment gets none, a child that keeps in step with its parent follows the parent, and a default that cannot be written never costs the create.
 import type { GrantScope } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 

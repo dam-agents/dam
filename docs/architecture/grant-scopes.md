@@ -40,7 +40,7 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an API key that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
-With it the Agent reads itself and changes nothing.
+The platform refuses every call made with such a key, at the one place that admits a request.
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.
@@ -49,7 +49,7 @@ The Agent then acts **as its owner**, with the Connection's own key.
 The agent the [assistant](assistant.md) creates acts as its owner from the start.
 
 Only the platform issues an Agent's key, when the scope is set.
-The owner sees it among their API keys, under the Agent's name, and can revoke it there.
+The owner sees it among their API keys, marked with the Agent's id, and can revoke it there.
 Clearing the scope, revoking the grant, or deleting the Agent or the Connection revokes it.
 
 ### GitHub
