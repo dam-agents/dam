@@ -54,6 +54,7 @@ interface BaseProps {
   continued?: boolean;
   arriving?: boolean;
   isLast: boolean;
+  endedWithoutAnswer?: boolean;
   hasPendingPermission: boolean;
   workingFor?: string;
   pendingNotice?: ReactNode;
@@ -135,6 +136,7 @@ export const ChatMessage = memo(function ChatMessage({
   continued = false,
   arriving = false,
   isLast,
+  endedWithoutAnswer = false,
   timeLabel,
   timeTitle,
   hasPendingPermission,
@@ -327,6 +329,11 @@ export const ChatMessage = memo(function ChatMessage({
       {isAssistant && !streaming && message.stoppedAtOutputLimit && (
         <QuietNotice testId="reply-output-limit-notice">
           Reply stopped at the output limit.
+        </QuietNotice>
+      )}
+      {isAssistant && !streaming && endedWithoutAnswer && (
+        <QuietNotice testId="reply-no-answer-notice">
+          The agent ended its turn after this step, with no answer.
         </QuietNotice>
       )}
       {error &&
