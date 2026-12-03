@@ -2223,6 +2223,24 @@ describe("the old runtime path", () => {
     expect(html).toContain('aria-label="Session settings"');
     expect(html).not.toContain("More options");
   });
+
+  /** TEST_SCENARIO: CurveBender's Nemotron serves the platform's classifier only, so the old runtime's per-provider list does not offer it either. */
+  it("offers no internal model", () => {
+    state.models = {
+      curve: {
+        availableModels: [
+          {
+            value: "rits/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4",
+            name: "Nemotron",
+          },
+          { value: "rits/thinkingmachines/Inkling-2-Small", name: "Inkling" },
+        ],
+      },
+    };
+    const html = renderToStaticMarkup(picker({ routed: false }));
+    expect(html).toContain("Inkling");
+    expect(html).not.toContain("Nemotron");
+  });
 });
 
 describe("the slots a pick stores", () => {
