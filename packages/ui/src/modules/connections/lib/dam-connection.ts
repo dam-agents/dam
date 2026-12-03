@@ -2,11 +2,11 @@ import { DAM_TEMPLATE_ID } from "api-server-api";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: what the web app says about the Connection an
- * Agent reaches this install through. An Agent holds it as itself unless its
- * owner chose otherwise, so adding it warns of nothing. For an Agent the owner
- * let act as them, every surface that shares the Agent with editors or binds
- * it to a chat says the same thing: whoever drives the Agent acts as the
- * owner.
+ * Agent reaches this install through. An Agent holds it as itself, so adding
+ * it warns of nothing, and the app offers no way to make an Agent act as its
+ * owner. For an Agent that does, by a grant made before or outside the app,
+ * every surface that shares the Agent with editors or binds it to a chat says
+ * the same thing: whoever drives the Agent acts as the owner.
  */
 export const isDamConnection = (connection: { templateId: string }): boolean =>
   connection.templateId === DAM_TEMPLATE_ID;
@@ -33,14 +33,6 @@ export function damAgentsActAsThemselves(brand: string): string {
 
 export function damActsAsItself(brand: string): string {
   return `Acts as itself on ${brand}`;
-}
-
-export function damActsAsItselfSentence(brand: string, agent: string): string {
-  return `Uses a key of its own. It can see its own settings, sessions and artifacts on ${brand}, but can't change anything. ${brand}'s activity log shows ${agent}, not you.`;
-}
-
-export function damActsAsYouSentence(brand: string, agent: string): string {
-  return `Uses your key. It can do anything you can on ${brand}, and so can anyone who can chat with ${agent} or drive it.`;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's own scope for one Agent, the only one there is so far: the Agent reaches the platform with an API key of its own that reads only itself. */

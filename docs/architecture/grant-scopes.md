@@ -44,7 +44,7 @@ With it the Agent reads itself and changes nothing.
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.
-Only the owner, signed in, clears the scope, in the web app or with `dam connection scope`.
+Only the owner, signed in, clears the scope, with `dam connection scope`; the web app offers no way to.
 The Agent then acts **as its owner**, with the Connection's own key.
 The agent the [assistant](assistant.md) creates acts as its owner from the start.
 

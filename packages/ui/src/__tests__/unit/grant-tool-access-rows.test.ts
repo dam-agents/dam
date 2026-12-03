@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself, and offers the owner Change to change it.
+// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself, and offers no button: the app has no way to make an Agent act as its owner.
 import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionRowDetail } from "../../modules/connections/components/connection-row-detail.js";
 import type { GrantDetails } from "../../modules/connections/components/default-accounts-callout.js";
 import type { ConnectionHolder } from "../../modules/connections/hooks/use-connection-holders.js";
+import { catalogRowScope } from "../../modules/connections/hooks/use-grant-row-scope.js";
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -384,22 +385,23 @@ describe("an Agent's platform connection", () => {
       }),
     });
 
-  // TEST_SCENARIO: a grant with no scope of its own reaches the platform with the owner's key, so the row says it acts as the owner, in the warning colour, and the owner can change it.
-  it("says it acts as you, and offers Access to the owner", () => {
+  // TEST_SCENARIO: a grant with no scope of its own reaches the platform with the owner's key, so the row says it acts as the owner, in the warning colour. The owner gets no button on the row: the app does not change how an Agent acts.
+  it("says it acts as you, with no button to change it", () => {
     render(panel(false));
     const line = byTestId(`catalog-connection-account-${DAM.id}`)!;
     expect(line.textContent).toMatch(/^Acts as you on /);
     expect(line.className).toContain("text-warning-fg");
-    expect(byTestId(`grant-scope-${DAM.id}`)!.textContent).toBe("Change");
+    expect(byTestId(`grant-scope-${DAM.id}`)).toBeNull();
     expect(byTestId(`grant-tool-access-${DAM.id}`)).toBeNull();
   });
 
-  // TEST_SCENARIO: with its own scope the Agent reaches the platform with its own key, so the row says it acts as itself and drops the warning colour.
-  it("says it acts as itself once it has its own scope", () => {
+  // TEST_SCENARIO: with its own scope the Agent reaches the platform with its own key, so the row says it acts as itself and drops the warning colour. This row has no button either.
+  it("says it acts as itself, with no button to change it", () => {
     render(panel(true));
     const line = byTestId(`catalog-connection-account-${DAM.id}`)!;
     expect(line.textContent).toMatch(/^Acts as itself on /);
     expect(line.className).not.toContain("text-warning-fg");
+    expect(byTestId(`grant-scope-${DAM.id}`)).toBeNull();
   });
 
   // TEST_SCENARIO: the Connection is shown where no grant of this Agent is in view: on a card the Agent does not hold, or on the Connections page. The line says what an Agent that gets it does, acts as itself, in the normal colour; it does not say "Acts as you", which would read as if this Agent already did.
@@ -410,45 +412,20 @@ describe("an Agent's platform connection", () => {
     expect(line.className).not.toContain("text-warning-fg");
   });
 
-  // TEST_SCENARIO: a viewer who is not the owner reads the line but gets no Access, since only the owner may change it.
-  it("shows the line without Access to anyone but the owner", () => {
+  // TEST_SCENARIO: in the catalog where an Agent's Connections are chosen, the platform Connection's row takes no line from this Agent's grant, so it keeps the line that holds for every Agent and never says how this one acts; another Connection's row keeps what its grant says.
+  it("keeps how this Agent acts out of the catalog", () => {
+    const scope = catalogRowScope(() => ({ actsAsItself: false }))!;
+    expect(scope(DAM)).toBeUndefined();
+    expect(scope(SLACK)).toEqual({ actsAsItself: false });
+    expect(catalogRowScope(undefined)).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: a viewer who is not the owner reads the same line as the owner, with no button either.
+  it("shows the same line to a viewer who is not the owner", () => {
     render(panel(true, false));
     expect(
       byTestId(`catalog-connection-account-${DAM.id}`)!.textContent,
     ).toMatch(/^Acts as itself on /);
     expect(byTestId(`grant-scope-${DAM.id}`)).toBeNull();
-  });
-
-  // TEST_SCENARIO: Access opens the dialog for this Agent; choosing to act as itself and saving sends this Agent's scope on this connection only.
-  it("sets the Agent to act as itself", async () => {
-    render(panel(false));
-    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
-    const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain("How Standup writer acts on Platform");
-    expect(byTestId("grant-scope-submit")!.hasAttribute("disabled")).toBe(true);
-    act(() => byTestId("grant-scope-itself")!.click());
-    await act(async () => byTestId("grant-scope-submit")!.click());
-    expect(server.saved).toEqual([
-      {
-        agentId: "agent-standup",
-        connectionId: DAM.id,
-        scope: { kind: "platform", reach: "own" },
-      },
-    ]);
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  });
-
-  // TEST_SCENARIO: choosing the owner again clears the scope; the dialog says the Agent's own key is revoked on save, since it is.
-  it("gives an Agent that acts as itself the owner's access again", async () => {
-    render(panel(true));
-    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
-    act(() => byTestId("grant-scope-owner")!.click());
-    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
-      "Standup writer's own key is revoked when you save.",
-    );
-    await act(async () => byTestId("grant-scope-submit")!.click());
-    expect(server.saved).toEqual([
-      { agentId: "agent-standup", connectionId: DAM.id, scope: null },
-    ]);
   });
 });
