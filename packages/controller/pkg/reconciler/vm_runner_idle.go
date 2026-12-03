@@ -182,7 +182,14 @@ func (r *AgentReconciler) trimRunnerClaim(ctx context.Context, owner string, dep
 	created := job.GetCreationTimestamp().Time
 	result, _, _ := unstructured.NestedString(job.Object, "status", "result")
 	if created.Before(idleSince) {
-		_ = jobs.Delete(ctx, name, metav1.DeleteOptions{})
+		// UNIT_BOUNDARY_DESCRIPTION: a stale job that cannot be removed, or whose removal has not ended within runnerTrimWait, must not keep the pod up, so the runner then scales down untrimmed.
+		if deleting := job.GetDeletionTimestamp(); deleting != nil && time.Since(deleting.Time) > runnerTrimWait {
+			return 0
+		}
+		if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
+			slog.Warn("vm runner: removing an old trim of the idle owner's claim, the runner scales down untrimmed", "owner", owner, "error", err)
+			return 0
+		}
 		return runnerTrimPoll
 	}
 	if result == "" && time.Since(created) < runnerTrimWait {

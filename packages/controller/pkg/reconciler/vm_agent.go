@@ -450,7 +450,10 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 	r.ownerless.Delete(owner)
 	r.sweepMachines(ctx, owner, ids, agents, runner.client.Delete)
 	if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
-		r.scaleDownIdleRunner(ctx, owner, runner.client)
+		// UNIT_BOUNDARY_DESCRIPTION: a scale-down that waits for its claim's trim is looked at again through one of the owner's agents, whose reconcile asks again when its machine is stopped, so the pod goes seconds after the trim ends rather than at the next sweep.
+		if left := r.scaleDownIdleRunner(ctx, owner, runner.client); left > 0 && left <= runnerTrimPoll && len(agents) > 0 && r.requeue != nil {
+			r.requeue(agents[0].GetName(), left)
+		}
 		return
 	}
 	r.deleteOwnerGateway(ctx, owner)

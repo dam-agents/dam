@@ -178,6 +178,63 @@ func TestARunnerTrimIsBoundedAndFresh(t *testing.T) {
 	})
 }
 
+// TEST_SCENARIO: the sweep is often what finds an owner idle, and it runs every ten minutes. When it starts the trim, it asks one of the owner's agents to be reconciled when the trim is due, since that reconcile is what scales the runner down once the trim has ended, seconds later rather than at the next sweep.
+func TestTheSweepLooksAgainWhenItsTrimIsDue(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	agent.Annotations[annLastActivity] = time.Now().Add(-49 * time.Hour).UTC().Format(time.RFC3339)
+	r, _, requeues := setupVMReconciler(t, agent)
+	r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
+
+	r.ReconcileOrphanMachines(ctx)
+
+	_, err := runnerTrimJob(t, r)
+	require.NoError(t, err, "the sweep started no trim")
+	assert.Contains(t, requeues.all(), runnerTrimPoll, "nothing looks at the trim again before the next sweep")
+	assert.Equal(t, int32(1), runnerReplicas(t, r))
+}
+
+// TEST_SCENARIO: a trim job left from an earlier idle spell must be removed before a new trim starts. A removal the controller is refused, or one that has not ended within runnerTrimWait, would otherwise keep the pod up forever, so the runner scales down untrimmed.
+func TestAnOldTrimThatCannotBeRemovedDoesNotHoldTheRunner(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(t *testing.T, r *AgentReconciler)
+	}{{
+		name: "the removal is refused",
+		arrange: func(t *testing.T, r *AgentReconciler) {
+			r.dynamic.(*dynfake.FakeDynamicClient).PrependReactor("delete", "reclaimspacejobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, k8serrors.NewForbidden(reclaimSpaceJobGVR.GroupResource(), "", errors.New("no RBAC"))
+			})
+		},
+	}, {
+		name: "the removal has not ended",
+		arrange: func(t *testing.T, r *AgentReconciler) {
+			job, err := runnerTrimJob(t, r)
+			require.NoError(t, err)
+			deleting := metav1.NewTime(time.Now().Add(-runnerTrimWait - time.Second))
+			job.SetDeletionTimestamp(&deleting)
+			_, err = r.dynamic.Resource(reclaimSpaceJobGVR).Namespace("test-agents").Update(context.Background(), job, metav1.UpdateOptions{})
+			require.NoError(t, err)
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			agent := vmAgentCR()
+			agent.Annotations[annLastActivity] = time.Now().Add(-49 * time.Hour).UTC().Format(time.RFC3339)
+			r, _, _ := setupVMReconciler(t, agent)
+			r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
+			client, err := r.runnerFor(ctx, testOwner)
+			require.NoError(t, err)
+			require.Equal(t, runnerTrimPoll, r.scaleDownIdleRunner(ctx, testOwner, client))
+			settleRunnerTrimJob(t, r, time.Now().Add(-50*time.Hour), "Succeeded")
+			tc.arrange(t, r)
+
+			assert.Zero(t, r.scaleDownIdleRunner(ctx, testOwner, client))
+			assert.Equal(t, int32(0), runnerReplicas(t, r))
+		})
+	}
+}
+
 // TEST_SCENARIO: scaling a runner down is only ever the idle case, and every one of these is not it: an install that turned the threshold off, an agent that should run, an agent active inside the threshold, a machine still running, a roll or a hand-off in flight, and the host runner, which is one process for the whole install.
 func TestNothingButAnIdleOwnerScalesTheRunnerDown(t *testing.T) {
 	type fixture struct {
