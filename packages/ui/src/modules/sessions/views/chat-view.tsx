@@ -200,9 +200,9 @@ import { curveBenderNotice, sharedCurveBender } from "../lib/curve-bender.js";
 import { defaultKindOf } from "../lib/default-kind.js";
 import { dockKey } from "../lib/dock.js";
 import { draftKey } from "../lib/draft-key.js";
-import { repliesWithoutAnswer } from "../lib/replies-without-answer.js";
 import { EXAMPLE_PROMPTS } from "../lib/example-prompts.js";
 import { newLiveArrivals, noteArrivals } from "../lib/live-arrivals.js";
+import { repliesWithoutAnswer } from "../lib/replies-without-answer.js";
 import { sendPreparation } from "../lib/send-preparation.js";
 import { applySettingChanges } from "../lib/session-settings.js";
 import {
