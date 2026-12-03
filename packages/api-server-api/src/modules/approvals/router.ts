@@ -1,6 +1,6 @@
 import { t } from "../../trpc.js";
 import {
-  agentPermission,
+  onAgent,
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
@@ -28,49 +28,65 @@ export const approvalsRouter = t.router({
     .input(approvalListForOwnerInputSchema)
     .query(({ ctx, input }) => ctx.approvals.listForOwner(input)),
 
-  listForInstance: operateAgentsProcedure
-    .input(approvalListForInstanceInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.approvals.listForInstance(input.agentId, {
-        limit: input.limit,
-        status: input.status,
-      });
-    }),
+  listForInstance: onAgent(
+    operateAgentsProcedure,
+    "view",
+    approvalListForInstanceInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).query(({ ctx, input }) => {
+    checkAgentBinding(ctx, input.agentId);
+    return ctx.approvals.listForInstance(input.agentId, {
+      limit: input.limit,
+      status: input.status,
+    });
+  }),
 
-  approveOnce: operateAgentsProcedure
-    .input(approvalApproveOnceInputSchema)
-    .use(agentPermission("view", (input) => approvalsTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.approvals.approveOnce(input.id)),
+  approveOnce: onAgent(
+    operateAgentsProcedure,
+    "view",
+    approvalApproveOnceInputSchema,
+    (input) => approvalsTarget([input.id]),
+  ).mutation(({ ctx, input }) => ctx.approvals.approveOnce(input.id)),
 
-  approvePermanent: operateAgentsProcedure
-    .input(approvalApprovePermanentInputSchema)
-    .use(agentPermission("view", (input) => approvalsTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.approvals.approvePermanent(input.id)),
+  approvePermanent: onAgent(
+    operateAgentsProcedure,
+    "view",
+    approvalApprovePermanentInputSchema,
+    (input) => approvalsTarget([input.id]),
+  ).mutation(({ ctx, input }) => ctx.approvals.approvePermanent(input.id)),
 
-  approveHost: operateAgentsProcedure
-    .input(approvalApproveHostInputSchema)
-    .use(agentPermission("view", (input) => approvalsTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.approvals.approveHost(input.id)),
+  approveHost: onAgent(
+    operateAgentsProcedure,
+    "view",
+    approvalApproveHostInputSchema,
+    (input) => approvalsTarget([input.id]),
+  ).mutation(({ ctx, input }) => ctx.approvals.approveHost(input.id)),
 
-  approveForChildren: manageAgentsProcedure
-    .input(approvalApproveForChildrenInputSchema)
-    .use(agentPermission("egressRules", (input) => approvalsTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.approvals.approveForChildren(input.id)),
+  approveForChildren: onAgent(
+    manageAgentsProcedure,
+    "egressRules",
+    approvalApproveForChildrenInputSchema,
+    (input) => approvalsTarget([input.id]),
+  ).mutation(({ ctx, input }) => ctx.approvals.approveForChildren(input.id)),
 
-  denyForever: operateAgentsProcedure
-    .input(approvalDenyForeverInputSchema)
-    .use(agentPermission("view", (input) => approvalsTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.approvals.denyForever(input.id)),
+  denyForever: onAgent(
+    operateAgentsProcedure,
+    "view",
+    approvalDenyForeverInputSchema,
+    (input) => approvalsTarget([input.id]),
+  ).mutation(({ ctx, input }) => ctx.approvals.denyForever(input.id)),
 
-  dismiss: operateAgentsProcedure
-    .input(approvalDismissInputSchema)
-    .use(agentPermission("view", (input) => approvalsTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.approvals.dismiss(input.id)),
+  dismiss: onAgent(
+    operateAgentsProcedure,
+    "view",
+    approvalDismissInputSchema,
+    (input) => approvalsTarget([input.id]),
+  ).mutation(({ ctx, input }) => ctx.approvals.dismiss(input.id)),
 
-  dismissMany: operateAgentsProcedure
-    .input(approvalDismissManyInputSchema)
-    .use(agentPermission("view", (input) => approvalsTarget(input.ids)))
-    .mutation(({ ctx, input }) => ctx.approvals.dismissMany(input.ids)),
+  dismissMany: onAgent(
+    operateAgentsProcedure,
+    "view",
+    approvalDismissManyInputSchema,
+    (input) => approvalsTarget(input.ids),
+  ).mutation(({ ctx, input }) => ctx.approvals.dismissMany(input.ids)),
 });

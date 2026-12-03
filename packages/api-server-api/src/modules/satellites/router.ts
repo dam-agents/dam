@@ -1,10 +1,10 @@
 import { t } from "../../trpc.js";
 import {
-  agentPermission,
+  onAgent,
   agentTarget,
   checkAgentBinding,
   operateAgentsProcedure,
-  requireWildcardBinding,
+  operateOwnerProcedure,
   readBoundAgentProcedure,
   readOwnerProcedure,
   serveSatellitesProcedure,
@@ -33,24 +33,27 @@ export const satellitesRouter = t.router({
     .input(satelliteNameSchema)
     .query(({ ctx, input }) => ctx.satellites.listJobs(input)),
 
-  grant: operateAgentsProcedure
-    .input(satelliteGrantInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.satellites.grant(input.satellite, input.agentId);
-    }),
+  grant: onAgent(
+    operateAgentsProcedure,
+    "connections",
+    satelliteGrantInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).mutation(({ ctx, input }) => {
+    checkAgentBinding(ctx, input.agentId);
+    return ctx.satellites.grant(input.satellite, input.agentId);
+  }),
 
-  revoke: operateAgentsProcedure
-    .input(satelliteGrantInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.satellites.revoke(input.satellite, input.agentId);
-    }),
+  revoke: onAgent(
+    operateAgentsProcedure,
+    "connections",
+    satelliteGrantInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).mutation(({ ctx, input }) => {
+    checkAgentBinding(ctx, input.agentId);
+    return ctx.satellites.revoke(input.satellite, input.agentId);
+  }),
 
-  remove: operateAgentsProcedure
-    .use(requireWildcardBinding)
+  remove: operateOwnerProcedure
     .input(satelliteNameSchema)
     .mutation(({ ctx, input }) => ctx.satellites.remove(input)),
 

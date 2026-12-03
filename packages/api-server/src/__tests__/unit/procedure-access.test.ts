@@ -1,11 +1,14 @@
-// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and a procedure's gate is the one that admits exactly the principals the procedure admits. A file names the gate of each procedure, so a change to who may call what shows as a changed line. A key that states access entries, with a reach of its own for one action, is admitted by exactly the gates whose area and action its entries cover.
+// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Every procedure declares its rule: its gate and whether it acts on one agent. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and the gate a procedure declares is the one that admits exactly the principals the procedure admits. A file names the rule of each procedure, so a change to who may call what shows as a changed line. A key that states access entries, with a reach of its own for one action, is admitted by exactly the gates whose area and action its entries cover.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import {
+  gateLabel,
   narrowestReach,
+  ruleLabel,
   type AccessEntry,
   type ApiContext,
+  type ProcedureRule,
 } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
@@ -174,25 +177,48 @@ const RECORD = fileURLToPath(
   new URL("./procedure-access.json", import.meta.url),
 );
 
-describe("the gate of every procedure", () => {
-  // TEST_SCENARIO: every procedure is called as every principal with no input, which the gate answers before the input is read, and with services that all throw, so a procedure that is let through stops at its first step. Each one admits exactly the principals of one known gate, and that gate is the one the record names for it.
-  it("is the one the record names", async () => {
-    const paths = Object.keys(appRouter._def.procedures).sort();
+const PROCEDURES = appRouter._def.procedures as unknown as Record<
+  string,
+  { _def: { meta?: { rule?: ProcedureRule } } }
+>;
+
+const ruleOf = (path: string): ProcedureRule | undefined =>
+  PROCEDURES[path]!._def.meta?.rule;
+
+describe("the rule of every procedure", () => {
+  // TEST_SCENARIO: every procedure of the API is asked for the rule it declares. None is without one, so a procedure built with no named gate fails here.
+  it("is declared", () => {
+    const without = Object.keys(PROCEDURES).filter((path) => !ruleOf(path));
+    expect(without).toEqual([]);
+  });
+
+  // TEST_SCENARIO: every procedure is called as every principal with no input, which the gate answers before the input is read, and with services that all throw, so a procedure that is let through stops at its first step. Each one admits exactly the principals of the gate it declares, so no procedure declares one gate and enforces another.
+  it("names the gate the procedure enforces", async () => {
+    const wrong: string[] = [];
+    for (const path of Object.keys(PROCEDURES).sort()) {
+      const declared = gateLabel(ruleOf(path)!.gate);
+      const enforced = await gateOf(path);
+      if (declared !== enforced)
+        wrong.push(`${path}: declares "${declared}", enforces "${enforced}"`);
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
+  // TEST_SCENARIO: the rule of every procedure, its gate and whether it acts on one agent with which Agent Permission for an Agent Editor, is written as one line. The lines are the ones the record holds.
+  it("is the one the record names", () => {
     const found: Record<string, string> = {};
-    for (const path of paths) found[path] = await gateOf(path);
+    for (const path of Object.keys(PROCEDURES).sort())
+      found[path] = ruleLabel(ruleOf(path)!);
     if (process.env.RECORD_PROCEDURE_ACCESS === "1")
       writeFileSync(RECORD, `${JSON.stringify(found, null, 2)}\n`);
     expect(found).toEqual(JSON.parse(readFileSync(RECORD, "utf8")));
-  }, 60_000);
+  });
 
-  // TEST_SCENARIO: keys that state their entries: all six areas and actions, and every set of them within one area, each time with one of them narrowed to a single agent and the others reaching every agent. Each procedure admits such a key exactly when the entries cover the area and action its recorded gate names, with every agent in reach where the gate needs that. So a narrowed action is refused where it must reach every agent, and the wider entries beside it do not widen it.
+  // TEST_SCENARIO: keys that state their entries: all six areas and actions, and every set of them within one area, each time with one of them narrowed to a single agent and the others reaching every agent. Each procedure admits such a key exactly when the entries cover the area and action its declared gate names, with every agent in reach where the gate needs that. So a narrowed action is refused where it must reach every agent, and the wider entries beside it do not widen it.
   it("admits a key by the entries that cover its area and action", async () => {
-    const gates = JSON.parse(readFileSync(RECORD, "utf8")) as Record<
-      string,
-      string
-    >;
     const wrong: string[] = [];
-    for (const [path, gate] of Object.entries(gates))
+    for (const path of Object.keys(PROCEDURES)) {
+      const gate = gateLabel(ruleOf(path)!.gate);
       await Promise.all(
         MIXED_KEYS.map(async (access) => {
           const admitted = await admits(path, {
@@ -207,6 +233,7 @@ describe("the gate of every procedure", () => {
             wrong.push(`${path} ${JSON.stringify(access)}`);
         }),
       );
+    }
     expect(wrong).toEqual([]);
   }, 60_000);
 });

@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
+import { anyoneProcedure } from "../../auth-procedures.js";
 import {
   e2eAgentIdInputSchema,
   e2eGetEnvInputSchema,
@@ -30,7 +31,7 @@ function gate(ctx: { e2eEnabled: boolean }): void {
 }
 
 export const e2eRouter = t.router({
-  setScript: t.procedure
+  setScript: anyoneProcedure
     .input(e2eSetScriptInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
@@ -38,7 +39,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.setScript(input.agentId, input.script);
     }),
 
-  getReceivedPrompts: t.procedure
+  getReceivedPrompts: anyoneProcedure
     .input(e2eAgentIdInputSchema)
     .output(getReceivedPromptsResultSchema)
     .query(({ ctx, input }) => {
@@ -46,7 +47,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.getReceivedPrompts(input.agentId);
     }),
 
-  getEnv: t.procedure
+  getEnv: anyoneProcedure
     .input(e2eGetEnvInputSchema)
     .output(getEnvResultSchema)
     .query(({ ctx, input }) => {
@@ -54,7 +55,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.getEnv(input.agentId, input.name);
     }),
 
-  spawnInvocation: t.procedure
+  spawnInvocation: anyoneProcedure
     .input(e2eSpawnInvocationInputSchema)
     .output(spawnInvocationResultSchema)
     .mutation(({ ctx, input }) => {
@@ -63,7 +64,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.spawnInvocation(agentId, rest);
     }),
 
-  performFetch: t.procedure
+  performFetch: anyoneProcedure
     .input(e2ePerformFetchInputSchema)
     .output(performFetchResultSchema)
     .mutation(({ ctx, input }) => {
@@ -75,7 +76,7 @@ export const e2eRouter = t.router({
       });
     }),
 
-  slackFireMention: t.procedure
+  slackFireMention: anyoneProcedure
     .input(slackFireMentionInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
@@ -83,7 +84,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.slackFireMention(input);
     }),
 
-  slackFireMessage: t.procedure
+  slackFireMessage: anyoneProcedure
     .input(slackFireMessageInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
@@ -91,7 +92,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.slackFireMessage(input);
     }),
 
-  slackFireCommand: t.procedure
+  slackFireCommand: anyoneProcedure
     .input(slackFireCommandInputSchema)
     .output(slackFireCommandResultSchema)
     .mutation(({ ctx, input }) => {
@@ -99,27 +100,27 @@ export const e2eRouter = t.router({
       return ctx.e2e.slackFireCommand(input);
     }),
 
-  slackReadOutbound: t.procedure
+  slackReadOutbound: anyoneProcedure
     .output(slackReadOutboundResultSchema)
     .query(({ ctx }) => {
       gate(ctx);
       return ctx.e2e.slackReadOutbound();
     }),
 
-  slackConnectWorkspace: t.procedure
+  slackConnectWorkspace: anyoneProcedure
     .input(slackConnectWorkspaceInputSchema)
     .mutation(async ({ ctx, input }) => {
       return ctx.e2e.slackConnectWorkspace(input);
     }),
 
-  slackResetOutbound: t.procedure
+  slackResetOutbound: anyoneProcedure
     .output(resetResultSchema)
     .mutation(({ ctx }) => {
       gate(ctx);
       return ctx.e2e.slackResetOutbound();
     }),
 
-  slackSetChannels: t.procedure
+  slackSetChannels: anyoneProcedure
     .input(slackSetChannelsInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
@@ -127,7 +128,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.slackSetChannels(input);
     }),
 
-  slackAddMember: t.procedure
+  slackAddMember: anyoneProcedure
     .input(slackAddMemberInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
@@ -135,14 +136,14 @@ export const e2eRouter = t.router({
       return ctx.e2e.slackAddMember(ctx.user.sub, input);
     }),
 
-  slackEnableTokenRotation: t.procedure
+  slackEnableTokenRotation: anyoneProcedure
     .output(resetResultSchema)
     .mutation(({ ctx }) => {
       gate(ctx);
       return ctx.e2e.slackEnableTokenRotation();
     }),
 
-  slackImportHelmToken: t.procedure
+  slackImportHelmToken: anyoneProcedure
     .input(slackImportHelmTokenInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
@@ -150,7 +151,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.slackImportHelmToken(input);
     }),
 
-  slackRenewTokens: t.procedure
+  slackRenewTokens: anyoneProcedure
     .input(slackRenewTokensInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
@@ -158,7 +159,7 @@ export const e2eRouter = t.router({
       return ctx.e2e.slackRenewTokens(input);
     }),
 
-  slackTokenState: t.procedure
+  slackTokenState: anyoneProcedure
     .input(slackTokenStateInputSchema)
     .output(slackTokenStateResultSchema)
     .query(({ ctx, input }) => {

@@ -10,6 +10,12 @@ export interface ResolvedTarget {
   needs: AgentPermission[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: What a procedure's input acts on. `agentIds` is every Agent a record the input names belongs to, for the check of a caller's binding: a record that is gone names none. `one` is the Agent an Agent Editor acts on, with the permissions the records need; it is null when a record is gone, the records span Agents, or one has no editor permission that covers it. */
+export interface TargetAgents {
+  agentIds: string[];
+  one: ResolvedTarget | null;
+}
+
 const APPROVAL_NEEDS: Record<ApprovalType, AgentPermission | null> = {
   acp_native: "sessions",
   ext_authz: "egressRules",
@@ -23,17 +29,22 @@ const APPROVAL_NEEDS: Record<ApprovalType, AgentPermission | null> = {
 const onAgent = (agentId: string | undefined | null): ResolvedTarget | null =>
   agentId ? { agentId, needs: [] } : null;
 
+const found = (agentIds: readonly (string | undefined | null)[]): string[] => [
+  ...new Set(agentIds.filter((id): id is string => !!id)),
+];
+
 /**
- * UNIT_BOUNDARY_DESCRIPTION: Which Agent a procedure's input acts on, for the
- * Agent Permission check. Some procedures name only a schedule, an Egress
- * Rule, an Environment or approvals, so the Agent is read from that record
- * without any owner scope. Records given together must all belong to one
- * Agent. An approval also needs the permission of what it lets through: a
- * harness tool call needs `sessions`; network access, a web search, a
- * proposed rule and a call of an MCP Connection's tool need `egressRules`. A spend limit question has no target, because continuing it
- * raises the owner's own spending. Null when a record is gone, records span
- * Agents or one has no target: the procedure then runs as the caller, and the
- * owner-scoped service answers as it always did.
+ * UNIT_BOUNDARY_DESCRIPTION: Which Agents a procedure's input acts on, for
+ * the check of a caller's binding and the Agent Permission check. Some
+ * procedures name only a schedule, an Egress Rule, an Environment or
+ * approvals, so the Agent is read from that record without any owner scope.
+ * For an Agent Editor, records given together must all belong to one Agent.
+ * An approval also needs the permission of what it lets through: a harness
+ * tool call needs `sessions`; network access, a web search, a proposed rule
+ * and a call of an MCP Connection's tool need `egressRules`. A spend limit
+ * question gives an editor no target, because continuing it raises the
+ * owner's own spending. With no target for an editor, the procedure runs as
+ * the caller, and the owner-scoped service answers as it always did.
  */
 export function createAgentTargetResolver(deps: {
   schedules: { getById(id: string): Promise<{ agentId: string } | null> };
@@ -46,43 +57,49 @@ export function createAgentTargetResolver(deps: {
       id: string,
     ): Promise<{ agentId: string; type: ApprovalType } | null>;
   };
-}): (target: AgentTarget) => Promise<ResolvedTarget | null> {
+}): (target: AgentTarget) => Promise<TargetAgents> {
   const oneAgent = (agentIds: readonly (string | undefined)[]) => {
     const [agentId, ...rest] = [...new Set(agentIds)];
     return rest.length === 0 ? agentId : undefined;
   };
+  const records = (
+    agentIds: readonly (string | undefined)[],
+  ): TargetAgents => ({
+    agentIds: found(agentIds),
+    one: onAgent(oneAgent(agentIds)),
+  });
   return (target) =>
     match(target)
       .with({ kind: "agent" }, ({ agentId }) =>
-        Promise.resolve(onAgent(agentId)),
+        Promise.resolve(records([agentId])),
       )
       .with({ kind: "schedules" }, async ({ scheduleIds }) =>
-        onAgent(
-          oneAgent(
-            await Promise.all(
-              scheduleIds.map(
-                async (id) => (await deps.schedules.getById(id))?.agentId,
-              ),
+        records(
+          await Promise.all(
+            scheduleIds.map(
+              async (id) => (await deps.schedules.getById(id))?.agentId,
             ),
           ),
         ),
       )
       .with({ kind: "egressRule" }, async ({ ruleId }) =>
-        onAgent((await deps.egressRules.getById(ruleId))?.agentId),
+        records([(await deps.egressRules.getById(ruleId))?.agentId]),
       )
       .with({ kind: "environment" }, async ({ environmentId }) =>
-        onAgent((await deps.environments.get(environmentId))?.owningAgentId),
+        records([(await deps.environments.get(environmentId))?.owningAgentId]),
       )
       .with({ kind: "approvals" }, async ({ approvalIds }) => {
         const rows = await Promise.all(
           approvalIds.map((id) => deps.approvals.getPending(id)),
         );
+        const agentIds = found(rows.map((row) => row?.agentId));
         const agentId = oneAgent(rows.map((row) => row?.agentId));
         const needs = rows.map((row) => row && APPROVAL_NEEDS[row.type]);
-        if (!agentId || needs.some((need) => !need)) return null;
+        if (!agentId || needs.some((need) => !need))
+          return { agentIds, one: null };
         return {
-          agentId,
-          needs: [...new Set(needs as AgentPermission[])],
+          agentIds,
+          one: { agentId, needs: [...new Set(needs as AgentPermission[])] },
         };
       })
       .exhaustive();

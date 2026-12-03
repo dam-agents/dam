@@ -1,7 +1,4 @@
-import {
-  operateAgentsProcedure,
-  requireWildcardBinding,
-} from "../../auth-procedures.js";
+import { operateOwnerProcedure } from "../../auth-procedures.js";
 import { t } from "../../trpc.js";
 
 import {
@@ -10,13 +7,11 @@ import {
 } from "./schemas.js";
 
 export const costReviewsRouter = t.router({
-  start: operateAgentsProcedure
-    .use(requireWildcardBinding)
+  start: operateOwnerProcedure
     .input(costReviewStartInputSchema)
     .mutation(({ ctx, input }) => ctx.costReviews.start(input.agentId)),
 
-  dismiss: operateAgentsProcedure
-    .use(requireWildcardBinding)
+  dismiss: operateOwnerProcedure
     .input(costReviewDismissInputSchema)
     .mutation(({ ctx, input }) => ctx.costReviews.dismiss(input.agentIds)),
 });

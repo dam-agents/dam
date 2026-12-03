@@ -1,11 +1,10 @@
 import {
-  agentPermission,
+  onAgent,
   agentTarget,
   checkAgentBinding,
-  operateAgentsProcedure,
   readBoundAgentProcedure,
   readOwnerProcedure,
-  requireWildcardBinding,
+  operateOwnerProcedure,
 } from "../../auth-procedures.js";
 import { t } from "../../trpc.js";
 
@@ -16,25 +15,25 @@ import {
 } from "./schemas.js";
 
 export const attentionRouter = t.router({
-  listForOwner: readOwnerProcedure
-    .use(requireWildcardBinding)
-    .query(({ ctx }) => ctx.attention.listForOwner()),
+  listForOwner: readOwnerProcedure.query(({ ctx }) =>
+    ctx.attention.listForOwner(),
+  ),
 
   listForOwnerPage: readOwnerProcedure
-    .use(requireWildcardBinding)
     .input(attentionListForOwnerPageInputSchema)
     .query(({ ctx, input }) => ctx.attention.listForOwnerPage(input)),
 
-  sessionsForAgent: readBoundAgentProcedure
-    .input(attentionSessionsForAgentInputSchema)
-    .use(agentPermission("sessions", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.attention.sessionsForAgent(input.agentId);
-    }),
+  sessionsForAgent: onAgent(
+    readBoundAgentProcedure,
+    "sessions",
+    attentionSessionsForAgentInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).query(({ ctx, input }) => {
+    checkAgentBinding(ctx, input.agentId);
+    return ctx.attention.sessionsForAgent(input.agentId);
+  }),
 
-  dismiss: operateAgentsProcedure
-    .use(requireWildcardBinding)
+  dismiss: operateOwnerProcedure
     .input(attentionDismissInputSchema)
     .mutation(({ ctx, input }) => ctx.attention.dismiss(input)),
 });

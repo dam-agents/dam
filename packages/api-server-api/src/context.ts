@@ -81,8 +81,11 @@ export interface UserIdentity {
   actingAgent?: string;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: The answer to an act on one Agent: the context the procedure runs in, or what the caller lacks. An Agent Editor lacks the permission. A caller bound to some Agents lacks the reach, and the answer names the Agent outside its binding. */
 export type AgentActing =
-  { ok: true; ctx: ApiContext } | { ok: false; error: "Forbidden" };
+  | { ok: true; ctx: ApiContext }
+  | { ok: false; error: "Forbidden"; lacks: "permission" }
+  | { ok: false; error: "Forbidden"; lacks: "reach"; agentId: string };
 
 export interface ApiContext {
   templates: TemplatesService;
@@ -140,7 +143,7 @@ export interface ApiContext {
   telemetryBackend: boolean;
   actOnAgent: (
     target: AgentTarget,
-    permission: AgentPermission,
+    permission: AgentPermission | null,
     call: { path: string; mutation: boolean },
   ) => Promise<AgentActing>;
   /* UNIT_BOUNDARY_DESCRIPTION: the same principal's context, bound to the Agents one of its access entries reaches. A gate that needs an area and an action runs its procedure in it, so everything the procedure reads of the caller's binding is the reach of that need. */
