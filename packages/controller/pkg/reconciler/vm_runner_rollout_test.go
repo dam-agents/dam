@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
@@ -1398,8 +1399,9 @@ func TestARunnerThatCarriedConfiguredCPUDoesNotRollOnTheUpgrade(t *testing.T) {
 			}
 			pod := configured.Template.DeepCopy()
 
-			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped.
+			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped. Neither vintage rendered a topology spread.
 			old := configured.DeepCopy()
+			old.Template.Spec.TopologySpreadConstraints = nil
 			for i := range old.Template.Spec.Containers {
 				c := &old.Template.Spec.Containers[i]
 				c.Image = ""
@@ -1446,6 +1448,23 @@ func TestARunnerPodTakesTheInstallsAffinity(t *testing.T) {
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, offGPU, dep.Spec.Template.Spec.Affinity)
+}
+
+// TEST_SCENARIO: a runner pod with no spread of its own gets the scheduler's default one, whose zone term pulls every new runner onto the nodes with no zone label. Every runner pod carries an explicit spread by node, which replaces the default. It selects only the owner's own runner, so it adds no count of other owners' runners over the scheduler's resource scoring. The pinned template hash above holds, so a runner that is up keeps its pod.
+func TestARunnerPodReplacesTheDefaultSpread(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	spread := getRunnerDeployment(t, r).Spec.Template.Spec.TopologySpreadConstraints
+	require.Len(t, spread, 1)
+	assert.Equal(t, corev1.LabelHostname, spread[0].TopologyKey)
+	assert.Equal(t, corev1.ScheduleAnyway, spread[0].WhenUnsatisfiable)
+	assert.EqualValues(t, 1, spread[0].MaxSkew)
+	selector, err := metav1.LabelSelectorAsSelector(spread[0].LabelSelector)
+	require.NoError(t, err)
+	assert.True(t, selector.Matches(labels.Set(vmRunnerLabels(testOwner, ""))), "the spread does not select the owner's own runner")
+	assert.False(t, selector.Matches(labels.Set(vmRunnerLabels("another-owner", ""))), "the spread counts another owner's runner")
 }
 
 // TEST_SCENARIO: the roll's width is a count or a share of the install's runners. A share is rounded up, so a share of a few owners still moves one at a time, and a share of none is one rather than none.
