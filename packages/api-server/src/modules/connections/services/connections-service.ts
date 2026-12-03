@@ -296,10 +296,11 @@ export interface ChildConversionResult {
 
 export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already, as its owner or as itself, is left as it is. Null when the install has no platform Connection or the owner's Agents were given it before. Server-side only. */
+  /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already is left as it is, with one exception: a child that took it from its parent with its owner's access, among these Agents and the Environments named, is narrowed to its own scope, because owner access never passes to a child. Null when the install has no platform Connection or the owner's Agents were given it before. Server-side only. */
   grantPlatformDefaults(
     agentIds: readonly string[],
-  ): Promise<{ granted: number; failed: number } | null>;
+    environmentIds?: readonly string[],
+  ): Promise<{ granted: number; narrowed: number; failed: number } | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: removes every derived credential the owner's Connections hold for one Agent, its Secret and its key, for an Agent that is gone. Server-side only: an Agent's cleanup calls it after the Agent and its grants are deleted. */
   forgetAgentDerived(
     agentId: string,
@@ -1598,7 +1599,7 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning and a parent that holds it as its owner pass that. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope. A grant the Agent already holds keeps what it has. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A grant the Agent already holds keeps what it has. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
@@ -1626,8 +1627,12 @@ export function createConnectionsService(deps: {
     const before = new Set(beforeGrants.map((g) => g.connectionId));
     const desired = new Set(desiredFrom([...before]));
     const scopes = new Map(opts.scopes ?? []);
+    const asOwner =
+      opts.asOwner && (await deps.parentOf(agentId)) === null
+        ? opts.asOwner
+        : undefined;
     for (const id of desired) {
-      if (before.has(id) || scopes.has(id) || opts.asOwner?.has(id)) continue;
+      if (before.has(id) || scopes.has(id) || asOwner?.has(id)) continue;
       const conn = ownedById.get(id);
       if (conn && isDamConnection(conn.templateId))
         scopes.set(id, PLATFORM_OWN_SCOPE);
@@ -1829,18 +1834,31 @@ export function createConnectionsService(deps: {
     return issued;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent. The platform Connection a parent holds as its owner reaches the child the same way, as it did before; one the parent does not hold as its owner never does. A set never takes a scope away: a child with a scope keeps it when its parent has none, since giving an Agent its owner's access again is the owner's act on that Agent alone. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the scopes a child carries on the grants it takes from its parent: each scope of the parent's, and its own scope on the DAM Connection whichever way the parent holds it. An Agent that acts as its owner on the platform therefore never passes that on: its child acts as itself, with a key of its own. */
+  async function scopesForChild(
+    parentGrants: readonly { connectionId: string; scope: GrantScope | null }[],
+  ): Promise<Map<string, GrantScope>> {
+    const scopes = scopesOfGrants(parentGrants);
+    const unscoped = unscopedOf(parentGrants);
+    if (unscoped.size === 0) return scopes;
+    for (const conn of await deps.repo.listByOwner(deps.ownerId))
+      if (unscoped.has(conn.id) && isDamConnection(conn.templateId))
+        scopes.set(conn.id, PLATFORM_OWN_SCOPE);
+    return scopes;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent. The platform Connection reaches the child with the child's own scope whichever way the parent holds it, so a parent that acts as its owner never passes that on, and a child that held the owner's key from an earlier release is narrowed by its parent's next change. A set never takes a scope away. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
   async function mirrorToChildren(
     agentId: string,
     set: readonly string[],
   ): Promise<void> {
     if (!deps.mirroredChildren) return;
-    const grants = await deps.repo.listAgentGrants(agentId);
-    const scopes = scopesOfGrants(grants);
-    const asOwner = unscopedOf(grants);
+    const scopes = await scopesForChild(
+      await deps.repo.listAgentGrants(agentId),
+    );
     for (const child of await deps.mirroredChildren(agentId)) {
       try {
-        await applyGrants(child, () => [...set], { scopes, asOwner });
+        await applyGrants(child, () => [...set], { scopes });
       } catch (err) {
         getLogger().warn(
           { err, agentId: child, parentAgentId: agentId },
@@ -3162,18 +3180,13 @@ export function createConnectionsService(deps: {
       await applyGrants(agentId, () => connectionIds, opts ?? {});
     },
 
-    async unscopedGrantsOf(agentId, connectionIds) {
+    async childScopesOf(agentId, connectionIds) {
       const asked = new Set(connectionIds);
-      return [...unscopedOf(await deps.repo.listAgentGrants(agentId))].filter(
-        (id) => asked.has(id),
+      return scopesForChild(
+        (await deps.repo.listAgentGrants(agentId)).filter((g) =>
+          asked.has(g.connectionId),
+        ),
       );
-    },
-
-    async grantScopesOf(agentId, connectionIds) {
-      const asked = new Set(connectionIds);
-      const scopes = scopesOfGrants(await deps.repo.listAgentGrants(agentId));
-      for (const id of scopes.keys()) if (!asked.has(id)) scopes.delete(id);
-      return scopes;
     },
 
     async updateAgentConnections(agentId, change, opts): Promise<void> {
@@ -3970,6 +3983,17 @@ export function createConnectionsService(deps: {
         });
       }
       assertScopable(conn, input.scope);
+      if (
+        input.scope === null &&
+        isDamConnection(conn.templateId) &&
+        (await deps.parentOf(input.agentId)) !== null
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "An agent that took its connections from another agent always acts as itself on this install.",
+        });
+      }
       const scope = await describedScope(conn, input.scope);
       const held = (await deps.repo.listAgentGrants(input.agentId)).find(
         (g) => g.connectionId === conn.id,
@@ -4224,17 +4248,30 @@ export function createConnectionsService(deps: {
       return service.update(id, credential, policy);
     },
     reconcileManagedConnections,
-    async grantPlatformDefaults(agentIds) {
+    async grantPlatformDefaults(agentIds, environmentIds = []) {
       const id = await service.ensureDamConnection();
       const conn = id === null ? null : await deps.repo.get(id, deps.ownerId);
       if (!conn || rememberedInput(conn, PLATFORM_DEFAULTS_INPUT) !== null)
         return null;
+      const owned = new Set(
+        (await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id),
+      );
+      const environments = new Set(environmentIds);
       let granted = 0;
+      let narrowed = 0;
       let failed = 0;
-      for (const agentId of agentIds) {
+      for (const agentId of [...agentIds, ...environmentIds]) {
         try {
-          const held = await deps.repo.listAgentGrants(agentId);
-          if (held.some((g) => g.connectionId === conn.id)) continue;
+          const held = (await deps.repo.listAgentGrants(agentId)).find(
+            (g) => g.connectionId === conn.id,
+          );
+          if (held) {
+            if (held.scope || (await deps.parentOf(agentId)) === null) continue;
+            await scopeGrant(conn, agentId, PLATFORM_OWN_SCOPE, owned);
+            narrowed += 1;
+            continue;
+          }
+          if (environments.has(agentId)) continue;
           await applyGrants(agentId, (current) => [...current, conn.id]);
           granted += 1;
         } catch (err) {
@@ -4249,7 +4286,7 @@ export function createConnectionsService(deps: {
         await deps.repo.mergeInputs(conn.id, {
           [PLATFORM_DEFAULTS_INPUT]: new Date().toISOString(),
         });
-      return { granted, failed };
+      return { granted, narrowed, failed };
     },
 
     async convertChildConnections() {
