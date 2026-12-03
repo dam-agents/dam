@@ -37,5 +37,5 @@ function endsWithoutAnswer(message: Message): boolean {
   const visible = message.parts.filter(
     (p) => p.kind !== "thought" && p.kind !== "verdict",
   );
-  return visible.at(-1)?.kind === "tool";
+  return visible[visible.length - 1]?.kind === "tool";
 }
