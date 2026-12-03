@@ -397,8 +397,9 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 
 	requeueOwner := func(obj interface{}, isInInitialList bool) {
 		if m, err := meta.Accessor(obj); err == nil {
+			// UNIT_BOUNDARY_DESCRIPTION: a runner that becomes ready is what a waking agent waits for, so the agents whose machine should run go in the urgent lane and their start reaches the new pod before the hibernated agents' stop calls, which hold the same owner lock one after another.
 			for _, name := range agentReconciler.OwnerVMAgents(reconciler.AgentOwner(m.GetLabels())) {
-				agentQueue.add(isInInitialList, name)
+				agentQueue.add(isInInitialList || !agentReconciler.MachineWanted(name), name)
 			}
 		}
 	}

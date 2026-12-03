@@ -63,7 +63,7 @@ The machine has no service-account credentials and no upstream tokens of its own
 Each page is the authoritative, self-contained description of its subsystem.
 
 - [platform-topology](architecture/platform-topology.md) — the long-lived components, their protocols, and the resources the controller renders; the [images](architecture/agent-images.md) agents run in.
-- [vm-runner](architecture/vm-runner.md) — the per-owner pods every agent's machine runs on; [Mac](architecture/vm-host-runner.md), [image cache](architecture/vm-image-cache.md), [upgrades](architecture/vm-runner-upgrades.md).
+- [vm-runner](architecture/vm-runner.md) — the per-owner pods every agent's machine runs on; [Mac](architecture/vm-host-runner.md), [image cache](architecture/vm-image-cache.md), [upgrades](architecture/vm-runner-upgrades.md), [scale to zero](architecture/vm-runner-scale-to-zero.md).
 - [agent-lifecycle](architecture/agent-lifecycle.md) — create → wake → trigger → hibernate → delete; the [processes](architecture/agent-processes.md) inside; [sessions](architecture/sessions.md); the [changes](architecture/agent-changes.md) in its repositories.
 - [schedules](architecture/schedules.md) — recurring and one-time work on an Agent: arming and firing occurrences, the Precheck that declines a fire before any model wakes, and the Session each fire opens.
 - [budgets](architecture/budgets.md) — per-user pool of memory, CPU and storage on the owner's VM runner, enforced when a machine starts; the per-owner rows an operator sets.

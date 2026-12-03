@@ -13,13 +13,17 @@ import {
 
 const tokenMaxAgeMs = 120_000;
 
-export function refreshingToken(): () => Promise<string> {
+// UNIT_BOUNDARY_DESCRIPTION: a token minted from any account's password, reminted before the five minutes Keycloak gives it, so a spec that signs in as an account of its own reads and writes through it for as long as it runs.
+export function refreshingToken(user?: {
+  username: string;
+  password: string;
+}): () => Promise<string> {
   let token: Promise<string> | undefined;
   let mintedAt = 0;
   return () => {
     if (!token || Date.now() - mintedAt > tokenMaxAgeMs) {
       mintedAt = Date.now();
-      token = getAccessToken();
+      token = getAccessToken(user);
       token.catch(() => {
         token = undefined;
       });
@@ -245,6 +249,21 @@ export function runnerPod(agentId: string): string {
     'jsonpath={range .items[*]}{.metadata.name}{"\\n"}{end}',
   );
   return pods.split("\n")[0];
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the owner's VM runner Deployment as the replicas it wants: `0` is a runner the controller scaled to zero once every machine of that owner had been stopped for the install's `virtualization.runner.idleScaleDown`, which leaves the owner's claim, credentials and Service behind and no pod to reach them with. It is read off the Deployment, since a scaled-down runner has no pod to answer for it.
+export function runnerReplicas(agentId: string): string {
+  return kubectlWithin(
+    LOOKUP_TIMEOUT_MS,
+    "-n",
+    AGENT_NS,
+    "get",
+    "deployment",
+    "-l",
+    runnerSelector(agentId),
+    "-o",
+    'jsonpath={range .items[*]}{.spec.replicas}{"\\n"}{end}',
+  ).split("\n")[0];
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: runs a shell script as root on the agent's VM runner, as an operator with the pod would: the owner's claim is $HOME, and a machine's VMM is a `_boot-vm-owned` child of the runner. A script that may run for minutes takes a deadline, so a command a full disk wedged cannot hold the suite.

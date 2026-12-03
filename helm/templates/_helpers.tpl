@@ -647,7 +647,7 @@ field, instead of a list of the values a reader hopes reach it.
       "nodeSelector" $r.nodeSelector "tolerations" $r.tolerations "affinity" $r.affinity
       "resources" $r.resources
       "priorityClassName" (include "platform.vmRunner.priorityClassName" .)
-      "hostAddress" ($r.hostAddress | default "") "hostPort" ($r.hostPort | default 0) "machineMemoryMiB" ($r.machineMemoryMiB | default 2048 | int)
+      "hostAddress" ($r.hostAddress | default "") "hostPort" ($r.hostPort | default 0) "machineMemoryMiB" ($r.machineMemoryMiB | default 2048 | int) "idleScaleDown" (toString ($r.idleScaleDown | default "0"))
       "rollout" (dict "maxConcurrent" ($r.rollout.maxConcurrent | default 1 | int) "maxConcurrentPercent" ($r.rollout.maxConcurrentPercent | default 0 | int) "settleTimeout" ($r.rollout.settleTimeout | default "10m") "stalledTimeout" ($r.rollout.stalledTimeout | default "30m") "idleWait" ($r.rollout.idleWait | default "24h")) }}
 {{- dict "runner" $runner "gateway" (dict "perOwner" (dig "perOwner" false (.Values.virtualization.gateway | default dict))) | toJson }}
 {{- end }}
