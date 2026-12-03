@@ -1450,8 +1450,8 @@ func TestARunnerPodTakesTheInstallsAffinity(t *testing.T) {
 	assert.Equal(t, offGPU, dep.Spec.Template.Spec.Affinity)
 }
 
-// TEST_SCENARIO: a runner pod with no spread of its own gets the scheduler's default one, whose zone term pulls every new runner onto the nodes with no zone label. Every runner pod carries an explicit spread by node that counts the runners of every owner, which replaces the default. The pinned template hash above holds, so a runner that is up keeps its pod and takes the spread at its next start.
-func TestARunnerPodPrefersTheNodeWithFewestRunners(t *testing.T) {
+// TEST_SCENARIO: a runner pod with no spread of its own gets the scheduler's default one, whose zone term pulls every new runner onto the nodes with no zone label. Every runner pod carries an explicit spread by node, which replaces the default. It selects only the owner's own runner, so it adds no count of other owners' runners over the scheduler's resource scoring. The pinned template hash above holds, so a runner that is up keeps its pod.
+func TestARunnerPodReplacesTheDefaultSpread(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
@@ -1463,8 +1463,8 @@ func TestARunnerPodPrefersTheNodeWithFewestRunners(t *testing.T) {
 	assert.EqualValues(t, 1, spread[0].MaxSkew)
 	selector, err := metav1.LabelSelectorAsSelector(spread[0].LabelSelector)
 	require.NoError(t, err)
-	assert.True(t, selector.Matches(labels.Set(vmRunnerLabels("another-owner", ""))), "the spread does not count another owner's runner")
-	assert.False(t, selector.Matches(labels.Set{LabelRole: RoleGateway}), "the spread counts gateway pods")
+	assert.True(t, selector.Matches(labels.Set(vmRunnerLabels(testOwner, ""))), "the spread does not select the owner's own runner")
+	assert.False(t, selector.Matches(labels.Set(vmRunnerLabels("another-owner", ""))), "the spread counts another owner's runner")
 }
 
 // TEST_SCENARIO: the roll's width is a count or a share of the install's runners. A share is rounded up, so a share of a few owners still moves one at a time, and a share of none is one rather than none.

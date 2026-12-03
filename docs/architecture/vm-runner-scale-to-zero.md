@@ -31,8 +31,8 @@ The controller makes the cold start short:
 - The new pod is sized for the machines about to run, so the first start waits for no resize ([vm-memory](vm-memory.md)).
   A pod no node has room for at that size falls back to the install's request.
 - The pod prefers the node the runner last ran on, whose [image cache](vm-image-cache.md) already holds the owner's images.
-  Every runner pod also prefers the node with the fewest runners of the install, whatever its zone labels.
-  A runner that is up takes that preference at its next start, not in a roll.
+  The pod's own topology spread replaces the scheduler's default one, so a node's zone labels do not change where it goes.
+  A runner that is up takes it at its next wake from zero or roll.
 - The controller dials the ready pod's own address, because the mesh can keep answering the Service's name with a pod that is gone.
   The certificate it checks still names the Service.
 - When the pod is ready, the Agents that should run are reconciled before the sleeping ones.
