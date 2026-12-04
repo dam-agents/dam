@@ -452,59 +452,6 @@ async fn another_machines_held_credit_is_not_spent() {
     );
 }
 
-// TEST_SCENARIO: a grow's VMM dies of a SIGKILL, the runtime boots its whole-size replacement and that recovery outlives a credit's window, while the tick samples the kernel's count and expires it in the meantime. The hold has to exist from the moment the death is read, so the replacement's arrival cannot erase the count the death belongs to. This drives the production create, grow, recovery, tick and settlement, and never seeds the hold itself.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_grows_own_kill_survives_the_recovery_it_started() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-grow-oom-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
-    let h = Harness::with("grow-oom", |config| {
-        config.cgroup_dir = Some(cgroup.clone());
-        config.boot_mib = 1024;
-    });
-    // TEST_SCENARIO: the boot's grow dies of a SIGKILL, and the reboot that follows is held so the count can be sampled while it runs.
-    *locked(&h.fake.grow_killed) = Some(libc::SIGKILL);
-    // UNIT_BOUNDARY_DESCRIPTION: the reboot the failed grow runs is the second start, and it is the one held, so the count is sampled while that recovery is provably in flight.
-    let (in_the_boot, let_go) = h.fake.hold_nth_start(2);
-    // UNIT_BOUNDARY_DESCRIPTION: the create is scheduled from this test's own runtime, so its worker's waits have a reactor under them, and this task keeps running while the boot is in flight.
-    h.server.put("m1", spec(true)).unwrap();
-    // TEST_SCENARIO: the count is sampled and expired while the recovery still runs, which is the window the hold has to already cover. The boot is provably in flight before the first sample, so nothing here races a delay.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !locked(&h.server.oom).holds.contains_key("m1") {
-        assert!(
-            Instant::now() < deadline,
-            "the grow's death was read and no hold was made for it: {:?}",
-            h.fake.calls()
-        );
-        counted(&cgroup, 1);
-        h.server.reap_killed();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    counted(&cgroup, 1);
-    h.server.reap_killed();
-    {
-        let mut oom = locked(&h.server.oom);
-        oom.credits.clear();
-        if let Some(Some(held)) = oom.holds.get_mut("m1") {
-            *held = Instant::now() - OOM_CREDIT_TTL - Duration::from_secs(1);
-        }
-    }
-    // UNIT_BOUNDARY_DESCRIPTION: the recovery is still held here, so the hold has survived a window in which no ordinary credit could; letting it go lets the reboot finish and the machine settle.
-    let _ = in_the_boot.try_recv();
-    let _ = let_go.send(());
-    h.settle("m1").await;
-    assert!(
-        h.server.status("m1").reason == REASON_OOM_KILLED
-            || locked(&h.server.oom)
-                .holds
-                .get("m1")
-                .is_some_and(Option::is_some),
-        "the grow's own kill was lost while its replacement booted: {:?}",
-        h.server.status("m1")
-    );
-}
-
 // TEST_SCENARIO: two samples reach the runner while one machine's boot has already seen its VMM die, and both run at once: the count each brings is one victim, so exactly one hold may result and no count may be dropped. Made with the production sample path from both callers, gated inside the runtime so both are past every eligibility check before either takes a credit.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_samples_at_once_do_not_lose_a_counted_kill() {
@@ -793,9 +740,9 @@ async fn a_credit_past_its_window_is_dropped_rather_than_spent() {
     let _ = vmm.wait();
 }
 
-// TEST_SCENARIO: a tick reads a growing VMM's death before the grow itself does — the sweep or the boot's monitor left the signal where both read — and the grow then reboots the machine, which hands it a new pid. The death must still be named, so the round leaves an acting machine's death to its action rather than reading it first, and the grow still finds the signal its reboot follows.
+// TEST_SCENARIO: a tick reads a growing VMM's death before the grow itself does — the sweep or the boot's monitor left the signal where both read — and the grow then reads that death as its failure. The death must still be named, so the round leaves an acting machine's death to its action rather than reading it first, and the grow still finds the signal its error carries.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_death_a_tick_read_first_is_still_named_by_the_grow_that_reboots_the_machine() {
+async fn a_death_a_tick_read_first_is_still_named_by_the_grow_that_reads_it() {
     let h = Harness::with("grow-kill-collected", |c| c.boot_mib = 1024);
     *locked(&h.fake.fail_grow_once) = Some("the VMM did not add the RAM".into());
     let mut vmm = stand_in_vmm();

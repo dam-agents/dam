@@ -121,21 +121,35 @@ async fn a_machine_that_cannot_grow_is_booted_again_whole() {
     assert_eq!(*locked(&h.fake.booted_mib), vec![1024, 2048, 2048]);
 }
 
-// TEST_SCENARIO: the RAM a grow asks for is what most often kills the machine asking, and the reboot that follows a failed grow is a boot that can fail on its own. The kill the grow read rides in the error the reboot returns, so the machine names the death it was restarted for rather than a boot that broke, and the OOM count that death spent is not left to label a later kill.
+// TEST_SCENARIO: the RAM a grow asks for is what most often kills the machine asking, and one kill says nothing about whether the machine can grow. So a start whose grow ended with a killed VMM fails with that kill named, which is what the OOM count and the controller's backoff are for, and the machine is neither booted again at its full size right after the kill nor recorded as one that cannot grow. Its next start boots it small and grows it again.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_grow_that_failed_on_a_kill_names_it_even_when_the_reboot_fails() {
-    let h = Harness::with("grow-kill-reboot", |c| c.boot_mib = 1024);
-    *locked(&h.fake.fail_grow_once) = Some("the VMM did not add the RAM".into());
-    *locked(&h.fake.fail_start_at) = Some((2, "the boot after the grow broke".into()));
-    let mut vmm = stand_in_vmm();
-    let pid = i32::try_from(vmm.id()).unwrap();
-    h.fake.set_vmm("m1", pid);
-    h.fake.keep_signal(pid, libc::SIGKILL);
+async fn a_grow_whose_vmm_was_killed_is_not_booted_again_whole() {
+    let h = Harness::with("grow-killed", |c| c.boot_mib = 1024);
+    *locked(&h.fake.grow_killed) = Some(libc::SIGKILL);
     h.server.put("m1", spec(true)).unwrap();
     let status = h.settle("m1").await;
     assert_eq!(status.reason, REASON_OOM_KILLED, "{status:?}");
-    let _ = vmm.kill();
-    let _ = vmm.wait();
+    assert!(
+        status.message.contains("free memory"),
+        "the message names the memory: {status:?}"
+    );
+    assert_eq!(
+        h.fake.calls(),
+        vec!["create m1", "start m1", "grow m1 2048"],
+        "the machine was booted again whole after its grow was killed"
+    );
+    assert!(
+        !h.dir.join("machines/m1").join(BOOT_WHOLE_FILE).exists(),
+        "a kill was recorded as a machine that cannot grow"
+    );
+
+    // TEST_SCENARIO: the next start tries the grow again rather than paying for a full boot.
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(*locked(&h.fake.booted_mib), vec![1024, 1024]);
+    assert_eq!(*locked(&h.fake.start_sizes), vec![2048, 2048]);
 }
 
 // TEST_SCENARIO: readiness does not wait for the grow, so a guest can answer, and the agent read ready, before its grow fails. A reboot then would make the agent flap and lose a prompt sent to it. So the guest is left running at its boot size, and its next start boots it whole.
