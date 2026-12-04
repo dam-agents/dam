@@ -73,6 +73,17 @@ export function turnWindow(query: TelemetryTurnQuery): TelemetryWindow {
   };
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what an export will contain, split from the rows
+ * themselves so the caller can say how the export ends before any of it goes
+ * out: `truncated` says the store held at least `limit` rows, and `rows` hands
+ * them over one at a time, oldest first.
+ */
+export interface TelemetryExport<T> {
+  truncated: boolean;
+  rows: AsyncIterable<T>;
+}
+
 export interface TelemetryReader {
   sessionSpans(
     agentIds: readonly string[],
@@ -84,6 +95,18 @@ export interface TelemetryReader {
     filter: TelemetryLogFilter,
     limit: number,
   ): Promise<UnattachedLog[]>;
+  exportSpans(
+    agentIds: readonly string[],
+    window: TelemetryWindow,
+    limit: number,
+    abort: AbortSignal,
+  ): Promise<TelemetryExport<TelemetrySpan>>;
+  exportLogs(
+    agentIds: readonly string[],
+    filter: TelemetryLogFilter,
+    limit: number,
+    abort: AbortSignal,
+  ): Promise<TelemetryExport<UnattachedLog>>;
 }
 
 /**

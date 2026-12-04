@@ -89,6 +89,8 @@ impl Fixture {
             pins: Vec::new(),
             lifetime: CancellationToken::new(),
             ref_fresh: Duration::from_secs(600),
+            public_fresh: PUBLIC_FRESH,
+            public_grace: PUBLIC_GRACE,
             hold_lease: HOLD_LEASE,
             hold_grace: Duration::ZERO,
             fetch_ceiling: None,
@@ -533,6 +535,72 @@ fn a_public_entry_boots_for_anyone_without_asking_the_registry() {
     assert!(cache.resolve(IMAGE, &[]).resolved.is_ok());
 }
 
+// TEST_SCENARIO: a proof that an image is public is asked about again once its window passes, so a repository that turned private stops being served from a tree this node holds. Inside the window no registry is asked at all.
+#[test]
+fn a_public_proof_is_asked_about_again_once_its_window_passes() {
+    let f = Fixture::new("public-proof", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    assert!(cache.resolve(IMAGE, &[]).resolved.is_ok());
+    let read = f.calls("digest");
+    assert!(cache.resolve(IMAGE, &[]).resolved.is_ok());
+    assert_eq!(
+        f.calls("digest"),
+        read,
+        "a proved image asks nothing inside its window"
+    );
+
+    cache.age_public(PUBLIC_FRESH + Duration::from_secs(1));
+    assert!(cache.resolve(IMAGE, &[]).resolved.is_ok());
+    assert!(
+        f.calls("digest") > read,
+        "a proof past its window asks the registry again"
+    );
+
+    fs::write(f.dir.path().join("registry-down"), "").unwrap();
+    cache.age_public(PUBLIC_FRESH - Duration::from_secs(1));
+    assert!(
+        cache.resolve(IMAGE, &[]).resolved.is_ok(),
+        "the recheck renewed the proof, so the registry is not asked again"
+    );
+}
+
+// TEST_SCENARIO: a registry that cannot answer reads the same as one that refuses, and a public image must still boot for a caller with no credential, so a stale proof is kept for one more window. Past that window it is dropped: the proof bounds how long a tree this node fetched as public is served without asking, and it does not last for the life of the cache.
+#[test]
+fn a_stale_public_proof_is_kept_for_one_window_and_then_dropped() {
+    let f = Fixture::new("public-grace", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    assert!(cache.resolve(IMAGE, &[]).resolved.is_ok());
+    fs::write(f.dir.path().join("registry-down"), "").unwrap();
+
+    cache.age_public(PUBLIC_FRESH + Duration::from_secs(1));
+    assert!(
+        cache.resolve(IMAGE, &[]).resolved.is_ok(),
+        "a proof inside its grace still boots while the registry cannot answer"
+    );
+    let asked = f.calls("digest");
+    assert!(
+        cache.resolve(IMAGE, &[]).resolved.is_ok(),
+        "and the next boot boots it too"
+    );
+    assert!(
+        f.calls("digest") > asked,
+        "a stale proof is asked about again even where a failed read marked it private"
+    );
+
+    cache.age_public(PUBLIC_GRACE + Duration::from_secs(1));
+    let asked = f.calls("digest");
+    assert_eq!(
+        failure_reason(&cache.resolve(IMAGE, &[]).resolved.unwrap_err()),
+        REASON_IMAGE_UNAVAILABLE,
+        "a proof past its grace is no proof"
+    );
+    assert_eq!(
+        f.calls("digest"),
+        asked + 1,
+        "the boot past its grace asks the registry once"
+    );
+}
+
 // TEST_SCENARIO: a runner reaches the node service over a Unix socket in the cache directory. A resolve comes back with the digest and launch the service unpacked, a hold is accepted, and a refusal keeps its reason across the socket, so the controller still tells the person to fix the image. A client with no service behind the socket says it was unreachable, under the cache's own reason rather than the image's, and reports a service it could not reach, so the controller can hold a roll back instead of convicting an image. The service is ready when it accepts a connection, not when its socket file appears: the file exists from the bind, one syscall before the listen, and a machine under load runs the serving task out of that gap long enough to refuse the client.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_runner_reaches_the_service_over_its_socket() {
@@ -700,7 +768,7 @@ fn a_private_entry_is_checked_where_it_came_from() {
 
     let attacker = cache.resolve(&format!("attacker.io/x@{digest}"), &[]);
     assert!(attacker.resolved.is_err(), "a lying registry won the tree");
-    assert!(!locked(&cache.memory).public.contains(&digest));
+    assert!(!locked(&cache.memory).public.contains_key(&digest));
     let anonymous = cache
         .resolve(&format!("quay.io/x/vm@{digest}"), &[])
         .resolved
@@ -727,7 +795,7 @@ fn a_private_entry_is_checked_where_it_came_from() {
         .fetched
         .is_none());
     assert_eq!(f.calls("export"), exports);
-    assert!(!locked(&cache.memory).public.contains(&digest));
+    assert!(!locked(&cache.memory).public.contains_key(&digest));
 }
 
 // TEST_SCENARIO: the node's fetch ceiling is what keeps runners that share its socket from filling the disk with trees nobody may evict. Fetches that start together must not each find the cache under its ceiling: a fetch reserves what its image is taken to unpack to for as long as it runs, and the next is refused, as a capacity problem, while the reserved bytes and its own would take the cache past the ceiling. The reservation is given back when the fetch ends.

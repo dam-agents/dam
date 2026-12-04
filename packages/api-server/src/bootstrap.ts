@@ -457,6 +457,7 @@ import {
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
+import { configureOutboundTargets } from "./modules/connections/infrastructure/refused-target.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
@@ -505,6 +506,9 @@ export async function bootstrap() {
   configureLogger({
     level: config.logLevel,
     base: { appVersion: config.appVersion },
+  });
+  configureOutboundTargets({
+    allowPrivateTargets: config.connectionsOutboundAllowPrivateTargets,
   });
   getLogger().info("api-server starting");
 
@@ -749,6 +753,7 @@ export async function bootstrap() {
 
   const periodicJobs = createPeriodicJobs({
     connection: bullConnection,
+    redis: sharedRedis,
     log: (msg) => process.stderr.write(`[periodic-jobs] ${msg}\n`),
   });
 
@@ -2313,7 +2318,15 @@ export async function bootstrap() {
         templateDescription: async (id) =>
           (await templatesRepo.readSpec(id))?.spec.description ?? null,
         channelRegistry,
-        unbindSlackChannel: deleteSlackChannelBinding(db),
+        unbindSlackChannel: async (agentId, slackChannelId) => {
+          const bound = await findSlackBindingsByChannelId(db)(slackChannelId);
+          await deleteSlackChannelBinding(db)(agentId, slackChannelId);
+          for (const row of bound)
+            if (row.agentId === agentId)
+              await slackOwnedThreads
+                .forgetChat(agentId, slackChannelId, row.teamId)
+                .catch(() => 0);
+        },
         dmBridges,
         pendingDmMessages: createRedisTtlStore(
           sharedRedis,
@@ -3248,7 +3261,9 @@ export async function bootstrap() {
 
   const agentSweep = createAgentSweep({
     listAgents: () => liveAgentsRepo.list(),
+    getAgent: (id) => liveAgentsRepo.getLive(id, undefined),
     agentsFor: harnessAgentsServiceFor,
+    idleTimeoutMs: config.agentIdleTimeoutMs,
   });
   await periodicJobs.register("agent-sweep", 60_000, () => agentSweep.tick());
   await periodicJobs.register("environment-expiry", 5 * 60_000, () =>

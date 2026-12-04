@@ -29,14 +29,15 @@ Feature: Credentials a connection injects
       Then Ada sees that "helper" got status 200
       And Ada sees "helper" answer without "s3cret-ada"
 
-  Rule: An agent that does not require naming gets the credential on every request to the connection's host
+  Rule: An agent that does not require naming also gets no credential on a request that names no connection
 
-    Example: helper's request naming no connection still carries the echo key
+    Example: helper's request naming no connection reaches httpbingo without the echo key, though it does not require naming
       Given Ada has a running agent called "helper" that does not require naming its connections
       And Ada has a connection called "echo" to "httpbingo.org" with the key "s3cret-ada" in ECHO_KEY
       And Ada has granted "echo" to "helper"
       When Ada asks "helper" to call "https://httpbingo.org/headers"
-      Then Ada sees "helper" answer "s3cret-ada"
+      Then Ada sees that "helper" got status 200
+      And Ada sees "helper" answer without "s3cret-ada"
 
   Rule: A connection's credential goes only to the connection's own host
 

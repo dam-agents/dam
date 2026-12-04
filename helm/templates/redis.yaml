@@ -11,6 +11,14 @@
 {{- $password := "" }}
 {{- if and $existing $existing.data $existing.data.password }}
   {{- $password = index $existing.data "password" | b64dec }}
+  {{- /* The config file below takes the password as one double-quoted token, and
+         neither the server nor the client escapes anything else. */ -}}
+  {{- if not (regexMatch "^[[:print:]]*$" $password) }}
+    {{- fail "the Redis auth Secret holds a password that is not printable ASCII, which this chart cannot write into the server's config file. Delete the Secret to have the chart generate one, or set a printable one." }}
+  {{- end }}
+  {{- if or (contains "\"" $password) (contains "\\" $password) }}
+    {{- fail "the Redis auth Secret holds a password with a double quote or a backslash, which this chart cannot quote in the server's config file. Delete the Secret to have the chart generate one, or set one without either." }}
+  {{- end }}
 {{- else }}
   {{- $password = randAlphaNum 32 }}
 {{- end }}
@@ -26,6 +34,12 @@ metadata:
 type: Opaque
 data:
   password: {{ $password | b64enc | quote }}
+  # The server reads its password from this file, so no process argument
+  # carries it. `helm template` generates a fresh password, so both keys move
+  # together.
+  # Quoted: a password read back from an existing Secret is one config token
+  # whatever it holds, and a malformed directive would make the server log it.
+  valkey.conf: {{ printf "appendonly yes\nappendfsync everysec\nrequirepass %q\n" $password | b64enc | quote }}
 ---
 apiVersion: v1
 kind: Service
@@ -76,30 +90,35 @@ spec:
           image: {{ .Values.redis.image }}
           # AOF appendfsync everysec — relaxed durability matches the platform
           # rule that Redis is allowed to lose recent ephemeral data on restart.
-          command: ["sh", "-c"]
-          args:
-            - 'exec valkey-server --appendonly yes --appendfsync everysec --requirepass "$REDIS_PASSWORD"'
+          # The server reads that and its password from a file, so no process
+          # argument carries either.
+          command: ["valkey-server"]
+          args: ["/etc/valkey/valkey.conf"]
+          {{- if .Values.probes.enabled }}
           env:
-            - name: REDIS_PASSWORD
+            # valkey-cli, which the probes run, reads the password from here
+            # rather than from an argument of its own.
+            - name: REDISCLI_AUTH
               valueFrom:
                 secretKeyRef:
                   name: {{ $authSecretName }}
                   key: password
+          {{- end }}
           ports:
             - containerPort: 6379
               name: redis
           {{- if .Values.probes.enabled }}
           readinessProbe:
             exec:
-              # `--no-auth-warning` keeps the probe log clean; the server
-              # would otherwise emit a noisy NOAUTH warning per check.
-              command: ["sh", "-c", 'valkey-cli -a "$REDIS_PASSWORD" --no-auth-warning ping']
+              # `-e` makes the client exit non-zero when the server refuses
+              # the command, which a wrong password does.
+              command: ["valkey-cli", "-e", "ping"]
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
             exec:
-              command: ["sh", "-c", 'valkey-cli -a "$REDIS_PASSWORD" --no-auth-warning ping']
+              command: ["valkey-cli", "-e", "ping"]
             initialDelaySeconds: 15
             periodSeconds: 15
             timeoutSeconds: 3
@@ -109,6 +128,22 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: config
+              mountPath: /etc/valkey
+              readOnly: true
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ $authSecretName }}
+            # 0444: the image runs as its own non-root user, which the kubelet
+            # does not know here, so the file cannot be owner-only — every file
+            # of a Secret volume is root's. It reaches no other pod and no node
+            # path. Decimal, because a YAML 0444 reads as 444 in one parser and
+            # as 292 in the other.
+            defaultMode: 292
+            items:
+              - key: valkey.conf
+                path: valkey.conf
   volumeClaimTemplates:
     - metadata:
         name: data

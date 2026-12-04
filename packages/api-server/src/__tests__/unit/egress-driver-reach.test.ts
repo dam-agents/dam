@@ -128,13 +128,12 @@ describe("reachesPastDriver", () => {
 });
 
 describe("a driver's deny beside its allow", () => {
-  // TEST_SCENARIO: the gate matches a path pattern with LIKE, so a deny of `/*` or `**` stops every path as `*` does; a driver with `allow *` and any deny on github.com that a host-wide child rule would let through (every path, one path, one method) does not allow all of github.com, so that child rule is wider. A child rule the deny cannot match stays within reach.
+  // TEST_SCENARIO: the gate matches a path pattern with `*` as its only wildcard, so a deny of `/*` or `**` stops every path as `*` does, while a `%` is text; a driver with `allow *` and any deny on github.com that a host-wide child rule would let through (every path, one path, one method) does not allow all of github.com, so that child rule is wider. A child rule the deny cannot match stays within reach.
   it("makes a child rule the deny may match wider", () => {
     for (const blocked of [
       deny("github.com", "*"),
       deny("github.com", "/*"),
       deny("github.com", "**"),
-      deny("github.com", "%/*"),
       deny("github.com", "/"),
       deny("github.com", "*", "POST"),
     ])
@@ -145,6 +144,12 @@ describe("a driver's deny beside its allow", () => {
       reachesPastDriver({ host: "github.com", method: "GET" }, [
         allow("*"),
         deny("github.com", "*", "POST"),
+      ]),
+    ).toBe(false);
+    expect(
+      reachesPastDriver({ host: "github.com", pathPattern: "/reposx" }, [
+        allow("*"),
+        deny("github.com", "/repos%"),
       ]),
     ).toBe(false);
   });

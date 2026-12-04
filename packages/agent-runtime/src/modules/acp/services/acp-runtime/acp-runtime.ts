@@ -1303,8 +1303,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   }
 
   function describeBusy(): string {
+    const waiting = promptScheduler.waitingWork();
     return (
       `${promptScheduler.activeTurnCount()} turn(s), ` +
+      `${waiting.queuedPrompts} queued prompt(s), ` +
+      `${waiting.steers} steer(s) in flight, ` +
+      `${waiting.settings} session setting(s) not yet applied, ` +
       `${pendingRequests.size()} pending request(s), ` +
       `${unansweredCalls().length} call(s) in flight, ` +
       `${harnessActivity.busySessions().length} harness turn(s) after a prompt, ` +

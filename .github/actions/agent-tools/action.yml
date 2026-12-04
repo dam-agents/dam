@@ -7,9 +7,10 @@ description: >-
   restores the newest older entry, so a lockfile change reinstalls only the
   other images' tools it changed (the tools layer is made again whole), and
   then writes the entry: any job on main that misses writes it, since each may
-  run without the others. A PR or a tag never writes one: at over a gigabyte,
-  its entry would count against the repo's 10 GB and evict main's. Needs mise
-  with node, pnpm, crane, uv and usage, and sudo.
+  run without the others. Only x64 keeps one: an arm64 entry costs 1.9 GB for
+  the four jobs a day that read it. A PR or a tag never writes one: at over a
+  gigabyte, its entry would count against the repo's 10 GB and evict main's.
+  Needs mise with node, pnpm, crane, uv and usage, and sudo.
 outputs:
   apt-base-key:
     value: ${{ steps.apt-base.outputs.cache-primary-key }}
@@ -21,8 +22,16 @@ runs:
     # A release restores only what reviewed code wrote: main is this entry's
     # one writer (the save below), and GitHub scopes a pull request's entry to
     # its merge ref, which no tag run reads.
+    # x64 alone: arm64 read it in build-agents and build-workloads, about four
+    # jobs a day across main pushes, the nightly run and a tag, where a miss
+    # costs about a minute (26 s to restore the entry, 86 s of `oci --warm` and
+    # a 15 s save without it) and the entry costs 1.89 GB of the repo's 10 GB.
+    # GitHub evicts the entries read longest ago to make room: the save on
+    # 2026-12-02 at 21:25 took the vm-runner's build caches, and a lane that
+    # builds the vm-runner then ran 15–20 minutes longer.
     # jactionlint ignore=cache-poisoning
     - id: restore
+      if: runner.arch == 'X64'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -57,7 +66,7 @@ runs:
       env:
         MISE_GITHUB_TOKEN: ${{ github.token }}
       run: packages/agents/.mise/tasks/oci --warm
-    - if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+    - if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && runner.arch == 'X64'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |

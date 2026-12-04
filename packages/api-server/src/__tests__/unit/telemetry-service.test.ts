@@ -14,6 +14,10 @@ import {
  * that records the allowlist it was handed and never a real query.
  */
 
+const notUsed = (): Promise<never> => {
+  throw new Error("the telemetry service never exports");
+};
+
 function spyReader(over: Partial<TelemetryReader> = {}) {
   const seen: { ids: readonly string[] }[] = [];
   const reader: TelemetryReader = {
@@ -25,6 +29,8 @@ function spyReader(over: Partial<TelemetryReader> = {}) {
       seen.push({ ids });
       return [];
     },
+    exportSpans: notUsed,
+    exportLogs: notUsed,
     ...over,
   };
   return { reader, seen };
@@ -895,7 +901,7 @@ describe("turns a harness did not record", () => {
     });
     const service = createTelemetryService({
       reader,
-      listOwnedAgents: async () => owned,
+      ...scopeOf(owned),
     });
 
     const result = await service.turns(TURNS_QUERY);
@@ -948,7 +954,7 @@ describe("turns a harness did not record", () => {
     });
     const service = createTelemetryService({
       reader,
-      listOwnedAgents: async () => owned,
+      ...scopeOf(owned),
     });
 
     const result = await service.turns(TURNS_QUERY);
@@ -986,7 +992,7 @@ describe("turns a harness did not record", () => {
     });
     const service = createTelemetryService({
       reader,
-      listOwnedAgents: async () => owned,
+      ...scopeOf(owned),
     });
 
     const result = await service.turns(TURNS_QUERY);
@@ -1029,7 +1035,7 @@ describe("turns a harness did not record", () => {
     });
     const service = createTelemetryService({
       reader,
-      listOwnedAgents: async () => owned,
+      ...scopeOf(owned),
     });
 
     const result = await service.turns(TURNS_QUERY);
@@ -1075,6 +1081,8 @@ describe("reading one turn", () => {
         seen.logFilter = filter;
         return [];
       },
+      exportSpans: notUsed,
+      exportLogs: notUsed,
     };
     return { reader, seen };
   }

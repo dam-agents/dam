@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	ownerGatewayTemplateRev = "o2-signer-refuses-copies"
+	ownerGatewayTemplateRev = "o4-credential-only-when-addressed"
 	// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's files and the credentials its chains name are one volume, so they are one directory, and a credential is a file of it beside the listeners that name it.
 	ownerGatewayCredentialRoot = envoyBootstrapMount
 	ownerGatewayLDSKey         = "lds.yaml"

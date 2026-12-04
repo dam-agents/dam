@@ -1,6 +1,6 @@
 # VM image cache
 
-Last verified: 2026-12-04
+Last verified: 2026-12-05
 
 A machine can reach only its gateway, so it cannot fetch its own image.
 The **node image cache** fetches each image for it, unpacks it once into a tree, and every machine of that image on the node boots that tree read-only.
@@ -13,6 +13,7 @@ It is a host directory that the install's runners on the node share, so the same
 The cache has exactly one writer, a per-node **image cache service**.
 Runners mount the directory read-only and ask the service, over a socket inside it, for each image a machine boots.
 On a miss the service fetches and unpacks the image with the pull secrets the runner forwards for that machine.
+The pull Secret an Agent names is used at the Agent's place only when it carries the Agent's owner label, or none, which marks the install's own.
 It answers with the tree and what the image says to run.
 A runner that could write the shared directory would let an escaped guest rewrite a tree another owner's machines boot.
 
@@ -71,10 +72,19 @@ It preloads with the install's default pull secrets, so a custom image, or one o
 
 A shared cache would hand one owner's fetch to every owner naming the image.
 So an entry an anonymous read cannot reach is served only to a machine whose own pull secrets read its manifest, in a repository the entry was fetched from.
+Its public proof is the exception while it stands.
 A caller that names a digest in another repository proves its access by fetching from there, and that repository joins the entry's origins.
 The service remembers a grant per digest and credential for as long as a tag's resolution is trusted.
 A revoked pull secret can therefore still boot a tree it was granted for that long.
 The check gates a boot, not a read.
+
+An image an anonymous read reaches is **public**, and every machine boots it with no credential of its own.
+The service keeps that proof for a day, then asks the entry's registry again.
+A registry that cannot answer reads the same as one that refuses, so the old proof lasts one more day.
+Past both, the boot is judged as one of an unknown image.
+
+With the service unreachable, a runner boots a tree one of its own machines already holds.
+That reuse stays inside one owner.
 
 ### Moving the directory
 
@@ -111,7 +121,7 @@ A reference that would turn into an entry's name is refused, since it would bypa
 - A tree is either whole under its name or not there.
 - Eviction never frees a tree a running machine boots from, and never a preloaded pin.
 - A fetch is admitted only if the cache stays under its ceiling and the node's disk keeps `imageCache.minFreePercent` free.
-- A private entry boots only for a machine whose own pull secrets reach it.
+- A private entry boots only for a machine whose own pull secrets reach it, once no public proof of it stands.
 
 ## Related
 

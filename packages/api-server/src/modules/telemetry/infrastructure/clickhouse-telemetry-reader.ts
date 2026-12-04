@@ -1,9 +1,11 @@
-import type { ClickHouseClient } from "@clickhouse/client";
+import type { ClickHouseClient, Row } from "@clickhouse/client";
+import type { ClickHouseSettings } from "@clickhouse/client";
 import type { TelemetrySpan } from "api-server-api";
 
 import { clampToDateTime64 } from "../../../core/clickhouse-time-bound.js";
 import type { UnattachedLog } from "../domain/attach-logs.js";
 import type {
+  TelemetryExport,
   TelemetryLogFilter,
   TelemetryReader,
   TelemetryWindow,
@@ -19,6 +21,12 @@ const readGuards = {
   max_execution_time: MAX_EXECUTION_SECONDS,
   max_rows_to_read: String(MAX_ROWS_TO_READ),
   read_overflow_mode: "throw",
+} as const;
+
+const exportGuards = {
+  ...readGuards,
+  readonly: "2",
+  cancel_http_readonly_queries_on_client_close: 1,
 } as const;
 
 function windowClauses(w: TelemetryWindow): string[] {
@@ -122,26 +130,37 @@ const nullable = (v: unknown): string | null => {
   return value === "" ? null : value;
 };
 
-export function createClickhouseTelemetryReader(
-  client: ClickHouseClient,
-): TelemetryReader {
-  const rows = async (
-    query: string,
-    query_params: Record<string, unknown>,
-  ): Promise<Record<string, unknown>[]> => {
-    const rs = await client.query({
-      query,
-      query_params,
-      format: "JSONEachRow",
-      clickhouse_settings: readGuards,
-    });
-    return rs.json();
-  };
+type RawRow = Record<string, unknown>;
 
-  return {
-    async sessionSpans(agentIds, window, limit) {
-      const newestFirst = await rows(
-        `SELECT
+const spanFrom = (x: RawRow): TelemetrySpan => ({
+  spanId: s(x.spanId),
+  parentSpanId: s(x.parentSpanId),
+  traceId: s(x.traceId),
+  name: s(x.name),
+  kind: s(x.kind),
+  service: s(x.service),
+  startedAt: toIsoUtc(x.startedAt),
+  durationMs: n(x.durationNs) / 1e6,
+  statusCode: s(x.statusCode),
+  statusMessage: s(x.statusMessage),
+  agentId: s(x.agentId),
+  invocationId: nullable(x.invocationId),
+  attributes: attrs(x.attributes),
+});
+
+const logFrom = (x: RawRow): UnattachedLog => ({
+  at: toIsoUtc(x.at),
+  spanId: s(x.spanId),
+  traceId: s(x.traceId),
+  event: s(x.event),
+  severity: s(x.severity),
+  service: s(x.service),
+  agentId: s(x.agentId),
+  invocationId: nullable(x.invocationId),
+  attributes: attrs(x.attributes),
+});
+
+const spanSelect = (window: TelemetryWindow): string => `SELECT
            SpanId AS spanId,
            ParentSpanId AS parentSpanId,
            TraceId AS traceId,
@@ -156,33 +175,9 @@ export function createClickhouseTelemetryReader(
            ${INVOCATION} AS invocationId,
            SpanAttributes AS attributes
          FROM otel_traces
-         WHERE ${ownedSpans(window)}
-         ORDER BY Timestamp DESC
-         LIMIT {limit:UInt32}`,
-        { ...windowParams(agentIds, window), limit },
-      );
-      return newestFirst
-        .map((x) => ({
-          spanId: s(x.spanId),
-          parentSpanId: s(x.parentSpanId),
-          traceId: s(x.traceId),
-          name: s(x.name),
-          kind: s(x.kind),
-          service: s(x.service),
-          startedAt: toIsoUtc(x.startedAt),
-          durationMs: n(x.durationNs) / 1e6,
-          statusCode: s(x.statusCode),
-          statusMessage: s(x.statusMessage),
-          agentId: s(x.agentId),
-          invocationId: nullable(x.invocationId),
-          attributes: attrs(x.attributes),
-        }))
-        .reverse() satisfies TelemetrySpan[];
-    },
+         WHERE ${ownedSpans(window)}`;
 
-    async logRecords(agentIds, filter, limit) {
-      const newestFirst = await rows(
-        `SELECT
+const logSelect = (filter: TelemetryLogFilter): string => `SELECT
            Timestamp AS at,
            SpanId AS spanId,
            TraceId AS traceId,
@@ -193,24 +188,134 @@ export function createClickhouseTelemetryReader(
            ${INVOCATION} AS invocationId,
            LogAttributes AS attributes
          FROM otel_logs
-         WHERE ${ownedLogs(filter)}
+         WHERE ${ownedLogs(filter)}`;
+
+const cappedAscending = (
+  select: string,
+  timestampAlias: string,
+): string => `SELECT * FROM (
+  SELECT *, row_number() OVER (ORDER BY ${timestampAlias} DESC) AS ord
+  FROM (
+${select}
          ORDER BY Timestamp DESC
-         LIMIT {limit:UInt32}`,
-        { ...logParams(agentIds, filter), limit },
+         LIMIT {limit:UInt32}
+  )
+)
+ORDER BY ord DESC`;
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the read path over the store. Every read takes the
+ * newest rows of its window under the cap and hands them out oldest first, with
+ * the order and the cap both in the query: the rows are ranked in the order the
+ * store returned them and emitted by that rank, which reverses the ranking
+ * exactly and never holds a result to reverse it. The ranking is the store's
+ * work over at most the cap, so the store holds the capped set while the
+ * api-server holds one record. The first row of that ranking carries the number
+ * of rows the cap returned, so an export learns whether the cap bound without a
+ * second query. An export reads the rows as the store produces them and closes
+ * the store's result set when the caller stops reading, whether it stopped on
+ * its own or because its request was cancelled.
+ */
+export function createClickhouseTelemetryReader(
+  client: ClickHouseClient,
+): TelemetryReader {
+  const raw = async function* (
+    query: string,
+    query_params: Record<string, unknown>,
+    settings: ClickHouseSettings,
+    abort?: AbortSignal,
+  ): AsyncGenerator<RawRow> {
+    abort?.throwIfAborted();
+    const rs = await client.query({
+      query,
+      query_params,
+      abort_signal: abort,
+      format: "JSONEachRow",
+      clickhouse_settings: settings,
+    });
+    const close = () => rs.close();
+    abort?.addEventListener("abort", close, { once: true });
+    try {
+      for await (const chunk of rs.stream() as AsyncIterable<Row[]>) {
+        for (const row of chunk) yield row.json<RawRow>();
+      }
+    } finally {
+      abort?.removeEventListener("abort", close);
+      rs.close();
+    }
+  };
+
+  const read = async <T>(
+    query: string,
+    query_params: Record<string, unknown>,
+    parse: (row: RawRow) => T,
+  ): Promise<T[]> => {
+    const out: T[] = [];
+    for await (const row of raw(query, query_params, readGuards)) {
+      out.push(parse(row));
+    }
+    return out;
+  };
+
+  const exported = async <T>(
+    query: string,
+    query_params: Record<string, unknown>,
+    limit: number,
+    parse: (row: RawRow) => T,
+    abort: AbortSignal,
+  ): Promise<TelemetryExport<T>> => {
+    const source = raw(query, query_params, exportGuards, abort);
+    const first = await source.next();
+    const rows = (async function* () {
+      try {
+        if (first.done) return;
+        yield parse(first.value);
+        for await (const row of source) yield parse(row);
+      } finally {
+        await source.return?.(undefined);
+      }
+    })();
+    return {
+      truncated: !first.done && n(first.value.ord) >= limit,
+      rows,
+    };
+  };
+
+  return {
+    async sessionSpans(agentIds, window, limit) {
+      return read(
+        cappedAscending(spanSelect(window), "startedAt"),
+        { ...windowParams(agentIds, window), limit },
+        spanFrom,
       );
-      return newestFirst
-        .map((x) => ({
-          at: toIsoUtc(x.at),
-          spanId: s(x.spanId),
-          traceId: s(x.traceId),
-          event: s(x.event),
-          severity: s(x.severity),
-          service: s(x.service),
-          agentId: s(x.agentId),
-          invocationId: nullable(x.invocationId),
-          attributes: attrs(x.attributes),
-        }))
-        .reverse() satisfies UnattachedLog[];
+    },
+
+    async logRecords(agentIds, filter, limit) {
+      return read(
+        cappedAscending(logSelect(filter), "at"),
+        { ...logParams(agentIds, filter), limit },
+        logFrom,
+      );
+    },
+
+    async exportSpans(agentIds, window, limit, abort) {
+      return exported(
+        cappedAscending(spanSelect(window), "startedAt"),
+        { ...windowParams(agentIds, window), limit },
+        limit,
+        spanFrom,
+        abort,
+      );
+    },
+
+    async exportLogs(agentIds, filter, limit, abort) {
+      return exported(
+        cappedAscending(logSelect(filter), "at"),
+        { ...logParams(agentIds, filter), limit },
+        limit,
+        logFrom,
+        abort,
+      );
     },
   };
 }
