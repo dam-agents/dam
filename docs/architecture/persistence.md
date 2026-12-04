@@ -40,7 +40,7 @@ What Postgres holds, by the page that owns it:
 - delegation records, child inheritance and child egress grants: [invocations](invocations.md);
 - the spend ledger, limits, Spend Ceilings and model prices: [spend-limits](spend-limits.md).
 
-A Slack bot token lives in a platform-owned Kubernetes Secret that only the api-server reads, not in Postgres.
+A Slack bot token lives in a platform-owned Kubernetes Secret only the api-server reads, not in Postgres.
 
 ### The Agent Store
 
@@ -51,8 +51,7 @@ The **Agent Store** is the `control` schema: the platform's record of the fleet,
 - **Observation** tables hold what the controller sees: conditions, machine restarts and out-of-memory kills.
 - A **UserBudget** row per owner overrides the install's default pool ([budgets](budgets.md)).
 
-The split between writers is per table and column.
-The api-server writes definitions, signals and budgets.
+The split between writers is per table and column: the api-server writes definitions, signals and budgets.
 The controller writes its observation tables and a few bookkeeping columns, such as the reclaim mark, and nothing else.
 A change feed tells both components of every write that matters, and they keep their view of the fleet from it.
 A component that has not heard from the feed lately makes no hibernation, reclaim or collection decision.
@@ -77,7 +76,7 @@ For the same reason, schedules live in Postgres and templates are read-only Conf
 ### The object store
 
 The object store holds bulk binary data whose size, not queryability, is the point: artifact-library content ([artifact-library](artifact-library.md)), published knowledge-base snapshots ([knowledge-bases](knowledge-bases.md)) and a script sub-agent's output ([invocations](invocations.md)).
-Postgres holds the reference to each blob, and the store holds no queryable state.
+Postgres holds each blob's reference, and the store holds no queryable state.
 
 The store is any S3-compatible endpoint.
 The chart bundles a single-node SeaweedFS so a dev cluster needs no external account, and a production install points at its own store.
@@ -87,7 +86,7 @@ An agent uses that link through its gateway, and a browser downloads with it dir
 The link is the authorization, so the gateway forwards a store request without asking a person.
 
 The api-server creates its bucket in the background, so it starts while the store is down.
-Only the features that store files fail until it answers, and they recover with no restart.
+Only the features that store files fail until it answers; they recover with no restart.
 
 ### Redis
 
@@ -96,7 +95,7 @@ Redis holds coordination and short-lived state: job queues, presence, sign-in ha
 It also caches spend day totals.
 Losing it signs restricted viewers out and interrupts pending sign-ins.
 No durable record is lost, and the periodic jobs register themselves again.
-A periodic job holds a Redis lock while it runs, so a second run is skipped.
+An occurrence is skipped while the previous run holds its Redis lock, which can be lost before the run ends.
 
 ### The Machine Disk
 

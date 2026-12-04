@@ -35,23 +35,24 @@ vi.mock("bullmq", () => ({
   },
 }));
 
-const { createPeriodicJobs } = await import("../../core/periodic-jobs.js");
+const { createPeriodicJobs, REFRESH_SCRIPT, RELEASE_SCRIPT } =
+  await import("../../core/periodic-jobs.js");
+
+const LEASE_SCRIPTS = {
+  refresh: `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`,
+  release: `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`,
+};
 
 type Entry = { value: string; expiresAt: number | null };
 type FakeRedis = Redis & {
   entries: Map<string, Entry>;
-  expire(key: string): void;
+  state: { evaluations: number; reject: boolean };
   valueOf(key: string): string | null;
 };
 
-/**
- * TEST_SCENARIO: The lease scripts are the store's whole contract: each
- * compares KEYS[1] with ARGV[1] before it extends or deletes the key, and the
- * store refuses any other script, so an unconditional DEL cannot pass. Keys
- * expire on the faked clock the same way Redis expires them.
- */
 function fakeRedis(): FakeRedis {
   const entries = new Map<string, Entry>();
+  const state = { evaluations: 0, reject: false };
   const live = (key: string) => {
     const entry = entries.get(key);
     if (entry?.expiresAt != null && entry.expiresAt <= Date.now()) {
@@ -62,7 +63,7 @@ function fakeRedis(): FakeRedis {
   };
   return {
     entries,
-    expire: (key: string) => void entries.delete(key),
+    state,
     valueOf: (key: string) => live(key)?.value ?? null,
     async set(key: string, value: string, ...args: unknown[]) {
       if (args.includes("NX") && live(key)) return null;
@@ -75,27 +76,26 @@ function fakeRedis(): FakeRedis {
     },
     async eval(
       script: string,
-      _keys: number,
+      keys: number,
       key: string,
       token: string,
       ttl?: string,
     ) {
+      state.evaluations += 1;
+      if (state.reject) throw new Error("redis is down");
+      if (keys !== 1)
+        throw new Error(`the lease scripts take one key, got ${keys}`);
+      const renews = script === LEASE_SCRIPTS.refresh;
+      if (!renews && script !== LEASE_SCRIPTS.release)
+        throw new Error(`the store runs only the two lease scripts: ${script}`);
       const entry = live(key);
-      if (
-        script.includes(`redis.call("get", KEYS[1]) == ARGV[1]`) &&
-        entry?.value !== token
-      )
-        return 0;
-      if (script.includes(`redis.call("pexpire", KEYS[1], ARGV[2])`)) {
-        if (!entry) return 0;
+      if (entry?.value !== token) return 0;
+      if (renews) {
         entry.expiresAt = Date.now() + Number(ttl);
         return 1;
       }
-      if (script.includes(`redis.call("del", KEYS[1])`)) {
-        entries.delete(key);
-        return 1;
-      }
-      throw new Error(`the store does not run this script: ${script}`);
+      entries.delete(key);
+      return 1;
     },
   } as unknown as FakeRedis;
 }
@@ -115,6 +115,8 @@ function deferred() {
 }
 
 beforeEach(() => {
+  expect(REFRESH_SCRIPT).toBe(LEASE_SCRIPTS.refresh);
+  expect(RELEASE_SCRIPT).toBe(LEASE_SCRIPTS.release);
   processors.clear();
   vi.useFakeTimers();
 });
@@ -259,6 +261,34 @@ describe("periodic jobs: one run at a time", () => {
   });
 
   /**
+   * TEST_SCENARIO: The store refuses a renewal. The run must try once, warn,
+   * and stop renewing instead of retrying every interval.
+   */
+  it("renews once and warns when the store refuses", async () => {
+    const redis = fakeRedis();
+    const logs: string[] = [];
+    const gate = deferred();
+    const tick = async () => {
+      await gate.promise;
+    };
+    const jobs = replica(redis, (msg) => logs.push(msg));
+    await jobs.register("sweep", 60_000, tick);
+
+    const current = nextOccurrence("sweep", 0);
+    await flush();
+    redis.state.reject = true;
+
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(redis.state.evaluations).toBe(1);
+    expect(
+      logs.filter((msg) => msg.includes("lock refresh failed")).length,
+    ).toBe(1);
+
+    gate.resolve();
+    await current;
+  });
+
+  /**
    * TEST_SCENARIO: Another replica takes the lease, so a renewal finds it
    * gone. The run must say so, naming the job.
    */
@@ -310,7 +340,8 @@ describe("periodic jobs: one run at a time", () => {
 
     const stale = nextOccurrence("sweep", 0);
     await flush();
-    redis.expire("periodic.sweep:running");
+    vi.clearAllTimers();
+    await vi.advanceTimersByTimeAsync(61_000);
 
     const fresh = nextOccurrence("sweep", 1);
     await flush();
