@@ -1,6 +1,6 @@
 # Session loading
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 Session loading is how `agent-runtime` gives a client the history of a Session it opens or scrolls back through.
 It serves the history from memory or from the Session's **Replay Log**, so an open costs the same at any length and starts no harness.
@@ -52,6 +52,7 @@ The swap joins the two at a message both start with the same prompt, reply or to
 Without such a message, the fresh tail replaces the whole conversation, since a position in history is never guessed from text.
 The swap keeps each message's identity, so nothing on screen is rebuilt.
 The view stays on the message being read while older pages arrive or content above it grows.
+While the chat follows the newest message, it puts the view back at the bottom after every change of the messages.
 The message box takes typing at once and holds a send until the Session is open and connected.
 While the agent wakes, the chat says so; a load that fails offers Retry.
 

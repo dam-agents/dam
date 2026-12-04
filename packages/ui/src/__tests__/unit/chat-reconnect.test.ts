@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: A running Agent whose connection dropped keeps its chat on screen: the takeover overlay is only for an Agent with no chat to keep, the chat shows a one-line reconnecting notice, and the composer keeps taking typing. A send while the channel dropped stays in the draft, a send while the channel first opens is held and goes out once it is live, and a Stop and a permission answer are refused until the Agent answers again.
+// TEST_OVERVIEW: A running Agent whose connection dropped keeps its chat on screen: the takeover overlay is only for an Agent with no chat to keep, the chat shows a one-line reconnecting notice, and the composer keeps taking typing. A send while the channel dropped stays in the draft, a send while the channel first opens is held and goes out once it is live, and a Stop and a permission answer are refused until the Agent answers again. What is on screen is not rebuilt when the Session's load answers.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { SessionMode } from "api-server-api";
+import { SessionMode, SessionType } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -23,6 +23,7 @@ const fake = vi.hoisted(() => ({
     | { kind: "loading" }
     | { kind: "greeting"; copy: unknown },
   assistantChat: false,
+  sessionView: undefined as unknown,
 }));
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -79,7 +80,6 @@ for (const [path, names] of [
     "../../modules/agents/components/agent-inaccessible-overlay.js",
     ["AgentInaccessibleOverlay"],
   ],
-  ["../../modules/sessions/components/chat-message.js", ["ChatMessage"]],
   ["../../modules/sessions/components/queued-prompts.js", ["QueuedPrompts"]],
   ["../../modules/sessions/components/quiet-turn-line.js", ["QuietTurnLine"]],
   [
@@ -147,10 +147,6 @@ for (const [path, names] of [
     ["ProviderSettingsModal"],
   ],
   ["../../modules/sessions/components/terminal.js", ["Terminal"]],
-  [
-    "../../modules/sessions/components/rewritable-message.js",
-    ["RewritableMessage", "RewriteMarker"],
-  ],
   [
     "../../modules/sessions/components/continued-from-prelude.js",
     ["ContinuedFromPrelude", "ContinuedFromUnavailable"],
@@ -355,13 +351,22 @@ vi.doMock("../../modules/agents/api/queries.js", async (importOriginal) => ({
 mockModule("../../modules/agents/api/skills.js", {
   useSkillsState: () => ({}),
 });
+mockModule("../../modules/sessions/components/chat-message.js", {
+  ChatMessage: (props: { message: { id: string } }) =>
+    createElement("div", { "data-message-id": props.message.id }),
+});
+mockModule("../../modules/sessions/components/rewritable-message.js", {
+  RewritableMessage: (props: { children: (actions: unknown) => ReactNode }) =>
+    props.children(null),
+  RewriteMarker: nullComponent,
+});
 mockModule("../../modules/agents/api/harness-config.js", {
   useHarnessConfigCurrent: () => ({ data: undefined }),
   useHarnessConfigStatus: () => ({ data: undefined, isPending: false }),
 });
 vi.doMock("../../modules/sessions/api/queries.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useAgentSession: () => ({ data: undefined }),
+  useAgentSession: () => ({ data: fake.sessionView }),
   seedEmptySessionList: vi.fn(),
   keepFirstSessionPages: vi.fn(),
   useAgentsWithUnreadListedSessions: () => new Set<string>(),
@@ -555,7 +560,12 @@ afterEach(() => {
   fake.connectionState = "reconnecting";
   fake.greeting = { kind: "none" };
   fake.assistantChat = false;
-  useStore.setState({ pendingPermissions: [], sessionError: null });
+  fake.sessionView = undefined;
+  useStore.setState({
+    pendingPermissions: [],
+    sessionError: null,
+    harnessForks: false,
+  });
   vi.clearAllMocks();
 });
 
@@ -916,6 +926,35 @@ it("leaves a drop to the banner alone", () => {
   const el = openChat("running", true);
   expect(notice(el)).not.toBeNull();
   expect(el.querySelector('[data-testid="agent-channel-badge"]')).toBeNull();
+});
+
+// TEST_SCENARIO: when a Session's load answers, rewriting becomes available for its prompts; a prompt already on screen keeps its element, since Safari lays a thread whose messages were rebuilt in place out shorter for a moment and cuts the scroll position, which reads as a jump up.
+it("keeps a prompt's element when rewriting becomes available", () => {
+  fake.connectionState = "live";
+  fake.sessionView = { mode: SessionMode.Chat, type: SessionType.Regular };
+  const el = openChat("running", true);
+  act(() =>
+    useStore.setState({
+      messages: [
+        {
+          id: "p-1",
+          role: "user",
+          parts: [{ kind: "text", text: "hello" }],
+          streaming: false,
+        },
+        {
+          id: "r-1",
+          role: "assistant",
+          parts: [{ kind: "text", text: "hi" }],
+          streaming: false,
+        },
+      ],
+    }),
+  );
+  const prompt = el.querySelector('[data-message-id="p-1"]');
+  expect(prompt).not.toBeNull();
+  act(() => useStore.setState({ harnessForks: true }));
+  expect(el.querySelector('[data-message-id="p-1"]')).toBe(prompt);
 });
 
 // TEST_SCENARIO: a recovery whose session reload fails leaves the chat on the reloading state with nothing running, so the retry must be there again.
