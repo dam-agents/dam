@@ -27,11 +27,12 @@ pub fn runtime_dir(staged: &Path, id: &str) -> PathBuf {
     staged.join(format!("runtime-{id}"))
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the runtime a release names is staged in one directory beside the releases, so the file's content is a directory name and nothing else. A release whose file holds a separator, a parent or nothing names no runtime, and the loader then holds the release as not staged rather than reading a tree outside the staged directories, which is what the loader's own join of the id would do with a path.
 pub fn runtime_id(release_dir: &Path) -> Option<String> {
-    std::fs::read_to_string(release_dir.join(RUNTIME_ID))
-        .ok()
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
+    let id = std::fs::read_to_string(release_dir.join(RUNTIME_ID)).ok()?;
+    let id = id.trim();
+    let one_name = !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', '\0']);
+    one_name.then(|| id.to_string())
 }
 
 pub fn reboot_id(release_dir: &Path) -> Option<String> {
@@ -75,8 +76,14 @@ impl Releases {
             held: HELD_UNSTAGED,
             message: format!("{what} of {target} is not staged on this node yet"),
         };
-        let (Some(id), true) = (runtime_id(&dir), dir.join(RUNNER).is_file()) else {
+        if !dir.join(RUNNER).is_file() {
             return unstaged("the release");
+        }
+        let Some(id) = runtime_id(&dir) else {
+            return Choice::Held {
+                held: HELD_UNSTAGED,
+                message: format!("{target} names no VM runtime, so nothing is staged for it"),
+            };
         };
         if let (Some(theirs), Some(ours)) = (reboot_id(&dir), reboot_id(&self.builtin)) {
             if theirs != ours {
@@ -215,8 +222,8 @@ pub fn stage(
     release: &str,
     keep: usize,
 ) -> anyhow::Result<PathBuf> {
-    let dest = stage_files(builtin, into, release)?;
     let id = runtime_id(builtin).context("the release names no runtime")?;
+    let dest = stage_files(builtin, into, release)?;
     copy_tree(runtime, &runtime_dir(into, &id))?;
     let mut staged: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(into)?
         .filter_map(Result::ok)
@@ -430,6 +437,40 @@ mod tests {
         }
         std::fs::write(dir.join(RUNNER), runner).unwrap();
         std::fs::write(dir.join(RUNTIME_ID), runtime).unwrap();
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: the runtime id decides which directory the loader copies a runtime from, so a release whose file names a path names no runtime: the loader stages nothing for it and the release is held as not staged on this node.
+    #[test]
+    fn a_runtime_id_that_is_not_one_name_is_no_runtime() {
+        let dir = TempDir::new("runtime-id");
+        release(dir.path(), "runner", "smolvm-v1.2.3-krun");
+        assert_eq!(
+            runtime_id(dir.path()).as_deref(),
+            Some("smolvm-v1.2.3-krun")
+        );
+        for id in ["../../../etc", "a/runtime", ".", "..", ""] {
+            release(dir.path(), "runner", id);
+            assert_eq!(
+                runtime_id(dir.path()),
+                None,
+                "{id:?} names no runtime directory"
+            );
+        }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: the stager publishes a release into the node's directory, so a release that names no runtime must publish nothing: the files are copied only once the runtime the release names is one name.
+    #[test]
+    fn a_release_that_names_no_runtime_is_not_staged() {
+        let builtin = TempDir::new("builtin");
+        let into = TempDir::new("staged");
+        let runtime = TempDir::new("runtime");
+        release(builtin.path(), "runner", "../../outside");
+        assert!(stage(builtin.path(), runtime.path(), into.path(), "runner:1", 2).is_err());
+        assert_eq!(
+            std::fs::read_dir(into.path()).unwrap().count(),
+            0,
+            "nothing of a release that names no runtime is published"
+        );
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: what one loader leaves the loader that replaces it is read once and then gone: a handover names the one exec that followed it, so a runner that restarts later is not handed an old one.
