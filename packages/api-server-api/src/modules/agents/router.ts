@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
 import { match } from "ts-pattern";
 import {
+  acrossAgents,
   actsOnAgent,
   agentTarget,
   manageAgentsProcedure,
@@ -48,7 +49,7 @@ async function updated(ctx: ApiContext, patch: AgentUpdateInput) {
 }
 
 export const agentsRouter = t.router({
-  list: readBoundAgentProcedure
+  list: acrossAgents({ needs: "agent:read" })
     .input(agentListInputSchema)
     .query(async ({ ctx, input }) => {
       const [listed, targets] = await Promise.all([

@@ -22,7 +22,7 @@ import { assistantProvisioningGuard } from "../../../modules/assistants/services
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { createEnvironmentsRepository } from "../../../modules/environments/infrastructure/environments-repository.js";
 import { createAgentTargetResolver } from "./agent-target.js";
-import { createActOnAgent } from "./act-on-agent.js";
+import { createAcrossAgents, createActOnAgent } from "./act-on-agent.js";
 import { ANN_STARTER_KIT_ONBOARDED } from "../../../modules/agents/infrastructure/labels.js";
 import { createKitUpdateMarks } from "../../../modules/agents/infrastructure/kit-update-marks.js";
 import {
@@ -235,6 +235,13 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       agentOfTarget,
       editorStanding,
       contextFor: (identity) => contextFor(identity, surface),
+      subAgentParent: async () => null,
+    });
+    const acrossAgents = createAcrossAgents({
+      user,
+      self: () => ctx,
+      contextFor: (identity) => contextFor(identity, surface),
+      subAgentsOf: async () => [],
     });
     const { features } = composeFeaturesForOwner({
       db,
@@ -934,6 +941,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       featureModes: config.featureModes,
       telemetryBackend: telemetryReader !== null,
       actOnAgent,
+      acrossAgents,
     };
     return ctx;
   };

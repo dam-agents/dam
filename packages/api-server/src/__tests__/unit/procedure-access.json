@@ -8,7 +8,7 @@
   "agents.disconnectSlack": "agents: manage, every agent; channels:manage on one agent",
   "agents.get": "agents: read; agent:read on one agent",
   "agents.leave": "a signed-in person",
-  "agents.list": "agents: read",
+  "agents.list": "agents: read; agent:read across agents",
   "agents.listTelegramChats": "agents: manage, every agent; telegramChats:read on one agent",
   "agents.peekSlackBindFlow": "agents: manage, every agent",
   "agents.peekTelegramBindFlow": "agents: manage, every agent",

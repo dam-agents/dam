@@ -3,7 +3,12 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { match } from "ts-pattern";
 import { JOSEError, JWKSInvalid, JWKSTimeout } from "jose/errors";
 import type { Context } from "hono";
-import { ALL_SCOPES, type Scope, type UserIdentity } from "api-server-api";
+import {
+  AGENT_KEY_ACTIONS,
+  ALL_SCOPES,
+  type Scope,
+  type UserIdentity,
+} from "api-server-api";
 import type { Result } from "../../../core/result.js";
 import {
   securityLog,
@@ -174,7 +179,9 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
         scopes: key.scopes,
         agentIds: key.agentIds,
         keyId: key.id,
-        ...(key.agentId === undefined ? {} : { actingAgent: key.agentId }),
+        ...(key.agentId === undefined
+          ? {}
+          : { actingAgent: key.agentId, agentActions: AGENT_KEY_ACTIONS }),
       },
       azp: "",
       roles: [],
@@ -214,9 +221,19 @@ export type AuthDenialKind =
   | "forbidden"
   | "agent-key";
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent and the address it called is not one an Agent's key may call. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
 export const AGENT_KEY_REFUSAL =
-  "This key belongs to an agent, and an agent's own key allows no call to the platform.";
+  "This key belongs to an agent, and an agent's own key calls only the platform's API, not this address.";
+
+const AGENT_KEY_PATHS = [/^\/api\/trpc\//];
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a site answers an Agent's own key by the actions the key holds. The procedures of the API do: each one that such a key may call names the action it needs, and every other one refuses the key. Any other address, such as a socket, a sign-in flow, an upload or a report, decides by its owner alone, so an Agent's key is refused there. */
+export function answersAgentKeys(site: AuthSite): boolean {
+  return (
+    site.edge === "http" &&
+    AGENT_KEY_PATHS.some((path) => path.test(site.target))
+  );
+}
 
 export type AuthenticateResult =
   | { ok: true; principal: VerifiedPrincipal }
@@ -318,7 +335,7 @@ const DENIAL_LOG: Record<
     wsEvent: "ws.authz_deny",
     category: "authz",
     actorKind: "agent",
-    reason: "agent-key-allows-nothing",
+    reason: "agent-key-not-here",
     wsFields: { decision: "deny" },
   },
 };
@@ -407,8 +424,8 @@ export async function authenticatePrincipal(
     return { ok: false, kind: "unauthorized" };
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a key that belongs to an Agent is refused here, at the one door every request and every socket passes, whatever it asks for. An Agent holds the platform Connection as itself, and its own key allows nothing. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes. */
-  if (principal.user.actingAgent !== undefined) {
+  /* UNIT_BOUNDARY_DESCRIPTION: a key that belongs to an Agent passes this door, which every request and every socket passes, only to a site that answers it by the actions it holds. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes everywhere. */
+  if (principal.user.actingAgent !== undefined && !answersAgentKeys(site)) {
     logDenial(site, "agent-key", { actor: principal.user.actingAgent });
     return { ok: false, kind: "agent-key" };
   }

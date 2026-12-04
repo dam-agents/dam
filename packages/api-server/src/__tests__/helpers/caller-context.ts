@@ -28,10 +28,12 @@ export function callerContext(fields: object): ApiContext {
           self: () => ctx,
           agentOfTarget: noRecords,
           editorStanding: async () => null,
+          subAgentParent: async () => null,
           contextFor: (identity) =>
             callerContext({ ...fields, user: identity }),
         })
       : async () => ({ ok: true as const, ctx }),
+    acrossAgents: async () => ctx,
   } as unknown as ApiContext;
   return ctx;
 }

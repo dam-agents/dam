@@ -78,10 +78,14 @@ async function refuseEditorWrite(
   agentId: string | undefined,
 ): Promise<void> {
   if (agentId === undefined) return;
-  const acting = await ctx.actOnAgent(agentTarget(agentId)!, "settings", {
-    path: "profiles",
-    mutation: true,
-  });
+  const acting = await ctx.actOnAgent(
+    agentTarget(agentId)!,
+    "settings:manage",
+    {
+      path: "profiles",
+      mutation: true,
+    },
+  );
   if (!acting.ok || acting.ctx !== ctx)
     throw new TRPCError({
       code: "FORBIDDEN",

@@ -1,35 +1,46 @@
 import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
-import { t } from "./trpc.js";
+import { procedureAnAgentKeyMayCall, t } from "./trpc.js";
+import type { ApiContext } from "./context.js";
 import {
   ACTIONS_ON_AGENT,
+  holdsAction,
   type ActionOnAgent,
 } from "./modules/agents/actions-on-agent.js";
 import type { AgentTarget } from "./modules/agents/permissions.js";
 import { AGENT_SCOPES, CREDENTIAL_SCOPES } from "./modules/api-keys/schemas.js";
 import type { Scope } from "./modules/api-keys/types.js";
 
+const EVERY_AGENT_ONLY =
+  "this operation spans all of the owner's agents and requires an unrestricted (wildcard) principal; agent-bound API keys are refused.";
+const SIGNED_IN_ONLY = "This needs a person signed in, not an API key.";
+
+type Caller = ApiContext["user"];
+
+function lacksScope(user: Caller, scopes: readonly Scope[]): string | null {
+  return scopes.some((s) => user.scopes.includes(s))
+    ? null
+    : `Requires one of: ${scopes.join(", ")}`;
+}
+
+function lacksEveryAgent(user: Caller): string | null {
+  return user.agentIds === "*" ? null : EVERY_AGENT_ONLY;
+}
+
+function refuse(lacks: string | null): void {
+  if (lacks !== null)
+    throw new TRPCError({ code: "FORBIDDEN", message: lacks });
+}
+
 function requireScope(...scopes: readonly Scope[]) {
   return t.middleware(({ ctx, next }) => {
-    const granted = new Set(ctx.user.scopes);
-    if (!scopes.some((s) => granted.has(s))) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: `Requires one of: ${scopes.join(", ")}`,
-      });
-    }
+    refuse(lacksScope(ctx.user, scopes));
     return next();
   });
 }
 
 export const requireWildcardBinding = t.middleware(({ ctx, next }) => {
-  if (ctx.user.agentIds !== "*") {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "this operation spans all of the owner's agents and requires an unrestricted (wildcard) principal; agent-bound API keys are refused.",
-    });
-  }
+  refuse(lacksEveryAgent(ctx.user));
   return next();
 });
 
@@ -90,12 +101,7 @@ export const browserOnlyProcedure = t.procedure.use(({ ctx, next }) => {
 });
 
 export const signedInProcedure = t.procedure.use(({ ctx, next }) => {
-  if (ctx.user.keyId !== undefined) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "This needs a person signed in, not an API key.",
-    });
-  }
+  refuse(ctx.user.keyId !== undefined ? SIGNED_IN_ONLY : null);
   return next();
 });
 
@@ -103,35 +109,70 @@ export function agentTarget(agentId: string | undefined): AgentTarget | null {
   return agentId === undefined ? null : { kind: "agent", agentId };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the gate an action asks of the caller before the input is read, by the scope its table line names for a person's key. Reading with `everyAgent` is a read across the owner's Agents, which a key bound to some Agents is refused. */
-function gateOf(needs: ActionOnAgent, everyAgent: boolean) {
+/* UNIT_BOUNDARY_DESCRIPTION: what a person, or a person's API key, lacks for an action, by the scope the action's table line names. Reading with `everyAgent` is a read across the owner's Agents, which a key bound to some Agents is refused; managing always is. Null when nothing is lacking. */
+function personLacks(
+  user: Caller,
+  needs: ActionOnAgent,
+  everyAgent: boolean,
+): string | null {
   switch (ACTIONS_ON_AGENT[needs].key) {
     case "agents:read":
-      return everyAgent ? readOwnerProcedure : readBoundAgentProcedure;
+      return (
+        lacksScope(user, AGENT_SCOPES) ??
+        (everyAgent ? lacksEveryAgent(user) : null)
+      );
     case "agents:operate":
-      return operateAgentsProcedure;
+      return lacksScope(user, ["agents:operate"]);
     case "agents:manage":
-      return manageAgentsProcedure;
+      return lacksScope(user, ["agents:manage"]) ?? lacksEveryAgent(user);
     case null:
-      return signedInProcedure;
+      return user.keyId !== undefined ? SIGNED_IN_ONLY : null;
   }
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a key that belongs to an Agent lacks for an action: the action itself, when neither of its two lists holds it. Its scopes are never asked. A read across the owner's Agents is never its to make. */
+function agentKeyLacks(
+  user: Caller,
+  needs: ActionOnAgent,
+  everyAgent: boolean,
+): string | null {
+  const held = user.agentActions;
+  const holds =
+    !everyAgent &&
+    held !== undefined &&
+    (holdsAction(held.itself, needs) || holdsAction(held.subAgents, needs));
+  return holds ? null : `This agent's key does not hold ${needs}.`;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the first check of a procedure that names an action, made before the input is read: a caller who may never make the call is refused here. Which Agent the call is for is decided after it. */
+function mayAsk(needs: ActionOnAgent, everyAgent: boolean) {
+  return t.middleware(({ ctx, next }) => {
+    refuse(
+      ctx.user.actingAgent !== undefined
+        ? agentKeyLacks(ctx.user, needs, everyAgent)
+        : personLacks(ctx.user, needs, everyAgent),
+    );
+    return next();
+  });
 }
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: A procedure that acts on one Agent, declared in
  * one place: the action it needs, its input, and which Agent the input names.
  * The checks are built here from those three and from nothing else. Before
- * the input is read, the action's gate answers a caller who may never make
- * the call. Then the request's own check answers for the Agent the input
- * names: a caller bound to some Agents, such as an API key, is refused an
- * Agent outside its binding, and runs bound to the Agents the input names.
- * An Agent Editor who holds the action's permission runs in the owner's
- * context, bound to that one Agent, because the Agent runs on its owner's
- * budget, connections and skill library; an editor without it is refused,
- * and where the action names no permission an editor is answered as any other
- * caller. Everyone else runs as themselves, so the services' own owner
- * checks answer them. A target of null means the input names no Agent: the
- * procedure then runs across the caller's binding, as its gate says.
+ * the input is read, a caller who may never make the call is refused. Then
+ * the request's own check answers for the Agent the input names. A person's
+ * API key bound to some Agents is refused an Agent outside its binding. A key
+ * that belongs to an Agent is refused an Agent that is neither its own nor a
+ * sub-agent of it, and an action its list for that Agent does not hold. Both
+ * run bound to the Agents the input names. An Agent Editor who holds the
+ * action's permission runs in the owner's context, bound to that one Agent,
+ * because the Agent runs on its owner's budget, connections and skill
+ * library; an editor without it is refused, and where the action names no
+ * permission an editor is answered as any other caller. Everyone else runs
+ * as themselves, so the services' own owner checks answer them. A target of
+ * null means the input names no Agent: the procedure then runs across the
+ * caller's binding.
  */
 export function actsOnAgent<TSchema extends z.ZodType>(rule: {
   needs: ActionOnAgent;
@@ -140,14 +181,14 @@ export function actsOnAgent<TSchema extends z.ZodType>(rule: {
   target: (input: z.output<TSchema>) => AgentTarget | null;
 }) {
   const everyAgent = rule.everyAgent === true;
-  const { editor } = ACTIONS_ON_AGENT[rule.needs];
-  return gateOf(rule.needs, everyAgent)
+  return procedureAnAgentKeyMayCall
+    .use(mayAsk(rule.needs, everyAgent))
     .meta({ needs: rule.needs, ...(everyAgent ? { everyAgent } : {}) })
     .input(rule.input)
     .use(async ({ ctx, input, path, type, next }) => {
       const target = rule.target(input as z.output<TSchema>);
       if (target === null) return next();
-      const acting = await ctx.actOnAgent(target, editor, {
+      const acting = await ctx.actOnAgent(target, rule.needs, {
         path,
         mutation: type === "mutation",
       });
@@ -156,9 +197,24 @@ export function actsOnAgent<TSchema extends z.ZodType>(rule: {
           code: "FORBIDDEN",
           message:
             acting.lacks === "agent"
-              ? `API key is not bound to agent ${acting.agentId}`
-              : "Only the agent's owner can do this.",
+              ? ctx.user.actingAgent === undefined
+                ? `API key is not bound to agent ${acting.agentId}`
+                : `This agent's key acts on its own agent and its sub-agents, not on agent ${acting.agentId}.`
+              : acting.lacks === "action"
+                ? `This agent's key does not hold ${rule.needs} there.`
+                : "Only the agent's owner can do this.",
         });
       return acting.ctx === ctx ? next() : next({ ctx: acting.ctx });
+    });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: A procedure that reads across Agents and names the action it needs on each. A person and a person's key are answered by the action's scope, and the procedure runs across their binding as it always did. A key that belongs to an Agent must hold the action, and runs bound to the Agents it holds it on. */
+export function acrossAgents(rule: { needs: ActionOnAgent }) {
+  return procedureAnAgentKeyMayCall
+    .use(mayAsk(rule.needs, false))
+    .meta({ needs: rule.needs, across: true })
+    .use(async ({ ctx, next }) => {
+      const narrowed = await ctx.acrossAgents(rule.needs);
+      return narrowed === ctx ? next() : next({ ctx: narrowed });
     });
 }

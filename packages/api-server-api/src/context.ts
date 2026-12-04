@@ -1,8 +1,9 @@
 import type { AgentsService } from "./modules/agents/types.js";
 import type {
-  AgentPermission,
-  AgentTarget,
-} from "./modules/agents/permissions.js";
+  ActionOnAgent,
+  AgentKeyActions,
+} from "./modules/agents/actions-on-agent.js";
+import type { AgentTarget } from "./modules/agents/permissions.js";
 import type { ApiKeysService, Scope } from "./modules/api-keys/types.js";
 import type { LoginTestimonialsService } from "./modules/login-testimonials/types.js";
 import type { ArtifactLibraryService } from "./modules/artifact-library/types.js";
@@ -77,12 +78,13 @@ export interface UserIdentity {
   actingEditor?: string;
   actingEditorEmail?: string;
   actingAgent?: string;
+  agentActions?: AgentKeyActions;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: The answer to an act on one Agent: the context the procedure runs in, or what the caller lacks. An Agent Editor lacks the permission. A caller bound to some Agents lacks the Agent, and the answer names the Agent outside its binding. */
+/* UNIT_BOUNDARY_DESCRIPTION: The answer to an act on one Agent: the context the procedure runs in, or what the caller lacks. An Agent Editor lacks the permission. A caller bound to some Agents lacks the Agent, and the answer names the Agent outside its binding. A key that belongs to an Agent lacks the Agent when the target is neither its own Agent nor a sub-agent of it, and the action when its list for that Agent does not hold it. */
 export type AgentActing =
   | { ok: true; ctx: ApiContext }
-  | { ok: false; error: "Forbidden"; lacks: "permission" }
+  | { ok: false; error: "Forbidden"; lacks: "permission" | "action" }
   | { ok: false; error: "Forbidden"; lacks: "agent"; agentId: string };
 
 export interface ApiContext {
@@ -141,7 +143,9 @@ export interface ApiContext {
   telemetryBackend: boolean;
   actOnAgent: (
     target: AgentTarget,
-    permission: AgentPermission | null,
+    needs: ActionOnAgent,
     call: { path: string; mutation: boolean },
   ) => Promise<AgentActing>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the context a read across Agents runs in. A key that belongs to an Agent gets one bound to the Agents it holds the action on: its own Agent, its sub-agents, or both. Every other caller keeps its own. */
+  acrossAgents: (needs: ActionOnAgent) => Promise<ApiContext>;
 }

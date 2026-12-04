@@ -62,6 +62,7 @@ describe("dam agent identity: name and avatar (integration)", () => {
     const apiContext = {
       user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
       actOnAgent: async () => ({ ok: true, ctx: apiContext }),
+      acrossAgents: async () => apiContext,
       terms: { isAccepted: async () => true },
       invocationsQuery: { listTargets: async () => [] },
       agents: ownedAgents({
