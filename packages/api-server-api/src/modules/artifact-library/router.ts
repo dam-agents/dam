@@ -1,7 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
 import {
-  checkAgentBinding,
+  agentTarget,
+  actsOnAgent,
   manageAgentsProcedure,
   operateAgentsProcedure,
   readBoundAgentProcedure,
@@ -128,14 +129,15 @@ export const artifactLibraryRouter = t.router({
       }),
     ),
 
-  agentPromptChoices: readBoundAgentProcedure
-    .input(artifactAgentInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.artifactLibrary.agentPromptChoices(input.agentId, {
-        agentIds: ctx.user.agentIds,
-      });
-    }),
+  agentPromptChoices: actsOnAgent({
+    needs: "artifacts:read",
+    input: artifactAgentInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).query(({ ctx, input }) => {
+    return ctx.artifactLibrary.agentPromptChoices(input.agentId, {
+      agentIds: ctx.user.agentIds,
+    });
+  }),
 
   setPromptChoice: manageAgentsProcedure
     .input(artifactPromptChoiceInputSchema)

@@ -1,13 +1,10 @@
 import { t } from "../../trpc.js";
 import { TRPCError } from "@trpc/server";
 import {
-  agentPermission,
+  actsOnAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
-  readBoundAgentProcedure,
   readOwnerProcedure,
-  requireWildcardBinding,
 } from "../../auth-procedures.js";
 import type { ApiContext } from "../../context.js";
 import {
@@ -22,21 +19,24 @@ import {
 } from "./schemas.js";
 
 export const profilesRouter = t.router({
-  list: readOwnerProcedure
-    .input(profileListInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
+  list: actsOnAgent({
+    needs: "profiles:read",
+    everyAgent: true,
+    input: profileListInputSchema,
+    target: (input) => agentTarget(input?.agentId),
+  })
     .output(profileViewSchema.array())
     .query(({ ctx, input }) => {
-      if (input?.agentId !== undefined) checkAgentBinding(ctx, input.agentId);
       return ctx.profiles.list(input);
     }),
 
-  usage: readBoundAgentProcedure
-    .input(profileIdInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  usage: actsOnAgent({
+    needs: "profiles:read",
+    input: profileIdInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  })
     .output(profileUsageSchema)
     .query(({ ctx, input }) => {
-      if (input.agentId !== undefined) checkAgentBinding(ctx, input.agentId);
       return ctx.profiles.usage(input.id);
     }),
 
@@ -57,7 +57,6 @@ export const profilesRouter = t.router({
     }),
 
   newAgentDefault: readOwnerProcedure
-    .use(requireWildcardBinding)
     .output(newAgentDefaultSchema)
     .query(({ ctx }) => ctx.profiles.newAgentDefault()),
 

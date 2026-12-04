@@ -3,15 +3,11 @@ import type { ApiContext } from "../../context.js";
 import { t } from "../../trpc.js";
 import { hiddenHarnessesFor } from "../features/modes.js";
 import {
-  agentPermission,
+  actsOnAgent,
   agentTarget,
-  checkAgentBinding,
-  manageAgentsProcedure,
   manageCredentialsProcedure,
-  readBoundAgentProcedure,
   readCredentialsProcedure,
-  requireWildcardBinding,
-  signedInProcedure,
+    signedInProcedure,
 } from "../../auth-procedures.js";
 import {
   connectionCreateInputSchema,
@@ -60,31 +56,27 @@ export const connectionsRouter = t.router({
     ctx.connections.listAndReconcileConnections(),
   ),
 
-  catalog: readCredentialsProcedure
-    .use(requireWildcardBinding)
-    .query(async ({ ctx }) => {
-      const catalog = await ctx.connections.modelCatalog();
-      const hidden = hiddenHarnessesFor(await ctx.features.flags());
-      return {
-        ...catalog,
-        harnesses: catalog.harnesses.filter((h) => !hidden.has(h.name)),
-      };
-    }),
+  catalog: readCredentialsProcedure.query(async ({ ctx }) => {
+    const catalog = await ctx.connections.modelCatalog();
+    const hidden = hiddenHarnessesFor(await ctx.features.flags());
+    return {
+      ...catalog,
+      harnesses: catalog.harnesses.filter((h) => !hidden.has(h.name)),
+    };
+  }),
 
   /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. Only an unrestricted principal sees the unattached ones; an Agent Editor's and a bound key's context is bound to the agent, so they see its grants alone. */
-  agentCatalog: readBoundAgentProcedure
-    .input(connectionAgentCatalogInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(async ({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      if (!(await ctx.agents.isOwned(input.agentId)))
-        throw new TRPCError({ code: "NOT_FOUND" });
-      return ctx.connections.modelCatalog(
-        input.unattached && ctx.user.agentIds === "*"
-          ? undefined
-          : input.agentId,
-      );
-    }),
+  agentCatalog: actsOnAgent({
+    needs: "connections:read",
+    input: connectionAgentCatalogInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).query(async ({ ctx, input }) => {
+    if (!(await ctx.agents.isOwned(input.agentId)))
+      throw new TRPCError({ code: "NOT_FOUND" });
+    return ctx.connections.modelCatalog(
+      input.unattached && ctx.user.agentIds === "*" ? undefined : input.agentId,
+    );
+  }),
 
   /* UNIT_BOUNDARY_DESCRIPTION: the person's own create of the Connection that drives this install, one per owner: the api-server mints its key, and answers with the Connection they already hold if there is one. */
   createDam: manageCredentialsProcedure.mutation(({ ctx }) =>
@@ -212,46 +204,49 @@ export const connectionsRouter = t.router({
     .input(secretRequestIdInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.cancel(input.requestId)),
 
-  getAgentConnections: readBoundAgentProcedure
-    .input(connectionGetAgentConnectionsInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(async ({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      /* UNIT_BOUNDARY_DESCRIPTION: an Agent the caller does not hold answers as
-       * one that does not exist, so naming another owner's Agent reads nothing
-       * of its grants. An Agent Editor reaches this with the owner's own
-       * context, so their editor standing is what was checked above. */
-      if (!(await ctx.agents.isOwned(input.agentId)))
-        throw new TRPCError({ code: "NOT_FOUND" });
-      return ctx.connections.getAgentConnections(input.agentId);
-    }),
+  getAgentConnections: actsOnAgent({
+    needs: "connections:read",
+    input: connectionGetAgentConnectionsInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).query(async ({ ctx, input }) => {
+    /* UNIT_BOUNDARY_DESCRIPTION: an Agent the caller does not hold answers as
+     * one that does not exist, so naming another owner's Agent reads nothing
+     * of its grants. An Agent Editor reaches this with the owner's own
+     * context, so their editor standing is what was checked above. */
+    if (!(await ctx.agents.isOwned(input.agentId)))
+      throw new TRPCError({ code: "NOT_FOUND" });
+    return ctx.connections.getAgentConnections(input.agentId);
+  }),
 
-  setAgentConnections: manageAgentsProcedure
-    .input(connectionSetAgentConnectionsInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      await refuseOnEnvironment(ctx, input.agentId);
-      return ctx.connections.setAgentConnections(
-        input.agentId,
-        input.connectionIds,
-      );
-    }),
+  setAgentConnections: actsOnAgent({
+    needs: "connections:manage",
+    input: connectionSetAgentConnectionsInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).mutation(async ({ ctx, input }) => {
+    await refuseOnEnvironment(ctx, input.agentId);
+    return ctx.connections.setAgentConnections(
+      input.agentId,
+      input.connectionIds,
+    );
+  }),
 
-  updateAgentConnections: manageAgentsProcedure
-    .input(connectionUpdateAgentConnectionsInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      await refuseOnEnvironment(ctx, input.agentId);
-      return ctx.connections.updateAgentConnections(input.agentId, {
-        grant: input.grant,
-        revoke: input.revoke,
-      });
-    }),
+  updateAgentConnections: actsOnAgent({
+    needs: "connections:manage",
+    input: connectionUpdateAgentConnectionsInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).mutation(async ({ ctx, input }) => {
+    await refuseOnEnvironment(ctx, input.agentId);
+    return ctx.connections.updateAgentConnections(input.agentId, {
+      grant: input.grant,
+      revoke: input.revoke,
+    });
+  }),
 
-  setPreferredConnection: manageAgentsProcedure
-    .input(connectionSetPreferredConnectionInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) =>
-      ctx.connections.setPreferredConnection(input.agentId, input.connectionId),
-    ),
+  setPreferredConnection: actsOnAgent({
+    needs: "connections:manage",
+    input: connectionSetPreferredConnectionInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.connections.setPreferredConnection(input.agentId, input.connectionId),
+  ),
 });

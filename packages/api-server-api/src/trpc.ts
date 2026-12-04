@@ -1,4 +1,5 @@
 import { initTRPC, TRPCError } from "@trpc/server";
+import type { ActionOnAgent } from "./modules/agents/actions-on-agent.js";
 import type { ApiContext } from "./context.js";
 import { hasOversizedArray, OVERSIZED_ARRAY_MESSAGE } from "./input-bounds.js";
 import { storageFullSchema } from "./modules/budgets/schemas.js";
@@ -67,25 +68,34 @@ const REDACTED_MESSAGES: Partial<Record<TRPCError["code"], string>> = {
   UNSUPPORTED_MEDIA_TYPE: "unsupported content-type",
 };
 
-const tBase = initTRPC.context<ApiContext>().create({
-  errorFormatter: ({ shape, error }) => {
-    const scanFailure = extractScanFailure(error.cause);
-    const storageFull = extractStorageFull(error.cause);
-    return {
-      ...shape,
-      message: REDACTED_MESSAGES[error.code] ?? shape.message,
-      data: {
-        ...shape.data,
-        stack: undefined,
-        ...(scanFailure ? { scanFailure } : {}),
-        ...(storageFull ? { storageFull } : {}),
-        ...(isTermsStaleCause(error.cause)
-          ? { termsStale: true as const }
-          : {}),
-      },
-    };
-  },
-});
+/* UNIT_BOUNDARY_DESCRIPTION: What a procedure says about itself for a reader: the action it needs on the one Agent it acts on. It is a label only. The check is the middleware that the same declaration builds, and nothing reads this to decide a request. */
+export interface ProcedureMeta {
+  needs?: ActionOnAgent;
+  everyAgent?: true;
+}
+
+const tBase = initTRPC
+  .context<ApiContext>()
+  .meta<ProcedureMeta>()
+  .create({
+    errorFormatter: ({ shape, error }) => {
+      const scanFailure = extractScanFailure(error.cause);
+      const storageFull = extractStorageFull(error.cause);
+      return {
+        ...shape,
+        message: REDACTED_MESSAGES[error.code] ?? shape.message,
+        data: {
+          ...shape.data,
+          stack: undefined,
+          ...(scanFailure ? { scanFailure } : {}),
+          ...(storageFull ? { storageFull } : {}),
+          ...(isTermsStaleCause(error.cause)
+            ? { termsStale: true as const }
+            : {}),
+        },
+      };
+    },
+  });
 
 const termsProven = new WeakSet<ApiContext>();
 
