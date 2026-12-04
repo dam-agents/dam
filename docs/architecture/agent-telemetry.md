@@ -1,6 +1,6 @@
 # Agent Telemetry (trace and log read path)
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 **Agent telemetry** is the read path over the raw signals an agent produced: its **Telemetry Traces**, the **Telemetry Spans** inside them and its **Telemetry Log Records**.
 It answers what an agent did in one exchange, and where the time and money went.
@@ -27,6 +27,12 @@ The id is the Turn's identity and stays stable while late records land.
 Spans carry no prompt id, so a span joins the Turn whose records share its trace, or else the Turn whose records surround its start.
 Records with no prompt id fall back to grouping by time.
 The response says which rule made each Turn, so a consumer can tell a keyed Turn from an inferred one.
+
+A Turn's calls, tokens and models come from the harness's own call records.
+Only a Turn with no such record takes them from the Model Router's records, so a call cannot count twice.
+Two limits follow.
+The router's record carries no prompt id, so it groups by time like any other unkeyed record and need not land with the harness's own.
+And a Turn holding any harness call record ignores the router's records entirely.
 
 ### Joining a record to its call
 

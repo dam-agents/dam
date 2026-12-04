@@ -15,6 +15,7 @@ const CALL_EVENTS = new Set([
   "pi.api_request",
   "codex.response_completed",
 ]);
+const ROUTER_CALL_EVENT = "platform.model_call";
 const ERROR_EVENT = "claude_code.api_error";
 
 export interface TurnGroup {
@@ -81,7 +82,11 @@ interface Identity {
 function summarise(items: readonly Item[], identity: Identity): TurnGroup {
   const spans = items.flatMap((i) => (i.span ? [i.span] : []));
   const logs = items.flatMap((i) => (i.log ? [i.log] : []));
-  const calls = logs.filter((l) => CALL_EVENTS.has(l.event));
+  const nativeCalls = logs.filter((l) => CALL_EVENTS.has(l.event));
+  const calls =
+    nativeCalls.length > 0
+      ? nativeCalls
+      : logs.filter((l) => l.event === ROUTER_CALL_EVENT);
 
   const startedMs = Math.min(...items.map((i) => i.ms));
   const endedMs = Math.max(...items.map((i) => i.endMs));
