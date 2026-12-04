@@ -403,6 +403,32 @@ describe("web search control at the gate", () => {
     log.mockRestore();
   });
 
+  // TEST_SCENARIO: the answer cannot be spent, because the write fails. The search does not run on an answer another search may already have: it is refused as a failed search, and the security log says the answer could not be read.
+  it("refuses a search whose single answer cannot be spent", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const w = world();
+    const inflight = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    w.repo.repo.consumeAllowOnce = async () => {
+      throw new Error("connection reset");
+    };
+
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    const decision = await inflight;
+    expect(decision).toMatchObject({ verdict: "refuse", basis: "web-search" });
+    expect(
+      log.mock.calls.map(([, event, fields]) => [
+        event,
+        fields.decision,
+        fields.reason,
+      ]),
+    ).toContainEqual(["web_search.decision", "deny", "allow-once-unreadable"]);
+    log.mockRestore();
+  });
+
   // TEST_SCENARIO: two long searches whose first thousand characters match are two searches: each files its own approval, and each approval shows the shortened query.
   it("files long searches that share a prefix apart", async () => {
     const w = world();

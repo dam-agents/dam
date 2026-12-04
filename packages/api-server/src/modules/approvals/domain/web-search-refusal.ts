@@ -13,7 +13,7 @@ export interface WebSearchRefusal {
 const MESSAGE_ID = "msg_platform_web_search_refused";
 const TOOL_USE_ID = "srvtoolu_platform_web_search_refused";
 
-// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `child` a sub-agent whose own network allows only what is listed for it, `released` a Slack turn whose person chose not to wait for the owner, and `used-up` the search that did not get an approve once another search of the same shape was made with.
+// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `child` a sub-agent whose own network allows only what is listed for it, `released` a Slack turn whose person chose not to wait for the owner, and `used-up` a search that waited on an approve once it did not get.
 export type WebSearchRefusalReason =
   | "denied"
   | "rule"
@@ -38,7 +38,7 @@ function whyRefused(reason: WebSearchRefusalReason): string {
     released:
       "The person who asked chose in Slack not to wait for the owner's answer. The search was not denied: it still waits for the agent's owner, and the person who asked can ask again once the owner allows it.",
     "used-up":
-      "The owner allowed one search, and this search did not get that answer, so it did not run. Web search is not turned off: a later search is asked about again.",
+      "The owner allowed one search, and this search did not get that answer, so it did not run. Web search is not turned off for this agent.",
   }[reason];
 }
 
