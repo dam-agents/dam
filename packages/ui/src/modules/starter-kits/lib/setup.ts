@@ -78,26 +78,31 @@ export function isStarterKitSetupComplete(
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the kit an open setup applies: the first view this mount's load settled on, that view's digest included, until the page names another kit. A cached view is not held while its refetch is pending, and a refresh behind the open form cannot move the resolution the person is looking at; the create that names it is refused instead when the kit changed. */
+/* UNIT_BOUNDARY_DESCRIPTION: the kit an open setup applies: the first view this mount's load settled on, that view's digest included, until the page names another kit. A cached view is not held while its refetch is pending or paused, nor after the refetch failed, and a refresh behind the open form cannot move the resolution the person is looking at; the create that names it is refused instead when the kit changed. */
 export function heldReview(
   held: { page: string; kit: StarterKitView } | null,
   page: string,
-  loaded: { data: StarterKitView | undefined; isFetching: boolean },
+  loaded: {
+    data: StarterKitView | undefined;
+    fetchStatus: "fetching" | "paused" | "idle";
+    isError: boolean;
+  },
 ): { page: string; kit: StarterKitView } | null {
   if (held?.page === page) return held;
-  return loaded.isFetching || loaded.data === undefined
+  return loaded.fetchStatus !== "idle" ||
+    loaded.isError ||
+    loaded.data === undefined
     ? null
     : { page, kit: loaded.data };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a kit page shows: the skeleton while its load or this mount's refetch is pending, the error only when the load failed or settled with no view, the held view otherwise. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a kit page shows: the held view once there is one, the skeleton while the load or this mount's refetch is pending or paused (a failed refetch's error stays on the query until the retry succeeds), the error when the load settled with no view. */
 export function kitPageState(
   reviewed: StarterKitView | undefined,
-  query: { isPending: boolean; isFetching: boolean; isError: boolean },
+  query: { isPending: boolean; fetchStatus: "fetching" | "paused" | "idle" },
 ): "skeleton" | "error" | "ready" {
-  if (query.isError) return "error";
   if (reviewed !== undefined) return "ready";
-  return query.isPending || query.isFetching ? "skeleton" : "error";
+  return query.isPending || query.fetchStatus !== "idle" ? "skeleton" : "error";
 }
 
 export function buildStarterKitApplyInput(

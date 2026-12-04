@@ -141,8 +141,16 @@ describe("heldReview", () => {
     version: "def456",
     reviewedDigest: "e".repeat(64),
   } as StarterKitView;
-  const settled = (data?: StarterKitView) => ({ data, isFetching: false });
-  const refetching = (data?: StarterKitView) => ({ data, isFetching: true });
+  const settled = (data?: StarterKitView) => ({
+    data,
+    fetchStatus: "idle" as const,
+    isError: false,
+  });
+  const refetching = (data?: StarterKitView) => ({
+    data,
+    fetchStatus: "fetching" as const,
+    isError: false,
+  });
 
   test("keeps the first view of a page while a refresh brings another", () => {
     const held = heldReview(null, page, settled(first));
@@ -176,36 +184,54 @@ describe("heldReview", () => {
         .reviewedDigest,
     ).toBe("e".repeat(64));
   });
+
+  test("a cached view is not held while its refetch is paused or after it failed", () => {
+    expect(
+      heldReview(null, page, {
+        data: first,
+        fetchStatus: "paused",
+        isError: false,
+      }),
+    ).toBeNull();
+    expect(
+      heldReview(null, page, {
+        data: first,
+        fetchStatus: "idle",
+        isError: true,
+      }),
+    ).toBeNull();
+    expect(heldReview(null, page, settled(moved))?.kit).toBe(moved);
+  });
 });
 
 describe("kitPageState", () => {
   const view = kit as StarterKitView;
-  const q = (isPending: boolean, isFetching: boolean, isError: boolean) => ({
-    isPending,
-    isFetching,
-    isError,
-  });
+  const idle = { isPending: false, fetchStatus: "idle" as const };
+  const fetching = { isPending: false, fetchStatus: "fetching" as const };
 
   test("a cached view whose mount refetch is pending shows the skeleton, not the error", () => {
-    expect(kitPageState(undefined, q(false, true, false))).toBe("skeleton");
+    expect(kitPageState(undefined, fetching)).toBe("skeleton");
+  });
+
+  test("a paused refetch shows the skeleton", () => {
+    expect(
+      kitPageState(undefined, { isPending: false, fetchStatus: "paused" }),
+    ).toBe("skeleton");
   });
 
   test("the first load shows the skeleton", () => {
-    expect(kitPageState(undefined, q(true, true, false))).toBe("skeleton");
+    expect(
+      kitPageState(undefined, { isPending: true, fetchStatus: "fetching" }),
+    ).toBe("skeleton");
   });
 
-  test("a failed refetch shows the error", () => {
-    expect(kitPageState(undefined, q(false, false, true))).toBe("error");
-    expect(kitPageState(view, q(false, false, true))).toBe("error");
+  test("a load that settled with no view shows the error", () => {
+    expect(kitPageState(undefined, idle)).toBe("error");
   });
 
-  test("a settled load with no view shows the error", () => {
-    expect(kitPageState(undefined, q(false, false, false))).toBe("error");
-  });
-
-  test("a held view shows the page", () => {
-    expect(kitPageState(view, q(false, false, false))).toBe("ready");
-    expect(kitPageState(view, q(false, true, false))).toBe("ready");
+  test("a held view shows the page, even when a refresh behind it is pending", () => {
+    expect(kitPageState(view, idle)).toBe("ready");
+    expect(kitPageState(view, fetching)).toBe("ready");
   });
 });
 
