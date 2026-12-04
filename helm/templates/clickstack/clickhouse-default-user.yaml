@@ -4,14 +4,15 @@ Password of ClickHouse's built-in `default` user, which holds every grant.
 The chart generates it once; `lookup` keeps the password
 across upgrades; `helm template` takes the fresh path. The ClickHouseCluster
 names this Secret in clickstack.clickhouse.cluster.spec.settings.defaultUserPassword;
-an install that brings its own source sets that key's secret to null.
+that key must name a Secret, an install bringing its own included, and the chart
+refuses a render that points it at a ConfigMap or at nothing.
 */ -}}
 {{- if or .Values.clickstack.nameOverride .Values.clickstack.fullnameOverride }}
 {{- fail "clickstack.nameOverride and clickstack.fullnameOverride are not supported: the chart derives the stores' Secret, NetworkPolicy and URLs from the release name." }}
 {{- end }}
 {{- $source := .Values.clickstack.clickhouse.cluster.spec.settings.defaultUserPassword | default dict }}
 {{- if and $source.configMap $source.secret }}
-{{- fail "clickstack.clickhouse.cluster.spec.settings.defaultUserPassword names both a ConfigMap and a Secret: set its secret to null to use the ConfigMap." }}
+{{- fail "clickstack.clickhouse.cluster.spec.settings.defaultUserPassword names a ConfigMap and a Secret: name the Secret alone, because a ConfigMap is not a Secret." }}
 {{- end }}
 {{- if $source.secret }}
 {{- $name := printf "%s-clickhouse-default-user" (include "platform.clickstack.fullname" .) }}

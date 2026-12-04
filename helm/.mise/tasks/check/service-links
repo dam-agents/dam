@@ -12,7 +12,11 @@ render=$(helm template platform . --namespace default --set terms.version=test -
   --set virtualization.runner.resources.limits.memory=8Gi \
   --set virtualization.imageCache.hostPath=/var/lib/platform-images \
   --set virtualization.runner.releaseHostPath=/var/lib/platform-runner-releases \
-  --set clickstack.enabled=true | yq -o=json)
+  --set clickstack.enabled=true \
+  --set clickstack.clickstack.secrets.MONGODB_PASSWORD=check-mongo \
+  --set clickstack.clickstack.secrets.CLICKHOUSE_PASSWORD=check-ingest \
+  --set clickstack.clickstack.secrets.CLICKHOUSE_APP_PASSWORD=check-app-9c3 \
+  --set clickstack.clickstack.secrets.HYPERDX_API_KEY=00000000-0000-0000-0000-000000000000 | yq -o=json)
 # Exempt, because nothing the chart renders can reach their pod spec:
 # - HyperDX (`<release>-clickstack-app`): the ClickStack subchart has no value
 #   for it. dam-ops#296 turns them off in a post-render until dam#7063 takes

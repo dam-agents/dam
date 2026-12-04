@@ -33,6 +33,7 @@ add it to the include list in `platform.validate`.
 {{- include "platform.validate.environmentsUrlNamesTheDomain" . -}}
 {{- include "platform.validate.backchannelHostsAreItsOwn" . -}}
 {{- include "platform.validate.agentStore" . -}}
+{{- include "platform.validate.clickstackPasswords" . -}}
 {{- include "platform.validate.agentNamespaceIsItsOwn" . -}}
 {{- include "platform.validate.noContainerAgents" . -}}
 {{- end -}}
@@ -923,6 +924,58 @@ namespace.
 {{- end -}}
 {{- if eq $agent .Release.Namespace -}}
 {{- fail (printf "agentNamespace must differ from the release namespace, but both are %q. The api-server's role reaches Secrets across the namespace agents run in, and the release namespace holds the stores' passwords." $agent) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The telemetry backend's stores authenticate with their own users, and the
+subchart ships a password for each. Those are its examples, not secrets: an
+install that kept one would reach its stores with a credential in the chart's
+public source, so the render refuses it by name instead. A password the chart
+writes into a URI or into JSON is held to what that form carries.
+*/}}
+{{- define "platform.validate.clickstackPasswords" -}}
+{{- if .Values.clickstack.enabled -}}
+{{- /* The subchart overlays the legacy `hyperdx` key onto its own values before
+       any parent template runs, so everything below sees what that key set. */ -}}
+{{- $secrets := dig "clickstack" "secrets" dict .Values.clickstack -}}
+{{- $examples := list "" "hyperdx" "otelcollectorpass" "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" -}}
+{{- $open := print "{" "{" -}}
+{{- $unset := list -}}
+{{- range $key := list "MONGODB_PASSWORD" "CLICKHOUSE_PASSWORD" "CLICKHOUSE_APP_PASSWORD" "HYPERDX_API_KEY" -}}
+{{- $value := toString (get $secrets $key | default "") -}}
+{{- if or (has $value $examples) (eq (trim $value) "") (contains $open $value) -}}
+{{- $unset = append $unset $key -}}
+{{- end -}}
+{{- end -}}
+{{- if $unset -}}
+{{- fail (printf "clickstack.enabled needs a password of its own for %s. Set clickstack.clickstack.secrets.MONGODB_PASSWORD, CLICKHOUSE_PASSWORD, CLICKHOUSE_APP_PASSWORD and HYPERDX_API_KEY from your own secret values: the subchart's are public examples, and a password the chart renders itself must be written as it is." (join ", " $unset)) -}}
+{{- end -}}
+{{- $mongo := toString (get $secrets "MONGODB_PASSWORD" | default "") -}}
+{{- if regexMatch "\\s" $mongo -}}
+{{- fail "clickstack.clickstack.secrets.MONGODB_PASSWORD must not contain whitespace: the chart writes it into the Mongo URI. Use a password of letters, digits and symbols." -}}
+{{- end -}}
+{{- $app := toString (get $secrets "CLICKHOUSE_APP_PASSWORD" | default "") -}}
+{{- if or (contains "\"" $app) (contains "\\" $app) (regexMatch "[\\x00-\\x1f]" $app) -}}
+{{- fail "clickstack.clickstack.secrets.CLICKHOUSE_APP_PASSWORD must not contain a double quote, a backslash or a control character: the chart writes it into the app's JSON connections." -}}
+{{- end -}}
+{{- $deployment := dig "clickstack" "deployment" dict .Values.clickstack -}}
+{{- if not (dig "useExistingConfigSecret" false $deployment) -}}
+{{- fail "clickstack.clickstack.deployment.useExistingConfigSecret must stay true: the app's connections carry its store password, so the chart renders them into clickstack-secret rather than the Deployment's environment. A values file that pins the subchart's defaults would put them back there." -}}
+{{- end -}}
+{{- $config := dig "clickstack" "config" dict .Values.clickstack -}}
+{{- if ne (toString (get $config "MONGO_URI" | default "")) "" -}}
+{{- fail "clickstack.clickstack.config.MONGO_URI must stay empty: a ConfigMap is not a Secret, and the URI carries the Mongo password. Set clickstack.clickstack.secrets.MONGO_URI instead, for a store the chart does not run." -}}
+{{- end -}}
+{{- $settings := dig "settings" dict (dig "cluster" "spec" dict .Values.clickstack.clickhouse) -}}
+{{- range $name, $user := dig "users" dict (dig "extraUsersConfig" dict $settings) -}}
+{{- if hasKey $user "password" -}}
+{{- fail (printf "clickstack.clickhouse.cluster.spec.settings.extraUsersConfig.users.%s.password must stay unset: the ClickHouseCluster is a custom resource, not a Secret. The chart renders a password_sha256_hex there from clickstack.clickstack.secrets." $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (dig "defaultUserPassword" "secret" "" $settings) -}}
+{{- fail "clickstack.clickhouse.cluster.spec.settings.defaultUserPassword must name a Secret: the chart renders one, and the all-grants default user must not run without a stored password." -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

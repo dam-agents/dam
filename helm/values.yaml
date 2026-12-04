@@ -1045,19 +1045,42 @@ clickstack:
   # Third-party images pinned to the quay.io/dam-agents mirror. Their upstreams
   # are registered in .mise/tasks/image/mirror, which CI runs on every main push
   # — bump a tag here and add the matching line there.
-  # Production must override clickstack.clickstack.secrets.* (placeholders by
-  # default); the chart still honors the hyperdx key it replaced.
+  # Every install must set clickstack.clickstack.secrets.*, and the chart
+  # refuses to render without them; it reads no legacy `hyperdx` key.
 
   otel-collector:
     enabled: false # we run our own collector (above)
 
   clickstack:
+    # Every password the app, the collector and the stores use, and the Mongo
+    # URI that carries one. They render into clickstack-secret alone; the chart
+    # refuses a render that leaves one empty or at the subchart's placeholder.
+    secrets:
+      MONGODB_PASSWORD: ""
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_APP_PASSWORD: ""
+      HYPERDX_API_KEY: ""
+      MONGO_URI: 'mongodb://hyperdx:{{ .Values.clickstack.secrets.MONGODB_PASSWORD | urlquery }}@{{ include "clickstack.mongodb.svc" . }}:27017/hyperdx?authSource=hyperdx'
+      # The app's two connection blobs, from the subchart's own defaults: the
+      # first carries the app password, so it lives here rather than in the
+      # Deployment's environment.
+      # An empty seed is the subchart's way of turning one off, and the Secret
+      # has to hold both keys either way.
+      connections.json: '{{ if .Values.clickstack.deployment.defaultConnections }}{{ tpl .Values.clickstack.deployment.defaultConnections . }}{{ else }}[]{{ end }}'
+      sources.json: '{{ if .Values.clickstack.deployment.defaultSources }}{{ tpl .Values.clickstack.deployment.defaultSources . }}{{ else }}[]{{ end }}'
+    config:
+      # Rendered by the Secret above, which envFrom applies after this ConfigMap.
+      MONGO_URI: ""
     deployment:
       image:
         repository: quay.io/dam-agents/hyperdx
         tag: "2.47.0"
       waitForMongodb:
         image: "quay.io/dam-agents/busybox:1.38.0"
+      useExistingConfigSecret: true
+      existingConfigSecret: "clickstack-secret"
+      existingConfigConnectionsKey: "connections.json"
+      existingConfigSourcesKey: "sources.json"
 
   mongodb:
     spec:
@@ -1100,6 +1123,19 @@ clickstack:
             requests:
               storage: 20Gi
         settings:
+          # The app and collector users' passwords, as SHA-256 hashes: users.xml
+          # is a store config, so a plaintext password there would sit in the
+          # ClickHouseCluster and in every pod's config. `password: null` drops
+          # the subchart's plaintext default; the hash comes from the same Secret
+          # the app and collector read.
+          extraUsersConfig:
+            users:
+              app:
+                password: null
+                password_sha256_hex: '{{ .Values.clickstack.secrets.CLICKHOUSE_APP_PASSWORD | default "" | toString | sha256sum }}'
+              otelcollector:
+                password: null
+                password_sha256_hex: '{{ .Values.clickstack.secrets.CLICKHOUSE_PASSWORD | default "" | toString | sha256sum }}'
           # The all-grants `default` user's password, from the Secret in
           # templates/clickstack/clickhouse-default-user.yaml. Plaintext type, so
           # the operator also writes it into the pod's clickhouse-client config
