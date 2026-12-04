@@ -2028,6 +2028,15 @@ controller:
     leaseDuration: 30s
     renewDeadline: 20s
 
+  # -- Rate limit of the controller's Kubernetes API client: requests per
+  # second and the burst above them. Each Agent reconcile issues about 25
+  # calls, so a large fleet waits in this limiter on every reconcile, an agent
+  # start among them. Raise it with the fleet; the API server and etcd carry
+  # what it lets through.
+  kubeClient:
+    qps: 500
+    burst: 1000
+
   db:
     # The controller's own login on the platform database, which it reads
     # definitions from and writes observations to once `agentStore.authority` is
