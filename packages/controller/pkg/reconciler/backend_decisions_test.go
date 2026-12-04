@@ -38,6 +38,7 @@ type recordingBackend struct {
 	budget    *unstructured.Unstructured
 	budgetErr error
 	gone      bool
+	onGet     func(name string)
 }
 
 func newRecordingBackend(inner AgentBackend) *recordingBackend {
@@ -49,6 +50,9 @@ func (b *recordingBackend) Healthy() error { return b.healthy }
 func (b *recordingBackend) SpecWritable() bool { return b.writable }
 
 func (b *recordingBackend) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
+	if b.onGet != nil {
+		b.onGet(name)
+	}
 	if b.gone {
 		return nil, apierrors.NewNotFound(AgentsGVR.GroupResource(), name)
 	}
@@ -307,21 +311,40 @@ func TestAnchorSweepFindsMissedDeletions(t *testing.T) {
 	now := time.Now()
 	r.clock = func() time.Time { return now }
 	var enqueued []string
-	advanced := 0
-	progress := func() { advanced++ }
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, progress))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Empty(t, enqueued, "a live Agent's anchor was enqueued")
-	assert.NotZero(t, advanced, "the sweep read an anchor without reporting progress, so a leader counts a sweep that advances as a stall")
-	perSweep := advanced
 
 	backend.gone = true
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, progress))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
 
 	now = now.Add(orphanGrace + time.Minute)
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, progress))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Equal(t, []string{"my-agent"}, enqueued)
-	assert.Equal(t, 3*perSweep, advanced, "a sweep advanced the leader's clock fewer times than it read an anchor")
+}
+
+// TEST_SCENARIO: The sweep tells the leader's liveness how far it has got as it goes: it advances the clock after each anchor it reads, not once per sweep, because a serial read per anchor is minutes on a large fleet and a leader counts only a sweep that stands still.
+func TestAnchorSweepReportsProgressBetweenReads(t *testing.T) {
+	ctx := context.Background()
+	r, client := setupReconciler(t, agentCR())
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	for name, uid := range map[string]string{"my-agent": "agent-uid", "other-agent": "other-uid"} {
+		_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      anchorName(name),
+				Namespace: r.config.Namespace,
+				Labels:    map[string]string{LabelAgent: name},
+			},
+			Data: map[string]string{anchorIncarnation: uid},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	advanced := 0
+	var advancedAtRead []int
+	backend.onGet = func(string) { advancedAtRead = append(advancedAtRead, advanced) }
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, func(string) {}, func() { advanced++ }))
+	assert.Equal(t, []int{1, 2}, advancedAtRead, "the sweep read an anchor without advancing the clock for the one before it")
 }
 
 // TEST_SCENARIO: An Agent re-created under the same name gets a new anchor and

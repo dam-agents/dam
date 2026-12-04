@@ -19,7 +19,6 @@ import (
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/util/workqueue"
 
-	"errors"
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 	"github.com/dam-agents/dam/packages/controller/pkg/reconciler"
@@ -282,7 +281,7 @@ func TestANameTheCacheDoesNotHoldIsDropped(t *testing.T) {
 // TEST_SCENARIO: standby too. A leader that cannot reconcile is held to a longer bound of its own, in
 // TEST_SCENARIO: TestOnlyALeaderBlockedForLongFailsLiveness.
 func TestHealthEndpoints(t *testing.T) {
-	h := &healthState{storeHealthy: func() error { return errors.New("no answer") }, storeServedAt: func() time.Time { return time.Time{} }}
+	h := &healthState{hasStore: true, storeServedAt: func() time.Time { return time.Now() }}
 	h.lead()
 	h.markContact()
 	request := func(path string) int {
@@ -307,7 +306,7 @@ func TestHealthEndpoints(t *testing.T) {
 	if got := request("/healthz"); got != http.StatusServiceUnavailable {
 		t.Fatalf("a store silent for three minutes is healthy: %d", got)
 	}
-	standby := &healthState{storeHealthy: func() error { return errors.New("no answer") }}
+	standby := &healthState{hasStore: true}
 	standby.lastOK.Store(time.Now().Add(-5 * time.Minute).Unix())
 	recorder := httptest.NewRecorder()
 	standby.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -335,7 +334,7 @@ func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
 		return recorder
 	}
 	leader := func() *healthState {
-		h := &healthState{storeServedAt: func() time.Time { return time.Now() }}
+		h := &healthState{hasStore: true, storeServedAt: func() time.Time { return time.Now() }}
 		h.markContact()
 		h.lead()
 		h.blockedOn("the informer caches")
@@ -362,7 +361,6 @@ func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
 	if got := probe(sweep); got.Code != http.StatusOK {
 		t.Fatalf("a startup sweep that keeps finishing anchors is restarting: %d %s", got.Code, got.Body)
 	}
-	sweep.storeHealthy = func() error { return errors.New("the Agent store's change feed is down") }
 	served := time.Now().Add(-time.Hour)
 	sweep.storeServedAt = func() time.Time { return served }
 	sweep.progress()
@@ -372,7 +370,6 @@ func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
 
 	storeServed := leader()
 	storeServed.blockedOn("")
-	storeServed.storeHealthy = func() error { return errors.New("the Agent store's change feed is down") }
 	served = time.Now().Add(-time.Minute)
 	storeServed.storeServedAt = func() time.Time { return served }
 	if got := probe(storeServed); got.Code != http.StatusOK {
@@ -387,13 +384,20 @@ func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
 		t.Fatalf("a store that served between two probes reads as one continuous outage: %d %s", got.Code, got.Body)
 	}
 
+	notYetServed := leader()
+	notYetServed.blockedOn("the Agent store's first list")
+	notYetServed.storeServedAt = func() time.Time { return time.Time{} }
+	if got := probe(notYetServed); got.Code != http.StatusOK {
+		t.Fatalf("a store that has not answered yet is an outage before its first list returns: %d %s", got.Code, got.Body)
+	}
+
 	reached := leader()
 	reached.blockedOn("")
 	if got := probe(reached); got.Code != http.StatusOK {
 		t.Fatalf("a leader that reached its workers is restarting: %d", got.Code)
 	}
 
-	standby := &healthState{storeHealthy: func() error { return errors.New("no answer") }, storeServedAt: func() time.Time { return time.Time{} }}
+	standby := &healthState{hasStore: true, storeServedAt: func() time.Time { return time.Time{} }}
 	standby.markContact()
 	standby.stageSince.Store(time.Now().Add(-time.Hour).Unix())
 	standby.stage.Store("the informer caches")

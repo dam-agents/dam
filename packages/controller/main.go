@@ -905,8 +905,8 @@ const leaderBlockedTimeout = 3 * time.Minute
 
 // UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means the store answered a ping within the last thirty seconds, for a leader and a standby alike: a standby must read ready or a one-replica Deployment's rolling update never replaces the leader. Live means this replica does its work, and only a leader is judged by that: one with no progress in a startup stage, or whose store has not served the fleet, for leaderBlockedTimeout, is restarted and the standby takes the Lease, while a standby is not restarted by an outage both replicas share. A worker that wedges after startup is not what these probes see.
 type healthState struct {
-	// UNIT_BOUNDARY_DESCRIPTION: the store answers the fleet on its own clock, so the probe reads when it last did rather than accumulating probe results: a feed that reconnected between two probes is recovery, and a store that has served for longer than the bound is an outage, whoever looked last.
-	storeHealthy  func() error
+	// UNIT_BOUNDARY_DESCRIPTION: the store answers the fleet on its own clock, so the probe reads when it last did rather than accumulating probe results: a feed that reconnected between two probes is recovery, and a store that has served for longer than the bound is an outage, whoever looked last. The probe reads nothing else from the store, because asking it for its fleet waits on a relist that compares the fleet under a lock.
+	hasStore      bool
 	storeServedAt func() time.Time
 	lastOK        atomic.Int64
 	// UNIT_BOUNDARY_DESCRIPTION: leadingSince is zero while this replica is a standby, and the instant it started leading otherwise; the store's health and the startup stages only decide the probes of a leader.
@@ -919,7 +919,7 @@ type healthState struct {
 func newHealth(postgres *store.Store) *healthState {
 	h := &healthState{}
 	if postgres != nil {
-		h.storeHealthy = postgres.Healthy
+		h.hasStore = true
 		h.storeServedAt = postgres.ServedAt
 	}
 	h.markContact()
@@ -953,21 +953,15 @@ func (h *healthState) blockedForSustained() error {
 	if since := h.stageSince.Load(); stage != "" && since != 0 && time.Since(time.Unix(since, 0)) >= leaderBlockedTimeout {
 		return fmt.Errorf("waiting for %s", stage)
 	}
-	if h.storeHealthy == nil {
+	if !h.hasStore {
 		return nil
 	}
-	err := h.storeHealthy()
-	if err == nil {
-		return nil
-	}
+	// UNIT_BOUNDARY_DESCRIPTION: a store that has not answered yet is the startup stage's business, not an outage: the stage that waits for its first list is set before it, and counting both would fail a leader whose install check and first list each took most of the bound while neither stood still.
 	served := h.storeServedAt()
-	if served.IsZero() {
-		served = time.Unix(h.leadingSince.Load(), 0)
-	}
-	if time.Since(served) < leaderBlockedTimeout {
+	if served.IsZero() || time.Since(served) < leaderBlockedTimeout {
 		return nil
 	}
-	return err
+	return fmt.Errorf("the Agent store has not answered for %s", time.Since(served).Round(time.Second))
 }
 
 func (h *healthState) mux() *http.ServeMux {
@@ -979,7 +973,7 @@ func (h *healthState) mux() *http.ServeMux {
 			_, _ = fmt.Fprintf(w, "the leader cannot reconcile: %s\n", err)
 			return
 		}
-		if h.leadingSince.Load() != 0 && h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
+		if h.leadingSince.Load() != 0 && h.hasStore && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "the Agent store has not answered\n")
 			return
@@ -992,7 +986,7 @@ func (h *healthState) mux() *http.ServeMux {
 	// UNIT_BOUNDARY_DESCRIPTION: new pod's readiness before it stops the old one. Readiness here means the
 	// UNIT_BOUNDARY_DESCRIPTION: process can serve the moment it acquires the Lease, which is its store answering.
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 30*time.Second {
+		if h.hasStore && time.Since(time.Unix(h.lastOK.Load(), 0)) > 30*time.Second {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "the Agent store has not answered lately\n")
 			return
