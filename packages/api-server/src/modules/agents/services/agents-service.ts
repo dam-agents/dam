@@ -717,7 +717,12 @@ export function createAgentsService(deps: {
     agentId: string,
     slackChannelId: string,
   ) => Promise<boolean>;
-  deleteChannelsByAgentIds: (agentIds: string[]) => Promise<void>;
+  forgetSlackThreads: (
+    agentId: string,
+    slackChannelId: string,
+    teamId: string,
+  ) => Promise<number>;
+  forgetAllSlackThreads: (agentId: string) => Promise<void>;
   unitOfWork: UnitOfWork;
   channelsTxRepo: {
     upsertChannel: (
@@ -1262,19 +1267,6 @@ export function createAgentsService(deps: {
     ]);
 
     const infraIds = new Set(infraAgents.map((a) => a.id));
-    const orphans = [...channelMap.keys()].filter((id) => !infraIds.has(id));
-    if (orphans.length > 0) {
-      securityLog("warn", "agent.channels.orphan_purge", {
-        category: "authz-list",
-        actor: deps.actor ?? null,
-        actorKind: "user",
-        detail: { agentIds: orphans },
-      });
-      await deps.deleteChannelsByAgentIds(orphans);
-      for (const id of orphans) {
-        channelMap.delete(id);
-      }
-    }
 
     const [failuresMap, envMap, channelLabels, checklistMap] =
       await Promise.all([
@@ -1282,7 +1274,7 @@ export function createAgentsService(deps: {
           .statusMany([...infraIds])
           .catch(() => new Map<string, ContributionsStatus>()),
         deps.agentEnvRepo.listMany([...infraIds]),
-        slackChannelNotes([...channelMap.values()]),
+        slackChannelNotes(infraAgents.map((a) => channelMap.get(a.id) ?? [])),
         deps.onboardingChecklists.readMany([...infraIds]),
       ]);
 
@@ -2245,6 +2237,12 @@ export function createAgentsService(deps: {
 
       if (slackChannelId === undefined) {
         await deps.deleteChannelByType(id, ChannelType.Slack);
+        await deps.forgetAllSlackThreads(id).catch((err: unknown) => {
+          getLogger().warn(
+            { agentId: id, error: (err as Error).message },
+            "agents.slack_threads.forget_all_failed",
+          );
+        });
         emit({
           type: EventType.SlackDisconnected,
           agentId: id,
@@ -2253,8 +2251,21 @@ export function createAgentsService(deps: {
         return project(infra);
       }
 
+      const bindings = (await deps.findSlackBindings(slackChannelId)).filter(
+        (b) => b.agentId === id,
+      );
       const released = await deps.deleteSlackChannelByAgent(id, slackChannelId);
       if (released) {
+        for (const { teamId } of bindings)
+          await deps
+            .forgetSlackThreads(id, slackChannelId, teamId)
+            .catch((err: unknown) => {
+              getLogger().warn(
+                { agentId: id, slackChannelId, error: (err as Error).message },
+                "agents.slack_threads.forget_failed",
+              );
+              return 0;
+            });
         emit({
           type: EventType.SlackDisconnected,
           agentId: id,

@@ -421,6 +421,14 @@ func buildInternalListener(p bootstrapParams) ev {
 	return out
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the Host names a chain answers to. The agent writes the Host header, but the chain and its credential are chosen by the TLS server name, so a chain that carries a credential answers only the name that selected it, with or without a port: any other Host reaches no route, rather than being judged under that host's rules and forwarded with this one's credential. A chain that adds nothing keeps the catch-all, since its upstream is the name the request carries.
+func chainDomains(c envoyHostChain) []any {
+	if !c.Credentialed() {
+		return []any{"*"}
+	}
+	return []any{c.Host, c.Host + ":*"}
+}
+
 func buildTerminatingChain(p bootstrapParams, c envoyHostChain) ev {
 	commonTLS := leafTLSContext(p)
 	if c.HTTP2 {
@@ -436,7 +444,7 @@ func buildTerminatingChain(p bootstrapParams, c envoyHostChain) ev {
 			"virtual_hosts": []any{
 				ev{
 					"name":                      "default",
-					"domains":                   []any{"*"},
+					"domains":                   chainDomains(c),
 					"routes":                    buildChainForwardRoutes(c),
 					"request_headers_to_remove": chainHeadersToRemoveFor(p, c),
 				},
@@ -629,6 +637,20 @@ const streamingRefusedBody = "This request was refused by the egress gateway, no
 	"The gateway re-signs requests to this storage account with the account's own keys, and it cannot re-sign a streaming (aws-chunked) upload: the signature must cover a plain body.\n" +
 	"Set request_checksum_calculation = when_required in the client's AWS profile (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in its environment) and retry.\n"
 
+const copySourceHeader = "x-amz-copy-source"
+
+// UNIT_BOUNDARY_DESCRIPTION: a bucket limit covers the path a signed request names, which for a server-side copy is the destination alone. The source sits in a header, outside every egress rule and every scope this signer carries, so a Connection limited to one bucket refuses the copy rather than read a bucket it does not cover.
+func copyRefusedBody(c envoyHostChain, signer envoySigner) string {
+	if signer.HostWide() {
+		return ""
+	}
+	return fmt.Sprintf(
+		"This request was refused by the egress gateway, not by the storage service.\n"+
+			"The storage connection %s is limited to %s on %s, and a copy names its source bucket in a header the limit does not cover, so the gateway did not sign this copy with the connection's keys.\n"+
+			"Download the object through a profile whose connection covers it, and upload it through one that covers the destination.\n",
+		signer.ConnectionID, strings.Join(signer.PathPatterns, ", "), c.Host)
+}
+
 func outOfScopeRefusedBody(c envoyHostChain, signer envoySigner) string {
 	if signer.HostWide() {
 		return ""
@@ -670,6 +692,8 @@ func luaSigningGuardParams(c envoyHostChain, signer envoySigner) string {
 	}
 	return "local PATTERNS = " + luaStringList(patterns) + "\n" +
 		"local SCOPE_BODY = " + strconv.Quote(outOfScopeRefusedBody(c, signer)) + "\n" +
+		"local COPY_SOURCE = " + strconv.Quote(copySourceHeader) + "\n" +
+		"local COPY_BODY = " + strconv.Quote(copyRefusedBody(c, signer)) + "\n" +
 		"local ADDRESSED_PATH = " + strconv.Quote(luaAddressedPathPattern()) + "\n" +
 		"local PREFIX = " + strconv.Quote(streamingPayloadPrefix) + "\n" +
 		"local BODY = " + strconv.Quote(streamingRefusedBody) + "\n"
@@ -690,6 +714,10 @@ function envoy_on_request(rh)
   local h = rh:headers()
   if not path_in_scope(h:get(":path") or "/") then
     rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, SCOPE_BODY)
+    return
+  end
+  if COPY_BODY ~= "" and h:get(COPY_SOURCE) ~= nil then
+    rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, COPY_BODY)
     return
   end
   local sha = h:get("x-amz-content-sha256")

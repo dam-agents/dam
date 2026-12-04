@@ -1,6 +1,6 @@
 # VM image cache
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 A machine may reach only its gateway, so its image is fetched for it and unpacked into a tree every machine of that image mounts read-only.
 That tree is never on the runner's claim: it lives in a **node cache**, a host directory the install's runners scheduled on the node share, so the same few harness images are fetched once per node rather than once per owner.
@@ -15,6 +15,7 @@ The node configuration in [`etc/openshift-node-config/`](../../etc/openshift-nod
 The service resolves the reference, fetches and unpacks it on a miss with the pull secrets the runner forwards for that machine ([security-and-credentials](security-and-credentials.md#image-pull-credentials)), and answers with the tree and what the image says to run.
 A runner that could write a shared directory would let a guest that escapes into it rewrite a tree another owner's machines boot; one writer also means a fetch and an eviction never have to agree across processes, so what the writer knows about the cache is kept in its memory — all but where each tree came from, which is written beside the tree because a later caller's access is checked against it.
 The service is therefore in the boot path: with it down, a runner boots only an image one of its own machines already holds, and refuses any other rather than booting it straight from the registry ([vm-runner-upgrades](vm-runner-upgrades.md)).
+It exits when it stops serving, so the kubelet restarts it, and its pod reads Ready once the socket exists.
 That refusal is the node's, not the image's, when the socket is what failed: a machine refused because no service serves the socket carries a reason of its own, distinct from an unavailable image, so the api-server holds an image update instead of convicting an image that starts fine elsewhere.
 A service that took the request and then failed — no answer, a closed connection, an answer nothing can read — is refused as an image the cache cannot serve instead, because a fetch of one image is what can wedge or kill the service, and the image update job then bounds it and moves the Agent back rather than holding forever.
 The refusal names the socket inside the runner's read-only mount and says what such a mount means — no service serving this node, or a service writing another node directory than the one this runner mounts — since one message covers both and only an operator can tell them apart; the Agent's own failure adds the node directory its runner mounts, which is the fact an operator compares with the one the cache service writes.

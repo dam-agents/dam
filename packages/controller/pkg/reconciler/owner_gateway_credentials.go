@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"sort"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -36,17 +35,6 @@ const (
 	ownerGatewayComponent  = "owner-gateway"
 	ownerGatewayLeafSuffix = "-leaf"
 )
-
-func ownerGatewayDataKeys(s corev1.Secret) []string {
-	keys := gatewayDataKeys(s)
-	for _, e := range parseConnectionHosts(s) {
-		if e.CAKey != "" && !unsafeDataKey(e.CAKey) && len(s.Data[e.CAKey]) > 0 && !slices.Contains(keys, e.CAKey) {
-			keys = append(keys, e.CAKey)
-		}
-	}
-	sort.Strings(keys)
-	return keys
-}
 
 type ownerLeafAgent struct {
 	Secrets []corev1.Secret

@@ -15,6 +15,7 @@ function unused<T extends object>(fields: Partial<T> = {}): T {
 
 export function stubAgentsService(
   stored: (id: string) => Record<string, unknown> = () => ({}),
+  extra: Partial<AgentsDeps> = {},
 ) {
   const pushRuntimeState = vi.fn(async () => {});
   const patchSpec = vi.fn(
@@ -82,7 +83,8 @@ export function stubAgentsService(
     listChannelsByAgent: async () => [],
     deleteChannelByType: async () => {},
     deleteSlackChannelByAgent: async () => false,
-    deleteChannelsByAgentIds: async () => {},
+    forgetSlackThreads: async () => 0,
+    forgetAllSlackThreads: async () => {},
     unitOfWork: unused(),
     channelsTxRepo: unused(),
     resolveSlackWorkspace: async () => ({ kind: "unknown" }),
@@ -91,6 +93,7 @@ export function stubAgentsService(
     editors: unused<AgentsDeps["editors"]>(),
     editorEmail: null,
     resolveUserEmail: async () => null,
+    ...extra,
   });
   return { agents, persist, patchSpec, pushRuntimeState };
 }

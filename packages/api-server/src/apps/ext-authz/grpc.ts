@@ -13,6 +13,7 @@ import {
 import { securityLog } from "../../core/security-log.js";
 import {
   CONNECTION_EGRESS_ADDRESS_HEADER,
+  canonicalEgressHost,
   stripConnectionEgressPrefix,
 } from "api-server-api";
 import {
@@ -103,6 +104,26 @@ export async function startExtAuthzGrpcApp(
             reason: "missing-host",
           });
           callback(null, denied("missing or malformed host/sni"));
+          return;
+        }
+
+        // UNIT_BOUNDARY_DESCRIPTION: the gateway picks the chain and its credential by the TLS server name, and the agent writes the Host header. A Check that names both must name one host, or the agent would have its request judged under one host's rules and forwarded with another host's credential.
+        if (
+          sni &&
+          httpReq?.host &&
+          canonicalEgressHost(sni) !== canonicalEgressHost(host)
+        ) {
+          securityLog("warn", "egress.decision", {
+            category: "egress",
+            actor: null,
+            actorKind: "agent",
+            surface: "ext-authz",
+            agentId,
+            decision: "deny",
+            reason: "host-sni-mismatch",
+            detail: { host, sni },
+          });
+          callback(null, denied("Host and TLS server name disagree"));
           return;
         }
 

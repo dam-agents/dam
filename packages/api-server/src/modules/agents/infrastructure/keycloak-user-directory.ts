@@ -16,6 +16,7 @@ export interface KeycloakUserDirectoryConfig {
   keycloakRealm: string;
   clientId: string;
   clientSecret: string;
+  requiredRole?: string;
 }
 
 interface CachedToken {
@@ -245,7 +246,25 @@ export function createKeycloakUserDirectory(
         );
       }
       const user = (await res.json()) as { enabled?: boolean };
-      return user.enabled !== false;
+      if (user.enabled === false) return false;
+      const requiredRole = config.requiredRole;
+      if (!requiredRole) return true;
+      const roles = await adminFetch(
+        `/users/${encodeURIComponent(sub)}/role-mappings/realm/composite`,
+      );
+      if (!roles.ok) {
+        const body = await roles.text();
+        throw new Error(
+          `Keycloak role lookup by sub failed: ${roles.status} ${body}`,
+        );
+      }
+      const held = z
+        .array(z.object({ name: z.string() }))
+        .safeParse(await roles.json());
+      if (!held.success) {
+        throw new Error("Keycloak role lookup by sub was not usable");
+      }
+      return held.data.some((role) => role.name === requiredRole);
     },
 
     async searchSubs(text, max) {

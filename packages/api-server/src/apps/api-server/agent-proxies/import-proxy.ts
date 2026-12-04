@@ -12,22 +12,13 @@ import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.
 import { clientIp, hasAgentBinding, hasScope } from "../admission/auth.js";
 import type { ApiVariables } from "../deps.js";
 
-const PROXY_RESPONSE_HEADER_ALLOWLIST = new Set([
+const PROXY_REQUEST_HEADER_ALLOWLIST = new Set([
   "content-type",
   "content-length",
 ]);
-const PROXY_HOP_BY_HOP_HEADERS = new Set([
-  "host",
-  "authorization",
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-  "expect",
+const PROXY_RESPONSE_HEADER_ALLOWLIST = new Set([
+  "content-type",
+  "content-length",
 ]);
 
 export interface ImportProxyDeps {
@@ -128,8 +119,8 @@ export function createImportProxy(deps: ImportProxyDeps) {
     );
     const outHeaders: Record<string, string> = {};
     c.req.raw.headers.forEach((v, k) => {
-      if (PROXY_HOP_BY_HOP_HEADERS.has(k.toLowerCase())) return;
-      outHeaders[k] = v;
+      if (PROXY_REQUEST_HEADER_ALLOWLIST.has(k.toLowerCase()))
+        outHeaders[k] = v;
     });
 
     return new Promise<Response>((resolve) => {
@@ -161,6 +152,11 @@ export function createImportProxy(deps: ImportProxyDeps) {
           }
           const status = upstreamRes.statusCode ?? 502;
           fireEmit(status >= 200 && status < 300 ? "success" : "failure");
+          if (status >= 300 && status < 400) {
+            upstreamRes.destroy();
+            resolveOnce(c.json({ error: "instance answered a redirect" }, 502));
+            return;
+          }
           const body = Readable.toWeb(
             upstreamRes,
           ) as ReadableStream<Uint8Array>;

@@ -49,7 +49,6 @@ import {
   listChannelsByAgent,
   deleteChannelByType,
   deleteSlackChannelByAgent,
-  deleteChannelsByAgentIds,
   findSlackBindingsByChannelId,
   claimSlackDefaultIfVacantTx,
   upsertChannelTx,
@@ -74,6 +73,7 @@ import {
 } from "./services/public-agent-profile-reconcile-service.js";
 import { startPersistPublicAgentProfileSaga } from "./sagas/persist-public-agent-profile.js";
 import type { KeycloakUserDirectory } from "./infrastructure/keycloak-user-directory.js";
+import { createSlackOwnedThreadsRepository } from "../channels/infrastructure/slack-owned-threads-repository.js";
 import { harnessFits, type ReadTemplateSpec } from "../templates/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 
@@ -165,7 +165,9 @@ export function composeAgentsModule(deps: {
         listChannelsByAgent(deps.db, agentOwner)(agentId),
       deleteChannelByType: deleteChannelByType(deps.db, owner),
       deleteSlackChannelByAgent: deleteSlackChannelByAgent(deps.db, owner),
-      deleteChannelsByAgentIds: deleteChannelsByAgentIds(deps.db, owner),
+      forgetSlackThreads: createSlackOwnedThreadsRepository(deps.db).forgetChat,
+      forgetAllSlackThreads: createSlackOwnedThreadsRepository(deps.db)
+        .forgetAgent,
       unitOfWork: createUnitOfWork(deps.db),
       channelsTxRepo: {
         upsertChannel: (tx, agentId, channel) =>

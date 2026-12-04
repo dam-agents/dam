@@ -1,6 +1,6 @@
 # VM runner
 
-Last verified: 2026-11-30
+Last verified: 2026-12-04
 
 The pods every Agent runs on: **one runner per owner**, each a single-replica Deployment in the agent namespace running smolvm and the platform's **vm-runner** agent.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
@@ -9,7 +9,7 @@ A runner belongs to an owner rather than to any one Agent, so no Agent can own i
 The runner's claim is the one object left without an owner, like a StatefulSet's volume claims: it holds every machine disk of the owner, and one deletion of the account would otherwise take every user's disks at once.
 The controller strips the account's reference from a claim that still carries one, and nothing but the [orphan sweep](#runner-lifecycle) deletes a claim.
 A rollback to a controller older than this rule stamps the reference back on every claim, so the risk returns until the next upgrade strips it again.
-After an uninstall, an operator removes the disks that are left by label: `kubectl delete pvc -n <agent namespace> -l app.kubernetes.io/component=vm-runner,app.kubernetes.io/instance=<release>`.
+An uninstall keeps the claims, their namespace and the running gateways; the chart values describe the clean-up.
 The boundary is per owner, not per agent: one owner's machines share their runner, its disk and its credentials, so a guest that escapes its hypervisor reaches that owner's other sandboxes ([security-and-credentials](security-and-credentials.md)).
 Every VMM runs as the runner's uid, but smolvm confines each with Landlock to its machine's files, checks its syscalls against an allowlist, and serves the agent rootfs and image tree read-only, so no guest changes what its siblings boot.
 The install picks the allowlist's mode in `virtualization.runner.seccomp`: `enforce`, the default, kills the VMM on a call outside it, `audit` lets the call through and logs it, and `off` installs no filter.

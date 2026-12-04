@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-11-30
+Last verified: 2026-12-04
 
 ## Overview
 
@@ -24,6 +24,7 @@ On the wire:
    CONNECT it terminates, routing the inner stream into an internal listener that reads SNI.
 3. Per-host filter chains terminate TLS with the leaf cert, run the credential injector(s) to add the configured header(s) (or rewrite `?<param>=<value>` into the URL — see below), then forward to a per-chain cluster pinned to the host (explicit upstream SNI, SAN-bound TLS validation).
    The agent's inner `Host` header has no influence on the upstream destination — the route-confusion exfiltration path is structurally closed.
+   A chain that carries a credential serves only its own host: a request whose `Host` names another reaches no route.
    Allow-only chains (path-rule promoted, no credential) keep using the dynamic forward proxy — they have no credential to misroute.
 4. The default chain (SNI miss) does TCP passthrough — the request reaches the upstream unchanged.
 

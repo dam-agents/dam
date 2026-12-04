@@ -209,7 +209,7 @@ func buildOwnerGatewaySecret(owner string, cfg *config.Config, rendered ownerGat
 	h := sha256.New()
 	var keys []string
 	for _, name := range names {
-		for _, k := range ownerGatewayDataKeys(byName[name]) {
+		for _, k := range gatewayDataKeys(byName[name]) {
 			key := name + "." + k
 			data[key] = byName[name].Data[k]
 			keys = append(keys, key)
@@ -1105,7 +1105,7 @@ func memberCredentialKeys(m ownerGatewayMember, owner string) []string {
 		if s.Labels[envoyOwnerLabel] != owner || s.Labels[envoySecretTypeLabel] == envoySecretTypeAllowOnly {
 			continue
 		}
-		for _, k := range ownerGatewayDataKeys(s) {
+		for _, k := range gatewayDataKeys(s) {
 			if key := s.Name + "." + k; !seen[key] {
 				seen[key] = true
 				keys = append(keys, key)
