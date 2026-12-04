@@ -881,6 +881,83 @@ jq -e --arg marker "$marker" '
   and any(.[]; .verbs == ["create"])
   and any(.[]; .resourceNames == [$marker] and (.verbs | index("update")))' <<<"$switched_pinned" >/dev/null ||
   { echo "the switch render's configmaps grant does not both create the marker and pin its name: $switched_pinned" >&2; exit 1; }
+# The api-server reaches Secrets in the agent namespace alone, through the one
+# role it holds there: it learns most names at runtime, lists others by label and
+# cannot pin `create`, so that grant names the namespace rather than
+# resourceNames, and the release namespace — which holds the stores' passwords —
+# grants it nothing. The check resolves every binding that covers the deployed
+# ServiceAccount to the rules it grants, so a grant in another template, a
+# binding to a cluster role, a wildcard, a group binding or a binding that does
+# not resolve cannot slip past it.
+apiserver_grants() {
+  local rel=$1 ns=$2
+  shift 2
+  local out
+  out=$(helm template platform . "${COMMON[@]}" --namespace "$rel" "$@" | yq -o=json '.' | jq -s -c --arg rel "$rel" '
+    . as $docs
+    | ([ $docs[] | select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "apiserver")
+         | .spec.template.spec.serviceAccountName ] | first) as $sa
+    | ([ $docs[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding")
+         | . as $b
+         | (if $b.kind == "RoleBinding" then ($b.metadata.namespace // $rel) else "" end) as $bns
+         | select([ $b.subjects[]?
+             | select(if .kind == "ServiceAccount"
+                 then .name == $sa and ((.namespace // $bns) == $rel)
+               elif .kind == "User"
+                 then .name == ("system:serviceaccount:" + $rel + ":" + $sa)
+               elif .kind == "Group"
+                 then (.name | test("^system:(authenticated$|serviceaccounts$|serviceaccounts:)"))
+               else true end) ] | any)
+         | {binding: $b, namespace: (if $b.kind == "ClusterRoleBinding" then "*" else $bns end)} ]) as $binds
+    | [ $binds[] | . as $b
+        | (if $b.binding.roleRef.kind == "ClusterRole"
+           then {kind: "ClusterRole", name: $b.binding.roleRef.name, scope: $b.namespace}
+           else {kind: $b.binding.roleRef.kind, name: $b.binding.roleRef.name, scope: $b.namespace} end) as $ref
+        | [ $docs[] | select(.kind == $ref.kind and .metadata.name == $ref.name
+            and ($ref.kind == "ClusterRole" or .metadata.namespace == $ref.scope)) ] as $role
+        | {ref: $ref,
+           unresolved: ($role | length) == 0 or any($role[]; .aggregationRule != null),
+           rules: ($role | map(.rules // []) | add // [])} ]
+    | {unresolved: [ .[] | select(.unresolved) | .ref ],
+       secrets: [ .[] | . as $b | $b.rules[]
+         | select(((.apiGroups // []) | any(. == "" or . == "*"))
+             and ((.resources // []) | any(. == "secrets" or . == "*")))
+         | {scope: $b.ref.scope, apiGroups: .apiGroups, resources: .resources,
+            verbs: (.verbs | sort), resourceNames: (.resourceNames // [])} ]}')
+  jq -e --arg ns "$ns" '
+    .unresolved == []
+    and .secrets == [{scope: $ns, apiGroups: [""], resources: ["secrets"],
+                      verbs: ["create", "delete", "get", "list", "update"], resourceNames: []}]' <<<"$out" >/dev/null ||
+    { echo "the api-server's Secret grants are not the one runtime-minted role in the agent namespace: $out" >&2; exit 1; }
+}
+apiserver_grants default platform-agents
+apiserver_grants default platform-agents --set agentStore.authority=postgres --set agentStore.cutover.acknowledged=true
+apiserver_grants default platform-agents --set agentStore.authority=contract --set agentStore.cutover.acknowledged=true --set agentStore.contract.emptyArchive=true
+apiserver_grants other other-agents --set agentNamespace=other-agents
+# The Role an apply-only upgrade inherited keeps its name and carries no rule,
+# since that path prunes nothing: the release replaces it rather than leaving
+# the grants it used to hold.
+sa=$(helm template platform . "${COMMON[@]}" --show-only templates/apiserver/rbac.yaml | yq -r 'select(.kind == "ServiceAccount") | .metadata.name')
+release_roles=$(helm template platform . "${COMMON[@]}" --show-only templates/apiserver/rbac.yaml |
+  yq -o=json 'select(.kind == "Role") | {"name": .metadata.name, "namespace": .metadata.namespace, "rules": (.rules // [])}' |
+  jq -s -c '[ .[] | select(.namespace == "default") | {name: .name, rules: .rules} ]')
+[ "$release_roles" = "[{\"name\":\"$sa\",\"rules\":[]}]" ] ||
+  { echo "the api-server's release-namespace role is not the empty one an apply-only upgrade replaces: $release_roles" >&2; exit 1; }
+# The release namespace holds the stores' passwords, so the two namespaces are
+# the chart's to keep apart: one namespace would put the stores inside the
+# api-server's role.
+for shared in '--set agentNamespace=default' '--set agentNamespace=' '--set agentNamespace=null' \
+  '--set agentNamespace=Platform-Agents'; do
+  # shellcheck disable=SC2086
+  if helm template platform . "${COMMON[@]}" $shared >/dev/null 2>&1; then
+    echo "a render with $shared succeeded, but the api-server's role would reach the release namespace's Secrets" >&2
+    exit 1
+  fi
+done
+if helm template platform . "${COMMON[@]}" --namespace other --set agentNamespace=other >/dev/null 2>&1; then
+  echo "a render into another release namespace with the same agent namespace succeeded" >&2
+  exit 1
+fi
 # The controller's role is created by the same SQL that creates the app roles,
 # and that SQL refuses to leave any of them a superuser.
 roles=$(helm template platform . "${COMMON[@]}" --show-only templates/postgres.yaml |
