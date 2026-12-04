@@ -1,0 +1,1122 @@
+{
+  "agents.backgroundWork": {
+    "scope": "backgroundWork:read",
+    "on": "agent"
+  },
+  "agents.bindSlackChannel": {
+    "scope": "channels:manage",
+    "on": "agent"
+  },
+  "agents.bindTelegramChat": {
+    "scope": "channels:manage",
+    "on": "agent"
+  },
+  "agents.connectSlack": {
+    "scope": "channels:manage",
+    "on": "agent"
+  },
+  "agents.create": {
+    "scope": "agent:create",
+    "on": "account"
+  },
+  "agents.delete": {
+    "scope": "agent:delete",
+    "on": "agent"
+  },
+  "agents.disconnectSlack": {
+    "scope": "channels:manage",
+    "on": "agent"
+  },
+  "agents.get": {
+    "scope": "agent:read",
+    "on": "agent"
+  },
+  "agents.leave": {
+    "scope": "editorship:manage",
+    "on": "account"
+  },
+  "agents.list": {
+    "scope": "agent:read",
+    "on": "across"
+  },
+  "agents.listTelegramChats": {
+    "scope": "telegramChats:read",
+    "on": "agent"
+  },
+  "agents.peekSlackBindFlow": {
+    "scope": "channelLinks:manage",
+    "on": "account"
+  },
+  "agents.peekTelegramBindFlow": {
+    "scope": "channelLinks:manage",
+    "on": "account"
+  },
+  "agents.restart": {
+    "scope": "lifecycle:manage",
+    "on": "agent"
+  },
+  "agents.retryWorkspace": {
+    "scope": "lifecycle:manage",
+    "on": "agent"
+  },
+  "agents.runtimeFleet": {
+    "scope": "agent:read",
+    "on": "across"
+  },
+  "agents.setCredentialInjection": {
+    "scope": "credentialInjection:manage",
+    "on": "agent"
+  },
+  "agents.setEditors": {
+    "scope": "editors:manage",
+    "on": "account"
+  },
+  "agents.setEnv": {
+    "scope": "envVars:manage",
+    "on": "agent"
+  },
+  "agents.setSecretRef": {
+    "scope": "secretRef:manage",
+    "on": "agent"
+  },
+  "agents.setWebSearchControl": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "agents.setWhisper": {
+    "scope": "channels:manage",
+    "on": "agent"
+  },
+  "agents.sleep": {
+    "scope": "lifecycle:manage",
+    "on": "agent"
+  },
+  "agents.unbindTelegramChat": {
+    "scope": "channels:manage",
+    "on": "agent"
+  },
+  "agents.update": {
+    "scope": "settings:manage",
+    "on": "agent"
+  },
+  "agents.upgrade": {
+    "scope": "lifecycle:manage",
+    "on": "agent"
+  },
+  "agents.wake": {
+    "scope": "lifecycle:manage",
+    "on": "agent"
+  },
+  "apiKeys.create": {
+    "scope": "apiKeys:manage",
+    "on": "account"
+  },
+  "apiKeys.list": {
+    "scope": "apiKeys:manage",
+    "on": "account"
+  },
+  "apiKeys.revoke": {
+    "scope": "apiKeys:manage",
+    "on": "account"
+  },
+  "approvals.approveForChildren": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "approvals.approveHost": {
+    "scope": "approvals:manage",
+    "on": "agent"
+  },
+  "approvals.approveOnce": {
+    "scope": "approvals:manage",
+    "on": "agent"
+  },
+  "approvals.approvePermanent": {
+    "scope": "approvals:manage",
+    "on": "agent"
+  },
+  "approvals.denyForever": {
+    "scope": "approvals:manage",
+    "on": "agent"
+  },
+  "approvals.dismiss": {
+    "scope": "approvals:manage",
+    "on": "agent"
+  },
+  "approvals.dismissMany": {
+    "scope": "approvals:manage",
+    "on": "agent"
+  },
+  "approvals.listForInstance": {
+    "scope": "approvals:manage",
+    "on": "agent"
+  },
+  "approvals.listForOwner": {
+    "scope": "approvals:manage",
+    "on": "across"
+  },
+  "artifactLibrary.agentPromptChoices": {
+    "scope": "artifacts:read",
+    "on": "agent"
+  },
+  "artifactLibrary.callAgentApi": {
+    "scope": "sessions:manage",
+    "on": "across"
+  },
+  "artifactLibrary.create": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "artifactLibrary.createFolder": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "artifactLibrary.createUploadUrl": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "artifactLibrary.delete": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "artifactLibrary.deleteFolder": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "artifactLibrary.folderShareUrl": {
+    "scope": "artifacts:read",
+    "on": "account"
+  },
+  "artifactLibrary.get": {
+    "scope": "artifacts:read",
+    "on": "across"
+  },
+  "artifactLibrary.getContent": {
+    "scope": "artifacts:read",
+    "on": "across"
+  },
+  "artifactLibrary.list": {
+    "scope": "artifacts:read",
+    "on": "across"
+  },
+  "artifactLibrary.listFolders": {
+    "scope": "artifacts:read",
+    "on": "account"
+  },
+  "artifactLibrary.listVersions": {
+    "scope": "artifacts:read",
+    "on": "across"
+  },
+  "artifactLibrary.preview": {
+    "scope": "artifacts:read",
+    "on": "across"
+  },
+  "artifactLibrary.promptChoice": {
+    "scope": "artifacts:read",
+    "on": "across"
+  },
+  "artifactLibrary.sendPrompt": {
+    "scope": "sessions:manage",
+    "on": "across"
+  },
+  "artifactLibrary.setPromptChoice": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "artifactLibrary.setSharing": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "artifactLibrary.touches": {
+    "scope": "artifacts:read",
+    "on": "agent"
+  },
+  "artifactLibrary.update": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "artifactLibrary.updateFolder": {
+    "scope": "artifacts:manage",
+    "on": "account"
+  },
+  "assistants.recordFirstResult": {
+    "scope": "firstResult:manage",
+    "on": "account"
+  },
+  "assistants.resetOnboarding": {
+    "scope": "assistant:manage",
+    "on": "account"
+  },
+  "assistants.state": {
+    "scope": "assistant:manage",
+    "on": "account"
+  },
+  "attention.dismiss": {
+    "scope": "feed:manage",
+    "on": "account"
+  },
+  "attention.listForOwner": {
+    "scope": "feed:read",
+    "on": "account"
+  },
+  "attention.listForOwnerPage": {
+    "scope": "feed:read",
+    "on": "account"
+  },
+  "attention.sessionsForAgent": {
+    "scope": "sessions:read",
+    "on": "agent"
+  },
+  "budgets.reserved": {
+    "scope": "spend:read",
+    "on": "account"
+  },
+  "budgets.users.list": {
+    "scope": "install:manage",
+    "on": "account"
+  },
+  "budgets.users.remove": {
+    "scope": "install:manage",
+    "on": "account"
+  },
+  "budgets.users.set": {
+    "scope": "install:manage",
+    "on": "account"
+  },
+  "caseStudies.get": {
+    "scope": "caseStudies:read",
+    "on": "across"
+  },
+  "caseStudies.list": {
+    "scope": "caseStudies:read",
+    "on": "across"
+  },
+  "caseStudies.release": {
+    "scope": "caseStudies:manage",
+    "on": "across"
+  },
+  "channels.available": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "channels.setChoice": {
+    "scope": "settings:manage",
+    "on": "agent"
+  },
+  "channels.slackChannelChoices": {
+    "scope": "channelLinks:read",
+    "on": "account"
+  },
+  "channels.slackDmConnect": {
+    "scope": "channels:manage",
+    "on": "agent"
+  },
+  "channels.slackDmDisconnect": {
+    "scope": "channels:manage",
+    "on": "agent"
+  },
+  "channels.slackDmStatus": {
+    "scope": "channelLinks:read",
+    "on": "account"
+  },
+  "channels.telegramBot": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "chatForms.preferences": {
+    "scope": "chatForms:read",
+    "on": "agent"
+  },
+  "chatForms.setPreferences": {
+    "scope": "chatForms:manage",
+    "on": "agent"
+  },
+  "connections.agentCatalog": {
+    "scope": "connections:read",
+    "on": "agent"
+  },
+  "connections.cancelSecretRequest": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.catalog": {
+    "scope": "credentials:read",
+    "on": "account"
+  },
+  "connections.checkCredential": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.create": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.createDam": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.delete": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.discoverMcp": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.get": {
+    "scope": "credentials:read",
+    "on": "account"
+  },
+  "connections.getAgentConnections": {
+    "scope": "connections:read",
+    "on": "agent"
+  },
+  "connections.getProviderBalance": {
+    "scope": "credentials:read",
+    "on": "account"
+  },
+  "connections.getSecretRequest": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.githubAppInstallations": {
+    "scope": "credentials:read",
+    "on": "account"
+  },
+  "connections.list": {
+    "scope": "credentials:read",
+    "on": "account"
+  },
+  "connections.listTemplates": {
+    "scope": "credentials:read",
+    "on": "account"
+  },
+  "connections.moveToHost": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.probeClusterCa": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.probeGitHubAppInstallation": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.probeGitHubAppInstallationForConnection": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.probeGitHubUserTokenForConnection": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.recheckProviderKeys": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.refreshTools": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.requestSecret": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.rotateDam": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.secretRequestStatus": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.setAgentConnections": {
+    "scope": "connections:manage",
+    "on": "agent"
+  },
+  "connections.setGrantScope": {
+    "scope": "grantScopes:manage",
+    "on": "account"
+  },
+  "connections.setGrantToolAccess": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.setPreferredConnection": {
+    "scope": "connections:manage",
+    "on": "agent"
+  },
+  "connections.setToolMode": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.startOAuth": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.submitSecretRequest": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.update": {
+    "scope": "credentials:manage",
+    "on": "account"
+  },
+  "connections.updateAgentConnections": {
+    "scope": "connections:manage",
+    "on": "agent"
+  },
+  "costReviews.dismiss": {
+    "scope": "costReviews:manage",
+    "on": "account"
+  },
+  "costReviews.start": {
+    "scope": "costReviews:manage",
+    "on": "account"
+  },
+  "egressRules.applyPreset": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "egressRules.childEgress": {
+    "scope": "egressRules:read",
+    "on": "agent"
+  },
+  "egressRules.create": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "egressRules.currentPreset": {
+    "scope": "egressRules:read",
+    "on": "agent"
+  },
+  "egressRules.get": {
+    "scope": "egressRules:read",
+    "on": "agent"
+  },
+  "egressRules.listForAgent": {
+    "scope": "egressRules:read",
+    "on": "agent"
+  },
+  "egressRules.platformRule": {
+    "scope": "egressRules:read",
+    "on": "agent"
+  },
+  "egressRules.restorePlatformRule": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "egressRules.revoke": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "egressRules.setChildEgress": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "egressRules.trustedHosts": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "egressRules.update": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "environments.agentMembers": {
+    "scope": "environments:read",
+    "on": "agent"
+  },
+  "environments.delete": {
+    "scope": "environments:manage",
+    "on": "agent"
+  },
+  "environments.extend": {
+    "scope": "environments:manage",
+    "on": "agent"
+  },
+  "environments.list": {
+    "scope": "environments:read",
+    "on": "agent"
+  },
+  "environments.listAll": {
+    "scope": "environments:read",
+    "on": "account"
+  },
+  "environments.lookupAgent": {
+    "scope": "environments:read",
+    "on": "account"
+  },
+  "environments.setAgentMembers": {
+    "scope": "environments:manage",
+    "on": "agent"
+  },
+  "environments.setAwake": {
+    "scope": "environments:manage",
+    "on": "agent"
+  },
+  "environments.setMembers": {
+    "scope": "environments:manage",
+    "on": "agent"
+  },
+  "events.owner": {
+    "scope": "feed:read",
+    "on": "account"
+  },
+  "features.flags": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "features.install": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "features.setFlag": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "files.upload": {
+    "scope": "files:manage",
+    "on": "agent"
+  },
+  "gettingStarted.markAvatarPicked": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "gettingStarted.markUnlockSeen": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "gettingStarted.progress": {
+    "scope": "preferences:read",
+    "on": "account"
+  },
+  "gettingStarted.setDismissed": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "harnessConfig.clearSessionDefault": {
+    "scope": "settings:manage",
+    "on": "agent"
+  },
+  "harnessConfig.defaultFor": {
+    "scope": "settings:read",
+    "on": "agent"
+  },
+  "harnessConfig.rememberSessionPair": {
+    "scope": "settings:manage",
+    "on": "agent"
+  },
+  "harnessConfig.sessionDefaults": {
+    "scope": "settings:read",
+    "on": "agent"
+  },
+  "harnessConfig.sessionPair": {
+    "scope": "settings:read",
+    "on": "agent"
+  },
+  "harnessConfig.set": {
+    "scope": "settings:manage",
+    "on": "agent"
+  },
+  "harnessConfig.setToolApproval": {
+    "scope": "settings:manage",
+    "on": "agent"
+  },
+  "harnessConfig.settled": {
+    "scope": "settings:read",
+    "on": "agent"
+  },
+  "harnessConfig.snapshot": {
+    "scope": "settings:read",
+    "on": "agent"
+  },
+  "harnessConfig.status": {
+    "scope": "settings:read",
+    "on": "agent"
+  },
+  "invocations.answer": {
+    "scope": "invocations:manage",
+    "on": "agent"
+  },
+  "invocations.kept": {
+    "scope": "invocations:read",
+    "on": "agent"
+  },
+  "invocations.questions": {
+    "scope": "invocations:read",
+    "on": "agent"
+  },
+  "invocations.running": {
+    "scope": "invocations:read",
+    "on": "agent"
+  },
+  "invocations.stop": {
+    "scope": "invocations:manage",
+    "on": "agent"
+  },
+  "invocations.transcript": {
+    "scope": "invocations:read",
+    "on": "agent"
+  },
+  "invocations.tree": {
+    "scope": "invocations:read",
+    "on": "agent"
+  },
+  "kbShares.create": {
+    "scope": "kbShares:manage",
+    "on": "account"
+  },
+  "kbShares.defaults": {
+    "scope": "knowledge:read",
+    "on": "agent"
+  },
+  "kbShares.list": {
+    "scope": "kbShares:read",
+    "on": "account"
+  },
+  "kbShares.refresh": {
+    "scope": "kbShares:manage",
+    "on": "account"
+  },
+  "kbShares.resolveLink": {
+    "scope": "kbShares:manage",
+    "on": "account"
+  },
+  "kbShares.reveal": {
+    "scope": "kbShares:manage",
+    "on": "account"
+  },
+  "kbShares.revoke": {
+    "scope": "kbShares:manage",
+    "on": "account"
+  },
+  "kbShares.rotate": {
+    "scope": "kbShares:manage",
+    "on": "account"
+  },
+  "kbShares.setName": {
+    "scope": "kbShares:manage",
+    "on": "account"
+  },
+  "kbShares.status": {
+    "scope": "knowledge:read",
+    "on": "agent"
+  },
+  "links.all": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "loginTestimonials.list": {
+    "scope": "install:manage",
+    "on": "account"
+  },
+  "loginTestimonials.save": {
+    "scope": "install:manage",
+    "on": "account"
+  },
+  "metrics.overview": {
+    "scope": "metrics:read",
+    "on": "agent"
+  },
+  "metrics.spendBreakdown": {
+    "scope": "metrics:read",
+    "on": "agent"
+  },
+  "ownerActivity.touch": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "profiles.create": {
+    "scope": "profiles:manage",
+    "on": "account"
+  },
+  "profiles.delete": {
+    "scope": "profiles:manage",
+    "on": "account"
+  },
+  "profiles.list": {
+    "scope": "profiles:read",
+    "on": "agent"
+  },
+  "profiles.newAgentDefault": {
+    "scope": "profiles:read",
+    "on": "account"
+  },
+  "profiles.setNewAgentDefault": {
+    "scope": "profiles:manage",
+    "on": "account"
+  },
+  "profiles.update": {
+    "scope": "profiles:manage",
+    "on": "account"
+  },
+  "profiles.usage": {
+    "scope": "profiles:read",
+    "on": "agent"
+  },
+  "providerStatus.list": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "satellites.cancelJob": {
+    "scope": "satellites:manage",
+    "on": "across"
+  },
+  "satellites.claim": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.claimFenced": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.connect": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.connectFenced": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.drain": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.drainFenced": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.fileResult": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.grant": {
+    "scope": "satellites:manage",
+    "on": "agent"
+  },
+  "satellites.heartbeat": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.heartbeatFenced": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.jobs": {
+    "scope": "satellites:read",
+    "on": "across"
+  },
+  "satellites.list": {
+    "scope": "satellites:read",
+    "on": "account"
+  },
+  "satellites.remove": {
+    "scope": "satellites:manage",
+    "on": "account"
+  },
+  "satellites.report": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.reportFenced": {
+    "scope": "satellites:serve",
+    "on": "account"
+  },
+  "satellites.revoke": {
+    "scope": "satellites:manage",
+    "on": "agent"
+  },
+  "schedules.clearSessionChoices": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.createCron": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.createOnce": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.createRRule": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.delete": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.get": {
+    "scope": "schedules:read",
+    "on": "agent"
+  },
+  "schedules.list": {
+    "scope": "schedules:read",
+    "on": "agent"
+  },
+  "schedules.listForOwner": {
+    "scope": "schedules:read",
+    "on": "across"
+  },
+  "schedules.resetSession": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.runNow": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.toggle": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.updateCron": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.updateOnce": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "schedules.updateRRule": {
+    "scope": "schedules:manage",
+    "on": "agent"
+  },
+  "securityChecks.level": {
+    "scope": "preferences:read",
+    "on": "account"
+  },
+  "securityChecks.report": {
+    "scope": "securityChecks:manage",
+    "on": "account"
+  },
+  "securityChecks.setLevel": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "sessionPins.list": {
+    "scope": "preferences:read",
+    "on": "account"
+  },
+  "sessionPins.pin": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "sessionPins.unpin": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "sidebarOrder.get": {
+    "scope": "preferences:read",
+    "on": "account"
+  },
+  "sidebarOrder.setAgents": {
+    "scope": "preferences:manage",
+    "on": "account"
+  },
+  "skills.applyBatch": {
+    "scope": "skills:manage",
+    "on": "agent"
+  },
+  "skills.createLocal": {
+    "scope": "skills:manage",
+    "on": "agent"
+  },
+  "skills.deleteLocal": {
+    "scope": "skills:manage",
+    "on": "agent"
+  },
+  "skills.getSkillContent": {
+    "scope": "skills:read",
+    "on": "agent"
+  },
+  "skills.install": {
+    "scope": "skills:manage",
+    "on": "agent"
+  },
+  "skills.list": {
+    "scope": "skills:read",
+    "on": "agent"
+  },
+  "skills.listLocal": {
+    "scope": "skills:read",
+    "on": "agent"
+  },
+  "skills.listWithScan": {
+    "scope": "skills:read",
+    "on": "agent"
+  },
+  "skills.publish": {
+    "scope": "skillPublish:manage",
+    "on": "agent"
+  },
+  "skills.readLocal": {
+    "scope": "skills:read",
+    "on": "agent"
+  },
+  "skills.sets.applyToAgent": {
+    "scope": "skills:manage",
+    "on": "agent"
+  },
+  "skills.sets.create": {
+    "scope": "skills:manage",
+    "on": "account"
+  },
+  "skills.sets.delete": {
+    "scope": "skills:manage",
+    "on": "account"
+  },
+  "skills.sets.list": {
+    "scope": "skills:read",
+    "on": "agent"
+  },
+  "skills.sources.create": {
+    "scope": "skills:manage",
+    "on": "account"
+  },
+  "skills.sources.delete": {
+    "scope": "skills:manage",
+    "on": "account"
+  },
+  "skills.sources.list": {
+    "scope": "skills:read",
+    "on": "agent"
+  },
+  "skills.sources.refresh": {
+    "scope": "skills:manage",
+    "on": "account"
+  },
+  "skills.sources.setHidden": {
+    "scope": "skills:manage",
+    "on": "agent"
+  },
+  "skills.state": {
+    "scope": "skills:read",
+    "on": "agent"
+  },
+  "skills.uninstall": {
+    "scope": "skills:manage",
+    "on": "agent"
+  },
+  "spend.breakdown": {
+    "scope": "spend:read",
+    "on": "agent"
+  },
+  "spend.calls": {
+    "scope": "spend:read",
+    "on": "agent"
+  },
+  "spend.ceilings.list": {
+    "scope": "install:manage",
+    "on": "account"
+  },
+  "spend.ceilings.set": {
+    "scope": "install:manage",
+    "on": "account"
+  },
+  "spend.daily": {
+    "scope": "spend:read",
+    "on": "agent"
+  },
+  "spend.metering": {
+    "scope": "spend:read",
+    "on": "across"
+  },
+  "spend.sessions": {
+    "scope": "spend:read",
+    "on": "agent"
+  },
+  "spend.setLimit": {
+    "scope": "spendLimits:manage",
+    "on": "agent"
+  },
+  "spend.status": {
+    "scope": "spend:read",
+    "on": "agent"
+  },
+  "spend.stopped": {
+    "scope": "spend:read",
+    "on": "across"
+  },
+  "spend.subAgents": {
+    "scope": "spend:read",
+    "on": "agent"
+  },
+  "spend.turns": {
+    "scope": "spend:read",
+    "on": "agent"
+  },
+  "starterKits.applyToAgent": {
+    "scope": "kits:manage",
+    "on": "account"
+  },
+  "starterKits.create": {
+    "scope": "kits:manage",
+    "on": "account"
+  },
+  "starterKits.get": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "starterKits.inspect": {
+    "scope": "kits:read",
+    "on": "account"
+  },
+  "starterKits.list": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "starterKits.skipUpdate": {
+    "scope": "kits:manage",
+    "on": "account"
+  },
+  "starterKits.startUpdate": {
+    "scope": "kits:manage",
+    "on": "account"
+  },
+  "starterKits.updateChanges": {
+    "scope": "kits:read",
+    "on": "account"
+  },
+  "starterKits.updates": {
+    "scope": "kits:read",
+    "on": "account"
+  },
+  "telemetry.invocationTurns": {
+    "scope": "telemetry:read",
+    "on": "agent"
+  },
+  "telemetry.logs": {
+    "scope": "telemetry:read",
+    "on": "agent"
+  },
+  "telemetry.turn": {
+    "scope": "telemetry:read",
+    "on": "agent"
+  },
+  "telemetry.turns": {
+    "scope": "telemetry:read",
+    "on": "agent"
+  },
+  "templates.get": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "templates.harnesses": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "templates.list": {
+    "scope": "platform:read",
+    "on": "across"
+  },
+  "webSearch.setRule": {
+    "scope": "egressRules:manage",
+    "on": "agent"
+  },
+  "webSearch.state": {
+    "scope": "egressRules:read",
+    "on": "agent"
+  }
+}
