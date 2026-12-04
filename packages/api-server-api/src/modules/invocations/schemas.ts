@@ -2,7 +2,10 @@ import { z } from "zod";
 import { agentSetupSeedSchema, agentSetupShape } from "../agents/setup.js";
 import { templateHarnessSchema } from "../templates/schemas.js";
 import { agentConfigOptionsSchema } from "../harness-config/schemas.js";
-import { egressHostSchema } from "../egress-rules/schemas.js";
+import {
+  egressHostSchema,
+  refuseNarrowedWildcardHost,
+} from "../egress-rules/schemas.js";
 
 export const DEFAULT_INVOCATION_TTL_MS = 60 * 60 * 1000;
 export const MIN_INVOCATION_TTL_MS = 60 * 1000;
@@ -34,23 +37,27 @@ export const childConnectionsSchema = z.union([
 ]);
 export type ChildConnections = z.infer<typeof childConnectionsSchema>;
 
-export const childEgressRuleSchema = z.object({
-  host: egressHostSchema,
-  port: z.number().int().min(1).max(65535).optional(),
-  method: z.string().min(1).optional(),
-  pathPattern: z.string().min(1).optional(),
-  verdict: z.enum(["allow", "deny"]),
-});
+export const childEgressRuleSchema = z
+  .object({
+    host: egressHostSchema,
+    port: z.number().int().min(1).max(65535).optional(),
+    method: z.string().min(1).optional(),
+    pathPattern: z.string().min(1).optional(),
+    verdict: z.enum(["allow", "deny"]),
+  })
+  .superRefine(refuseNarrowedWildcardHost);
 export type ChildEgressRule = z.infer<typeof childEgressRuleSchema>;
 
 // UNIT_BOUNDARY_DESCRIPTION: whose egress rules decide a child's requests: `parent`, the root's, live; `open` (or `{ open: rules }`), rules of its own that the launching agent sets, with no prompt to the user and a host outside them denied; or `{ scoped: hosts }`, its own rules copied once from the parent's for those hosts (or all of them), widened only by the user's approval.
 export const childEgressSchema = z.union([
   z.literal("parent"),
   z.literal("open"),
-  z.object({ open: z.array(childEgressRuleSchema).max(200) }),
-  z.object({
-    scoped: z.union([z.literal("all"), z.array(z.string().min(1)).max(200)]),
-  }),
+  z.object({ open: z.array(childEgressRuleSchema).max(200) }).strict(),
+  z
+    .object({
+      scoped: z.union([z.literal("all"), z.array(z.string().min(1)).max(200)]),
+    })
+    .strict(),
 ]);
 export type ChildEgress = z.infer<typeof childEgressSchema>;
 

@@ -10,7 +10,8 @@ import {
 } from "../connections/providers.js";
 import {
   egressPresetSchema,
-  egressRuleCreateInputSchema,
+  egressRuleFieldsSchema,
+  refuseNarrowedWildcardHost,
   ruleVerdictSchema,
 } from "../egress-rules/schemas.js";
 import { precheckSchema, quietWindowSchema } from "../schedules/schemas.js";
@@ -89,9 +90,9 @@ export const starterKitImageSchema = z.object({
   providers: providerListSchema.optional(),
 });
 
-export const starterKitEgressRuleSchema = egressRuleCreateInputSchema
-  .omit({ agentId: true })
-  .extend({ verdict: ruleVerdictSchema.default("allow") });
+export const starterKitEgressRuleSchema = egressRuleFieldsSchema
+  .extend({ verdict: ruleVerdictSchema.default("allow") })
+  .superRefine(refuseNarrowedWildcardHost);
 
 export const starterKitKnowledgeBaseSchema = z.object({
   shareRoots: z.array(z.string().min(1)).min(1).max(20),
