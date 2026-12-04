@@ -18,7 +18,7 @@ export type AgentAvatarMood = AvatarMood | "disabled";
 
 export function avatarMood(
   state: AgentDisplayState | undefined,
-  agent: Pick<AgentView, "disabled"> | null | undefined,
+  agent: Partial<Pick<AgentView, "disabled">> | null | undefined,
 ): AgentAvatarMood {
   return agent?.disabled || state === "disabled" ? "disabled" : "awake";
 }
