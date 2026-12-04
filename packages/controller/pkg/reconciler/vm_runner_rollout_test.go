@@ -1122,8 +1122,57 @@ func TestAConflictedStallKeepsItsStagerWaitReported(t *testing.T) {
 	assert.Len(t, captured.lines(runnerStagerWaitingMessage), 1, "the same hand-off is not said twice")
 }
 
-// TEST_SCENARIO: a runner an operator or a garbage collector removed must not keep a wait in the controller's memory until it restarts, and a runner recreated under the same name must not inherit the wait of the one before it: the sweep's own list of runners decides, matched by name and UID.
+// TEST_SCENARIO: a runner an operator or a garbage collector removed must not keep a wait in the controller's memory until it restarts, and a runner recreated under the same name must not inherit the wait of the one before it. The sweep's list is filtered by a label that can drift, so a wait its list does not hold is confirmed by a read of that runner: a live runner on its old UID keeps it, while an absent one and one whose UID changed lose it.
 func TestTheSweepForgetsWaitsOfRunnersThatAreGone(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	for _, owner := range []string{"owner-a", "owner-b"} {
+		createRolloutRunner(t, r, owner)
+		dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+		require.NoError(t, err)
+		dep.UID = types.UID("runner-" + owner)
+		_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	watched := func(owner string) bool {
+		r.runnerStagerMu.Lock()
+		defer r.runnerStagerMu.Unlock()
+		_, waiting := r.runnerStagerWaits[r.runnerName(owner)]
+		return waiting
+	}
+	depA, err := r.runnerDeployment(ctx, r.runnerName("owner-a"), false)
+	require.NoError(t, err)
+	require.True(t, watched("owner-a"), "the hand-off's wait is held under the runner it belongs to")
+
+	r.runnerStagerMu.Lock()
+	r.runnerStagerWaits[r.runnerName("owner-b")] = runnerStagerWait{since: time.Now(), uid: types.UID("runner-owner-b")}
+	r.runnerStagerMu.Unlock()
+
+	r.pruneRunnerHandoffUnstaged(ctx, nil)
+	assert.True(t, watched("owner-a"), "a live runner the sweep's label filter missed keeps its wait")
+	assert.True(t, watched("owner-b"))
+
+	deps := r.client.AppsV1().Deployments("test-agents")
+	require.NoError(t, deps.Delete(ctx, r.runnerName("owner-b"), metav1.DeleteOptions{}))
+	r.pruneRunnerHandoffUnstaged(ctx, nil)
+	assert.False(t, watched("owner-b"), "a runner that is gone is forgotten, its own wait and nothing else")
+	assert.True(t, watched("owner-a"), "a runner that is still there keeps its wait")
+
+	replaced := depA.DeepCopy()
+	replaced.UID = "another-runner"
+	_, err = deps.Update(ctx, replaced, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	r.pruneRunnerHandoffUnstaged(ctx, nil)
+	assert.False(t, watched("owner-a"), "a runner recreated under the same name is forgotten too")
+}
+
+// TEST_SCENARIO: a replacement runner that resumes a hand-off before any sweep prunes the wait of the runner it replaced must not inherit that wait's age: the wait is dated from its own first sighting, so it is said once, and once more only if its own wait outlasts the settle timeout.
+func TestAReplacementRunnerStartsItsOwnWait(t *testing.T) {
+	captured := captureLog(t)
 	ctx := context.Background()
 	r, nodes := setupRolloutReconciler(t)
 	createRolloutRunner(t, r, "owner-a")
@@ -1135,21 +1184,18 @@ func TestTheSweepForgetsWaitsOfRunnersThatAreGone(t *testing.T) {
 	name := r.runnerName("owner-a")
 	dep, err := r.runnerDeployment(ctx, name, false)
 	require.NoError(t, err)
-	watched := func() bool {
-		r.runnerStagerMu.Lock()
-		defer r.runnerStagerMu.Unlock()
-		_, waiting := r.runnerStagerWaits[name]
-		return waiting
-	}
 
-	r.pruneRunnerHandoffUnstaged([]appsv1.Deployment{{ObjectMeta: metav1.ObjectMeta{Name: name, UID: dep.UID}}})
-	assert.True(t, watched(), "a runner the sweep still lists keeps its wait")
-
-	r.pruneRunnerHandoffUnstaged([]appsv1.Deployment{{ObjectMeta: metav1.ObjectMeta{Name: name, UID: dep.UID + "-another"}}})
-	assert.False(t, watched(), "a runner recreated under the same name starts a wait of its own")
-
-	r.pruneRunnerHandoffUnstaged(nil)
-	assert.False(t, watched(), "and one the sweep no longer lists is forgotten")
+	r.runnerStagerMu.Lock()
+	r.runnerStagerWaits[name] = runnerStagerWait{since: time.Now().Add(-defaultRunnerSettleTimeout - time.Minute), uid: "the-runner-it-replaced", reported: true}
+	r.runnerStagerMu.Unlock()
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.runnerStagerMu.Lock()
+	wait := r.runnerStagerWaits[name]
+	r.runnerStagerMu.Unlock()
+	assert.Equal(t, dep.UID, wait.uid, "the wait belongs to the runner that is there now")
+	assert.WithinDuration(t, time.Now(), wait.since, 5*time.Second, "and is dated from its own first sighting")
+	assert.False(t, wait.reported, "so the replacement's wait is still to be said")
+	assert.Empty(t, captured.lines(runnerStagerWaitingMessage), "an old wait's age is not said for the replacement")
 }
 
 func runnerAnnotations(t *testing.T, r *AgentReconciler, owner string) map[string]string {

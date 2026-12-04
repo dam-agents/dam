@@ -190,7 +190,7 @@ func (r *AgentReconciler) settleRunnerHandoff(ctx context.Context, owner string,
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the wait one runner's hand-off has served for its node's stager, held in the reconciler's memory rather than on the Deployment: a node-local stager is no fault of the release, so the wait is neither a stall nor a reason to let the release past this runner, and nothing new is written to a runner the controller is only watching. `since` is the first sighting and `reported` says the wait was already said aloud, which is once per hand-off.
+// UNIT_BOUNDARY_DESCRIPTION: the wait one runner's hand-off has served for its node's stager, held in the reconciler's memory rather than on the Deployment: a node-local stager is no fault of the release, so the wait is neither a stall nor a reason to let the release past this runner, and nothing new is written to a runner the controller is only watching. `since` is the first sighting and `reported` says the wait was already said aloud, which is once per hand-off; `uid` says which runner Deployment the wait belongs to, so a runner recreated under the same name is answered as a hand-off seen for the first time.
 type runnerStagerWait struct {
 	since    time.Time
 	uid      types.UID
@@ -203,7 +203,7 @@ func (r *AgentReconciler) noteRunnerHandoffUnstaged(ctx context.Context, dep *ap
 	r.runnerStagerMu.Lock()
 	defer r.runnerStagerMu.Unlock()
 	wait, waiting := r.runnerStagerWaits[dep.Name]
-	if !waiting {
+	if !waiting || wait.uid != dep.UID {
 		if r.runnerStagerWaits == nil {
 			r.runnerStagerWaits = map[string]runnerStagerWait{}
 		}
@@ -227,18 +227,33 @@ func (r *AgentReconciler) forgetRunnerHandoffUnstaged(name string) {
 	delete(r.runnerStagerWaits, name)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: drops the waits of runners that are gone, matched by name and UID so a runner recreated under the same name does not inherit the wait of the one before it. The rollout sweep already lists every runner, so a runner an operator or a garbage collector removed does not keep an entry until the controller restarts.
-func (r *AgentReconciler) pruneRunnerHandoffUnstaged(deps []appsv1.Deployment) {
+// UNIT_BOUNDARY_DESCRIPTION: drops the waits of runners that are gone, matched by name and UID so a runner recreated under the same name does not inherit the wait of the one before it. The sweep's own list is filtered by the runner's component label, which a hand edit can drift, so a wait its list does not hold is confirmed by a read of that runner before it goes: only a Deployment that is absent, or one whose UID changed, ends the wait, and only the UID that read confirmed is deleted, so a replacement runner that started its own wait meanwhile keeps it. A read that fails keeps the wait; the next sweep asks again.
+func (r *AgentReconciler) pruneRunnerHandoffUnstaged(ctx context.Context, deps []appsv1.Deployment) {
 	live := make(map[string]types.UID, len(deps))
 	for i := range deps {
 		live[deps[i].Name] = deps[i].UID
 	}
 	r.runnerStagerMu.Lock()
-	defer r.runnerStagerMu.Unlock()
+	unlisted := make(map[string]types.UID, len(r.runnerStagerWaits))
 	for name, wait := range r.runnerStagerWaits {
 		if live[name] != wait.uid {
+			unlisted[name] = wait.uid
+		}
+	}
+	r.runnerStagerMu.Unlock()
+	for name, uid := range unlisted {
+		dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil && !k8serrors.IsNotFound(err) {
+			continue
+		}
+		if err == nil && dep.UID == uid {
+			continue
+		}
+		r.runnerStagerMu.Lock()
+		if wait, waiting := r.runnerStagerWaits[name]; waiting && wait.uid == uid {
 			delete(r.runnerStagerWaits, name)
 		}
+		r.runnerStagerMu.Unlock()
 	}
 }
 

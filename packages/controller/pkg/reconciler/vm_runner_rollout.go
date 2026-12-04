@@ -982,7 +982,7 @@ func (r *AgentReconciler) ReconcileRunnerRollout(ctx context.Context) {
 		return
 	}
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Name < list.Items[j].Name })
-	r.pruneRunnerHandoffUnstaged(list.Items)
+	r.pruneRunnerHandoffUnstaged(ctx, list.Items)
 	refs := r.runnerOwnerRef(ctx)
 	turns := make(chan string)
 	var wg sync.WaitGroup
