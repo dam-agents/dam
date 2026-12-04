@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1041,46 +1040,32 @@ func (r *AgentReconciler) deletePVCs(ctx context.Context, agentName string) erro
 	return stderrors.Join(errs...)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the sweep reads Secret metadata only and asks the API server which Secrets it means: the leaf label cert-manager copies from a Certificate marks what this platform issued, and the type field selector keeps everything that is not a certificate Secret out of the answer. A listing that carried payloads would make a collection pass over the namespace read every credential a gateway injects. The delete names the UID and the resource version the sweep listed, so a Secret that changed in between is left to the next pass.
-// UNIT_BOUNDARY_DESCRIPTION: a leaf Secret issued before its Certificate's secret template carried the label has none, and cert-manager's provenance annotation alone says only that some Certificate of that name issued it, so one counts only when the platform left a mark of its own: an owner reference to an Agent or to an anchor, on the Secret as every reconcile writes it, or on the Certificate that issued it. Anything else is left alone. The unlabelled listing goes once a renewal has carried the label onto every leaf Secret, which a secret template change alone does not do.
+// UNIT_BOUNDARY_DESCRIPTION: the sweep collects only the leaves this platform labelled, which cert-manager copies from their Certificate onto the Secret it issues, so a Secret of another product's Certificate in the same namespace is never a candidate and no Secret payload enters the controller: the list carries metadata, and the type field selector keeps everything that is not a certificate Secret out of it. A Secret whose label does not name its own leaf, as a stale label does, is skipped.
+// UNIT_BOUNDARY_DESCRIPTION: leaves issued before their Certificate carried the label have none, and are left alone. An orphan among them is removed by Kubernetes GC through its owner reference to the Agent, and cert-manager copies the label onto a live leaf from the next renewal, or as soon as its Certificate is written again.
 func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 	if err := r.assertStoreAbsorbed(ctx); err != nil {
 		slog.Warn("orphan leaf Secret GC: skipped, the Agent store is not the absorbed one", "error", err)
 		return
 	}
-	secretType := "type=" + string(corev1.SecretTypeTLS)
-	labelled, err := r.listSecretMeta(ctx, metav1.ListOptions{LabelSelector: labelEnvoyLeaf, FieldSelector: secretType})
+	leaves, err := r.listSecretMeta(ctx, metav1.ListOptions{
+		LabelSelector: labelEnvoyLeaf,
+		FieldSelector: "type=" + string(corev1.SecretTypeTLS),
+	})
 	if err != nil {
 		slog.Warn("orphan leaf Secret GC: listing leaf Secrets failed", "error", err)
 		return
-	}
-	unlabelled, unlabelledErr := r.listSecretMeta(ctx, metav1.ListOptions{LabelSelector: "!" + labelEnvoyLeaf, FieldSelector: secretType})
-	if unlabelledErr != nil {
-		slog.Warn("orphan leaf Secret GC: listing unlabelled Secrets failed", "error", unlabelledErr)
 	}
 	type leafSecret struct {
 		object metav1.Object
 		agent  string
 	}
 	var candidates []leafSecret
-	for _, object := range labelled {
+	for _, object := range leaves {
 		agent := object.GetLabels()[labelEnvoyLeaf]
 		if agent == "" || object.GetName() != EnvoyLeafSecretName(agent) {
 			continue
 		}
 		candidates = append(candidates, leafSecret{object: object, agent: agent})
-	}
-	if unlabelledErr == nil {
-		for _, object := range unlabelled {
-			agent, ok := unlabelledLeafAgent(object)
-			if !ok {
-				continue
-			}
-			if !r.leafOwnedByPlatform(ctx, object) {
-				continue
-			}
-			candidates = append(candidates, leafSecret{object: object, agent: agent})
-		}
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the fleet is the shortcut only where the rows are the authority, which is also
 	// UNIT_BOUNDARY_DESCRIPTION: the side that has a leaf Secret per Agent: on the custom resources every candidate
@@ -1124,7 +1109,7 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the sweep's view of the namespace's Secret metadata. A reconciler with no metadata client answers through the typed client, whose List carries every Secret's payload through the controller, so production always sets one.
+// UNIT_BOUNDARY_DESCRIPTION: the sweep's view of the namespace's Secret metadata. A reconciler with no metadata client answers through the typed client, whose List carries every Secret's payload through the controller, so production always sets one. The delete names the UID and the resource version the sweep listed, so a Secret that changed in between waits for the next pass.
 func (r *AgentReconciler) WithSecretMeta(meta metadata.Interface) *AgentReconciler {
 	namespace := r.config.Namespace
 	r.listSecretMeta = func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error) {
@@ -1139,32 +1124,6 @@ func (r *AgentReconciler) WithSecretMeta(meta metadata.Interface) *AgentReconcil
 		return objects, nil
 	}
 	return r
-}
-
-func (r *AgentReconciler) leafOwnedByPlatform(ctx context.Context, object metav1.Object) bool {
-	if slices.ContainsFunc(object.GetOwnerReferences(), func(ref metav1.OwnerReference) bool { return isAgentRef(ref) || isAnchorRef(ref) }) {
-		return true
-	}
-	certName := object.GetAnnotations()[annCertManagerCertificate]
-	if certName == "" {
-		return false
-	}
-	cert, err := r.dynamic.Resource(certificateGVR).Namespace(r.config.Namespace).Get(ctx, certName, metav1.GetOptions{})
-	if err != nil {
-		if !errors.IsNotFound(err) {
-			slog.Warn("orphan leaf Secret GC: reading the issuing Certificate failed", "secret", object.GetName(), "certificate", certName, "error", err)
-		}
-		return false
-	}
-	return cert.GetLabels()[LabelAgent] != "" || slices.ContainsFunc(cert.GetOwnerReferences(), func(ref metav1.OwnerReference) bool { return isAgentRef(ref) || isAnchorRef(ref) })
-}
-
-func unlabelledLeafAgent(object metav1.Object) (string, bool) {
-	if object.GetAnnotations()[annCertManagerCertificate] != object.GetName() {
-		return "", false
-	}
-	name, ok := strings.CutSuffix(object.GetName(), envoyLeafSecretSuffix)
-	return name, ok && name != ""
 }
 
 func (r *AgentReconciler) setError(ctx context.Context, name, msg string) error {

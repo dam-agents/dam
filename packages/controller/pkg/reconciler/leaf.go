@@ -10,9 +10,8 @@ import (
 )
 
 const (
-	envoyLeafSecretSuffix     = "-envoy-tls"
-	labelEnvoyLeaf            = "agent-platform.ai/envoy-leaf"
-	annCertManagerCertificate = "cert-manager.io/certificate-name"
+	envoyLeafSecretSuffix = "-envoy-tls"
+	labelEnvoyLeaf        = "agent-platform.ai/envoy-leaf"
 )
 
 type Certificate struct {
