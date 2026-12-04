@@ -1,6 +1,6 @@
 # Connection presets
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 A **preset** is a shipped Connection Template: what it asks for, which hosts it reaches, how the gateway adds its credential, and what a grant puts into the agent.
 This page goes through the presets whose shape needs explaining.
@@ -60,7 +60,7 @@ No other Connection may name that host.
 A grant also delivers the `dam` skill as files, so only an agent that holds the Connection reads it.
 
 Every Agent with a harness holds this Connection **as itself**, with a key of its own that opens nothing ([grant-scopes](grant-scopes.md#the-dam-connection)).
-The owner may let one Agent act **as its owner** instead, with the CLI alone, and then anyone who can drive that agent acts as the owner too.
+Only the assistant's agent acts **as its owner** instead, because the platform makes it so, and then anyone who can drive that agent acts as the owner too.
 
 ### App preset: IBM LiteLLM proxy
 
@@ -124,7 +124,8 @@ It sets no env, so the agent holds no placeholder for it ([connections](connecti
 
 - No preset puts a real credential into the machine; the agent holds placeholders only.
 - A DAM Connection's key is revoked when the Connection is deleted.
-- An Agent acts as its owner on this install only where the owner chose it, or as the assistant's agent; a child of such an Agent acts as itself.
+- Only the platform lets an Agent act as its owner on this install, and only the assistant's agent.
+  Nothing an owner, a key or an Agent asks for does, and a child of such an Agent acts as itself.
 - The deployment's shared CurveBender key reaches only the inference paths.
 - A storage key pair is proven by use before it replaces a working one.
 - A cluster CA configures the gateway only and never reaches the agent.

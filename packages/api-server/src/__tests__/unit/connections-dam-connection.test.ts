@@ -1034,25 +1034,38 @@ describe("an agent's own scope on the platform connection", () => {
     expect(keys.agentIssued).toHaveLength(1);
   });
 
-  // TEST_SCENARIO: clearing the scope gives the agent its owner's access again. The grant is cleared before the key goes, so the gateway never names a credential that is already revoked, and the key, its Secret and its record are all removed.
-  it("clears the scope first, then removes the agent's key and Secret", async () => {
+  // TEST_SCENARIO: the signed-in owner asks to clear an Agent's own scope, which would give the Agent the owner's access. Nobody gives that by hand: the platform refuses, and the Agent keeps its scope and its key.
+  it("refuses to clear the scope, and keeps the agent's key", async () => {
     const { svc, store, keys, id } = await optedIn();
     await svc.setGrantScope({
       agentId: "agent-1",
       connectionId: id,
       scope: SCOPE,
     });
-    const [entry] = derivedOf(store, id);
-    await svc.setGrantScope({
-      agentId: "agent-1",
-      connectionId: id,
-      scope: null,
+    const key = keys.agentIssued[0]!;
+
+    await expect(
+      svc.setGrantScope({ agentId: "agent-1", connectionId: id, scope: null }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("Nothing gives an agent your access"),
     });
 
+    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(SCOPE);
+    expect(derivedOf(store, id)).toHaveLength(1);
+    expect(keys.live.has(key)).toBe(true);
+  });
+
+  // TEST_SCENARIO: the Agent the platform made holding its owner's access is asked for the same again, by clearing a scope it does not have. The request is refused like any other, and the Agent's grant stays as the platform wrote it.
+  it("refuses to clear the scope of an agent that acts as its owner", async () => {
+    const { svc, store, keys, id } = await optedIn();
+
+    await expect(
+      svc.setGrantScope({ agentId: "agent-1", connectionId: id, scope: null }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
     expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
-    expect(derivedOf(store, id)).toEqual([]);
-    expect(store.secrets.has(entry!.valueRef.path)).toBe(false);
-    expect(keys.revoked).toContain(keys.agentIssued[0]);
+    expect(keys.agentIssued).toEqual([]);
   });
 
   // TEST_SCENARIO: taking the connection away from an agent with its own scope removes its key with the grant, so no key outlives the reason it was issued for.
@@ -1119,32 +1132,7 @@ describe("an agent's own scope on the platform connection", () => {
     ).toEqual(["agent-1", "child-1"]);
   });
 
-  // TEST_SCENARIO: widening never reaches a child. When the parent is given its owner's access again, the child still acts as itself, with its key live.
-  it("leaves a child acting as itself when its parent's scope is cleared", async () => {
-    const children: Record<string, string[]> = { "agent-1": ["child-1"] };
-    const { svc, store, keys, id } = await optedIn({
-      mirroredChildren: async (agentId) => children[agentId] ?? [],
-      connectionChildren: async (agentId) => children[agentId] ?? [],
-    });
-    await svc.setAgentConnections("child-1", [id]);
-    await svc.setGrantScope({
-      agentId: "agent-1",
-      connectionId: id,
-      scope: SCOPE,
-    });
-    const childKey = keys.agentIssued[0]!;
-    await svc.setGrantScope({
-      agentId: "agent-1",
-      connectionId: id,
-      scope: null,
-    });
-
-    expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
-    expect(store.grantScopes.get(`${id}|child-1`)?.scope).toEqual(SCOPE);
-    expect(keys.live.has(childKey)).toBe(true);
-  });
-
-  // TEST_SCENARIO: an Agent that took its connections from another Agent acts as itself, and its signed-in owner asks to clear that scope, which would give the child its owner's access. The platform refuses, and the child keeps its scope and its key: owner access is never given to a child, not even by its owner.
+  // TEST_SCENARIO: an Agent that took its connections from another Agent acts as itself, and its signed-in owner asks to clear that scope, which would give the child its owner's access. The platform refuses a child as it refuses every Agent, and the child keeps its scope and its key.
   it("refuses to clear the scope of a child", async () => {
     const { svc, store, keys, id } = await optedIn({
       parentOf: async (agentId) => (agentId === "child-1" ? "agent-1" : null),
@@ -1223,7 +1211,7 @@ describe("an agent's own scope on the platform connection", () => {
     });
   });
 
-  // TEST_SCENARIO: a connection that does not exist is refused with nothing issued, and so is clearing the scope of an agent that does not hold the connection, since there is no grant to clear.
+  // TEST_SCENARIO: a connection that does not exist is refused with nothing issued, and so is clearing the scope of an agent that does not hold the connection: the platform Connection's scope is never cleared.
   it("refuses a connection that does not exist, and clearing a grant an agent does not hold", async () => {
     const { svc, keys, id } = await optedIn();
     await expect(

@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -44,9 +44,10 @@ The platform refuses every call made with such a key, at the one place that admi
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.
-Only the owner, signed in, clears the scope, with `dam connection scope`; the web app offers no way to.
-The Agent then acts **as its owner**, with the Connection's own key.
-The agent the [assistant](assistant.md) creates acts as its owner from the start.
+An Agent acts **as its owner**, with the Connection's own key, only where the platform made it so.
+The agent the [assistant](assistant.md) creates holds the Connection that way from the start.
+Nobody gives that to another Agent: the platform refuses to clear this scope, also for the owner, and neither the CLI nor the web app offers it.
+An Agent whose owner chose it in an earlier release keeps it until the owner narrows it with `dam connection scope --as-itself`, which is not taken back.
 
 Only the platform issues an Agent's key, when the scope is set.
 The owner sees it among their API keys, marked with the Agent's id, and can revoke it there.
