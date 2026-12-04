@@ -48,7 +48,7 @@ A procedure that acts on one Agent names the action it needs ([agent-editors](ag
 It lets the key through when the Agent the call names is the key's own Agent, or a sub-agent of it, and the list for that Agent holds the action.
 The procedure then runs bound to that one Agent.
 Every procedure that names no action refuses the key, whatever scopes it carries.
-Every Agent's key holds the same two lists today: it reads its own Agent, and holds nothing on sub-agents.
+Every Agent's key holds the same two lists today: it reads its own Agent and manages that Agent's schedules, and holds nothing on sub-agents.
 The lists are one rule in the code and are stored nowhere, until an owner can choose them for one Agent.
 
 Every Agent with a harness holds the Connection this way from its create.
