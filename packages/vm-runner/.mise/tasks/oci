@@ -21,10 +21,11 @@ if [ "$(uname -s)" != Linux ]; then
   started="$(mktemp)"
   trap 'rm -f "$started" "$out.part"' EXIT
   # build-essential: the linker cargo needs, and glibc's static archive for
-  # platform-init; git clones smolvm, and usage runs image:name-layout. The
+  # platform-init; git clones smolvm, usage runs image:name-layout, and uv
+  # installs the guest kernel build's Python package. The
   # VM's copy of the tree is made afresh every build, so cargo's target lives
   # beside it.
-  lima_build "build-essential git" "rust crane jq usage" \
+  lima_build "build-essential git" "rust crane jq usage uv" \
     sh -c 'CARGO_TARGET_DIR="$HOME/.cache/platform-vm-runner/target" exec packages/vm-runner/.mise/tasks/oci'
   mkdir -p "$(dirname "$out")"
   # Through a part file: a copy cut short would leave a tar that passes for
@@ -129,9 +130,10 @@ tar -xzf "$(fetch "https://github.com/smol-machines/smolvm/releases/download/v${
 # against musl and serves as the guest's /init.krun. Without them its build
 # only warns and links it against glibc, which the agent rootfs lacks, so every
 # guest kernel panics on "Requested init /init.krun failed (error -2)".
-# bc to python3-pyelftools: the guest kernel's build; btrfs-progs and zstd: the
-# btrfs disk template, made and then compressed.
-lk_deps="clang libclang-dev patchelf pkg-config libvirglrenderer-dev libepoxy-dev libdrm-dev libgbm-dev musl-tools bc bison flex libelf-dev libssl-dev python3-pyelftools btrfs-progs zstd"
+# bc to libssl-dev: the guest kernel's build, whose Python package comes from
+# kernel-build-requirements.txt instead; btrfs-progs and zstd: the btrfs disk
+# template, made and then compressed.
+lk_deps="clang libclang-dev patchelf pkg-config libvirglrenderer-dev libepoxy-dev libdrm-dev libgbm-dev musl-tools bc bison flex libelf-dev libssl-dev btrfs-progs zstd"
 lk_missing=$(for p in $lk_deps; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
 # Unattended and bounded: CI runs this in the background beside a starting k3s,
 # where a debconf or needrestart prompt waits on stdin for good, a needrestart
@@ -221,10 +223,19 @@ if [ ! -f "$fw_so" ] || { [ -n "$fw_c" ] && [ ! -f "$fw_c" ]; }; then
   mkdir -p "$fw/tarballs"
   cp "$ktar" "$fw/tarballs/$kv.tar.xz"
   git -C "$fw" apply "$pkg/libkrunfw.patch"
+  # The Makefile bundles the kernel with bin2cbundle.py, run by whichever
+  # python3 is first on PATH, and that script imports pyelftools. A package
+  # apt installed is seen by the system's Python alone, not by mise's or any
+  # other, so it comes from kernel-build-requirements.txt instead, into a
+  # virtualenv of this build that goes first on PATH: the same package on a
+  # runner, in a sandbox and on a developer's machine.
+  py="$work/kernel-python"
+  uv venv -q "$py"
+  uv pip install -q --python "$py/bin/python" --require-hashes -r "$pkg/kernel-build-requirements.txt"
   # The Makefile and the kernel's take ARCH as the guest's architecture, and
   # cd.yml's build-images exports ARCH=amd64, which neither knows.
-  env -u ARCH make -C "$fw" --no-print-directory -j"$(nproc)" >/dev/null
-  [ -z "$fw_c" ] || python3 "$fw/bin2cbundle.py" --os Darwin -t Image "$fw"/linux-*/arch/arm64/boot/Image "$fw_c"
+  env -u ARCH PATH="$py/bin:$PATH" make -C "$fw" --no-print-directory -j"$(nproc)" >/dev/null
+  [ -z "$fw_c" ] || "$py/bin/python3" "$fw/bin2cbundle.py" --os Darwin -t Image "$fw"/linux-*/arch/arm64/boot/Image "$fw_c"
   mv "$fw/libkrunfw.so.5.5.0" "$fw_so"
 fi
 fw_version() { LC_ALL=C grep -aom1 'Linux version [0-9.]*' "$1"; }
