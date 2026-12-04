@@ -1,5 +1,10 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { createSessionMetadata, createWorld, frames } from "./acp-world.js";
+import {
+  createClient,
+  createSessionMetadata,
+  createWorld,
+  frames,
+} from "./acp-world.js";
 import type { DocumentStoreBackend } from "../../../../../core/document-store.js";
 import { createUndeliveredPromptStore } from "../../../infrastructure/undelivered-prompt-store.js";
 
@@ -294,5 +299,23 @@ describe("acp-runtime: env changes", () => {
     world.runtime.refreshEnv({ force: false });
     expect(world.harnessCount()).toBe(2);
     expect(world.harness().killed()).toBe(true);
+  });
+
+  /**
+   * TEST_SCENARIO: Several harnesses can share one client socket, and another
+   * harness's recycle closes it. A frame that still arrives for this harness
+   * belongs to work this harness runs, so it is handled: only a connection
+   * this runtime let go has its late frames dropped.
+   */
+  it("should handle a frame on a shared socket that another harness closed", () => {
+    const world = createWorld();
+    const { client, channel } = createClient();
+    world.runtime.attach({ ...channel, isOpen: () => false });
+    client.send(frames.newSession(1));
+    world.harness().replyTo("session/new", { sessionId: SESSION });
+
+    client.send(frames.prompt(2, SESSION, "still mine"));
+
+    expect(world.harness().received("session/prompt")).toHaveLength(1);
   });
 });

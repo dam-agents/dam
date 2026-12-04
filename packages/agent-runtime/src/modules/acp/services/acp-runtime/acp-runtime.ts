@@ -2671,9 +2671,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       deps.log?.(`dropping non-JSON client message: ${data}`);
       return;
     }
-    if (!channel.isOpen()) {
+    if (!engagedSessions.has(channel)) {
       deps.log?.(
-        "dropping a client frame that came after its connection closed",
+        "dropping a client frame that came after the runtime let its connection go",
       );
       return;
     }
