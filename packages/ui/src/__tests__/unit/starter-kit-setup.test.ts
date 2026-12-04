@@ -135,25 +135,45 @@ describe("isStarterKitSetupComplete", () => {
 describe("heldReview", () => {
   const page = "platform/code-reviewer";
   const first = kit as StarterKitView;
-  const moved = { ...first, version: "def456" } as StarterKitView;
+  const moved = {
+    ...first,
+    version: "def456",
+    reviewedDigest: "e".repeat(64),
+  } as StarterKitView;
+  const settled = (data?: StarterKitView) => ({ data, isFetching: false });
+  const refetching = (data?: StarterKitView) => ({ data, isFetching: true });
 
   test("keeps the first view of a page while a refresh brings another", () => {
-    const held = heldReview(null, page, first);
-    expect(heldReview(held, page, moved)).toEqual(held);
+    const held = heldReview(null, page, settled(first));
+    expect(heldReview(held, page, settled(moved))).toEqual(held);
   });
 
   test("waits for the first view before it holds one", () => {
-    expect(heldReview(null, page, undefined)).toBeNull();
-    expect(heldReview(null, page, first)).toEqual({ page, kit: first });
+    expect(heldReview(null, page, settled(undefined))).toBeNull();
+    expect(heldReview(null, page, settled(first))).toEqual({
+      page,
+      kit: first,
+    });
   });
 
   test("holds nothing when the page names another kit", () => {
-    const held = heldReview(null, page, first);
-    expect(heldReview(held, "platform/another", undefined)).toBeNull();
-    expect(heldReview(held, "platform/another", moved)).toEqual({
+    const held = heldReview(null, page, settled(first));
+    expect(heldReview(held, "platform/another", settled(undefined))).toBeNull();
+    expect(heldReview(held, "platform/another", settled(moved))).toEqual({
       page: "platform/another",
       kit: moved,
     });
+  });
+
+  test("a cached view is not held while this mount's refetch is pending, and the refetched view's digest is applied", () => {
+    const cached = heldReview(null, page, refetching(first));
+    expect(cached).toBeNull();
+    const held = heldReview(cached, page, settled(moved));
+    expect(held?.kit).toBe(moved);
+    expect(
+      buildStarterKitApplyInput(held!.kit, complete, owned, templates)
+        .reviewedDigest,
+    ).toBe("e".repeat(64));
   });
 });
 

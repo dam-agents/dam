@@ -180,7 +180,7 @@ export function StarterKitDetailView() {
   const kitId = useStore((s) => s.starterKitId);
   const kit = useStarterKit(catalog, kitId);
   const held = useRef<{ page: string; kit: StarterKitView } | null>(null);
-  held.current = heldReview(held.current, `${catalog}/${kitId}`, kit.data);
+  held.current = heldReview(held.current, `${catalog}/${kitId}`, kit);
   const reviewed = held.current?.kit;
   const setView = useStore((s) => s.setView);
   const setKitBrowserOpen = useStore((s) => s.setKitBrowserOpen);

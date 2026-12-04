@@ -78,14 +78,16 @@ export function isStarterKitSetupComplete(
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the kit an open setup applies: the view its page first loaded, that view's digest included, until the page names another kit. A refresh behind the open form then cannot move the resolution the person is looking at, and the create that names it is refused instead when the kit changed. */
+/* UNIT_BOUNDARY_DESCRIPTION: the kit an open setup applies: the first view this mount's load settled on, that view's digest included, until the page names another kit. A cached view is not held while its refetch is pending, and a refresh behind the open form cannot move the resolution the person is looking at; the create that names it is refused instead when the kit changed. */
 export function heldReview(
   held: { page: string; kit: StarterKitView } | null,
   page: string,
-  loaded: StarterKitView | undefined,
+  loaded: { data: StarterKitView | undefined; isFetching: boolean },
 ): { page: string; kit: StarterKitView } | null {
   if (held?.page === page) return held;
-  return loaded === undefined ? null : { page, kit: loaded };
+  return loaded.isFetching || loaded.data === undefined
+    ? null
+    : { page, kit: loaded.data };
 }
 
 export function buildStarterKitApplyInput(
