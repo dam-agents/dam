@@ -20,7 +20,7 @@ For each owner the controller builds a Deployment, a volume claim, a Service, a 
 The claim holds every **Machine Disk** of that owner ([vm-storage](vm-storage.md)).
 The chart's runner ServiceAccount owns the runner objects, so an uninstall collects them.
 The claim is the one object left without an owner, so deleting that account cannot take every user's disks at once.
-An uninstall keeps the claims and their namespace; an operator deletes them by their `vm-runner` label.
+An uninstall keeps the claims, their namespace and the running gateways; the chart values describe the clean-up.
 The serving certificate comes from a CA that signs runner certificates alone, and the controller trusts a runner through that CA only.
 
 ### The machine API
