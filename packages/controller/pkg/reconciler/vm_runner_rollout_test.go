@@ -2181,6 +2181,89 @@ func TestAReadyPeerOnAnotherImageDoesNotReleaseTheRoll(t *testing.T) {
 	assert.Contains(t, midRoll(t, r), r.runnerName("owner-a"), "so the refused runner keeps its place")
 }
 
+// TEST_SCENARIO: a runner scaled to zero reports zero replicas as its settled state, and its template still shows the pod that ran there. Nothing serves that pod now, so it is no proof that another owner's refused pod is admitted: the refused runner keeps its place.
+func TestAZeroReplicaPeerIsNoProofOfTheRelease(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
+	changeRunnerPod(r)
+	readyRunnerOnCandidate(t, r, "owner-peer")
+	settleRunnerScaledToZero(t, r, "owner-peer")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
+
+	assert.False(t, r.runnerTemplateRunsElsewhere(ctx, runnerDeploymentOf(t, r, "owner-a")), "a peer with no pod runs nothing")
+}
+
+// TEST_SCENARIO: a runner woken from zero carries the marker its wake wrote into the pod template, which no release sets and the rendered pod never has. It is a healthy peer on the release, so it is proof that another owner's refused pod is admitted.
+func TestAReadyPeerThatDiffersOnlyInItsStartMarkerIsProofOfTheRelease(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
+	changeRunnerPod(r)
+	readyRunnerOnCandidate(t, r, "owner-peer")
+	editOwnerRunner(t, r, "owner-peer", func(dep *appsv1.Deployment) {
+		if dep.Spec.Template.Annotations == nil {
+			dep.Spec.Template.Annotations = map[string]string{}
+		}
+		dep.Spec.Template.Annotations[annRunnerStartedAt] = time.Now().UTC().Format(time.RFC3339Nano)
+	})
+	settleRunnerPod(t, r, "owner-peer")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
+
+	assert.True(t, r.runnerTemplateRunsElsewhere(ctx, runnerDeploymentOf(t, r, "owner-a")), "the marker a wake wrote is not another release")
+}
+
+// TEST_SCENARIO: a peer a wake sized for its own machines carries a memory request and a CPU limit of its own, and a refusal can be about a size: it passed another size than the one refused, so the refused runner keeps its place.
+func TestAReadyPeerWithAnotherSizeIsNoProofOfTheRelease(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
+	changeRunnerPod(r)
+	readyRunnerOnCandidate(t, r, "owner-peer")
+	editOwnerRunner(t, r, "owner-peer", func(dep *appsv1.Deployment) {
+		c := &dep.Spec.Template.Spec.Containers[0]
+		if c.Resources.Limits == nil {
+			c.Resources.Limits = corev1.ResourceList{}
+		}
+		if c.Resources.Requests == nil {
+			c.Resources.Requests = corev1.ResourceList{}
+		}
+		c.Resources.Requests[corev1.ResourceMemory] = resource.MustParse("3Gi")
+		c.Resources.Limits[corev1.ResourceCPU] = resource.MustParse("3")
+	})
+	settleRunnerPod(t, r, "owner-peer")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
+
+	assert.False(t, r.runnerTemplateRunsElsewhere(ctx, runnerDeploymentOf(t, r, "owner-a")), "another size is another pod")
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one owner's runner Deployment, edited and written back, which is how a test writes what a wake or the idle checker wrote.
+func editOwnerRunner(t *testing.T, r *AgentReconciler, owner string, edit func(*appsv1.Deployment)) {
+	t.Helper()
+	ctx := context.Background()
+	deps := r.client.AppsV1().Deployments("test-agents")
+	dep, err := deps.Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+	require.NoError(t, err)
+	edit(dep)
+	_, err = deps.Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a runner the idle checker has scaled to zero, whose Deployment has settled at no replicas.
+func settleRunnerScaledToZero(t *testing.T, r *AgentReconciler, owner string) {
+	t.Helper()
+	ctx := context.Background()
+	deps := r.client.AppsV1().Deployments("test-agents")
+	dep, err := deps.Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+	require.NoError(t, err)
+	dep.Spec.Replicas = new(int32(0))
+	updated, err := deps.Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	updated.Status = appsv1.DeploymentStatus{ObservedGeneration: updated.Generation}
+	_, err = deps.UpdateStatus(ctx, updated, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
 // TEST_SCENARIO: an older ReplicaSet of the same runner Deployment was refused for a pod the Deployment no longer asks for — an older image. That failure describes another pod, so it is not this roll's refusal: the roll keeps its place.
 func TestARefusalOfAnOlderPodShapeDoesNotReleaseTheRoll(t *testing.T) {
 	ctx := context.Background()

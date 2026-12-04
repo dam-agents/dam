@@ -1,6 +1,6 @@
 # VM runner upgrades
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 A change to the [runner](vm-runner.md) reaches owners whose machines are running in one of two ways.
 A **roll** restarts the runner pod, which reboots every machine of that owner.
@@ -26,6 +26,7 @@ A machine whose Agent no longer asks to run is not waited for, and `settleTimeou
 The idle checker leaves the machines a roll waits on awake, so the roll sees each one come back on the new pod.
 A new owner's runner is created at once, since there is nothing of theirs to protect.
 A runner [scaled to zero](vm-runner-scale-to-zero.md) is not rolled either: its next start renders the pod fresh, on the configured release.
+That start takes the configured release at once and outside the roll width, since it reboots no machine.
 
 A roll ends the turn an agent is in, so a changed runner first waits for its owner's agents to be idle.
 The controller asks each ready machine whether it is idle, and a machine that does not answer counts as idle.
@@ -41,6 +42,7 @@ A runner that has been unable to reach its node's [image cache](vm-image-cache.m
 A new pod that is still not ready at the settle timeout is a broken release, not a slow machine.
 That roll is marked stalled, keeps its place, and the release goes no further.
 `stalledTimeout` bounds the hold, but only while another owner's runner is ready on the same pod template.
+A peer needs a ready replica of its current revision, and the marker a wake writes is not part of what it must share.
 Past it, the next owner rolls, so one owner's stall does not freeze every upgrade.
 With no ready peer the fleet stays halted, because every runner the roll reached would fail the same way.
 
