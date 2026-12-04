@@ -41,16 +41,15 @@ var instruments = sync.OnceValue(func() reconcileInstruments {
 	return reconcileInstruments{duration: duration, total: total}
 })
 
-func StartReconcile(ctx context.Context, kind, name string) (context.Context, func(outcome string, err error)) {
+/* UNIT_BOUNDARY_DESCRIPTION: one reconcile pass as a span: the kind of object and the outcome, and nothing that names the Agent, whose name the log lines written inside the pass carry. An error message here would quote the object it failed on, and docs/architecture/observability.md keeps platform signals identity-free. */
+func StartReconcile(ctx context.Context, kind string) (context.Context, func(outcome string, err error)) {
 	start := time.Now()
 	ctx, span := otel.Tracer(ScopeName).Start(ctx, "reconcile "+kind, trace.WithAttributes(
 		attribute.String("platform.resource.kind", kind),
-		attribute.String("platform.resource.name", name),
 	))
 	return ctx, func(outcome string, err error) {
 		span.SetAttributes(attribute.String("platform.reconcile.outcome", outcome))
 		if err != nil {
-			span.RecordError(err)
 			span.SetStatus(codes.Error, outcome)
 		}
 		span.End()
@@ -200,8 +199,7 @@ func StartPass(ctx context.Context, name string) (context.Context, func(err erro
 	ctx, span := otel.Tracer(ScopeName).Start(ctx, name)
 	return ctx, func(err error) {
 		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
+			span.SetStatus(codes.Error, "")
 		}
 		span.End()
 	}
