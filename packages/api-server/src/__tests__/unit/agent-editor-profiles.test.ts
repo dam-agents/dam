@@ -90,13 +90,16 @@ function world(user: UserIdentity) {
       };
     }),
   };
+  const agents = { isOwned: async (id: string) => id === AGENT };
   const ownerCtx = {
     profiles: ownerProfiles,
     connections,
+    agents,
   } as unknown as ApiContext;
   const ctx = {
     profiles: ownProfiles,
     connections,
+    agents,
     user,
     actOnAgent: createActOnAgent({
       user,

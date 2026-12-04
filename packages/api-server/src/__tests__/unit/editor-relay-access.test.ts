@@ -100,10 +100,12 @@ describe("who opens a shared agent's live sockets", () => {
 
 function memoryBus(): RedisBus {
   const listeners = new Map<string, Set<(payload: string) => void>>();
+  const publish = async (channel: string, payload: string) => {
+    for (const listener of listeners.get(channel) ?? []) listener(payload);
+  };
   return {
-    publish: async (channel, payload) => {
-      for (const listener of listeners.get(channel) ?? []) listener(payload);
-    },
+    publish,
+    publishNow: publish,
     subscribe: (channel, listener) => {
       const set = listeners.get(channel) ?? new Set();
       set.add(listener);

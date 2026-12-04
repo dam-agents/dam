@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Connection, GrantToolAccess, ToolMode } from "api-server-api";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
+import type { MatchedEgressRule } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createToolAccessGate } from "../../modules/approvals/services/tool-access-gate.js";
 import type { ModelCallBody } from "../../modules/approvals/services/web-search-gate.js";
 import {
@@ -114,9 +115,11 @@ function world(
     otherAgents?: Record<string, GrantedConnection[]>;
     identityOf?: (agentId: string) => string;
     environment?: string;
+    rule?: { verdict: "allow" | "deny"; rule: MatchedEgressRule } | null;
   } = {},
 ) {
   const reads: string[] = [];
+  const ruleReads: string[] = [];
   const repo = makeFakeApprovalsRepo();
   const bus = makeFakeApprovalsBus();
   const gate = createExtAuthzGate({
@@ -135,10 +138,15 @@ function world(
       }),
     },
     ruleMatcher: {
-      match: async () => ({
-        verdict: "allow" as const,
-        rule: { host: "*", method: "*", pathPattern: "*" },
-      }),
+      match: async (_agentId: string, host: string) => {
+        ruleReads.push(host);
+        return opts.rule === undefined
+          ? {
+              verdict: "allow" as const,
+              rule: { host: "*", method: "*", pathPattern: "*" },
+            }
+          : opts.rule;
+      },
     },
     providerScopes: { covers: async () => false },
     holdSeconds: 30,
@@ -191,7 +199,7 @@ function world(
       tlsHost: opts.tlsHost === undefined ? (opts.host ?? HOST) : opts.tlsHost,
       signal: opts.signal,
     });
-  return { send, reads, granted, repo, bus };
+  return { send, reads, ruleReads, granted, repo, bus };
 }
 
 function refusalOf(
@@ -561,7 +569,7 @@ describe("a Connection that needs approval at the gate", () => {
     return payload;
   };
 
-  // TEST_SCENARIO: the agent calls a write tool on a Connection that needs approval. One tool-call approval is filed with the Connection, the tool and the arguments, the in-session prompt goes to attached clients, and approve once sends the call on, even past the egress rules.
+  // TEST_SCENARIO: the agent calls a write tool on a Connection that needs approval. One tool-call approval is filed with the Connection, the tool and the arguments, the in-session prompt goes to attached clients, and approve once sends the call on through the gate's own checks, where the egress rule allows the host.
   it("holds a write call and sends it on when approved", async () => {
     const w = asking();
     const inflight = w.send(
@@ -588,6 +596,54 @@ describe("a Connection that needs approval at the gate", () => {
     w.repo.resolve(row.id, "allow_once");
     w.bus.fire(`approval:${row.id}`, "");
     expect(await inflight).toBe("allow");
+  });
+
+  // TEST_SCENARIO: an egress rule denies the MCP host while the tool's rule asks. The owner answers the tool, not the network rule, so the call is still refused by that rule: ask and approve reaches no further than an allowed tool on the same grant, and no second approval is filed.
+  it("keeps an egress deny after the owner approves the call", async () => {
+    const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
+      rule: {
+        verdict: "deny",
+        rule: { host: HOST, method: "POST", pathPattern: "/mcp" },
+      },
+    });
+    const inflight = w.send(
+      bodyOf(toolCall("notes_write", 3, { query: "q" })),
+      named,
+    );
+    await flushMicrotasks();
+    expect(w.repo.rows).toHaveLength(1);
+
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    const decision = await inflight;
+    expect(decision).toMatchObject({ verdict: "refuse", basis: "rule" });
+    const body = typeof decision === "object" ? decision.response.body : "";
+    expect(body).toContain(
+      'Blocked by network rule "deny mcp.example.com, method POST, path /mcp"',
+    );
+    expect(w.repo.rows).toHaveLength(1);
+  });
+
+  // TEST_SCENARIO: no egress rule matches the MCP host while the tool's rule asks. The owner's approval answers the whole request, so the call goes out and no second approval is filed for the network.
+  it("files no second approval for an approved call no rule matches", async () => {
+    const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
+      rule: null,
+    });
+    const inflight = w.send(
+      bodyOf(toolCall("notes_write", 3, { query: "q" })),
+      named,
+    );
+    await flushMicrotasks();
+
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    expect(await inflight).toBe("allow");
+    expect(w.repo.rows).toHaveLength(1);
+    expect(w.ruleReads).toEqual([HOST]);
   });
 
   // TEST_SCENARIO: reading needs no answer from anyone. On a Connection that needs approval, a call of a tool on the Template's read list passes at once with no approval, and a call of a write tool on the same Connection is held.

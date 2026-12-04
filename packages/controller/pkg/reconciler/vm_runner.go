@@ -886,6 +886,7 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 		slog.Warn("removing a VM runner: deployment", "owner", owner, "error", err)
 		return false
 	}
+	r.forgetRunnerHandoffUnstaged(name)
 	for _, del := range []func() error{
 		func() error {
 			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, r.runnerTLSName(owner), opts)

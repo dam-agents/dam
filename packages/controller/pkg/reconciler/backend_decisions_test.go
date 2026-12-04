@@ -41,6 +41,7 @@ type recordingBackend struct {
 	budget    *unstructured.Unstructured
 	budgetErr error
 	gone      bool
+	onGet     func(name string)
 	// UNIT_BOUNDARY_DESCRIPTION: rewrites what List answers, so a test makes the fleet list disagree with the live read of one Agent.
 	listOnly func([]unstructured.Unstructured) []unstructured.Unstructured
 }
@@ -69,6 +70,9 @@ func (b *recordingBackend) List(ctx context.Context, selector labels.Selector) (
 }
 
 func (b *recordingBackend) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
+	if b.onGet != nil {
+		b.onGet(name)
+	}
 	b.mu.Lock()
 	b.gets++
 	gone := b.gone
@@ -338,15 +342,15 @@ func TestAnchorSweepFindsMissedDeletions(t *testing.T) {
 	now := time.Now()
 	r.clock = func() time.Time { return now }
 	var enqueued []string
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Empty(t, enqueued, "a live Agent's anchor was enqueued")
 
 	backend.gone = true
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
 
 	now = now.Add(orphanGrace + time.Minute)
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Equal(t, []string{"my-agent"}, enqueued)
 }
 
@@ -374,7 +378,7 @@ func TestTheAnchorSweepReadsTheFleetOnceAndRechecksOnlySuspects(t *testing.T) {
 	var enqueued []string
 	enqueue := func(name string) { enqueued = append(enqueued, name) }
 	lists, gets := backend.readCounts()
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	afterLists, afterGets := backend.readCounts()
 	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
 	assert.Equal(t, 0, afterGets-gets, "the sweep read a healthy Agent live")
@@ -385,7 +389,7 @@ func TestTheAnchorSweepReadsTheFleetOnceAndRechecksOnlySuspects(t *testing.T) {
 	now := time.Now()
 	r.clock = func() time.Time { return now }
 	lists, gets = backend.readCounts()
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	afterLists, afterGets = backend.readCounts()
 	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
 	assert.Equal(t, 1, afterGets-gets, "the sweep read more than the one suspect live")
@@ -393,7 +397,7 @@ func TestTheAnchorSweepReadsTheFleetOnceAndRechecksOnlySuspects(t *testing.T) {
 
 	now = now.Add(orphanGrace + time.Minute)
 	lists, gets = backend.readCounts()
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	afterLists, afterGets = backend.readCounts()
 	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
 	assert.Equal(t, 1, afterGets-gets, "the sweep read more than the one suspect live")
@@ -434,17 +438,59 @@ func TestTheAnchorSweepKeepsTheAnchorOfAnAgentOnlyTheListOmits(t *testing.T) {
 	enqueue := func(name string) { enqueued = append(enqueued, name) }
 	now := time.Now()
 	r.clock = func() time.Time { return now }
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
 
 	now = now.Add(orphanGrace + time.Minute)
 	_, gets := backend.readCounts()
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	_, afterGets := backend.readCounts()
 	assert.Equal(t, 1, afterGets-gets, "the sweep did not read the Agent the list omitted")
 	assert.Empty(t, enqueued, "the sweep enqueued an anchor whose Agent the live read found")
 	_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, anchorName(omitted.Name), metav1.GetOptions{})
 	require.NoError(t, err, "the anchor of a live Agent the list omitted went")
+}
+
+// TEST_SCENARIO: The sweep tells the leader's liveness how far it has got as it goes: it advances the clock once per anchor it processes, not once per sweep and not only when it reads an Agent live, because a sweep of a large fleet is minutes of steady work and a leader counts only one that stands still.
+func TestAnchorSweepReportsProgressBetweenAnchors(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(2)
+	r, client := setupReconciler(t, nil)
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	createAgents(t, r, agents...)
+	for _, agent := range agents {
+		_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: anchorName(agent.Name), Namespace: r.config.Namespace,
+				Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: agent.Name},
+			},
+			Data: map[string]string{anchorIncarnation: string(agent.UID)},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a fleet list that holds none of the Agents makes every anchor a suspect, so each one's work passes the live read the clock is sampled at.
+	backend.listOnly = func([]unstructured.Unstructured) []unstructured.Unstructured { return nil }
+	advanced := 0
+	var advancedAtRead []int
+	backend.onGet = func(string) { advancedAtRead = append(advancedAtRead, advanced) }
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, func(string) {}, func() { advanced++ }))
+	assert.Equal(t, []int{1, 2}, advancedAtRead, "the sweep read an anchor without advancing the clock for the one before it")
+
+	// UNIT_BOUNDARY_DESCRIPTION: an anchor the fleet list vouches for costs no live read, and it must still advance the clock: the bound covers a sweep that works through every anchor, not only the suspects.
+	advanced = 0
+	omitted := agents[1]
+	backend.listOnly = func(fleet []unstructured.Unstructured) []unstructured.Unstructured {
+		out := make([]unstructured.Unstructured, 0, len(fleet))
+		for _, agent := range fleet {
+			if agent.GetName() != omitted.Name {
+				out = append(out, agent)
+			}
+		}
+		return out
+	}
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, func(string) {}, func() { advanced++ }))
+	assert.Equal(t, 2, advanced, "a sweep that took two anchors advanced the clock fewer times than it took them")
 }
 
 // TEST_SCENARIO: An Agent of the same name is created again, so the fleet lists a new incarnation and the
@@ -478,13 +524,13 @@ func TestTheAnchorSweepEnqueuesTheAnchorOfAPreviousIncarnationAfterTheGrace(t *t
 	now := time.Now()
 	r.clock = func() time.Time { return now }
 	_, gets := backend.readCounts()
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	_, afterGets := backend.readCounts()
 	assert.Equal(t, 1, afterGets-gets, "the sweep took the list's name for the anchor's incarnation")
 	assert.Empty(t, enqueued, "the previous incarnation's anchor was enqueued before its grace ran out")
 
 	now = now.Add(orphanGrace + time.Minute)
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	assert.Equal(t, []string{previous.Name}, enqueued, "the previous incarnation's anchor was never handed over")
 }
 
@@ -518,14 +564,14 @@ func TestTheAnchorSweepMeasuresTheGraceFromTheLiveRead(t *testing.T) {
 
 	var enqueued []string
 	enqueue := func(name string) { enqueued = append(enqueued, name) }
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
 
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	assert.Empty(t, enqueued, "the grace was measured from the pass's start, not from the read that confirmed the anchor unclaimed")
 
 	now = now.Add(orphanGrace + time.Minute)
-	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue))
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
 	assert.Equal(t, []string{gone.Name}, enqueued)
 }
 

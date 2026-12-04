@@ -50,13 +50,14 @@ export const manageAgentsProcedure = t.procedure
   .use(requireScope("agents:manage"))
   .use(requireWildcardBinding);
 
-export const readCredentialsProcedure = t.procedure.use(
-  requireScope(...CREDENTIAL_SCOPES),
-);
+/* UNIT_BOUNDARY_DESCRIPTION: the owner's Connections are owner-wide: listing, reading, creating, deleting or rotating one is not scoped to an Agent, and the Connection that drives the install is the owner's alone. A key bound to some Agents therefore holds none of it. */
+export const readCredentialsProcedure = t.procedure
+  .use(requireScope(...CREDENTIAL_SCOPES))
+  .use(requireWildcardBinding);
 
-export const manageCredentialsProcedure = t.procedure.use(
-  requireScope("credentials:manage"),
-);
+export const manageCredentialsProcedure = t.procedure
+  .use(requireScope("credentials:manage"))
+  .use(requireWildcardBinding);
 
 export const serveSatellitesProcedure = t.procedure
   .use(requireScope("satellites:serve"))

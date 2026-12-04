@@ -490,6 +490,7 @@ export function createGitHubAppEngine(
     const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
     const res = await fetchImpl(url, {
       method: "POST",
+      redirect: "error",
       headers: {
         ...githubHeaders(`Basic ${basic}`),
         "Content-Type": "application/json",
