@@ -13,7 +13,7 @@ import {
   isAgentWakeTimeoutError,
 } from "../../../modules/agents/index.js";
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
-import { clientIp, hasAgentBinding, hasScope } from "../admission/auth.js";
+import { clientIp, operatesAgent, operatesAgents } from "../admission/auth.js";
 import type { ApiVariables } from "../deps.js";
 import type { EditorRuntimeAccess } from "./editor-runtime-access.js";
 
@@ -93,13 +93,13 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
       });
       return c.json({ error: "not found" }, 404);
     }
-    if (!hasScope(user, "agents:operate")) {
+    if (!operatesAgents(user)) {
       return c.json(
         { error: "forbidden", message: "Requires agents:operate" },
         403,
       );
     }
-    if (!hasAgentBinding(user, agentId)) {
+    if (!operatesAgent(user, agentId)) {
       return c.json(
         {
           error: "forbidden",

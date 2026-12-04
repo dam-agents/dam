@@ -53,7 +53,11 @@ async function runtime(status = 200): Promise<{
 
 function proxyApp(
   port: number,
-  opts: { owner?: boolean; editorRuntime?: EditorRuntimeAccess } = {},
+  opts: {
+    owner?: boolean;
+    editorRuntime?: EditorRuntimeAccess;
+    key?: Pick<ApiVariables["user"], "scopes" | "agentIds">;
+  } = {},
 ) {
   const app = new Hono<{ Variables: ApiVariables }>();
   app.use("*", async (c, next) => {
@@ -62,6 +66,7 @@ function proxyApp(
       preferredUsername: "someone",
       scopes: ["agents:operate"],
       agentIds: "*",
+      ...opts.key,
     });
     await next();
   });
@@ -171,6 +176,24 @@ describe("raw file upload proxy", () => {
     expect(((await res.json()) as { error: string }).error).toContain(
       "16 bytes",
     );
+    expect(rt.received).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an upload is work in the Agent, so the owner's API key that may only read Agents is refused, and so is a key that operates another Agent only. The runtime is not called.
+  it("refuses a key that does not operate this agent", async () => {
+    const rt = await runtime();
+    const keys: Pick<ApiVariables["user"], "scopes" | "agentIds">[] = [
+      { scopes: ["agents:read"], agentIds: "*" },
+      { scopes: ["agents:operate"], agentIds: ["a2"] },
+    ];
+    for (const key of keys) {
+      const res = await put(
+        proxyApp(rt.port, { key }),
+        "path=a.txt",
+        new Uint8Array(1),
+      );
+      expect(res.status).toBe(403);
+    }
     expect(rt.received).toEqual([]);
   });
 

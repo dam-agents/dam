@@ -48,8 +48,8 @@ When the keys cannot be fetched, verification fails closed as unavailable and re
 Anyone the realm admits can start, unless the chart's `signUps` value is `closed`.
 
 An **API key** serves headless and CI use.
-It carries the owner, a subset of permission scopes and an optional list of Agents.
-A request authenticated by a key cannot create or revoke keys, so a leaked key cannot escalate.
+It carries the owner and **access entries**: each an area of the API, an action, and the Agents it reaches.
+A key cannot create or revoke keys, so a leaked key cannot escalate.
 The api-server asks the identity provider whether a key's owner may still act, and every long-lived stream re-checks its key while it runs.
 
 **Operators** run the install for all its users, marked by the realm role `keycloak.operatorRole`.
