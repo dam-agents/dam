@@ -1,12 +1,15 @@
 name: Security
 
-# Scans what a CI/CD run on main published, the lockfiles it built from and
-# the third-party images the chart runs, and keeps one summary issue open
-# while any finding stands. build.yml calls it once the run's images are merged
-# and its mirrored tags copied, so every image list-third-party names exists:
-# on every push to main and in the nightly run, which rebuilds every image.
-# The nightly run also checks the base image pins. The github context is the
-# calling run's. setup-mise is referenced as `./` for the reason cd.yml gives.
+# Scans the lockfiles a run on main built from; in the nightly run and a
+# dispatch, which rebuild every image, it also scans the images the run
+# published and the third-party images the chart runs. It keeps one summary
+# issue open while any finding stands, and only writes that issue from a run
+# that scanned the images: a push leaves it as it is. build.yml calls it on
+# every push to main and in the nightly run, after the merges, and on a push
+# after its mirrored tags are copied, so every image list-third-party names
+# exists. The nightly run also checks the base image pins. The github context
+# is the calling run's. setup-mise is referenced as `./` for the reason cd.yml
+# gives.
 
 on:
   workflow_call:
@@ -15,6 +18,13 @@ on:
         description: >-
           Every image of this commit is published: no job that builds or
           merges images failed.
+        type: boolean
+        required: true
+      scan-images:
+        description: >-
+          Scan the images too: the nightly run or a dispatch, which rebuild
+          every image. A push to main scans the lockfiles alone, and leaves
+          the summary issue as it is.
         type: boolean
         required: true
     secrets:
@@ -256,6 +266,9 @@ jobs:
 
   trivy-images:
     name: image:resolve list-components, list-third-party
+    # The image list costs a job of its own, so only a run that scans them
+    # builds it.
+    if: inputs.scan-images
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -279,21 +292,23 @@ jobs:
           echo "Images to scan: $images"
           echo "images=$images" >> "$GITHUB_OUTPUT"
 
+  # One job scans every image in one loop: one job per image is 25–29 jobs per
+  # scan, 21 % of the jobs that ask for a runner on an org capped at 20
+  # concurrent jobs, and each of them queues on its own. 120 min: Trivy gives
+  # up on one scan after its own 5-minute default, so three images that each
+  # time out on their first two tries spend ~45 min in waits and scans before
+  # the harness tools scan starts.
   container-scan:
-    name: trivy ${{ matrix.image }}
+    name: trivy images
     needs: [trivy-images]
     # Otherwise some of the commit's images carry no tag, and scanning the
     # rest would read as those images being clean. The summary issue then
-    # stays as it is. The third-party images wait for the next run too.
-    if: inputs.images-published
+    # stays as it is. The third-party images wait for the next nightly run too.
+    if: ${{ inputs.scan-images && inputs.images-published }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ${{ fromJSON(needs.trivy-images.outputs.images) }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -304,62 +319,101 @@ jobs:
           quay-username: ${{ secrets.QUAY_USERNAME }}
           quay-password: ${{ secrets.QUAY_PASSWORD }}
 
-      - name: Detect vulnerabilities
-        id: scan
-        env:
-          IMAGE: ${{ matrix.image }}
-          SHA: ${{ github.sha }}
+      # One download serves every image below: each scan then skips the update.
+      # A download that fails leaves every scan without a database, so it gets
+      # the same three tries as a scan.
+      - name: Download the Trivy database
+        id: db
         run: |
           set -euo pipefail
-          echo "artifact=findings-trivy-${IMAGE//[^A-Za-z0-9._-]/_}" >> "$GITHUB_OUTPUT"
-          echo '[]' > findings.json
-          # trivy.yaml at the repo root sets ignore-unfixed.
-          # A layer read from a registry or mirror fails now and then (an EOF,
-          # an unknown blob) on an image the commit did not change: an image
-          # that must scan gets three tries before it fails the build.
-          # A missing :${SHA} image fails the same way every time, so it gets one.
-          tries=3
-          if [[ "$IMAGE" == *":${SHA}" ]]; then tries=1; fi
-          scanned=false
-          for try in $(seq "$tries"); do
-            if report=$(trivy image --quiet --format json "$IMAGE"); then
-              scanned=true
-              break
+          for try in 1 2 3; do
+            if trivy image --quiet --download-db-only; then
+              exit 0
             fi
-            if (( try < tries )); then
-              echo "::warning::Trivy could not scan ${IMAGE} (try ${try} of ${tries}); retrying"
-              sleep $(( try * 15 ))
-            fi
+            echo "::warning::Trivy could not download its database (try ${try} of 3)"
+            if (( try < 3 )); then sleep $(( try * 15 )); fi
           done
-          "$scanned" || {
-            if [[ "$IMAGE" != *":${SHA}" ]]; then
-              echo "::error::Trivy could not scan ${IMAGE} in ${tries} tries; see log"
-              exit 1
+          exit 1
+
+      - name: Detect vulnerabilities
+        env:
+          IMAGES: ${{ needs.trivy-images.outputs.images }}
+        run: |
+          set -euo pipefail
+          echo '[]' > findings.json
+          # Checked in the foreground: inside a process substitution jq's exit
+          # status is lost, so a malformed list would scan nothing and read as
+          # a clean run.
+          if ! list=$(jq -er 'if type == "array" and length > 0 then .[] else error("no images") end' <<<"$IMAGES"); then
+            echo "::error::the image list is empty or not an array, so no image would be scanned"
+            exit 1
+          fi
+          mapfile -t images <<<"$list"
+          # An image that must scan and does not adds its ref here: the loop
+          # scans the rest, and the job fails once it has all of them.
+          failed=()
+          for image in "${images[@]}"; do
+            # trivy.yaml at the repo root sets ignore-unfixed.
+            # A layer read from a registry or mirror fails now and then (an EOF,
+            # an unknown blob): every image gets three tries before it fails the
+            # build. Only the nightly run and a dispatch scan, and both rebuild
+            # and tag every image, so an image that cannot be scanned is a real
+            # failure.
+            tries=3
+            scanned=false
+            for try in $(seq "$tries"); do
+              if report=$(trivy image --quiet --skip-db-update --format json "$image"); then
+                scanned=true
+                break
+              fi
+              if (( try < tries )); then
+                echo "::warning::Trivy could not scan ${image} (try ${try} of ${tries}); retrying"
+                sleep $(( try * 15 ))
+              fi
+            done
+            if ! "$scanned"; then
+              echo "::error::Trivy could not scan ${image} in ${tries} tries; see log"
+              failed+=("$image")
+              continue
             fi
-            echo "::notice::Trivy scan skipped for ${IMAGE} (reused unchanged, or its build failed); see log"
-            exit 0
-          }
-          out=$(echo "$report" | jq '
-            ((.ArtifactName // "") | split("/") | last | split("@") | first | split(":") | first) as $component
-            | [ (.Results // [])[] | (.Vulnerabilities // [])[]
-                | { id: .VulnerabilityID,
-                    url: (.PrimaryURL // ""),
-                    severity: (.Severity // "unknown"),
-                    scope: $component,
-                    pkg: (.PkgName + " " + .InstalledVersion),
-                    fixed: (.FixedVersion // "") } ]
-            | unique_by(.id + "|" + .pkg)
-          ')
-          printf '%s\n' "${out:-[]}" > findings.json
-          echo "::notice::Trivy (${IMAGE}): $(jq length findings.json) finding(s)"
+            if ! echo "$report" | jq -e 'type == "object" and has("Results")' > /dev/null; then
+              echo "::error::the Trivy report of ${image} is not a Trivy report; see log"
+              failed+=("$image")
+              continue
+            fi
+            if ! out=$(echo "$report" | jq '
+              ((.ArtifactName // "") | split("/") | last | split("@") | first | split(":") | first) as $component
+              | [ (.Results // [])[] | (.Vulnerabilities // [])[]
+                  | { id: .VulnerabilityID,
+                      url: (.PrimaryURL // ""),
+                      severity: (.Severity // "unknown"),
+                      scope: $component,
+                      pkg: (.PkgName + " " + .InstalledVersion),
+                      fixed: (.FixedVersion // "") } ]
+              | unique_by(.id + "|" + .pkg)
+            '); then
+              echo "::error::the Trivy report of ${image} did not parse; see log"
+              failed+=("$image")
+              continue
+            fi
+            jq -s 'add' findings.json <(printf '%s\n' "$out") > merged.json
+            mv merged.json findings.json
+            echo "::notice::Trivy (${image}): $(echo "$out" | jq length) finding(s)"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::Trivy could not scan ${#failed[@]} image(s): ${failed[*]}"
+            exit 1
+          fi
       # The default image packages none of the harness tools it runs: each node
       # installs them with the image's own installer. They are scanned from that
-      # same install, under the image's name.
+      # same install, under the image's name. Gated on the database, not on the
+      # scan above: an image that could not be scanned must not cost the issue
+      # this scan's findings. A nightly run or a dispatch rebuilt the image, so
+      # an install or a scan that fails is an error.
       - name: Detect vulnerabilities in the harness tools
-        if: startsWith(matrix.image, 'quay.io/dam-agents/default:')
+        if: ${{ !cancelled() && steps.db.outcome == 'success' }}
         env:
-          IMAGE: ${{ matrix.image }}
-          SHA: ${{ github.sha }}
+          IMAGE: quay.io/dam-agents/default:${{ github.sha }}
           MISE_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -367,14 +421,14 @@ jobs:
           docker run --rm --user 0 --entrypoint install-harness-tools -e MISE_GITHUB_TOKEN \
             -v "$tools:/usr/share/mise" "$IMAGE" > install.log 2>&1 || {
             tail -n 40 install.log
-            if [[ "$IMAGE" != *":${SHA}" ]]; then
-              echo "::error::the harness tools of ${IMAGE} could not be installed; see log"
-              exit 1
-            fi
-            echo "::notice::harness tools scan skipped for ${IMAGE} (reused unchanged, or its build failed); see log"
-            exit 0
+            echo "::error::the harness tools of ${IMAGE} could not be installed; see log"
+            exit 1
           }
-          report=$(trivy rootfs --quiet --format json "$tools")
+          report=$(trivy rootfs --quiet --skip-db-update --format json "$tools")
+          if ! echo "$report" | jq -e 'type == "object" and has("Results")' > /dev/null; then
+            echo "::error::the Trivy report of the harness tools is not a Trivy report; see log"
+            exit 1
+          fi
           out=$(echo "$report" | jq '
             [ (.Results // [])[] | (.Vulnerabilities // [])[]
                 | { id: .VulnerabilityID,
@@ -385,13 +439,13 @@ jobs:
                     fixed: (.FixedVersion // "") } ]
             | unique_by(.id + "|" + .pkg)
           ')
-          jq -s 'add' findings.json <(printf '%s\n' "${out:-[]}") > merged.json
+          jq -s 'add' findings.json <(printf '%s\n' "$out") > merged.json
           mv merged.json findings.json
-          echo "::notice::Trivy (${IMAGE} harness tools): $(echo "${out:-[]}" | jq length) finding(s)"
+          echo "::notice::Trivy (${IMAGE} harness tools): $(echo "$out" | jq length) finding(s)"
       - if: always()
         uses: ./.github/actions/report-findings # zizmor: ignore[self-repository]
         with:
-          name: ${{ steps.scan.outputs.artifact }}
+          name: findings-trivy
 
   manage-security-issues:
     name: File security issues
@@ -422,9 +476,14 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          unfinished=$(jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")' <<<"$SCANNERS")
-          if [ -n "$unfinished" ]; then
-            echo "::warning::scanner(s) did not finish: $unfinished; the summary issue is left as it is"
+          failed=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key) (\(.value.result))"] | join(", ")' <<<"$SCANNERS")
+          if [ -n "$failed" ]; then
+            echo "::warning::scanner(s) did not finish: $failed; the summary issue is left as it is"
+            exit 0
+          fi
+          skipped=$(jq -r '[to_entries[] | select(.value.result == "skipped") | .key] | join(", ")' <<<"$SCANNERS")
+          if [ -n "$skipped" ]; then
+            echo "::notice::scanner(s) skipped: $skipped; only a run where every scanner finished (the nightly run or a dispatch, which scan the images) updates the summary issue"
             exit 0
           fi
 
@@ -451,7 +510,7 @@ jobs:
             | unique_by([.id, .scope, .pkg])
             | sort_by([($rank[.severity | ascii_downcase] // 4), .scope, .pkg])
             | ([ "Open vulnerabilities found by the scheduled scanners (\(length) total).",
-                 "This issue is regenerated on every scan — last update: [run](\($run)).",
+                 "This issue is regenerated by the nightly run and a dispatch, which scan the images — last update: [run](\($run)).",
                  "",
                  "| CVE | Severity | Image / source | Package | Fixed in |",
                  "| --- | --- | --- | --- | --- |" ]
