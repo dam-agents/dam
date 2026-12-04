@@ -8,6 +8,7 @@ import {
 } from "../../modules/channels/infrastructure/slack.js";
 import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import { createMemorySlackOwnedThreads } from "../../modules/channels/infrastructure/slack-owned-threads-repository.js";
+import { EventType, type DomainEvent } from "../../events.js";
 import { stubTurnAttendance } from "../helpers/turn-attendance.js";
 import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
 import type {
@@ -65,6 +66,7 @@ function harness(
     peer?: boolean;
     ambient?: boolean;
     connected?: () => boolean;
+    bound?: () => string[];
     sessions?: string[];
     onPrompt?: (prompt: Prompt) => Promise<void> | void;
   } = {},
@@ -76,6 +78,7 @@ function harness(
   ]);
   gw.setThreadedHistory([]);
   const ownedThreads = createMemorySlackOwnedThreads();
+  const events: DomainEvent[] = [];
   const prompts: Prompt[] = [];
   const created: AcpSessionInfo[] = [];
   const sessions = new Set(opts.sessions ?? [WEB_SESSION]);
@@ -138,12 +141,9 @@ function harness(
     channelRegistry: {
       resolveSlackBindings: async () => bindings,
       resolveSlackChannelsByInstance: async () =>
-        (opts.connected?.() ?? true)
-          ? [
-              { id: HOME, teamId: "" },
-              { id: OTHER, teamId: "" },
-            ]
-          : [],
+        (
+          opts.bound?.() ?? ((opts.connected?.() ?? true) ? [HOME, OTHER] : [])
+        ).map((id) => ({ id, teamId: "" })),
     } as never,
     unbindSlackChannel: async () => {},
     setSlackChannelAmbient: async () => {},
@@ -162,7 +162,7 @@ function harness(
     attendance: stubTurnAttendance(),
     workspaceFiles: stubWorkspaceFiles(),
     listWorkspaces: async () => [],
-    emit: () => {},
+    emit: (event) => events.push(event),
     ownedThreads,
   });
 
@@ -175,6 +175,7 @@ function harness(
     created,
     sessions,
     ownedThreads,
+    events,
     async start() {
       await worker.start(ASKER);
     },
@@ -586,6 +587,46 @@ describe("a reply under a thread a session started", () => {
     connected = false;
 
     await h.replyInThread(started.threadTs, after(started.threadTs, 17), "hi");
+
+    for (let i = 0; i < 40; i++) await tick();
+    expect(h.prompts).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the Agent still holds another channel, but the channel the thread is in was unbound, so a reply there reaches nothing.
+  it("drops an owned thread's reply once its own channel is unbound", async () => {
+    let bound = [HOME, OTHER];
+    const h = harness({ bound: () => bound });
+    const started = await h.startThread();
+    bound = [HOME];
+
+    await h.replyInThread(
+      started.threadTs,
+      after(started.threadTs, 18),
+      "still there?",
+    );
+
+    for (let i = 0; i < 40; i++) await tick();
+    expect(h.prompts).toEqual([]);
+    expect(
+      h.events.filter((e) => e.type === EventType.ChannelTurnRelayed),
+    ).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the channel is unbound while the reply waits its turn, so the last check before the prompt drops it rather than reaching the Agent.
+  it("drops an owned thread's reply unbound before its turn runs", async () => {
+    let armed = false;
+    let answers = 0;
+    const h = harness({
+      bound: () => (armed && answers++ > 0 ? [HOME] : [HOME, OTHER]),
+    });
+    const started = await h.startThread();
+    armed = true;
+
+    await h.replyInThread(
+      started.threadTs,
+      after(started.threadTs, 19),
+      "one more thing",
+    );
 
     for (let i = 0; i < 40; i++) await tick();
     expect(h.prompts).toEqual([]);

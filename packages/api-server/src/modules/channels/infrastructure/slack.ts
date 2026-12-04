@@ -1327,17 +1327,6 @@ interface RefusedTarget {
   unbound?: { id: string; teamId: SlackWorkspace };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a post-only conversation takes the Agent's
- * top-level posts and its edits of them, and nothing else: a reply, a
- * reaction or a thread there would be the Agent taking part in a conversation
- * where nobody can reach it. */
-function postOnlyIn(
-  bound: SlackBoundConversation[],
-  conversationId: string,
-): boolean {
-  return bound.find((c) => c.id === conversationId)?.postOnly === true;
-}
-
 function refusePostOnly(
   bound: SlackBoundConversation[],
   conversationId: string,
@@ -8020,11 +8009,17 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     instanceName: string,
     messages: OwnedPending[],
   ): Promise<OwnedPending[]> {
+    const connected = await channelRegistry
+      .resolveSlackChannelsByInstance(instanceName)
+      .catch(() => []);
     const kept: OwnedPending[] = [];
     for (const message of messages) {
+      const here = connected.find((c) => c.id === message.channelId);
       if (
-        isDirectMessageId(message.channelId) &&
-        (await bridgeClosed(instanceName, message.teamId, message.channelId))
+        !here ||
+        here.postOnly === true ||
+        (isDirectMessageId(message.channelId) &&
+          (await bridgeClosed(instanceName, message.teamId, message.channelId)))
       ) {
         message.droppedByRelease = true;
         continue;
@@ -8066,8 +8061,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const connected = await channelRegistry
       .resolveSlackChannelsByInstance(owned.agentId)
       .catch(() => []);
-    if (connected.length === 0 || postOnlyIn(connected, event.channel))
-      return { owner: null };
+    const here = connected.find((c) => c.id === event.channel);
+    if (!here || here.postOnly === true) return { owner: null };
     if (await bridgeClosed(owned.agentId, owned.teamId, event.channel))
       return { owner: owned.agentId, dropped: true, rateChecked: false };
     const sender = event.sender;
@@ -9645,7 +9640,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const connected = await channelRegistry
       .resolveSlackChannelsByInstance(owned.agentId)
       .catch(() => []);
-    if (connected.length === 0 || postOnlyIn(connected, event.channel)) return;
+    const here = connected.find((c) => c.id === event.channel);
+    if (!here || here.postOnly === true) return;
     if (await bridgeClosed(owned.agentId, owned.teamId, event.channel)) return;
     const { agentId, sessionId } = owned;
     securityLog("info", "channel.authz", {
