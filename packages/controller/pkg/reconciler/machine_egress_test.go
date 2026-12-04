@@ -146,6 +146,8 @@ func TestTheResolverSidecarRunsOnlyInAMachinesGateway(t *testing.T) {
 	assert.Nil(t, dns.SecurityContext.RunAsUser)
 	assert.Nil(t, dns.SecurityContext.RunAsGroup)
 	assert.True(t, *dns.SecurityContext.ReadOnlyRootFilesystem)
+	assert.False(t, *dns.SecurityContext.AllowPrivilegeEscalation, "a process that cannot gain privilege cannot leave its own")
+	assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, dns.SecurityContext.SeccompProfile.Type)
 
 	container := BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	assert.Len(t, container.Spec.Template.Spec.Containers, 1)

@@ -1209,9 +1209,11 @@ func envoyContainer(instanceName string, cfg *config.Config, secrets []corev1.Se
 			},
 		},
 		SecurityContext: &corev1.SecurityContext{
-			Capabilities:           &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-			ReadOnlyRootFilesystem: new(true),
-			RunAsNonRoot:           new(true),
+			AllowPrivilegeEscalation: new(false),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			ReadOnlyRootFilesystem:   new(true),
+			RunAsNonRoot:             new(true),
+			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
 	}
 	c.Env = gatewayOTelEnv(instanceName, cfg)
