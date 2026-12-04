@@ -54,6 +54,7 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
 
 const PUBLIC_PATHS = [
   "/api/health",
+  "/api/health/mesh",
   "/api/ready",
   "/api/version",
   "/api/auth/config",

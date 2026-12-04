@@ -245,6 +245,16 @@ spec:
               value: {{ include "platform.fullname" . | quote }}
             - name: PORT
               value: {{ .Values.apiServer.port | quote }}
+            # This replica's own address and name: the mesh self-check publishes
+            # its verdict under the name and dials its siblings at theirs.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: LOG_LEVEL
               value: {{ .Values.apiServer.logLevel | quote }}
             - name: MCP_PORT
@@ -767,11 +777,15 @@ spec:
               port: http
             periodSeconds: 5
             failureThreshold: 120
-          # Readiness gates on the Keycloak JWKS warm-up (503 until the key
-          # set has been fetched once), so a rolling update keeps the old pod
-          # serving until this pod can verify tokens. Liveness stays on the
-          # static health route — an unreachable Keycloak must degrade, not
-          # restart the pod.
+          # Readiness gates on two signals. The Keycloak JWKS warm-up holds it
+          # at 503 until the key set has been fetched once, so a rolling update
+          # keeps the old pod serving until this pod can verify tokens. The mesh
+          # self-check (see POD_IP/POD_NAME above) holds it at 503 once this
+          # replica has failed four rounds of fresh connections to its siblings
+          # while a sibling reported itself well — a fault this pod's own event
+          # loop and its kubelet probes cannot see, because probes bypass the
+          # mesh. A mesh-wide outage, or a fault in the check itself, never
+          # reaches that verdict, so it cannot pull every replica out.
           # Both probes set an explicit timeout: Kubernetes defaults
           # `timeoutSeconds` to 1, which under CPU pressure the event loop
           # cannot meet even on a static route. A missed readiness check pulls
@@ -789,12 +803,18 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3
+          # Liveness reads the same self-check, on its own thresholds: a mesh
+          # streak of 10 minutes, or three consecutive 10 s windows whose event
+          # loop delay p99 exceeds 2 s. Both are far slower than readiness, so a
+          # fault that self-heals never restarts the pod, and neither a blocked
+          # mesh nor a stalled loop turns into a restart storm. A loop blocked
+          # outright still fails the probe by its 5 s timeout within about 30 s.
           livenessProbe:
             httpGet:
-              path: /api/health
+              path: /api/health/mesh?probe=live
               port: http
             initialDelaySeconds: 10
-            periodSeconds: 30
+            periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
           {{- end }}
