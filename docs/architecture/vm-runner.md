@@ -18,7 +18,7 @@ A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the c
 
 For each owner the controller builds a Deployment, a volume claim, a Service, a NetworkPolicy, a token and a serving certificate.
 The claim holds every **Machine Disk** of that owner ([vm-storage](vm-storage.md)).
-The chart's runner ServiceAccount owns them, so an uninstall collects them.
+The chart's runner ServiceAccount owns the runner objects, so an uninstall collects them.
 The claim is the one object left without an owner, so deleting that account cannot take every user's disks at once.
 An uninstall keeps the claims, their namespace and the running gateways; the chart values describe the clean-up.
 The serving certificate comes from a CA that signs runner certificates alone, and the controller trusts a runner through that CA only.
@@ -36,7 +36,7 @@ The controller calls the runner over TLS with the runner's token, one persistent
 The runner keeps only the latest ensure for each machine, and one worker converges it one action at a time.
 A health prober asks each guest whether it answers, and a guest that stays quiet is restarted.
 The controller long-polls each running machine's status, so a change requeues its Agent at once.
-The API's messages and states are golden JSON documents in [`packages/vm-runner/contract/`](../../packages/vm-runner/contract/), which the tests on both sides round-trip.
+The messages and states of this API are golden JSON documents in [`packages/vm-runner/contract/`](../../packages/vm-runner/contract/), which the tests on both sides round-trip.
 
 ### Inside a machine
 
@@ -45,8 +45,8 @@ A machine can host what a pod cannot, such as a container runtime or a whole clu
 
 Each machine gets a read-only **share** with the MITM CA, the record of what the image runs, and **platform-init**.
 platform-init is the guest's init: it sets up the network, mounts the Machine Disk and boots the image on an overlay over the image tree.
-It then starts the image's entrypoint and supervises it, restarting it after a growing delay.
-Because the platform mounts it, any image keeps its agent's home ([vm-storage](vm-storage.md)).
+It then starts the image's entrypoint and supervises it, restarting it after a growing delay when it exits.
+Because the platform does the mounting, any image keeps its agent's home ([vm-storage](vm-storage.md)).
 
 A stop sends the workload SIGTERM, waits a few seconds, then syncs and freezes the disk.
 A guest that does not confirm is powered off anyway.
@@ -137,7 +137,7 @@ One owner's machines share their runner, its claim and its credentials, so a gue
 - A stop keeps the Machine Disk: the home, and the root's changes while the image keeps its root generation.
   Memory and processes are lost, so a wake is a fresh boot.
 - Two VMMs never boot from one disk.
-- Only the orphan sweep deletes a claim, and only one it marked for removal: its owner must have no Agent, and one marked kept waits for an operator.
+- Only the orphan sweep deletes a claim, and only when its owner has no Agent and its runner no machine.
 - A machine is never booted from the registry when the image cache cannot serve its image.
 - A failed image pull leaves the running machine as it was.
 
