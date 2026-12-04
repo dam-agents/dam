@@ -180,6 +180,34 @@ func TestAnUnchangedRunnerIsNotWritten(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: a runner written before the controller rendered a revision history limit carries none, so the API server's default of ten applies. It takes the field on its next pass, and the write is not a roll: the pod template, the hash the roll compares and the image the runner boots all stay as they were, so no machine reboots and no other owner waits for it.
+func TestAnOlderRunnerTakesTheRevisionHistoryLimitWithoutARoll(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a")
+	deps := r.client.AppsV1().Deployments("test-agents")
+	dep, err := deps.Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
+	require.NoError(t, err)
+	before := dep.DeepCopy()
+
+	dep.Spec.RevisionHistoryLimit = nil
+	hash, err := runnerTemplateHash(runnerRollSpec(dep.Spec))
+	require.NoError(t, err)
+	dep.Annotations[annRunnerTemplate] = hash
+	_, err = deps.Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+
+	after, err := deps.Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, after.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *after.Spec.RevisionHistoryLimit)
+	assert.Equal(t, hash, after.Annotations[annRunnerTemplate], "the limit is not part of the pod, so the roll's hash does not change")
+	assert.Equal(t, before.Spec.Template, after.Spec.Template)
+	assert.Equal(t, runnerV1, after.Spec.Template.Spec.Containers[0].Image)
+	assert.NotContains(t, after.Annotations, annRunnerRolledAt, "nothing rolled")
+}
+
 // TEST_SCENARIO: a new runner image arrives while one owner's agent is in the middle of a turn. That runner does not roll — and holds no place, so another owner's runner rolls meanwhile — until the agent reports idle; an owner whose agent stays busy past `rollout.idleWait` rolls anyway.
 func TestARunnerRollWaitsForItsAgentsToBeIdle(t *testing.T) {
 	ctx := context.Background()
@@ -1448,9 +1476,10 @@ func TestARunnerThatCarriedConfiguredCPUDoesNotRollOnTheUpgrade(t *testing.T) {
 			}
 			pod := configured.Template.DeepCopy()
 
-			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped. Neither vintage rendered a topology spread.
+			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped. Neither vintage rendered a topology spread, and neither rendered a revision history limit.
 			old := configured.DeepCopy()
 			old.Template.Spec.TopologySpreadConstraints = nil
+			old.RevisionHistoryLimit = nil
 			for i := range old.Template.Spec.Containers {
 				c := &old.Template.Spec.Containers[i]
 				c.Image = ""

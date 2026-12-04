@@ -131,7 +131,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	}
 	if runnerScaledDown(existing) {
 		if up == nil {
-			return false, nil
+			return false, r.repairRunnerDeploymentMeta(ctx, owner, existing, dep)
 		}
 		return true, r.startRunnerFromZero(ctx, owner, dep, existing, hash, *up)
 	}
@@ -296,18 +296,29 @@ func legacyRunnerTemplateHashes(desired, existing appsv1.DeploymentSpec) []strin
 	return out
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the revision history limit is not part of the pod, so a runner written before the controller rendered one takes it in a spec write that restarts nothing; the Deployment controller then deletes the old ReplicaSets beyond it, all of them at zero replicas. A runner that keeps no ReplicaSet keeps its wake fence: the pods it retires are listed by the owner's label, not read back from an old ReplicaSet. A render with no limit is left alone, since the API server defaults a missing one to ten and there would be nothing to compare against.
+func adoptRevisionHistoryLimit(dep *appsv1.Deployment, limit *int32) bool {
+	if limit == nil || (dep.Spec.RevisionHistoryLimit != nil && *dep.Spec.RevisionHistoryLimit == *limit) {
+		return false
+	}
+	dep.Spec.RevisionHistoryLimit = limit
+	return true
+}
+
 func (r *AgentReconciler) repairRunnerDeploymentMeta(ctx context.Context, owner string, existing, desired *appsv1.Deployment) error {
 	_, waited := existing.Annotations[annRunnerBusy]
 	_, cacheDown := existing.Annotations[annRunnerCacheDown]
 	delete(existing.Annotations, annRunnerBusy)
 	delete(existing.Annotations, annRunnerCacheDown)
-	if !repairRunnerMeta(&existing.ObjectMeta, desired.Labels, desired.OwnerReferences) && !waited && !cacheDown {
+	changed := repairRunnerMeta(&existing.ObjectMeta, desired.Labels, desired.OwnerReferences)
+	changed = adoptRevisionHistoryLimit(existing, desired.Spec.RevisionHistoryLimit) || changed
+	if !changed && !waited && !cacheDown {
 		return nil
 	}
 	if _, err := r.client.AppsV1().Deployments(existing.Namespace).Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
 		return err
 	}
-	slog.Info("vm runner: restored the runner's labels and owner", "owner", owner)
+	slog.Info("vm runner: repaired the runner's own fields", "owner", owner)
 	return nil
 }
 
