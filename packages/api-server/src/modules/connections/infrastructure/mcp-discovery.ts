@@ -1,3 +1,5 @@
+import { outboundFetch, type OutboundFetch } from "./outbound-fetch.js";
+
 export interface DiscoveredMcpAuth {
   source: "protected-resource" | "authorization-server";
   resource: string;
@@ -37,7 +39,7 @@ function canonicalResource(url: URL): string {
 
 export async function discoverMcpAuth(
   mcpUrl: URL,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: OutboundFetch = outboundFetch,
 ): Promise<DiscoveredMcpAuth | null> {
   const base = `${mcpUrl.protocol}//${mcpUrl.host}`;
   const expectedResource = canonicalResource(mcpUrl);
@@ -103,7 +105,7 @@ function wellKnownCandidates(asUrl: string): string[] {
 
 async function fetchAuthServerMetadata(
   asUrl: string,
-  fetchImpl: typeof fetch,
+  fetchImpl: OutboundFetch,
 ): Promise<Omit<DiscoveredMcpAuth, "resource" | "scopes" | "source"> | null> {
   for (const url of wellKnownCandidates(asUrl)) {
     try {
@@ -134,7 +136,7 @@ export interface DiscoveredIssuerMetadata {
 
 export async function discoverIssuerMetadata(
   issuerUrl: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: OutboundFetch = outboundFetch,
 ): Promise<DiscoveredIssuerMetadata | null> {
   for (const url of wellKnownCandidates(issuerUrl)) {
     try {
@@ -160,7 +162,7 @@ export interface DiscoveredIssuer extends DiscoveredIssuerMetadata {
 
 export async function discoverIssuerFromResourceHost(
   origin: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: OutboundFetch = outboundFetch,
 ): Promise<DiscoveredIssuer | null> {
   try {
     const res = await fetchImpl(
@@ -191,7 +193,7 @@ export async function registerOAuthClient(opts: {
   clientName: string;
   redirectUris: string[];
 }): Promise<DcrResult> {
-  const res = await fetch(opts.registrationEndpoint, {
+  const res = await outboundFetch(opts.registrationEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -202,20 +204,16 @@ export async function registerOAuthClient(opts: {
       token_endpoint_auth_method: "none",
     }),
   });
-  if (!res.ok) {
-    const body = await res.text();
+  if (!res.ok)
     throw new Error(
-      `DCR failed at ${opts.registrationEndpoint}: ${res.status} ${body.slice(0, 500)}`,
+      `DCR failed at ${opts.registrationEndpoint}: ${res.status}`,
     );
-  }
   const data = (await res.json()) as {
     client_id?: string;
     client_secret?: string;
   };
   if (!data.client_id) {
-    throw new Error(
-      `DCR succeeded but response missing client_id: ${JSON.stringify(data).slice(0, 200)}`,
-    );
+    throw new Error("DCR succeeded but response missing client_id");
   }
   return {
     clientId: data.client_id,
