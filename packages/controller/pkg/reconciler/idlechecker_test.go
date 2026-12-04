@@ -468,6 +468,45 @@ func TestIdleChecker_RollStartingDuringTheSweepKeepsItsMachineAwake(t *testing.T
 	assert.True(t, nodes[testOwner].spec("my-agent").Running, "a machine a roll started waiting on is not halted")
 }
 
+// TEST_SCENARIO: A wake or a Session can land while the sweep is checking an earlier Agent, after it read the fleet and while its probe still answers idle. The sweep must read the Agent again under the owner's lock, where a roll start cannot overtake it either, and leave up one its activity signals now hold awake; one still quiet is hibernated as before.
+func TestIdleChecker_ActivityLandingDuringTheSweepKeepsItsMachineAwake(t *testing.T) {
+	ctx := context.Background()
+	stale := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	cases := []struct {
+		name string
+		wake map[string]string
+		down int32
+	}{
+		{"a wake bumps the activity stamp", map[string]string{annLastActivity: time.Now().UTC().Format(time.RFC3339)}, 1},
+		{"a session opens", map[string]string{annActiveSession: "true"}, 1},
+		{"nothing changes", nil, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := idleAgentCR("waking-agent", stale, nil)
+			checker, client := newIdleChecker(t, time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("waking-agent", 1))
+			checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
+				live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+				require.NoError(t, err)
+				annotations := live.GetAnnotations()
+				for k, v := range tc.wake {
+					annotations[k] = v
+				}
+				live.SetAnnotations(annotations)
+				_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, live, metav1.UpdateOptions{})
+				require.NoError(t, err)
+				return true, true
+			}
+
+			checker.check(ctx)
+
+			ss, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "waking-agent", metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.down, *ss.Spec.Replicas, "only an agent still quiet when the sweep stops it is scaled down")
+		})
+	}
+}
+
 // TEST_SCENARIO: The pin read and the halt must be one decision, taken under the owner's lock, the one a runner roll start takes. A pin read before the probe, or a halt taken outside that lock, lets a roll begin in between and wait on a machine the sweep then stops. This asserts the lock is held at the moment of the halt, which is what closes that window.
 func TestIdleChecker_HaltsUnderTheOwnersLock(t *testing.T) {
 	agent := idleAgentCR("locked-agent", time.Now().UTC().Add(-2*time.Hour).Format(time.RFC3339), nil)

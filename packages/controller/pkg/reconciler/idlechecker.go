@@ -223,7 +223,7 @@ func (c *IdleChecker) check(ctx context.Context) {
 		"scanned", len(agents), "hibernated", hibernated, "duration", time.Since(start))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: hibernates one idle Agent, unless a runner roll started since the sweep read which machines are pinned. The owner's lock is the one a roll start takes, so holding it here makes the pin read and the halt one decision: a roll that begins while the pod is being probed is seen by the read inside the lock, and the machine it waits on is left up. The probe stays outside the lock, so the lock is never held for its three seconds.
+// UNIT_BOUNDARY_DESCRIPTION: hibernates one idle Agent, unless a runner roll started since the sweep read which machines are pinned, or an activity signal now says the Agent runs. The owner's lock is the one a roll start takes, so holding it here makes the pin read and the halt one decision: a roll that begins while the pod is being probed is seen by the read inside the lock, and the machine it waits on is left up. The probe stays outside the lock, so the lock is never held for its three seconds.
 func (c *IdleChecker) hibernateIdle(ctx context.Context, agent *unstructured.Unstructured, name, why string) int {
 	owner := agent.GetLabels()[envoyOwnerLabel]
 	lock := c.lockOf(owner)
@@ -236,6 +236,20 @@ func (c *IdleChecker) hibernateIdle(ctx context.Context, agent *unstructured.Uns
 	}
 	if pinned[name] {
 		slog.Info("idle checker: skipping a machine a runner roll waits on", "agent", name)
+		return 0
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: the sweep decided from the fleet it read at the start of the pass, and a wake, a Session or a Schedule fire writes activity and pins without taking the owner's lock, so the Agent is read again here, inside the lock and beside the halt: one a newer activity stamp or a pin now holds awake, or one whose UID shows the name was deleted and made again, keeps its machine. The rule is the one that starts an Agent, so starting and stopping still never disagree.
+	live, err := c.backend.Get(ctx, name)
+	if err != nil {
+		slog.ErrorContext(ctx, "idle checker: re-reading the agent before stopping its machine", "agent", name, "error", err)
+		return 0
+	}
+	if live.GetUID() != agent.GetUID() {
+		slog.Info("idle checker: skipping, the agent was replaced since the sweep read it", "agent", name)
+		return 0
+	}
+	if shouldRun(live.GetAnnotations(), effectiveIdleTimeout(hibernationOverride(live), c.config.AgentBase), time.Now().UTC()) {
+		slog.Info("idle checker: skipping an agent that woke since the sweep read it", "agent", name)
 		return 0
 	}
 	slog.Info("hibernating idle agent", "agent", name, "why", why)
