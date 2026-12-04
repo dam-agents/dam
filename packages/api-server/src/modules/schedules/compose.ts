@@ -24,10 +24,8 @@ import {
   type SchedulerRunner,
 } from "./services/scheduler-runner.js";
 import type { SpendHoldGate } from "../spend/index.js";
-import type {
-  RuntimeMutator,
-  TriggerEventState,
-} from "../runtime-delivery/index.js";
+import type { RuntimeMutator } from "../runtime-delivery/index.js";
+import type { TriggerDeliveryReader } from "./domain/trigger-delivery.js";
 import { startResumeHeldOnceSaga } from "./sagas/resume-held-once.js";
 import type { FirePair, RunBoundary } from "../harness-config/index.js";
 import type { ProfileResolver } from "../profiles/index.js";
@@ -74,10 +72,7 @@ export interface ComposeSchedulesAtBootOpts {
   redis: Redis;
   onboardingPending?: (agentId: string) => Promise<boolean>;
   spendHold?: SpendHoldGate;
-  triggerEventState?: (
-    agentId: string,
-    scheduleId: string,
-  ) => Promise<TriggerEventState>;
+  triggerDelivery: TriggerDeliveryReader;
 }
 
 export function composeSchedulesAtBoot(
@@ -108,9 +103,7 @@ export function composeSchedulesAtBoot(
       ? { validateSessionChoices: opts.validateSessionChoices }
       : {}),
     ...(opts.spendHold ? { spendHold: opts.spendHold } : {}),
-    ...(opts.triggerEventState
-      ? { triggerEventState: opts.triggerEventState }
-      : {}),
+    triggerDelivery: opts.triggerDelivery,
     log,
   });
   const worker = startScheduleWorker({

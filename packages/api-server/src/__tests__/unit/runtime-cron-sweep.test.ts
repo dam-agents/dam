@@ -8,7 +8,12 @@ import { createCronSweep } from "../../modules/runtime-delivery/services/cron-sw
 import type {
   OutboxRepo,
   OutboxRow,
+  PendingEventRow,
 } from "../../modules/runtime-delivery/infrastructure/outbox-repo.js";
+import {
+  createEventLifecycleNotifier,
+  type EventLifecycleNotifier,
+} from "../../modules/runtime-delivery/services/event-lifecycle.js";
 import { outboxRow } from "../helpers/outbox-row.js";
 import type { StateQueue } from "../../modules/runtime-delivery/infrastructure/state-queue.js";
 
@@ -16,20 +21,40 @@ function row(agentId: string): OutboxRow {
   return outboxRow({ agentId, version: 3, lastSettledVersion: 2 });
 }
 
+function expiredEvent(id: string): PendingEventRow {
+  return {
+    id,
+    agentId: "agent-expired",
+    kind: "trigger",
+    payload: {},
+    version: 4,
+    expiresAt: new Date("2026-06-12T09:00:00Z"),
+  };
+}
+
 function harness(opts: {
   retryable: OutboxRow[];
   isRunning: (agentId: string) => Promise<boolean>;
   runningCheckTimeoutMs?: number;
   runningCheckConcurrency?: number;
+  expired?: PendingEventRow[];
+  notifyLifecycle?: EventLifecycleNotifier;
 }) {
   const enqueued: string[] = [];
   const logs: string[] = [];
   let expiredDrops = 0;
+  let expired = opts.expired ?? [];
+  const deleted: string[][] = [];
   const outboxRepo = {
     listRetryable: async () => opts.retryable,
-    deleteExpiredEvents: async () => {
+    expiredEvents: async () => {
       expiredDrops += 1;
-      return [];
+      return expired;
+    },
+    deleteEvents: async (ids: string[]) => {
+      deleted.push(ids);
+      expired = expired.filter((e) => !ids.includes(e.id));
+      return ids.length;
     },
   } as unknown as OutboxRepo;
   const queue = {
@@ -45,6 +70,7 @@ function harness(opts: {
     queue,
     agentRunningPort: { isRunning: opts.isRunning },
     log: (msg) => logs.push(msg),
+    ...(opts.notifyLifecycle ? { notifyLifecycle: opts.notifyLifecycle } : {}),
     ...(opts.runningCheckTimeoutMs !== undefined
       ? { runningCheckTimeoutMs: opts.runningCheckTimeoutMs }
       : {}),
@@ -52,7 +78,14 @@ function harness(opts: {
       ? { runningCheckConcurrency: opts.runningCheckConcurrency }
       : {}),
   });
-  return { sweep, enqueued, logs, expiredDrops: () => expiredDrops };
+  return {
+    sweep,
+    enqueued,
+    logs,
+    deleted,
+    expiredDrops: () => expiredDrops,
+    expiredLeft: () => expired.length,
+  };
 }
 
 describe("runtime cron-sweep", () => {
@@ -239,5 +272,43 @@ describe("runtime cron-sweep", () => {
     await sweep.tick();
 
     expect(logs.join("\n")).not.toContain("skipped");
+  });
+
+  /** TEST_SCENARIO: a settle listener that fails must not lose the expired
+   *  event it belongs to: the sweep keeps that row, and the next tick notifies
+   *  it again and deletes it once the listener succeeds. Deleting first would
+   *  strand a one-time Schedule in delivering forever. */
+  it("keeps an expired event whose listener failed, and deletes it on the retry", async () => {
+    const id = "sched-1:1758090000000";
+    let attempts = 0;
+    const notified: string[] = [];
+    const logs: string[] = [];
+    const notifyLifecycle = createEventLifecycleNotifier(
+      () => async (event) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("postgres is down");
+        notified.push(event.id);
+      },
+      (msg) => logs.push(msg),
+    );
+    const { sweep, deleted, expiredLeft } = harness({
+      retryable: [],
+      isRunning: async () => true,
+      expired: [expiredEvent(id)],
+      notifyLifecycle,
+    });
+
+    await sweep.tick();
+
+    expect(attempts).toBe(1);
+    expect(deleted.flat()).toEqual([]);
+    expect(expiredLeft()).toBe(1);
+    expect(logs.join("\n")).toContain("listener for");
+
+    await sweep.tick();
+
+    expect(notified).toEqual([id]);
+    expect(deleted.flat()).toEqual([id]);
+    expect(expiredLeft()).toBe(0);
   });
 });

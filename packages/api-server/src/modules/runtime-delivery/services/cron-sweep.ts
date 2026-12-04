@@ -128,10 +128,22 @@ export function createCronSweep(deps: CronSweepDeps): CronSweep {
         );
       }
 
-      const dropped = await deps.outboxRepo.deleteExpiredEvents();
-      if (dropped.length > 0) {
-        deps.log(`[runtime-sweep] dropped-expired ${dropped.length} events`);
-        await deps.notifyLifecycle?.(dropped, "expired");
+      const expired = await deps.outboxRepo.expiredEvents();
+      if (expired.length > 0) {
+        const notified =
+          (await deps.notifyLifecycle?.(expired, "expired")) ?? expired;
+        const removed = await deps.outboxRepo.deleteEvents(
+          notified.map((e) => e.id),
+        );
+        if (removed > 0) {
+          deps.log(`[runtime-sweep] dropped-expired ${removed} events`);
+        }
+        const kept = expired.length - removed;
+        if (kept > 0) {
+          deps.log(
+            `[runtime-sweep] kept ${kept} expired events whose listener failed; the next tick retries them`,
+          );
+        }
       }
     } catch (err) {
       const e = err as Error & { cause?: unknown };

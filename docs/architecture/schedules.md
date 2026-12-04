@@ -141,7 +141,7 @@ It is refused, with the reason, for a one-time schedule, on an Agent still onboa
 - A declined fire does not keep its Agent awake.
 - The last-run time moves only for a fire that actually ran.
 - A one-time schedule is never skipped by a Precheck, quiet hours or onboarding.
-- A one-time fire's result is never lost.
+- A one-time fire's delivery status is recovered, without running it again.
 
 ## Related
 

@@ -20,8 +20,8 @@ import type { AgentActivityStamp } from "../../agents/index.js";
 import type {
   EventLifecycleTransition,
   RuntimeMutator,
-  TriggerEventState,
 } from "../../runtime-delivery/index.js";
+import type { TriggerDeliveryReader } from "../domain/trigger-delivery.js";
 import type { TtlStore } from "../../../core/ttl-store.js";
 import type { SpendHoldGate, SpendHoldReason } from "../../spend/index.js";
 import {
@@ -95,11 +95,7 @@ export interface SchedulerRunnerDeps {
   spendHold?: SpendHoldGate;
   log?: (msg: string) => void;
   now?: () => Date;
-  /* UNIT_BOUNDARY_DESCRIPTION: what became of a one-time fire's committed trigger event, read from runtime delivery, so a result written after the dispatch receipt and lost with the pod is applied by the reconcile pass instead of leaving the fire delivering for good. */
-  triggerEventState?: (
-    agentId: string,
-    scheduleId: string,
-  ) => Promise<TriggerEventState>;
+  triggerDelivery: TriggerDeliveryReader;
 }
 
 const SPEND_HOLD = {
@@ -165,8 +161,10 @@ export function createSchedulerRunner(
     sched: Schedule,
     spec: ScheduleSpecOnce,
   ): Promise<void> {
-    if (sched.status?.lastResult === OnceResult.Delivering)
-      return settleStalledOnce(sched);
+    if (sched.status?.lastResult === OnceResult.Delivering) {
+      await recordDeliveredOnce(sched);
+      return;
+    }
     if (sched.status?.lastRun) return;
     const at = onceFireAt(spec, sched.status, now());
     if (at) {
@@ -189,22 +187,23 @@ export function createSchedulerRunner(
     nextRun: null,
   });
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a one-time fire's result is a second write, after the event's dispatch receipt, so a pod that stops between the two leaves the row delivering for good: it is armed again by nothing, pruned by nothing, and counts as an open task against its Agent. The event decides, and the fire is never delivered again. */
-  async function settleStalledOnce(sched: Schedule): Promise<void> {
-    if (!deps.triggerEventState) return;
-    const state = await deps
-      .triggerEventState(sched.agentId, sched.id)
-      .catch((err: Error) => {
-        log(
-          `restore: schedule ${sched.id} trigger state failed: ${err.message}`,
-        );
-        return "pending" as const;
-      });
-    if (state === "pending") return;
-    log(
-      `restore: one-time schedule ${sched.id} was left delivering; its event ${state}`,
-    );
-    await recordDelivery(sched.id, state === "settled" ? "settled" : "expired");
+  async function recordDeliveredOnce(sched: Schedule): Promise<void> {
+    try {
+      const delivery = await deps.triggerDelivery(sched.agentId, sched.id);
+      const transition = match(delivery)
+        .with("dispatched", () => "settled" as const)
+        .with("not-dispatched", () => null)
+        .exhaustive();
+      if (transition === null) return;
+      log(
+        `restore: one-time schedule ${sched.id} was left delivering; its event dispatched`,
+      );
+      await recordDelivery(sched.id, transition);
+    } catch (err) {
+      log(
+        `restore: one-time schedule ${sched.id} delivery record failed: ${(err as Error).message}`,
+      );
+    }
   }
 
   async function recordDelivery(
