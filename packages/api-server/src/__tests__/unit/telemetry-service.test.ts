@@ -843,10 +843,11 @@ describe("turns a harness did not record", () => {
   });
 
   /**
-   * TEST_SCENARIO: a harness that records its own calls keeps every number it
-   * had, and the router's record of the same call is left out of it.
+   * TEST_SCENARIO: a harness that records its own calls goes through the router
+   * as well, and its run must list as it did before the router's records
+   * counted at all — no inferred turn beside the real one.
    */
-  it("counts a harness's own call and leaves the router's record out of it", async () => {
+  it("shows no turn for the router's records when the agent records its own calls", async () => {
     const { reader } = spyReader({
       logRecords: async () => [
         keyed(P1, {
@@ -881,14 +882,48 @@ describe("turns a harness did not record", () => {
 
     const result = await service.turns(TURNS_QUERY);
 
-    expect(result.available && result.turns).toHaveLength(2);
+    expect(result.available && result.turns).toHaveLength(1);
     if (result.available) {
       expect(result.turns[0]).toMatchObject({
         turnId: P1,
+        groupedBy: "prompt-id",
         calls: 1,
         inputTokens: 90,
         models: ["harness-model"],
       });
+    }
+  });
+
+  // TEST_SCENARIO: a driver that records its own calls can drive a target on a harness that records none, so the rule is one per agent run and not one per read.
+  it("counts a target's router records beside a driver that records its own calls", async () => {
+    const { reader } = spyReader({
+      logRecords: async () => [
+        log({
+          at: "2026-09-16T12:00:00.000Z",
+          event: "claude_code.user_prompt",
+        }),
+        log({
+          at: "2026-09-16T12:00:01.000Z",
+          attributes: { input_tokens: "90" },
+        }),
+        routerCall({
+          at: "2026-09-16T12:00:02.000Z",
+          invocationId: "inv-1",
+          attributes: { input_tokens: "60" },
+        }),
+      ],
+    });
+    const service = createTelemetryService({
+      reader,
+      listOwnedAgents: async () => owned,
+    });
+
+    const result = await service.turns(TURNS_QUERY);
+
+    expect(result.available && result.turns).toHaveLength(1);
+    if (result.available) {
+      expect(result.turns[0]?.calls).toBe(2);
+      expect(result.turns[0]?.inputTokens).toBe(150);
     }
   });
 
