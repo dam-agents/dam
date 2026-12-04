@@ -33,6 +33,7 @@ add it to the include list in `platform.validate`.
 {{- include "platform.validate.environmentsUrlNamesTheDomain" . -}}
 {{- include "platform.validate.backchannelHostsAreItsOwn" . -}}
 {{- include "platform.validate.agentStore" . -}}
+{{- include "platform.validate.agentNamespaceIsItsOwn" . -}}
 {{- include "platform.validate.noContainerAgents" . -}}
 {{- end -}}
 
@@ -904,6 +905,25 @@ A kind, and a `string|number` pair of them, as the sentence that names it.
 {{- $words = append $words (index $names $kind) -}}
 {{- end -}}
 {{- join " or " $words -}}
+{{- end -}}
+
+{{/*
+The api-server's role reaches Secrets across the namespace agents run in, which
+is how the release namespace's own Secrets — the bundled stores' passwords —
+stay out of its reach: RBAC cannot tell the two apart when they are one
+namespace.
+*/}}
+{{- define "platform.validate.agentNamespaceIsItsOwn" -}}
+{{- $agent := .Values.agentNamespace | default "" | toString -}}
+{{- if not $agent -}}
+{{- fail "agentNamespace is required: it names the namespace agents run in, and it must differ from the release namespace." -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $agent) -}}
+{{- fail (printf "agentNamespace must be a namespace name of lowercase letters, digits and dashes, got %q." $agent) -}}
+{{- end -}}
+{{- if eq $agent .Release.Namespace -}}
+{{- fail (printf "agentNamespace must differ from the release namespace, but both are %q. The api-server's role reaches Secrets across the namespace agents run in, and the release namespace holds the stores' passwords." $agent) -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
