@@ -61,6 +61,7 @@ export interface MeshSelfcheckDeps {
 interface Sibling {
   name: string;
   ip: string;
+  port: number;
   node: string | undefined;
   ok: boolean;
 }
@@ -82,13 +83,22 @@ function parseSibling(name: string, raw: string | null): Sibling | null {
   try {
     const value = JSON.parse(raw) as {
       ip?: unknown;
+      port?: unknown;
       node?: unknown;
       ok?: unknown;
     };
     if (typeof value.ip !== "string" || isIP(value.ip) === 0) return null;
+    if (
+      typeof value.port !== "number" ||
+      !Number.isInteger(value.port) ||
+      value.port < 1 ||
+      value.port > 65535
+    )
+      return null;
     return {
       name,
       ip: value.ip,
+      port: value.port,
       node: typeof value.node === "string" ? value.node : undefined,
       ok: value.ok === true,
     };
@@ -207,7 +217,7 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
       dialed.map(async (sibling) => ({
         sibling: sibling.name,
         outcome: await dialTarget(
-          `http://${sibling.ip.includes(":") ? `[${sibling.ip}]` : sibling.ip}:${deps.port}${HEALTH_PATH}`,
+          `http://${sibling.ip.includes(":") ? `[${sibling.ip}]` : sibling.ip}:${sibling.port}${HEALTH_PATH}`,
         ),
       })),
     );
@@ -217,7 +227,13 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
     if (mayPublish())
       await deps.redis.set(
         key,
-        JSON.stringify({ ip, node, ok: passed, at: deps.now() }),
+        JSON.stringify({
+          ip,
+          port: deps.port,
+          node,
+          ok: passed,
+          at: deps.now(),
+        }),
         "PX",
         PUBLISH_TTL_MS,
       );

@@ -16,6 +16,7 @@ type RedisPort = MeshSelfcheckDeps["redis"];
 
 interface Record {
   ip: string;
+  port?: number;
   node: string;
   ok: boolean;
   at: number;
@@ -25,8 +26,8 @@ function keyOf(name: string): string {
   return `${RELEASE}:mesh-selfcheck:${name}`;
 }
 
-function urlOf(ip: string): string {
-  return `http://${ip}:${PORT}/api/health`;
+function urlOf(ip: string, port = PORT): string {
+  return `http://${ip}:${port}/api/health`;
 }
 
 function sharedRedis() {
@@ -243,12 +244,14 @@ describe("mesh self-check", () => {
     const redis = sharedRedis();
     redis.seed("b", {
       ip: "10.0.0.2",
+      port: PORT,
       node: "node-b",
       ok: true,
       at: BASE_TIME,
     });
     redis.seed("c", {
       ip: "10.0.0.3",
+      port: PORT,
       node: "node-c",
       ok: true,
       at: BASE_TIME,
@@ -279,12 +282,14 @@ describe("mesh self-check", () => {
     ]);
     redis.seed("b", {
       ip: "10.0.0.2",
+      port: PORT,
       node: "node-b",
       ok: true,
       at: BASE_TIME,
     });
     redis.seed("c", {
       ip: "10.0.0.3",
+      port: PORT,
       node: "node-c",
       ok: true,
       at: BASE_TIME,
@@ -358,18 +363,49 @@ describe("mesh self-check", () => {
     expect(checks[0].live()).toBe(true);
   });
 
+  it("dials each sibling on the port it published, not its own", async () => {
+    // TEST_SCENARIO: a roll that changes the api-server port runs old and new
+    // TEST_SCENARIO: pods side by side on different ports; dialling a sibling on this
+    // TEST_SCENARIO: replica's own port would find nobody and eject a healthy pod. A
+    // TEST_SCENARIO: record without a usable port witnesses nothing.
+    vi.useFakeTimers();
+    vi.setSystemTime(BASE_TIME);
+    const redis = sharedRedis();
+    redis.seed("b", {
+      ip: "10.0.0.2",
+      port: 4100,
+      node: "node-b",
+      ok: true,
+      at: BASE_TIME,
+    });
+    redis.seed("c", {
+      ip: "10.0.0.3",
+      node: "node-c",
+      ok: true,
+      at: BASE_TIME,
+    });
+    const { checks, dialled } = fleet(redis, [
+      { name: "a", ip: "10.0.0.1", node: "node-a", reach: () => unreachable },
+    ]);
+    await checks[0].runRound();
+    expect(dialled).toEqual([urlOf("10.0.0.2", 4100)]);
+    expect(redis.read("a")?.port).toBe(PORT);
+  });
+
   it("ignores a sibling record whose address is not an IP", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(BASE_TIME);
     const redis = sharedRedis();
     redis.seed("broken", {
       ip: "10.0.0.999",
+      port: PORT,
       node: "node-x",
       ok: true,
       at: BASE_TIME,
     });
     redis.seed("good", {
       ip: "10.0.0.2",
+      port: PORT,
       node: "node-b",
       ok: true,
       at: BASE_TIME,
@@ -425,6 +461,7 @@ describe("mesh self-check", () => {
     const redis = sharedRedis();
     redis.seed("b", {
       ip: "10.0.0.2",
+      port: PORT,
       node: "node-b",
       ok: true,
       at: BASE_TIME,
@@ -493,6 +530,7 @@ describe("mesh self-check", () => {
     const redis = sharedRedis();
     redis.seed("b", {
       ip: "10.0.0.2",
+      port: PORT,
       node: "node-b",
       ok: true,
       at: BASE_TIME,
