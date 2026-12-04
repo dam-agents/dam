@@ -1,7 +1,6 @@
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   readBoundAgentProcedure,
   readOwnerProcedure,
   operateOwnerProcedure,
@@ -29,7 +28,6 @@ export const attentionRouter = t.router({
     attentionSessionsForAgentInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.attention.sessionsForAgent(input.agentId);
   }),
 

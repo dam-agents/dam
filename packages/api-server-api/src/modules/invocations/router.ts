@@ -1,6 +1,7 @@
 import { t } from "../../trpc.js";
 import {
-  checkAgentBinding,
+  agentTarget,
+  onAgent,
   operateAgentsProcedure,
   readBoundAgentProcedure,
   readOwnerProcedure,
@@ -16,46 +17,57 @@ import {
 } from "./schemas.js";
 
 export const invocationsRouter = t.router({
-  tree: readOwnerProcedure
-    .input(invocationsTreeInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.driverAgentId);
-      return ctx.invocationsQuery.tree(input);
-    }),
-  kept: readBoundAgentProcedure
-    .input(invocationsKeptInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.driverAgentId);
-      return ctx.invocationsQuery.kept(input);
-    }),
-  running: readBoundAgentProcedure
-    .input(invocationsRunningInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.driverAgentId);
-      return ctx.invocationsQuery.running(input);
-    }),
-  transcript: readOwnerProcedure
-    .input(invocationTranscriptInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.driverAgentId);
-      return ctx.invocationsQuery.transcript(input);
-    }),
-  questions: readBoundAgentProcedure
-    .input(invocationsQuestionsInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.driverAgentId);
-      return ctx.invocationsQuery.questions(input);
-    }),
-  answer: operateAgentsProcedure
-    .input(invocationAnswerInputSchema)
-    .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.driverAgentId);
-      return ctx.invocationsControl.answer(input);
-    }),
-  stop: operateAgentsProcedure
-    .input(invocationStopInputSchema)
-    .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.driverAgentId);
-      return ctx.invocationsControl.stop(input);
-    }),
+  tree: onAgent(readOwnerProcedure, null, invocationsTreeInputSchema, (input) =>
+    agentTarget(input.driverAgentId),
+  ).query(({ ctx, input }) => {
+    return ctx.invocationsQuery.tree(input);
+  }),
+  kept: onAgent(
+    readBoundAgentProcedure,
+    null,
+    invocationsKeptInputSchema,
+    (input) => agentTarget(input.driverAgentId),
+  ).query(({ ctx, input }) => {
+    return ctx.invocationsQuery.kept(input);
+  }),
+  running: onAgent(
+    readBoundAgentProcedure,
+    null,
+    invocationsRunningInputSchema,
+    (input) => agentTarget(input.driverAgentId),
+  ).query(({ ctx, input }) => {
+    return ctx.invocationsQuery.running(input);
+  }),
+  transcript: onAgent(
+    readOwnerProcedure,
+    null,
+    invocationTranscriptInputSchema,
+    (input) => agentTarget(input.driverAgentId),
+  ).query(({ ctx, input }) => {
+    return ctx.invocationsQuery.transcript(input);
+  }),
+  questions: onAgent(
+    readBoundAgentProcedure,
+    null,
+    invocationsQuestionsInputSchema,
+    (input) => agentTarget(input.driverAgentId),
+  ).query(({ ctx, input }) => {
+    return ctx.invocationsQuery.questions(input);
+  }),
+  answer: onAgent(
+    operateAgentsProcedure,
+    null,
+    invocationAnswerInputSchema,
+    (input) => agentTarget(input.driverAgentId),
+  ).mutation(({ ctx, input }) => {
+    return ctx.invocationsControl.answer(input);
+  }),
+  stop: onAgent(
+    operateAgentsProcedure,
+    null,
+    invocationStopInputSchema,
+    (input) => agentTarget(input.driverAgentId),
+  ).mutation(({ ctx, input }) => {
+    return ctx.invocationsControl.stop(input);
+  }),
 });

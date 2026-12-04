@@ -2,7 +2,6 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   operateAgentsProcedure,
   operateOwnerProcedure,
   readBoundAgentProcedure,
@@ -39,7 +38,6 @@ export const satellitesRouter = t.router({
     satelliteGrantInputSchema,
     (input) => agentTarget(input.agentId),
   ).mutation(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.satellites.grant(input.satellite, input.agentId);
   }),
 
@@ -49,7 +47,6 @@ export const satellitesRouter = t.router({
     satelliteGrantInputSchema,
     (input) => agentTarget(input.agentId),
   ).mutation(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.satellites.revoke(input.satellite, input.agentId);
   }),
 

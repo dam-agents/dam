@@ -4,7 +4,6 @@ import { match } from "ts-pattern";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
   signedInProcedure,
@@ -77,18 +76,17 @@ export const agentsRouter = t.router({
     ),
   ),
 
-  get: readBoundAgentProcedure
-    .input(agentGetInputSchema)
-    .query(async ({ ctx, input }) => {
-      checkAgentBinding(ctx, input.id);
-      const [listed, targets] = await Promise.all([
-        ctx.agents.getWithAccess(input.id),
-        ctx.invocationsQuery.listTargets(),
-      ]);
-      if (!listed) throw new TRPCError({ code: "NOT_FOUND" });
-      const driver = targets.find((t) => t.targetAgentId === listed.agent.id);
-      return toListedAgentView(listed, driver?.driverAgentId ?? null);
-    }),
+  get: onAgent(readBoundAgentProcedure, null, agentGetInputSchema, (input) =>
+    agentTarget(input.id),
+  ).query(async ({ ctx, input }) => {
+    const [listed, targets] = await Promise.all([
+      ctx.agents.getWithAccess(input.id),
+      ctx.invocationsQuery.listTargets(),
+    ]);
+    if (!listed) throw new TRPCError({ code: "NOT_FOUND" });
+    const driver = targets.find((t) => t.targetAgentId === listed.agent.id);
+    return toListedAgentView(listed, driver?.driverAgentId ?? null);
+  }),
 
   setEditors: onAgent(
     signedInProcedure,
@@ -129,7 +127,6 @@ export const agentsRouter = t.router({
     agentBackgroundWorkInputSchema,
     (input) => agentTarget(input.id),
   ).query(async ({ ctx, input }) => {
-    checkAgentBinding(ctx, input.id);
     const work = await ctx.agents.backgroundWork(input.id);
     if (work === null) throw new TRPCError({ code: "NOT_FOUND" });
     return work;

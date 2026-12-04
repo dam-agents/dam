@@ -5,7 +5,6 @@ import type { ApiContext } from "../../context.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
   readOwnerProcedure,
@@ -49,7 +48,6 @@ async function listSkills(
   ctx: ApiContext,
   input: { sourceId: string; agentId?: string },
 ): Promise<SkillListResult> {
-  if (input.agentId) checkAgentBinding(ctx, input.agentId);
   const src = await ctx.skills.getSource(input.sourceId);
   if (!src) throw new TRPCError({ code: "NOT_FOUND" });
   return ctx.skills.list(input.sourceId, input.agentId);
@@ -65,7 +63,6 @@ export const skillsRouter = t.router({
     )
       .output(z.array(skillSourceSchema))
       .query(({ ctx, input }) => {
-        if (input?.agentId) checkAgentBinding(ctx, input.agentId);
         return ctx.skills.listSources(input?.agentId);
       }),
 
@@ -88,7 +85,6 @@ export const skillsRouter = t.router({
       skillSetSourceHiddenInputSchema,
       (input) => agentTarget(input.agentId),
     ).mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.skills.setSourceHidden(input);
     }),
   }),
@@ -116,7 +112,6 @@ export const skillsRouter = t.router({
   )
     .output(skillContentSchema)
     .query(async ({ ctx, input }) => {
-      if (input.agentId) checkAgentBinding(ctx, input.agentId);
       return ctx.skills.getSkillContent(
         input.sourceId,
         input.name,
@@ -206,7 +201,6 @@ export const skillsRouter = t.router({
   )
     .output(z.array(localSkillSchema))
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.skills.listLocal(input.agentId);
     }),
 
@@ -218,7 +212,6 @@ export const skillsRouter = t.router({
   )
     .output(skillLocalFilesSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.skills.readLocal(input);
     }),
 
@@ -230,7 +223,6 @@ export const skillsRouter = t.router({
   )
     .output(skillStateOutputSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.skills.getState(input.agentId);
     }),
 

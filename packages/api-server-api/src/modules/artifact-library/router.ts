@@ -1,7 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
 import {
-  checkAgentBinding,
+  agentTarget,
+  onAgent,
   manageAgentsProcedure,
   operateAgentsProcedure,
   readBoundAgentProcedure,
@@ -27,12 +28,14 @@ import {
 } from "./schemas.js";
 
 export const artifactLibraryRouter = t.router({
-  touches: readBoundAgentProcedure
-    .input(artifactTouchListInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.artifactLibrary.listTouches(input);
-    }),
+  touches: onAgent(
+    readBoundAgentProcedure,
+    null,
+    artifactTouchListInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).query(({ ctx, input }) => {
+    return ctx.artifactLibrary.listTouches(input);
+  }),
   list: readBoundAgentProcedure
     .input(artifactListInputSchema.optional())
     .query(({ ctx, input }) => ctx.artifactLibrary.list(input)),
@@ -142,14 +145,16 @@ export const artifactLibraryRouter = t.router({
       }),
     ),
 
-  agentPromptChoices: readBoundAgentProcedure
-    .input(artifactAgentInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.artifactLibrary.agentPromptChoices(input.agentId, {
-        agentIds: ctx.user.agentIds,
-      });
-    }),
+  agentPromptChoices: onAgent(
+    readBoundAgentProcedure,
+    null,
+    artifactAgentInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).query(({ ctx, input }) => {
+    return ctx.artifactLibrary.agentPromptChoices(input.agentId, {
+      agentIds: ctx.user.agentIds,
+    });
+  }),
 
   setPromptChoice: manageAgentsProcedure
     .input(artifactPromptChoiceInputSchema)

@@ -2,7 +2,6 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
   readOwnerProcedure,
@@ -29,7 +28,6 @@ export const environmentsRouter = t.router({
     environmentListInputSchema,
     (input) => agentTarget(input.owningAgentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.owningAgentId);
     return ctx.environments.list(input.owningAgentId);
   }),
 
@@ -41,7 +39,6 @@ export const environmentsRouter = t.router({
     environmentListInputSchema,
     (input) => agentTarget(input.owningAgentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.owningAgentId);
     return ctx.environments.agentMembers(input.owningAgentId);
   }),
 
@@ -51,7 +48,6 @@ export const environmentsRouter = t.router({
     environmentAgentMembersInputSchema,
     (input) => agentTarget(input.owningAgentId),
   ).mutation(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.owningAgentId);
     return ctx.environments.setAgentMembers(input.owningAgentId, {
       emails: input.emails,
       ...(input.agentIds ? { agentIds: input.agentIds } : {}),

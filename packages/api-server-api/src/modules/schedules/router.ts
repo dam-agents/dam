@@ -3,7 +3,6 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
 } from "../../auth-procedures.js";
@@ -97,7 +96,6 @@ export const schedulesRouter = t.router({
     scheduleListInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(async ({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     const schedules = await ctx.schedules.list(input.agentId);
     return schedules.map(toView);
   }),
@@ -117,7 +115,6 @@ export const schedulesRouter = t.router({
   ).query(async ({ ctx, input }) => {
     const sched = await ctx.schedules.get(input.id);
     if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
-    checkAgentBinding(ctx, sched.agentId);
     return toView(sched);
   }),
 

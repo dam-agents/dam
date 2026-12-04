@@ -2,7 +2,6 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   operateAgentsProcedure,
 } from "../../auth-procedures.js";
@@ -34,7 +33,6 @@ export const approvalsRouter = t.router({
     approvalListForInstanceInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.approvals.listForInstance(input.agentId, {
       limit: input.limit,
       status: input.status,

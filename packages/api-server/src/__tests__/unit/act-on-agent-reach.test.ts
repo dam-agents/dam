@@ -92,6 +92,46 @@ describe("a key bound to some agents, on a procedure that acts on one agent", ()
     expect(services.schedules.list).not.toHaveBeenCalled();
   });
 
+  // TEST_SCENARIO: a key bound to agent-a calls a read or an act of each part of the API that names its Agent in the input, each time naming agent-z. None has a check of its own. Every one is refused with FORBIDDEN, and no service is reached: each service here throws when asked.
+  it.each([
+    ["agents.get", { id: "agent-z" }],
+    ["egressRules.listForAgent", { agentId: "agent-z" }],
+    ["invocations.kept", { driverAgentId: "agent-z" }],
+    ["invocations.stop", { driverAgentId: "agent-z", id: "inv-1" }],
+    ["kbShares.status", { agentId: "agent-z" }],
+    ["metrics.overview", { agentId: "agent-z" }],
+    ["skills.state", { agentId: "agent-z" }],
+    ["spend.sessions", { agentId: "agent-z" }],
+    ["telemetry.turns", { agentId: "agent-z", sessionId: "s-1" }],
+    ["artifactLibrary.touches", { agentId: "agent-z", sessionIds: ["s-1"] }],
+  ])("refuses %s on an agent outside its binding", async (path, input) => {
+    const reached = vi.fn();
+    const service: unknown = new Proxy(() => undefined, {
+      get: () => service,
+      apply: () => {
+        reached();
+        throw new Error("a service was reached");
+      },
+    });
+    const ctx = contextOf(key(["agent-a"]), {});
+    const services = new Proxy(ctx as unknown as Record<string, unknown>, {
+      get: (target, prop) =>
+        prop in target ? target[prop as string] : service,
+    }) as unknown as ApiContext;
+    markTermsProven(services);
+    const call = path
+      .split(".")
+      .reduce<unknown>(
+        (at, part) => (at as Record<string, unknown>)[part],
+        appRouter.createCaller(services),
+      ) as (input: unknown) => Promise<unknown>;
+    await expect(call(input)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "API key is not bound to agent agent-z",
+    });
+    expect(reached).not.toHaveBeenCalled();
+  });
+
   // TEST_SCENARIO: the input names only a schedule, an Egress Rule or an Environment. The check reads the record's Agent, finds it outside the binding and refuses, so the procedure never loads the record itself.
   it("is refused a record of an agent outside its binding", async () => {
     const { caller, services } = setup(["agent-a"]);

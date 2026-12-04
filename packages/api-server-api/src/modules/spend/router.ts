@@ -2,7 +2,6 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   operatorProcedure,
   readBoundAgentProcedure,
@@ -32,7 +31,6 @@ export const spendRouter = t.router({
     spendDailyInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    if (input.agentId) checkAgentBinding(ctx, input.agentId);
     return ctx.spend.daily(input);
   }),
 
@@ -42,7 +40,6 @@ export const spendRouter = t.router({
     spendBreakdownInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    if (input.agentId) checkAgentBinding(ctx, input.agentId);
     return ctx.spend.breakdown(input);
   }),
 
@@ -52,7 +49,6 @@ export const spendRouter = t.router({
     spendSessionsInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.spend.sessions(input);
   }),
 
@@ -62,7 +58,6 @@ export const spendRouter = t.router({
     spendSubAgentsInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.spend.subAgents(input);
   }),
 
@@ -72,7 +67,6 @@ export const spendRouter = t.router({
     spendTurnsInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.spend.turns(input);
   }),
 
@@ -82,7 +76,6 @@ export const spendRouter = t.router({
     spendCallsInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.spend.calls(input);
   }),
 
@@ -91,7 +84,6 @@ export const spendRouter = t.router({
   status: onAgent(readOwnerProcedure, "view", spendStatusInputSchema, (input) =>
     agentTarget(input?.agentId),
   ).query(({ ctx, input }) => {
-    if (input?.agentId) checkAgentBinding(ctx, input.agentId);
     return ctx.spend.status(input);
   }),
 

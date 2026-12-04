@@ -2,7 +2,6 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  checkAgentBinding,
   manageAgentsProcedure,
   readBoundAgentProcedure,
 } from "../../auth-procedures.js";
@@ -18,7 +17,6 @@ export const webSearchRouter = t.router({
     webSearchStateInputSchema,
     (input) => agentTarget(input.agentId),
   ).query(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.webSearch.state(input.agentId);
   }),
 
@@ -28,7 +26,6 @@ export const webSearchRouter = t.router({
     webSearchSetRuleInputSchema,
     (input) => agentTarget(input.agentId),
   ).mutation(({ ctx, input }) => {
-    checkAgentBinding(ctx, input.agentId);
     return ctx.webSearch.setRule(input.agentId, input.verdict);
   }),
 });
