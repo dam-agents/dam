@@ -107,6 +107,7 @@ S3 signs each request with the secret key, so the gateway cannot just swap a hea
 Instead it **re-signs** the agent's requests with the real pair ([credential-gateway](credential-gateway.md#request-signing)).
 The pair is proven by a request to the endpoint before it is stored, at create and at rotation.
 A named bucket narrows the egress rules and the signing to that bucket.
+A server-side copy is refused there, because the source it reads lies outside the path the limit covers.
 The key's own permissions upstream are the real limit.
 
 The agent gets one AWS profile per storage Connection, named after it, with a placeholder key.

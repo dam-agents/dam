@@ -165,7 +165,7 @@ import {
 } from "./identity-oauth.js";
 import { formatError } from "../../../core/format-error.js";
 import { channelDeny } from "./channel-authz.js";
-import type { AgentIconUrl } from "./agent-avatar-icons.js";
+import { agentIconUrl } from "./agent-avatar-icons.js";
 import { getLogger } from "../../../core/logger.js";
 import { securityLog } from "../../../core/security-log.js";
 import {
@@ -1807,7 +1807,6 @@ export type SlackWorkerDeps = {
   settleMs?: number;
   fieldChangeQuietMs?: number;
   wakeWait?: WakeWaitOptions;
-  agentIcon?: AgentIconUrl | null;
   readPodRestarts?: (agentId: string) => Promise<PodRestartState | null>;
   ownedThreads?: SlackOwnedThreads;
   untaggedReplyNotes?: SlackUntaggedReplyNotes;
@@ -1884,7 +1883,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     settleMs = 0,
     fieldChangeQuietMs = FIELD_CHANGE_QUIET_MS,
     wakeWait = {},
-    agentIcon = null,
     readPodRestarts = async () => null,
     ownedThreads = createMemorySlackOwnedThreads(),
     untaggedReplyNotes = createMemorySlackUntaggedReplyNotes(),
@@ -3259,14 +3257,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         emoji,
       };
     }
-    const iconUrl = agentIcon && character ? await agentIcon(character) : null;
-    if (agentIcon && character && !iconUrl)
-      getLogger().warn(
-        { agentId: instanceName, avatar: character },
-        "slack.agent_icon.missing",
-      );
     return {
-      persona: { username, ...(iconUrl ? { iconUrl } : {}) },
+      persona: {
+        username,
+        ...(character ? { iconUrl: agentIconUrl(character) } : {}),
+      },
       sign: (text) => text,
       emoji,
     };

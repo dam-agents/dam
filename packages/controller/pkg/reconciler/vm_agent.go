@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -163,7 +164,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	var refused secretRefRefused
 	if errors.As(secErr, &refused) {
 		sec = nil
-	} else if secErr != nil {
+	} else if secErr != nil && running {
 		return vmrunner.MachineStatus{}, false, secErr
 	}
 	if sec != nil {
@@ -193,14 +194,17 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	}
 	storageGiB := r.machineDiskGiB(ctx, runner, owner, agent.Name, legacyGiB)
 
-	if k8serrors.IsNotFound(leafErr) {
-		return vmrunner.MachineStatus{}, false, errLeafSecretPending
-	}
-	if leafErr != nil {
-		return vmrunner.MachineStatus{}, false, fmt.Errorf("reading envoy leaf Secret: %w", leafErr)
-	}
-	if pullErr != nil {
-		return vmrunner.MachineStatus{}, false, pullErr
+	// UNIT_BOUNDARY_DESCRIPTION: only a start reads the leaf certificate and the pull auths, so only a start waits for them: a leaf that is not issuing or a pull Secret that cannot be read otherwise leaves a machine running under a stop request that the runner can carry out without either.
+	if running {
+		if k8serrors.IsNotFound(leafErr) {
+			return vmrunner.MachineStatus{}, false, errLeafSecretPending
+		}
+		if leafErr != nil {
+			return vmrunner.MachineStatus{}, false, fmt.Errorf("reading envoy leaf Secret: %w", leafErr)
+		}
+		if pullErr != nil {
+			return vmrunner.MachineStatus{}, false, pullErr
+		}
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a machine that should stop is sized from the install's fallback when the pool cannot be read, and takes no admission ceiling either. A stop acts on no size, and refusing it would leave a machine up that the controller asked to stop, holding everything the stop releases.
 	memoryMiB, err := r.machineMemoryMiB(ctx, owner)
@@ -230,13 +234,17 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	}
 	r.grantHolds.Delete(name)
 
+	var leafCA []byte
+	if leaf != nil {
+		leafCA = leaf.Data["ca.crt"]
+	}
 	machine := vmrunner.MachineSpec{
 		Image:                spec.Image,
 		CPUs:                 max(r.config.VM.Runner.MachineCPUs, 1),
 		MemoryMiB:            memoryMiB,
 		StorageGiB:           storageGiB,
 		Env:                  env,
-		CACert:               machineTrustedCAs(string(leaf.Data["ca.crt"]), r.config),
+		CACert:               machineTrustedCAs(string(leafCA), r.config),
 		AllowCIDRs:           allow,
 		GatewayHostPort:      gatewayHostPort,
 		GuestResolver:        resolver,
@@ -245,6 +253,10 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		PullAuths:            pullAuths,
 		NestedVirtualization: wantsNesting(agent, r.config.HarnessTemplateDefaults) && r.config.VM.Runner.NestedVirtualization,
 		AdmitMiB:             admitMiB,
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a stop that goes ahead although a credential could not be read asks for the stop alone. The runner's own plan creates a machine it does not hold from any spec that names an image, so a start's spec sent here would pull a private image without the auth that could not be read, under a stop request.
+	if !running && (leafErr != nil || pullErr != nil || secErr != nil) {
+		machine = vmrunner.MachineSpec{Running: false}
 	}
 	st, err := runner.Ensure(ctx, name, machine)
 	r.stallRunnerHandoffOnEnsure(ctx, owner, err)
@@ -413,12 +425,22 @@ func (r *AgentReconciler) ReconcileOrphanMachines(ctx context.Context) {
 		slog.Warn("orphan machine GC: listing VM runners failed", "error", err)
 		return
 	}
+	slots := make(chan struct{}, sweepWorkers)
+	var wg sync.WaitGroup
 	for _, runner := range runners {
-		r.sweepRunner(ctx, runner)
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			r.sweepRunner(ctx, runner)
+		})
 	}
+	wg.Wait()
 	// UNIT_BOUNDARY_DESCRIPTION: a removal takes the runner's Deployment first, so what a failed step left behind has nothing left to be found by. This pass looks for those objects last, after the runners a failure in this same pass may have left them for. It runs where runners are Deployments: a host-runner install keeps the claims its runner pods left on purpose at the switch, and its own credentials carry no owner to judge them by.
 	r.ReconcileOrphanRunnerLeftovers(ctx)
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: how many owners the sweep works on at once. A turn asks one owner's runner about its machines, and the runner client bounds each of those calls at twenty seconds, so a sweep that walked its owners one at a time paid that wait for every unreachable runner before it reached the rest. A turn has no deadline of its own: it ends when the calls it makes have returned, and the slot it holds is one the owners behind it wait for.
+const sweepWorkers = 4
 
 // UNIT_BOUNDARY_DESCRIPTION: the whole pass over one runner holds the owner's lock, which an agent's reconcile also holds while it builds the runner and ensures its machine. What the sweep reads — the owner's Agents in a fresh List and in the informer cache, and the runner's own machine list — therefore cannot change under it through this controller, and a runner is removed only when all of them still say it serves nobody. A machine is collected when no Agent of this owner has its name and no sweep has seen one with it for the grace: an Agent of the same name that belongs to someone else says nothing about this runner.
 func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {

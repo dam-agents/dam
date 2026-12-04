@@ -755,6 +755,30 @@ func TestRenderEnvoyBootstrap_EachSignerIsBoundedByItsOwnConnectionsScopes(t *te
 	assert.Equal(t, []string{"/"}, chain.ScopesOf("conn-scratch"), "the bound lives in the guard, not in the routes")
 }
 
+// TEST_SCENARIO: a Connection limited to one bucket reads its source from that bucket, but an S3 copy reads another: the request's path names the destination only. So the guard of a bucket-scoped Connection refuses a request that carries a copy source, and a Connection with no bucket keeps signing the whole host, copies included.
+func TestRenderEnvoyBootstrap_ABucketScopedSignerRefusesAServerSideCopy(t *testing.T) {
+	scoped := signingConnection("conn-scratch", "platform-conn-scratch")
+	scoped.PathPatterns = []string{"/scratch", "/scratch?*", "/scratch/*"}
+	wide := signingConnection("conn-wide", "platform-conn-wide")
+	chain := signingChain("s3.example.cloud", scoped, wide)
+	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{chain}, false)
+	require.NoError(t, err)
+	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
+
+	scopedScript := guardScriptOf(t, filters, scoped)
+	assert.Contains(t, scopedScript, `local COPY_SOURCE = "x-amz-copy-source"`)
+	assert.Contains(t, scopedScript, "The storage connection conn-scratch is limited to /scratch, /scratch?*, /scratch/* on s3.example.cloud")
+	assert.Contains(t, scopedScript, `  if COPY_BODY ~= "" and h:get(COPY_SOURCE) ~= nil then
+    rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, COPY_BODY)
+    return
+  end`)
+	assert.Less(t, strings.Index(scopedScript, "h:get(COPY_SOURCE)"), strings.Index(scopedScript, `h:get("x-amz-content-sha256")`),
+		"a copy is refused before the body's shape is looked at")
+
+	wideScript := guardScriptOf(t, filters, wide)
+	assert.Contains(t, wideScript, `local COPY_BODY = ""`, "no bucket, so a copy is signed like any other request on the host")
+}
+
 func TestBuildChainForwardRoutes_SignerBesideAHeaderInjectorLeavesTheInjectorPlain(t *testing.T) {
 	injector := connectionCredential("conn-key", "platform-conn-key", "Authorization", "s3.example.cloud")
 	c := connectionChain("s3.example.cloud", injector)

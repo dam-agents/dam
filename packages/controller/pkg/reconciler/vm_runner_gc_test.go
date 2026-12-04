@@ -1,9 +1,12 @@
-// TEST_OVERVIEW: the orphan sweep removes an owner's runner — its Deployment and its one claim, which holds every machine disk of that owner — once the owner has no vm agent and the runner holds no machine, and collects what a removal that failed after the Deployment left behind. An agent's reconcile builds the same runner from the same objects at the same time, so the two must never interleave: the sweep decides and deletes under the owner's lock, a reconcile that meets a runner still being removed waits instead of adopting a claim that is going away, a Deployment that changed since the sweep looked is kept, and neither the rollout sweep nor an unreachable runner can bring one back or keep one forever.
+// TEST_OVERVIEW: the orphan sweep removes an owner's runner — its Deployment and its one claim, which holds every machine disk of that owner — once the owner has no vm agent and the runner holds no machine, and collects what a removal that failed after the Deployment left behind. An agent's reconcile builds the same runner from the same objects at the same time, so the two must never interleave: the sweep decides and deletes under the owner's lock, a reconcile that meets a runner still being removed waits instead of adopting a claim that is going away, a Deployment that changed since the sweep looked is kept, and neither the rollout sweep nor an unreachable runner can bring one back or keep one forever. The sweep works on a few owners at once, so a runner that does not answer holds up its own owner and no other.
 package reconciler
 
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -755,4 +758,60 @@ func TestASweepThatCannotReadTheCacheCollectsNoMachine(t *testing.T) {
 	r.ReconcileOrphanMachines(ctx)
 
 	assert.Empty(t, node.deleted, "no machine goes on a List the cache could not second")
+}
+
+// TEST_SCENARIO: the sweep works on several owners' runners at once, so one runner that does not answer holds up its own owner and nobody else's. Each owner's machine read is held until all of them have arrived: a sweep that walked its owners one at a time never reaches the second, and one that read them at once collects every unused runner it reached.
+func TestTheSweepReadsItsOwnersRunnersAtOnce(t *testing.T) {
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+	leaveRunnerUnused(t, r, node)
+	owners := []string{testOwner}
+	for i := 1; i < sweepWorkers; i++ {
+		owner := fmt.Sprintf("other-owner-%d", i)
+		addRunner(t, r, owner)
+		owners = append(owners, owner)
+	}
+
+	arrived, release := make(chan struct{}, sweepWorkers), make(chan struct{})
+	read := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/machines" {
+			select {
+			case <-release:
+			default:
+				arrived <- struct{}{}
+				<-release
+			}
+		}
+		_, _ = w.Write([]byte("[]"))
+	}))
+	t.Cleanup(read.Close)
+	r.runnerEndpoint = func(string) string { return read.URL }
+	r.runnerMu.Lock()
+	r.runners = nil
+	r.runnerMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.ReconcileOrphanMachines(context.Background())
+	}()
+	held := 0
+	timeout := time.After(5 * time.Second)
+	for held < len(owners) {
+		select {
+		case <-arrived:
+			held++
+		case <-timeout:
+			close(release)
+			<-done
+			t.Fatalf("the sweep held %d of %d owners' runners at once: it walks its owners one at a time", held, len(owners))
+		}
+	}
+	close(release)
+	<-done
+
+	for _, owner := range owners {
+		assert.False(t, runnerDeploymentExists(t, r, owner), "the sweep left an unused runner of an owner it reached")
+	}
 }
