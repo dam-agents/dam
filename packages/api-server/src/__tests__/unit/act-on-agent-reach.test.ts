@@ -49,6 +49,7 @@ function contextOf(user: UserIdentity, services: object): ApiContext {
       self: () => ctx,
       agentOfTarget: resolveTarget,
       editorStanding: async () => null,
+      subAgentParent: async () => null,
       contextFor: (identity) => contextOf(identity, services),
     }),
   } as unknown as ApiContext;
@@ -148,7 +149,7 @@ describe("a key bound to some agents, on a procedure that acts on one agent", ()
     await expect(
       ctx.actOnAgent(
         { kind: "environment", environmentId: "env-other" },
-        "environments",
+        "environments:manage",
         { path: "environments.extend", mutation: true },
       ),
     ).resolves.toMatchObject({ ok: false, lacks: "agent" });
@@ -176,7 +177,7 @@ describe("a key bound to some agents, on a procedure that acts on one agent", ()
     const ctx = contextOf(key(["agent-a", "agent-b"]), services);
     const acting = await ctx.actOnAgent(
       { kind: "agent", agentId: "agent-a" },
-      "view",
+      "schedules:read",
       { path: "schedules.list", mutation: false },
     );
     if (acting.ok) bound.push(acting.ctx.user.agentIds);
@@ -190,7 +191,7 @@ describe("a key bound to some agents, on a procedure that acts on one agent", ()
     const ctx = contextOf(key("*"), services);
     const acting = await ctx.actOnAgent(
       { kind: "schedules", scheduleIds: ["sched-other"] },
-      "view",
+      "schedules:read",
       { path: "schedules.get", mutation: false },
     );
     expect(acting).toEqual({ ok: true, ctx });
@@ -202,7 +203,7 @@ describe("a key bound to some agents, on a procedure that acts on one agent", ()
     const ctx = contextOf(key(["agent-a", "agent-b"]), {});
     const acting = await ctx.actOnAgent(
       { kind: "schedules", scheduleIds: ["sched-mine", "sched-other"] },
-      "schedules",
+      "schedules:manage",
       { path: "schedules.clearSessionChoices", mutation: true },
     );
     expect(acting).toEqual({
@@ -213,7 +214,7 @@ describe("a key bound to some agents, on a procedure that acts on one agent", ()
     });
     const both = await ctx.actOnAgent(
       { kind: "schedules", scheduleIds: ["sched-mine", "sched-also-mine"] },
-      "schedules",
+      "schedules:manage",
       { path: "schedules.clearSessionChoices", mutation: true },
     );
     expect(both).toEqual({ ok: true, ctx });

@@ -41,6 +41,7 @@ async function startFixture(opts: {
       terms,
       user: FIXTURE_USER,
       actOnAgent: async () => ({ ok: true, ctx }),
+      acrossAgents: async () => ctx,
     } as Record<string, unknown>,
     {
       get(target, prop) {

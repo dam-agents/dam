@@ -1,0 +1,239 @@
+// TEST_OVERVIEW: A key that belongs to an Agent, on the API. What it may do is two lists of actions: on its own Agent and on the sub-agents that belong to it. A procedure that names an action answers the key by those lists and by which Agent the input names, and runs bound to that Agent. Every other procedure refuses the key, whatever scopes it carries. With what every Agent's key holds today, it reads its own Agent and nothing else.
+import { describe, expect, it } from "vitest";
+import {
+  AGENT_KEY_ACTIONS,
+  type AgentKeyActions,
+  type ApiContext,
+  type UserIdentity,
+} from "api-server-api";
+import { appRouter } from "api-server-api/router";
+import { AGENT_KEY_NOT_HERE, markTermsProven } from "api-server-api/trpc";
+import { TRPCError } from "@trpc/server";
+
+import {
+  createAcrossAgents,
+  createActOnAgent,
+} from "../../apps/api-server/trpc/act-on-agent.js";
+import { createAgentTargetResolver } from "../../apps/api-server/trpc/agent-target.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the caller the door makes of the key of agent-a, as `verifyApiKey` builds it, holding the given lists. */
+const keyOfAgentA = (agentActions: AgentKeyActions): UserIdentity => ({
+  sub: "owner-1",
+  preferredUsername: "owner-1",
+  scopes: ["agents:read"],
+  agentIds: ["agent-a"],
+  keyId: "key-agent-a",
+  actingAgent: "agent-a",
+  agentActions,
+});
+
+const SCHEDULES: Record<string, string> = {
+  "sched-own": "agent-a",
+  "sched-of-sub": "sub-1",
+  "sched-other": "agent-z",
+};
+
+const resolveTarget = createAgentTargetResolver({
+  schedules: {
+    getById: async (id) =>
+      SCHEDULES[id] === undefined ? null : { agentId: SCHEDULES[id] },
+  },
+  egressRules: { getById: async () => null },
+  environments: { get: async () => null },
+  approvals: { getPending: async () => null },
+});
+
+const subAgentParent = async (agentId: string) =>
+  agentId === "sub-1" ? "agent-a" : agentId === "sub-of-z" ? "agent-z" : null;
+
+const reached = new Error("the service was reached");
+
+const SERVICES = [
+  "agents",
+  "invocationsQuery",
+  "schedules",
+  "egressRules",
+  "connections",
+  "apiKeys",
+  "terms",
+  "usage",
+] as const;
+
+function contextOf(user: UserIdentity, seen: UserIdentity[]): ApiContext {
+  const service: unknown = new Proxy(() => undefined, {
+    get: () => service,
+    apply: () => {
+      seen.push(user);
+      throw reached;
+    },
+  });
+  const ctx = {
+    ...Object.fromEntries(SERVICES.map((name) => [name, service])),
+    user,
+    actOnAgent: createActOnAgent({
+      user,
+      self: () => ctx,
+      agentOfTarget: resolveTarget,
+      editorStanding: async () => null,
+      subAgentParent,
+      contextFor: (identity) => contextOf(identity, seen),
+    }),
+    acrossAgents: createAcrossAgents({
+      user,
+      self: () => ctx,
+      contextFor: (identity) => contextOf(identity, seen),
+      subAgentsOf: async (agentId) => (agentId === "agent-a" ? ["sub-1"] : []),
+    }),
+  } as unknown as ApiContext;
+  markTermsProven(ctx);
+  return ctx;
+}
+
+async function call(user: UserIdentity, path: string, input?: unknown) {
+  const seen: UserIdentity[] = [];
+  const fn = path
+    .split(".")
+    .reduce<unknown>(
+      (at, key) => (at as Record<string, unknown>)[key],
+      appRouter.createCaller(contextOf(user, seen)),
+    ) as (input?: unknown) => Promise<unknown>;
+  try {
+    await fn(input);
+    return { refused: null, boundTo: seen.map((u) => u.agentIds) };
+  } catch (e) {
+    if (e instanceof TRPCError && e.code === "FORBIDDEN")
+      return { refused: e.message, boundTo: seen.map((u) => u.agentIds) };
+    if (e instanceof TRPCError && e.cause === reached)
+      return { refused: null, boundTo: seen.map((u) => u.agentIds) };
+    throw e;
+  }
+}
+
+const CRON = {
+  name: "nightly",
+  cron: "0 3 * * *",
+  task: "tidy up",
+  sessionMode: "fresh",
+};
+
+describe("the key every Agent holds today", () => {
+  const key = keyOfAgentA(AGENT_KEY_ACTIONS);
+
+  // TEST_SCENARIO: the key reads its own Agent: the procedure runs, bound to that one Agent.
+  it("reads its own Agent", async () => {
+    expect(await call(key, "agents.get", { id: "agent-a" })).toEqual({
+      refused: null,
+      boundTo: [["agent-a"]],
+    });
+  });
+
+  // TEST_SCENARIO: the list of Agents runs bound to the key's own Agent, so the service lists that Agent alone.
+  it("lists its own Agent alone", async () => {
+    const { refused, boundTo } = await call(key, "agents.list");
+    expect(refused).toBeNull();
+    expect(boundTo[0]).toEqual(["agent-a"]);
+  });
+
+  // TEST_SCENARIO: another Agent of the same owner, and a sub-agent while the key holds nothing on sub-agents, are refused before the procedure runs.
+  it.each([
+    [
+      "agent-z",
+      "This agent's key acts on its own agent and its sub-agents, not on agent agent-z.",
+    ],
+    ["sub-1", "This agent's key does not hold agent:read there."],
+  ])("is refused reading %s", async (id, message) => {
+    expect(await call(key, "agents.get", { id })).toEqual({
+      refused: message,
+      boundTo: [],
+    });
+  });
+
+  // TEST_SCENARIO: an action the key does not hold is refused on its own Agent too, before the input is read: its schedules, its Egress Rules, a change and a delete.
+  it.each([
+    ["schedules.list", { agentId: "agent-a" }, "schedules:read"],
+    ["egressRules.listForAgent", { agentId: "agent-a" }, "egressRules:read"],
+    ["agents.update", { id: "agent-a", description: "x" }, "settings:manage"],
+    ["agents.delete", { id: "agent-a" }, "agent:delete"],
+    ["schedules.delete", { id: "sched-own" }, "schedules:manage"],
+  ])("is refused %s on its own Agent", async (path, input, action) => {
+    expect(await call(key, path, input)).toEqual({
+      refused: `This agent's key does not hold ${action}.`,
+      boundTo: [],
+    });
+  });
+
+  // TEST_SCENARIO: a procedure that names no action refuses the key whatever scope it carries: making an Agent or a key, the owner's connections and schedules, the Terms of Use and the usage note.
+  it.each([
+    ["agents.create", { name: "minion" }],
+    ["apiKeys.create", { name: "k", scopes: ["agents:read"] }],
+    ["connections.list", undefined],
+    ["schedules.listForOwner", undefined],
+    ["terms.accept", { version: "v1" }],
+    ["terms.current", undefined],
+    ["usage.entryPointChosen", { choice: "chat" }],
+  ])("is refused %s", async (path, input) => {
+    expect(await call(key, path, input)).toEqual({
+      refused: AGENT_KEY_NOT_HERE,
+      boundTo: [],
+    });
+  });
+});
+
+describe("a key that holds actions on its Agent and on its sub-agents", () => {
+  const key = keyOfAgentA({
+    itself: ["agent:read", "schedules:manage"],
+    subAgents: ["agent:read", "schedules:read"],
+  });
+
+  // TEST_SCENARIO: managing a thing gives reading it: the key lists the schedules of its own Agent, and makes one there.
+  it("reads and manages the schedules of its own Agent", async () => {
+    expect(await call(key, "schedules.list", { agentId: "agent-a" })).toEqual({
+      refused: null,
+      boundTo: [["agent-a"]],
+    });
+    expect(
+      await call(key, "schedules.createCron", { ...CRON, agentId: "agent-a" }),
+    ).toEqual({ refused: null, boundTo: [["agent-a"]] });
+  });
+
+  // TEST_SCENARIO: on a sub-agent that belongs to its Agent the key does what the second list holds, bound to that sub-agent alone, also where the input names only a schedule of it.
+  it("reads a sub-agent and its schedules, bound to the sub-agent", async () => {
+    expect(await call(key, "agents.get", { id: "sub-1" })).toEqual({
+      refused: null,
+      boundTo: [["sub-1"]],
+    });
+    expect(await call(key, "schedules.get", { id: "sched-of-sub" })).toEqual({
+      refused: null,
+      boundTo: [["sub-1"]],
+    });
+  });
+
+  // TEST_SCENARIO: the list for sub-agents holds reading schedules, not managing them, so a change of a sub-agent's schedule is refused though the key manages its own.
+  it("is refused managing a schedule of a sub-agent", async () => {
+    expect(await call(key, "schedules.delete", { id: "sched-of-sub" })).toEqual(
+      {
+        refused: "This agent's key does not hold schedules:manage there.",
+        boundTo: [],
+      },
+    );
+  });
+
+  // TEST_SCENARIO: an Agent that is neither the key's own nor a sub-agent of it is refused, also a sub-agent of another Agent and a schedule of another Agent.
+  it.each([
+    ["agents.get", { id: "agent-z" }, "agent-z"],
+    ["agents.get", { id: "sub-of-z" }, "sub-of-z"],
+    ["schedules.get", { id: "sched-other" }, "agent-z"],
+  ])("is refused %s of another Agent", async (path, input, agentId) => {
+    expect(await call(key, path, input)).toEqual({
+      refused: `This agent's key acts on its own agent and its sub-agents, not on agent ${agentId}.`,
+      boundTo: [],
+    });
+  });
+
+  // TEST_SCENARIO: a read across Agents runs bound to the Agents the key holds the action on: its own and its sub-agents.
+  it("lists its own Agent and its sub-agents", async () => {
+    const { refused, boundTo } = await call(key, "agents.list");
+    expect(refused).toBeNull();
+    expect(boundTo[0]).toEqual(["agent-a", "sub-1"]);
+  });
+});

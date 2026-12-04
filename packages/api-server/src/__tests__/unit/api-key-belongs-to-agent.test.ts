@@ -6,7 +6,7 @@ vi.mock("jose", () => ({
   jwtVerify: vi.fn(),
 }));
 
-import type { Scope } from "api-server-api";
+import { AGENT_KEY_ACTIONS, type Scope } from "api-server-api";
 import {
   createAuth,
   logWsAttach,
@@ -59,7 +59,7 @@ const keyRow = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
 });
 
 describe("a call made with a key that belongs to an Agent", () => {
-  // TEST_SCENARIO: the login turns the key into a caller that is the Agent. It keeps the key's id, scopes and binding, so everything that limits a key still applies, and it names the Agent as the one acting.
+  // TEST_SCENARIO: the login turns the key into a caller that is the Agent. It keeps the key's id, scopes and binding, so everything that limits a key still applies, names the Agent as the one acting, and carries the actions an Agent's key holds.
   it("makes the Agent the caller", async () => {
     const { user } = await login(keyRow()).verify("pk_token");
     expect(user).toEqual({
@@ -69,6 +69,7 @@ describe("a call made with a key that belongs to an Agent", () => {
       agentIds: [AGENT],
       keyId: "key-1",
       actingAgent: AGENT,
+      agentActions: AGENT_KEY_ACTIONS,
     });
   });
 

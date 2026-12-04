@@ -1,8 +1,14 @@
-// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and a procedure's gate is the one that admits exactly the principals the procedure admits. A procedure that acts on one agent also names the action it needs there, which is read from its declaration. A file names both for each procedure, so a change to who may call what shows as a changed line.
+// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and a procedure's gate is the one that admits exactly the principals the procedure admits. A procedure that acts on one agent also names the action it needs there, which is read from its declaration. A file names both for each procedure, so a change to who may call what shows as a changed line. A key that belongs to an agent is answered by the actions it holds and never by its scopes: it is let through by the procedures that name an action it holds, and by no other.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import type { ApiContext } from "api-server-api";
+import {
+  ACTIONS_ON_AGENT,
+  AGENT_KEY_ACTIONS,
+  type ActionOnAgent,
+  type AgentKeyActions,
+  type ApiContext,
+} from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import { TRPCError } from "@trpc/server";
@@ -116,12 +122,33 @@ async function gateOf(path: string): Promise<string> {
 
 const PROCEDURES = appRouter._def.procedures as unknown as Record<
   string,
-  { _def: { meta?: { needs?: string } } }
+  {
+    _def: {
+      meta?: { needs?: ActionOnAgent; everyAgent?: true; across?: true };
+    };
+  }
 >;
 
 function actionOf(path: string): string {
-  const needs = PROCEDURES[path]!._def.meta?.needs;
-  return needs === undefined ? "" : `; ${needs} on one agent`;
+  const meta = PROCEDURES[path]!._def.meta;
+  if (meta?.needs === undefined) return "";
+  return `; ${meta.needs} ${meta.across ? "across agents" : "on one agent"}`;
+}
+
+const agentKey = (agentActions: AgentKeyActions): User => ({
+  sub: "owner-1",
+  preferredUsername: "owner-1",
+  scopes: SCOPES,
+  agentIds: ["agent-a"],
+  keyId: "key-agent-a",
+  actingAgent: "agent-a",
+  agentActions,
+});
+
+async function letThrough(user: User): Promise<string[]> {
+  const paths = Object.keys(PROCEDURES).sort();
+  const row = await Promise.all(paths.map((path) => admits(path, user)));
+  return paths.filter((_, i) => row[i]);
 }
 
 const RECORD = fileURLToPath(
@@ -138,5 +165,36 @@ describe("the gate of every procedure", () => {
     if (process.env.RECORD_PROCEDURE_ACCESS === "1")
       writeFileSync(RECORD, `${JSON.stringify(found, null, 2)}\n`);
     expect(found).toEqual(JSON.parse(readFileSync(RECORD, "utf8")));
+  });
+});
+
+describe("a key that belongs to an agent", () => {
+  // TEST_SCENARIO: the key carries every scope a key can, and holds every action on its own Agent. Its scopes open nothing: it is let through by exactly the procedures that name an action, and by none that reads across the owner's Agents. The label a procedure carries for the record is therefore what the procedure enforces.
+  it("is let through by the procedures that name an action, and by no other", async () => {
+    const everyAction = Object.keys(ACTIONS_ON_AGENT) as ActionOnAgent[];
+    const named = Object.keys(PROCEDURES)
+      .sort()
+      .filter((path) => {
+        const meta = PROCEDURES[path]!._def.meta;
+        return meta?.needs !== undefined && meta.everyAgent !== true;
+      });
+    expect(named.length).toBeGreaterThan(100);
+    expect(
+      await letThrough(agentKey({ itself: everyAction, subAgents: [] })),
+    ).toEqual(named);
+    expect(
+      await letThrough(agentKey({ itself: [], subAgents: everyAction })),
+    ).toEqual(named);
+  });
+
+  // TEST_SCENARIO: with the two lists every Agent's key holds today, the key is let through by the read of one Agent and the list of Agents, and by nothing else on the whole API. A key that holds no action is let through by nothing.
+  it("is let through today by the read of an agent and the list of agents alone", async () => {
+    expect(await letThrough(agentKey(AGENT_KEY_ACTIONS))).toEqual([
+      "agents.get",
+      "agents.list",
+    ]);
+    expect(await letThrough(agentKey({ itself: [], subAgents: [] }))).toEqual(
+      [],
+    );
   });
 });
