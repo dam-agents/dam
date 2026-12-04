@@ -185,6 +185,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	delete(dep.Annotations, annRunnerStalled)
 	delete(dep.Annotations, annRunnerBusy)
 	delete(dep.Annotations, annRunnerCacheDown)
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	for _, ann := range []string{annRunnerRelease, annRunnerReleaseNamedAt, annRunnerHandoffAt, annRunnerHandoffAwaiting, annRunnerHandoffStalled} {
 		delete(dep.Annotations, ann)
 	}
@@ -230,6 +231,7 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 	for k, v := range existing.Annotations {
 		dep.Annotations[k] = v
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	for _, ann := range []string{annRunnerAwaiting, annRunnerStalled, annRunnerBusy, annRunnerCacheDown, annRunnerRelease, annRunnerReleaseNamedAt, annRunnerHandoffAt, annRunnerHandoffAwaiting, annRunnerHandoffStalled, annRunnerRolledAt, annRunnerScaledDownAt} {
 		delete(dep.Annotations, ann)
 	}

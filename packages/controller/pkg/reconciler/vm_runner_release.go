@@ -38,6 +38,9 @@ const (
 	// UNIT_BOUNDARY_DESCRIPTION: a release the node's stager has not staged yet is no fault of the release, and a chart upgrade stages it on every node at once, each after its own image pull. While the runner reports it not staged, the hand-off's start moves up to now, at most this often, so the settle timeout counts from about when the release reached the node rather than from when it was named. A stager that never stages it keeps the hand-off waiting, and its place, without a stall.
 	runnerHandoffUnstagedRestart = time.Minute
 
+	// UNIT_BOUNDARY_DESCRIPTION: the line a hand-off logs once its wait for the node's stager outlasts the settle timeout, so a test reads the report from the controller's own log rather than trusting a return value.
+	runnerStagerWaitingMessage = "vm runner: the runner reports the release unstaged past the settle timeout; this hand-off keeps its place in the roll"
+
 	// UNIT_BOUNDARY_DESCRIPTION: the message a hand-off logs when the roll has no free place for its owner, so a test reads the give-up from the controller's own log rather than trusting that no owner went missing.
 	handoffWaitsForPlace = "vm runner: a new release is waiting for other runners to finish rolling or handing off"
 
@@ -88,6 +91,7 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	now := time.Now().UTC().Format(time.RFC3339)
 	delete(dep.Annotations, annRunnerHandoffStalled)
 	delete(dep.Annotations, annRunnerHandoffAwaiting)
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	dep.Annotations[annRunnerRelease] = release
 	dep.Annotations[annRunnerReleaseNamedAt] = now
 	dep.Annotations[annRunnerHandoffAt] = now
@@ -151,7 +155,10 @@ func (r *AgentReconciler) settleRunnerHandoff(ctx context.Context, owner string,
 	if err != nil || dep.Annotations[annRunnerHandoffStalled] != "" {
 		return
 	}
-	settled, unstaged, trouble := r.runnerHandoffSettled(ctx, owner, dep, started)
+	settled, unstaged, trouble, unstagedMessage := r.runnerHandoffSettled(ctx, owner, dep, started)
+	if unstaged {
+		r.noteRunnerHandoffUnstaged(ctx, dep, unstagedMessage)
+	}
 	if unstaged && time.Since(started) > runnerHandoffUnstagedRestart {
 		slog.Warn("vm runner: the release is not staged on the runner's node yet; the hand-off waits for the stager", "owner", owner, "release", dep.Annotations[annRunnerRelease], "handoffAt", dep.Annotations[annRunnerHandoffAt])
 		dep.Annotations[annRunnerHandoffAt] = time.Now().UTC().Format(time.RFC3339)
@@ -170,6 +177,7 @@ func (r *AgentReconciler) settleRunnerHandoff(ctx context.Context, owner string,
 			return
 		}
 		*dep = *cleared
+		r.forgetRunnerHandoffUnstaged(dep.Name)
 		r.resetRunnerRollView()
 		return
 	}
@@ -179,6 +187,42 @@ func (r *AgentReconciler) settleRunnerHandoff(ctx context.Context, owner string,
 	if trouble != "" {
 		r.stallRunnerHandoff(ctx, dep, trouble)
 	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the wait one runner's hand-off has served for its node's stager, held in the reconciler's memory rather than on the Deployment: a node-local stager is no fault of the release, so the wait is neither a stall nor a reason to let the release past this runner, and nothing new is written to a runner the controller is only watching. `since` is the first sighting and `reported` says the wait was already said aloud, which is once per hand-off.
+type runnerStagerWait struct {
+	since    time.Time
+	reported bool
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: dates a hand-off's wait for its node's stager the first time the runner reports the release unstaged, and says so once the wait outlasts one settle timeout: one warning line naming the runner and the release with the runner's own words, and one count. KNOWN CEILING: the wait lives in this controller's memory alone, so a restart forgets it and a node that still has not staged the release is said again after another settle timeout, and an install of many such nodes is one line per node per timeout. The line names the runner, so an operator reads which node it runs on from that runner's pod.
+func (r *AgentReconciler) noteRunnerHandoffUnstaged(ctx context.Context, dep *appsv1.Deployment, message string) {
+	_, timeout := runnerRolloutLimits(r.config.VM.Runner)
+	r.runnerStagerMu.Lock()
+	defer r.runnerStagerMu.Unlock()
+	wait, waiting := r.runnerStagerWaits[dep.Name]
+	if !waiting {
+		if r.runnerStagerWaits == nil {
+			r.runnerStagerWaits = map[string]runnerStagerWait{}
+		}
+		r.runnerStagerWaits[dep.Name] = runnerStagerWait{since: time.Now()}
+		return
+	}
+	if wait.reported || time.Since(wait.since) <= timeout {
+		return
+	}
+	wait.reported = true
+	r.runnerStagerWaits[dep.Name] = wait
+	held := time.Since(wait.since)
+	slog.Warn(runnerStagerWaitingMessage, "owner", dep.Labels[envoyOwnerLabel], "runner", dep.Name, "release", dep.Annotations[annRunnerRelease], "waiting", held.Truncate(time.Minute), "unstaged", message)
+	telemetry.RunnerHandoffUnstaged(ctx)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: forgets a runner's wait for its node's stager, so the next hand-off on that runner is dated from its own first sighting and says so once: it is called wherever the hand-off ends (a settle, a stall, a new release named to the runner) and wherever the runner starts afresh (a pod roll, a wake from zero, the runner's own deletion).
+func (r *AgentReconciler) forgetRunnerHandoffUnstaged(name string) {
+	r.runnerStagerMu.Lock()
+	defer r.runnerStagerMu.Unlock()
+	delete(r.runnerStagerWaits, name)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner with no ready machine has no agent reconcile to settle their hand-off, so it would hold its place until the next sweep, ten minutes on, and a release would reach one such owner per sweep. The sweep instead waits here, on its turn for the owner, until the runner has taken the release, the hand-off stalls, or one settle timeout has passed, which a hand-off waiting for its release to be staged outlasts; the next sweep follows that one again. The sweep runs as many such turns at once as the roll is wide, so the hand-offs it waits on are exactly the ones holding a place. A hand-off with ready machines is left to the owner's agents. The Deployment is read from the cache, which every hand-off write updates, so a poll costs the API server no read of it.
@@ -206,29 +250,30 @@ func (r *AgentReconciler) followIdleRunnerHandoff(ctx context.Context, owner str
 	}
 }
 
-func (r *AgentReconciler) runnerHandoffSettled(ctx context.Context, owner string, dep *appsv1.Deployment, started time.Time) (settled, unstaged bool, trouble string) {
+// UNIT_BOUNDARY_DESCRIPTION: what the runner says about the release the hand-off named; `message` is the runner's own words when it holds the release unstaged, which the report of a long wait for the stager quotes.
+func (r *AgentReconciler) runnerHandoffSettled(ctx context.Context, owner string, dep *appsv1.Deployment, started time.Time) (settled, unstaged bool, trouble, message string) {
 	want, awaiting := dep.Annotations[annRunnerRelease], dep.Annotations[annRunnerHandoffAwaiting]
 	client, err := r.runnerFor(ctx, owner)
 	if err != nil {
-		return false, false, ""
+		return false, false, "", ""
 	}
 	release, err := client.Release(ctx)
 	switch {
 	case err != nil:
-		return false, false, ""
+		return false, false, "", ""
 	case release.Target == want && release.Held == vmrunner.HeldFailed:
-		return false, false, "the runner holds the release as failed and went back to " + release.Running
+		return false, false, "the runner holds the release as failed and went back to " + release.Running, ""
 	case release.Target == want && (release.Held == vmrunner.HeldRuntime || release.Held == vmrunner.HeldReboot):
-		return true, false, ""
+		return true, false, "", ""
 	case release.Target == want && release.Held == vmrunner.HeldUnstaged:
-		return false, true, ""
+		return false, true, "", release.Message
 	case release.Running != want && release.Target != want:
 		if err := client.NameRelease(ctx, want); err != nil {
 			slog.Warn("vm runner: naming the release to the runner again failed", "owner", owner, "error", err)
 		}
-		return false, false, ""
+		return false, false, "", ""
 	case release.Running != want, awaiting != "" && time.Since(started) < runnerHandoffObserve:
-		return false, false, ""
+		return false, false, "", ""
 	}
 	for _, id := range strings.Split(awaiting, ",") {
 		if id == "" {
@@ -240,12 +285,13 @@ func (r *AgentReconciler) runnerHandoffSettled(ctx context.Context, owner string
 		if _, err := r.backend.Get(ctx, id); k8serrors.IsNotFound(err) {
 			continue
 		}
-		return false, false, ""
+		return false, false, "", ""
 	}
-	return true, false, ""
+	return true, false, "", ""
 }
 
 func (r *AgentReconciler) stallRunnerHandoff(ctx context.Context, dep *appsv1.Deployment, trouble string) {
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	slog.Error("vm runner: the hand-off to a new release is in trouble; the release is halted until a newer one is configured or the stall annotation is removed from the runner's Deployment",
 		"owner", dep.Labels[envoyOwnerLabel], "release", dep.Annotations[annRunnerRelease], "handoffAt", dep.Annotations[annRunnerHandoffAt], "trouble", trouble, "annotation", annRunnerHandoffStalled)
 	telemetry.RunnerHandoffStalled(ctx)

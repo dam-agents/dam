@@ -1031,6 +1031,51 @@ func TestAHandOffWaitingForItsReleaseToBeStagedDoesNotStall(t *testing.T) {
 	assert.Equal(t, runnerV2, namedRelease(t, r, "owner-b"))
 }
 
+// TEST_SCENARIO: a chart upgrade names the release before every node's stager has staged it. A wait that outlasts the settle timeout is said once in the controller's log, quoting the runner, and counted; nothing about it is written on the runner, so its Deployment takes exactly the writes the controller made before this change; and a hand-off that settles forgets the wait, so the next one on that runner is said once again.
+func TestAHandOffWaitingForItsStagerIsLoggedOnce(t *testing.T) {
+	captured := captureLog(t)
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	for _, owner := range []string{"owner-a", "owner-b"} {
+		createRolloutRunner(t, r, owner)
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
+	}
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged, Message: "the release of quay.io/dam-agents/vm-runner:2 is not staged on this node yet"}
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Empty(t, captured.lines(runnerStagerWaitingMessage), "a wait within the settle timeout is not said")
+
+	r.runnerStagerMu.Lock()
+	wait := r.runnerStagerWaits[r.runnerName("owner-a")]
+	wait.since = time.Now().Add(-defaultRunnerSettleTimeout - time.Minute)
+	r.runnerStagerWaits[r.runnerName("owner-a")] = wait
+	r.runnerStagerMu.Unlock()
+	for range 2 {
+		require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	}
+	lines := captured.lines(runnerStagerWaitingMessage)
+	require.Len(t, lines, 1, "the wait is said once, not on every pass")
+	assert.Contains(t, lines[0], "not staged on this node yet", "the line quotes what the runner said about the release")
+
+	annotations := runnerAnnotations(t, r, "owner-a")
+	keys := make([]string, 0, len(annotations))
+	for key := range annotations {
+		keys = append(keys, key)
+	}
+	assert.ElementsMatch(t, []string{annRunnerRelease, annRunnerReleaseNamedAt, annRunnerHandoffAt, annRunnerTemplate}, keys, "the runner takes exactly the writes it took before")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "a reported wait keeps its place in the roll")
+
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV2, Target: runnerV2}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.runnerStagerMu.Lock()
+	_, waiting := r.runnerStagerWaits[r.runnerName("owner-a")]
+	r.runnerStagerMu.Unlock()
+	assert.False(t, waiting, "a settled hand-off forgets its wait")
+}
+
 func runnerAnnotations(t *testing.T, r *AgentReconciler, owner string) map[string]string {
 	t.Helper()
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(owner), metav1.GetOptions{})
