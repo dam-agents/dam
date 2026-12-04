@@ -874,7 +874,7 @@ func (r *AgentReconciler) podCurrentAndReady(ctx context.Context, ssName string)
 		return false
 	}
 	pod, _ := r.readPod(ctx, ssName)
-	if pod == nil {
+	if pod == nil || pod.DeletionTimestamp != nil {
 		return false
 	}
 	return isPodReady(*pod) &&

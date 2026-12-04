@@ -162,6 +162,9 @@ func podAtRev(name, rev string, ready bool) *corev1.Pod {
 }
 
 func TestPodCurrentAndReady(t *testing.T) {
+	deleting := podAtRev("x-0", "r1", true)
+	deleting.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+
 	cases := []struct {
 		name string
 		ss   *appsv1.StatefulSet
@@ -172,6 +175,7 @@ func TestPodCurrentAndReady(t *testing.T) {
 		{"pod on a superseded revision (mid-rollout)", rolloutSS("x", 1, 1, "r2"), podAtRev("x-0", "r1", true), false},
 		{"latest template not yet observed", rolloutSS("x", 2, 1, "r1"), podAtRev("x-0", "r1", true), false},
 		{"pod current but not ready", rolloutSS("x", 1, 1, "r1"), podAtRev("x-0", "r1", false), false},
+		{"pod being deleted", rolloutSS("x", 1, 1, "r1"), deleting, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
