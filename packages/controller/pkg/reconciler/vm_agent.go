@@ -113,8 +113,9 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 			return nil
 		},
 		func() error {
-			pullAuths, pullErr = pullauth.Resolve(ctx, r.client.CoreV1().Secrets(r.config.Namespace),
-				append([]string{spec.ImagePullSecretRef}, r.config.AgentBase.ImagePullSecrets...))
+			pullAuths, pullErr = pullauth.Resolve(ctx, r.client.CoreV1().Secrets(r.config.Namespace), spec.ImagePullSecretRef,
+				func(sec *corev1.Secret) bool { return pullSecretUsableBy(sec, owner) },
+				r.config.AgentBase.ImagePullSecrets)
 			return nil
 		},
 	)
