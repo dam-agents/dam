@@ -467,9 +467,10 @@ export function createOutboxRepo(db: Db): OutboxRepo {
       const out = new Map<string, WorkspaceFailure[]>();
       if (agentIds.length === 0) return out;
       const rows = (await db
-        .select({
+        .selectDistinctOn([runtimeEvents.agentId, runtimeEvents.kind], {
           agentId: runtimeEvents.agentId,
           kind: runtimeEvents.kind,
+          version: runtimeEvents.version,
           error: runtimeEvents.error,
           dispatchedAt: runtimeEvents.dispatchedAt,
           attempts: runtimeEvents.attempts,
@@ -481,18 +482,22 @@ export function createOutboxRepo(db: Db): OutboxRepo {
             inArray(runtimeEvents.kind, [...workspaceMutationEventKinds]),
           ),
         )
-        .orderBy(desc(runtimeEvents.version))) as {
+        .orderBy(
+          runtimeEvents.agentId,
+          runtimeEvents.kind,
+          desc(runtimeEvents.version),
+        )) as {
         agentId: string;
         kind: WorkspaceMutationKind;
+        version: number;
         error: string | null;
         dispatchedAt: Date | null;
         attempts: number;
       }[];
-      const seen = new Set<string>();
+      /* UNIT_BOUNDARY_DESCRIPTION: DISTINCT ON orders the result by the Agent and
+       * the kind it picked, and a notice lists an Agent's failures newest first. */
+      rows.sort((a, b) => b.version - a.version);
       for (const r of rows) {
-        const key = `${r.agentId}/${r.kind}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
         if (r.error === null) continue;
         const list = out.get(r.agentId) ?? [];
         list.push({
