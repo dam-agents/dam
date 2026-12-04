@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.

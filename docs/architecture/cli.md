@@ -1,6 +1,6 @@
 # CLI
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 The `dam` CLI is the command-line client of a DAM install.
 Users install it from npm on their own machine and point it at an install, and every Agent's image carries the same client for the install it runs on.
