@@ -226,9 +226,21 @@ export type AuthDenialKind =
   | "forbidden"
   | "agent-key";
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent and the address it called is not one an Agent's key may call. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
 export const AGENT_KEY_REFUSAL =
-  "This key belongs to an agent, and an agent's own key allows no call to the platform.";
+  "This key belongs to an agent, and an agent's own key calls only the platform's API and the agents it may reach, not this address.";
+
+const AGENT_KEY_PATHS = [
+  /^\/api\/trpc\//,
+  /^\/api\/agents\/[^/]+\/(trpc\/|files\/upload$|import$)/,
+];
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a site answers an Agent's own key by rule. The API's procedures each declare their rule, and the sockets and routes to one Agent ask whether the key operates that Agent; every socket is one of those two. Any other address, such as a sign-in flow, an upload of the owner's or a report, decides by its owner alone, so an Agent's key is refused there. */
+export function answersAgentKeys(site: AuthSite): boolean {
+  return (
+    site.edge === "ws" || AGENT_KEY_PATHS.some((path) => path.test(site.target))
+  );
+}
 
 export type AuthenticateResult =
   | { ok: true; principal: VerifiedPrincipal }
@@ -330,7 +342,7 @@ const DENIAL_LOG: Record<
     wsEvent: "ws.authz_deny",
     category: "authz",
     actorKind: "agent",
-    reason: "agent-key-allows-nothing",
+    reason: "agent-key-not-here",
     wsFields: { decision: "deny" },
   },
 };
@@ -419,8 +431,8 @@ export async function authenticatePrincipal(
     return { ok: false, kind: "unauthorized" };
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a key that belongs to an Agent is refused here, at the one door every request and every socket passes, whatever it asks for. An Agent holds the platform Connection as itself, and its own key allows nothing. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes. */
-  if (principal.user.actingAgent !== undefined) {
+  /* UNIT_BOUNDARY_DESCRIPTION: a key that belongs to an Agent passes this door, which every request and every socket passes, only to a site that answers it by rule; what it may do there is its access entries. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes everywhere. */
+  if (principal.user.actingAgent !== undefined && !answersAgentKeys(site)) {
     logDenial(site, "agent-key", { actor: principal.user.actingAgent });
     return { ok: false, kind: "agent-key" };
   }

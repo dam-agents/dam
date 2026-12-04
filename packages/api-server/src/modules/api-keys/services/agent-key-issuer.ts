@@ -23,9 +23,9 @@ export interface IssuedAgentKey {
  * Connection needs its derived credential; nothing a person or a key can call
  * reaches it, so no key is ever made on an Agent's behalf by hand. Its access
  * entries are the only ones the platform writes: one entry, which reads its
- * Agent. The admission of every request still refuses a key that belongs to
- * an Agent, so the entry opens nothing until that refusal gives way to the
- * access rules (#7126).
+ * Agent. The door lets such a key through only to the API and to the routes
+ * of one Agent, where the procedures' declared rules and the check that the
+ * key operates the Agent answer it from these entries.
  */
 export function createAgentKeyIssuer(deps: {
   insert: (row: NewApiKey) => Promise<ApiKeyRow>;

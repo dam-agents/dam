@@ -209,25 +209,75 @@ describe("auth middleware audit", () => {
     expect(rec.reason).toBe("revoked");
   });
 
-  // TEST_SCENARIO: a live key that belongs to an Agent calls the API. It is refused at the door with 403, whatever it asks for, the answer says why in words the CLI prints, the request goes no further, and the record names the Agent.
-  it("refuses a key that belongs to an Agent, and names the Agent in the record", async () => {
-    const cap = capture();
-    const { c, responses } = fakeCtx({ authorization: "Bearer pk_agent" });
-    const reached: string[] = [];
-    await keyMiddleware({ agentId: "agent-1" })(
-      c as any,
-      (async () => reached.push("handler")) as any,
+  // TEST_SCENARIO: a live key that belongs to an Agent calls an address that decides by its owner alone, such as an upload of the owner's. It is refused at the door with 403, the answer says why in words the CLI prints, the request goes no further, and the record names the Agent.
+  it.each(["/api/artifact-library/upload", "/api/oauth/start", "/api/usage"])(
+    "refuses a key that belongs to an Agent at %s, and names the Agent in the record",
+    async (path) => {
+      const cap = capture();
+      const { c, responses } = fakeCtx(
+        { authorization: "Bearer pk_agent" },
+        path,
+      );
+      const reached: string[] = [];
+      await keyMiddleware({ agentId: "agent-1" })(
+        c as any,
+        (async () => reached.push("handler")) as any,
+      );
+      expect(responses[0]).toEqual({
+        status: 403,
+        body: { error: "forbidden", message: AGENT_KEY_REFUSAL },
+      });
+      expect(reached).toEqual([]);
+      const rec = cap.records().find((r) => r.msg === "authz.deny")!;
+      expect(rec.actor).toBe("agent-1");
+      expect(rec.actorKind).toBe("agent");
+      expect(rec.reason).toBe("agent-key-not-here");
+    },
+  );
+
+  // TEST_SCENARIO: the same key calls the API, or a route to one Agent. The door lets it through, as the Agent: the procedure's declared rule, or the route's check that the key operates that Agent, decides what it may do.
+  it.each([
+    "/api/trpc/agents.list",
+    "/api/trpc/agents.get,schedules.list",
+    "/api/agents/agent-1/trpc/files.list",
+    "/api/agents/agent-1/files/upload",
+    "/api/agents/agent-1/import",
+  ])("lets a key that belongs to an Agent through at %s", async (path) => {
+    const { c, responses } = fakeCtx(
+      { authorization: "Bearer pk_agent" },
+      path,
     );
-    expect(responses[0]).toEqual({
-      status: 403,
-      body: { error: "forbidden", message: AGENT_KEY_REFUSAL },
-    });
-    expect(reached).toEqual([]);
-    const rec = cap.records().find((r) => r.msg === "authz.deny")!;
-    expect(rec.actor).toBe("agent-1");
-    expect(rec.actorKind).toBe("agent");
-    expect(rec.reason).toBe("agent-key-allows-nothing");
+    let seen: unknown;
+    await keyMiddleware({ agentId: "agent-1" })(
+      {
+        ...c,
+        set: (key: string, value: unknown) => {
+          if (key === "user") seen = value;
+        },
+        res: { body: null, headers: new Headers() },
+      } as any,
+      (async () => {}) as any,
+    );
+    expect(responses).toEqual([]);
+    expect(seen).toMatchObject({ sub: "owner-1", actingAgent: "agent-1" });
   });
+
+  // TEST_SCENARIO: a path that only starts like a route to one Agent, or names a route of it that does not ask whether the key operates it, is no such route: the key is refused.
+  it.each([
+    "/api/agents/agent-1/trpcx",
+    "/api/agents/agent-1/files/other",
+    "/api/trpcx/agents.list",
+  ])(
+    "refuses a key that belongs to an Agent at the look-alike %s",
+    async (path) => {
+      const { c, responses } = fakeCtx(
+        { authorization: "Bearer pk_agent" },
+        path,
+      );
+      await keyMiddleware({ agentId: "agent-1" })(c as any, next as any);
+      expect(responses[0]?.status).toBe(403);
+    },
+  );
 
   // TEST_SCENARIO: an owner's own key bound to the same Agent belongs to no Agent, so the door lets it through as before: only a key that is an Agent's own is refused.
   it("lets through an owner's key that is bound to an Agent", async () => {

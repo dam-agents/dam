@@ -1,7 +1,7 @@
 import type { AgentPermission } from "./modules/agents/permissions.js";
 import type { AccessAction, AccessArea } from "./modules/api-keys/access.js";
 
-/* UNIT_BOUNDARY_DESCRIPTION: What a procedure declares about who may call it, read by the gate that enforces it and by the record of every procedure's gate. `access` needs an area and an action of the caller's access entries: with `everyAgent` an entry that reaches every Agent of the owner, so the call is owner-wide; without it any entry, and the call runs across the Agents that entry reaches. `person` needs a person signed in, so no API key. `operator` needs the platform operator role. `anyone` is not about Agents and asks nothing. */
+/* UNIT_BOUNDARY_DESCRIPTION: What a procedure declares about who may call it, read by the gate that enforces it and by the record of every procedure's gate. `access` needs an area and an action of the caller's access entries: with `everyAgent` an entry that reaches every Agent of the owner, so the call is owner-wide; without it any entry, and the call runs across the Agents that entry reaches. `person` needs a person signed in, so no API key. `owner` is an act in the owner's own name, such as accepting the Terms: a sign-in or a person's key, never an Agent's key. `operator` needs the platform operator role. `anyone` is not about Agents and asks nothing. */
 export type ProcedureGate =
   | {
       who: "access";
@@ -10,6 +10,7 @@ export type ProcedureGate =
       everyAgent: boolean;
     }
   | { who: "person" }
+  | { who: "owner" }
   | { who: "operator" }
   | { who: "anyone" };
 
@@ -29,6 +30,8 @@ export function gateLabel(gate: ProcedureGate): string {
       return `${gate.area}: ${gate.action}${gate.everyAgent ? ", every agent" : ""}`;
     case "person":
       return "a signed-in person";
+    case "owner":
+      return "the owner, not an agent's key";
     case "operator":
       return "a platform operator";
     case "anyone":

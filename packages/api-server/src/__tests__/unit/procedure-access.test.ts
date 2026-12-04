@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Every procedure declares its rule: its gate and whether it acts on one agent. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and the gate a procedure declares is the one that admits exactly the principals the procedure admits. A file names the rule of each procedure, so a change to who may call what shows as a changed line. A key that states access entries, with a reach of its own for one action, is admitted by exactly the gates whose area and action its entries cover.
+// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, for the same keys when they belong to an agent, and for a signed-in person. Every procedure declares its rule: its gate and whether it acts on one agent. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and the gate a procedure declares is the one that admits exactly the principals the procedure admits. A file names the rule of each procedure, so a change to who may call what shows as a changed line. A key that states access entries, with a reach of its own for one action, is admitted by exactly the gates whose area and action its entries cover.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -49,7 +49,17 @@ const PERSON: User = {
   agentIds: "*",
 };
 
-const PRINCIPALS: User[] = [...KEYS, PERSON, { ...PERSON, isOperator: true }];
+/* UNIT_BOUNDARY_DESCRIPTION: keys that belong to an Agent, with the same scopes and binding as a key of its owner's: only the gate of an act in the owner's own name tells the two apart. */
+const AGENT_KEYS: User[] = KEYS.filter((key) => key.agentIds !== "*").map(
+  (key) => ({ ...key, keyId: "key-agent", actingAgent: "agent-a" }),
+);
+
+const PRINCIPALS: User[] = [
+  ...KEYS,
+  ...AGENT_KEYS,
+  PERSON,
+  { ...PERSON, isOperator: true },
+];
 
 const any = (user: User, ...scopes: Scope[]) =>
   scopes.some((s) => user.scopes.includes(s));
@@ -73,6 +83,7 @@ const GATES: Record<string, (user: User) => boolean> = {
   "satellites: serve, every agent": (u) =>
     any(u, "satellites:serve") && everyAgent(u),
   "a signed-in person": person,
+  "the owner, not an agent's key": (u) => u.actingAgent === undefined,
   "a platform operator": (u) => u.isOperator === true,
   anyone: () => true,
 };
@@ -162,7 +173,8 @@ const GIVES: Record<string, AccessEntry["action"][]> = {
 };
 
 function gateAdmits(gate: string, access: AccessEntry[]): boolean {
-  if (gate === "anyone") return true;
+  if (gate === "anyone" || gate === "the owner, not an agent's key")
+    return true;
   const named = /^(\w+): (\w+)(, every agent)?$/.exec(gate);
   if (!named) return false;
   const [, area, action, everyAgent] = named;
@@ -266,6 +278,7 @@ describe("the rule of every procedure", () => {
       for (const entry of keys) {
         const expected =
           rule.gate.who === "anyone" ||
+          rule.gate.who === "owner" ||
           (rule.gate.who === "access" &&
             rule.gate.area === "agents" &&
             rule.gate.action === entry.action &&
@@ -282,7 +295,7 @@ describe("the rule of every procedure", () => {
           keyId: "key-1",
         });
         if (got !== expected) wrong.push(`${path} ${entry.action}`);
-        if (got && rule.gate.who !== "anyone")
+        if (got && rule.gate.who !== "anyone" && rule.gate.who !== "owner")
           admitted[entry.action] = (admitted[entry.action] ?? 0) + 1;
       }
     }

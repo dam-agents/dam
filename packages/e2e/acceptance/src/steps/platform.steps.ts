@@ -82,6 +82,42 @@ Then(
 );
 
 Then(
+  "the platform answers {string}",
+  async ({ driver, person, world }, agent: string) =>
+    driver.chat.expectAnswer(
+      await person(world.agent(agent).owner),
+      agent,
+      `${exited} 0`,
+    ),
+);
+
+Then(
+  "{word} sees {string} answer with the name of {string}",
+  async (
+    { driver, person, world },
+    persona: Persona,
+    agent: string,
+    named: string,
+  ) =>
+    driver.chat.expectAnswer(await person(persona), agent, world.nameOf(named)),
+);
+
+Then(
+  "{word} sees {string} answer without the name of {string}",
+  async (
+    { driver, person, world },
+    persona: Persona,
+    agent: string,
+    named: string,
+  ) =>
+    driver.chat.expectAnswerWithout(
+      await person(persona),
+      agent,
+      world.nameOf(named),
+    ),
+);
+
+Then(
   "{word} has no agent called {string}",
   async ({ person, world }, persona: Persona, name: string) => {
     const owner = await person(persona);

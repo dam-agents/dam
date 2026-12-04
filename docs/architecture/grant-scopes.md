@@ -40,7 +40,8 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an [API key](api-keys.md) that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
-The platform refuses every call made with such a key, at the one place that admits a request.
+Such a key reads its own Agent and changes nothing ([api-keys](api-keys.md#two-kinds-of-key)).
+The one place that admits a request lets it reach only the API and the routes to one Agent.
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.
@@ -75,7 +76,7 @@ Widening never does: a child keeps the scope it has until the owner changes it.
 - A scope exists only where the issuer of the credential enforces it.
 - Only the platform issues an Agent's key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
-- The platform refuses every call made with an Agent's own key.
+- An Agent's own key reads its own Agent and changes nothing, and reaches no other address.
 - A child never gets more than its parent's scope, and never the parent's credential.
 - Narrowing reaches children, and widening never does.
 

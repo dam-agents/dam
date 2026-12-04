@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
-import { anyoneProcedure } from "../../auth-procedures.js";
+import { anyoneProcedure, ownerActProcedure } from "../../auth-procedures.js";
 import { termsAcceptInputSchema } from "./schemas.js";
 import type { StaleAcceptance } from "./types.js";
 
@@ -11,7 +11,7 @@ export const termsRouter = t.router({
     ctx.terms.latestAcceptance(ctx.user.sub),
   ),
 
-  accept: anyoneProcedure
+  accept: ownerActProcedure
     .input(termsAcceptInputSchema)
     .mutation(async ({ ctx, input }) => {
       const current = ctx.terms.current();
