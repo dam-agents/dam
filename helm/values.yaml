@@ -1045,8 +1045,8 @@ clickstack:
   # Third-party images pinned to the quay.io/dam-agents mirror. Their upstreams
   # are registered in .mise/tasks/image/mirror, which CI runs on every main push
   # — bump a tag here and add the matching line there.
-  # Production must override clickstack.clickstack.secrets.* (placeholders by
-  # default); the chart still honors the hyperdx key it replaced.
+  # Every install must set clickstack.clickstack.secrets.*, and the chart
+  # refuses to render without them; it reads no legacy `hyperdx` key.
 
   otel-collector:
     enabled: false # we run our own collector (above)

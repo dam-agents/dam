@@ -1133,6 +1133,14 @@ jq -e --arg app "$(hashed check-app-9c3)" --arg ingest "$(hashed check-ingest)" 
   { echo "the ClickHouseCluster does not carry the store users' password hashes" >&2; exit 1; }
 # Each password left empty, at one of the subchart's examples, or written as a
 # template fails the render, and the message names the key it left.
+# The subchart overlays a legacy `hyperdx` key onto its own values before any
+# parent template runs, so a password set through it reaches these checks: a
+# render that keeps one of the subchart's examples there fails, naming the key.
+message=$(helm template rel . "${COMMON[@]}" --set clickstack.enabled=true \
+  --set clickstack.hyperdx.secrets.MONGODB_PASSWORD=hyperdx 2>&1 >/dev/null) &&
+  { echo "a password set through the legacy clickstack.hyperdx key bypassed the checks" >&2; exit 1; }
+grep -Fq MONGODB_PASSWORD <<<"$message" ||
+  { echo "a password set through the legacy clickstack.hyperdx key failed without naming it: $message" >&2; exit 1; }
 clickstack_left=$(mktemp -d)
 printf 'clickstack:\n  clickstack:\n    secrets:\n      MONGODB_PASSWORD: check-mongo\n      CLICKHOUSE_PASSWORD: check-ingest\n      CLICKHOUSE_APP_PASSWORD: check-app-9c3\n      HYPERDX_API_KEY: 00000000-0000-0000-0000-000000000000\n' \
   > "$clickstack_left/good.yaml"

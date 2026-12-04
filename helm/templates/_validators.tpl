@@ -936,6 +936,8 @@ writes into a URI or into JSON is held to what that form carries.
 */}}
 {{- define "platform.validate.clickstackPasswords" -}}
 {{- if .Values.clickstack.enabled -}}
+{{- /* The subchart overlays the legacy `hyperdx` key onto its own values before
+       any parent template runs, so everything below sees what that key set. */ -}}
 {{- $secrets := dig "clickstack" "secrets" dict .Values.clickstack -}}
 {{- $examples := list "" "hyperdx" "otelcollectorpass" "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" -}}
 {{- $open := print "{" "{" -}}
@@ -968,11 +970,11 @@ writes into a URI or into JSON is held to what that form carries.
 {{- $settings := dig "settings" dict (dig "cluster" "spec" dict .Values.clickstack.clickhouse) -}}
 {{- range $name, $user := dig "users" dict (dig "extraUsersConfig" dict $settings) -}}
 {{- if hasKey $user "password" -}}
-{{- fail (printf "clickstack.clickstack.clickhouse.cluster.spec.settings.extraUsersConfig.users.%s.password must stay unset: the ClickHouseCluster is a custom resource, not a Secret. The chart renders a password_sha256_hex there from clickstack.clickstack.secrets." $name) -}}
+{{- fail (printf "clickstack.clickhouse.cluster.spec.settings.extraUsersConfig.users.%s.password must stay unset: the ClickHouseCluster is a custom resource, not a Secret. The chart renders a password_sha256_hex there from clickstack.clickstack.secrets." $name) -}}
 {{- end -}}
 {{- end -}}
 {{- if not (dig "defaultUserPassword" "secret" "" $settings) -}}
-{{- fail "clickstack.clickstack.clickhouse.cluster.spec.settings.defaultUserPassword must name a Secret: the chart renders one, and the all-grants default user must not run without a stored password." -}}
+{{- fail "clickstack.clickhouse.cluster.spec.settings.defaultUserPassword must name a Secret: the chart renders one, and the all-grants default user must not run without a stored password." -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
