@@ -271,6 +271,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           basis: "tool-access",
           response: tools.response,
         };
+      let toolCallApproved = false;
       if (tools.kind === "hold") {
         if (hasDotSegment(path)) return dotSegmentDeny();
         const held = await toolCallHold.hold({
@@ -281,16 +282,17 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           toolCall: tools.toolCall,
           signal,
         });
-        return match(held)
-          .returnType<ExtAuthzDecision>()
-          .with({ kind: "allow" }, () => "allow")
-          .with({ kind: "abandoned" }, () => "deny")
-          .with({ kind: "refuse" }, ({ response }) => ({
-            verdict: "refuse",
-            basis: "tool-access",
-            response,
-          }))
-          .exhaustive();
+        if (held.kind !== "allow")
+          return match(held)
+            .returnType<ExtAuthzDecision>()
+            .with({ kind: "abandoned" }, () => "deny")
+            .with({ kind: "refuse" }, ({ response }) => ({
+              verdict: "refuse",
+              basis: "tool-access",
+              response,
+            }))
+            .exhaustive();
+        toolCallApproved = true;
       }
 
       if (deps.platformAllowedAuthorities.includes(`${host}:${port}`)) {
@@ -358,6 +360,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             }
           : matched.verdict;
       }
+
+      if (toolCallApproved) return "allow";
 
       if (identity.own?.mode === "open") {
         const waiting = (
