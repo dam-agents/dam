@@ -48,7 +48,7 @@ Every relay and proxy to an agent checks first a Keycloak token or an API key, t
 It also wakes a hibernated agent before forwarding a session's first message.
 
 Several replicas share state through Redis and Postgres.
-**Probes.** A replica that cannot reach its siblings while two of them report themselves well leaves its Services in about two minutes, and restarts after eleven.
+**Probes.** A replica that cannot reach its siblings while siblings on two other nodes report well leaves its Services in two minutes, and restarts after eleven.
 Fewer than three replicas, a mesh-wide fault or an inbound-only fault trigger nothing.
 Recurring sweeps, such as the [schedules](schedules.md) loop, run once per period across all replicas.
 The MCP endpoint is stateless, so any replica serves any harness call.
