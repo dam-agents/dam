@@ -1088,6 +1088,7 @@ describe("GitHub sign-in — signing in again", () => {
       ctx: {
         connectionId: "conn-signin",
         ownerId: OWNER,
+        host: undefined,
         accessTokenRef: ref(PARENT_SECRET, "access_token"),
         refreshTokenRef: ref(PARENT_SECRET, "refresh_token"),
       },
@@ -1099,8 +1100,8 @@ describe("GitHub sign-in — signing in again", () => {
     const engine = {
       peek: async () => pending,
       consume: async () => pending,
-      park: async (_state: string, tokens: PendingFlow["tokens"]) => {
-        pending.tokens = tokens;
+      park: async (_state: string, code: string) => {
+        pending.code = code;
         return true;
       },
       exchange: async () => ({

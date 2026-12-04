@@ -58,13 +58,24 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
     });
     /* UNIT_BOUNDARY_DESCRIPTION: the provider answers the popup, not this
      * window, so the sign-in is finished here, by the person who started it:
-     * the callback wrote nothing and the flow names this person's account. */
+     * the callback wrote nothing and the flow names this person's account. The
+     * callback page reports twice, over the opener and over the channel, so one
+     * finish is shared by both reports of the same flow. */
+    const finishing = new Map<string, Promise<void>>();
     const finish = async (data: PopupMessage): Promise<OAuthPopupResult> => {
       if (data.oauth !== "success" || !data.state) return resultOf(data);
+      let asked = finishing.get(data.state);
+      if (!asked) {
+        asked = api.connections.finishOAuth
+          .mutate({ state: data.state })
+          .then(() => undefined);
+        finishing.set(data.state, asked);
+      }
       try {
-        await api.connections.finishOAuth.mutate({ state: data.state });
+        await asked;
         return resultOf(data);
       } catch (err) {
+        finishing.delete(data.state);
         return {
           ok: false,
           message:
@@ -75,8 +86,24 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
     const isResult = (data: unknown): data is PopupMessage =>
       !!data && (data as PopupMessage).source === "platform-oauth";
 
+    /* UNIT_BOUNDARY_DESCRIPTION: a local install answers the provider through
+     * another loopback name, which the provider takes and the opener's own name
+     * does not, so a result from either loopback name is accepted there. */
+    const loopback = (host: string) =>
+      host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+    const fromApp = (origin: string) =>
+      origin === window.location.origin ||
+      (loopback(window.location.hostname) &&
+        loopback(new URL(origin).hostname));
+
     const onMessage = (e: MessageEvent) => {
-      if (e.origin !== window.location.origin) return;
+      let trusted = false;
+      try {
+        trusted = fromApp(e.origin);
+      } catch {
+        trusted = false;
+      }
+      if (!trusted) return;
       if (!isResult(e.data)) return;
       popupRef.current?.close();
       void finish(e.data).then(settle);

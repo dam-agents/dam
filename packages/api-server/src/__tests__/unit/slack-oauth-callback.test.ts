@@ -38,6 +38,7 @@ const oauthConfig: KeycloakOAuthConfig = {
 function makeHarness(opts: {
   intent: "login" | "bind";
   pendingCreatedAt?: number;
+  confirmTtlMs?: number;
 }) {
   const { store: pendingFlows, map: pendingFlowsMap } =
     createInspectableTtlStore<SlackOAuthPending>();
@@ -60,7 +61,7 @@ function makeHarness(opts: {
     "/api/slack",
     createSlackOAuthRoutes({
       pendingFlows,
-      confirms: createMemoryTtlStore(600_000),
+      confirms: createMemoryTtlStore(opts.confirmTtlMs ?? 600_000),
       bindFlows,
       identityLinks,
       oauthConfig,
@@ -72,6 +73,13 @@ function makeHarness(opts: {
   );
 
   return { routes, pendingFlowsMap, bindFlows, link };
+}
+
+function cookieOf(res: Response): string {
+  const header = res.headers.get("set-cookie") ?? "";
+  const match = new RegExp(`${SLACK_LINK_COOKIE}=([^;]+)`).exec(header);
+  if (!match) throw new Error("the page set no cookie");
+  return match[1]!;
 }
 
 function tokenOf(html: string): string {
@@ -116,6 +124,11 @@ describe("slack oauth callback — the confirm page", () => {
     const html = await page.text();
 
     expect(page.status).toBe(200);
+    const cookie = page.headers.get("set-cookie") ?? "";
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Lax");
+    expect(cookie).toContain("Path=/api/slack");
+    expect(cookie).toContain("Secure");
     expect(html).toContain(SLACK_USER_ID);
     expect(html).toContain("T-WORKSPACE");
     expect(html).toContain(PLATFORM_NAME);
@@ -123,7 +136,9 @@ describe("slack oauth callback — the confirm page", () => {
     expect(h.link).not.toHaveBeenCalled();
 
     const token = tokenOf(html);
-    const confirmed = await confirm(h.routes, token, { cookie: token });
+    const confirmed = await confirm(h.routes, token, {
+      cookie: cookieOf(page),
+    });
 
     expect(confirmed.status).toBe(200);
     expect(await confirmed.text()).toContain("Account linked");
@@ -147,9 +162,10 @@ describe("slack oauth callback — the confirm page", () => {
       "/api/slack/oauth/callback?code=abc&state=state-1",
     );
     const token = tokenOf(await page.text());
+    const cookie = cookieOf(page);
     expect(h.link).not.toHaveBeenCalled();
 
-    const confirmed = await confirm(h.routes, token, { cookie: token });
+    const confirmed = await confirm(h.routes, token, { cookie });
 
     expect(confirmed.status).toBe(303);
     const location = confirmed.headers.get("location")!;
@@ -175,12 +191,28 @@ describe("slack oauth callback — the confirm page", () => {
       "/api/slack/oauth/callback?code=abc&state=state-1",
     );
     const token = tokenOf(await page.text());
+    h.pendingFlowsMap.set("state-2", {
+      slackUserId: "U-99",
+      channelId: "C-999",
+      teamId: "T-OTHER",
+      codeVerifier: "verifier",
+      intent: "login",
+      createdAt: Date.now(),
+    });
+    const second = await h.routes.request(
+      "/api/slack/oauth/callback?code=abc&state=state-2",
+    );
+    const anotherFlowsCookie = cookieOf(second);
 
     const withoutCookie = await confirm(h.routes, token);
     const otherBrowser = await confirm(h.routes, token, { cookie: "another" });
+    const tokenWithAnotherCookie = await confirm(h.routes, token, {
+      cookie: anotherFlowsCookie,
+    });
 
     expect(withoutCookie.status).toBe(400);
     expect(otherBrowser.status).toBe(400);
+    expect(tokenWithAnotherCookie.status).toBe(400);
     expect(h.link).not.toHaveBeenCalled();
   });
 
@@ -195,12 +227,33 @@ describe("slack oauth callback — the confirm page", () => {
       "/api/slack/oauth/callback?code=abc&state=state-1",
     );
     const token = tokenOf(await page.text());
+    const cookie = cookieOf(page);
 
-    await confirm(h.routes, token, { cookie: token });
-    const again = await confirm(h.routes, token, { cookie: token });
+    await confirm(h.routes, token, { cookie });
+    const again = await confirm(h.routes, token, { cookie });
 
     expect(again.status).toBe(400);
     expect(h.link).toHaveBeenCalledTimes(1);
+  });
+
+  // TEST_SCENARIO: the confirmation page is left open past its lifetime, so the record behind it is gone and the link written then is refused.
+  it("refuses a confirmation whose record has expired", async () => {
+    const h = makeHarness({ intent: "login", confirmTtlMs: 1 });
+    exchangeCodeForTokens.mockResolvedValue({
+      keycloakSub: KEYCLOAK_SUB,
+      preferredUsername: PLATFORM_NAME,
+    });
+    const page = await h.routes.request(
+      "/api/slack/oauth/callback?code=abc&state=state-1",
+    );
+    const token = tokenOf(await page.text());
+    const cookie = cookieOf(page);
+    await new Promise((r) => setTimeout(r, 10));
+
+    const expired = await confirm(h.routes, token, { cookie });
+
+    expect(expired.status).toBe(400);
+    expect(h.link).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: the person chooses Cancel, so nothing is linked and no bind flow is minted.
@@ -214,9 +267,10 @@ describe("slack oauth callback — the confirm page", () => {
       "/api/slack/oauth/callback?code=abc&state=state-1",
     );
     const token = tokenOf(await page.text());
+    const cookie = cookieOf(page);
 
     const cancelled = await confirm(h.routes, token, {
-      cookie: token,
+      cookie,
       decision: "cancel",
     });
 

@@ -27,6 +27,7 @@ export interface SlackLinkConfirm {
   intent: "login" | "bind" | "onboard";
   keycloakSub: string;
   platformName: string;
+  browser: string;
   createdAt: number;
 }
 
@@ -97,6 +98,7 @@ export function createSlackOAuthRoutes(deps: {
     }
 
     const token = randomUUID();
+    const browser = randomUUID();
     await deps.confirms.set(token, {
       slackUserId: pending.slackUserId,
       teamId: pending.teamId,
@@ -104,9 +106,10 @@ export function createSlackOAuthRoutes(deps: {
       intent: pending.intent,
       keycloakSub: result.keycloakSub,
       platformName: result.preferredUsername ?? result.keycloakSub,
+      browser,
       createdAt: Date.now(),
     });
-    setCookie(c, SLACK_LINK_COOKIE, token, {
+    setCookie(c, SLACK_LINK_COOKIE, browser, {
       httpOnly: true,
       secure: deps.cookieSecure,
       sameSite: "Lax",
@@ -132,9 +135,12 @@ export function createSlackOAuthRoutes(deps: {
     const token = typeof body.token === "string" ? body.token : "";
     const decision = typeof body.decision === "string" ? body.decision : "";
     const held = getCookie(c, SLACK_LINK_COOKIE);
-    deleteCookie(c, SLACK_LINK_COOKIE, { path: "/api/slack" });
+    const parked = token ? await deps.confirms.peek(token) : null;
+    const inThisBrowser = Boolean(held) && parked?.browser === held;
+    if (inThisBrowser)
+      deleteCookie(c, SLACK_LINK_COOKIE, { path: "/api/slack" });
 
-    if (!token || !held || held !== token) {
+    if (!inThisBrowser) {
       securityLog("warn", "identity.link.denied", {
         category: "channel",
         actor: null,

@@ -52,6 +52,7 @@ export interface OAuthFlowService {
 export interface OAuthFlowPendingCtx {
   connectionId: string;
   ownerId: string;
+  host?: string;
   accessTokenRef: SecretRef;
   refreshTokenRef?: SecretRef;
   returnTo?: string;
@@ -121,6 +122,7 @@ export function createOAuthFlowService(deps: {
         ctx: {
           connectionId,
           ownerId: deps.ownerId,
+          host: conn.auth.host,
           accessTokenRef: conn.auth.accessTokenRef,
           ...(conn.auth.refreshTokenRef
             ? { refreshTokenRef: conn.auth.refreshTokenRef }
@@ -133,35 +135,9 @@ export function createOAuthFlowService(deps: {
     },
 
     async completeOAuth(state, code) {
-      const pending = await deps.engine.peek<OAuthFlowPendingCtx>(state);
-      if (!pending) throw new Error("invalid or expired OAuth state");
-
-      const conn = await deps.repo.get(
-        pending.ctx.connectionId,
-        pending.ctx.ownerId,
-      );
-      if (!conn) {
-        throw new Error(`connection ${pending.ctx.connectionId} not found`);
-      }
-      if (conn.auth.kind !== "oauth") {
-        throw new Error(
-          `connection ${conn.id} auth kind is ${conn.auth.kind}; not OAuth`,
-        );
-      }
-
-      const clientSecret = await resolveOAuthClientSecret({
-        ...deps,
-        conn,
-        auth: conn.auth,
-      });
-      const provider = {
-        ...pending.provider,
-        ...(clientSecret ? { clientSecret } : {}),
-      };
-      const tokens = await deps.engine.exchange({ ...pending, provider }, code);
-      if (!(await deps.engine.park(state, tokens)))
+      if (!(await deps.engine.park(state, code)))
         throw new Error("invalid or expired OAuth state");
-      return { connectionId: pending.ctx.connectionId };
+      return { connectionId: "" };
     },
 
     async finishOAuth(state) {
@@ -169,23 +145,33 @@ export function createOAuthFlowService(deps: {
       if (!parked) throw new Error("invalid or expired OAuth state");
       if (parked.ctx.ownerId !== deps.ownerId)
         throw new Error("this sign-in belongs to another person");
-      if (!parked.tokens) throw new Error("the provider has not answered yet");
-      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(state);
-      if (!pending?.tokens) throw new Error("invalid or expired OAuth state");
-      const tokens = pending.tokens;
+      const code = parked.code;
+      if (code === undefined)
+        throw new Error("the provider has not answered yet");
 
       const conn = await deps.repo.get(
-        pending.ctx.connectionId,
-        pending.ctx.ownerId,
+        parked.ctx.connectionId,
+        parked.ctx.ownerId,
       );
       if (!conn) {
-        throw new Error(`connection ${pending.ctx.connectionId} not found`);
+        throw new Error(`connection ${parked.ctx.connectionId} not found`);
       }
       if (conn.auth.kind !== "oauth") {
         throw new Error(
           `connection ${conn.id} auth kind is ${conn.auth.kind}; not OAuth`,
         );
       }
+      if (
+        parked.ctx.host !== undefined &&
+        conn.auth.host !== undefined &&
+        parked.ctx.host !== conn.auth.host
+      ) {
+        throw new Error(
+          "this sign-in was started on another host of this connection",
+        );
+      }
+      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(state);
+      if (!pending?.code) throw new Error("invalid or expired OAuth state");
       const clientSecret = await resolveOAuthClientSecret({
         ...deps,
         conn,
@@ -201,6 +187,7 @@ export function createOAuthFlowService(deps: {
           ? { clientSecret: provider.clientSecret }
           : {}),
       };
+      const tokens = await deps.engine.exchange({ ...pending, provider }, code);
 
       const isReauth =
         conn.auth.kind === "oauth" &&
@@ -209,7 +196,10 @@ export function createOAuthFlowService(deps: {
 
       await deps.connectionLock(connectionRefreshLockKey(conn.id), async () => {
         const fresh = await deps.repo.get(conn.id, pending.ctx.ownerId);
-        if (!fresh || fresh.auth.kind !== "oauth") return;
+        if (!fresh || fresh.auth.kind !== "oauth")
+          throw new Error(
+            `connection ${conn.id} changed while the sign-in finished`,
+          );
 
         const fields: Record<string, string> = {
           access_token: tokens.accessToken,
