@@ -1,6 +1,6 @@
 # Agent processes
 
-Last verified: 2026-12-02
+Last verified: 2026-12-05
 
 Besides the platform's own processes, a running agent holds the work its agent started.
 That is commands a turn waits on, jobs its harness runs in the background, jobs it detached from the harness, and commands it starts at every boot.
@@ -32,6 +32,7 @@ Nothing times a hold out, so an agent with kept work does not sleep until that w
 
 A new connection or a configuration change reaches a harness only when it restarts, and the restart closes every Session and kills every job the harness runs.
 So a restart waits for an idle runtime.
+A message still in flight on a connection the restart closed is dropped, so it cannot keep the runtime busy.
 A restart that may be forced after a grace period waits as long as any kept Harness Task runs.
 It runs the moment the runtime is idle and the last kept task is gone.
 The inventory shows a change waiting this way, with what a restart now would stop.

@@ -268,4 +268,31 @@ describe("acp-runtime: env changes", () => {
     expect(deferred[0]).toContain("0 steer(s) in flight");
     expect(deferred[0]).toContain("1 session setting(s) not yet applied");
   });
+
+  /**
+   * TEST_SCENARIO: A recycle closes every client's connection, but a prompt
+   * the client sent just before can still arrive while the socket closes.
+   * Nothing would run it: the harness it was meant for is gone, and its
+   * sender cannot see an answer. Queued, it would keep the runtime busy for
+   * good, so a later value-only env change, which waits for an idle runtime,
+   * would never reach the next harness. The runtime takes nothing from a
+   * connection it has closed.
+   */
+  it("should drop a prompt that arrives on a connection the recycle closed", () => {
+    const world = createWorld();
+    const client = world.connect();
+    client.send(frames.newSession(1));
+    world.harness().replyTo("session/new", { sessionId: SESSION });
+    world.runtime.refreshEnv({ force: false });
+    expect(client.isOpen()).toBe(false);
+
+    client.send(frames.prompt(2, SESSION, "sent before the close arrived"));
+
+    expect(world.runtime.status().idle).toBe(true);
+    world.connect().send(frames.initialize(3));
+    world.harness().replyTo("initialize", { agentCapabilities: {} });
+    world.runtime.refreshEnv({ force: false });
+    expect(world.harnessCount()).toBe(2);
+    expect(world.harness().killed()).toBe(true);
+  });
 });
