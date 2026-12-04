@@ -12,6 +12,7 @@ import { createSchedulerRunner } from "../../modules/schedules/services/schedule
 import type { SchedulesRepository } from "../../modules/schedules/infrastructure/schedules-repository.js";
 import type { ScheduleQueue } from "../../modules/schedules/infrastructure/schedule-queue.js";
 import type { RuntimeMutator } from "../../modules/runtime-delivery/index.js";
+import type { TriggerDelivery } from "../../modules/schedules/domain/trigger-delivery.js";
 import type {
   FirePair,
   RunBoundary,
@@ -95,6 +96,7 @@ function makeDeps(opts?: {
   onboardingPending?: boolean;
   once?: boolean;
   onceResult?: string;
+  triggerDelivery?: TriggerDelivery | Error;
   agentDisabled?: boolean;
   enabled?: boolean;
   /** UNIT_BOUNDARY_DESCRIPTION: a schedule as the repository hands it back, for a shape the parameters cannot express. */
@@ -124,6 +126,7 @@ function makeDeps(opts?: {
   const patches: ScheduleStatusPatch[] = [];
   const restored: { previous: string | null; written: string }[] = [];
   const replaced: { expected: string; next: string }[] = [];
+  const asked: string[] = [];
   const wrote: {
     lastFiredAt?: Date;
     lastFiredResult?: string | null;
@@ -169,7 +172,7 @@ function makeDeps(opts?: {
       wrote.push(patch);
       if (tx) calls.push(`record:${patch.lastFiredResult}`);
       if (patch.lastFiredAt !== undefined) {
-        storedLastRun = WAKE_STAMP;
+        storedLastRun = patch.lastFiredAt.toISOString();
         if (patch.nextRun === undefined)
           stampedFires.push(patch.lastFiredResult as string);
         else
@@ -198,7 +201,15 @@ function makeDeps(opts?: {
       return true;
     },
     async listAllEnabled() {
-      return [makeSchedule(opts?.storedNextRun, opts?.cron)];
+      const schedules = [makeSchedule(opts?.storedNextRun, opts?.cron)];
+      if (opts?.triggerDelivery === undefined) return schedules;
+      return [
+        {
+          ...ONCE_SCHEDULE,
+          status: { lastRun: WAKE_STAMP, lastResult: "delivering" },
+        },
+        ...schedules,
+      ];
     },
   } as unknown as SchedulesRepository;
 
@@ -254,6 +265,11 @@ function makeDeps(opts?: {
       restored.push(stamp);
     },
     activityStamps: stamps,
+    triggerDelivery: async (eventId: string) => {
+      asked.push(eventId);
+      if (opts?.triggerDelivery instanceof Error) throw opts.triggerDelivery;
+      return opts?.triggerDelivery ?? "not-dispatched";
+    },
     ...(opts?.onboardingPending !== undefined
       ? { onboardingPending: async () => opts.onboardingPending === true }
       : {}),
@@ -278,6 +294,7 @@ function makeDeps(opts?: {
     patches,
     restored,
     replaced,
+    asked,
     wrote,
   };
 }
@@ -906,12 +923,10 @@ describe("scheduler-runner fire", () => {
 
   // TEST_SCENARIO: the delivery worker can settle the event before the fire returns; delivering must already be there for the settle listener to replace.
   it("records a one-time fire as delivering in the transaction that commits its event", async () => {
-    const { runner, calls, fires } = makeDeps({ once: true });
+    const { runner, calls, fires, events, lastRun } = makeDeps({ once: true });
+    const firedAt = new Date("2026-06-12T10:29:00Z");
 
-    await runner.buildFireHandler()(
-      SCHEDULE_ID,
-      new Date("2026-06-12T10:30:00Z"),
-    );
+    await runner.buildFireHandler()(SCHEDULE_ID, firedAt);
 
     expect(calls).toEqual([
       "begin",
@@ -922,6 +937,8 @@ describe("scheduler-runner fire", () => {
       `wake:${AGENT_ID}`,
     ]);
     expect(fires).toEqual([{ result: "delivering", nextRun: null }]);
+    expect(events).toEqual([`${SCHEDULE_ID}:${firedAt.getTime()}`]);
+    expect(lastRun()).toBe("2026-06-12T10:29:00.000Z");
   });
 
   // TEST_SCENARIO: a one-time task due while its agent is disabled is recorded missed, as a task past its window is, and neither commits a trigger nor wakes the agent.
@@ -1023,6 +1040,50 @@ describe("scheduler-runner fire", () => {
       { expected: "delivering", next: "success" },
       { expected: "delivering", next: "missed" },
     ]);
+  });
+
+  // TEST_SCENARIO: a one-time fire's result is written after its event's dispatch receipt, in a second write, so a pod that stops between the two leaves the row delivering for good. The reconcile pass reads that the event was dispatched, settles the row it left, and sends no new fire.
+  it("settles a fire left delivering once its trigger was dispatched", async () => {
+    const { runner, replaced, asked, events, enqueued } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerDelivery: "dispatched",
+    });
+
+    await runner.restoreAll();
+
+    expect(asked).toEqual([`${SCHEDULE_ID}:${new Date(WAKE_STAMP).getTime()}`]);
+    expect(replaced).toEqual([{ expected: "delivering", next: "success" }]);
+    expect(events).toEqual([]);
+    expect(enqueued).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an Agent asleep through its fire still holds the event, and an undispatched event is no evidence that the task ran: the row stays delivering, and the expired-event sweep owns the missed outcome.
+  it("leaves a fire delivering whose trigger was never dispatched", async () => {
+    const { runner, replaced } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerDelivery: "not-dispatched",
+    });
+
+    await runner.restoreAll();
+
+    expect(replaced).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the reconcile pass reads and writes one row at a time, so a row whose write fails must not stop the others from being restored.
+  it("keeps restoring the other schedules when a delivering row fails", async () => {
+    const { runner, replaced, ensured } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerDelivery: new Error("postgres is down"),
+    });
+
+    await runner.restoreAll();
+
+    expect(replaced).toEqual([]);
+    expect(ensured).toHaveLength(1);
+    expect(ensured[0]!.toISOString()).toBe("2026-06-12T11:00:00.000Z");
   });
 
   // TEST_SCENARIO: a one-time fire settles as success, and its turn then dies — the machine went down mid-run. The failure report arrives after the settle, so it must still replace that success with the reason; and it must leave the fire's own moment alone, since the task fired when it fired, not when its failure was reported.

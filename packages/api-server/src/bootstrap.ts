@@ -142,11 +142,9 @@ import {
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
 import type { SlackLinkConfirm } from "./modules/channels/infrastructure/slack-oauth.js";
-import { createImgbbAgentIcons } from "./modules/channels/infrastructure/agent-avatar-icons.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
 import { createBoltSlackGateway } from "./modules/channels/infrastructure/bolt-slack-gateway.js";
-import { createPublicImageUrlsRepository } from "./modules/channels/infrastructure/public-image-urls-repository.js";
 import { createSlackIgnoredAppsRepository } from "./modules/channels/infrastructure/slack-ignored-apps-repository.js";
 import { createSlackUntaggedReplyNotesRepository } from "./modules/channels/infrastructure/slack-untagged-reply-notes-repository.js";
 import { createSlackOwnedThreadsRepository } from "./modules/channels/infrastructure/slack-owned-threads-repository.js";
@@ -2148,14 +2146,6 @@ export async function bootstrap() {
     })),
   );
 
-  const agentIcons =
-    slackGatewayFactory && config.imgbbApiKey
-      ? createImgbbAgentIcons({
-          apiKey: config.imgbbApiKey,
-          store: createPublicImageUrlsRepository(db),
-        })
-      : null;
-  void agentIcons?.warm();
   const webSearchProvider = composeWebSearchProvider(config.webSearchApiKey);
 
   const artifactLibraryFor: ArtifactLibraryFor = (owner, surface, opts) =>
@@ -2359,7 +2349,6 @@ export async function bootstrap() {
           createAgentWorkspaceFiles(agentId, config.namespace),
         listWorkspaces: listActiveSlackWorkspaces,
         settleMs: DEFAULT_SETTLE_MS,
-        agentIcon: agentIcons?.iconUrl ?? null,
         readPodRestarts: async (agentId) => {
           const agent = await agentsRepo.get(agentId);
           return agent
@@ -2694,6 +2683,10 @@ export async function bootstrap() {
     boundary: runBoundary,
     bullConnection,
     runtimeMutator: runtimeDelivery.runtimeMutator,
+    triggerDelivery: async (eventId) =>
+      (await runtimeDelivery.outboxRepo.triggerDispatched(eventId))
+        ? "dispatched"
+        : "not-dispatched",
     wakeAgent: (agentId) => agentsRepo.wakeIfHibernated(agentId),
     ensureDefault: (agentId) => defaultConverter.ensureForFire(agentId),
     scheduleModelFor,

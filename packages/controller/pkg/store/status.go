@@ -347,7 +347,12 @@ func upsertCondition(ctx context.Context, tx pgx.Tx, name string, condition meta
 			reason = EXCLUDED.reason,
 			message = EXCLUDED.message,
 			observed_generation = EXCLUDED.observed_generation,
-			last_transition_at = EXCLUDED.last_transition_at`,
+			last_transition_at = EXCLUDED.last_transition_at
+		WHERE (agent_conditions.status, agent_conditions.reason, agent_conditions.message,
+			   agent_conditions.observed_generation, agent_conditions.last_transition_at)
+		      IS DISTINCT FROM
+		      (EXCLUDED.status, EXCLUDED.reason, EXCLUDED.message,
+		       EXCLUDED.observed_generation, EXCLUDED.last_transition_at)`,
 		name, condition.Type, string(condition.Status), condition.Reason, condition.Message,
 		condition.ObservedGeneration, condition.LastTransitionTime.UTC())
 	if err != nil {

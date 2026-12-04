@@ -25,7 +25,10 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 	if err := r.assertStoreAbsorbed(ctx); err != nil {
 		return err
 	}
-	now := r.clockNow()
+	agents, err := r.incarnationsOf(ctx)
+	if err != nil {
+		return fmt.Errorf("listing Agents for the release-namespace sweep: %w", err)
+	}
 
 	type candidate struct {
 		key   string
@@ -73,6 +76,10 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 		if one.agent == "" {
 			continue
 		}
+		if _, live := agents[one.agent]; live {
+			r.releaseNsOrphanSince.Delete(one.key)
+			continue
+		}
 		live, err := r.backend.Get(ctx, one.agent)
 		switch {
 		case err == nil && live != nil:
@@ -82,6 +89,8 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 			slog.Warn("release-namespace sweep: reading an Agent failed", "agent", one.agent, "error", err)
 			continue
 		}
+		// UNIT_BOUNDARY_DESCRIPTION: the grace is measured from the read that confirmed the Agent gone, not from the pass's start, so a slow fleet read cannot shorten it.
+		now := r.clockNow()
 		first, seen := r.releaseNsOrphanSince.LoadOrStore(one.key, now)
 		if !seen {
 			slog.Info("release-namespace sweep: an object's Agent is gone; it is removed if that lasts",

@@ -47,7 +47,7 @@ spec:
           annotations:
             summary: A user's VM storage pool is nearly full.
             description: >-
-              The runner at {{ "{{ $labels.instance }}" }} has used {{ "{{ $value | humanizePercentage }}" }} of its claim; no machine of that user is created or grown, and from 97% none is started. {{ printf $events "VMPoolCritical" }}
+              The runner at {{ "{{ $labels.instance }}" }} has used {{ "{{ $value | humanizePercentage }}" }} of its claim; no machine of that user is created or grown, and from 95% none is started. {{ printf $events "VMPoolCritical" }}
         - alert: VMPoolStorageWarning
           expr: platform_vm_runner_storage_used_bytes / platform_vm_runner_storage_usable_bytes >= {{ $t.warning }}
           for: 30m
@@ -175,15 +175,6 @@ spec:
             summary: The users' VM memory pools promise more than the nodes hold.
             description: >-
               The users' runner memory limits add up to {{ "{{ $value | humanize }}" }} times what the nodes that can run a runner hold.
-        - alert: VMClusterStorageOvercommitted
-          expr: sum by (platform_vm_pool_resource) (platform_vm_pool_committed{platform_vm_pool_resource="storage"}) / sum by (platform_vm_pool_resource) (platform_vm_pool_capacity{platform_vm_pool_resource="storage"}) > {{ $t.overcommit }}
-          for: 30m
-          labels:
-            severity: warning
-          annotations:
-            summary: The users' VM storage pools promise more than the storage holds.
-            description: >-
-              The users' runner claims add up to {{ "{{ $value | humanize }}" }} times the capacity their storage driver reports.
         - alert: VMClusterReservedNearCapacity
           expr: sum by (platform_vm_pool_resource) (platform_vm_pool_reserved) / sum by (platform_vm_pool_resource) (platform_vm_pool_capacity) >= {{ $t.critical }}
           for: 15m

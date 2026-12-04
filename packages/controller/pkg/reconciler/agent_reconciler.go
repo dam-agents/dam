@@ -505,6 +505,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		machineGatewayIP := gatewayIP
 		gatewaySS := BuildGatewayStatefulSet(name, owner, !running, machineGatewayIP, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
 		stampRollRev(gatewaySS, rollRev)
+		stampBootstrapRev(gatewaySS, bootstrapCM)
 		if err := r.applyStatefulSet(ctx, gatewaySS, running); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("applying gateway statefulset: %v", err))
 		}
@@ -1032,36 +1033,52 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 		slog.Warn("orphan leaf Secret GC: skipped, the Agent store is not the absorbed one", "error", err)
 		return
 	}
-	secrets, err := r.client.CoreV1().Secrets(r.config.Namespace).List(ctx, metav1.ListOptions{})
+	secrets, err := r.client.CoreV1().Secrets(r.config.Namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: "type=" + string(corev1.SecretTypeTLS),
+	})
 	if err != nil {
 		slog.Warn("orphan leaf Secret GC: listing Secrets failed", "error", err)
 		return
 	}
-	deleted := 0
-	scanned := 0
+	// UNIT_BOUNDARY_DESCRIPTION: the fleet is the shortcut only where the rows are the authority, which is also
+	// UNIT_BOUNDARY_DESCRIPTION: the side that has a leaf Secret per Agent: on the custom resources every candidate
+	// UNIT_BOUNDARY_DESCRIPTION: is read live, as before, so a failed bulk list costs no collection there.
+	type leafSecret struct{ name, agent string }
+	var candidates []leafSecret
 	for _, sec := range secrets.Items {
-		agentName, ok := agentNameFromLeafSecret(sec)
-		if !ok {
+		if agentName, ok := agentNameFromLeafSecret(sec); ok {
+			candidates = append(candidates, leafSecret{name: sec.Name, agent: agentName})
+		}
+	}
+	var agents map[string]types.UID
+	if r.anchors && len(candidates) > 0 {
+		if agents, err = r.incarnationsOf(ctx); err != nil {
+			slog.Warn("orphan leaf Secret GC: listing Agents failed", "error", err)
+			return
+		}
+	}
+	deleted := 0
+	for _, one := range candidates {
+		if _, live := agents[one.agent]; live {
 			continue
 		}
-		scanned++
-		_, err := r.backend.Get(ctx, agentName)
+		_, err := r.backend.Get(ctx, one.agent)
 		if err == nil {
 			continue
 		}
 		if !errors.IsNotFound(err) {
-			slog.Warn("orphan leaf Secret GC: API lookup failed", "agent", agentName, "error", err)
+			slog.Warn("orphan leaf Secret GC: API lookup failed", "agent", one.agent, "error", err)
 			continue
 		}
-		if err := r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, sec.Name, metav1.DeleteOptions{}); err != nil {
-			slog.Warn("orphan leaf Secret GC: delete failed", "secret", sec.Name, "agent", agentName, "error", err)
+		if err := r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, one.name, metav1.DeleteOptions{}); err != nil {
+			slog.Warn("orphan leaf Secret GC: delete failed", "secret", one.name, "agent", one.agent, "error", err)
 			continue
 		}
-		slog.Info("orphan leaf Secret GC: deleted Secret for missing agent", "secret", sec.Name, "agent", agentName)
+		slog.Info("orphan leaf Secret GC: deleted Secret for missing agent", "secret", one.name, "agent", one.agent)
 		deleted++
 	}
 	if deleted > 0 {
-		slog.Info("orphan leaf Secret GC: sweep complete", "deleted", deleted, "scanned", scanned)
+		slog.Info("orphan leaf Secret GC: sweep complete", "deleted", deleted, "scanned", len(candidates))
 	}
 }
 
