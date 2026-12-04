@@ -85,6 +85,7 @@ type AgentReconciler struct {
 	holdHeld              sync.Map
 	grantProbes           sync.Map
 	noNodeResize          sync.Map
+	resizeRefused         sync.Map
 	steppedSince          sync.Map
 	allocationWaits       sync.Map
 	vmDiskGrows           sync.Map

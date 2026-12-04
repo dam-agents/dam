@@ -234,6 +234,38 @@ func TestAnUnsupportedNodeElsewhereLeavesAnotherOwnersCeiling(t *testing.T) {
 	assert.Positive(t, resizeCallsFor(r, "other-owner")-before, "one node's refusal stopped the reconciler asking for another owner's resize")
 }
 
+// TEST_SCENARIO: a quota or an admission webhook that refuses one owner's resize refuses that pod, not the cluster: another owner's start is still held to what their node granted, and their pod is still resized.
+func TestAResizeRefusedForOnePodLeavesAnotherOwnersCeiling(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	r.config.VM.Runner.Resources = &corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
+	}
+	clusterResizesPods(r, true)
+	runnerPod(t, r, "1Gi", "16Gi")
+	runnerPodOf(t, r, "other-owner", "1Gi")
+	refused := r.runnerName(testOwner) + "-abc"
+	r.client.(*fake.Clientset).PrependReactor("update", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		ua, ok := a.(k8stesting.UpdateAction)
+		if !ok || a.GetSubresource() != "resize" || ua.GetObject().(*corev1.Pod).Name != refused {
+			return false, nil, nil
+		}
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "pods"}, refused, errors.New("exceeded quota: runner-memory"))
+	})
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, 1, resizeCallsFor(r, testOwner), "the refused owner's pod was never asked")
+
+	grant, err := r.runnerAdmitMiB(ctx, "other-owner")
+	require.NoError(t, err)
+	assert.Equal(t, 1024, grant, "one pod's refusal dropped another owner's ceiling")
+	before := resizeCallsFor(r, "other-owner")
+	r.resizeRunnerPod(ctx, "other-owner", runnerDemand{memoryMiB: 4096, vCPUs: 4})
+	assert.Positive(t, resizeCallsFor(r, "other-owner")-before, "one pod's refusal stopped the reconciler asking for another owner's resize")
+}
+
 // TEST_SCENARIO: only the cause Kubernetes uses for a node that cannot resize counts as that node's answer. Every other invalid is a validation or admission failure of the ask itself, and reading it as node support drops the ceiling of a runner whose node grants nothing it has reported: a forbidden cause is not the node's answer on its own, since an admission webhook's quota and the API's own refusals to shrink or drop a limit are forbidden causes on the very field the resize changes.
 func TestAResizeRejectedForAnotherReasonKeepsTheHold(t *testing.T) {
 	refusals := map[string]error{
@@ -866,7 +898,7 @@ func TestAClusterWithoutInPlaceResizeKeepsReconciling(t *testing.T) {
 	assert.Equal(t, 1, asked, "the answer is kept for the process")
 }
 
-// TEST_SCENARIO: a cluster that has the subresource but does not grant it to the controller refuses the resize. That is as permanent as a missing subresource, so it is reported once and not tried again.
+// TEST_SCENARIO: a refused resize is not asked again of the same pod straight away, so a refusal that does not change between reconciles is not reported on every one.
 func TestARefusedResizeIsNotRetried(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
@@ -887,6 +919,29 @@ func TestARefusedResizeIsNotRetried(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.Equal(t, 1, resizeCalls(r))
+}
+
+// TEST_SCENARIO: a quota that refused the resize can be raised, so the pod is asked again once the refusal is old enough, rather than only after it is replaced.
+func TestARefusedResizeIsAskedAgainLater(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	r.config.VM.Runner.Resources = &corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
+	}
+	clusterResizesPods(r, true)
+	runnerPod(t, r, "1Gi", "16Gi")
+	refuseResizes(r, k8serrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "runner", errors.New("exceeded quota: runner-memory")))
+	ctx := context.Background()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, 1, resizeCalls(r))
+
+	refused, ok := r.resizeRefused.Load(testOwner)
+	require.True(t, ok, "the refusal was not recorded for the pod")
+	r.resizeRefused.Store(testOwner, resizeRefusal{uid: refused.(resizeRefusal).uid, at: time.Now().Add(-grantProbeInterval)})
+	require.NoError(t, r.Reconcile(ctx, agent))
+
+	assert.Equal(t, 2, resizeCalls(r), "a refusal that may have cleared was never asked again")
 }
 
 // TEST_SCENARIO: the owner label also selects runner pods a roll or an eviction left behind, Failed or Succeeded, and a pod still terminating. Resizing them does nothing for the machines and repeats on every reconcile, so only the live pod is resized.
