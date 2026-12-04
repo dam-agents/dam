@@ -4,6 +4,7 @@ export type BusListener = (payload: string) => void;
 
 export interface RedisBus {
   publish(channel: string, payload: string): Promise<void>;
+  publishNow(channel: string, payload: string): Promise<void>;
   subscribe(channel: string, listener: BusListener): () => void;
   onReconnect?(listener: () => void): () => void;
   close(): Promise<void>;
@@ -22,11 +23,14 @@ export function createRedisBus(
     maxRetriesPerRequest: null,
     password: options.password,
   };
-  const publisher: RedisClient = new Redis(url, {
+  const publisher: RedisClient = new Redis(url, opts);
+  const subscriber: RedisClient = new Redis(url, opts);
+  const requests: RedisClient = new Redis(url, {
     ...opts,
     enableOfflineQueue: false,
+    autoResendUnfulfilledCommands: false,
+    maxRetriesPerRequest: 0,
   });
-  const subscriber: RedisClient = new Redis(url, opts);
 
   const listeners = new Map<string, Set<BusListener>>();
   const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -86,6 +90,10 @@ export function createRedisBus(
       }
     },
 
+    async publishNow(channel, payload) {
+      await requests.publish(channel, payload);
+    },
+
     subscribe(channel, listener) {
       let set = listeners.get(channel);
       if (!set) {
@@ -120,8 +128,9 @@ export function createRedisBus(
       for (const timer of retryTimers.values()) clearTimeout(timer);
       retryTimers.clear();
       await Promise.all([
-        publisher.quit().catch(() => publisher.disconnect()),
+        publisher.quit(),
         subscriber.quit(),
+        requests.quit().catch(() => requests.disconnect()),
       ]);
     },
   };

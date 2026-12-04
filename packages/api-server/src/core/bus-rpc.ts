@@ -27,6 +27,11 @@ const replySchema = z.union([
   z.object({ id: z.string(), ok: z.literal(true), body: z.unknown() }),
   z.object({ id: z.string(), ok: z.literal(false), error: z.string() }),
 ]);
+const CLOCK_SKEW_MARGIN_MS = 1_000;
+
+function expired(expiresAt: number | undefined, now: number): boolean {
+  return expiresAt !== undefined && now >= expiresAt - CLOCK_SKEW_MARGIN_MS;
+}
 
 export function createBusRpc<Req, Res>(opts: {
   bus: RedisBus;
@@ -66,6 +71,7 @@ export function createBusRpc<Req, Res>(opts: {
   return {
     call(request) {
       const id = randomUUID();
+      const expiresAt = Date.now() + timeoutMs;
       return new Promise<Res>((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id);
@@ -75,15 +81,27 @@ export function createBusRpc<Req, Res>(opts: {
         }, timeoutMs);
         timer.unref?.();
         pending.set(id, { resolve, reject, timer });
-        void opts.bus.publish(
-          requestChannel,
-          JSON.stringify({
-            id,
-            replyTo: replyChannel,
-            body: request,
-            expiresAt: Date.now() + timeoutMs,
-          } satisfies Envelope<Req>),
-        );
+        opts.bus
+          .publishNow(
+            requestChannel,
+            JSON.stringify({
+              id,
+              replyTo: replyChannel,
+              body: request,
+              expiresAt,
+            } satisfies Envelope<Req>),
+          )
+          .catch((err: unknown) => {
+            const waiter = pending.get(id);
+            if (!waiter) return;
+            pending.delete(id);
+            clearTimeout(waiter.timer);
+            waiter.reject(
+              new Error(
+                `${opts.service} rpc not sent: ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+          });
       });
     },
 
@@ -104,11 +122,7 @@ export function createBusRpc<Req, Res>(opts: {
         } catch {
           return;
         }
-        if (
-          envelope.expiresAt !== undefined &&
-          Date.now() >= envelope.expiresAt
-        )
-          return;
+        if (expired(envelope.expiresAt, Date.now())) return;
         void (async () => {
           if (opts.claim) {
             let won = false;
@@ -119,6 +133,7 @@ export function createBusRpc<Req, Res>(opts: {
             }
             if (!won) return;
           }
+          if (expired(envelope.expiresAt, Date.now())) return;
           let reply: Reply<Res>;
           try {
             reply = {

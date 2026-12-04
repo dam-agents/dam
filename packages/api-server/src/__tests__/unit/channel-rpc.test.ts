@@ -13,15 +13,17 @@ import type { SlackWorker } from "../../modules/channels/infrastructure/slack.js
 function fakeBus(hold?: string): RedisBus & { release: () => void } {
   const listeners = new Map<string, Set<BusListener>>();
   const held: Array<() => void> = [];
+  const publish = async (channel: string, payload: string) => {
+    await Promise.resolve();
+    const deliver = () => {
+      for (const fn of listeners.get(channel) ?? []) fn(payload);
+    };
+    if (channel === hold) held.push(deliver);
+    else deliver();
+  };
   return {
-    async publish(channel, payload) {
-      await Promise.resolve();
-      const deliver = () => {
-        for (const fn of listeners.get(channel) ?? []) fn(payload);
-      };
-      if (channel === hold) held.push(deliver);
-      else deliver();
-    },
+    publish,
+    publishNow: publish,
     release() {
       for (const deliver of held.splice(0)) deliver();
     },
@@ -449,7 +451,7 @@ describe("channel outbound across replicas", () => {
       rpc: createBusRpc<ChannelRpcRequest, unknown>({
         bus,
         service: "channels",
-        timeoutMs: 20,
+        timeoutMs: 1_500,
       }),
       isLeader: () => false,
     });
@@ -473,7 +475,53 @@ describe("channel outbound across replicas", () => {
       createBusRpc<ChannelRpcRequest, unknown>({
         bus,
         service: "channels",
-        timeoutMs: 20,
+        timeoutMs: 1_200,
+      });
+    const leader = createChannelManager({
+      slackWorker: leaderWorker,
+      rpc: rpc(),
+      isLeader: () => true,
+    });
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: rpc(),
+      isLeader: () => false,
+    });
+    await leader.bootstrap(new Map());
+
+    const post = follower.postMessage("agent-1", ChannelType.Slack, "hi");
+    await new Promise((resolve) => setTimeout(resolve, 1_400));
+    bus.release();
+
+    expect(await post).toEqual({ error: expect.stringMatching(/timed out/) });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(leaderWorker.postMessage).not.toHaveBeenCalled();
+
+    await leader.stopAll();
+    await follower.stopAll();
+  });
+
+  /**
+   * TEST_SCENARIO: The claim is a round trip to Redis and can take seconds. A
+   * request that was live when it arrived but whose deadline passes while the
+   * claim is in flight must still not start its handler.
+   */
+  it("does not start a request whose claim outlasts its deadline", async () => {
+    const bus = fakeBus();
+    const leaderWorker = fakeSlackWorker();
+    const claimed = new Set<string>();
+    const claim = async (id: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_400));
+      const fresh = !claimed.has(id);
+      claimed.add(id);
+      return fresh;
+    };
+    const rpc = () =>
+      createBusRpc<ChannelRpcRequest, unknown>({
+        bus,
+        service: "channels",
+        timeoutMs: 1_200,
+        claim,
       });
     const leader = createChannelManager({
       slackWorker: leaderWorker,
@@ -491,11 +539,40 @@ describe("channel outbound across replicas", () => {
       await follower.postMessage("agent-1", ChannelType.Slack, "hi"),
     ).toEqual({ error: expect.stringMatching(/timed out/) });
 
-    bus.release();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(claimed.size).toBe(1);
     expect(leaderWorker.postMessage).not.toHaveBeenCalled();
 
     await leader.stopAll();
+    await follower.stopAll();
+  });
+
+  /**
+   * TEST_SCENARIO: A dedicated client publishes the request, and a connection
+   * that cannot take it must fail the caller at once with a plain not-sent
+   * error rather than leave it waiting for the whole timeout.
+   */
+  it("fails the caller at once when the request cannot be sent", async () => {
+    const bus = fakeBus();
+    bus.publishNow = async () => {
+      throw new Error("Stream isn't writeable");
+    };
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus,
+        service: "channels",
+        timeoutMs: 1_500,
+      }),
+      isLeader: () => false,
+    });
+
+    const started = Date.now();
+    expect(
+      await follower.postMessage("agent-1", ChannelType.Slack, "hi"),
+    ).toEqual({ error: expect.stringMatching(/not sent/) });
+    expect(Date.now() - started).toBeLessThan(1_000);
+
     await follower.stopAll();
   });
 
@@ -505,7 +582,7 @@ describe("channel outbound across replicas", () => {
     const rpc = createBusRpc<ChannelRpcRequest, unknown>({
       bus,
       service: "channels",
-      timeoutMs: 20,
+      timeoutMs: 1_500,
     });
     const leader = createChannelManager({
       slackWorker: leaderWorker,
@@ -517,7 +594,7 @@ describe("channel outbound across replicas", () => {
       rpc: createBusRpc<ChannelRpcRequest, unknown>({
         bus,
         service: "channels",
-        timeoutMs: 20,
+        timeoutMs: 1_500,
       }),
       isLeader: () => false,
     });
@@ -602,7 +679,7 @@ describe("asking Slack which workspace sees a conversation", () => {
       rpc: createBusRpc<ChannelRpcRequest, unknown>({
         bus,
         service: "channels",
-        timeoutMs: 20,
+        timeoutMs: 1_500,
       }),
       isLeader: () => false,
     });
