@@ -14,6 +14,9 @@ function useShownAgentId() {
   return useStore((s) => (s.view === "chat" ? s.selectedAgent : null));
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent is out of the way: the sidebar leaves it out, and Home lists it under Disabled, where it is enabled again. */
+const enabled = (agent: AgentView) => !agent.disabled;
+
 export function useSidebarAgents() {
   const list = useAgents().data?.list ?? NO_AGENTS;
   const activity = useActivitySessions();
@@ -24,7 +27,7 @@ export function useSidebarAgents() {
   const agents = useMemo(
     () =>
       manualOrder(
-        splitTemporarySandboxes(list).visible,
+        splitTemporarySandboxes(list).visible.filter(enabled),
         order.agents,
         (agent) => agent.id,
         (agent) => agent.createdAt,
@@ -53,7 +56,9 @@ export function useSidebarSharedAgents() {
   const sidebarAgent = useStore((s) => s.sidebarAgent);
   return useMemo(
     () => ({
-      shared: [...shared].sort((a, b) => a.name.localeCompare(b.name)),
+      shared: shared
+        .filter(enabled)
+        .sort((a, b) => a.name.localeCompare(b.name)),
       openAgentId,
       sidebarAgent,
     }),

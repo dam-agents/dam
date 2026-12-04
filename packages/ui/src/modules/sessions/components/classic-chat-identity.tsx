@@ -22,7 +22,7 @@ export function ClassicChatIdentity({
   agent: AgentView | null;
   name: string | null;
   artifacts: AgentMenuToggle;
-  files: AgentMenuToggle;
+  files: AgentMenuToggle | null;
   browser: AgentMenuToggle | null;
   processes: AgentMenuToggle | null;
   changes: (() => void) | null;

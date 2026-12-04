@@ -406,8 +406,12 @@ Use the `set_artifact_sharing` tool instead, which changes viewers under the sam
 
 ```sh
 dam agent restart my-agent --wait
+dam agent disable my-agent
+dam agent enable my-agent
 dam agent delete my-agent --yes
 ```
+
+`dam agent disable` stops the agent and keeps everything from starting it — chat, channels, schedules — until `dam agent enable`; nothing is deleted, so it is the quick way to take an agent out of service.
 
 `dam agent delete` deletes the agent with everything in it, so say what will be lost and ask whether to go ahead; pass `--yes` only after the user says yes (hard rule 3).
 

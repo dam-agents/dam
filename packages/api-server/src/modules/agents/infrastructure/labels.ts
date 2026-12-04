@@ -18,6 +18,7 @@ export const INVOCATIONS_ACTIVE_KEY = "agent-platform.ai/invocations-active";
 
 export const STOP_REQUESTED_KEY = "agent-platform.ai/stop-requested";
 export const DISABLED_KEY = "agent-platform.ai/disabled";
+export const DISABLED_BY_KEY = "agent-platform.ai/disabled-by";
 export const RECLAIMED_AT_KEY = "agent-platform.ai/reclaimed-at";
 
 export const ANN_SWEEPABLE = "agent-platform.ai/sweepable";
