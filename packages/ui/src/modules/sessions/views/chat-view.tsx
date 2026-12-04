@@ -362,12 +362,6 @@ export function ChatView() {
         : ("opening" as const)
       : null;
   const agentRunning = agentDisplay?.state === "running";
-  /* UNIT_BOUNDARY_DESCRIPTION: a past session of a disabled Agent cannot open, since its transcript is read from the stopped machine; the chat says so and why, rather than waiting on a load that never comes or showing the refusal as an error. */
-  const disabledSessionBlocked =
-    agentDisabled &&
-    sessionId !== null &&
-    messages.length === 0 &&
-    (loadingSession || sessionError !== null);
   const channelProblem =
     agentRunning &&
     !sessionError &&
@@ -682,29 +676,6 @@ export function ChatView() {
     resumeSession,
   ]);
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a session left open while its Agent was disabled never loaded; once the Agent is enabled the chat opens it again at once, which wakes the Agent, rather than showing the refusal it got while disabled and waiting for Retry. */
-  const wasDisabled = useRef<{ agentId: string | null; disabled: boolean }>({
-    agentId: null,
-    disabled: false,
-  });
-  useEffect(() => {
-    const before = wasDisabled.current;
-    wasDisabled.current = { agentId: selectedAgent, disabled: agentDisabled };
-    if (before.agentId !== selectedAgent || !before.disabled || agentDisabled)
-      return;
-    if (!sessionId || sessionMode === SessionMode.Terminal) return;
-    if (messages.length > 0 && !sessionError) return;
-    resumeSession(sessionId);
-  }, [
-    selectedAgent,
-    agentDisabled,
-    sessionId,
-    sessionMode,
-    messages.length,
-    sessionError,
-    resumeSession,
-  ]);
-
   useOpenInitializationSession({
     agentId: selectedAgent,
     active: view === "chat" && agentView !== null && isOwnAgent(agentView),
@@ -787,6 +758,14 @@ export function ChatView() {
       pushSessionUrl,
     ],
   );
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent has one screen, its empty chat with the disabled line and the Enable bar: a session of it, opened from a list or left open when it was disabled, gives way to that screen, since a session reads from the stopped machine. */
+  useEffect(() => {
+    if (!agentDisabled || !sessionId) return;
+    pushSessionUrl(null, null);
+    setSessionMode(SessionMode.Chat);
+    resetSession();
+  }, [agentDisabled, sessionId, pushSessionUrl, setSessionMode, resetSession]);
 
   const chatRequest = useStore((s) => s.chatRequest);
   const requestChat = useStore((s) => s.requestChat);
@@ -1006,17 +985,7 @@ export function ChatView() {
           )}
           <div ref={messagesRef} className="flex-1 overflow-y-auto">
             <ChatColumn className="px-2 @xs/chat:px-4 @xl/chat:px-8 py-8 flex flex-col gap-8 min-h-full">
-              {disabledSessionBlocked && (
-                <p
-                  className="py-20 text-center text-sm text-muted-foreground"
-                  data-testid="disabled-session-notice"
-                >
-                  {selectedAgentName} is disabled, so this session can't be
-                  opened: its conversation is kept on the agent's stopped
-                  machine. Enable it to read and continue the session.
-                </p>
-              )}
-              {!historyShown && !sessionError && !disabledSessionBlocked && (
+              {!historyShown && !sessionError && (
                 <div className="py-20 flex items-center justify-center gap-3 text-sm text-muted-foreground">
                   <Spinner size={20} />
                   {sessionOpenWaitLabel(agentDisplay?.state)}
@@ -1025,7 +994,7 @@ export function ChatView() {
               {loadingSession && startNotice && (
                 <div className="flex justify-center">{startNotice}</div>
               )}
-              {!loadingSession && sessionError && !disabledSessionBlocked && (
+              {!loadingSession && sessionError && (
                 <SessionErrorCard
                   error={sessionError}
                   onRetry={() => resumeSession(sessionError.sessionId)}

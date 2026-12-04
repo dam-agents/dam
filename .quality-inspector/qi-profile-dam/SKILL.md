@@ -38,6 +38,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   An agent's row in the sidebar and an agent card on Home have an **Agent actions** ⋮ menu: *Rename*, *Add editors*, *Add to Slack channel* and *Add to Telegram chat* where the installation has them, a divider, then *Agent settings*, *Disable* (*Enable* on a disabled agent) and *Delete*, or *Leave* for an agent editor; an item the viewer may not use is hidden.
   *Disable* asks to confirm (“Disable “name”?”), then a toast says where the agent went, with *Undo*; a disabled agent leaves the sidebar and sits on Home under a folding **Disabled** heading, its card white and its avatar grey.
   Its chat has no input box: in its place a bar says who disabled it and when, with an *Enable* button.
+  Opening one of its sessions, or disabling it while a session is open, shows that disabled chat instead of the session.
   That chat drops the file tree, browser, processes, Git Changes and the new-session cards, and the settings' *Manage* list has *Disable agent* / *Enable agent* too.
   Files and Artifacts start closed for an account that never opened them, and each stays as the account last left it; the processes and the running count (*N running*) open in a panel beside the conversation.
   The notifications bell sits in a thin strip across the top of the chat.

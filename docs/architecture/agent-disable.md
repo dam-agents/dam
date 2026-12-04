@@ -57,8 +57,8 @@ Its card stays as it is and only its avatar turns grey.
 Its chat still opens, but without an input box.
 In its place a bar says who disabled the Agent and when, with an *Enable* button.
 The chat offers nothing that reads from the stopped machine: no file tree, browser, processes or Git Changes.
-A past Session does not open, because its transcript is on the machine, and the chat says so.
-Once the Agent is enabled, the open chat wakes it and opens that Session again.
+A Session of a disabled Agent does not open, because its transcript is on the machine.
+Opening one, or disabling the Agent while one is open, shows the Agent's disabled chat instead.
 
 ## Guarantees
 

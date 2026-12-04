@@ -13,6 +13,7 @@ const fake = vi.hoisted(() => ({
   connectionState: "reconnecting" as string,
   retryChannel: vi.fn(),
   resumeSession: vi.fn(),
+  resetSession: vi.fn(),
   busy: false,
   loadingSession: false,
   sendPrompt: vi.fn(async () => {}),
@@ -273,7 +274,7 @@ mockModule("../../modules/sessions/hooks/use-app-side-panel-tabs.js", {
 });
 mockModule("../../modules/sessions/hooks/use-acp-session.js", {
   useAcpSession: () => ({
-    resetSession: vi.fn(),
+    resetSession: fake.resetSession,
     resumeSession: fake.resumeSession,
     loadOlderMessages: vi.fn(),
     sendPrompt: fake.sendPrompt,
@@ -749,43 +750,20 @@ it("offers Retry on a conversation that would not load", () => {
   ).toBe(false);
 });
 
-// TEST_SCENARIO: a past session of a disabled agent cannot open, since its transcript lives on the stopped machine; the chat says why instead of a spinner that never ends, and offers no input box, only the Enable notice, and a refusal that comes back reads the same rather than as a broken conversation.
-it("says why a disabled agent's session does not open", () => {
+// TEST_SCENARIO: a disabled agent has one screen: a session of it, opened from a list or left open when it was disabled, gives way to its empty chat, since a session reads from the stopped machine; an enabled agent keeps its session.
+it("closes a disabled agent's session for its disabled screen", () => {
   fake.disabled = true;
   fake.loadingSession = true;
   const el = openChat("hibernated", false);
-  const notice = el.querySelector('[data-testid="disabled-session-notice"]');
-  expect(notice?.textContent).toContain("Code Guardian is disabled");
-  expect(el.textContent).not.toContain("Loading session");
+  expect(fake.resetSession).toHaveBeenCalled();
   expect(el.querySelector("textarea")).toBeNull();
 
-  fake.loadingSession = false;
-  useStore.setState({
-    sessionError: { sessionId: "s-1", kind: "unavailable" },
-  });
-  paint();
-  expect(
-    el.querySelector('[data-testid="disabled-session-notice"]'),
-  ).not.toBeNull();
-  expect(el.textContent).not.toContain("Can't open this conversation");
-});
-
-// TEST_SCENARIO: the agent is enabled while one of its sessions sits refused in the chat; the chat opens the session again at once, which wakes the agent, instead of showing the refusal and waiting for Retry. It does so once, and not for an agent that was never disabled.
-it("reopens the session as soon as its agent is enabled", () => {
-  fake.disabled = true;
-  useStore.setState({
-    sessionError: { sessionId: "s-1", kind: "unavailable" },
-  });
-  const el = openChat("hibernated", false);
-  expect(fake.resumeSession).not.toHaveBeenCalled();
-
+  act(() => root?.unmount());
+  root = null;
+  fake.resetSession.mockClear();
   fake.disabled = false;
-  paint();
-  expect(fake.resumeSession).toHaveBeenCalledTimes(1);
-  expect(fake.resumeSession).toHaveBeenCalledWith("s-1");
-  paint();
-  expect(fake.resumeSession).toHaveBeenCalledTimes(1);
-  expect(el).toBeDefined();
+  openChat("running", true);
+  expect(fake.resetSession).not.toHaveBeenCalled();
 });
 
 // TEST_SCENARIO: a chat opening on a conversation that is still loading, as when a sleeping agent wakes, says the message waits for it, the way a connecting chat does.
