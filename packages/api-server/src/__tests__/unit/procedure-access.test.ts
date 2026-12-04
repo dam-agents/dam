@@ -74,6 +74,7 @@ const GATES: Record<string, (user: User) => boolean> = {
   "agents: operate": (u) => any(u, "agents:operate"),
   "agents: operate, every agent": (u) =>
     any(u, "agents:operate") && everyAgent(u),
+  "agents: manage": (u) => any(u, "agents:manage"),
   "agents: manage, every agent": (u) =>
     any(u, "agents:manage") && everyAgent(u),
   "credentials: read": (u) => any(u, "credentials:read", "credentials:manage"),
@@ -204,6 +205,21 @@ describe("the rule of every procedure", () => {
     expect(without).toEqual([]);
   });
 
+  // TEST_SCENARIO: a procedure that manages Agents without needing every Agent acts on one Agent, so the check before it holds its input to the caller's reach: no procedure manages across the Agents a narrower key reaches.
+  it("manages without every agent only on one agent", () => {
+    const across = Object.keys(PROCEDURES).filter((path) => {
+      const rule = ruleOf(path)!;
+      return (
+        rule.gate.who === "access" &&
+        rule.gate.area === "agents" &&
+        rule.gate.action === "manage" &&
+        !rule.gate.everyAgent &&
+        rule.onAgent === undefined
+      );
+    });
+    expect(across).toEqual([]);
+  });
+
   // TEST_SCENARIO: every procedure is called as every principal with no input, which the gate answers before the input is read, and with services that all throw, so a procedure that is let through stops at its first step. Each one admits exactly the principals of the gate it declares, so no procedure declares one gate and enforces another.
   it("names the gate the procedure enforces", async () => {
     const wrong: string[] = [];
@@ -249,7 +265,7 @@ describe("the rule of every procedure", () => {
     expect(wrong).toEqual([]);
   }, 60_000);
 
-  // TEST_SCENARIO: keys whose one entry names an Agent Permission on one agent: reading with view, operating with connections, managing with schedules. Every procedure is called as each. A procedure admits such a key only when it acts on one agent, declares that permission, and its gate needs that action without needing every agent. Every other procedure refuses it: across agents the entry gives nothing. No procedure that manages an agent admits such a key yet, because each still needs a key that reaches every agent.
+  // TEST_SCENARIO: keys whose one entry names an Agent Permission on one agent: reading with view, operating with connections, managing with schedules. Every procedure is called as each. A procedure admits such a key only when it acts on one agent, declares that permission, and its gate needs that action without needing every agent. Every other procedure refuses it: across agents the entry gives nothing. The eleven schedule writes are the procedures that manage an agent and admit such a key; every other one still needs a key that reaches every agent.
   it("admits a key by an entry that names permissions only where the rule names one of them", async () => {
     const keys: AccessEntry[] = [
       {
@@ -300,6 +316,6 @@ describe("the rule of every procedure", () => {
       }
     }
     expect(wrong).toEqual([]);
-    expect(admitted).toEqual({ read: 29, operate: 2 });
+    expect(admitted).toEqual({ read: 29, manage: 11, operate: 2 });
   }, 60_000);
 });

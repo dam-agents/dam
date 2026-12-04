@@ -9,8 +9,12 @@ import {
   sql,
   type Db,
 } from "db";
-import type { AccessEntry, Scope } from "api-server-api";
-import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
+import type { Scope } from "api-server-api";
+import type {
+  ApiKeyRow,
+  NewApiKey,
+  StoredAccessEntry,
+} from "../domain/types.js";
 
 function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
   return {
@@ -21,7 +25,7 @@ function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
     scopes: r.scopes as readonly Scope[],
     agentIds: r.agentIds as readonly string[] | null,
     agentId: r.agentId,
-    access: r.access as readonly AccessEntry[] | null,
+    access: r.access as readonly StoredAccessEntry[] | null,
     expiresAt: r.expiresAt,
     createdAt: r.createdAt,
     lastUsedAt: r.lastUsedAt,

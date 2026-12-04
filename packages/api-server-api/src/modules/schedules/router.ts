@@ -3,7 +3,7 @@ import { t } from "../../trpc.js";
 import {
   onAgent,
   agentTarget,
-  manageAgentsProcedure,
+  manageAgentProcedure,
   readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
@@ -119,7 +119,7 @@ export const schedulesRouter = t.router({
   }),
 
   createCron: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleCreateCronInputSchema,
     (input) => agentTarget(input.agentId),
@@ -129,7 +129,7 @@ export const schedulesRouter = t.router({
   }),
 
   updateCron: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleUpdateCronInputSchema,
     (input) => scheduleTarget([input.id]),
@@ -140,7 +140,7 @@ export const schedulesRouter = t.router({
   }),
 
   createRRule: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleCreateRRuleInputSchema,
     (input) => agentTarget(input.agentId),
@@ -150,7 +150,7 @@ export const schedulesRouter = t.router({
   }),
 
   updateRRule: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleUpdateRRuleInputSchema,
     (input) => scheduleTarget([input.id]),
@@ -161,7 +161,7 @@ export const schedulesRouter = t.router({
   }),
 
   createOnce: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleCreateOnceInputSchema,
     (input) => agentTarget(input.agentId),
@@ -171,7 +171,7 @@ export const schedulesRouter = t.router({
   }),
 
   updateOnce: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleUpdateOnceInputSchema,
     (input) => scheduleTarget([input.id]),
@@ -182,14 +182,14 @@ export const schedulesRouter = t.router({
   }),
 
   delete: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleDeleteInputSchema,
     (input) => scheduleTarget([input.id]),
   ).mutation(({ ctx, input }) => ctx.schedules.delete(input.id)),
 
   toggle: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleToggleInputSchema,
     (input) => scheduleTarget([input.id]),
@@ -200,7 +200,7 @@ export const schedulesRouter = t.router({
   }),
 
   clearSessionChoices: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleClearSessionChoicesInputSchema,
     (input) => scheduleTarget(input.ids),
@@ -221,14 +221,14 @@ export const schedulesRouter = t.router({
   }),
 
   resetSession: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleResetSessionInputSchema,
     (input) => scheduleTarget([input.id]),
   ).mutation(({ ctx, input }) => ctx.schedules.resetSession(input.id)),
 
   runNow: onAgent(
-    manageAgentsProcedure,
+    manageAgentProcedure,
     "schedules",
     scheduleRunNowInputSchema,
     (input) => scheduleTarget([input.id]),

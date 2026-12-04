@@ -65,11 +65,17 @@ function service(owned?: string[]) {
 }
 
 describe("the key the platform issues to an Agent", () => {
-  // TEST_SCENARIO: an Agent's key reads its Agent. Its stored entries are what the owner sees in the key list.
+  // TEST_SCENARIO: an Agent's key reads its Agent and manages its schedules. Its entries are stored with the reach `self`, and the owner sees them in the key list with that reach worked out to the key's Agent.
   it("shows its entries in the key list", async () => {
-    const access = agentKeyAccess("bot");
+    const access = agentKeyAccess();
     expect(access).toEqual([
-      { area: "agents", action: "read", reach: ["bot"] },
+      { area: "agents", action: "read", reach: "self" },
+      {
+        area: "agents",
+        action: "manage",
+        reach: "self",
+        permissions: ["schedules"],
+      },
     ]);
     const row = rowOf({
       id: "key-1",
@@ -86,7 +92,15 @@ describe("the key the platform issues to an Agent", () => {
       ...keysDeps(),
       list: async () => [row],
     });
-    expect((await view.list())[0]?.access).toEqual(access);
+    expect((await view.list())[0]?.access).toEqual([
+      { area: "agents", action: "read", reach: ["bot"] },
+      {
+        area: "agents",
+        action: "manage",
+        reach: ["bot"],
+        permissions: ["schedules"],
+      },
+    ]);
   });
 });
 
