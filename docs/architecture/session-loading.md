@@ -1,6 +1,6 @@
 # Session loading
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 Session loading is how `agent-runtime` gives a client the history of a Session it opens or scrolls back through.
 It serves the history from memory or from the Session's **Replay Log**, so an open costs the same at any length and starts no harness.
@@ -36,6 +36,15 @@ Paging reaches the Session's first message.
 A cursor into the file still pages after a restart, or after the runtime forgot an idle Session and filled it again.
 A cursor from before the file started over is refused, and the client loads the Session again.
 
+### Images the log gave up
+
+The log in memory is capped at 10 MiB, and over the cap it gives up image and audio bytes first.
+It keeps a reference to their content in their place.
+A load, a page from memory or a read as data that reaches such a block reads the history once from the image's session-history provider.
+The block then takes the bytes of the block with the same content there.
+Without a provider, or when the history does not hold those bytes, the block shows as `[image not kept in history]`.
+A page read from the Replay Log needs none of this, since the file keeps every byte.
+
 ### When the Replay Log is dropped
 
 The Replay Log is a cache the runtime validates, never the authority.
@@ -62,6 +71,7 @@ While the agent wakes, the chat says so; a load that fails offers Retry.
 - A Replay Log never holds only part of a Session's history.
 - A Session flagged unstored is never served from its Replay Log.
 - Swapping in a fresh tail never drops or repeats a message.
+- An image the log gave up shows again on every load while the provider's history holds it.
 
 ## Related
 

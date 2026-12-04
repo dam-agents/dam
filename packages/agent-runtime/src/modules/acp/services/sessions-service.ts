@@ -126,7 +126,10 @@ export function createSessionsService(deps: {
   sessionMetadata: SessionMetadataStore;
   isRunning: (sessionId: string) => boolean;
   changes: SessionChanges;
-  sessionFrames: (sessionId: string) => SessionHistory & { partial?: boolean };
+  sessionFrames: (
+    sessionId: string,
+    opts?: { tail?: number; history?: readonly string[] },
+  ) => SessionHistory & { partial?: boolean; needsHistory?: boolean };
   delegations: DelegationFramesStore;
   historyProvider?: HistoryProvider;
   terminalSessionPins?: () => PlatformSessionOf;
@@ -236,19 +239,26 @@ export function createSessionsService(deps: {
      * answers what memory holds, since the load the chat runs beside it reads
      * that history once anyway. Neither having anything is an empty answer, not
      * a failure: a harness that declares no provider, or a session that
-     * produced nothing, has nothing to keep.
+     * produced nothing, has nothing to keep. An image the live transcript
+     * dropped over its cap takes its bytes from the provider's history.
      */
     async history(sessionId, opts): Promise<SessionHistory> {
-      const live = deps.sessionFrames(sessionId);
+      const tail = opts?.tail;
+      let live = deps.sessionFrames(sessionId, { tail });
       const enough =
-        !live.partial ||
-        (opts?.tail !== undefined && live.frames.length >= opts.tail);
-      if (live.frames.length > 0 && enough)
+        !live.partial || (tail !== undefined && live.frames.length >= tail);
+      if (live.frames.length > 0 && enough) {
+        if (live.needsHistory && deps.historyProvider) {
+          const history = await deps.historyProvider
+            .fetch(sessionId)
+            .catch(() => null);
+          if (history) live = deps.sessionFrames(sessionId, { tail, history });
+        }
         return newestTail(
           { frames: live.frames, truncated: live.truncated },
-          opts?.tail,
+          tail,
         );
-      const tail = opts?.tail;
+      }
       const window =
         tail === undefined
           ? null
