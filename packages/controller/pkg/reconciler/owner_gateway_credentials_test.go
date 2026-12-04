@@ -88,19 +88,22 @@ func TestOwnerLeafCertificate_NamesTheUnionOfHosts(t *testing.T) {
 	}, nil)
 	assert.Equal(t, []string{"api.github.com", "l7.example"}, cert.Spec.DNSNames)
 
+	namespace := "test-agents"
 	issued := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        cert.Spec.SecretName,
-			Namespace:   bootstrapTestCfg.Namespace,
+			Namespace:   namespace,
 			Labels:      cert.Spec.SecretTemplate.Labels,
 			Annotations: map[string]string{"cert-manager.io/certificate-name": cert.Name},
 		},
 		Type: corev1.SecretTypeTLS,
 	}
 	r, client := setupReconciler(t, nil, issued)
+	require.Equal(t, namespace, r.config.Namespace, "the fixture must sit in the namespace the sweep reads")
+
 	r.ReconcileOrphanLeafSecrets(context.Background())
 
-	_, err := client.CoreV1().Secrets(bootstrapTestCfg.Namespace).Get(context.Background(), issued.Name, metav1.GetOptions{})
+	_, err := client.CoreV1().Secrets(namespace).Get(context.Background(), issued.Name, metav1.GetOptions{})
 	assert.NoError(t, err, "the orphan leaf sweep must not take the owner's leaf for a missing agent's")
 }
 
