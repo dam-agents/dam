@@ -1,6 +1,6 @@
 # VM image cache
 
-Last verified: 2026-12-04
+Last verified: 2026-12-05
 
 A machine may reach only its gateway, so its image is fetched for it and unpacked into a tree every machine of that image mounts read-only.
 That tree is never on the runner's claim: it lives in a **node cache**, a host directory the install's runners scheduled on the node share, so the same few harness images are fetched once per node rather than once per owner.
@@ -90,12 +90,16 @@ That set is fixed at deploy, so a custom agent image is never among them.
 It preloads with the install's default pull secrets, mounted into it, so an image only a per-template secret reads is fetched when a machine first needs it.
 
 **A private entry is checked per machine.** A shared cache would hand one owner's fetch to every owner naming the image, so an entry an anonymous read could not reach is served only to a machine whose own pull secrets read its manifest in a repository the entry was fetched from.
+Its public proof is the exception while it stands.
 The repository a caller names is never what is asked, because anyone can name any digest under a registry of their own that answers every read; a caller naming the digest in a repository it was never fetched from proves its access by fetching it from there, and that repository then joins the entry's origins.
 A read with no credential is anonymous even where the service's own environment holds one.
 An anonymous read of an origin that succeeds marks the entry public, and only an entry not known to be public needs the registry to boot.
 The service keeps that knowledge in memory, so after a restart it asks again.
+It keeps that proof for a day, then asks the entry's registry again.
+A registry that cannot answer reads the same as one that refuses, so the old proof lasts one more day.
+Past both, the boot is judged as one of an unknown image.
 A grant is remembered per digest and credential, and a failed anonymous read per digest, for as long as a tag's resolution is trusted, so a fleet of creates on one private image asks the registry once; a revoked pull secret still boots a tree it was granted for that long.
-A remembered failed read only moves the anonymous read after the caller's credentials, and never refuses a boot by itself, since a read that timed out looks the same as one refused.
+A remembered failed read only moves the anonymous read after the caller's credentials once no public proof of the entry stands, and never refuses a boot by itself, since a read that timed out looks the same as one refused.
 The check gates a boot, not a read.
 
 **What a runner may read on a node cache is not gated.** Its mount is the whole directory, so any runner of the install on the node — and any guest that escapes into one — reads every cached tree, other owners' private images included.
