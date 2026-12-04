@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { RedisBus } from "./redis-bus.js";
+import { NotSentError, type RedisBus } from "./redis-bus.js";
 
 export interface BusRpc<Req, Res> {
   call(request: Req): Promise<Res>;
@@ -92,14 +92,13 @@ export function createBusRpc<Req, Res>(opts: {
             } satisfies Envelope<Req>),
           )
           .catch((err: unknown) => {
+            if (!(err instanceof NotSentError)) return;
             const waiter = pending.get(id);
             if (!waiter) return;
             pending.delete(id);
             clearTimeout(waiter.timer);
             waiter.reject(
-              new Error(
-                `${opts.service} rpc not sent: ${err instanceof Error ? err.message : String(err)}`,
-              ),
+              new Error(`${opts.service} rpc not sent: ${err.message}`),
             );
           });
       });

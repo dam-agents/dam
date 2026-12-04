@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import { ChannelType } from "api-server-api";
 import { createBusRpc } from "../../core/bus-rpc.js";
-import type { RedisBus, BusListener } from "../../core/redis-bus.js";
+import {
+  NotSentError,
+  type RedisBus,
+  type BusListener,
+} from "../../core/redis-bus.js";
 import {
   createChannelManager,
   slackEmailUserSchema,
@@ -548,14 +552,16 @@ describe("channel outbound across replicas", () => {
   });
 
   /**
-   * TEST_SCENARIO: A dedicated client publishes the request, and a connection
-   * that cannot take it must fail the caller at once with a plain not-sent
-   * error rather than leave it waiting for the whole timeout.
+   * TEST_SCENARIO: The client was not writable, so the request was never
+   * written. That failure is certain, and the caller must hear it at once
+   * rather than wait out the whole timeout.
    */
-  it("fails the caller at once when the request cannot be sent", async () => {
+  it("fails the caller at once when the request was never written", async () => {
     const bus = fakeBus();
     bus.publishNow = async () => {
-      throw new Error("Stream isn't writeable");
+      throw new NotSentError(
+        "Stream isn't writeable and enableOfflineQueue options is false",
+      );
     };
     const follower = createChannelManager({
       slackWorker: fakeSlackWorker(),
@@ -572,6 +578,36 @@ describe("channel outbound across replicas", () => {
       await follower.postMessage("agent-1", ChannelType.Slack, "hi"),
     ).toEqual({ error: expect.stringMatching(/not sent/) });
     expect(Date.now() - started).toBeLessThan(1_000);
+
+    await follower.stopAll();
+  });
+
+  /**
+   * TEST_SCENARIO: The PUBLISH may have reached Redis before the connection
+   * dropped, so "the publish failed" does not prove the request is not
+   * running. The caller keeps waiting for the reply and fails on its own
+   * timeout, as before.
+   */
+  it("keeps waiting when the publish failure leaves delivery unknown", async () => {
+    const bus = fakeBus();
+    bus.publishNow = async () => {
+      throw new Error("Reached the max retries per request limit (which is 0)");
+    };
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus,
+        service: "channels",
+        timeoutMs: 1_500,
+      }),
+      isLeader: () => false,
+    });
+
+    const started = Date.now();
+    expect(
+      await follower.postMessage("agent-1", ChannelType.Slack, "hi"),
+    ).toEqual({ error: expect.stringMatching(/timed out/) });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_500);
 
     await follower.stopAll();
   });

@@ -14,15 +14,20 @@ const { FakeRedis, instances } = vi.hoisted(() => {
     options: RedisOptions;
     writable = false;
     publishCalls = 0;
+    publishImpl?: () => Promise<number>;
     constructor(_url: string, options: RedisOptions = {}) {
       this.options = options;
       instances.push(this as unknown as FakeRedisInstance);
+    }
+    duplicate(override: RedisOptions = {}) {
+      return new FakeRedis("", { ...this.options, ...override });
     }
     on() {
       return this;
     }
     publish() {
       this.publishCalls += 1;
+      if (this.publishImpl) return this.publishImpl();
       if (this.writable) return Promise.resolve(1);
       if (this.options.enableOfflineQueue === false)
         return Promise.reject(
@@ -47,6 +52,7 @@ const { FakeRedis, instances } = vi.hoisted(() => {
     options: RedisOptions;
     writable: boolean;
     publishCalls: number;
+    publishImpl?: () => Promise<number>;
   }
   return { FakeRedis, instances };
 });
@@ -62,29 +68,51 @@ afterEach(() => {
 describe("an RPC request on a connection that cannot take it", () => {
   /**
    * TEST_SCENARIO: The request client has not reached ready yet, or the socket
-   * is down. The publish must fail at once, so the caller hears "not sent"
-   * instead of waiting out its timeout.
+   * is down and the command was never written. The rejection says so, and the
+   * caller can report "not sent" without guessing.
    */
-  it("fails the request at once instead of holding it for the reconnect", async () => {
-    const { createRedisBus } = await import("../../core/redis-bus.js");
+  it("reports a command that was never written as not sent", async () => {
+    const { NotSentError, createRedisBus } =
+      await import("../../core/redis-bus.js");
     const bus = createRedisBus("");
     const requestClient = instances[2]!;
 
-    const outcome = await Promise.race([
-      bus.publishNow("rpc:channels", "{}").then(
-        () => "sent" as const,
-        () => "not-sent" as const,
-      ),
-      new Promise<"held">((resolve) => setTimeout(() => resolve("held"), 100)),
-    ]);
+    const failure = await bus
+      .publishNow("rpc:channels", "{}")
+      .catch((err: unknown) => err);
 
-    expect(outcome).toBe("not-sent");
+    expect(failure).toBeInstanceOf(NotSentError);
     expect(requestClient.publishCalls).toBe(1);
     expect(requestClient.options).toMatchObject({
       enableOfflineQueue: false,
       autoResendUnfulfilledCommands: false,
       maxRetriesPerRequest: 0,
     });
+
+    await bus.close();
+  });
+
+  /**
+   * TEST_SCENARIO: A PUBLISH can reach Redis and lose its acknowledgement when
+   * the socket drops. That says nothing about whether the request runs, so it
+   * must not be reported as not sent.
+   */
+  it("leaves any other publish failure as itself", async () => {
+    const { NotSentError, createRedisBus } =
+      await import("../../core/redis-bus.js");
+    const bus = createRedisBus("");
+    const requestClient = instances[2]!;
+    requestClient.publishImpl = () =>
+      Promise.reject(
+        new Error("Reached the max retries per request limit (which is 0)"),
+      );
+
+    const failure = await bus
+      .publishNow("rpc:channels", "{}")
+      .catch((err: unknown) => err);
+
+    expect(failure).not.toBeInstanceOf(NotSentError);
+    expect(String(failure)).toMatch(/max retries/);
 
     await bus.close();
   });

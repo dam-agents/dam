@@ -14,6 +14,13 @@ export interface RedisBusOptions {
   password?: string;
 }
 
+export class NotSentError extends Error {}
+
+const PRE_WRITE_FAILURES = new Set([
+  "Stream isn't writeable and enableOfflineQueue options is false",
+  "Command cannot be queued during a connection handoff because enableOfflineQueue is false",
+]);
+
 export function createRedisBus(
   url: string,
   options: RedisBusOptions = {},
@@ -25,8 +32,7 @@ export function createRedisBus(
   };
   const publisher: RedisClient = new Redis(url, opts);
   const subscriber: RedisClient = new Redis(url, opts);
-  const requests: RedisClient = new Redis(url, {
-    ...opts,
+  const requests: RedisClient = publisher.duplicate({
     enableOfflineQueue: false,
     autoResendUnfulfilledCommands: false,
     maxRetriesPerRequest: 0,
@@ -91,7 +97,20 @@ export function createRedisBus(
     },
 
     async publishNow(channel, payload) {
-      await requests.publish(channel, payload);
+      try {
+        await requests.publish(channel, payload);
+      } catch (err) {
+        if (err instanceof Error && PRE_WRITE_FAILURES.has(err.message))
+          throw new NotSentError(err.message);
+        console.warn(
+          "[redis-bus] request-publish-failed",
+          JSON.stringify({
+            channel,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+        throw err;
+      }
     },
 
     subscribe(channel, listener) {
