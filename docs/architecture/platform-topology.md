@@ -44,7 +44,7 @@ The router enforces Terms of Use on every procedure except the terms procedures 
 Two public reads need no sign-in: the version, for the CLI, and `/api/public/*` for the [public agent page](public-agent-page.md).
 An error the caller did not cause leaves as an internal error whose message and stack stay on the server.
 
-Every relay and proxy to an agent checks first a Keycloak token or an API key, the caller's ownership of the Agent, the operate scope, and key bindings.
+Every relay and proxy to an agent checks first a Keycloak token or an owner key, the caller's ownership of the Agent, and the scope the route asks for; an Agent key is refused.
 It also wakes a hibernated agent before forwarding a session's first message.
 
 Several replicas share state through Redis and Postgres.

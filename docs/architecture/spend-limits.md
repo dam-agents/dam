@@ -80,7 +80,7 @@ The owner sets four kinds of daily limit, each counting the current UTC day:
 The dollar limits and the ceiling count only metered dollar spend on paid providers.
 So the Claude subscription and Bob are limited only by their Connection limits.
 The owner, or an owner key holding `spendLimits:manage`, sets, removes or continues a limit.
-An Agent key never continues one.
+An Agent key does none of these.
 A sub-agent takes no limit of its own, because its calls count for its root driver.
 
 The **Spend Ceiling** is the operator's hard daily dollar maximum for one user, over all the user's agents.
@@ -132,7 +132,7 @@ An agent reads its own limits and spend through a platform tool, and has no tool
 - Metered Spend is measured in the `gateway` and priced in the api-server; the agent can change neither.
 - A spend record is tied to its agent by an address only that agent's gateway reaches.
 - A sub-agent's calls count for its root driver, and no limit is set on a sub-agent.
-- Only the owner sets, removes or continues a limit; an agent never can.
+- Only the owner or an owner key sets, removes or continues a limit; an Agent never can.
 - Only a platform operator sets a Spend Ceiling, and "continue" never lifts it.
 - When the user's ceiling cannot be read, the check refuses the call.
 - A call that had a real price keeps it, so a later price change never rewrites history.

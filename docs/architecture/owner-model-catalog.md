@@ -51,9 +51,9 @@ Nothing polls: the api-server lists only what a request asks for.
 
 ## Guarantees
 
-- Only a principal unrestricted across the owner's agents reads the owner-wide catalog.
-  An agent-bound API key is refused.
-- An Agent Editor and an agent-bound key see only the providers granted to the agent.
+- Only the owner, signed in or with an owner key, reads the owner-wide catalog.
+  An Agent key is refused.
+- An Agent Editor and an Agent key see only the providers granted to the agent.
 - A provider's credential is never returned by a listing.
 - An internal model is never offered in a model menu.
 
