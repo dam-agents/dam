@@ -204,17 +204,12 @@ export async function registerOAuthClient(opts: {
       token_endpoint_auth_method: "none",
     }),
   });
-  if (!res.ok)
-    throw new Error(
-      `DCR failed at ${opts.registrationEndpoint}: ${res.status}`,
-    );
-  const data = (await res.json()) as {
+  if (!res.ok) throw new Error(`DCR failed with ${res.status}`);
+  const data = (await res.json().catch(() => null)) as {
     client_id?: string;
     client_secret?: string;
-  };
-  if (!data.client_id) {
-    throw new Error("DCR succeeded but response missing client_id");
-  }
+  } | null;
+  if (!data?.client_id) throw new Error("DCR answered without a client_id");
   return {
     clientId: data.client_id,
     ...(data.client_secret ? { clientSecret: data.client_secret } : {}),
