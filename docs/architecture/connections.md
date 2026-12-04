@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-11-30
+Last verified: 2026-12-04
 
 ## Overview
 
@@ -249,19 +249,18 @@ The Agent sees those entries under the names the user gave the Connections, so t
 The two names the platform injects under are reserved: an entry name is the prefix on every tool it carries, so a Connection wearing one would displace the platform's own entry and inherit the approval a relayed turn gives that surface ([channel turns](channel-turns.md)).
 Naming refuses them and delivery drops them, and the Agents already holding one were re-delivered once, so rows predating the rule are covered too.
 
-Naming a Connection is only *required* where two of them genuinely collide: the same header on the same host over paths that overlap.
-Connections that scope themselves to different parts of one service — one per Google Workspace service on `www.googleapis.com` — are not rivals, and each keeps being injected on its own paths without any address.
-Where the scopes do overlap, an unaddressed request fails closed at the gateway, because the alternative, serving it from whichever credential sorted first, is the silent wrong-account failure this addressing exists to end — unless the Agent requires naming (below), where it carries no credential of the Agent's at all.
+Every gateway adds a Connection's credential only to a request that names that Connection, even on a path no other Connection claims.
+Connections that scope themselves to different parts of one service — one per Google Workspace service on `www.googleapis.com` — are not rivals: a request that names one of them gets its credential on that one's paths.
+Where two Connections collide, the same header on the same host over paths that overlap, an unaddressed request carries neither credential, and the upstream answers without it, never served from whichever credential sorted first, the silent wrong-account failure this addressing exists to end.
 
-An Agent can make naming *required* for every one of its Connections; a new one does unless its create or starter kit says otherwise.
-The Agent's definition says so, and agent settings change it later.
-Its gateway then injects a Connection's credential only into a request that names it, and sends any other request upstream with the credential it already carries, rather than replacing it.
+An Agent can **require naming**, and a new Agent does unless its create or starter kit says otherwise.
+The Agent's definition says so, and a kit applied to the Agent later can change it.
+Every gateway adds a credential only to a request that names its Connection, whatever that setting says, and sends any other request upstream with the credential it already carries, rather than replacing it.
 That holds on contested scopes too: a request naming none of two rival Connections goes upstream unchanged, so a public download from a host where the Agent holds two accounts answers as it does to anyone, and nothing is ambiguous, since no credential is chosen.
 It serves an agent whose tools — Docker containers, nested agents, a browser its user drives — call the same hosts with their own credentials or none: their requests name none of the agent's Connections, so the gateway leaves them alone.
-Off serves the opposite: tools that need a credential added to a request naming no Connection.
 Platform-written values already carry an address, so the agent's own clients are unaffected.
 A Connection with no credential of the agent's own is reachable only through its path prefix.
-Only such an agent offers the [browser panel](browser-panel.md), whose user browses through the agent's gateway.
+The setting decides only the [browser panel](browser-panel.md), whose user browses through the agent's gateway: only an Agent that requires naming offers it.
 
 **Default accounts.** Where an Agent holds several Connections of one group — a GitHub host is one group, and an Agent's storage Connections form another (below) — the account active on delivery is the grant the user marked **preferred** on the Agent, chosen from the Agent's connections panel, at most one per group, or, absent a choice, the earliest grant, which is the account the Agent already acted as.
 Every state push re-asserts that default, so a switch the Agent made itself lasts until the next push.
@@ -270,7 +269,7 @@ How two GitHub accounts share one host, through gh's own hosts file, is on [gith
 
 Two limits follow.
 First, an address exists only where the platform writes one or the Agent can send one.
-A Connection reached with no credential of the Agent's own — a Custom Header credential that sets no env — has no address the Agent can use, and two Connections whose placeholders would land in one env — two accounts of one Google service, both writing the same variable — can deliver only one of them, so in either case two such Connections that collide can never both work: every request where their paths overlap is refused, or, on an Agent requiring naming, sent with neither credential.
+A Connection reached with no credential of the Agent's own — a Custom Header credential that sets no env — has no address the Agent can use, and two Connections whose placeholders would land in one env — two accounts of one Google service, both writing the same variable — can deliver only one of them, so in either case two such Connections that collide can never both work: every request where their paths overlap is sent with neither credential.
 GitHub is the collision the platform resolves, through gh's hosts file.
 The Connections context therefore refuses to grant an Agent a Connection that collides with one it holds unless both are addressed — when a grant is added and when an Agent is created with its first grants — and the connection pickers say which granted Connection is in the way.
 An Agent that already holds such a pair can still change its other grants, and is shown a warning naming the pair until one is revoked.

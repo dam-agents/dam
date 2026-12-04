@@ -98,9 +98,9 @@ The controller groups Secrets by host into one L7 chain with an ordered list of 
 Chains are cut by path scope as well as host: a route per scope carries only the injectors whose own scope covers it.
 Where a scope is claimed twice, the [per-Connection address](connections.md#addressing-a-connection) picks one, by either carrier.
 A Lua step ahead of every other filter on a Connection chain reads the address — the path prefix, the token placeholder in a claimed header or query parameter, or the access key ID of a SigV4 credential (below) — and marks the request with its Connection.
-An injector skips when the marker names a rival on its header over an overlapping scope; on an Agent requiring addresses, unless it names its own Connection, so the request keeps its credential.
+An injector skips unless the marker names its own Connection, so the request keeps its credential.
 The prefix and marker are dropped on the way upstream.
-A request naming no Connection on a contested scope is refused by that same step, not served from whichever credential sorted first; on an Agent requiring addresses every injector skips it already, so it goes upstream with no credential added and nothing is refused.
+A request naming no Connection, on a contested scope too, goes upstream with no credential added, on every Agent, never served from whichever credential sorted first.
 The gate reads the path with the prefix removed, so egress rules and approvals keep naming real paths.
 
 **Path-scoped chains and the request path.** A route carrying a path-scoped credential matches whole path segments, so a scope of `/v1/messages` admits `/v1/messages/count_tokens` and not `/v1/messagesX`.

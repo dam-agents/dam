@@ -85,9 +85,9 @@ func TestWebSearchControl_TogglingRollsTheGateway(t *testing.T) {
 	assert.NotEqual(t, on, envoyGatewayRev(bootstrapTestCfg, secrets, nil, gatewayChoices{RequireAddress: true}))
 }
 
-// TEST_SCENARIO: the Agent spec is the one source of the choice, for an agent's own gateway and for its listener on an owner gateway alike.
+// TEST_SCENARIO: the Agent spec is the one source of the web-search choice, for an agent's own gateway and for its listener on an owner gateway alike. The address requirement is not the spec's, so a spec that leaves it off is still address-only.
 func TestWebSearchControl_ComesFromTheAgentSpec(t *testing.T) {
-	choices := gatewayChoicesOf(&apiv1.AgentSpec{WebSearchControl: true, RequireConnectionAddress: true})
+	choices := gatewayChoicesOf(&apiv1.AgentSpec{WebSearchControl: true})
 	assert.Equal(t, gatewayChoices{RequireAddress: true, WebSearchControl: true}, choices)
 
 	chains := chainsFromSecrets([]corev1.Secret{providerSecret(t)}, nil)
