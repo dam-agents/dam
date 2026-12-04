@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-04
+Last verified: 2026-12-02
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -105,7 +105,6 @@ The rules work like this:
 - Host names match in any letter case, as DNS does.
 - A path with `.` or `..` segments is denied before any rule, because an upstream may resolve them past an allowed prefix.
 - A rule without a port speaks only for the default port, so a host-wide allow never opens the host's other services.
-- A Connection's grant writes an allow for each of its hosts, except where the owner wrote a rule for the host, such as by editing the Connection's own, or denied from the inbox what the allow would let through; an allow from the inbox never keeps it out.
 - A request with nobody attached to decide is refused at once, not held, except an addressed Slack turn of an owner who gets cards ([slack-owner-requests](slack-owner-requests.md)).
 
 The same check passes a granted model provider's own hosts, enforces [spend limits](spend-limits.md) and [web search control](web-search-control.md), and holds MCP tool calls set to ask.
