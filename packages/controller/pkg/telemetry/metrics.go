@@ -41,11 +41,10 @@ var instruments = sync.OnceValue(func() reconcileInstruments {
 	return reconcileInstruments{duration: duration, total: total}
 })
 
-func StartReconcile(ctx context.Context, kind, name string) (context.Context, func(outcome string, err error)) {
+func StartReconcile(ctx context.Context, kind string) (context.Context, func(outcome string, err error)) {
 	start := time.Now()
 	ctx, span := otel.Tracer(ScopeName).Start(ctx, "reconcile "+kind, trace.WithAttributes(
 		attribute.String("platform.resource.kind", kind),
-		attribute.String("platform.resource.name", name),
 	))
 	return ctx, func(outcome string, err error) {
 		span.SetAttributes(attribute.String("platform.reconcile.outcome", outcome))
