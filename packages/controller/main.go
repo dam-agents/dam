@@ -191,6 +191,7 @@ func logLevel() slog.Level {
 
 func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Interface, cfg *config.Config, postgres *store.Store, absorbedStamp string, health *healthState) {
 	slog.Info("started leading", "namespace", cfg.Namespace, "agentStore", cfg.AgentStore)
+	health.lead()
 
 	// UNIT_BOUNDARY_DESCRIPTION: The rows are the Agent source in Postgres mode, so no informer watches
 	// UNIT_BOUNDARY_DESCRIPTION: the custom resources there. Everything else — pods, machines, Secrets,
@@ -348,7 +349,9 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 				agentQueue.add(!event.Urgent, event.Name)
 			}
 		})
+		health.blockedOn("the Agent store's first list")
 		waitForStore(ctx, postgres)
+		health.blockedOn("")
 		// UNIT_BOUNDARY_DESCRIPTION: the delete worker starts before the anchor pass, because the pass hands it
 		// UNIT_BOUNDARY_DESCRIPTION: every anchor of a previous incarnation, and waiting for that cleanup is the
 		// UNIT_BOUNDARY_DESCRIPTION: only way a name gets its new anchor. The pass itself runs in the background:
@@ -486,10 +489,12 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		synced = append(synced, agentInformer.Informer().HasSynced)
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants.
+	health.blockedOn("the informer caches")
 	if !cache.WaitForCacheSync(ctx.Done(), synced...) {
 		slog.Error("failed to sync informer caches")
 		return
 	}
+	health.blockedOn("")
 	slog.Info("informer caches synced")
 
 	const driftInterval = 5 * time.Minute
@@ -891,10 +896,18 @@ func recordAnchorsWhenReady(ctx context.Context, r *reconciler.AgentReconciler, 
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means this replica leads and has listed its fleet; healthy means the store answered within the last two minutes, so a leader holding the Lease with no fleet behind it is restarted instead of waiting for an operator.
+// UNIT_BOUNDARY_DESCRIPTION: leaderBlockedTimeout is how long a leader may stand unable to reconcile before its liveness probe gives up on it. A restart releases the Lease, and the standby takes over from a leader that only looked healthy: a store whose feed is down while it still answers a ping, or a first list or cache sync that never finished. It sits well above a normal start and a resync, so a blip is not a restart.
+const leaderBlockedTimeout = 3 * time.Minute
+
+// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means the store answered a ping within the last thirty seconds: a standby must read ready or a one-replica Deployment's rolling update never replaces the leader. Live means this replica does its work: a leader whose store is unsafe to decide on, or that has waited on its first list or its caches for longer than leaderBlockedTimeout, fails and is restarted, and the standby takes the Lease.
 type healthState struct {
 	storeHealthy func() error
 	lastOK       atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: leadingSince is zero while this replica is a standby, and the instant it started leading otherwise; the store's health only decides the probes of a leader.
+	leadingSince atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: blockedSince is the first instant a probe found the leader unable to work, and zero while it works: a failure is shown only once it has gone on for leaderBlockedTimeout.
+	blockedSince atomic.Int64
+	stage        atomic.Value
 }
 
 func newHealth(postgres *store.Store) *healthState {
@@ -908,9 +921,55 @@ func newHealth(postgres *store.Store) *healthState {
 
 func (h *healthState) markContact() { h.lastOK.Store(time.Now().Unix()) }
 
+func (h *healthState) lead() { h.leadingSince.Store(time.Now().Unix()) }
+
+// UNIT_BOUNDARY_DESCRIPTION: blockedOn names the stage a starting leader waits at, and the empty stage says it waits for nothing, which is where a leader that reached its workers stands.
+func (h *healthState) blockedOn(stage string) { h.stage.Store(stage) }
+
+// UNIT_BOUNDARY_DESCRIPTION: blocked names why the leader cannot reconcile, for the log that says which stage a restarted leader was stuck on, and is nil when the leader works or this replica is a standby.
+func (h *healthState) blocked() error {
+	if h.leadingSince.Load() == 0 {
+		return nil
+	}
+	if h.storeHealthy != nil {
+		if err := h.storeHealthy(); err != nil {
+			return err
+		}
+	}
+	stage, _ := h.stage.Load().(string)
+	if stage != "" {
+		return fmt.Errorf("waiting for %s", stage)
+	}
+	return nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: blockedForSustained is what the liveness probe answers: the leader's reason once it has held it for leaderBlockedTimeout. Recovery clears the clock, so a blip restarts nothing.
+func (h *healthState) blockedForSustained() error {
+	err := h.blocked()
+	if err == nil {
+		h.blockedSince.Store(0)
+		return nil
+	}
+	since := h.blockedSince.Load()
+	if since == 0 {
+		h.blockedSince.Store(time.Now().Unix())
+		return nil
+	}
+	if time.Since(time.Unix(since, 0)) < leaderBlockedTimeout {
+		return nil
+	}
+	return err
+}
+
 func (h *healthState) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if err := h.blockedForSustained(); err != nil {
+			slog.Error("the leader cannot reconcile; failing liveness", "reason", err, "for", leaderBlockedTimeout)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprintf(w, "the leader cannot reconcile: %s\n", err)
+			return
+		}
 		if h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "the Agent store has not answered\n")

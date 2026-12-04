@@ -25,6 +25,7 @@ import (
 	"github.com/dam-agents/dam/packages/controller/pkg/reconciler"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 )
 
 func agentObj(name, resourceVersion string) *unstructured.Unstructured {
@@ -275,10 +276,10 @@ func TestANameTheCacheDoesNotHoldIsDropped(t *testing.T) {
 	assert.Equal(t, 1, total)
 }
 
-// TEST_SCENARIO: The probes are what turn a leader whose store stopped answering into a restart, and what
-// TEST_SCENARIO: keeps a leader that has not listed yet out of the ready set. Readiness follows the list;
-// TEST_SCENARIO: liveness follows the store's last answer, with a two-minute grace so a short outage is not a
-// TEST_SCENARIO: restart storm.
+// TEST_SCENARIO: Readiness follows the store's last ping answer, with a thirty-second window, and liveness a
+// TEST_SCENARIO: two-minute one, so a replica that has not listed yet stays out of the ready set and a store that
+// TEST_SCENARIO: stopped answering pings is restarted, while a short outage is not a restart storm. A leader that
+// TEST_SCENARIO: cannot reconcile is held to a longer bound of its own, in TestOnlyALeaderBlockedForLongFailsLiveness.
 func TestHealthEndpoints(t *testing.T) {
 	h := &healthState{storeHealthy: func() error { return errors.New("no answer") }}
 	h.markContact()
@@ -309,6 +310,57 @@ func TestHealthEndpoints(t *testing.T) {
 	noStore.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("the custom-resource mode has no store and is unhealthy: %d", recorder.Code)
+	}
+}
+
+// TEST_SCENARIO: A leader that has been unable to reconcile for longer than its bound fails liveness, so the kubelet restarts it and the standby takes the Lease in place of a leader that only renews it. A failure shorter than the bound does not, a leader that recovered does not, and neither does a standby, which is idle by design.
+func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
+	probe := func(h *healthState) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		h.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		return recorder
+	}
+	leader := func() *healthState {
+		h := &healthState{}
+		h.markContact()
+		h.lead()
+		h.blockedOn("the informer caches")
+		return h
+	}
+	h := leader()
+	h.blockedSince.Store(time.Now().Add(-time.Minute).Unix())
+	if got := probe(h); got.Code != http.StatusOK {
+		t.Fatalf("a leader blocked for a minute is already restarting: %d %s", got.Code, got.Body)
+	}
+	h.blockedSince.Store(time.Now().Add(-leaderBlockedTimeout - time.Minute).Unix())
+	blocked := probe(h)
+	if blocked.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a leader blocked for longer than the bound still reads live, so the standby never takes the lease: %d", blocked.Code)
+	}
+	if !strings.Contains(blocked.Body.String(), "informer caches") {
+		t.Fatalf("the answer does not name the stage the leader is stuck on: %s", blocked.Body)
+	}
+	storeFailing := leader()
+	storeFailing.blockedOn("")
+	storeFailing.storeHealthy = func() error { return errors.New("the Agent store's change feed is down") }
+	storeFailing.blockedSince.Store(time.Now().Add(-leaderBlockedTimeout - time.Minute).Unix())
+	if got := probe(storeFailing); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a leader whose store cannot be trusted still reads live: %d", got.Code)
+	}
+	recovered := leader()
+	recovered.blockedSince.Store(time.Now().Add(-leaderBlockedTimeout - time.Minute).Unix())
+	recovered.blockedOn("")
+	if got := probe(recovered); got.Code != http.StatusOK {
+		t.Fatalf("a leader that reached its workers is restarting: %d", got.Code)
+	}
+	if since := recovered.blockedSince.Load(); since != 0 {
+		t.Fatalf("the clock of a recovered leader did not reset: %d", since)
+	}
+	standby := &healthState{storeHealthy: func() error { return errors.New("no answer") }}
+	standby.markContact()
+	standby.blockedSince.Store(time.Now().Add(-time.Hour).Unix())
+	if got := probe(standby); got.Code != http.StatusOK {
+		t.Fatalf("a standby whose store is failing is restarted before it leads: %d", got.Code)
 	}
 }
 

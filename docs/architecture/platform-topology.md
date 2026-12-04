@@ -1,6 +1,6 @@
 # Platform topology
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 DAM runs as a few long-lived parts on Kubernetes.
 The `controller` turns the fleet's record into running parts.
@@ -19,14 +19,14 @@ The controller and the api-server never call each other: they meet in the Agent 
 ### controller
 
 The `controller` is a stateless Go reconciler: it reads the Agent rows, wakes on the store's change feed and on the pods it renders, and checks again on a timer.
-Its workers each take the owners hashed to them, so one owner's hung runner delays only the owners on its worker.
+Workers take the owners hashed to them, so a hung runner delays only its worker's owners.
 
 It computes readiness from the machine and the gateway and writes it into the Agent's observations.
 It hibernates an idle agent: it stops the machine and scales the gateway to zero.
 It also evicts a gateway pod stuck on a configuration it has replaced ([credential-gateway](credential-gateway.md)).
 
 One replica leads, on a Kubernetes Lease it keeps through a 20-second control-plane stall.
-It opens its store before it campaigns; a leader whose store stops answering is replaced.
+It opens its store before it campaigns; a leader that cannot reconcile for three minutes is replaced.
 
 ### api-server
 
