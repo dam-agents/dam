@@ -85,6 +85,7 @@ import {
   childrenTakingConnections,
   connectionsParentOf,
   inheritanceCleanup,
+  subAgentsCleanup,
   nearestOwnEgress,
   childEgressGrants,
   ownEgressAgentIds,
@@ -2892,6 +2893,15 @@ export async function bootstrap() {
     {
       name: "chat-form-preferences",
       ...createChatFormPreferencesCleanup(db),
+    },
+    {
+      name: "sub-agents",
+      ...subAgentsCleanup({
+        db,
+        ownerOf: async (agentId) =>
+          (await agentsRepo.get(agentId))?.owner ?? null,
+        agentsFor: (owner, as) => harnessAgentsServiceFor(owner, as),
+      }),
     },
     {
       name: "agent-inheritance",

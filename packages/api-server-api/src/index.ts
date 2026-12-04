@@ -191,6 +191,7 @@ export type {
   AgentState,
   AgentsService,
   AgentCreateInput,
+  AgentCreateSubAgentInput,
   AgentDefaultProvider,
   AgentStart,
   AgentUpdateInput,
@@ -224,6 +225,7 @@ export type {
 export {
   AGENT_ID_RE,
   agentCreateInputSchema,
+  agentCreateSubAgentInputSchema,
   avatarSchema,
   agentKindSchema,
   agentPatchSchema,
@@ -1278,6 +1280,7 @@ export {
   accessOfScopes,
   allows,
   allowsOnAgent,
+  holdsAction,
   reachOf,
   type AgentAct,
   narrowestReach,

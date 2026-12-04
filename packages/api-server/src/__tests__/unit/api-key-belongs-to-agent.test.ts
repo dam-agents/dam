@@ -39,6 +39,7 @@ function login(row: ApiKeyRow) {
     {
       verifyApiKey: createApiKeyValidator({
         hashToken: (token) => token,
+        subAgentsOf: async () => [],
         findByHash: async () => row,
         touchLastUsed: async () => {},
       }),
@@ -210,7 +211,7 @@ describe("issuing a key that belongs to an Agent", () => {
   it("writes what the migration gave the keys issued before", () => {
     const sql = readFileSync(
       new URL(
-        "../../../../db/drizzle/0176_agent_key_schedules.sql",
+        "../../../../db/drizzle/0178_agent_key_sub_agents.sql",
         import.meta.url,
       ),
       "utf8",

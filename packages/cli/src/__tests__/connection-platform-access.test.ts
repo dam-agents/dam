@@ -22,15 +22,15 @@ captureOutput();
 
 const HELPER = "agent-000000000000000a";
 
-const helper: AgentView = {
+const builder: AgentView = {
   id: HELPER,
-  name: "helper",
+  name: "builder",
   templateId: null,
   image: "",
   state: "running",
   channels: [],
 };
-const agents = { list: async () => ok([helper]) };
+const agents = { list: async () => ok([builder]) };
 
 const own = view({
   id: "conn-dam",
@@ -64,9 +64,9 @@ describe("dam connection scope --agent on the platform's own connection", () => 
   // TEST_SCENARIO: an owner checks how an Agent calls the platform before changing anything. A grant that stores no access means the Agent acts as its owner, and the command says how to change that.
   it("shows an agent that acts as its owner", async () => {
     const svc = service([grant(false)]);
-    const out = await run(scope(svc), ["dam", "--agent", "helper"]);
+    const out = await run(scope(svc), ["dam", "--agent", "builder"]);
     expect(out).toBe(
-      "dam (conn-dam): helper acts as you: it can do on the platform whatever you can\n",
+      "dam (conn-dam): builder acts as you: it can do on the platform whatever you can\n",
     );
     expect(output.stderr).toContain("--as-itself");
     expect(svc.setGrantScope).not.toHaveBeenCalled();
@@ -78,7 +78,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     const out = await run(scope(svc), [
       "dam",
       "--agent",
-      "helper",
+      "builder",
       "--as-itself",
     ]);
     expect(svc.setGrantScope).toHaveBeenCalledExactlyOnceWith({
@@ -87,7 +87,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       scope: OWN_SCOPE,
     });
     expect(out).toBe(
-      "✓ Set dam (conn-dam): helper acts as itself, with a key of its own, which reads that agent and manages its schedules on the platform, and changes nothing else\n",
+      "✓ Set dam (conn-dam): builder acts as itself, with a key of its own, which reads that agent, manages its schedules and its sub-agents, and runs work in and deletes those sub-agents on the platform, and changes nothing else\n",
     );
   });
 
@@ -97,7 +97,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     const out = await run(scope(svc), [
       "dam",
       "--agent",
-      "helper",
+      "builder",
       "--as-owner",
     ]);
     expect(svc.setGrantScope).toHaveBeenCalledExactlyOnceWith({
@@ -105,7 +105,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       connectionId: "conn-dam",
       scope: null,
     });
-    expect(out).toContain("helper acts as you");
+    expect(out).toContain("builder acts as you");
   });
 
   // TEST_SCENARIO: a script reads the result. The JSON names the kind and carries the access as stored, null when the Agent acts as its owner.
@@ -114,7 +114,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     const out = await run(scope(svc), [
       "dam",
       "--agent",
-      "helper",
+      "builder",
       "--as-itself",
       "--json",
     ]);
@@ -124,7 +124,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       name: "dam",
       kind: "grant-scope",
       agentId: HELPER,
-      agentName: "helper",
+      agentName: "builder",
       scope: OWN_SCOPE,
     });
   });
@@ -134,11 +134,11 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     const svc = service([]);
     await run(
       scope(svc),
-      ["dam", "--agent", "helper", "--as-itself"],
+      ["dam", "--agent", "builder", "--as-itself"],
       EXIT_INVALID_INPUT,
     );
-    expect(output.stderr).toContain("helper does not hold dam");
-    expect(output.stderr).toContain("dam connection grant helper");
+    expect(output.stderr).toContain("builder does not hold dam");
+    expect(output.stderr).toContain("dam connection grant builder");
     expect(svc.setGrantScope).not.toHaveBeenCalled();
   });
 
@@ -147,7 +147,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     const svc = service([grant(false)]);
     await run(
       scope(svc),
-      ["dam", "--agent", "helper", "--as-itself", "--as-owner"],
+      ["dam", "--agent", "builder", "--as-itself", "--as-owner"],
       EXIT_INVALID_INPUT,
     );
     expect(output.stderr).toContain("pass one of them");
@@ -156,7 +156,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
 
   // TEST_SCENARIO: only the platform's own connection has this setting. On any other connection, or with no Agent named, the flag is refused and says where it belongs.
   it.each([
-    [["slack", "--agent", "helper", "--as-itself"]],
+    [["slack", "--agent", "builder", "--as-itself"]],
     [["dam", "--as-itself"]],
   ])("refuses the flag where it does not apply: %j", async (args) => {
     const svc = service([grant(false)]);
@@ -172,7 +172,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     const svc = service([grant(false)]);
     await run(
       scope(svc),
-      ["dam", "--agent", "helper", "--write", "ask"],
+      ["dam", "--agent", "builder", "--write", "ask"],
       EXIT_INVALID_INPUT,
     );
     expect(output.stderr).toContain("neither a scope nor tool access");

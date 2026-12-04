@@ -1,5 +1,9 @@
 import type { Context } from "hono";
-import { AGENT_UNREACHABLE, type AgentUnreachableBody } from "api-server-api";
+import {
+  AGENT_UNREACHABLE,
+  type AgentUnreachableBody,
+  type UserIdentity,
+} from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
 import { formatError } from "../../../core/format-error.js";
 import {
@@ -15,7 +19,10 @@ import {
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
 import { clientIp, operatesAgent, operatesAgents } from "../admission/auth.js";
 import type { ApiVariables } from "../deps.js";
-import type { EditorRuntimeAccess } from "./editor-runtime-access.js";
+import {
+  runtimePermissionOf,
+  type EditorRuntimeAccess,
+} from "./editor-runtime-access.js";
 
 export interface AgentTrpcProxyDeps {
   namespace: string;
@@ -59,6 +66,21 @@ async function replayableBody(req: Request): Promise<BodyInit | null> {
 
 type ProxyCtx = Context<{ Variables: ApiVariables }>;
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a caller that does not operate the Agent whole still operates it for every procedure a request names: each one must need an Agent Permission, and the caller must operate the Agent for that permission. A request that names no procedure, or one that stays with whoever operates the Agent whole, is refused. */
+function operatesForEveryCall(
+  user: UserIdentity,
+  agentId: string,
+  paths: readonly string[],
+): boolean {
+  return (
+    paths.length > 0 &&
+    paths.every((path) => {
+      const permission = runtimePermissionOf(path);
+      return permission !== null && operatesAgent(user, agentId, permission);
+    })
+  );
+}
+
 export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
   const upstreamBase =
     deps.upstreamBase ??
@@ -68,10 +90,11 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
     const user = c.get("user");
     const agentId = c.req.param("id")!;
     const rest = c.req.path.replace(`/api/agents/${agentId}/trpc`, "");
+    const paths = rest.replace(/^\//, "").split(",").filter(Boolean);
     const admitted =
       (await deps.verifyOwner(agentId, user.sub)) ||
       (await deps.editorRuntime(agentId, user, {
-        paths: rest.replace(/^\//, "").split(",").filter(Boolean),
+        paths,
         mutation: c.req.method !== "GET",
       }));
     if (!admitted) {
@@ -93,7 +116,10 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
         403,
       );
     }
-    if (!operatesAgent(user, agentId)) {
+    if (
+      !operatesAgent(user, agentId) &&
+      !operatesForEveryCall(user, agentId, paths)
+    ) {
       return c.json(
         {
           error: "forbidden",

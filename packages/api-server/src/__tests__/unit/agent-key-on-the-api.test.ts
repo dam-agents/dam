@@ -14,7 +14,10 @@ import { createAgentTargetResolver } from "../../apps/api-server/trpc/agent-targ
 import { agentKeyAccess } from "../../modules/api-keys/index.js";
 import { resolvedAccess } from "../../modules/api-keys/domain/stored-access.js";
 
-const access = resolvedAccess(agentKeyAccess(), "agent-a");
+const access = resolvedAccess(agentKeyAccess(), {
+  agentId: "agent-a",
+  subAgents: [],
+});
 
 /* UNIT_BOUNDARY_DESCRIPTION: the caller the door makes of the key of agent-a, as `verifyApiKey` builds it. */
 const AGENT_KEY: UserIdentity = {
@@ -48,23 +51,22 @@ function contextOf(user: UserIdentity, seen: UserIdentity[]): ApiContext {
       throw reached;
     },
   });
-  const ctx = new Proxy({} as Record<string, unknown>, {
-    get: (_, key) => {
-      if (key === "user") return user;
-      if (key === "withReach")
-        return (agentIds: UserIdentity["agentIds"]) =>
-          contextOf({ ...user, agentIds }, seen);
-      if (key === "actOnAgent")
-        return createActOnAgent({
-          user,
-          self: () => ctx as unknown as ApiContext,
-          agentOfTarget: resolveTarget,
-          editorStanding: async () => null,
-          contextFor: (identity) => contextOf(identity, seen),
-        });
-      return service;
-    },
+  /* UNIT_BOUNDARY_DESCRIPTION: what the context holds as its own, so a gate that narrows the caller, whose context tRPC spreads into a new object, keeps them; every service is the proxy that records the call. */
+  const own: Record<string, unknown> = {
+    user,
+    withReach: (agentIds: UserIdentity["agentIds"]) =>
+      contextOf({ ...user, agentIds }, seen),
+  };
+  const ctx = new Proxy(own, {
+    get: (target, key) => (key in target ? target[key as string] : service),
   }) as unknown as ApiContext;
+  own.actOnAgent = createActOnAgent({
+    user,
+    self: () => ctx,
+    agentOfTarget: resolveTarget,
+    editorStanding: async () => null,
+    contextFor: (identity) => contextOf(identity, seen),
+  });
   markTermsProven(ctx);
   return ctx;
 }
@@ -146,16 +148,21 @@ describe("an Agent's own key on the API", () => {
     },
   );
 
-  // TEST_SCENARIO: it changes nothing else, not even on its own Agent: every other write needs an action or a permission its entries do not hold.
+  // TEST_SCENARIO: it changes nothing else, not even on its own Agent: every other write needs an action or a permission its entries do not hold there. Deleting and operating it holds on its sub-agents alone, so on its own Agent the one-Agent check refuses it.
   it.each([
     ["agents.update", { id: "agent-a", description: "x" }],
     ["agents.delete", { id: "agent-a" }],
     ["agents.restart", { id: "agent-a" }],
     ["agents.create", { name: "minion" }],
-    ["files.upload", { agentId: "agent-a" }],
+    [
+      "files.upload",
+      { agentId: "agent-a", path: "notes.txt", contentBase64: "" },
+    ],
   ])("is refused the write %s", async (path, input) => {
     const { refused, seen } = await call(path, input);
-    expect(refused).toMatch(/^Requires one of: /);
+    expect(refused).toMatch(
+      /^Requires one of: |^API key is not bound to agent agent-a$/,
+    );
     expect(seen).toEqual([]);
   });
 

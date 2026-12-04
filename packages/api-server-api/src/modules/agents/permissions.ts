@@ -21,6 +21,7 @@ export const AGENT_PERMISSIONS = [
   "terminal",
   "editors",
   "delete",
+  "subAgents",
 ] as const;
 
 export const agentPermissionSchema = z.enum(AGENT_PERMISSIONS);

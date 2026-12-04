@@ -29,6 +29,7 @@ import { readsRows, type AgentStoreMode } from "../agent-store/fence.js";
 import { createAgentsRuntimeRepo } from "../runtime-delivery/infrastructure/outbox-repo.js";
 import { createAgentEnvRepository } from "./infrastructure/agent-env-repository.js";
 import { createInheritanceRepository } from "./infrastructure/inheritance-repository.js";
+import { createSubAgentCascade } from "./services/sub-agent-cascade.js";
 import { createChildEgressGrantsRepository } from "./infrastructure/child-egress-grants-repository.js";
 import { createAgentEditorsRepository } from "./infrastructure/agent-editors-repository.js";
 import { accessTo } from "./domain/agent-access.js";
@@ -258,6 +259,7 @@ type ProvisionerConnections = Pick<
   | "ensureDamConnection"
   | "defaultProviderConnections"
   | "listConnections"
+  | "getAgentConnections"
 >;
 
 type ProviderOrderSource = Exclude<AgentDefaultProvider["source"], "profile">;
@@ -351,6 +353,11 @@ export function connectionGrantProvisioner(
           connectionIds,
         ),
       };
+    },
+    async held(agentId) {
+      return (await connections.getAgentConnections(agentId)).connections.map(
+        (grant) => grant.connectionId,
+      );
     },
     async platformConnection() {
       try {
@@ -508,6 +515,35 @@ export function inheritanceCleanup(db: Db): {
     listAgentIds: () => repo.listAgentIds(),
     cleanup: (agentId) => repo.deleteForAgent(agentId),
   };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the sub-agents that belong to a deleted Agent, deleted with it. The Agents that have any are what the orphan sweep checks, so a delete that stopped before they went is finished on the sweep's next pass.
+export function subAgentsCleanup(deps: {
+  db: Db;
+  ownerOf: (agentId: string) => Promise<string | null>;
+  agentsFor: Parameters<typeof createSubAgentCascade>[0]["agentsFor"];
+}): {
+  listAgentIds: () => Promise<string[]>;
+  cleanup: (agentId: string) => Promise<void>;
+} {
+  const repo = createInheritanceRepository(deps.db);
+  return {
+    listAgentIds: () => repo.listParentsOfSubAgents(),
+    cleanup: createSubAgentCascade({
+      subAgentsOf: (parentAgentId) => repo.subAgentsOf(parentAgentId),
+      forget: (agentId) => repo.deleteForAgent(agentId),
+      ownerOf: deps.ownerOf,
+      agentsFor: deps.agentsFor,
+    }),
+  };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the parent a sub-agent belongs to, or null for any other Agent. Such a sub-agent has no Invocation to name who launched it, so whoever walks a launch chain asks here for that link: the egress gate, to decide its requests under its parent's rules, and the spend meter, to count its model calls for its parent.
+export function parentOwningOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const repo = createInheritanceRepository(db);
+  return (agentId) => repo.parentOwning(agentId);
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the nearest Agent on a child's launch chain, the child itself first, whose egress is its own (open or scoped), for the egress gate to decide its requests under; null when every Agent up the chain follows its parent, so the gate resolves the chain as it always has. A chain is walked through the inheritance records alone, which every child that can have egress of its own carries, and at most MAX_INHERITANCE_DEPTH Agents up.

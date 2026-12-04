@@ -28,6 +28,7 @@ import {
   parseEnvFlag,
   validateAgentName,
 } from "./create-helpers.js";
+import { resolveAgentOrExit } from "./errors.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import { runCreateFromKit } from "./create-from-kit.js";
 import { KIT_REF_HELP, type KitService } from "../../kit/index.js";
@@ -45,6 +46,7 @@ import {
 const DEFAULT_TIMEOUT_SECONDS = 120;
 
 interface CreateOpts extends AvatarOpts {
+  subAgentOf?: string;
   server?: string;
   kit?: string;
   commit?: string;
@@ -114,7 +116,11 @@ export function buildCreateCommand(deps: {
       collect,
       [] as string[],
     )
-    .option("--description <text>", "free-form description");
+    .option("--description <text>", "free-form description")
+    .option(
+      "--sub-agent-of <agent>",
+      "make a sub-agent that belongs to this agent, by name or id: it gets only connections that agent holds, runs on its provider unless --provider names another of them, falls under its network rules and spend, and goes when that agent is deleted or after a week asleep. An agent that acts as itself names itself here, as $PLATFORM_AGENT_ID",
+    );
   return addAvatarOptions(cmd, "start with")
     .option(
       "--provider <id-or-name>",
@@ -163,6 +169,7 @@ export function buildCreateCommand(deps: {
         '  dam agent create my-agent --template default --provider conn-123 --description "Coding helper"',
         "  dam agent create my-agent --avatar spark",
         "  dam agent create researcher --kit spotlights --connection github --json",
+        '  dam agent create reviewer --sub-agent-of "$PLATFORM_AGENT_ID" --wait',
         "",
       ].join("\n"),
     )
@@ -207,6 +214,12 @@ async function runCreate(
   ].filter((f): f is string => f !== false);
   if (opts.kit === undefined && kitOnly.length > 0) {
     process.stderr.write(`error: ${kitOnly.join(", ")} only go with --kit\n`);
+    process.exit(EXIT_INVALID_INPUT);
+  }
+  if (opts.kit !== undefined && opts.subAgentOf !== undefined) {
+    process.stderr.write(
+      "error: --sub-agent-of cannot go with --kit: a sub-agent is made from a template\n",
+    );
     process.exit(EXIT_INVALID_INPUT);
   }
   if (opts.kit !== undefined) {
@@ -337,9 +350,22 @@ async function runCreate(
     ...(avatar != null && { avatar }),
     env: env.length > 0 ? env : undefined,
   });
+  const parentId =
+    opts.subAgentOf === undefined
+      ? undefined
+      : (
+          await resolveAgentOrExit(
+            deps.createAgentService(host),
+            opts.subAgentOf,
+            host,
+          )
+        ).id;
   let agent: AgentView;
   try {
-    agent = await trpc.agents.create.mutate(createInput);
+    agent =
+      parentId === undefined
+        ? await trpc.agents.create.mutate(createInput)
+        : await trpc.agents.createSubAgent.mutate({ ...createInput, parentId });
   } catch (e) {
     if (trpcErrorCode(e) === "BAD_REQUEST") {
       process.stderr.write(
@@ -349,7 +375,9 @@ async function runCreate(
     }
     if (trpcErrorCode(e) === "NOT_FOUND") {
       process.stderr.write(
-        `error: template \`${template ?? "default"}\` was deleted while creating; retry\n`,
+        parentId === undefined
+          ? `error: template \`${template ?? "default"}\` was deleted while creating; retry\n`
+          : `error: agent \`${opts.subAgentOf}\` was not found, or cannot have sub-agents\n`,
       );
       process.exit(EXIT_RUNTIME_FAILURE);
     }

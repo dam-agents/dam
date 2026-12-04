@@ -1,4 +1,5 @@
 import {
+  agentInheritance,
   apiKeyRevocations,
   apiKeys,
   and,
@@ -226,5 +227,21 @@ export function listScopedAgentIds(db: Db) {
       FROM api_keys, jsonb_array_elements(access) AS entry
       WHERE jsonb_typeof(entry->'reach') = 'array'`);
     return (rows as unknown as { agent_id: string }[]).map((r) => r.agent_id);
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the sub-agents that belong to an Agent, which the reach `subAgents` of its key names: those whose inheritance names it as the parent they belong to. A sub-agent the tools launched, or an Environment, is not one of them. */
+export function listSubAgentsOf(db: Db) {
+  return async (agentId: string): Promise<string[]> => {
+    const rows = await db
+      .select({ agentId: agentInheritance.agentId })
+      .from(agentInheritance)
+      .where(
+        and(
+          eq(agentInheritance.parentAgentId, agentId),
+          eq(agentInheritance.belongsToParent, true),
+        ),
+      );
+    return rows.map((r) => r.agentId);
   };
 }

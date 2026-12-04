@@ -40,7 +40,7 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an [API key](api-keys.md) that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
-Such a key reads its own Agent and manages that Agent's schedules ([api-keys](api-keys.md#two-kinds-of-key)).
+Such a key reads its own Agent and manages that Agent's schedules and [sub-agents](sub-agents.md) ([api-keys](api-keys.md#two-kinds-of-key)).
 The one place that admits a request lets it reach only the API and the routes to one Agent.
 
 Every Agent with a harness holds the Connection this way from its create.

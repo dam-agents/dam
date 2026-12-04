@@ -265,7 +265,7 @@ describe("the rule of every procedure", () => {
     expect(wrong).toEqual([]);
   }, 60_000);
 
-  // TEST_SCENARIO: keys whose one entry names an Agent Permission on one agent: reading with view, operating with connections, managing with schedules. Every procedure is called as each. A procedure admits such a key only when it acts on one agent, declares that permission, and its gate needs that action without needing every agent. Every other procedure refuses it: across agents the entry gives nothing. The eleven schedule writes are the procedures that manage an agent and admit such a key; every other one still needs a key that reaches every agent.
+  // TEST_SCENARIO: keys whose one entry names an Agent Permission on one agent: reading with view, operating with connections, managing with schedules. Every procedure is called as each. A procedure admits such a key only when it acts on one agent, declares that permission, and its gate needs that action without needing every agent. Every other procedure refuses it: across agents the entry gives nothing. The eleven schedule writes are the procedures that manage an agent and admit such a key; every other one needs a key that reaches every agent, or names another permission, as creating a sub-agent and deleting an agent do.
   it("admits a key by an entry that names permissions only where the rule names one of them", async () => {
     const keys: AccessEntry[] = [
       {

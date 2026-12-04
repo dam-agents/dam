@@ -23,6 +23,7 @@ const RUNTIME_PROCEDURES: ReadonlyMap<string, AgentPermission> = new Map([
   ["sessions.history", "sessions"],
   ["sessions.setTitle", "sessions"],
   ["sessions.watch", "sessions"],
+  ["ssh.authorizeKey", "terminal"],
 ]);
 
 const RUNTIME_NAMESPACES: ReadonlyMap<string, AgentPermission> = new Map([
@@ -49,9 +50,9 @@ export type EditorStandingOf = (
  * runtime procedure an editor may reach maps to the Agent Permission it
  * needs: the session screen and its side panels (files, browser, changes,
  * running processes) need `sessions`, the live model settings need `view`,
- * and startup items and a pending restart need `lifecycle`. A procedure not on
- * the map stays with the owner: SSH keys, publishing and the platform's own
- * calls. A path with any character a procedure name cannot have is refused,
+ * startup items and a pending restart need `lifecycle`, and an SSH key needs
+ * `terminal`, which no editor holds. A procedure not on the map stays with the
+ * owner: publishing and the platform's own calls. A path with any character a procedure name cannot have is refused,
  * so a percent-escaped comma cannot hide a second procedure from this check
  * when tRPC decodes the path. A change an editor makes is an audit record
  * naming them.
@@ -60,11 +61,18 @@ export function editorMayCall(
   permissions: readonly AgentPermission[],
   path: string,
 ): boolean {
-  if (!PROCEDURE_PATH.test(path)) return false;
-  const permission =
+  const permission = runtimePermissionOf(path);
+  return permission !== null && permissions.includes(permission);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent Permission one procedure of an Agent's runtime needs, or null for a procedure that stays with whoever operates the Agent whole, and for a path that is no procedure name. An Agent Editor and a key that operates the Agent only for named permissions are held to it alike. */
+export function runtimePermissionOf(path: string): AgentPermission | null {
+  if (!PROCEDURE_PATH.test(path)) return null;
+  return (
     RUNTIME_PROCEDURES.get(path) ??
-    RUNTIME_NAMESPACES.get(path.split(".")[0] ?? "");
-  return permission !== undefined && permissions.includes(permission);
+    RUNTIME_NAMESPACES.get(path.split(".")[0] ?? "") ??
+    null
+  );
 }
 
 export function auditEditorRuntimeCall(

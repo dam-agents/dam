@@ -247,6 +247,8 @@ export function startApiServerApp(deps: ApiServerDeps) {
       agentTrpcRelay,
       "trpc",
       "sessions",
+      undefined,
+      "many",
     ),
   });
   server.on("upgrade", (req, socket, head) => {

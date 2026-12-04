@@ -221,6 +221,7 @@ function setup(
       platformConnection: async () => null,
       accounts: async () => [],
       providerHarnesses,
+      held: async () => [],
     },
     newAgentDefault,
     startPair: { pick, check, save },

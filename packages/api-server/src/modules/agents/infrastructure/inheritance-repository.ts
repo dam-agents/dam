@@ -4,6 +4,9 @@ import type { ChildInheritance } from "api-server-api";
 
 export interface InheritanceRepository {
   record(agentId: string, inheritance: ChildInheritance): Promise<void>;
+  subAgentsOf(parentAgentId: string): Promise<string[]>;
+  listParentsOfSubAgents(): Promise<string[]>;
+  parentOwning(agentId: string): Promise<string | null>;
   childrenMirroringConnections(parentAgentId: string): Promise<string[]>;
   childrenTakingConnections(parentAgentId: string): Promise<string[]>;
   connectionsParentOf(agentId: string): Promise<string | null>;
@@ -26,8 +29,44 @@ export function createInheritanceRepository(db: Db): InheritanceRepository {
           parentAgentId: inheritance.parentAgentId,
           connectionsFrom: inheritance.connectionsFrom,
           egressFrom: inheritance.egressFrom,
+          belongsToParent: inheritance.belongsToParent === true,
         })
         .onConflictDoNothing();
+    },
+
+    async subAgentsOf(parentAgentId) {
+      const rows = await db
+        .select({ agentId: agentInheritance.agentId })
+        .from(agentInheritance)
+        .where(
+          and(
+            eq(agentInheritance.parentAgentId, parentAgentId),
+            eq(agentInheritance.belongsToParent, true),
+          ),
+        );
+      return rows.map((r) => r.agentId);
+    },
+
+    async listParentsOfSubAgents() {
+      const rows = await db
+        .selectDistinct({ agentId: agentInheritance.parentAgentId })
+        .from(agentInheritance)
+        .where(eq(agentInheritance.belongsToParent, true));
+      return rows.map((r) => r.agentId);
+    },
+
+    async parentOwning(agentId) {
+      const [row] = await db
+        .select({ parentAgentId: agentInheritance.parentAgentId })
+        .from(agentInheritance)
+        .where(
+          and(
+            eq(agentInheritance.agentId, agentId),
+            eq(agentInheritance.belongsToParent, true),
+          ),
+        )
+        .limit(1);
+      return row?.parentAgentId ?? null;
     },
 
     async childrenMirroringConnections(parentAgentId) {
