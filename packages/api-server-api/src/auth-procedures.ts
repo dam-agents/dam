@@ -15,14 +15,24 @@ export type ScopeOn = "agent" | "across" | "account";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: what a caller lacks for a scope, before any
- * input is read; null when nothing is lacking. A scope kept for the signed-in
- * owner is never a key's, and one kept for an operator is a signed-in
- * operator's alone. A person holds every other scope. An owner key holds its
- * scopes. An Agent key holds the scope when one of its two lists does, and
- * never on the account. Which Agent the call is for is checked after this.
+ * input is read; null when nothing is lacking. This is the one place every
+ * procedure's caller is answered. A scope kept for the signed-in owner is
+ * never a key's, and one kept for an operator is a signed-in operator's
+ * alone. A person holds every other scope. An owner key holds its scopes.
+ *
+ * An Agent key is answered by the scope's own row in the table, whatever the
+ * key's lists name: never on the account, never for a scope whose row says
+ * `never`, and for a scope that only reads, by a query alone. Past those, it
+ * holds the scope when one of its two lists does. Which Agent the call is for
+ * is checked after this.
  */
-function lacks(user: Caller, needs: Scope, on: ScopeOn): string | null {
-  const { heldBy } = SCOPES[needs];
+function lacks(
+  user: Caller,
+  needs: Scope,
+  on: ScopeOn,
+  call: "query" | "mutation" | "subscription",
+): string | null {
+  const { heldBy, agentKey } = SCOPES[needs];
   const holder = user.holder;
   if (holder.kind === "person")
     return heldBy === "operator" && user.isOperator !== true
@@ -35,14 +45,17 @@ function lacks(user: Caller, needs: Scope, on: ScopeOn): string | null {
       ? null
       : `This key does not hold ${needs}.`;
   if (on === "account") return AGENT_KEY_NOT_HERE;
+  if (agentKey === "never") return `An agent's key never holds ${needs}.`;
+  if (agentKey === "reads" && call !== "query")
+    return `An agent's key only reads with ${needs}.`;
   return holds(holder.itself, needs) || holds(holder.subAgents, needs)
     ? null
     : `This agent's key does not hold ${needs}.`;
 }
 
 function mayAsk(needs: Scope, on: ScopeOn) {
-  return t.middleware(({ ctx, next }) => {
-    const lacking = lacks(ctx.user, needs, on);
+  return t.middleware(({ ctx, type, next }) => {
+    const lacking = lacks(ctx.user, needs, on, type);
     if (lacking !== null)
       throw new TRPCError({ code: "FORBIDDEN", message: lacking });
     return next();

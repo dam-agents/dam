@@ -412,6 +412,7 @@ export function composeConnectionsForOwner(opts: {
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf: (agentId: string) => Promise<string | null>;
+  actingAgent?: string;
 }): ConnectionsService & ManagedProviderConnections {
   const repo = createConnectionsRepository(opts.db);
   const derivedKeys = listDerivedKeys(opts.db);
@@ -459,6 +460,9 @@ export function composeConnectionsForOwner(opts: {
       ? { connectionChildren: opts.connectionChildren }
       : {}),
     parentOf: opts.parentOf,
+    ...(opts.actingAgent !== undefined
+      ? { actingAgent: opts.actingAgent }
+      : {}),
     templates: opts.templates,
     repo,
     secretStore: opts.secretStore,

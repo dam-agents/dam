@@ -98,7 +98,7 @@ export interface UserIdentity {
   actingEditorEmail?: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether the caller holds a scope, for the routes outside the API's procedures, which an Agent key never reaches past the door: a person holds it, an owner key when its scopes give it. */
+/* UNIT_BOUNDARY_DESCRIPTION: whether the caller holds a scope, for the routes outside the API's procedures: a person holds it, an owner key when its scopes give it. An Agent key holds nothing there: the door refuses it before any such route, and this refuses it again. */
 export function holdsScope(
   user: Pick<UserIdentity, "holder">,
   scope: Scope,
@@ -106,7 +106,7 @@ export function holdsScope(
   const { holder } = user;
   if (holder.kind === "person") return true;
   if (holder.kind === "ownerKey") return holds(holder.scopes, scope);
-  return holds(holder.itself, scope);
+  return false;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the Agent a call is made as: the one Agent of an Agent key. A person and an owner key act as the owner. */

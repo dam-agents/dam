@@ -137,6 +137,7 @@ export function serviceHarness(opts: {
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
+  actingAgent?: string;
   store?: ConnectionsStore;
   lock?: XactLock;
   brandName: string;
@@ -168,6 +169,9 @@ export function serviceHarness(opts: {
       .map(([, a]) => a!);
   const svc = createConnectionsService({
     parentOf: opts.parentOf ?? noConnectionsParent,
+    ...(opts.actingAgent !== undefined
+      ? { actingAgent: opts.actingAgent }
+      : {}),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: opts.ownerId ?? "owner",

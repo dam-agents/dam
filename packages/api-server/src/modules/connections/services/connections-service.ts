@@ -352,6 +352,8 @@ export function createConnectionsService(deps: {
   connectionChildren?: (agentId: string) => Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose key makes the call, when an Agent key does. Such a call gives an Agent only Connections this Agent holds itself. Absent for a person and an owner key, who give any Connection the owner has. */
+  actingAgent?: string;
 }): ConnectionsService & ManagedProviderConnections {
   const maxSharedKbConnections =
     deps.maxSharedKbConnections ?? MAX_SHARED_KB_CONNECTIONS_PER_OWNER;
@@ -1592,7 +1594,7 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A grant the Agent already holds keeps what it has. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds, and is the only place a call an Agent key can make writes a grant: what it writes passes `refuseWhatGiverLacks` first. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A grant the Agent already holds keeps what it has. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
@@ -1696,30 +1698,41 @@ export function createConnectionsService(deps: {
           grantedConnections,
         );
 
-        for (const id of toGrant) {
-          const scope = scopes.get(id);
+        const isPlatform = (id: string) => {
+          const conn = ownedById.get(id);
+          return conn !== undefined && isDamConnection(conn.templateId);
+        };
+        const granting = toGrant.map((id) => {
           const derivedKey = issued.get(id);
+          return {
+            id,
+            platform: isPlatform(id),
+            scope: derivedKey ? (scopes.get(id) ?? null) : null,
+            derivedKey,
+          };
+        });
+        const rescoping = current.flatMap((held) => {
+          const id = held.connectionId;
+          const scope = opts.scopes?.get(id);
+          const derivedKey = issued.get(id);
+          if (!scope || !derivedKey || !desiredIds.has(id)) return [];
+          if (sameScope(scope, held.scope)) return [];
+          return [{ id, platform: isPlatform(id), scope, derivedKey, held }];
+        });
+        await refuseWhatGiverLacks(agentId, [...granting, ...rescoping]);
+
+        for (const { id, scope, derivedKey } of granting) {
           await deps.repo.grant(
             id,
             agentId,
             starting.get(id) ?? null,
-            derivedKey ? { scope: scope ?? null, derivedKey } : undefined,
+            derivedKey ? { scope, derivedKey } : undefined,
           );
         }
         grantedNew = toGrant;
         const rescoped: typeof current = [];
-        for (const held of current) {
-          const scope = opts.scopes?.get(held.connectionId);
-          const derivedKey = issued.get(held.connectionId);
-          if (!scope || !derivedKey || !desiredIds.has(held.connectionId))
-            continue;
-          if (sameScope(scope, held.scope)) continue;
-          await deps.repo.setGrantScope(
-            held.connectionId,
-            agentId,
-            scope,
-            derivedKey,
-          );
+        for (const { id, scope, derivedKey, held } of rescoping) {
+          await deps.repo.setGrantScope(id, agentId, scope, derivedKey);
           rescoped.push(held);
         }
         const fanOutInput = {
@@ -1838,6 +1851,87 @@ export function createConnectionsService(deps: {
       if (unscoped.has(conn.id) && isDamConnection(conn.templateId))
         scopes.set(conn.id, PLATFORM_OWN_SCOPE);
     return scopes;
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: the one check on what a call made with an
+   * Agent key gives. It runs under the lock of the Agent that receives, on
+   * exactly the grants about to be written or given a new scope, before the
+   * first of them is written. Each Connection must be one the key's own Agent
+   * holds, given with the scope that Agent holds it with. The platform
+   * Connection is given only as the receiving Agent itself, never as its
+   * owner. So an Agent never gives itself, a sub-agent, or through the mirror
+   * a sub-agent's own sub-agents, a Connection it was not given, or a wider
+   * one. A revoke gives nothing and is not checked. A person and an owner key
+   * pass: they give any Connection the owner has.
+   */
+  async function refuseWhatGiverLacks(
+    agentId: string,
+    gives: readonly {
+      id: string;
+      platform: boolean;
+      scope: GrantScope | null;
+    }[],
+  ): Promise<void> {
+    if (deps.actingAgent === undefined || gives.length === 0) return;
+    const giver = await deps.repo.listAgentGrants(deps.actingAgent);
+    const lacking = gives.filter(({ id, platform, scope }) => {
+      const held = giver.find((g) => g.connectionId === id);
+      if (!held) return true;
+      return !sameScope(scope, platform ? PLATFORM_OWN_SCOPE : held.scope);
+    });
+    if (lacking.length > 0)
+      refuseGift(
+        agentId,
+        lacking.map((g) => g.id),
+      );
+  }
+
+  function refuseGift(agentId: string, lacking: readonly string[]): never {
+    securityLog("warn", "authz.agent_key_gives_unheld", {
+      category: "authz",
+      actor: deps.actingAgent ?? null,
+      actorKind: "agent",
+      agentId,
+      decision: "deny",
+      reason: "connection-not-held-by-giver",
+      target: lacking.join(","),
+      detail: { surface: "connection.grants_set" },
+    });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "An agent's key gives an agent only the connections its own agent holds.",
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: how a call made with an Agent key adds Connections to an Agent, decided before any credential is issued for them. One the key's own Agent does not hold is refused here already. Each one it adds carries the scope its own Agent holds it with, and nothing the caller names: no scope of the caller's choice, and never the owner's access to the platform. The check under the lock, `refuseWhatGiverLacks`, is what holds the rule; this prepares a set that passes it. A person and an owner key pass unchanged. */
+  async function asGivenByCaller(
+    agentId: string,
+    adding: readonly string[],
+    opts: {
+      scopes?: ReadonlyMap<string, GrantScope>;
+      asOwner?: ReadonlySet<string>;
+    },
+  ): Promise<typeof opts> {
+    if (deps.actingAgent === undefined) return opts;
+    const givers = await deps.repo.listAgentGrants(deps.actingAgent);
+    const held = new Set(givers.map((g) => g.connectionId));
+    const before = new Set(
+      (await deps.repo.listAgentGrants(agentId)).map((g) => g.connectionId),
+    );
+    const added = [...new Set(adding)].filter((id) => !before.has(id));
+    const notHeld = added.filter((id) => !held.has(id));
+    if (notHeld.length > 0) refuseGift(agentId, notHeld);
+    const giverScopes = scopesOfGrants(givers);
+    return {
+      scopes: new Map(
+        added.flatMap((id) => {
+          const scope = giverScopes.get(id);
+          return scope ? [[id, scope] as const] : [];
+        }),
+      ),
+    };
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent. The platform Connection reaches the child with the child's own scope whichever way the parent holds it, so a parent that acts as its owner never passes that on, and a child that held the owner's key from an earlier release is narrowed by its parent's next change. A set never takes a scope away. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
@@ -3170,7 +3264,11 @@ export function createConnectionsService(deps: {
     },
 
     async setAgentConnections(agentId, connectionIds, opts): Promise<void> {
-      await applyGrants(agentId, () => connectionIds, opts ?? {});
+      await applyGrants(
+        agentId,
+        () => connectionIds,
+        await asGivenByCaller(agentId, connectionIds, opts ?? {}),
+      );
     },
 
     async childScopesOf(agentId, connectionIds) {
@@ -3190,7 +3288,7 @@ export function createConnectionsService(deps: {
           ...current.filter((id) => !revoked.has(id)),
           ...change.grant,
         ],
-        opts ?? {},
+        await asGivenByCaller(agentId, change.grant, opts ?? {}),
       );
     },
 
