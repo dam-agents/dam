@@ -187,11 +187,24 @@ describe("a key that belongs to an agent", () => {
     ).toEqual(named);
   });
 
-  // TEST_SCENARIO: with the two lists every Agent's key holds today, the key is let through by the read of one Agent and the list of Agents, and by nothing else on the whole API. A key that holds no action is let through by nothing.
-  it("is let through today by the read of an agent and the list of agents alone", async () => {
+  // TEST_SCENARIO: with the two lists every Agent's key holds today, the key is let through by the read of one Agent, the list of Agents and the procedures of an Agent's schedules, and by nothing else on the whole API. A key that holds no action is let through by nothing.
+  it("is let through today by the reads of its agent and the procedures of its schedules alone", async () => {
     expect(await letThrough(agentKey(AGENT_KEY_ACTIONS))).toEqual([
       "agents.get",
       "agents.list",
+      "schedules.clearSessionChoices",
+      "schedules.createCron",
+      "schedules.createOnce",
+      "schedules.createRRule",
+      "schedules.delete",
+      "schedules.get",
+      "schedules.list",
+      "schedules.resetSession",
+      "schedules.runNow",
+      "schedules.toggle",
+      "schedules.updateCron",
+      "schedules.updateOnce",
+      "schedules.updateRRule",
     ]);
     expect(await letThrough(agentKey({ itself: [], subAgents: [] }))).toEqual(
       [],

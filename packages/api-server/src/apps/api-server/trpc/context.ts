@@ -405,6 +405,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       boot: schedulesBoot,
       owner: user.sub,
       agentBinding: user.agentIds,
+      creator: user.actingAgent === undefined ? "user" : "agent",
       agentExists,
     });
     const invocationsQuery = composeInvocationsQueryForOwner({

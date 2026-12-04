@@ -3,6 +3,7 @@ import { isPlatformSubagentSetting } from "agent-runtime-api";
 import type {
   Schedule,
   SchedulesService,
+  ScheduleCreator,
   ScheduleCreateCronInput,
   ScheduleCreateOnceInput,
   ScheduleOnceOrigin,
@@ -205,6 +206,8 @@ export function createSchedulesService(deps: {
   runner: SchedulerRunner;
   owner: string;
   agentBinding: readonly string[] | "*";
+  /* UNIT_BOUNDARY_DESCRIPTION: who makes a schedule when the caller names no one: an Agent when the caller is one, as a call with an Agent's own key is, so its one-time tasks count against the limits on what an Agent schedules for itself. */
+  creator?: ScheduleCreator;
   agentExists?: (agentId: string) => Promise<boolean>;
   agentOnceLimits?: AgentOnceLimits;
   validateSessionChoices?: (
@@ -357,7 +360,10 @@ export function createSchedulesService(deps: {
       return schedule && withStopReason(schedule);
     },
 
-    async createCron(input: ScheduleCreateCronInput, createdBy = "user") {
+    async createCron(
+      input: ScheduleCreateCronInput,
+      createdBy: ScheduleCreator = deps.creator ?? "user",
+    ) {
       ensureReached(input.agentId);
       asBadRequest(() => validateCron(input.cron));
       await ensureAgent(input.agentId);
@@ -409,7 +415,10 @@ export function createSchedulesService(deps: {
       return schedule;
     },
 
-    async createRRule(input: ScheduleCreateRRuleInput, createdBy = "user") {
+    async createRRule(
+      input: ScheduleCreateRRuleInput,
+      createdBy: ScheduleCreator = deps.creator ?? "user",
+    ) {
       ensureReached(input.agentId);
       asBadRequest(() => validateTimezone(input.timezone));
       asBadRequest(() =>
@@ -469,7 +478,7 @@ export function createSchedulesService(deps: {
 
     async createOnce(
       input: ScheduleCreateOnceInput,
-      createdBy = "user",
+      createdBy: ScheduleCreator = deps.creator ?? "user",
       origin?: ScheduleOnceOrigin,
     ) {
       ensureReached(input.agentId);

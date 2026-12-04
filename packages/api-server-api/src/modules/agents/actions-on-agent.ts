@@ -62,7 +62,7 @@ export interface AgentKeyActions {
 
 /* UNIT_BOUNDARY_DESCRIPTION: What every Agent's own key holds. It is one rule for all of them, written here and stored nowhere, until an owner can choose the actions of one Agent. */
 export const AGENT_KEY_ACTIONS: AgentKeyActions = {
-  itself: ["agent:read"],
+  itself: ["agent:read", "schedules:manage"],
   subAgents: [],
 };
 
