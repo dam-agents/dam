@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
@@ -86,9 +86,9 @@ The gateway strips the address or replaces the placeholder with the real credent
 Adding a second Connection never changes the address of the first.
 
 An Agent can **require naming**, and a new Agent does unless its create or kit says otherwise.
-Its gateway then adds a credential only to a request that names a Connection.
+Every gateway adds a credential only to a request that names its Connection, whatever that setting says.
 Other requests go upstream with the credential they already carry.
-This suits an agent whose own tools, containers or browser call the same hosts with their own credentials.
+This suits an agent whose tools, containers or browser call those hosts with their own credentials.
 
 Where an Agent holds several Connections of one group, such as one GitHub host, one is the **default account**.
 It is the grant the owner marked **preferred**, else the earliest grant.

@@ -1028,14 +1028,14 @@ func newEnvoyOTelView(instanceName string, cfg *config.Config) envoyOTelView {
 	return v
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the owner's per-agent choices that change what the agent's gateway renders, so each one also moves the gateway's revision and rolls it.
+// UNIT_BOUNDARY_DESCRIPTION: the owner's per-agent choices that change what the agent's gateway renders, so each one also moves the gateway's revision and rolls it. The address requirement is not one of them: every gateway adds a Connection's credential only to a request that names that Connection, by its placeholder or its path prefix, so a request that names none goes upstream with the credential it already carries. An Agent's spec still carries the setting, and the guests that read it keep their answer, but the gateway renders the same either way.
 type gatewayChoices struct {
 	RequireAddress   bool
 	WebSearchControl bool
 }
 
 func gatewayChoicesOf(spec *apiv1.AgentSpec) gatewayChoices {
-	return gatewayChoices{RequireAddress: spec.RequireConnectionAddress, WebSearchControl: spec.WebSearchControl}
+	return gatewayChoices{RequireAddress: true, WebSearchControl: spec.WebSearchControl}
 }
 
 func (g gatewayChoices) applyTo(chains []envoyHostChain) {
@@ -1110,7 +1110,7 @@ func envoyVolumes(instanceName string, cfg *config.Config, secrets []corev1.Secr
 	return volumes
 }
 
-const envoyBootstrapTemplateRev = "v31-signer-refuses-copies"
+const envoyBootstrapTemplateRev = "v33-credential-only-when-addressed"
 
 func envoySecretsRev(secrets []corev1.Secret, l7Hosts []string) string {
 	parts := []string{"tmpl=" + envoyBootstrapTemplateRev}
