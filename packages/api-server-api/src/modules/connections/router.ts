@@ -7,7 +7,7 @@ import {
   agentTarget,
   manageCredentialsProcedure,
   readCredentialsProcedure,
-    signedInProcedure,
+  signedInProcedure,
 } from "../../auth-procedures.js";
 import {
   connectionCreateInputSchema,
