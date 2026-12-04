@@ -9,13 +9,25 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/trace"
 )
 
 var exportEnabled atomic.Bool
 
-/* UNIT_BOUNDARY_DESCRIPTION: every call this transport carries becomes one client span named by the API operation it performs — `GET secrets`, `LIST pods`, `PATCH pods/resize`, `WATCH agents` — and never by the object it touches, because a pod, Secret or Agent name is not an operation: it would make one span name per object, and it would put an agent's name into a platform trace, which docs/architecture/observability.md forbids. The URL and the peer name carry the same names, so those spans leave both out. */
+/* UNIT_BOUNDARY_DESCRIPTION: every call this transport carries becomes one client span named by the API operation it performs — `GET secrets`, `LIST pods`, `PATCH pods/resize`, `WATCH agents` — and never by the object it touches, because a pod, Secret or Agent name is not an operation: it would make one span name per object, and it would put an agent's name into a platform trace, which docs/architecture/observability.md forbids. The URL and the peer name carry the same names, so those spans leave both out, and a failure's status says only that it failed, since otelhttp puts the error text — a host name or a path — beside the code. */
 func WrapTransport(rt http.RoundTripper) http.RoundTripper {
+	return wrapTransport(rt, operationName, otel.GetMeterProvider())
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the instrumented client of a call to one Agent's own Service, such as the idle probe's `/api/status`: its host is that Agent's name and a guest may redirect it, so every hop reports one fixed span name, and it records no client metrics, whose `server.address` otelhttp derives from that host and which no option lets a caller replace. */
+func WrapProbeTransport(rt http.RoundTripper) http.RoundTripper {
+	return wrapTransport(rt, func(*http.Request) string { return "agent status probe" }, noop.NewMeterProvider())
+}
+
+func wrapTransport(rt http.RoundTripper, spanName func(*http.Request) string, meter metric.MeterProvider) http.RoundTripper {
 	if !exportEnabled.Load() {
 		return rt
 	}
@@ -24,9 +36,10 @@ func WrapTransport(rt http.RoundTripper) http.RoundTripper {
 	}
 	return otelhttp.NewTransport(rt,
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-			return operationName(r)
+			return spanName(r)
 		}),
 		otelhttp.WithTracerProvider(redactingProvider{otel.GetTracerProvider()}),
+		otelhttp.WithMeterProvider(meter),
 	)
 }
 
@@ -49,7 +62,7 @@ func apiResource(path string) (resource string, named bool) {
 	case segs[0] == "apis" && len(segs) > 3:
 		segs = segs[3:]
 	default:
-		return "/" + segs[0], true
+		return "other", true
 	}
 	if segs[0] == "namespaces" {
 		if len(segs) < 3 {
@@ -87,4 +100,8 @@ func (s redactingSpan) SetAttributes(kv ...attribute.KeyValue) {
 		}
 	}
 	s.Span.SetAttributes(kept...)
+}
+
+func (s redactingSpan) SetStatus(code codes.Code, _ string) {
+	s.Span.SetStatus(code, "")
 }
