@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -170,6 +172,78 @@ func TestOnlyASpecOrAnnotationChangeIsUrgent(t *testing.T) {
 	edited := before.DeepCopy()
 	edited.SetGeneration(2)
 	assert.True(t, specOrAnnotationsChanged(before, edited))
+}
+
+func gatewayStatefulSet(replicas int32, generation, observedGeneration int64, updateRevision, resourceVersion string) *appsv1.StatefulSet {
+	return &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent-one-gateway", Namespace: "agents", ResourceVersion: resourceVersion, Generation: generation, Labels: map[string]string{reconciler.LabelAgent: "agent-one"}},
+		Spec:       appsv1.StatefulSetSpec{Replicas: &replicas},
+		Status:     appsv1.StatefulSetStatus{ObservedGeneration: observedGeneration, UpdateRevision: updateRevision, CurrentRevision: updateRevision, Replicas: replicas, ReadyReplicas: replicas, UpdatedReplicas: replicas},
+	}
+}
+
+// TEST_SCENARIO: a gateway's pod can turn ready before the StatefulSet controller has published the revision and observed generation that describe it, and readiness reads those fields. The status that lands afterwards must wake the Agent on its own, so a caller waits for the start it asked for rather than for the next drift pass. Only those fields count: a gateway going to sleep changes its replica counts and its own observed generation, and a resync or a replica count on a waking pod must not put sleeping agents in the lane a wake waits in.
+func TestAGatewayStatefulSetStatusThatCatchesUpWakesItsAgent(t *testing.T) {
+	queue := shardedAgentQueue{shards: []agentQueue{newAgentQueue("agent")}, agents: ownedAgents(t, map[string]string{"agent-one": "owner"})}
+	defer queue.ShutDown()
+	watch := gatewayStatefulSetWatch(queue.add)
+
+	settled := gatewayStatefulSet(1, 2, 1, "rev-1", "1")
+	caughtUp := gatewayStatefulSet(1, 2, 2, "rev-1", "2")
+	watch.UpdateFunc(settled, caughtUp)
+	require.Equal(t, 1, queue.shards[0].Len(), "the status that describes the ready pod woke nobody")
+	name, _ := queue.shards[0].Get()
+	assert.Equal(t, "agent-one", name)
+	assert.True(t, queue.shards[0].lanes.poppedUrgent(), "a gateway catching up is the readiness a caller is waiting on")
+	queue.shards[0].Done(name)
+
+	podGone := gatewayStatefulSet(1, 2, 2, "rev-1", "3")
+	podGone.Status.ReadyReplicas = 0
+	watch.UpdateFunc(caughtUp, podGone)
+	assert.Zero(t, queue.shards[0].Len(), "a replica count alone woke the agent")
+
+	goingToSleep := gatewayStatefulSet(0, 3, 2, "rev-1", "4")
+	asleep := gatewayStatefulSet(0, 3, 3, "rev-1", "5")
+	watch.UpdateFunc(goingToSleep, asleep)
+	assert.Zero(t, queue.shards[0].Len(), "a gateway being scaled to zero woke the agent")
+
+	watch.UpdateFunc(asleep, asleep.DeepCopy())
+	assert.Zero(t, queue.shards[0].Len(), "a resync of an unchanged status woke the agent")
+}
+
+// TEST_SCENARIO: a gateway StatefulSet created or replaced while its watch was disconnected is missing from the cache when its pod turns ready, and the relist that finds the newcomer already current delivers an Add or, for a same-name replacement, an Update whose UID differs. Each must wake the Agent, while the startup list, a create whose status is still empty, and a replacement that has not caught up must not.
+func TestAGatewayStatefulSetSeenFirstInARelistWakesItsAgent(t *testing.T) {
+	queue := shardedAgentQueue{shards: []agentQueue{newAgentQueue("agent")}, agents: ownedAgents(t, map[string]string{"agent-one": "owner"})}
+	defer queue.ShutDown()
+	watch := gatewayStatefulSetWatch(queue.add)
+
+	watch.AddFunc(gatewayStatefulSet(1, 2, 2, "rev-2", "1"), true)
+	assert.Zero(t, queue.shards[0].Len(), "the startup list woke the agent")
+
+	watch.AddFunc(gatewayStatefulSet(1, 2, 0, "", "2"), false)
+	assert.Zero(t, queue.shards[0].Len(), "a gateway that has not started woke the agent")
+
+	watch.AddFunc(gatewayStatefulSet(1, 2, 2, "rev-2", "3"), false)
+	require.Equal(t, 1, queue.shards[0].Len(), "a gateway already current when the relist found it woke nobody")
+	name, _ := queue.shards[0].Get()
+	assert.Equal(t, "agent-one", name)
+	assert.True(t, queue.shards[0].lanes.poppedUrgent(), "a gateway catching up is the readiness a caller is waiting on")
+	queue.shards[0].Done(name)
+
+	cached := gatewayStatefulSet(1, 2, 1, "rev-1", "4")
+	cached.UID = "cached"
+	replacement := gatewayStatefulSet(1, 1, 1, "rev-1", "5")
+	replacement.UID = "replacement"
+	watch.UpdateFunc(cached, replacement)
+	require.Equal(t, 1, queue.shards[0].Len(), "a replacement the relist delivered as an update woke nobody")
+	name, _ = queue.shards[0].Get()
+	assert.Equal(t, "agent-one", name)
+	queue.shards[0].Done(name)
+
+	behind := gatewayStatefulSet(1, 2, 1, "rev-1", "6")
+	behind.UID = "behind"
+	watch.UpdateFunc(replacement, behind)
+	assert.Zero(t, queue.shards[0].Len(), "a replacement that has not caught up woke the agent")
 }
 
 type hungRunnerReconcile struct {

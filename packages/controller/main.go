@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -443,6 +444,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		},
 	})
 
+	if _, err := statefulSetInformer.AddEventHandler(gatewayStatefulSetWatch(agentQueue.add)); err != nil {
+		slog.Error("watching gateway statefulsets", "error", err)
+		return
+	}
+
 	secretFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
 		informers.WithNamespace(cfg.Namespace),
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
@@ -759,6 +765,52 @@ func (l *agentLanes) Pop() string {
 	name := (*lane)[0]
 	*lane = (*lane)[1:]
 	return name
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: readiness reads the gateway StatefulSet's observed generation and update revision, which the StatefulSet controller publishes after the pod those fields describe. A status that catches up wakes its Agent in the urgent lane, as the pod watch does; a gateway scaled to zero, a resync, and every other field wake nobody. A StatefulSet created or missed while the watch was down arrives in the relist as an Add whose pod may already be ready, so a non-initial Add of a current, scaled-up one wakes its Agent too, while the startup list and an ordinary create do not; a same-name replacement arrives as an Update, and is judged the same way.
+func gatewayStatefulSetWatch(add func(background bool, name string)) cache.ResourceEventHandlerDetailedFuncs {
+	return cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj interface{}, isInInitialList bool) {
+			ss, ok := obj.(*appsv1.StatefulSet)
+			if !ok || isInInitialList || !gatewayCurrent(ss) {
+				return
+			}
+			add(false, ss.Labels[reconciler.LabelAgent])
+		},
+		UpdateFunc: func(oldObj, newObj interface{}) {
+			oldSS, oldOK := oldObj.(*appsv1.StatefulSet)
+			newSS, newOK := newObj.(*appsv1.StatefulSet)
+			if !oldOK || !newOK {
+				return
+			}
+			if oldSS.UID != newSS.UID {
+				if gatewayCurrent(newSS) {
+					add(false, newSS.Labels[reconciler.LabelAgent])
+				}
+				return
+			}
+			if oldSS.ResourceVersion == newSS.ResourceVersion || !gatewayStatusCaughtUp(oldSS, newSS) {
+				return
+			}
+			add(false, newSS.Labels[reconciler.LabelAgent])
+		},
+	}
+}
+
+func gatewayCurrent(ss *appsv1.StatefulSet) bool {
+	return gatewayScaledUp(ss) && ss.Status.UpdateRevision != "" && ss.Status.ObservedGeneration == ss.Generation
+}
+
+func gatewayScaledUp(ss *appsv1.StatefulSet) bool {
+	return ss.Spec.Replicas == nil || *ss.Spec.Replicas > 0
+}
+
+func gatewayStatusCaughtUp(oldSS, newSS *appsv1.StatefulSet) bool {
+	if !gatewayScaledUp(newSS) {
+		return false
+	}
+	return oldSS.Status.ObservedGeneration != newSS.Status.ObservedGeneration ||
+		oldSS.Status.UpdateRevision != newSS.Status.UpdateRevision
 }
 
 func specOrAnnotationsChanged(oldAgent, newAgent *unstructured.Unstructured) bool {
