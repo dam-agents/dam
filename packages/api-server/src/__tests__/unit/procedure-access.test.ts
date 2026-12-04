@@ -232,6 +232,22 @@ describe("an agent key", () => {
     expect(await call(agentKey(["agent:read"]))).toBe(false);
   });
 
+  // TEST_SCENARIO: a procedure on one Agent whose input names no Agent changes something on the owner's account, as setting the owner's own spend limit does. It refuses an Agent key that holds the scope, and still answers an owner key.
+  it("changes nothing through a call that names no agent", async () => {
+    const onNoAgent = t.router({
+      change: actsOnAgent({
+        needs: "schedules:manage",
+        input: z.undefined(),
+        target: () => null,
+      }).mutation(() => "changed"),
+    });
+    const call = (user: User) =>
+      passes(() => onNoAgent.createCaller(contextOf(user)).change());
+    expect(await call(ownerKey(["schedules:manage"]))).toBe(true);
+    expect(await call(agentKey(["schedules:manage"]))).toBe(false);
+    expect(await call(agentKey([], ["schedules:manage"]))).toBe(false);
+  });
+
   // TEST_SCENARIO: these are all the changes a call made with an Agent key can make, whatever the key holds. Each deletes an Agent, makes it work on a schedule, or sets which Connections it holds, where the service gives only what the key's own Agent holds. A new procedure that changes something and lets an Agent key through fails here until it is named.
   it("changes only what this list names", async () => {
     const all = await letThrough(agentKey(SCOPE_NAMES, SCOPE_NAMES));

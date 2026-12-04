@@ -253,6 +253,14 @@ describe("a key that holds scopes on its Agent and on its sub-agents", () => {
     );
   });
 
+  // TEST_SCENARIO: the key deletes a schedule that does not exist, so the input names no Agent. The procedure runs bound to no Agent at all, never to the key's own, so nothing it could find is in reach.
+  it("runs bound to no Agent when the record it names does not exist", async () => {
+    expect(await call(key, "schedules.delete", { id: "sched-gone" })).toEqual({
+      refused: null,
+      boundTo: [[]],
+    });
+  });
+
   // TEST_SCENARIO: an Agent that is neither the key's own nor a sub-agent of it is refused, also a sub-agent of another Agent and a schedule of another Agent.
   it.each([
     ["agents.get", { id: "agent-z" }, "agent-z"],

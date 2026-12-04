@@ -6,6 +6,7 @@ import { Callout } from "@/components/ui/callout";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { SectionLabel } from "@/components/ui/section-label";
+import { useToggleSet } from "@/hooks/use-toggle-set";
 
 import {
   DialogActions,
@@ -24,13 +25,6 @@ interface Props {
   onCancel: () => void;
 }
 
-const toggled = (set: ReadonlySet<Scope>, scope: Scope): Set<Scope> => {
-  const next = new Set(set);
-  if (next.has(scope)) next.delete(scope);
-  else next.add(scope);
-  return next;
-};
-
 /* UNIT_BOUNDARY_DESCRIPTION: what the key is sent holding: the ticked scopes, without a read a ticked manage already includes, and on an Agent key only the scopes an Agent key may hold. */
 const held = (set: ReadonlySet<Scope>, allowed: readonly Scope[]): Scope[] =>
   allowed.filter((s) => set.has(s) && !impliedBy(set, s));
@@ -40,13 +34,14 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
   const [reach, setReach] = useState<Reach>("owner");
   const [agentId, setAgentId] = useState<string | null>(null);
-  const [itself, setItself] = useState<Set<Scope>>(new Set());
-  const [subAgents, setSubAgents] = useState<Set<Scope>>(new Set());
+  const itself = useToggleSet<Scope>();
+  const subAgents = useToggleSet<Scope>();
   const createApiKey = useCreateApiKey();
 
   const allowed = reach === "agent" ? AGENT_KEY_SCOPES : KEY_SCOPES;
-  const scopes = held(itself, allowed);
-  const subAgentScopes = reach === "agent" ? held(subAgents, allowed) : [];
+  const scopes = held(itself.selected, allowed);
+  const subAgentScopes =
+    reach === "agent" ? held(subAgents.selected, allowed) : [];
   const holdsSomething = scopes.length + subAgentScopes.length > 0;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -155,22 +150,22 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
                       {
                         key: "itself",
                         label: "This agent",
-                        held: itself,
-                        onToggle: (s) => setItself(toggled(itself, s)),
+                        held: itself.selected,
+                        onToggle: itself.toggle,
                       },
                       {
                         key: "sub-agents",
                         label: "Its sub-agents",
-                        held: subAgents,
-                        onToggle: (s) => setSubAgents(toggled(subAgents, s)),
+                        held: subAgents.selected,
+                        onToggle: subAgents.toggle,
                       },
                     ]
                   : [
                       {
                         key: "owner",
                         label: "Holds",
-                        held: itself,
-                        onToggle: (s) => setItself(toggled(itself, s)),
+                        held: itself.selected,
+                        onToggle: itself.toggle,
                       },
                     ]
               }

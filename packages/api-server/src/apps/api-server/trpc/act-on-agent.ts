@@ -15,7 +15,8 @@ import type { TargetAgents } from "./agent-target.js";
  * for the scope the procedure needs. An Agent key is answered by its two
  * lists alone: for its own Agent the list `itself`, for a sub-agent that
  * belongs to its Agent the list `subAgents`, and for any other Agent a
- * refusal; it then runs bound to the Agents the input names. A person or an
+ * refusal; it then runs bound to the Agents the input names, and to no Agent
+ * at all when the input names a record that does not exist. A person or an
  * owner key who is no Agent Editor of the Agent keeps their own context, so
  * nothing changes for owners or strangers: the owner-scoped services answer
  * them. An editor holding the scope's permission, and any permission the
@@ -52,7 +53,6 @@ export function createActOnAgent(deps: {
         if (!holds(list, needs))
           return { ok: false, error: "Forbidden", lacks: "scope" };
       }
-      if (agentIds.length === 0) return asCaller;
       return { ok: true, ctx: deps.contextFor({ ...deps.user, agentIds }) };
     }
     const permission = EDITOR_PERMISSION_FOR[needs] ?? null;
