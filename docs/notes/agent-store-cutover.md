@@ -26,13 +26,12 @@ Nothing reads the rows yet and the custom resources stay authoritative.
 The api-server's cache of the rows has known limits at fleet size; read them before a production install takes the switch.
 Its redesign must meet each line below, and a test for each must fail without it.
 
-- Concurrent lists of a stale cache each read the whole fleet, and a change notification during a read discards it: the read cost grows with readers and with change rate.
+- Concurrent lists of a stale cache each read the whole fleet, and an invalidation during a read discards it: the read cost grows with readers and with change rate.
 - An older whole-fleet read that lands after a direct read installed a newer Agent can remove that Agent and record its removal, which the next relist does not undo.
 - A list whose fresh read was discarded answers from the old map, so it can return an Agent already deleted.
-- After the feed reconnects, a refresh started before the disconnect can stand in for a new one, so a change made while disconnected stays unseen until the periodic relist.
-- A read shared between callers answers a caller only if it started after that caller's need.
-- A failed read fails only the callers that joined it, never the ones queued behind it.
-- The feed's first and reconnect snapshots start after its subscription is live.
+- After the feed reconnects, a refresh started before the resubscription can stand in for a new one, so a change made while disconnected stays unseen until the periodic relist; a reconnect snapshot must start after the subscription is live.
+- A read shared between callers answers a caller only if it started after the change that caller needs to see.
+- If reads are shared or queued, a failed read fails only the callers that joined it, never the ones waiting behind it.
 
 ## The switch release
 
