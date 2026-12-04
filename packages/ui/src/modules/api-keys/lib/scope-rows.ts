@@ -48,3 +48,16 @@ export function impliedBy(held: ReadonlySet<Scope>, scope: Scope): boolean {
   const [thing] = scope.split(":") as [string];
   return held.has(`${thing}:manage` as Scope);
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: what one column of a key holds: the ticked scopes that column offers, so a box ticked before the key's kind changed neither shows nor counts in it. */
+export function tickedIn(
+  selected: ReadonlySet<Scope>,
+  offered: readonly Scope[],
+): ReadonlySet<Scope> {
+  return new Set(offered.filter((scope) => selected.has(scope)));
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a key is sent holding for one column: what is ticked there, without a read that a manage ticked in the same column already includes. */
+export function sentFrom(ticked: ReadonlySet<Scope>): Scope[] {
+  return [...ticked].filter((scope) => !impliedBy(ticked, scope));
+}

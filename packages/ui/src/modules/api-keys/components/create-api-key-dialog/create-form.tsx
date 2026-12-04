@@ -15,7 +15,7 @@ import {
 } from "../../../../components/modal.js";
 import { useAgentsList } from "../../../agents/api/queries.js";
 import { useCreateApiKey } from "../../api/mutations.js";
-import { impliedBy } from "../../lib/scope-rows.js";
+import { sentFrom, tickedIn } from "../../lib/scope-rows.js";
 import { ScopeGrid } from "./scope-grid.js";
 
 type Reach = "owner" | "agent";
@@ -24,10 +24,6 @@ interface Props {
   onCreated: (plaintext: string) => void;
   onCancel: () => void;
 }
-
-/* UNIT_BOUNDARY_DESCRIPTION: what the key is sent holding: the ticked scopes, without a read a ticked manage already includes, and on an Agent key only the scopes an Agent key may hold. */
-const held = (set: ReadonlySet<Scope>, allowed: readonly Scope[]): Scope[] =>
-  allowed.filter((s) => set.has(s) && !impliedBy(set, s));
 
 export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
   const agents = useAgentsList();
@@ -38,14 +34,16 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
   const subAgents = useToggleSet<Scope>();
   const createApiKey = useCreateApiKey();
 
-  const scopes = held(
+  const itselfTicked = tickedIn(
     itself.selected,
     reach === "agent" ? AGENT_KEY_SCOPES.itself : KEY_SCOPES,
   );
-  const subAgentScopes =
-    reach === "agent"
-      ? held(subAgents.selected, AGENT_KEY_SCOPES.subAgents)
-      : [];
+  const subAgentsTicked = tickedIn(
+    subAgents.selected,
+    reach === "agent" ? AGENT_KEY_SCOPES.subAgents : [],
+  );
+  const scopes = sentFrom(itselfTicked);
+  const subAgentScopes = sentFrom(subAgentsTicked);
   const holdsSomething = scopes.length + subAgentScopes.length > 0;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -154,14 +152,14 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
                         key: "itself",
                         label: "This agent",
                         scopes: AGENT_KEY_SCOPES.itself,
-                        held: itself.selected,
+                        held: itselfTicked,
                         onToggle: itself.toggle,
                       },
                       {
                         key: "sub-agents",
                         label: "Its sub-agents",
                         scopes: AGENT_KEY_SCOPES.subAgents,
-                        held: subAgents.selected,
+                        held: subAgentsTicked,
                         onToggle: subAgents.toggle,
                       },
                     ]
@@ -170,7 +168,7 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
                         key: "owner",
                         label: "Holds",
                         scopes: KEY_SCOPES,
-                        held: itself.selected,
+                        held: itselfTicked,
                         onToggle: itself.toggle,
                       },
                     ]
