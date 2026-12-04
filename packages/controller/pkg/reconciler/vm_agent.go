@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -413,10 +414,20 @@ func (r *AgentReconciler) ReconcileOrphanMachines(ctx context.Context) {
 		slog.Warn("orphan machine GC: listing VM runners failed", "error", err)
 		return
 	}
+	slots := make(chan struct{}, sweepWorkers)
+	var wg sync.WaitGroup
 	for _, runner := range runners {
-		r.sweepRunner(ctx, runner)
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			r.sweepRunner(ctx, runner)
+		})
 	}
+	wg.Wait()
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: how many owners the sweep works on at once. A turn asks one owner's runner about its machines, and the runner client bounds each of those calls at twenty seconds, so a sweep that walked its owners one at a time paid that wait for every unreachable runner before it reached the rest. A turn has no deadline of its own: it ends when the calls it makes have returned, and the slot it holds is one the owners behind it wait for.
+const sweepWorkers = 4
 
 // UNIT_BOUNDARY_DESCRIPTION: the whole pass over one runner holds the owner's lock, which an agent's reconcile also holds while it builds the runner and ensures its machine. What the sweep reads — the owner's Agents in a fresh List and in the informer cache, and the runner's own machine list — therefore cannot change under it through this controller, and a runner is removed only when all of them still say it serves nobody. A machine is collected when no Agent of this owner has its name and no sweep has seen one with it for the grace: an Agent of the same name that belongs to someone else says nothing about this runner.
 func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
