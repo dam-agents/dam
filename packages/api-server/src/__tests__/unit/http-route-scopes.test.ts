@@ -128,6 +128,20 @@ describe("the telemetry export route asks the scope of its procedure", () => {
     expect(reader.logRecords).not.toHaveBeenCalled();
   });
 
+  // TEST_SCENARIO: the logs procedure refuses an Agent the key is not bound to; the export must refuse it too rather than answer an empty file, so a caller cannot read a refusal as "no telemetry".
+  it("refuses an export of an agent the key is not bound to", async () => {
+    const { app, reader } = telemetryWorld(user(["agents:read"], ["a1"]));
+    const res = await app.request(
+      "/api/telemetry/export?signal=logs&agentId=a2",
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: "forbidden",
+      message: "API key is not bound to agent a2",
+    });
+    expect(reader.logRecords).not.toHaveBeenCalled();
+  });
+
   it("exports for a key with an agent scope", async () => {
     const { app, reader } = telemetryWorld(user(["agents:read"], "*"));
     const res = await app.request("/api/telemetry/export?signal=logs");
