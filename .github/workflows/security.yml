@@ -123,6 +123,7 @@ jobs:
         uses: ./.github/actions/report-findings # zizmor: ignore[self-repository]
         with:
           name: findings-go-vuln
+          path: packages/controller/findings.json
 
   cargo-audit:
     name: cargo audit
@@ -161,6 +162,7 @@ jobs:
         uses: ./.github/actions/report-findings # zizmor: ignore[self-repository]
         with:
           name: findings-cargo-audit
+          path: packages/vm-runner/findings.json
 
   npm-audit:
     name: pnpm audit
