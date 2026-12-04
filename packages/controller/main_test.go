@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -170,6 +172,31 @@ func TestOnlyASpecOrAnnotationChangeIsUrgent(t *testing.T) {
 	edited := before.DeepCopy()
 	edited.SetGeneration(2)
 	assert.True(t, specOrAnnotationsChanged(before, edited))
+}
+
+// TEST_SCENARIO: a gateway's pod can turn ready before the StatefulSet controller has published the revision and observed generation that describe it, and readiness reads those fields. The status that lands afterwards must wake the Agent on its own, so a caller waits for the start it asked for rather than for the next drift pass; a resync of an unchanged status must wake nobody.
+func TestAGatewayStatefulSetStatusThatCatchesUpWakesItsAgent(t *testing.T) {
+	queue := shardedAgentQueue{shards: []agentQueue{newAgentQueue("agent")}, agents: ownedAgents(t, map[string]string{"agent-one": "owner"})}
+	defer queue.ShutDown()
+	watch := gatewayStatefulSetWatch(queue.add)
+
+	current := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent-one-gateway", Namespace: "agents", ResourceVersion: "1", Labels: map[string]string{reconciler.LabelAgent: "agent-one"}},
+		Status:     appsv1.StatefulSetStatus{ObservedGeneration: 1, UpdateRevision: "rev-1", CurrentRevision: "rev-1", Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1},
+	}
+	caughtUp := current.DeepCopy()
+	caughtUp.ResourceVersion = "2"
+	caughtUp.Status.UpdateRevision = "rev-2"
+
+	watch.UpdateFunc(current, caughtUp)
+	require.Equal(t, 1, queue.shards[0].Len(), "the status that describes the ready pod woke nobody")
+	name, _ := queue.shards[0].Get()
+	assert.Equal(t, "agent-one", name)
+	assert.True(t, queue.shards[0].lanes.poppedUrgent(), "a gateway catching up is the readiness a caller is waiting on")
+	queue.shards[0].Done(name)
+
+	watch.UpdateFunc(caughtUp, caughtUp.DeepCopy())
+	assert.Zero(t, queue.shards[0].Len(), "a resync of an unchanged status woke the agent")
 }
 
 type hungRunnerReconcile struct {

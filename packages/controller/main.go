@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -437,6 +438,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		},
 	})
 
+	if _, err := statefulSetInformer.AddEventHandler(gatewayStatefulSetWatch(agentQueue.add)); err != nil {
+		slog.Error("watching gateway statefulsets", "error", err)
+		return
+	}
+
 	secretFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
 		informers.WithNamespace(cfg.Namespace),
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
@@ -753,6 +759,28 @@ func (l *agentLanes) Pop() string {
 	name := (*lane)[0]
 	*lane = (*lane)[1:]
 	return name
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: readiness reads the gateway StatefulSet's observed generation and update revision, which the StatefulSet controller publishes after the pod those fields describe, so a gateway whose pod turned ready first is woken by the status that catches up; a resync or a template-only change wakes nobody.
+func gatewayStatefulSetWatch(add func(background bool, name string)) cache.ResourceEventHandlerFuncs {
+	return cache.ResourceEventHandlerFuncs{
+		UpdateFunc: func(oldObj, newObj interface{}) {
+			oldSS, oldOK := oldObj.(*appsv1.StatefulSet)
+			newSS, newOK := newObj.(*appsv1.StatefulSet)
+			if !oldOK || !newOK || oldSS.ResourceVersion == newSS.ResourceVersion || !gatewayStatusCaughtUp(oldSS.Status, newSS.Status) {
+				return
+			}
+			add(false, newSS.Labels[reconciler.LabelAgent])
+		},
+	}
+}
+
+func gatewayStatusCaughtUp(oldStatus, newStatus appsv1.StatefulSetStatus) bool {
+	return oldStatus.ObservedGeneration != newStatus.ObservedGeneration ||
+		oldStatus.UpdateRevision != newStatus.UpdateRevision ||
+		oldStatus.CurrentRevision != newStatus.CurrentRevision ||
+		oldStatus.ReadyReplicas != newStatus.ReadyReplicas ||
+		oldStatus.UpdatedReplicas != newStatus.UpdatedReplicas
 }
 
 func specOrAnnotationsChanged(oldAgent, newAgent *unstructured.Unstructured) bool {
