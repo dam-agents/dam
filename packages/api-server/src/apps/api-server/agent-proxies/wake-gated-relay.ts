@@ -6,6 +6,11 @@ import type { AgentsRepository } from "../../../modules/agents/infrastructure/ag
 import { isAgentWakeTimeoutError } from "../../../modules/agents/index.js";
 import { addUpgradeSecurityHeaders, type RelayActor } from "./upgrade.js";
 import { keepAlive } from "./heartbeat.js";
+import {
+  createSendStallWatch,
+  SEND_STALL_CLOSE_CODE,
+  SEND_STALL_REASON,
+} from "./send-stall.js";
 import { holdStartOf, readyOrAnswering } from "./ready-or-answering.js";
 import {
   createRequestSpans,
@@ -89,6 +94,12 @@ export interface WakeGatedRelayOptions {
  * is held up to a cap and then refused with 1013, never dropped silently. On
  * shutdown every socket closes with 1001.
  *
+ * Once the agent is open, a frame is always forwarded, and the send queue of
+ * the socket it went to is watched: one that its peer stops reading for the
+ * whole stall window closes both sides with 1013, while one that is merely slow
+ * falls back under the mark and stays open. So a few stalled viewers cannot
+ * grow the replica's memory without bound, and a lagging one loses nothing.
+ *
  * The relays differ only in what they pass here: the upstream path, whether a
  * hibernated agent nobody asked to wake is refused, whether client traffic
  * stamps activity, how an upstream close reaches the client, what a session
@@ -162,6 +173,12 @@ export function createWakeGatedRelay(
 
       let upstream: WebSocket | undefined;
       let clientGone = false;
+      let overloaded = false;
+      const stall = createSendStallWatch(() => {
+        overloaded = true;
+        closeWs(client, SEND_STALL_CLOSE_CODE, SEND_STALL_REASON);
+        closeWs(upstream, SEND_STALL_CLOSE_CODE, SEND_STALL_REASON);
+      });
       const start = holdStartOf(repo.peekCached(agentId));
       const hold = startHoldSpan(name, start);
       const requests = watchedRequest
@@ -228,6 +245,15 @@ export function createWakeGatedRelay(
         `${upstreamBase(agentId)}${upstreamPath(agentId, req)}`,
       );
       const us = upstream;
+      const forward = (
+        target: WebSocket,
+        data: Parameters<WebSocket["send"]>[0],
+        binary: boolean,
+      ) => {
+        if (overloaded) return;
+        target.send(data, { binary });
+        stall.afterSend(target);
+      };
       let opened = false;
       us.on("open", () => {
         opened = true;
@@ -237,7 +263,7 @@ export function createWakeGatedRelay(
         client.off("message", buffer);
         const queuedMs = Date.now() - heldSince;
         for (const [d, b] of pending) {
-          us.send(d, { binary: b });
+          forward(us, d, b);
           if (!b) requests?.sent(d, queuedMs);
         }
         pending.length = 0;
@@ -245,14 +271,14 @@ export function createWakeGatedRelay(
           if (us.readyState !== WebSocket.OPEN) return;
           const passed = gate ? gate(client, d, isBinary) : d;
           if (passed === null) return;
-          us.send(passed, { binary: isBinary });
+          forward(us, passed, isBinary);
           if (!isBinary) requests?.sent(passed, 0);
           onClientForwarded?.(agentId);
         });
         us.on("message", (d, isBinary) => {
           if (!isBinary && requests) requests.answered(d as Buffer);
           if (client.readyState === WebSocket.OPEN)
-            client.send(d, { binary: isBinary });
+            forward(client, d, isBinary);
         });
         us.on("close", (code, reason) => {
           const mapped = closeOnUpstreamClose?.(code, reason);
