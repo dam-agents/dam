@@ -745,20 +745,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
               granted: user.agentIds,
             });
           },
-          canReadAgent: async (agentId) => {
-            const [live, registered] = await Promise.all([
-              agentsRepo.get(agentId, user.sub),
-              isRegisteredAgentId(agentId, user.sub),
-            ]);
-            return (
-              scopeOwnedAgentIds({
-                liveIds: live === null ? [] : [agentId],
-                registeredIds: registered ? [agentId] : [],
-                granted: user.agentIds,
-                agentId,
-              }).length > 0
-            );
-          },
+          isLiveOwnedAgent: async (agentId) =>
+            (await agentsRepo.get(agentId, user.sub)) !== null,
+          isRegisteredAgent: (agentId) =>
+            isRegisteredAgentId(agentId, user.sub),
+          granted: user.agentIds,
         })
       : createDisabledTelemetryService();
 

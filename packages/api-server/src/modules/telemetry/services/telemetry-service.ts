@@ -129,11 +129,23 @@ export function newestTurns(
 export function createTelemetryService(deps: {
   reader: TelemetryReader;
   ownedAgentIds: () => Promise<readonly string[]>;
-  canReadAgent: (agentId: string) => Promise<boolean>;
+  isLiveOwnedAgent: (agentId: string) => Promise<boolean>;
+  isRegisteredAgent: (agentId: string) => Promise<boolean>;
+  granted: readonly string[] | "*";
 }): TelemetryService {
   async function readableIds(agentId: string | undefined): Promise<string[]> {
     if (agentId === undefined) return [...(await deps.ownedAgentIds())];
-    return (await deps.canReadAgent(agentId)) ? [agentId] : [];
+    if (agentId.includes("\u0000")) return [];
+    const [live, registered] = await Promise.all([
+      deps.isLiveOwnedAgent(agentId),
+      deps.isRegisteredAgent(agentId),
+    ]);
+    return scopeOwnedAgentIds({
+      liveIds: live ? [agentId] : [],
+      registeredIds: registered ? [agentId] : [],
+      granted: deps.granted,
+      agentId,
+    });
   }
 
   return {

@@ -36,7 +36,9 @@ function scopeOf(agents: readonly { id: string }[]) {
   const ids = agents.map((agent) => agent.id);
   return {
     ownedAgentIds: async () => ids,
-    canReadAgent: async (agentId: string) => ids.includes(agentId),
+    isLiveOwnedAgent: async (agentId: string) => ids.includes(agentId),
+    isRegisteredAgent: async () => false,
+    granted: "*" as const,
   };
 }
 
@@ -86,7 +88,9 @@ describe("createTelemetryService", () => {
     const service = createTelemetryService({
       reader,
       ownedAgentIds,
-      canReadAgent: async (agentId) => agentId === "a1",
+      isLiveOwnedAgent: async (agentId) => agentId === "a1",
+      isRegisteredAgent: async () => false,
+      granted: "*",
     });
 
     await service.turns(TURNS_QUERY);
@@ -95,24 +99,7 @@ describe("createTelemetryService", () => {
     expect(ownedAgentIds).not.toHaveBeenCalled();
   });
 
-  it("decides a read that names no agent from every agent the caller owns", async () => {
-    // TEST_SCENARIO: the delegation read spans the targets of a driver's invocations, which no single agent owns, so it covers the whole owned set once.
-    const { reader } = spyReader();
-    const ownedAgentIds = vi.fn(async () => ["a1", "a2"]);
-    const canReadAgent = vi.fn(async () => true);
-    const service = createTelemetryService({
-      reader,
-      ownedAgentIds,
-      canReadAgent,
-    });
-
-    await service.invocationTurns({ driverAgentId: "a1", ids: ["i1"] });
-
-    expect(ownedAgentIds).toHaveBeenCalled();
-    expect(canReadAgent).not.toHaveBeenCalled();
-  });
-
-  it("reads a deleted agent that only the owner table remembers", async () => {
+  it("reads a deleted agent the live lookup no longer holds", async () => {
     /**
      * TEST_SCENARIO: the store keeps a deleted agent's telemetry, so a read that
      * names it answers from the owner table's row without listing the caller's
@@ -120,16 +107,70 @@ describe("createTelemetryService", () => {
      */
     const { reader, seen } = spyReader();
     const ownedAgentIds = vi.fn(async () => []);
+    const isLiveOwnedAgent = vi.fn(async () => false);
+    const isRegisteredAgent = vi.fn(
+      async (agentId: string) => agentId === "deleted",
+    );
     const service = createTelemetryService({
       reader,
       ownedAgentIds,
-      canReadAgent: async (agentId) => agentId === "deleted",
+      isLiveOwnedAgent,
+      isRegisteredAgent,
+      granted: "*",
     });
 
     await service.turns({ ...TURNS_QUERY, agentId: "deleted" });
 
     expect(seen[0]?.ids).toEqual(["deleted"]);
+    expect(isLiveOwnedAgent).toHaveBeenCalledWith("deleted");
+    expect(isRegisteredAgent).toHaveBeenCalledWith("deleted");
     expect(ownedAgentIds).not.toHaveBeenCalled();
+  });
+
+  it("answers nothing for an agent id a stored lookup cannot hold", async () => {
+    /**
+     * TEST_SCENARIO: the request schemas accept any nonempty string, so an id
+     * carrying a NUL byte must settle before it reaches a stored comparison.
+     */
+    const { reader, seen } = spyReader();
+    const isLiveOwnedAgent = vi.fn(async () => true);
+    const isRegisteredAgent = vi.fn(async () => true);
+    const service = createTelemetryService({
+      reader,
+      ownedAgentIds: async () => ["a1"],
+      isLiveOwnedAgent,
+      isRegisteredAgent,
+      granted: "*",
+    });
+
+    const result = await service.turns({
+      ...TURNS_QUERY,
+      agentId: "a1\u0000",
+    });
+
+    expect(result).toEqual({ available: true, turns: [], truncated: false });
+    expect(isLiveOwnedAgent).not.toHaveBeenCalled();
+    expect(isRegisteredAgent).not.toHaveBeenCalled();
+    expect(seen).toHaveLength(0);
+  });
+
+  // TEST_SCENARIO: the delegation read spans the targets of a driver's invocations, which no single agent owns, so it covers the whole owned set once.
+  it("decides a read that names no agent from every agent the caller owns", async () => {
+    const { reader } = spyReader();
+    const ownedAgentIds = vi.fn(async () => ["a1", "a2"]);
+    const isLiveOwnedAgent = vi.fn(async () => true);
+    const service = createTelemetryService({
+      reader,
+      ownedAgentIds,
+      isLiveOwnedAgent,
+      isRegisteredAgent: async () => true,
+      granted: "*",
+    });
+
+    await service.invocationTurns({ driverAgentId: "a1", ids: ["i1"] });
+
+    expect(ownedAgentIds).toHaveBeenCalled();
+    expect(isLiveOwnedAgent).not.toHaveBeenCalled();
   });
 
   it("returns nothing, and never queries, for an unowned agent", async () => {
