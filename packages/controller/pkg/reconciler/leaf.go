@@ -10,7 +10,9 @@ import (
 )
 
 const (
-	envoyLeafSecretSuffix = "-envoy-tls"
+	envoyLeafSecretSuffix     = "-envoy-tls"
+	labelEnvoyLeaf            = "agent-platform.ai/envoy-leaf"
+	annCertManagerCertificate = "cert-manager.io/certificate-name"
 )
 
 type Certificate struct {
@@ -59,16 +61,18 @@ func BuildEnvoyLeafCertificate(instanceName string, cfg *config.Config, ownerRef
 	if len(hosts) == 0 {
 		hosts = []string{instanceName + ".mitm-placeholder.invalid"}
 	}
+	labels := map[string]string{LabelAgent: instanceName, labelEnvoyLeaf: instanceName}
 	cert := &Certificate{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            EnvoyLeafSecretName(instanceName),
 			Namespace:       cfg.Namespace,
-			Labels:          map[string]string{LabelAgent: instanceName},
+			Labels:          labels,
 			OwnerReferences: []metav1.OwnerReference{ownerRef},
 		},
 		Spec: CertificateSpec{
-			SecretName: EnvoyLeafSecretName(instanceName),
-			DNSNames:   hosts,
+			SecretName:     EnvoyLeafSecretName(instanceName),
+			SecretTemplate: &CertificateSecretTemplate{Labels: labels},
+			DNSNames:       hosts,
 			IssuerRef: IssuerReference{
 				Name:  cfg.EnvoyMitmCAIssuer,
 				Kind:  "ClusterIssuer",

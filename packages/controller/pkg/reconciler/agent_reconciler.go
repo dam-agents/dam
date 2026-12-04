@@ -1027,6 +1027,8 @@ func (r *AgentReconciler) deletePVCs(ctx context.Context, agentName string) erro
 	}
 	return stderrors.Join(errs...)
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: a leaf Secret carries the leaf label, which cert-manager copies from its Certificate, so the sweep recognises its own leaves without reading every Secret in the namespace for what its name looks like. A leaf Secret issued before the label reached its Certificate's secret template is recognised by cert-manager's own provenance instead, and the delete repeats the identity it swept with the Secret's UID, so a Secret replaced between the list and the delete is left alone.
 func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 	if err := r.assertStoreAbsorbed(ctx); err != nil {
 		slog.Warn("orphan leaf Secret GC: skipped, the Agent store is not the absorbed one", "error", err)
@@ -1042,11 +1044,15 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 	// UNIT_BOUNDARY_DESCRIPTION: the fleet is the shortcut only where the rows are the authority, which is also
 	// UNIT_BOUNDARY_DESCRIPTION: the side that has a leaf Secret per Agent: on the custom resources every candidate
 	// UNIT_BOUNDARY_DESCRIPTION: is read live, as before, so a failed bulk list costs no collection there.
-	type leafSecret struct{ name, agent string }
+	type leafSecret struct {
+		name  string
+		agent string
+		uid   types.UID
+	}
 	var candidates []leafSecret
 	for _, sec := range secrets.Items {
 		if agentName, ok := agentNameFromLeafSecret(sec); ok {
-			candidates = append(candidates, leafSecret{name: sec.Name, agent: agentName})
+			candidates = append(candidates, leafSecret{name: sec.Name, agent: agentName, uid: sec.UID})
 		}
 	}
 	var agents map[string]types.UID
@@ -1069,7 +1075,10 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 			slog.Warn("orphan leaf Secret GC: API lookup failed", "agent", one.agent, "error", err)
 			continue
 		}
-		if err := r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, one.name, metav1.DeleteOptions{}); err != nil {
+		uid := one.uid
+		if err := r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, one.name, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &uid},
+		}); err != nil {
 			slog.Warn("orphan leaf Secret GC: delete failed", "secret", one.name, "agent", one.agent, "error", err)
 			continue
 		}
@@ -1082,7 +1091,10 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 }
 
 func agentNameFromLeafSecret(sec corev1.Secret) (string, bool) {
-	if sec.Type != corev1.SecretTypeTLS {
+	if agent := sec.Labels[labelEnvoyLeaf]; agent != "" {
+		return agent, EnvoyLeafSecretName(agent) == sec.Name
+	}
+	if sec.Annotations[annCertManagerCertificate] != sec.Name {
 		return "", false
 	}
 	name, ok := strings.CutSuffix(sec.Name, envoyLeafSecretSuffix)

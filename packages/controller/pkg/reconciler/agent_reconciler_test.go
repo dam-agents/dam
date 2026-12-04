@@ -452,18 +452,27 @@ func TestEnsureLeafSecretOwnerReference_Idempotent(t *testing.T) {
 	require.Len(t, got.OwnerReferences, 1, "must not duplicate the owner ref across reconciles")
 }
 
+// TEST_SCENARIO: the sweep collects a leaf it issued and nothing else: a Secret is a leaf because its Certificate labelled it as one of its Agent's, or, for one issued before that label, because cert-manager recorded that it came from the leaf Certificate of that name. A TLS Secret that only looks like a leaf by its name is left alone, and the delete names the UID the sweep saw.
 func TestReconcileOrphanLeafSecrets(t *testing.T) {
-	orphan := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "deleted-agent-envoy-tls",
-			Namespace: "test-agents",
-		},
-		Type: corev1.SecretTypeTLS,
+	leaf := func(name, agent, uid string) *corev1.Secret {
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: "test-agents",
+				UID:       types.UID(uid),
+				Labels:    map[string]string{LabelAgent: agent, labelEnvoyLeaf: agent},
+			},
+			Type: corev1.SecretTypeTLS,
+		}
 	}
-	live := &corev1.Secret{
+	orphan := leaf("deleted-agent-envoy-tls", "deleted-agent", "orphan-uid")
+	live := leaf("my-agent-envoy-tls", "my-agent", "live-uid")
+	unlabelledOrphan := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-agent-envoy-tls",
-			Namespace: "test-agents",
+			Name:        "legacy-agent-envoy-tls",
+			Namespace:   "test-agents",
+			UID:         "legacy-uid",
+			Annotations: map[string]string{annCertManagerCertificate: "legacy-agent-envoy-tls"},
 		},
 		Type: corev1.SecretTypeTLS,
 	}
@@ -471,26 +480,41 @@ func TestReconcileOrphanLeafSecrets(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "something-envoy-tls",
 			Namespace: "test-agents",
+			UID:       "unrelated-uid",
 		},
-		Type: corev1.SecretTypeOpaque,
+		Type: corev1.SecretTypeTLS,
 	}
-	r, client := setupReconciler(t, agentCR(), orphan, live, unrelated)
+	r, client := setupReconciler(t, agentCR(), orphan, live, unlabelledOrphan, unrelated)
+	var deleted []k8stesting.DeleteAction
+	client.PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		deleted = append(deleted, action.(k8stesting.DeleteAction))
+		return false, nil, nil
+	})
 
 	r.ReconcileOrphanLeafSecrets(context.Background())
 
 	_, err := client.CoreV1().Secrets("test-agents").Get(context.Background(), orphan.Name, metav1.GetOptions{})
 	assert.Error(t, err, "orphan leaf Secret must be deleted")
 
+	_, err = client.CoreV1().Secrets("test-agents").Get(context.Background(), unlabelledOrphan.Name, metav1.GetOptions{})
+	assert.Error(t, err, "an orphan leaf Secret issued before its Certificate carried the label is deleted too")
+
 	_, err = client.CoreV1().Secrets("test-agents").Get(context.Background(), live.Name, metav1.GetOptions{})
 	assert.NoError(t, err, "live agent leaf Secret must be retained")
 
 	_, err = client.CoreV1().Secrets("test-agents").Get(context.Background(), unrelated.Name, metav1.GetOptions{})
-	assert.NoError(t, err, "non-TLS Secret with similar name must not be touched")
+	assert.NoError(t, err, "a TLS Secret that resembles a leaf but was not issued as one must not be touched")
+
+	require.Len(t, deleted, 2)
+	for _, action := range deleted {
+		preconditions := action.GetDeleteOptions().Preconditions
+		require.NotNil(t, preconditions, "%s must not be deleted blind", action.GetName())
+		require.NotNil(t, preconditions.UID)
+	}
+	assert.Equal(t, "orphan-uid", string(*deleted[0].GetDeleteOptions().Preconditions.UID))
+	assert.Equal(t, "legacy-uid", string(*deleted[1].GetDeleteOptions().Preconditions.UID))
 }
 
-// TEST_SCENARIO: A clean pass over a fleet of healthy Agents asks the API server for the TLS Secrets
-// TEST_SCENARIO: only, lists the fleet once and reads no Agent live; the Secret whose Agent is gone is
-// TEST_SCENARIO: the only one re-read, and it is still removed.
 func TestReconcileOrphanLeafSecretsReadsTheFleetOnce(t *testing.T) {
 	ctx := context.Background()
 	agents := anchorPassAgents(5)
@@ -507,8 +531,11 @@ func TestReconcileOrphanLeafSecretsReadsTheFleetOnce(t *testing.T) {
 
 	for _, agent := range agents {
 		_, err := client.CoreV1().Secrets(r.config.Namespace).Create(ctx, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName(agent.Name), Namespace: r.config.Namespace},
-			Type:       corev1.SecretTypeTLS,
+			ObjectMeta: metav1.ObjectMeta{
+				Name: EnvoyLeafSecretName(agent.Name), Namespace: r.config.Namespace,
+				Labels: map[string]string{LabelAgent: agent.Name, labelEnvoyLeaf: agent.Name},
+			},
+			Type: corev1.SecretTypeTLS,
 		}, metav1.CreateOptions{})
 		require.NoError(t, err)
 	}
@@ -547,12 +574,18 @@ func TestReconcileOrphanLeafSecretsReadsTheFleetOnce(t *testing.T) {
 func TestReconcileOrphanLeafSecretsInCRDModeReadsEachCandidateLive(t *testing.T) {
 	ctx := context.Background()
 	live := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("my-agent"), Namespace: "test-agents"},
-		Type:       corev1.SecretTypeTLS,
+		ObjectMeta: metav1.ObjectMeta{
+			Name: EnvoyLeafSecretName("my-agent"), Namespace: "test-agents",
+			Labels: map[string]string{LabelAgent: "my-agent", labelEnvoyLeaf: "my-agent"},
+		},
+		Type: corev1.SecretTypeTLS,
 	}
 	orphan := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("deleted-agent"), Namespace: "test-agents"},
-		Type:       corev1.SecretTypeTLS,
+		ObjectMeta: metav1.ObjectMeta{
+			Name: EnvoyLeafSecretName("deleted-agent"), Namespace: "test-agents",
+			Labels: map[string]string{LabelAgent: "deleted-agent", labelEnvoyLeaf: "deleted-agent"},
+		},
+		Type: corev1.SecretTypeTLS,
 	}
 	r, client := setupReconciler(t, agentCR(), live, orphan)
 	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
