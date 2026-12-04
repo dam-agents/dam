@@ -36,7 +36,7 @@ The controller calls the runner over TLS with the runner's token, one persistent
 The runner keeps only the latest ensure for each machine, and one worker converges it one action at a time.
 A health prober asks each guest whether it answers, and a guest that stays quiet is restarted.
 The controller long-polls each running machine's status, so a change requeues its Agent at once.
-The messages and states of this API are golden JSON documents in [`packages/vm-runner/contract/`](../../packages/vm-runner/contract/), which the tests on both sides round-trip.
+The API's messages and states are golden JSON documents in [`packages/vm-runner/contract/`](../../packages/vm-runner/contract/), which the tests on both sides round-trip.
 
 ### Inside a machine
 
@@ -137,7 +137,7 @@ One owner's machines share their runner, its claim and its credentials, so a gue
 - A stop keeps the Machine Disk: the home, and the root's changes while the image keeps its root generation.
   Memory and processes are lost, so a wake is a fresh boot.
 - Two VMMs never boot from one disk.
-- Only the orphan sweep deletes a claim, and only when its owner has no Agent and its runner no machine.
+- Only the orphan sweep deletes a claim: its owner must have no Agent, and a claim marked kept waits for an operator.
 - A machine is never booted from the registry when the image cache cannot serve its image.
 - A failed image pull leaves the running machine as it was.
 

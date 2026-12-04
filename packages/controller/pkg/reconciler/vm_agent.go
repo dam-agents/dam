@@ -416,6 +416,8 @@ func (r *AgentReconciler) ReconcileOrphanMachines(ctx context.Context) {
 	for _, runner := range runners {
 		r.sweepRunner(ctx, runner)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: a removal takes the runner's Deployment first, so what a failed step left behind has nothing left to be found by. This pass looks for those objects last, after the runners a failure in this same pass may have left them for. It runs where runners are Deployments: a host-runner install keeps the claims its runner pods left on purpose at the switch, and its own credentials carry no owner to judge them by.
+	r.ReconcileOrphanRunnerLeftovers(ctx)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the whole pass over one runner holds the owner's lock, which an agent's reconcile also holds while it builds the runner and ensures its machine. What the sweep reads — the owner's Agents in a fresh List and in the informer cache, and the runner's own machine list — therefore cannot change under it through this controller, and a runner is removed only when all of them still say it serves nobody. A machine is collected when no Agent of this owner has its name and no sweep has seen one with it for the grace: an Agent of the same name that belongs to someone else says nothing about this runner.
@@ -591,6 +593,11 @@ func (r *AgentReconciler) collectUnreachableRunner(ctx context.Context, owner st
 		return
 	}
 	slog.Warn("orphan machine GC: removing a VM runner that cannot be reached and whose owner has no agents; its claim is kept, with every disk on it", "owner", owner, "claim", r.runnerName(owner), "for", since.Round(time.Second), "error", cause)
+	// UNIT_BOUNDARY_DESCRIPTION: the mark is written before the removal starts, and the removal writes it again as it goes: the mark is the one thing that tells the leftover pass this claim is an operator's, and that pass cannot tell an unmarked one from a claim whose runner is gone for good. A claim that cannot be marked keeps its runner, and the mark is tried again on the next sweep, since a removal that goes on would leave the disks behind in no state anyone could find them by.
+	if err := r.markRunnerClaimKept(ctx, owner); err != nil && !k8serrors.IsNotFound(err) {
+		slog.Warn("orphan machine GC: the claim kept for an unreachable runner could not be marked, so the runner stays until it can be", "owner", owner, "error", err)
+		return
+	}
 	r.deleteRunner(ctx, owner, true)
 }
 
