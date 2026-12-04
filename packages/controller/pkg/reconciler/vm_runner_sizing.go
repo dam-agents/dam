@@ -418,7 +418,7 @@ func (r *AgentReconciler) runnerPodWants(ctx context.Context, owner string, pod 
 	}, true
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the memory limit, the memory request and the CPU limit are changed on the running pod through its resize subresource and never on the Deployment, whose Recreate strategy would stop every machine to apply them. The limit is the owner's pool, so a UserBudget that raises or lowers it reaches the runner without restarting a machine. CPU and memory resize without a container restart by default. The kubelet applies a resize whole, so a memory request the node defers holds the new CPU limit back with it until there is room, and a limit the kubelet will not lower yet holds the request with it. A replacement pod therefore starts at the limit and the CPU bound the Deployment rendered — the owner's pool, or the one derived from the memory pool where they have none — and the install's request, and the next reconcile sets all three again. A pod with no CPU request gets an explicit zero one, because the API defaults a missing request to the limit, which would reserve every vCPU and could change the pod's QoS class, which a resize may not do. A cluster without in-place resize, or one that refuses the controller the subresource, keeps the old behaviour — machines admitted against the limit the pod started with, which the scheduler does not see, under the CPU bound it was created with — and says so once.
+// UNIT_BOUNDARY_DESCRIPTION: the memory limit, the memory request and the CPU limit are changed on the running pod through its resize subresource and never on the Deployment, whose Recreate strategy would stop every machine to apply them. The limit is the owner's pool, so a UserBudget that raises or lowers it reaches the runner without restarting a machine. CPU and memory resize without a container restart by default. The kubelet applies a resize whole, so a memory request the node defers holds the new CPU limit back with it until there is room, and a limit the kubelet will not lower yet holds the request with it. A replacement pod therefore starts at the limit and the CPU bound the Deployment rendered — the owner's pool, or the one derived from the memory pool where they have none — and the install's request, and the next reconcile sets all three again. A pod with no CPU request gets an explicit zero one, because the API defaults a missing request to the limit, which would reserve every vCPU and could change the pod's QoS class, which a resize may not do. A cluster without in-place resize keeps the old behaviour — machines admitted against the limit the pod started with, which the scheduler does not see, under the CPU bound it was created with — and says so once.
 // UNIT_BOUNDARY_DESCRIPTION: the pods come from the runner pod cache, as a live List after every machine PUT cost 57 ms at p90 on dev. The resize carries the resourceVersion it was read at, so the API server refuses it against any later pod, and a refused resize is decided again from a live List.
 func (r *AgentReconciler) resizeRunnerPod(ctx context.Context, owner string, demand runnerDemand) {
 	if !r.podResizeAvailable(ctx) {
@@ -548,6 +548,9 @@ func (r *AgentReconciler) resizeRunnerPodFrom(ctx context.Context, owner string,
 		if marked, ok := r.noNodeResize.Load(owner); ok && marked.(nodeResizeMark).uid == pod.UID {
 			continue
 		}
+		if refused, ok := r.resizeRefused.Load(owner); ok && refused.(types.UID) == pod.UID {
+			continue
+		}
 		want, ok := r.runnerPodWants(ctx, owner, pod, demand)
 		if !ok {
 			continue
@@ -573,7 +576,13 @@ func (r *AgentReconciler) resizeRunnerPodFrom(ctx context.Context, owner string,
 				slog.Warn("vm runner: this runner's node cannot resize the pod in place, its memory request and limit stay where the pod started and its CPU limit stays at the bound it was created with", "owner", owner, "pod", pod.Name, "node", pod.Spec.NodeName, "error", err)
 				return false
 			}
-			if k8serrors.IsForbidden(err) || k8serrors.IsMethodNotSupported(err) {
+			// UNIT_BOUNDARY_DESCRIPTION: a forbidden answer comes from a quota or an admission webhook as often as from the controller's own permissions, and those judge one pod, so the refusal holds for that pod alone and lapses with it. The pod keeps the size it has, and its node's grant stays its ceiling.
+			if k8serrors.IsForbidden(err) {
+				r.resizeRefused.Store(owner, pod.UID)
+				slog.Warn("vm runner: the runner pod's resize was refused, it keeps its memory request, memory limit and CPU limit until it is replaced", "owner", owner, "pod", pod.Name, "error", err)
+				return false
+			}
+			if k8serrors.IsMethodNotSupported(err) {
 				r.podResize.Store(resizeUnsupported)
 				slog.Warn("vm runner: the runner pod cannot be resized in place, its memory request and limit stay where the pod started and its CPU limit stays at the bound it was created with", "error", err)
 				return false
