@@ -11,7 +11,7 @@ import {
 const manageOf = (read: Scope): Scope =>
   read.replace(/:read$/, ":manage") as Scope;
 
-// A read an Agent key may hold on its own Agent whose manage it may not.
+/* UNIT_BOUNDARY_DESCRIPTION: a read an Agent key may hold on its own Agent whose manage it may not. */
 const read = AGENT_KEY_SCOPES.itself.find(
   (scope) =>
     scope.endsWith(":read") &&

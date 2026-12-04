@@ -35,7 +35,7 @@ function realAdmission(
           user: {
             sub: "alice",
             preferredUsername: "alice",
-            scopes: ["agents:operate"],
+            holder: { kind: "person" },
             agentIds: "*",
           },
           azp: "platform-ui",
@@ -222,8 +222,8 @@ describe("the lifetime of a relay socket", () => {
           user: {
             sub: "alice",
             preferredUsername: "alice",
-            scopes: ["agents:operate" as const],
-            agentIds: "*",
+            holder: { kind: "person" as const },
+            agentIds: "*" as const,
           },
           surface: "ui",
           editor: null,
