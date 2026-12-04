@@ -505,6 +505,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		machineGatewayIP := gatewayIP
 		gatewaySS := BuildGatewayStatefulSet(name, owner, !running, machineGatewayIP, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
 		stampRollRev(gatewaySS, rollRev)
+		stampBootstrapRev(gatewaySS, bootstrapCM)
 		if err := r.applyStatefulSet(ctx, gatewaySS, running); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("applying gateway statefulset: %v", err))
 		}

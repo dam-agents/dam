@@ -68,6 +68,7 @@ Envoy watches its mounted files and swaps the new value in.
 When the api-server rewrites a credential Secret, the controller stamps the gateway pod so the kubelet syncs it at once.
 The new value is in use within seconds.
 The stamp restarts nothing.
+A changed bootstrap restarts the pod.
 
 ## The Agent Key chain
 
