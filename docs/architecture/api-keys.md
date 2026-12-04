@@ -50,6 +50,7 @@ Code behind the gate reads that binding and nothing else, so one call never mixe
 A procedure that acts on one Agent names it in its input, or names a record of it, such as a schedule.
 One check, made before the procedure runs, refuses a caller whose reach does not hold that Agent.
 A test fails when a procedure declares no rule or enforces another gate than it declares, and a file in the tests lists every rule.
+The store of schedules takes the caller's owner and reach with every query, so a read or a change by id finds no schedule of an Agent outside the reach.
 The relays to an Agent ask whether the key operates that Agent: its live sockets, its runtime relay and its file routes.
 A part of the API that names no area and action sees only the Agents that every entry of the key reaches.
 
