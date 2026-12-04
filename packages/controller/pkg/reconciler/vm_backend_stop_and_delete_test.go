@@ -33,6 +33,21 @@ func TestVMBackendStopsTheMachineOnHardStop(t *testing.T) {
 	assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")))
 }
 
+// TEST_SCENARIO: a Sleep stops the machine without the credentials a start needs: the leaf Secret is not issuing, and the machine still comes down and the pass settles as hibernated.
+func TestASleepStopsTheMachineWithoutTheLeafSecret(t *testing.T) {
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	ctx := context.Background()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.True(t, node.spec("my-agent").Running)
+
+	require.NoError(t, r.client.CoreV1().Secrets("test-agents").Delete(ctx, EnvoyLeafSecretName("my-agent"), metav1.DeleteOptions{}))
+	agent.Annotations[annStopRequested] = time.Now().UTC().Format(time.RFC3339)
+	reconcileErr := r.Reconcile(ctx, agent)
+	assert.False(t, node.spec("my-agent").Running, "the machine stops although the leaf Secret a start reads is missing")
+	require.NoError(t, reconcileErr)
+}
+
 // TEST_SCENARIO: deleting the Agent deletes the machine and its disk on the node — the only place a vm agent's workspace lives.
 func TestVMBackendDeleteRemovesTheMachine(t *testing.T) {
 	agent := vmAgentCR()
