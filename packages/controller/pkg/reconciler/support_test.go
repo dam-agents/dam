@@ -163,6 +163,17 @@ func envToMap(envs []corev1.EnvVar) map[string]string {
 	return out
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a fleet on the custom-resource side of the backend, so a test removes one Agent and a list and a live read answer the same way about it.
+func createAgents(t *testing.T, r *AgentReconciler, agents ...*apiv1.Agent) {
+	t.Helper()
+	for _, agent := range agents {
+		u, err := agentToUnstructured(agent)
+		require.NoError(t, err)
+		_, err = r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Create(context.Background(), u, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+}
+
 func agentSSReplicas(t *testing.T, r *AgentReconciler, name string) int32 {
 	t.Helper()
 	ss, err := r.client.AppsV1().StatefulSets("test-agents").Get(context.Background(), name, metav1.GetOptions{})

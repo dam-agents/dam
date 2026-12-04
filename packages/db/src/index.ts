@@ -13,7 +13,6 @@ export {
   ownerRequestDismissals,
   ownerRequestListButtons,
   slackUntaggedReplyNotes,
-  publicImageUrls,
   telegramConversations,
   skillSources,
   skillSets,

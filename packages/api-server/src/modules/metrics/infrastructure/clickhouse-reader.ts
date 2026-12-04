@@ -114,15 +114,16 @@ const ownedLogRows = (
 export const ownedApiRequests = (w: MetricsWindow, gate = AGENT_GATE): string =>
   ownedLogRows(w, [callRows(w, gate)], gate);
 
-export const ownedAgentLogs = (w: MetricsWindow): string => ownedLogRows(w, []);
+export const ownedAgentLogs = (w: MetricsWindow): string =>
+  ownedLogRows(w, [], CALLING_AGENT_GATE);
 
 export const ownedAgentSpans = (w: MetricsWindow): string => {
-  const base = [AGENT_GATE, ...timeBounds(w)];
+  const base = [CALLING_AGENT_GATE, ...timeBounds(w)];
   if (sessionMatch(w) === undefined) return base.join("\n  AND ");
   return [
     ...base,
     `TraceId IN (\n       SELECT DISTINCT TraceId FROM otel_logs
-       WHERE ${ownedApiRequests(w)}
+       WHERE ${ownedApiRequests(w, CALLING_AGENT_GATE)}
          AND TraceId != '')`,
   ].join("\n  AND ");
 };
@@ -451,7 +452,7 @@ export function createClickhouseReader(
     async sessionResolves(agentIds, window) {
       const r = await rows(
         `SELECT 1 AS present FROM otel_logs
-         WHERE ${ownedApiRequests(window)}
+         WHERE ${ownedApiRequests(window, CALLING_AGENT_GATE)}
            AND TraceId != ''
          LIMIT 1`,
         windowParams(agentIds, window),
