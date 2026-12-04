@@ -15,6 +15,7 @@ export function ClassicChatIdentity({
   artifacts,
   files,
   browser,
+  processes,
   changes,
   onOpenSettings,
 }: {
@@ -23,6 +24,7 @@ export function ClassicChatIdentity({
   artifacts: AgentMenuToggle;
   files: AgentMenuToggle | null;
   browser: AgentMenuToggle | null;
+  processes: AgentMenuToggle | null;
   changes: (() => void) | null;
   onOpenSettings: (section: SandboxSection) => void;
 }) {
@@ -34,6 +36,7 @@ export function ClassicChatIdentity({
           artifacts={artifacts}
           files={files}
           browser={browser}
+          processes={processes}
           changes={changes}
           onOpenSettings={onOpenSettings}
         />

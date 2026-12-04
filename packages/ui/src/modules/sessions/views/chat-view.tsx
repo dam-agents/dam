@@ -1509,6 +1509,18 @@ export function ChatView() {
                   }
                 : null
             }
+            processes={
+              processesEnabled && selectedAgent
+                ? {
+                    open: processesToggle.pressed,
+                    onToggle: () => {
+                      if (processesToggle.click === "close")
+                        void toggleProcesses(null);
+                      else showProcesses();
+                    },
+                  }
+                : null
+            }
             changes={
               changesAvailable && selectedAgent
                 ? () => {

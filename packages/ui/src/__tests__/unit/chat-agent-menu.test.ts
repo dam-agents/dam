@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The chat's agent menu is the sidebar's menu with the chat's own group in the middle: the Agent's avatar and name, with a down chevron, are one button that opens Rename, Add editors and Add to Slack channel; then Artifacts and File tree (checked while open), with Browser and Git Changes for an Agent that has them; then Agent settings, Disable (Enable on a disabled Agent) and Delete for a viewer who may use them. Processes is not in the menu: the running count opens them. Rename opens the Rename agent dialog, Add editors the settings' People, Agent settings their General. The running count shows the Agent's processes through the chat's toggle, and docking them asks first to discard an unsaved draft the dock holds.
+// TEST_OVERVIEW: The chat's agent menu is the sidebar's menu with the chat's own group in the middle: the Agent's avatar and name, with a down chevron, are one button that opens Rename, Add editors and Add to Slack channel; then Artifacts and File tree (checked while open), with Browser, Processes and Git Changes for an Agent that has them; then Agent settings, Disable (Enable on a disabled Agent) and Delete for a viewer who may use them. Rename opens the Rename agent dialog, Add editors the settings' People, Agent settings their General. The running count shows the Agent's processes through the chat's toggle, and docking them asks first to discard an unsaved draft the dock holds.
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -74,6 +74,7 @@ const toggles = {
   artifacts: vi.fn(),
   files: vi.fn(),
   browser: vi.fn(),
+  processes: vi.fn(),
   changes: vi.fn(),
 };
 
@@ -99,6 +100,7 @@ function menu(
         ? null
         : { open: opts.filesOpen ?? false, onToggle: toggles.files },
       browser: extras ? { open: true, onToggle: toggles.browser } : null,
+      processes: extras ? { open: false, onToggle: toggles.processes } : null,
       changes: extras ? toggles.changes : null,
       onOpenSettings,
     }),
@@ -156,7 +158,7 @@ describe("the agent menu's button", () => {
 });
 
 describe("the agent menu", () => {
-  // TEST_SCENARIO: the menu lists the design's groups in order — quick settings, the chat's own items with Browser and Git Changes for an Agent that has them, then settings — and no Processes, which the running count opens.
+  // TEST_SCENARIO: the menu lists the design's groups in order — quick settings, the chat's own items with Browser, Processes and Git Changes for an Agent that has them, then settings.
   it("lists the design's items", async () => {
     menu();
     await openMenu();
@@ -166,6 +168,7 @@ describe("the agent menu", () => {
       "Artifacts",
       "File tree",
       "Browser",
+      "Processes",
       "Git Changes",
       "Agent settings",
     ]);
@@ -193,7 +196,7 @@ describe("the agent menu", () => {
     channels.value = {};
   });
 
-  // TEST_SCENARIO: an Agent with no browser and no repository gets the design's items alone.
+  // TEST_SCENARIO: an Agent with no browser, no processes and no repository gets the design's items alone.
   it("leaves out what the Agent does not have", async () => {
     menu({ extras: false });
     await openMenu();

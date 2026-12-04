@@ -1,4 +1,5 @@
 import {
+  Activity,
   Branch,
   Checkmark,
   ChevronDown,
@@ -46,10 +47,11 @@ export interface AgentMenuToggle {
  * chat's header, as one button that opens the agent menu, the same menu as a
  * sidebar row's with the chat's own group in the middle: Rename, Add editors
  * and Add to Slack channel or Telegram chat; then Artifacts and File tree
- * (checked while open), with Browser and Git Changes for an Agent that has
- * them, since nothing else opens those yet; then Agent settings, Disable
- * (Enable for a disabled Agent) and Delete. A disabled Agent has no File
- * tree, Browser or Git Changes, since each reads its stopped machine. An item
+ * (checked while open), with Browser, Processes and Git Changes for an Agent
+ * that has them, since nothing else always opens those yet; then Agent
+ * settings, Disable (Enable for a disabled Agent) and Delete. A disabled Agent
+ * has no File tree, Browser, Processes or Git Changes, since each reads its
+ * stopped machine. An item
  * the viewer may not use is hidden, with no divider left over.
  */
 export function AgentMenu({
@@ -57,6 +59,7 @@ export function AgentMenu({
   artifacts,
   files,
   browser,
+  processes,
   changes,
   onOpenSettings,
 }: {
@@ -64,6 +67,7 @@ export function AgentMenu({
   artifacts: AgentMenuToggle;
   files: AgentMenuToggle | null;
   browser: AgentMenuToggle | null;
+  processes: AgentMenuToggle | null;
   changes: (() => void) | null;
   onOpenSettings: (section: SandboxSection) => void;
 }) {
@@ -166,6 +170,11 @@ export function AgentMenu({
           {browser && (
             <ToggleItem icon={<Globe size={13} />} toggle={browser}>
               Browser
+            </ToggleItem>
+          )}
+          {processes && (
+            <ToggleItem icon={<Activity size={13} />} toggle={processes}>
+              Processes
             </ToggleItem>
           )}
           {changes && (
