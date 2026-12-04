@@ -199,6 +199,14 @@ spec:
     {{- $available := printf "kubelet_volume_stats_available_bytes{%s}" $volume }}
     {{- $capacity := printf "kubelet_volume_stats_capacity_bytes{%s}" $volume }}
     {{- $collector := printf `job="platform-collector", namespace="%s", exporter="clickhouse"` .Release.Namespace }}
+    {{- /* One term per counter: rate() drops the metric name, so a name regex over
+    counters with the same labels would fail the rule at evaluation. */}}
+    {{- $lost := list }}
+    {{- range $step := list "send" "enqueue" }}
+    {{- range $signal := list "log_records" "spans" "metric_points" }}
+    {{- $lost = append $lost (printf "sum by (namespace) (rate(otelcol_exporter_%s_failed_%s_total{%s}[5m])) > 0" $step $signal $collector) }}
+    {{- end }}
+    {{- end }}
     # The telemetry store and its collector. A store whose volume fills before
     # retention frees room refuses every insert; the collector then retries
     # from a bounded queue and drops what no longer fits, while its health
@@ -234,13 +242,13 @@ spec:
             description: >-
               The collector's {{ "{{ $labels.data_type }}" }} queue to the telemetry store is {{ "{{ $value | humanizePercentage }}" }} full, so the store takes less than arrives; once the queue is full, new records are dropped. Look at the store first: its volume, memory and logs.
         - alert: TelemetryLost
-          expr: sum by (namespace) (rate({__name__=~"otelcol_exporter_(send|enqueue)_failed_.+", {{ $collector }}}[5m])) > 0
+          expr: {{ join " or " $lost }}
           for: 5m
           labels:
             severity: critical
           annotations:
             summary: The collector is losing telemetry.
             description: >-
-              The collector drops {{ "{{ $value | humanize }}" }} records a second: its queue to the telemetry store is full, or the store refused them after every retry. Those records are gone, and a telemetry query shows the gap as if nothing happened. Look at the store first: its volume, memory and logs.
+              The collector drops at least {{ "{{ $value | humanize }}" }} records a second: its queue to the telemetry store is full, or the store refused them after every retry. Those records are gone, and a telemetry query shows the gap as if nothing happened. Look at the store first: its volume, memory and logs.
     {{- end }}
 {{- end }}

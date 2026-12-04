@@ -78,8 +78,8 @@ every address the Ingress sends to the api-server is one it does not know.
 {{- end -}}
 
 {{/*
-The VM pool alerts read what the platform collector exports, and the collector
-exists only with clickstack.enabled.
+The monitoring alerts read what the platform collector exports, and the
+collector exists only with clickstack.enabled.
 */}}
 {{- define "platform.validate.monitoringNeedsTheCollector" -}}
 {{- if and .Values.monitoring.enabled (not .Values.clickstack.enabled) -}}
