@@ -1,6 +1,6 @@
 # Persistence
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 DAM keeps its state in three durable places: Postgres, an object store, and each Agent's Machine Disk, the agent's only durable surface.
 The platform owns Postgres and the object store; the agent holds no credential for either.

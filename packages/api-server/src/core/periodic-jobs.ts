@@ -5,6 +5,7 @@ import type { Redis } from "ioredis";
 const PERIODIC_QUEUE_PREFIX = "periodic.";
 const RUN_TTL_MS = 60_000;
 const REFRESH_EVERY_MS = RUN_TTL_MS / 3;
+const MAX_HOLD_MS = 10 * 60_000;
 const REFRESH_SCRIPT = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`;
 const RELEASE_SCRIPT = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
 
@@ -21,7 +22,7 @@ export interface PeriodicJobs {
 
 const RESCHEDULE_EVERY_MS = 10 * 60 * 1000;
 
-/** UNIT_BOUNDARY_DESCRIPTION: Every periodic job runs on its own queue, and the scheduler places the next occurrence as soon as a run starts, so a run that outlasts its period would otherwise overlap itself on another replica. A lock in Redis, per job, held for the run and refreshed while it lasts, makes that next occurrence a no-op: the queue stays one occurrence per period, the lock makes one run at a time install-wide. A replica that dies keeps the lock only until the TTL, and a release or refresh never touches a lock another replica has since taken. */
+/** UNIT_BOUNDARY_DESCRIPTION: Every periodic job runs on its own queue, and the scheduler places the next occurrence as soon as a run starts, so a run that outlasts its period would otherwise overlap itself on another replica. A lock in Redis, per job, held for the run and refreshed while it lasts, makes that next occurrence a no-op: the queue stays one occurrence per period, the lock makes one run at a time install-wide. A replica that dies keeps the lock only until the TTL, and a release or refresh never touches a lock another replica has since taken. The lock is a lease, not a fence: a run that stalls past its TTL can overlap its successor. Renewal stops after a fixed hold, so one stuck tick cannot keep every replica from running the job forever; from then the lease expires on its own. */
 export function createPeriodicJobs(opts: {
   connection: ConnectionOptions;
   redis: Redis;
@@ -34,23 +35,38 @@ export function createPeriodicJobs(opts: {
   const runOnce = async (
     name: string,
     tick: () => Promise<unknown>,
-  ): Promise<void> => {
+  ): Promise<unknown> => {
     const key = `${PERIODIC_QUEUE_PREFIX}${name}:running`;
     const token = randomUUID();
     if ((await opts.redis.set(key, token, "PX", RUN_TTL_MS, "NX")) !== "OK") {
       opts.log(`periodic job ${name} skipped: the previous run is still going`);
       return;
     }
+    const heldAt = Date.now();
     const refresh = setInterval(() => {
+      if (Date.now() - heldAt >= MAX_HOLD_MS) {
+        clearInterval(refresh);
+        opts.log(
+          `periodic job ${name} ran for ${MAX_HOLD_MS / 60_000} minutes; its lock is no longer renewed, so another replica may run it too`,
+        );
+        return;
+      }
       void opts.redis
         .eval(REFRESH_SCRIPT, 1, key, token, String(RUN_TTL_MS))
+        .then((renewed) => {
+          if (renewed !== 0) return;
+          clearInterval(refresh);
+          opts.log(
+            `periodic job ${name} lost its lock; another replica may run it too`,
+          );
+        })
         .catch((err: unknown) =>
           opts.log(`periodic job ${name} lock refresh failed: ${err}`),
         );
     }, REFRESH_EVERY_MS);
     refresh.unref?.();
     try {
-      await tick();
+      return await tick();
     } finally {
       clearInterval(refresh);
       await opts.redis
