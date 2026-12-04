@@ -86,20 +86,6 @@ export interface TelemetryReader {
   ): Promise<UnattachedLog[]>;
 }
 
-export interface OwnedAgent {
-  id: string;
-  name: string | null;
-}
-
-export function ownedTelemetryScope(
-  owned: readonly OwnedAgent[],
-  agentId: string | undefined,
-): string[] {
-  const ids = owned.map((a) => a.id);
-  if (!agentId) return ids;
-  return ids.includes(agentId) ? [agentId] : [];
-}
-
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the one rule that decides which agents a caller may
  * read telemetry for, so every transport resolves the same set. The readable
@@ -142,14 +128,17 @@ export function newestTurns(
 
 export function createTelemetryService(deps: {
   reader: TelemetryReader;
-  listOwnedAgents: () => Promise<readonly OwnedAgent[]>;
+  ownedAgentIds: () => Promise<readonly string[]>;
+  canReadAgent: (agentId: string) => Promise<boolean>;
 }): TelemetryService {
+  async function readableIds(agentId: string | undefined): Promise<string[]> {
+    if (agentId === undefined) return [...(await deps.ownedAgentIds())];
+    return (await deps.canReadAgent(agentId)) ? [agentId] : [];
+  }
+
   return {
     async turns(query: TelemetryTurnsQuery): Promise<TelemetryTurnsResult> {
-      const ids = ownedTelemetryScope(
-        await deps.listOwnedAgents(),
-        query.agentId,
-      );
+      const ids = await readableIds(query.agentId);
       if (ids.length === 0) {
         return { available: true, turns: [], truncated: false };
       }
@@ -175,10 +164,7 @@ export function createTelemetryService(deps: {
     },
 
     async turn(query: TelemetryTurnQuery): Promise<TelemetryTurnResult> {
-      const ids = ownedTelemetryScope(
-        await deps.listOwnedAgents(),
-        query.agentId,
-      );
+      const ids = await readableIds(query.agentId);
       const window = turnWindow(query);
       const recordFilter: TelemetryLogFilter =
         query.promptId === undefined
@@ -222,7 +208,7 @@ export function createTelemetryService(deps: {
     async invocationTurns(
       query: TelemetryInvocationTurnsQuery,
     ): Promise<TelemetryInvocationTurnsResult> {
-      const ids = ownedTelemetryScope(await deps.listOwnedAgents(), undefined);
+      const ids = await readableIds(undefined);
       if (ids.length === 0) return { available: true, turns: {} };
 
       const window: TelemetryWindow = {
@@ -247,10 +233,7 @@ export function createTelemetryService(deps: {
     },
 
     async logs(query: TelemetryLogsQuery): Promise<TelemetryLogsResult> {
-      const ids = ownedTelemetryScope(
-        await deps.listOwnedAgents(),
-        query.agentId,
-      );
+      const ids = await readableIds(query.agentId);
       if (ids.length === 0) {
         return { available: true, records: [], truncated: false };
       }
