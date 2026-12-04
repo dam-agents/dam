@@ -14,6 +14,10 @@ import {
  * that records the allowlist it was handed and never a real query.
  */
 
+const notUsed = (): Promise<never> => {
+  throw new Error("the telemetry service never exports");
+};
+
 function spyReader(over: Partial<TelemetryReader> = {}) {
   const seen: { ids: readonly string[] }[] = [];
   const reader: TelemetryReader = {
@@ -25,6 +29,8 @@ function spyReader(over: Partial<TelemetryReader> = {}) {
       seen.push({ ids });
       return [];
     },
+    exportSpans: notUsed,
+    exportLogs: notUsed,
     ...over,
   };
   return { reader, seen };
@@ -852,6 +858,217 @@ describe("turns are keyed by the harness prompt id", () => {
   });
 });
 
+describe("turns a harness did not record", () => {
+  const P1 = "5c1a9d3e-0001-4000-8000-000000000001";
+  const keyed = (promptId: string, over: Partial<UnattachedLog> = {}) =>
+    log({
+      ...over,
+      attributes: { "prompt.id": promptId, ...(over.attributes ?? {}) },
+    });
+  const routerCall = (over: Partial<UnattachedLog> = {}) =>
+    log({
+      event: "platform.model_call",
+      service: "platform-model-router",
+      ...over,
+    });
+
+  /**
+   * TEST_SCENARIO: harnesses that export traces alone leave the router's log
+   * record as the only report of their calls, which the listing dropped.
+   */
+  it("counts a turn the router alone recorded", async () => {
+    const { reader } = spyReader({
+      logRecords: async () => [
+        routerCall({
+          at: "2026-09-16T12:00:00.000Z",
+          attributes: {
+            model: "alias/upstream-model",
+            input_tokens: "1200",
+            output_tokens: "300",
+            cache_read_tokens: "800",
+            cache_creation_tokens: "40",
+          },
+        }),
+        routerCall({
+          at: "2026-09-16T12:00:30.000Z",
+          attributes: {
+            model: "alias/upstream-model",
+            input_tokens: "100",
+            output_tokens: "20",
+          },
+        }),
+      ],
+    });
+    const service = createTelemetryService({
+      reader,
+      ...scopeOf(owned),
+    });
+
+    const result = await service.turns(TURNS_QUERY);
+
+    expect(result.available && result.turns).toEqual([
+      expect.objectContaining({
+        groupedBy: "time",
+        calls: 2,
+        inputTokens: 1300,
+        outputTokens: 320,
+        cacheReadTokens: 800,
+        cacheCreationTokens: 40,
+        models: ["alias/upstream-model"],
+      }),
+    ]);
+  });
+
+  /**
+   * TEST_SCENARIO: a harness that records its own calls goes through the router
+   * as well, and its run must list as it did before the router's records
+   * counted at all — no inferred turn beside the real one.
+   */
+  it("shows no turn for the router's records when the agent records its own calls", async () => {
+    const { reader } = spyReader({
+      logRecords: async () => [
+        keyed(P1, {
+          at: "2026-09-16T12:00:00.000Z",
+          traceId: "t1",
+          event: "claude_code.user_prompt",
+        }),
+        keyed(P1, {
+          at: "2026-09-16T12:00:01.000Z",
+          traceId: "t1",
+          attributes: {
+            request_id: "req-a",
+            model: "harness-model",
+            input_tokens: "90",
+          },
+        }),
+        routerCall({
+          at: "2026-09-16T12:00:02.000Z",
+          traceId: "t1",
+          attributes: {
+            request_id: "req-a",
+            model: "alias/upstream-model",
+            input_tokens: "100",
+          },
+        }),
+      ],
+    });
+    const service = createTelemetryService({
+      reader,
+      ...scopeOf(owned),
+    });
+
+    const result = await service.turns(TURNS_QUERY);
+
+    expect(result.available && result.turns).toHaveLength(1);
+    if (result.available) {
+      expect(result.turns[0]).toMatchObject({
+        turnId: P1,
+        groupedBy: "prompt-id",
+        calls: 1,
+        inputTokens: 90,
+        models: ["harness-model"],
+      });
+    }
+  });
+
+  // TEST_SCENARIO: a driver that records its own calls can drive a target on a harness that records none, so the rule is one per agent run and not one per read.
+  it("counts a target's router records beside a driver that records its own calls", async () => {
+    const { reader } = spyReader({
+      logRecords: async () => [
+        log({
+          at: "2026-09-16T12:00:00.000Z",
+          event: "claude_code.user_prompt",
+        }),
+        log({
+          at: "2026-09-16T12:00:01.000Z",
+          attributes: { input_tokens: "90" },
+        }),
+        routerCall({
+          at: "2026-09-16T12:00:02.000Z",
+          invocationId: "inv-1",
+          attributes: { input_tokens: "60" },
+        }),
+      ],
+    });
+    const service = createTelemetryService({
+      reader,
+      ...scopeOf(owned),
+    });
+
+    const result = await service.turns(TURNS_QUERY);
+
+    expect(result.available && result.turns).toHaveLength(1);
+    if (result.available) {
+      expect(result.turns[0]?.calls).toBe(2);
+      expect(result.turns[0]?.inputTokens).toBe(150);
+    }
+  });
+
+  // TEST_SCENARIO: a read that carries no router record must answer exactly as it did before the router's records were counted at all.
+  it("answers a read with no router record as it always did", async () => {
+    const { reader } = spyReader({
+      logRecords: async () => [
+        keyed(P1, {
+          at: "2026-09-16T12:00:00.000Z",
+          traceId: "t1",
+          event: "claude_code.user_prompt",
+        }),
+        keyed(P1, {
+          at: "2026-09-16T12:00:01.000Z",
+          traceId: "t1",
+          attributes: {
+            model: "harness-model",
+            input_tokens: "90",
+            output_tokens: "10",
+          },
+        }),
+      ],
+      sessionSpans: async () => [
+        span({
+          spanId: "root",
+          traceId: "t1",
+          name: "claude_code.interaction",
+          startedAt: "2026-09-16T12:00:00.000Z",
+          durationMs: 5000,
+        }),
+      ],
+    });
+    const service = createTelemetryService({
+      reader,
+      ...scopeOf(owned),
+    });
+
+    const result = await service.turns(TURNS_QUERY);
+
+    expect(result).toEqual({
+      available: true,
+      truncated: false,
+      turns: [
+        {
+          turnId: P1,
+          promptId: P1,
+          groupedBy: "prompt-id",
+          startedAt: "2026-09-16T12:00:00.000Z",
+          endedAt: "2026-09-16T12:00:05.000Z",
+          durationMs: 5000,
+          prompted: true,
+          spanCount: 1,
+          recordCount: 2,
+          errorCount: 0,
+          traceIds: ["t1"],
+          rootName: "claude_code.interaction",
+          calls: 1,
+          inputTokens: 90,
+          outputTokens: 10,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          models: ["harness-model"],
+        },
+      ],
+    });
+  });
+});
+
 describe("reading one turn", () => {
   function capturingReader() {
     const seen: { logFilter?: unknown; spanWindow?: unknown } = {};
@@ -864,6 +1081,8 @@ describe("reading one turn", () => {
         seen.logFilter = filter;
         return [];
       },
+      exportSpans: notUsed,
+      exportLogs: notUsed,
     };
     return { reader, seen };
   }

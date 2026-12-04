@@ -44,7 +44,13 @@ type fakeNode struct {
 	version     uint64
 	waits       int
 	statusFails bool
-	release     vmrunner.RunnerRelease
+	// UNIT_BOUNDARY_DESCRIPTION: the machine list answers a 500, as a runner whose API cannot answer that read does, and answers again once it is set back.
+	listFails bool
+	// UNIT_BOUNDARY_DESCRIPTION: one machine's status read answers a 500 while the rest answer, as a runner whose read of that machine failed does.
+	statusFailIDs map[string]bool
+	// UNIT_BOUNDARY_DESCRIPTION: a short status read answers 200 headers with a body it never finishes sending, as a runner whose connection dropped mid-answer does.
+	statusTruncated bool
+	release         vmrunner.RunnerRelease
 	// UNIT_BOUNDARY_DESCRIPTION: every release the controller named over the machine API, in order. A named release becomes the reported target, as the loader reports it once it reads the name.
 	named  []string
 	onName func()
@@ -160,6 +166,10 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			return
 		}
 		if r.URL.Path == "/machines" {
+			if n.listFails {
+				http.Error(w, "the read failed", http.StatusInternalServerError)
+				return
+			}
 			ids := []string{}
 			for id := range n.specs {
 				ids = append(ids, id)
@@ -218,8 +228,12 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			require.NoError(t, json.NewEncoder(w).Encode(st))
 		case http.MethodGet:
 			// UNIT_BOUNDARY_DESCRIPTION: every short status read fails while the runner is handing off, and answers once it recovers; the watch's own long poll is untouched.
-			if n.statusFails && !r.URL.Query().Has("wait") {
+			if (n.statusFails || n.statusFailIDs[id]) && !r.URL.Query().Has("wait") {
 				http.Error(w, "the read failed", http.StatusInternalServerError)
+				return
+			}
+			if n.statusTruncated && !r.URL.Query().Has("wait") {
+				w.Header().Set("Content-Length", "64")
 				return
 			}
 			if !r.URL.Query().Has("wait") {
@@ -314,6 +328,34 @@ func (n *fakeNode) failStatusReads(failing bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.statusFails = failing
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the machine list read fails while the runner cannot answer it, and answers again once it is set back.
+func (n *fakeNode) failMachineList(failing bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.listFails = failing
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every short status read answers headers and then stops mid-body, until it is set back.
+func (n *fakeNode) truncateStatusReads(truncating bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.statusTruncated = truncating
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one machine's short status read fails while the rest answer, until it is set back.
+func (n *fakeNode) failStatusOf(id string, failing bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !failing {
+		delete(n.statusFailIDs, id)
+		return
+	}
+	if n.statusFailIDs == nil {
+		n.statusFailIDs = map[string]bool{}
+	}
+	n.statusFailIDs[id] = true
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: every ensure the controller sent, as the runner received it.

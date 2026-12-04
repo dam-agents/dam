@@ -220,6 +220,22 @@ describe("pr-state resolver tick", () => {
     );
   });
 
+  it("stops taking pull requests once the tick budget is spent", async () => {
+    vi.useFakeTimers();
+    const candidates = Array.from({ length: 3 }, (_, i) =>
+      candidate("a1", `https://github.com/acme/skills/pull/${i + 1}`),
+    );
+    const { resolver, read } = makeResolver({ candidates });
+    read.mockImplementation(async () => {
+      vi.advanceTimersByTime(4 * 60_000);
+      return { kind: "state", prState: "open", etag: null };
+    });
+
+    await expect(resolver.tick()).resolves.toBe(2);
+    expect(read).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
   it("never reads more than the per-tick cap", async () => {
     const candidates = Array.from({ length: 11 }, (_, i) =>
       candidate("a1", `https://github.com/acme/skills/pull/${i + 1}`),

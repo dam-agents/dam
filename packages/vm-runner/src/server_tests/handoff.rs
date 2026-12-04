@@ -188,6 +188,8 @@ async fn a_hand_off_keeps_the_trees_of_running_machines_held() {
                 pins: Vec::new(),
                 lifetime: CancellationToken::new(),
                 ref_fresh: REF_FRESH,
+                public_fresh: PUBLIC_FRESH,
+                public_grace: PUBLIC_GRACE,
                 hold_lease: Duration::from_secs(60),
                 hold_grace: Duration::ZERO,
                 fetch_ceiling: None,

@@ -21,12 +21,20 @@ import type { CoordinationV1Api, V1Lease } from "@kubernetes/client-node";
  * log line. The roles start and stop together, all or none: a replica that
  * cannot bring up everything the Lease stands for rolls back what did start,
  * releases the Lease and backs off for whole durations, so it cannot squat on
- * the election while unable to serve. Roles start concurrently, so one that
- * hangs cannot keep its siblings from starting or a stand-down from running. A
- * role that fails to stop twice is the one thing that keeps the Lease: work
- * this replica could not prove it stopped must never be handed to another. Such
- * a role is recorded as stopped rather than running, so a later start can bring
- * it back, and the Lease becomes deletable again once some stop of it succeeds.
+ * the election while unable to serve. The holder renews from the moment it wins,
+ * so a role that is still starting cannot let the Lease expire under a replica
+ * that already serves the others: the interval runs from the win, its ticks stay
+ * out of the way until the first claim has settled, and from then on each tick
+ * claims on its own, so two renewals can overlap. A renewal of a holding this
+ * replica already has moves no transition, so a rollback is not undone by a
+ * queued one. Ceiling: a stand-down, a lost Lease or `stop()` still waits for a
+ * role start in progress, so a role that never finishes starting keeps this
+ * replica's roles up; the upgrade path is role starts that take a cancellation
+ * signal. A role that fails to stop twice is the one thing that keeps the
+ * Lease: work this replica could not prove it stopped must never be handed to
+ * another. Such a role is recorded as stopped rather than running, so a later
+ * start can bring it back, and the Lease becomes deletable again once some stop
+ * of it succeeds.
  */
 export interface LeaderRole {
   name: string;
@@ -62,6 +70,7 @@ export function createLeaderLease(opts: {
 
   let held = false;
   let generation = 0;
+  let firstClaimSettled = false;
   let timer: NodeJS.Timeout | null = null;
   let transition: Promise<void> = Promise.resolve();
   let seen: { holder?: string; renew: string; at: number } | null = null;
@@ -217,10 +226,11 @@ export function createLeaderLease(opts: {
     const claiming = claim();
     inFlight.add(claiming);
     try {
-      const won = await claiming;
+      const won = await claiming.finally(() => (firstClaimSettled = true));
       if (generationAtStart !== generation) return;
       campaignFailures = 0;
-      if (won !== held) log(`lease ${name} ${won ? "acquired" : "lost"}`);
+      if (won === held) return;
+      log(`lease ${name} ${won ? "acquired" : "lost"}`);
       await transitionTo(won);
     } catch (err) {
       if (generationAtStart !== generation) return;
@@ -241,13 +251,15 @@ export function createLeaderLease(opts: {
 
     async start() {
       const generationAtStart = generation;
-      await campaign(generationAtStart);
-      if (generationAtStart !== generation) return;
       timer = setInterval(
-        () => void campaign(generationAtStart),
+        () => {
+          if (generationAtStart !== generation || !firstClaimSettled) return;
+          void campaign(generationAtStart);
+        },
         Math.floor(ttlMs / 3),
       );
       timer.unref?.();
+      await campaign(generationAtStart);
     },
 
     async stop() {

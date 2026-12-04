@@ -44,6 +44,7 @@ function agent(overrides?: Partial<InfraAgent>): InfraAgent {
     ready: false,
     hibernated: true,
     stopRequested: false,
+    pinned: false,
     disabled: false,
     overBudget: false,
     podRestarts: 0,

@@ -570,6 +570,21 @@ runner_unavailable=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" 
   jq -e '.for == "15m" and .labels.severity == "critical" and (.annotations.description | test("reason=RunnerUnavailable"))' <<<"$runner_unavailable" >/dev/null &&
     jq -r '.expr' <<<"$runner_unavailable" | grep -Fq 'sum by (namespace) (max_over_time(platform_vm_runner_unavailable{namespace="platform-a"}[5m])) > 0'
 } || { echo "VMRunnerUnavailable does not outlast a roll, count one installation, stay critical, or name the Event that finds the owner: $runner_unavailable" >&2; exit 1; }
+# The telemetry alerts read the collector's own counters, which its self-scrape
+# feeds to the Prometheus export alone: in the store-bound pipeline they would
+# be stored as telemetry. Every telemetry rule reads one installation only.
+collector=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" \
+  --show-only templates/clickstack/collector-config.yaml | yq '.data["config.yaml"]' | yq -o=json '.service')
+jq -e '(.pipelines["metrics/vm-pool"].receivers | index("prometheus/self") != null)
+  and ([.pipelines | to_entries[] | select(.key != "metrics/vm-pool") | .value.receivers[]] | index("prometheus/self") == null)
+  and .telemetry.resource["service.name"] == "platform-collector"' <<<"$collector" >/dev/null ||
+  { echo "the collector's own counters do not reach the Prometheus export alone, under the name its filter admits: $collector" >&2; exit 1; }
+telemetry_exprs=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" --namespace platform-a \
+  --api-versions monitoring.coreos.com/v1/PrometheusRule \
+  --show-only templates/monitoring/prometheusrule.yaml |
+  yq -o=json '[.spec.groups[] | select(.name == "platform-telemetry") | .rules[].expr]')
+jq -e 'length == 4 and all(test("namespace=\"platform-a\""))' <<<"$telemetry_exprs" >/dev/null ||
+  { echo "a telemetry alert does not read the installation's own namespace alone: $telemetry_exprs" >&2; exit 1; }
 # The controller watches nodes for readiness, so its read-only node role must
 # let it watch as well as list: with list alone the watch fails, and the cache
 # is then refreshed only when the reflector relists after a failed watch.
@@ -581,7 +596,134 @@ nodes_verbs=$(helm template platform . "${COMMON[@]}" \
     | .rules[] | select(.resources == ["nodes"]) | .verbs[]]')
 jq -e 'index("list") != null and index("watch") != null' <<<"$nodes_verbs" >/dev/null \
   || { echo "the controller's node ClusterRole does not let it watch nodes: $nodes_verbs" >&2; exit 1; }
-
+# The controller works in two namespaces: the agent namespace, where the fleet
+# lives, and the release namespace, where each Agent's ext-authz Service and its
+# AuthorizationPolicy sit. Each gets a Role and RoleBinding. A ClusterRole keeps
+# only what no namespace boundary can give: the node read, the storage
+# capacities the driver keeps in a namespace the chart does not know, and either
+# two CRD schemas or the SelfSubjectAccessReview. A ClusterRoleBinding to a role
+# naming a namespaced resource would give it in every namespace, which is what
+# this check exists to catch.
+controller_sa=$(helm template platform . "${COMMON[@]}" --show-only templates/controller/rbac.yaml |
+  yq -r 'select(.kind == "ServiceAccount") | .metadata.name')
+controller_binds() {
+  helm template platform . "${COMMON[@]}" "$@" | yq -o=json '.' | jq -s -c --arg rel default --arg sa "$controller_sa" '
+    . as $docs
+    | [ $docs[] | select(.kind == "ClusterRoleBinding" or .kind == "RoleBinding")
+        | . as $b
+        | (if $b.kind == "RoleBinding" then ($b.metadata.namespace // $rel) else "" end) as $bns
+        | select([ $b.subjects[]?
+            | select(if .kind == "ServiceAccount" then .name == $sa and ((.namespace // $bns) == $rel)
+                     elif .kind == "User" then .name == ("system:serviceaccount:" + $rel + ":" + $sa)
+                     elif .kind == "Group" then (.name | test("^system:(authenticated$|serviceaccounts$|serviceaccounts:" + $rel + "$)"))
+                     else true end) ] | any)
+        | {kind: $b.roleRef.kind, name: $b.roleRef.name,
+           scope: (if $b.kind == "ClusterRoleBinding" then "*" else $bns end)} ] as $binds
+    | [ $binds[] | . as $b
+        | [ $docs[] | select(.kind == $b.kind and .metadata.name == $b.name
+            and ($b.kind == "ClusterRole" or .metadata.namespace == $b.scope)) ] as $role
+        | {ref: $b,
+           unresolved: ($role | length) == 0 or any($role[]; .aggregationRule != null),
+           rules: ($role | map(.rules // []) | add // [])
+             | map({apiGroups: .apiGroups, resources: .resources, verbs: (.verbs | sort),
+                    resourceNames: (.resourceNames // [])})} ]
+    | {unresolved: [ .[] | select(.unresolved) | .ref ],
+       bindings: $binds,
+       grants: [ .[] | . as $b | $b.rules[] | . + {scope: $b.ref.scope} ]}'
+}
+nodes_rule='{"apiGroups":[""],"resources":["nodes"],"verbs":["list","watch"],"resourceNames":[]}'
+csi_rule='{"apiGroups":["storage.k8s.io"],"resources":["csistoragecapacities"],"verbs":["list"],"resourceNames":[]}'
+crd_rule='{"apiGroups":["apiextensions.k8s.io"],"resources":["customresourcedefinitions"],"verbs":["get"],"resourceNames":["agents.agent-platform.ai","userbudgets.agent-platform.ai"]}'
+ssar_rule='{"apiGroups":["authorization.k8s.io"],"resources":["selfsubjectaccessreviews"],"verbs":["create"],"resourceNames":[]}'
+PG=(--set agentStore.authority=postgres --set agentStore.cutover.acknowledged=true)
+CONTRACT=(--set agentStore.authority=contract --set agentStore.cutover.acknowledged=true --set agentStore.contract.emptyArchive=true)
+# What a namespace's role must let the controller do. The informers are the ones
+# it waits for before it reconciles anything, so a missing list or watch stops
+# the controller rather than one reconcile.
+informer() {
+  jq -e --argjson want "$1" 'any(.[];
+    .apiGroups == $want.apiGroups and .resources == $want.resources
+    and ($want.verbs - .verbs | length) == 0 and (.resourceNames | length) == 0)' <<<"$2" >/dev/null
+}
+informer_rules=(
+  '{"apiGroups":[""],"resources":["pods"],"verbs":["list","watch"],"resourceNames":[]}'
+  '{"apiGroups":["apps"],"resources":["statefulsets"],"verbs":["list","watch"],"resourceNames":[]}'
+  '{"apiGroups":["apps"],"resources":["deployments"],"verbs":["list","watch"],"resourceNames":[]}'
+  '{"apiGroups":[""],"resources":["secrets"],"verbs":["list","watch"],"resourceNames":[]}'
+)
+controller_mode_ok() {
+  local label=$1 crd=$2 ssar=$3
+  shift 3
+  local binds grants fleet
+  binds=$(controller_binds "$@")
+  [ "$(jq -c '.unresolved' <<<"$binds")" = "[]" ] ||
+    { echo "$label: a binding of the controller's ServiceAccount names a role the render does not hold: $(jq -c '.unresolved' <<<"$binds")" >&2; exit 1; }
+  grants=$(jq -c '.grants' <<<"$binds")
+  local want
+  want=$(jq -nc --argjson a "$nodes_rule" --argjson c "$csi_rule" --argjson b "$([ "$crd" = 1 ] && echo "$crd_rule" || echo "$ssar_rule")" '[$a, $c, $b] | sort_by(tostring)')
+  [ "$(jq -c '[ .[] | select(.scope == "*") ] | map({apiGroups, resources, verbs, resourceNames}) | sort_by(tostring)' <<<"$grants")" = "$want" ] ||
+    { echo "$label: the controller's cluster-wide grants are not the reads no namespace boundary gives: $(jq -c '[ .[] | select(.scope == "*") ]' <<<"$grants")" >&2; exit 1; }
+  [ "$(jq -c '[ .[] | .scope | select(. != "*" and . != "default" and . != "platform-agents") ] | unique' <<<"$grants")" = "[]" ] ||
+    { echo "$label: the controller holds a grant in a namespace it does not work in: $(jq -c '[ .] | map(.scope) | unique' <<<"$grants")" >&2; exit 1; }
+  [ "$(jq -c '[ .bindings[] | select(.scope != "*") ] | sort_by(.scope)' <<<"$binds")" = "[{\"kind\":\"Role\",\"name\":\"$controller_sa\",\"scope\":\"default\"},{\"kind\":\"Role\",\"name\":\"$controller_sa\",\"scope\":\"platform-agents\"}]" ] ||
+    { echo "$label: the controller's namespaced bindings are not one per namespace it works in: $(jq -c '.bindings' <<<"$binds")" >&2; exit 1; }
+  extauthz='[{"apiGroups":[""],"resources":["services"],"verbs":["get","list","create","update","delete"],"resourceNames":[]},{"apiGroups":["security.istio.io"],"resources":["authorizationpolicies"],"verbs":["get","list","create","update","delete"],"resourceNames":[]}]'
+  [ "$(jq -c --arg scope default '[ .[] | select(.scope == $scope) ] | map({apiGroups, resources, verbs: (.verbs | sort), resourceNames}) | sort_by(tostring)' <<<"$grants")" = "$(jq -c 'map(.verbs |= sort) | sort_by(tostring)' <<<"$extauthz")" ] ||
+    { echo "$label: the controller's release-namespace role is not the ext-authz Service and its policy" >&2; exit 1; }
+  fleet=$(jq -c --arg scope platform-agents '[ .[] | select(.scope == $scope) ]' <<<"$grants")
+  for one in "${informer_rules[@]}"; do
+    informer "$one" "$fleet" || { echo "$label: the controller cannot start an informer it waits for: $one; it holds $fleet" >&2; exit 1; }
+  done
+  if [ "$crd" = 1 ]; then
+    for one in \
+      '{"apiGroups":["agent-platform.ai"],"resources":["agents"],"verbs":["list","watch"],"resourceNames":[]}' \
+      '{"apiGroups":["agent-platform.ai"],"resources":["userbudgets"],"verbs":["list","watch"],"resourceNames":[]}'; do
+      informer "$one" "$fleet" ||
+        { echo "$label: the controller cannot start an informer it reconciles with: $one" >&2; exit 1; }
+    done
+  fi
+  jq -e '
+    any(.[]; .apiGroups == [""] and .resources == ["secrets"] and (.verbs | index("create")))
+    and any(.[]; .apiGroups == ["apps"] and .resources == ["deployments"] and (.verbs | index("delete")))
+    and any(.[]; .apiGroups == [""] and .resources == ["configmaps"] and (.verbs | index("get")))
+    and ([ .[] | select(.resources | any(. == "customresourcedefinitions" or . == "nodes"
+        or . == "csistoragecapacities" or . == "selfsubjectaccessreviews")) ] | length) == 0' <<<"$fleet" >/dev/null ||
+    { echo "$label: the controller's agent-namespace role is not the fleet, or it carries a cluster-wide resource: $fleet" >&2; exit 1; }
+  # The CRD schema role is rendered in every mode, so an apply-only upgrade
+  # replaces its old rule instead of keeping it.
+  local schema
+  schema=$(helm template platform . "${COMMON[@]}" "$@" --show-only templates/controller/rbac.yaml |
+    yq -o=json 'select(.kind == "ClusterRole" and (.metadata.name | test("-crd-read$"))) | {"has": has("rules"), "rules": (.rules // [])}' |
+    jq -s -c .)
+  [ "$schema" = "[{\"has\":true,\"rules\":$([ "$crd" = 1 ] && echo "[$(jq -nc --argjson r "$crd_rule" '$r | {apiGroups, resources, verbs, resourceNames}')]" || echo "[]")}]" ] ||
+    { echo "$label: the controller's CRD schema role is not the read the mode needs, or omits its rules entirely: $schema" >&2; exit 1; }
+}
+controller_mode_ok crd 1 0
+controller_mode_ok postgres 0 1 "${PG[@]}"
+controller_mode_ok contract 0 1 "${CONTRACT[@]}"
+# The two namespaces are the chart's to keep apart: a render that makes them one
+# fails before it reaches these roles, so no install can inherit the fleet rules
+# in the release namespace.
+if helm template platform . "${COMMON[@]}" --set agentNamespace=default >/dev/null 2>&1; then
+  echo "a render with one namespace for both succeeded, but the controller's roles would then share their name" >&2
+  exit 1
+fi
+# The cluster-wide fleet role an apply-only upgrade inherited keeps its name and
+# says, explicitly, that it has no rule: a missing field would leave the old
+# rules in place under `kubectl apply`. The name is the one the chart rendered
+# before this change, so a rename would leave the old grants behind.
+controller_tombstone() {
+  local name=$1
+  shift
+  helm template platform . "${COMMON[@]}" "$@" --show-only templates/controller/rbac.yaml |
+    yq -o=json 'select(.kind == "ClusterRole") | {"name": .metadata.name, "has": has("rules"), "rules": (.rules // [])}' |
+    jq -s -c --arg name "$name" '[ .[] | select(.name == $name) | {name: .name, has: .has, rules: .rules} ]'
+}
+[ "$(controller_tombstone platform-controller)" = '[{"name":"platform-controller","has":true,"rules":[]}]' ] &&
+  [ "$(controller_tombstone platform-controller "${PG[@]}")" = '[{"name":"platform-controller","has":true,"rules":[]}]' ] &&
+  [ "$(controller_tombstone platform-controller "${CONTRACT[@]}")" = '[{"name":"platform-controller","has":true,"rules":[]}]' ] &&
+  [ "$(controller_tombstone acme-controller --set fullnameOverride=acme)" = '[{"name":"acme-controller","has":true,"rules":[]}]' ] ||
+  { echo "the controller's old cluster-wide role is not the empty one an apply-only upgrade replaces" >&2; exit 1; }
 # A PriorityClass's value is immutable, so a chart that rendered the same class
 # name under a different `runner.priority` would fail every upgrade that
 # changes it, and every rollback between two such releases.
@@ -997,7 +1139,7 @@ contract=$(helm template platform . "${COMMON[@]}" \
 jq -e -s '
   (map(select(.kind == "Role" or .kind == "ClusterRole")) | map(.rules // []) | add
     | map(select((.apiGroups // []) | index("agent-platform.ai"))) | length) == 0
-  and (map(select(.kind == "ClusterRole" and (.metadata.name | endswith("-crd-read")))) | length) == 0
+  and (map(select(.kind == "ClusterRole" and (.metadata.name | endswith("-crd-read"))) | (.rules // []) | length) | add // 0) == 0
   and (map(select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "controller")) | length) > 0
   and (map(select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "apiserver"))[0]
     | .spec.strategy.type == "RollingUpdate")
@@ -1057,6 +1199,53 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# The bundled Redis authenticates its server from a file and its probes from an
+# environment variable, so no argument of either process carries the password.
+# The password is generated per render, so the assertions read it from the
+# Secret in the same command that reads the manifest.
+redis_render=$(helm template platform . "${COMMON[@]}" | yq -o=json '.' | jq -s -c .)
+jq -e '
+  . as $all
+  | ([ $all[] | select(.kind == "Secret" and .metadata.name == "platform-redis-auth") ]) as $auth
+  | ($auth[0].data.password | @base64d) as $pw
+  | ($auth[0].data["valkey.conf"] | @base64d) as $conf
+  | ([ $all[] | select(.kind == "StatefulSet" and .metadata.name == "platform-redis") ][0]
+      .spec.template.spec) as $pod
+  | ($auth | length) == 1
+    and ($pw | length) > 0
+    and ([ $all[] | select(.metadata.name != "platform-redis-auth" or .kind != "Secret") ]
+      | tostring
+      | (contains($pw) | not)
+        and (contains($pw | @base64) | not)
+        and (contains($auth[0].data["valkey.conf"]) | not))
+    and $conf == ("appendonly yes\nappendfsync everysec\nrequirepass " + ($pw | @json) + "\n")
+    and ($pod.containers | length) == 1
+    and ($pod.containers[0].command == ["valkey-server"])
+    and ($pod.containers[0].args == ["/etc/valkey/valkey.conf"])
+    and ([ $pod.containers[0].env[]? | select(.name == "REDISCLI_AUTH")
+      | .valueFrom.secretKeyRef ] == [{"name": "platform-redis-auth", "key": "password"}])
+    and ([ $pod.containers[0].volumeMounts[]? | select(.name == "config")
+      | {mountPath: .mountPath, readOnly: .readOnly} ] == [{"mountPath": "/etc/valkey", "readOnly": true}])
+    and ([ $pod.volumes[]? | select(.name == "config") | .secret
+      | {secretName: .secretName, defaultMode: .defaultMode, items: .items} ]
+      == [{"secretName": "platform-redis-auth", "defaultMode": 292,
+           "items": [{"key": "valkey.conf", "path": "valkey.conf"}]}])
+    and [ $pod.containers[0].readinessProbe.exec.command, $pod.containers[0].livenessProbe.exec.command ]
+      == [["valkey-cli", "-e", "ping"], ["valkey-cli", "-e", "ping"]]' <<<"$redis_render" >/dev/null ||
+  { echo "the bundled Redis carries its password outside its Secret, in a process argument, or without the probes' check of it" >&2; exit 1; }
+# No probe means no credential for one: a render with probes off carries none,
+# and still renders the one Redis container the assertions above are about.
+redis_no_probes=$(helm template platform . "${COMMON[@]}" --set probes.enabled=false | yq -o=json '.' | jq -s -c .) ||
+  { echo "a render with probes off failed" >&2; exit 1; }
+jq -e '
+  [ .[] | select(.kind == "StatefulSet" and .metadata.name == "platform-redis") ] as $sets
+  | ($sets | length) == 1
+  and ($sets[0].spec.template.spec.containers | length) == 1
+  and ($sets[0].spec.template.spec.containers[0] as $c
+    | ([ $c.env[]? | select(.name == "REDISCLI_AUTH") ] | length) == 0
+      and ($c.readinessProbe == null) and ($c.livenessProbe == null))' \
+  <<<"$redis_no_probes" >/dev/null ||
+  { echo "a render without probes still hands Redis a credential nothing reads" >&2; exit 1; }
 # The stores' policy selects the pods the operators create, which they label
 # after the custom resources the subchart names, and admits ambient's kubelet
 # probe address; the ClickHouseCluster reads its `default` user's password from

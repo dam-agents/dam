@@ -102,6 +102,34 @@ describe("loadConfig — version", () => {
   });
 });
 
+describe("loadConfig — Connection setup", () => {
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS =
+      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    delete process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    Object.assign(process.env, REQUIRED_ENV);
+  });
+
+  afterEach(() => {
+    if (saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS === undefined)
+      delete process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    else
+      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS =
+        saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+  });
+
+  // TEST_SCENARIO: an install turns the private and cluster half of Connection setup on with one value, and naming it false keeps it off.
+  it("parses CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS as a real boolean", () => {
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(false);
+    process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS = "true";
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(true);
+    process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS = "false";
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(false);
+  });
+});
+
 describe("loadConfig — object storage", () => {
   const OBJECT_KEYS = [
     "OBJECT_STORAGE_ENDPOINT",
@@ -395,5 +423,37 @@ describe("loadConfig — outbound links", () => {
       slackInstallRequest: null,
       community: null,
     });
+  });
+});
+
+describe("loadConfig — database pool", () => {
+  const managed = [...Object.keys(REQUIRED_ENV), "DATABASE_POOL_MAX"];
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const k of managed) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+    Object.assign(process.env, REQUIRED_ENV);
+  });
+
+  afterEach(() => {
+    for (const k of managed) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+
+  // TEST_SCENARIO: a pool of one connection serves a lock and nothing else, so the read the lock's own work makes waits on the lock itself; the server refuses to start rather than stall on its first arrival.
+  it("refuses a pool of one connection", () => {
+    process.env.DATABASE_POOL_MAX = "1";
+    expect(() => loadConfig()).toThrow(/DATABASE_POOL_MAX must be 2 or more/);
+  });
+
+  // TEST_SCENARIO: two connections are the floor, one for a lock and one for the read the work inside it makes.
+  it("accepts the smallest pool that can hold a lock and its read", () => {
+    process.env.DATABASE_POOL_MAX = "2";
+    expect(loadConfig().databasePoolMax).toBe(2);
   });
 });

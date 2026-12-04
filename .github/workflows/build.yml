@@ -737,6 +737,10 @@ jobs:
     uses: $/.github/workflows/security.yml
     with:
       images-published: ${{ needs.merge-images.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+      # This call runs on main only, so a tag never reaches it, and `fresh`
+      # there is the nightly run or a dispatch: the runs that rebuild every
+      # image.
+      scan-images: ${{ inputs.fresh }}
     secrets:
       QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
       QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}

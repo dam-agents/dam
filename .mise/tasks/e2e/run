@@ -106,8 +106,10 @@ cleanup() {
     # The per-pod logs below keep the last 200 lines, which the controller writes in seconds, so a failure's own moment is gone from them by the time they are read.
     # The whole logs go into the report artifact instead: one file per container, timestamped, capped at 50000 lines, each read bounded at 30 s.
     # They hold the same kinds of lines as those tails: the controller logs names, counts and timings, the api-server runs at info with its credential fields redacted, a gateway's access log has no header value but the authority and no query.
-    logs_dir="$MISE_CONFIG_ROOT/packages/e2e/playwright/test-results/cluster-logs"
-    echo "--- Whole logs of the controller, the api-server, the agent namespace's pods and ztunnel: playwright-report artifact, test-results/cluster-logs/ ---"
+    # Each suite's lane uploads its own test-results/, so the logs go into the suite that ran last.
+    case " ${E2E_SUITES:-integration acceptance} " in *" acceptance "*) logs_suite=acceptance ;; *) logs_suite=integration ;; esac
+    logs_dir="$MISE_CONFIG_ROOT/packages/e2e/$logs_suite/test-results/cluster-logs"
+    echo "--- Whole logs of the controller, the api-server, the agent namespace's pods, ztunnel and each running machine's agent-runtime: the $logs_suite report artifact, test-results/cluster-logs/ ---"
     mkdir -p "$logs_dir" || true
     containers='.items[] | .metadata as $m | ((.spec.initContainers // []) + .spec.containers)[] | "\($m.namespace) \($m.name) \(.name)"'
     {
@@ -120,6 +122,20 @@ cleanup() {
       kubectl logs -n "$ns" "$pod" -c "$container" --timestamps --tail=50000 --request-timeout=30s > "$out.log" 2>&1 || true
       kubectl logs -n "$ns" "$pod" -c "$container" --timestamps --tail=50000 --request-timeout=30s --previous > "$out.previous.log" 2>/dev/null || rm -f "$out.previous.log"
     done || true
+    # agent-runtime and its harness write to the guest's boot log, which the host never reads, so a command in each Ready agent's guest reads its last 6 MB, under the exec's 8 MiB output cap; an agent another runner hosts fails there and leaves no file.
+    ready_agents=$(timeout 30 kubectl exec -n "${E2E_RELEASE_NS:-default}" platform-postgres-0 -- psql -U platform -d platform -tAc \
+      "select agent_id from control.agent_conditions where type = 'Ready' and status = 'True'" </dev/null 2>/dev/null) || true
+    timeout 30 kubectl get pods -A -l app.kubernetes.io/component=vm-runner -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' 2>/dev/null \
+      | while read -r ns pod; do
+          for agent in $ready_agents; do
+            out="$logs_dir/$agent.agent-runtime.log"
+            if timeout 60 kubectl exec -n "$ns" "$pod" -c vm-runner -- /usr/local/libexec/vm-runner/vm-runner exec "$agent" -- tail -c 6000000 /var/log/platform/agent-runtime.log </dev/null > "$out.part" 2>/dev/null; then
+              mv "$out.part" "$out"
+            else
+              rm -f "$out.part"
+            fi
+          done
+        done || true
     du -sh "$logs_dir" 2>/dev/null || true
     echo ""
     echo "--- Logs from Platform pods ---"

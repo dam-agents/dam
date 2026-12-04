@@ -52,6 +52,18 @@ data:
                 - source_labels: [__meta_kubernetes_pod_container_port_name]
                   regex: metrics
                   action: keep
+      {{- if .Values.monitoring.enabled }}
+      # The collector's own delivery counters (queue fill, failed and dropped
+      # records), served on localhost only. They feed the Prometheus export
+      # alone, for the alerts on telemetry the collector loses.
+      prometheus/self:
+        config:
+          scrape_configs:
+            - job_name: platform-collector
+              scrape_interval: 30s
+              static_configs:
+                - targets: [localhost:8888]
+      {{- end }}
     processors:
       # Checked every second: one cluster-metrics push grew the heap by ~0.9 GiB
       # within 4 s, faster than a 5 s check can refuse data before the
@@ -143,20 +155,20 @@ data:
       batch:
         send_batch_max_size: 8192
       {{- if .Values.monitoring.enabled }}
-      # Only the VM pool series reach the Prometheus export: the controller's
-      # pool gauges and the runners' own. Neither names a user, and no
-      # resource attribute becomes a label, so nothing scraped here does.
-      # The name alone is not enough, since an agent may name a metric
-      # anything: anything an agent sent carries platform.agent.id (set above
-      # from the gateway's header, never from the agent), and only the
-      # runners' scrape job and the controller are let through.
+      # Only the VM pool series and the collector's own delivery counters
+      # reach the Prometheus export: the controller's pool gauges, the
+      # runners' own, and this collector's exporter and receiver counts. None
+      # names a user, and no resource attribute becomes a label, so nothing
+      # scraped here does. The name alone is not enough, since an agent may
+      # name a metric anything: anything an agent sent carries
+      # platform.agent.id (set above from the gateway's header, never from the
+      # agent), and each name is let through only from its own source.
       filter/vm-pool:
         error_mode: ignore
         metrics:
           metric:
-            - 'not IsMatch(name, "^platform[._]vm_")'
             - 'resource.attributes["platform.agent.id"] != nil'
-            - 'resource.attributes["service.name"] != "vm-runner" and resource.attributes["service.name"] != "platform-controller"'
+            - 'not ((IsMatch(name, "^platform[._]vm_") and (resource.attributes["service.name"] == "vm-runner" or resource.attributes["service.name"] == "platform-controller")) or (IsMatch(name, "^otelcol_(exporter|receiver)_") and resource.attributes["service.name"] == "platform-collector"))'
       {{- end }}
     exporters:
       clickhouse:
@@ -182,6 +194,20 @@ data:
       health_check:
         endpoint: 0.0.0.0:13133
     service:
+      {{- if .Values.monitoring.enabled }}
+      # The scrape above reads service.name from this resource, not from its
+      # job name, and the filter admits the counters under this name only.
+      telemetry:
+        resource:
+          service.name: platform-collector
+        metrics:
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: localhost
+                    port: 8888
+      {{- end }}
       extensions: [health_check]
       pipelines:
         logs:
@@ -198,7 +224,7 @@ data:
           exporters: [clickhouse]
         {{- if .Values.monitoring.enabled }}
         metrics/vm-pool:
-          receivers: [otlp, prometheus/vm-runners]
+          receivers: [otlp, prometheus/vm-runners, prometheus/self]
           processors: [memory_limiter, resource/agent-identity, filter/vm-pool, batch]
           exporters: [prometheus]
         {{- end }}
