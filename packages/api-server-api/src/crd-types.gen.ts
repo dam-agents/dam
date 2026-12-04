@@ -191,12 +191,12 @@ export interface AgentSpecCR {
     [k: string]: string;
   };
   /**
-   * RequireConnectionAddress makes the agent's gateway inject a Connection's
-   * credential only into a request that names that Connection, by its token
-   * placeholder or its path prefix. Every other request goes upstream with
-   * the credential it already carries. For an agent that runs a nested
-   * platform, whose own gateways send credentials the outer gateway must
-   * not replace.
+   * RequireConnectionAddress tells the platform to offer the agent a browser
+   * panel, which only such an agent has. It does not change what the gateway
+   * injects: a Connection's credential is added only to a request that names
+   * that Connection, by its token placeholder or its path prefix, on every
+   * agent, so a request that names none goes upstream with the credential it
+   * already carries.
    */
   requireConnectionAddress?: boolean;
   /**
