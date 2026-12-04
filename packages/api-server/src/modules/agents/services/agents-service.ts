@@ -1199,6 +1199,15 @@ export function createAgentsService(deps: {
     return false;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: who a disable names: "owner" when the Agent's owner acts, otherwise the Agent Editor's email. An email that cannot be read leaves the disable unnamed rather than refusing it. */
+  async function disabledByOf(
+    owner: string | undefined,
+  ): Promise<string | null> {
+    const actor = deps.actor ?? deps.owner;
+    if (!actor || actor === owner) return "owner";
+    return deps.resolveUserEmail(actor).catch(() => null);
+  }
+
   async function namedAgent(
     id: string,
   ): Promise<{ id: string; name: string } | null> {
@@ -2313,7 +2322,11 @@ export function createAgentsService(deps: {
       const current = await deps.repo.get(id, deps.owner);
       if (!current) return err({ type: "AgentNotFound" });
       if (current.disabled === disabled) return ok(await project(current));
-      const infra = await deps.repo.setDisabled(id, disabled);
+      const infra = await deps.repo.setDisabled(
+        id,
+        disabled,
+        disabled ? await disabledByOf(current.owner) : null,
+      );
       if (!infra) return err({ type: "AgentNotFound" });
       securityLog("info", disabled ? "agent.disable" : "agent.enable", {
         category: "privileged",

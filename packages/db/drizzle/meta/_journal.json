@@ -1226,6 +1226,13 @@
       "when": 1796115497065,
       "tag": "0174_api_key_belongs_to_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1796367827506,
+      "tag": "0175_agent_disabled_by",
+      "breakpoints": true
     }
   ]
 }

@@ -181,6 +181,7 @@ export interface AgentView {
   stopRequested: boolean;
   disabled: boolean;
   disabledAt?: string;
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;

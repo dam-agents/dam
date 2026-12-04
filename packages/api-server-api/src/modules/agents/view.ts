@@ -45,6 +45,7 @@ export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
     stopRequested: agent.stopRequested,
     disabled: agent.disabled,
     disabledAt: agent.disabledAt,
+    disabledBy: agent.disabledBy,
     overBudget: agent.overBudget,
     overBudgetMessage: agent.overBudgetMessage,
     startWaitMessage: agent.startWaitMessage,

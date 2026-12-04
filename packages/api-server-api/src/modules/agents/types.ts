@@ -189,6 +189,8 @@ export interface Agent {
   stopRequested: boolean;
   disabled: boolean;
   disabledAt?: string;
+  /** UNIT_BOUNDARY_DESCRIPTION: who disabled the Agent: "owner" when its owner did, otherwise the Agent Editor's email; absent when it is enabled, or was disabled before the platform recorded it. */
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;

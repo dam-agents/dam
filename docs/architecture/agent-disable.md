@@ -20,6 +20,7 @@ The CLI offers `dam agent disable` and `dam agent enable` ([CLI](cli.md)).
 
 The api-server writes a disabled mark and a stop request on the Agent, in the same write.
 The write also clears the Session and Invocation pins and makes the Agent's activity stale.
+It records who disabled the Agent: "owner" for its owner, or an Agent Editor's email.
 The controller then stops the machine exactly as for a Sleep ([agent-lifecycle](agent-lifecycle.md)).
 The controller never reads the disabled mark itself.
 No settle step clears this stop request, so it stands for as long as the mark does.
@@ -45,14 +46,14 @@ Spend and outage alerts leave a disabled Agent out.
 
 ### Enable
 
-Enabling clears the mark and the stop request in one write and leaves the activity stale.
+Enabling clears the mark, the name and the stop request in one write and leaves the activity stale.
 The Agent stays stopped until its next use starts it.
 Nothing needs to be set up again: its Schedules and channels work as before.
 
 ### In the web UI
 
 The sidebar leaves a disabled Agent out, and Home lists it under *Disabled*.
-Its chat still opens, with a grey avatar, a notice that it is disabled and an *Enable* button.
+Its chat still opens, with a grey avatar, a notice of who disabled it and when, and an *Enable* button.
 The composer takes no prompt.
 The chat offers nothing that reads from the stopped machine: no file tree, browser, processes or Git Changes.
 A past Session does not open, because its transcript is on the machine, and the chat says so.

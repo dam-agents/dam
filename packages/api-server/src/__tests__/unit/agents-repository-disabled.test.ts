@@ -86,6 +86,20 @@ describe("a disabled agent", () => {
     expect(annotations()[STOP]).toBe(stamp);
   });
 
+  // TEST_SCENARIO: a disable records who made it, so the UI can name them; an enable clears the name with the mark.
+  it("records who disabled it until it is enabled", async () => {
+    const { repo, annotations } = setup();
+    const disabled = await repo.setDisabled("a1", true, "editor@example.com");
+    expect(disabled?.disabledBy).toBe("editor@example.com");
+    expect(annotations()["agent-platform.ai/disabled-by"]).toBe(
+      "editor@example.com",
+    );
+
+    const enabled = await repo.setDisabled("a1", false);
+    expect(enabled?.disabledBy).toBeUndefined();
+    expect(annotations()["agent-platform.ai/disabled-by"]).toBe("");
+  });
+
   // TEST_SCENARIO: enabling clears both marks with a stale activity clock, so the agent stays asleep; the next wake then goes through.
   it("stays asleep after it is enabled, until its next wake", async () => {
     const { repo, annotations } = setup();

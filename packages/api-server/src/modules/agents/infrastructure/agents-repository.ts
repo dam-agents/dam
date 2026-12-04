@@ -10,6 +10,7 @@ import {
   ACTIVE_SESSION_KEY,
   AGENTS_PLURAL,
   ANN_ROLL_REV,
+  DISABLED_BY_KEY,
   DISABLED_KEY,
   INVOCATIONS_ACTIVE_KEY,
   ANN_KIT_UPDATE_PENDING,
@@ -66,7 +67,11 @@ export interface AgentsRepository {
   ): Promise<
     Result<InfraAgent, { type: "AgentNotFound" } | { type: "AgentDisabled" }>
   >;
-  setDisabled(id: string, disabled: boolean): Promise<InfraAgent | null>;
+  setDisabled(
+    id: string,
+    disabled: boolean,
+    by?: string | null,
+  ): Promise<InfraAgent | null>;
   requestStop(id: string): Promise<InfraAgent | null>;
   requestSleep(id: string): Promise<InfraAgent | null>;
   isOwnedBy(id: string, owner: string): Promise<boolean>;
@@ -231,7 +236,12 @@ export function createAgentsRepository(
   // UNIT_BOUNDARY_DESCRIPTION: the stop annotation set, written once. `live` lets a caller that has already read the Agent pass it rather than pay a second read.
   async function stopAgent(
     id: string,
-    opts: { stamp?: string; disabledStamp?: string; idle?: boolean } = {},
+    opts: {
+      stamp?: string;
+      disabledStamp?: string;
+      disabledBy?: string;
+      idle?: boolean;
+    } = {},
     live?: KubeObject,
   ): Promise<{ agent: InfraAgent; stamp: string } | null> {
     const obj = live ?? (await k8s.getCustomObject(AGENTS_PLURAL, id));
@@ -242,6 +252,7 @@ export function createAgentsRepository(
         annotations: {
           ...(opts.disabledStamp !== undefined && {
             [DISABLED_KEY]: opts.disabledStamp,
+            [DISABLED_BY_KEY]: opts.disabledBy ?? "",
           }),
           [STOP_REQUESTED_KEY]: stamp,
           [ACTIVE_SESSION_KEY]: "",
@@ -372,11 +383,12 @@ export function createAgentsRepository(
         : err({ type: "AgentNotFound" });
     },
 
-    async setDisabled(id, disabled) {
+    async setDisabled(id, disabled, by = null) {
       const stamp = disabled ? new Date().toISOString() : "";
       const stopped = await stopAgent(id, {
         stamp,
         disabledStamp: stamp,
+        disabledBy: disabled ? (by ?? "") : "",
         idle: true,
       });
       return stopped?.agent ?? null;

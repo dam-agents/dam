@@ -32,6 +32,7 @@ import {
   ANN_STARTER_KIT_ONBOARDED,
   ANN_STARTER_KIT_SEED,
   ANN_SWEEPABLE,
+  DISABLED_BY_KEY,
   DISABLED_KEY,
   INVOCATIONS_ACTIVE_KEY,
   LAST_ACTIVITY_KEY,
@@ -160,6 +161,9 @@ export function createControlAgentsRepository(
           break;
         case DISABLED_KEY:
           signals.disabledAt = timeOf(value ?? undefined);
+          break;
+        case DISABLED_BY_KEY:
+          signals.disabledBy = value;
           break;
         case ANN_ROLL_REV:
           signals.rollRev = value ?? "";
@@ -312,6 +316,7 @@ export function createControlAgentsRepository(
     id: string,
     opts: {
       disabled?: boolean;
+      disabledBy?: string | null;
       idle?: boolean;
       stamp?: string;
       unlessDisabled?: boolean;
@@ -329,7 +334,10 @@ export function createControlAgentsRepository(
       invocationPinned: false,
       invocationPinVersion: sql`${controlAgentSignals.invocationPinVersion} + 1`,
       updatedAt: now,
-      ...(opts.disabled === true && { disabledAt: now }),
+      ...(opts.disabled === true && {
+        disabledAt: now,
+        disabledBy: opts.disabledBy ?? null,
+      }),
       ...(opts.idle === true && {
         lastActivityAt: STALE_ACTIVITY,
         lastActivityToken: null,
@@ -575,14 +583,18 @@ export function createControlAgentsRepository(
         : err({ type: "AgentNotFound" as const });
     },
 
-    async setDisabled(id, disabled) {
+    async setDisabled(id, disabled, by = null) {
       if (disabled)
-        return (await stop(id, { disabled: true, idle: true }))?.agent ?? null;
+        return (
+          (await stop(id, { disabled: true, disabledBy: by, idle: true }))
+            ?.agent ?? null
+        );
       const now = new Date();
       const enabled = await db
         .update(controlAgentSignals)
         .set({
           disabledAt: null,
+          disabledBy: null,
           stopRequestedAt: null,
           stopRequestToken: null,
           lastActivityAt: STALE_ACTIVITY,

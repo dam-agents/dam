@@ -30,6 +30,7 @@ const signalOf = (agentId: string): AgentRows["signals"] => ({
   stopRequestToken: null,
   stopRequestedAt: null,
   disabledAt: null,
+  disabledBy: null,
   rollRev: "",
   reclaimedAt: null,
   reclaimedActivityToken: null,

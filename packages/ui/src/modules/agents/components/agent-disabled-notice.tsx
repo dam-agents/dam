@@ -4,11 +4,13 @@ import type { AgentView } from "../../../types.js";
 import { useAgentManagement } from "../../sandboxes/hooks/use-agent-management.js";
 import { ChatColumn } from "../../sessions/components/chat-column.js";
 import { holds } from "../lib/agent-permissions.js";
+import { disabledHeadline } from "../lib/disabled-headline.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the notice above the composer of a disabled
- * Agent: it says the Agent does not reply or run schedules, and offers Enable
- * to a viewer who may turn it back on; anyone else reads who can.
+ * Agent: it says who disabled it and when, that it does not reply or run
+ * schedules, and offers Enable to a viewer who may turn it back on; anyone
+ * else reads who can.
  */
 export function AgentDisabledNotice({ agent }: { agent: AgentView }) {
   const management = useAgentManagement();
@@ -22,7 +24,7 @@ export function AgentDisabledNotice({ agent }: { agent: AgentView }) {
         <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/50 py-3 pr-3 pl-5">
           <p className="min-w-0 text-sm text-muted-foreground">
             <span className="font-semibold text-foreground">
-              {agent.name} is disabled.
+              {disabledHeadline(agent)}
             </span>{" "}
             {mayEnable
               ? "It won't reply or run schedules."
