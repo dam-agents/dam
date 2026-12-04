@@ -102,6 +102,34 @@ describe("loadConfig — version", () => {
   });
 });
 
+describe("loadConfig — Connection setup", () => {
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS =
+      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    delete process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    Object.assign(process.env, REQUIRED_ENV);
+  });
+
+  afterEach(() => {
+    if (saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS === undefined)
+      delete process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    else
+      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS =
+        saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+  });
+
+  // TEST_SCENARIO: an install turns the private and cluster half of Connection setup on with one value, and naming it false keeps it off.
+  it("parses CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS as a real boolean", () => {
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(false);
+    process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS = "true";
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(true);
+    process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS = "false";
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(false);
+  });
+});
+
 describe("loadConfig — object storage", () => {
   const OBJECT_KEYS = [
     "OBJECT_STORAGE_ENDPOINT",
