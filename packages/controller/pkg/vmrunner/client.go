@@ -144,6 +144,7 @@ func (c *Client) Delete(ctx context.Context, id string) error {
 	return err
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a status call whose answer carries no body is a truncated answer rather than a machine that is not ready, so it is an error: only a DELETE has nothing to say back. A body the runner stopped sending halfway is that same failure, and `call` reports it as unreachable, so a roll waits instead of reading a zero status.
 func (c *Client) machine(ctx context.Context, hc *http.Client, method, id, query string, body any) (MachineStatus, error) {
 	var payload []byte
 	if body != nil {
@@ -158,7 +159,10 @@ func (c *Client) machine(ctx context.Context, hc *http.Client, method, id, query
 	}
 	var st MachineStatus
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return st, nil
+		if method == http.MethodDelete {
+			return st, nil
+		}
+		return MachineStatus{}, fmt.Errorf("VM runner: %s %s: the runner answered with no status", method, id)
 	}
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return MachineStatus{}, fmt.Errorf("VM runner: decoding status: %w", err)
@@ -189,7 +193,7 @@ func (c *Client) call(ctx context.Context, hc *http.Client, method, path string,
 		if resp.StatusCode >= 300 {
 			body = io.LimitReader(resp.Body, errorBodyMax)
 		}
-		raw, _ := io.ReadAll(body)
+		raw, readErr := io.ReadAll(body)
 		_ = resp.Body.Close()
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized:
@@ -203,6 +207,9 @@ func (c *Client) call(ctx context.Context, hc *http.Client, method, path string,
 		case resp.StatusCode >= 300:
 			return nil, fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(raw))
 		default:
+			if readErr != nil {
+				return nil, &UnreachableError{cause: readErr}
+			}
 			return raw, nil
 		}
 	}

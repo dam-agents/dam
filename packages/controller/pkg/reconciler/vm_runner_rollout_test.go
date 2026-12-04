@@ -457,6 +457,22 @@ func TestAPartialInventoryProbesWhatItReadAndWaitsForTheRest(t *testing.T) {
 	assert.Contains(t, events[0].Message, "can be read")
 }
 
+// TEST_SCENARIO: a status read the runner answered headers for and never finished is not a machine that is not ready. The roll waits as it does for a busy agent rather than rebooting on a zero status.
+func TestATruncatedStatusAnswerHoldsTheRoll(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
+	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
+	changeRunnerPod(r)
+	nodes["owner-a"].truncateStatusReads(true)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "an answer that never finished is not a machine that is not ready")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy], "the roll waits as it does for a busy agent")
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt])
+}
+
 // TEST_SCENARIO: a roll that says it passes the idle wait says so once it wrote the Deployment. A write that fails leaves the roll for the next pass, and the next pass is the one that announces it.
 func TestTheWaitOverEventFollowsTheRoll(t *testing.T) {
 	ctx := context.Background()

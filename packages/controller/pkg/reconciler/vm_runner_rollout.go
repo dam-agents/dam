@@ -169,6 +169,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	ready, unreadable := r.readyMachines(ctx, owner)
 	interrupted, waits, over := r.runnerRollWaitsForIdle(ctx, owner, existing, reboots, ready, unreadable && !forRelease)
 	if waits {
+		r.repairWaitingRunnerMeta(ctx, owner, dep)
 		return false, nil
 	}
 	r.runnerRollMu.Lock()
@@ -294,6 +295,23 @@ func legacyRunnerTemplateHashes(desired, existing appsv1.DeploymentSpec) []strin
 		out = append(out, hash)
 	}
 	return out
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a roll that waits writes no pod, and the roll's own write is what puts a runner's labels and owner reference back on an older Deployment, so a pass that waits restores them as a metadata-only update instead: the Deployment is read live and its annotations left alone, so the hold the wait just recorded stands, and a runner whose service account is deleted during the wait is still collected.
+func (r *AgentReconciler) repairWaitingRunnerMeta(ctx context.Context, owner string, desired *appsv1.Deployment) {
+	live, err := r.runnerDeployment(ctx, desired.Name, false)
+	if err != nil {
+		slog.Warn("vm runner: reading the waiting runner to restore its labels and owner", "owner", owner, "error", err)
+		return
+	}
+	if !repairRunnerMeta(&live.ObjectMeta, desired.Labels, desired.OwnerReferences) {
+		return
+	}
+	if _, err := r.client.AppsV1().Deployments(live.Namespace).Update(ctx, live, metav1.UpdateOptions{}); err != nil {
+		slog.Warn("vm runner: restoring the waiting runner's labels and owner", "owner", owner, "error", err)
+		return
+	}
+	slog.Info("vm runner: restored the waiting runner's labels and owner", "owner", owner)
 }
 
 func (r *AgentReconciler) repairRunnerDeploymentMeta(ctx context.Context, owner string, existing, desired *appsv1.Deployment) error {

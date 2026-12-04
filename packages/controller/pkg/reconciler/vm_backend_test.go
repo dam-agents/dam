@@ -48,7 +48,9 @@ type fakeNode struct {
 	listFails bool
 	// UNIT_BOUNDARY_DESCRIPTION: one machine's status read answers a 500 while the rest answer, as a runner whose read of that machine failed does.
 	statusFailIDs map[string]bool
-	release       vmrunner.RunnerRelease
+	// UNIT_BOUNDARY_DESCRIPTION: a short status read answers 200 headers with a body it never finishes sending, as a runner whose connection dropped mid-answer does.
+	statusTruncated bool
+	release         vmrunner.RunnerRelease
 	// UNIT_BOUNDARY_DESCRIPTION: every release the controller named over the machine API, in order. A named release becomes the reported target, as the loader reports it once it reads the name.
 	named  []string
 	onName func()
@@ -230,6 +232,10 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 				http.Error(w, "the read failed", http.StatusInternalServerError)
 				return
 			}
+			if n.statusTruncated && !r.URL.Query().Has("wait") {
+				w.Header().Set("Content-Length", "64")
+				return
+			}
 			if !r.URL.Query().Has("wait") {
 				n.statusReads++
 			}
@@ -329,6 +335,13 @@ func (n *fakeNode) failMachineList(failing bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.listFails = failing
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every short status read answers headers and then stops mid-body, until it is set back.
+func (n *fakeNode) truncateStatusReads(truncating bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.statusTruncated = truncating
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one machine's short status read fails while the rest answer, until it is set back.
