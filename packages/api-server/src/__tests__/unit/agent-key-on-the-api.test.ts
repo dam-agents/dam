@@ -57,6 +57,7 @@ const SERVICES = [
   "apiKeys",
   "terms",
   "usage",
+  "telemetry",
 ] as const;
 
 function contextOf(user: UserIdentity, seen: UserIdentity[]): ApiContext {
@@ -148,13 +149,35 @@ describe("the key every Agent holds today", () => {
     });
   });
 
-  // TEST_SCENARIO: an action the key does not hold is refused on its own Agent too, before the input is read: its schedules, its Egress Rules, a change and a delete.
+  // TEST_SCENARIO: the key manages the schedules of its own Agent: it lists them, makes one and deletes one, each bound to that one Agent. The delete names only the schedule, and the Agent is read from it.
   it.each([
-    ["schedules.list", { agentId: "agent-a" }, "schedules:read"],
+    ["schedules.list", { agentId: "agent-a" }],
+    ["schedules.createCron", { ...CRON, agentId: "agent-a" }],
+    ["schedules.delete", { id: "sched-own" }],
+  ])("is let through %s on its own Agent", async (path, input) => {
+    expect(await call(key, path, input)).toEqual({
+      refused: null,
+      boundTo: [["agent-a"]],
+    });
+  });
+
+  // TEST_SCENARIO: a schedule for another Agent of the same owner is refused, whether the call names the Agent or only a schedule of it.
+  it.each([
+    ["schedules.createCron", { ...CRON, agentId: "agent-z" }],
+    ["schedules.delete", { id: "sched-other" }],
+  ])("is refused %s on another Agent", async (path, input) => {
+    expect(await call(key, path, input)).toEqual({
+      refused:
+        "This agent's key acts on its own agent and its sub-agents, not on agent agent-z.",
+      boundTo: [],
+    });
+  });
+
+  // TEST_SCENARIO: an action the key does not hold is refused on its own Agent too, before the input is read: its Egress Rules, a change and a delete.
+  it.each([
     ["egressRules.listForAgent", { agentId: "agent-a" }, "egressRules:read"],
     ["agents.update", { id: "agent-a", description: "x" }, "settings:manage"],
     ["agents.delete", { id: "agent-a" }, "agent:delete"],
-    ["schedules.delete", { id: "sched-own" }, "schedules:manage"],
   ])("is refused %s on its own Agent", async (path, input, action) => {
     expect(await call(key, path, input)).toEqual({
       refused: `This agent's key does not hold ${action}.`,
@@ -226,6 +249,22 @@ describe("a key that holds actions on its Agent and on its sub-agents", () => {
   ])("is refused %s of another Agent", async (path, input, agentId) => {
     expect(await call(key, path, input)).toEqual({
       refused: `This agent's key acts on its own agent and its sub-agents, not on agent ${agentId}.`,
+      boundTo: [],
+    });
+  });
+
+  // TEST_SCENARIO: a read that may name an Agent and names none runs bound to the Agents the key holds the action on, as a list across Agents does. A key that holds the action on its own Agent and its sub-agents reads the logs of both, and one that holds it nowhere is refused.
+  it("reads across the Agents it holds the action on when the input names none", async () => {
+    const reads = keyOfAgentA({
+      itself: ["telemetry:read"],
+      subAgents: ["telemetry:read"],
+    });
+    expect(await call(reads, "telemetry.logs", {})).toEqual({
+      refused: null,
+      boundTo: [["agent-a", "sub-1"]],
+    });
+    expect(await call(key, "telemetry.logs", {})).toEqual({
+      refused: "This agent's key does not hold telemetry:read.",
       boundTo: [],
     });
   });

@@ -172,7 +172,8 @@ function mayAsk(needs: ActionOnAgent, everyAgent: boolean) {
  * permission an editor is answered as any other caller. Everyone else runs
  * as themselves, so the services' own owner checks answer them. A target of
  * null means the input names no Agent: the procedure then runs across the
- * caller's binding.
+ * caller's binding, and for a key that belongs to an Agent across the Agents
+ * its lists hold the action on.
  */
 export function actsOnAgent<TSchema extends z.ZodType>(rule: {
   needs: ActionOnAgent;
@@ -187,7 +188,10 @@ export function actsOnAgent<TSchema extends z.ZodType>(rule: {
     .input(rule.input)
     .use(async ({ ctx, input, path, type, next }) => {
       const target = rule.target(input as z.output<TSchema>);
-      if (target === null) return next();
+      if (target === null) {
+        const narrowed = await ctx.acrossAgents(rule.needs);
+        return narrowed === ctx ? next() : next({ ctx: narrowed });
+      }
       const acting = await ctx.actOnAgent(target, rule.needs, {
         path,
         mutation: type === "mutation",
