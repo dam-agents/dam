@@ -62,6 +62,7 @@ import type {
   HarnessCatalog,
   TemplatesService,
 } from "./modules/templates/types.js";
+import type { AccessEntry } from "./modules/api-keys/access.js";
 import type { TermsService } from "./modules/terms/types.js";
 import type { UsageService } from "./modules/usage/types.js";
 
@@ -70,6 +71,7 @@ export interface UserIdentity {
   preferredUsername: string;
   scopes: readonly Scope[];
   agentIds: readonly string[] | "*";
+  access?: readonly AccessEntry[];
   keyId?: string;
   isOperator?: boolean;
   email?: string;
@@ -141,4 +143,6 @@ export interface ApiContext {
     permission: AgentPermission,
     call: { path: string; mutation: boolean },
   ) => Promise<AgentActing>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the same principal's context, bound to the Agents one of its access entries reaches. A gate that needs an area and an action runs its procedure in it, so everything the procedure reads of the caller's binding is the reach of that need. */
+  withReach: (agentIds: readonly string[] | "*") => ApiContext;
 }

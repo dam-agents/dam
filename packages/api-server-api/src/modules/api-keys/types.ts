@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { AccessEntry } from "./access.js";
 import type { apiKeyCreateInputSchema, scopeSchema } from "./schemas.js";
 
 export {
@@ -17,6 +18,7 @@ export interface ApiKeyView {
   name: string;
   scopes: readonly Scope[];
   agentIds: AgentBinding;
+  access: readonly AccessEntry[];
   agentId?: string;
   expiresAt: string | null;
   createdAt: string;

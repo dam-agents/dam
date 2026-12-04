@@ -96,19 +96,17 @@ function fakeKeys() {
   const keys: ApiKeysService = {
     list: async () => [],
     create: async (input) => {
-      calls.push({
-        name: input.name,
-        scopes: input.scopes,
-        agentIds: input.agentIds,
-      });
+      const scopes = input.scopes ?? [];
+      calls.push({ name: input.name, scopes, agentIds: input.agentIds });
       const id = `key-${++minted}`;
       live.add(id);
       return {
         key: {
           id,
           name: input.name,
-          scopes: input.scopes,
+          scopes,
           agentIds: "*",
+          access: [],
           expiresAt: null,
           createdAt: "2026-11-09T00:00:00.000Z",
           lastUsedAt: null,

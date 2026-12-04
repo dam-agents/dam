@@ -1272,11 +1272,15 @@ export type {
   ApiKeysService,
   Scope,
 } from "./modules/api-keys/types.js";
-export { scopeSchema } from "./modules/api-keys/schemas.js";
+export { accessEntrySchema, scopeSchema } from "./modules/api-keys/schemas.js";
 export {
   accessOf,
+  accessOfScopes,
   allows,
   allowsOnAgent,
+  narrowestReach,
+  sameReach,
+  scopeOf,
   type AccessEntry,
   type AccessNeed,
 } from "./modules/api-keys/access.js";

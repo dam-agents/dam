@@ -914,6 +914,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       featureModes: config.featureModes,
       telemetryBackend: telemetryReader !== null,
       actOnAgent,
+      withReach: (agentIds) => contextFor({ ...user, agentIds }, surface),
     };
     return ctx;
   };
