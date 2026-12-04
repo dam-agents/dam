@@ -868,7 +868,6 @@ func (r *AgentReconciler) knownRunners(ctx context.Context) ([]runnerRef, error)
 func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepClaim bool) bool {
 	r.unwatchRunnerPressure(owner)
 	name, ns := r.runnerName(owner), r.config.Namespace
-	r.forgetRunnerHandoffUnstaged(name)
 	opts := metav1.DeleteOptions{}
 	deps := r.client.AppsV1().Deployments(ns)
 	dep, err := deps.Get(ctx, name, metav1.GetOptions{})
@@ -884,6 +883,7 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 		slog.Warn("removing a VM runner: deployment", "owner", owner, "error", err)
 		return false
 	}
+	r.forgetRunnerHandoffUnstaged(name)
 	for _, del := range []func() error{
 		func() error {
 			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, r.runnerTLSName(owner), opts)

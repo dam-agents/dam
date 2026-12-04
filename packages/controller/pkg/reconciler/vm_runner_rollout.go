@@ -185,7 +185,6 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	delete(dep.Annotations, annRunnerStalled)
 	delete(dep.Annotations, annRunnerBusy)
 	delete(dep.Annotations, annRunnerCacheDown)
-	r.forgetRunnerHandoffUnstaged(dep.Name)
 	for _, ann := range []string{annRunnerRelease, annRunnerReleaseNamedAt, annRunnerHandoffAt, annRunnerHandoffAwaiting, annRunnerHandoffStalled} {
 		delete(dep.Annotations, ann)
 	}
@@ -199,6 +198,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	if err != nil {
 		return false, err
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	if r.runnerDeploys != nil {
 		r.runnerDeploys.Mutation(updated)
 	}
@@ -231,7 +231,6 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 	for k, v := range existing.Annotations {
 		dep.Annotations[k] = v
 	}
-	r.forgetRunnerHandoffUnstaged(dep.Name)
 	for _, ann := range []string{annRunnerAwaiting, annRunnerStalled, annRunnerBusy, annRunnerCacheDown, annRunnerRelease, annRunnerReleaseNamedAt, annRunnerHandoffAt, annRunnerHandoffAwaiting, annRunnerHandoffStalled, annRunnerRolledAt, annRunnerScaledDownAt} {
 		delete(dep.Annotations, ann)
 	}
@@ -248,6 +247,7 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 	if err != nil {
 		return err
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	if r.runnerDeploys != nil {
 		r.runnerDeploys.Mutation(updated)
 	}
@@ -982,6 +982,7 @@ func (r *AgentReconciler) ReconcileRunnerRollout(ctx context.Context) {
 		return
 	}
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Name < list.Items[j].Name })
+	r.pruneRunnerHandoffUnstaged(list.Items)
 	refs := r.runnerOwnerRef(ctx)
 	turns := make(chan string)
 	var wg sync.WaitGroup

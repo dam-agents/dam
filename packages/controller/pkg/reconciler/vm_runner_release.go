@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/telemetry"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -91,7 +92,6 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	now := time.Now().UTC().Format(time.RFC3339)
 	delete(dep.Annotations, annRunnerHandoffStalled)
 	delete(dep.Annotations, annRunnerHandoffAwaiting)
-	r.forgetRunnerHandoffUnstaged(dep.Name)
 	dep.Annotations[annRunnerRelease] = release
 	dep.Annotations[annRunnerReleaseNamedAt] = now
 	dep.Annotations[annRunnerHandoffAt] = now
@@ -102,6 +102,7 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 		r.runnerRollMu.Unlock()
 		return err
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	if !slices.Contains(rolling, dep.Name) {
 		r.runnerRoll.rolling = append(rolling, dep.Name)
 		sort.Strings(r.runnerRoll.rolling)
@@ -192,6 +193,7 @@ func (r *AgentReconciler) settleRunnerHandoff(ctx context.Context, owner string,
 // UNIT_BOUNDARY_DESCRIPTION: the wait one runner's hand-off has served for its node's stager, held in the reconciler's memory rather than on the Deployment: a node-local stager is no fault of the release, so the wait is neither a stall nor a reason to let the release past this runner, and nothing new is written to a runner the controller is only watching. `since` is the first sighting and `reported` says the wait was already said aloud, which is once per hand-off.
 type runnerStagerWait struct {
 	since    time.Time
+	uid      types.UID
 	reported bool
 }
 
@@ -205,7 +207,7 @@ func (r *AgentReconciler) noteRunnerHandoffUnstaged(ctx context.Context, dep *ap
 		if r.runnerStagerWaits == nil {
 			r.runnerStagerWaits = map[string]runnerStagerWait{}
 		}
-		r.runnerStagerWaits[dep.Name] = runnerStagerWait{since: time.Now()}
+		r.runnerStagerWaits[dep.Name] = runnerStagerWait{since: time.Now(), uid: dep.UID}
 		return
 	}
 	if wait.reported || time.Since(wait.since) <= timeout {
@@ -223,6 +225,21 @@ func (r *AgentReconciler) forgetRunnerHandoffUnstaged(name string) {
 	r.runnerStagerMu.Lock()
 	defer r.runnerStagerMu.Unlock()
 	delete(r.runnerStagerWaits, name)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: drops the waits of runners that are gone, matched by name and UID so a runner recreated under the same name does not inherit the wait of the one before it. The rollout sweep already lists every runner, so a runner an operator or a garbage collector removed does not keep an entry until the controller restarts.
+func (r *AgentReconciler) pruneRunnerHandoffUnstaged(deps []appsv1.Deployment) {
+	live := make(map[string]types.UID, len(deps))
+	for i := range deps {
+		live[deps[i].Name] = deps[i].UID
+	}
+	r.runnerStagerMu.Lock()
+	defer r.runnerStagerMu.Unlock()
+	for name, wait := range r.runnerStagerWaits {
+		if live[name] != wait.uid {
+			delete(r.runnerStagerWaits, name)
+		}
+	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner with no ready machine has no agent reconcile to settle their hand-off, so it would hold its place until the next sweep, ten minutes on, and a release would reach one such owner per sweep. The sweep instead waits here, on its turn for the owner, until the runner has taken the release, the hand-off stalls, or one settle timeout has passed, which a hand-off waiting for its release to be staged outlasts; the next sweep follows that one again. The sweep runs as many such turns at once as the roll is wide, so the hand-offs it waits on are exactly the ones holding a place. A hand-off with ready machines is left to the owner's agents. The Deployment is read from the cache, which every hand-off write updates, so a poll costs the API server no read of it.
@@ -291,7 +308,6 @@ func (r *AgentReconciler) runnerHandoffSettled(ctx context.Context, owner string
 }
 
 func (r *AgentReconciler) stallRunnerHandoff(ctx context.Context, dep *appsv1.Deployment, trouble string) {
-	r.forgetRunnerHandoffUnstaged(dep.Name)
 	slog.Error("vm runner: the hand-off to a new release is in trouble; the release is halted until a newer one is configured or the stall annotation is removed from the runner's Deployment",
 		"owner", dep.Labels[envoyOwnerLabel], "release", dep.Annotations[annRunnerRelease], "handoffAt", dep.Annotations[annRunnerHandoffAt], "trouble", trouble, "annotation", annRunnerHandoffStalled)
 	telemetry.RunnerHandoffStalled(ctx)
@@ -300,7 +316,9 @@ func (r *AgentReconciler) stallRunnerHandoff(ctx context.Context, dep *appsv1.De
 	dep.Annotations[annRunnerHandoffStalled] = time.Now().UTC().Format(time.RFC3339)
 	if err := r.updateRunnerDeployment(ctx, dep); err != nil {
 		slog.Warn("vm runner: marking a stalled hand-off", "runner", dep.Name, "error", err)
+		return
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an ensure the owner's runner refused while it is handing off to a new release is that release's trouble signal: a release that runs but cannot manage machines reports as running. A runner that cannot be reached, or answers that it is shutting down, is the hand-off itself, and a refused token is not the release's doing, so those do not count.

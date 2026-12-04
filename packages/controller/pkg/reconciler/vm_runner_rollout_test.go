@@ -1076,6 +1076,82 @@ func TestAHandOffWaitingForItsStagerIsLoggedOnce(t *testing.T) {
 	assert.False(t, waiting, "a settled hand-off forgets its wait")
 }
 
+// TEST_SCENARIO: a stall the API server refused leaves the hand-off exactly as it was, so the wait it was watching for its node's stager is still that wait: a conflict on the stall's write must not forget it, or the same hand-off says so and counts it twice.
+func TestAConflictedStallKeepsItsStagerWaitReported(t *testing.T) {
+	captured := captureLog(t)
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	createRolloutRunner(t, r, "owner-a")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	unstaged := vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged, Message: "the release of quay.io/dam-agents/vm-runner:2 is not staged on this node yet"}
+	nodes["owner-a"].release = unstaged
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+
+	name := r.runnerName("owner-a")
+	r.runnerStagerMu.Lock()
+	wait := r.runnerStagerWaits[name]
+	wait.since = time.Now().Add(-defaultRunnerSettleTimeout - time.Minute)
+	r.runnerStagerWaits[name] = wait
+	r.runnerStagerMu.Unlock()
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.Len(t, captured.lines(runnerStagerWaitingMessage), 1)
+
+	refuse := true
+	cs := r.client.(*fake.Clientset)
+	cs.PrependReactor("update", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if !refuse {
+			return false, nil, nil
+		}
+		return true, nil, k8serrors.NewConflict(appsv1.Resource("deployments"), name, errors.New("the deployment moved on"))
+	})
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldFailed, Message: "the release exited right after it took over"}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.NotContains(t, runnerAnnotations(t, r, "owner-a"), annRunnerHandoffStalled, "the refusal left the hand-off as it was")
+
+	r.runnerStagerMu.Lock()
+	wait, waiting := r.runnerStagerWaits[name]
+	r.runnerStagerMu.Unlock()
+	require.True(t, waiting, "the hand-off is still under way, so its wait is still watched")
+	assert.True(t, wait.reported, "and it has already been said")
+
+	refuse = false
+	nodes["owner-a"].release = unstaged
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Len(t, captured.lines(runnerStagerWaitingMessage), 1, "the same hand-off is not said twice")
+}
+
+// TEST_SCENARIO: a runner an operator or a garbage collector removed must not keep a wait in the controller's memory until it restarts, and a runner recreated under the same name must not inherit the wait of the one before it: the sweep's own list of runners decides, matched by name and UID.
+func TestTheSweepForgetsWaitsOfRunnersThatAreGone(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	createRolloutRunner(t, r, "owner-a")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	name := r.runnerName("owner-a")
+	dep, err := r.runnerDeployment(ctx, name, false)
+	require.NoError(t, err)
+	watched := func() bool {
+		r.runnerStagerMu.Lock()
+		defer r.runnerStagerMu.Unlock()
+		_, waiting := r.runnerStagerWaits[name]
+		return waiting
+	}
+
+	r.pruneRunnerHandoffUnstaged([]appsv1.Deployment{{ObjectMeta: metav1.ObjectMeta{Name: name, UID: dep.UID}}})
+	assert.True(t, watched(), "a runner the sweep still lists keeps its wait")
+
+	r.pruneRunnerHandoffUnstaged([]appsv1.Deployment{{ObjectMeta: metav1.ObjectMeta{Name: name, UID: dep.UID + "-another"}}})
+	assert.False(t, watched(), "a runner recreated under the same name starts a wait of its own")
+
+	r.pruneRunnerHandoffUnstaged(nil)
+	assert.False(t, watched(), "and one the sweep no longer lists is forgotten")
+}
+
 func runnerAnnotations(t *testing.T, r *AgentReconciler, owner string) map[string]string {
 	t.Helper()
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(owner), metav1.GetOptions{})
