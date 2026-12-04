@@ -9,10 +9,12 @@ import { AgentStoppedError } from "../../modules/agents/domain/agent-stopped.js"
 
 function fakeBus(): RedisBus {
   const listeners = new Map<string, Set<BusListener>>();
+  const publish = async (channel: string, payload: string) => {
+    for (const fn of listeners.get(channel) ?? []) fn(payload);
+  };
   return {
-    async publish(channel, payload) {
-      for (const fn of listeners.get(channel) ?? []) fn(payload);
-    },
+    publish,
+    publishNow: publish,
     subscribe(channel, listener) {
       let set = listeners.get(channel);
       if (!set) listeners.set(channel, (set = new Set()));
