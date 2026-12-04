@@ -211,7 +211,7 @@ func TestAGatewayStatefulSetStatusThatCatchesUpWakesItsAgent(t *testing.T) {
 	assert.Zero(t, queue.shards[0].Len(), "a resync of an unchanged status woke the agent")
 }
 
-// TEST_SCENARIO: a gateway StatefulSet created while its watch was disconnected is missing from the cache when its pod turns ready, and the relist that finds it already current delivers an Add. That Add must wake the Agent, while the startup list and a create whose status is still empty must not.
+// TEST_SCENARIO: a gateway StatefulSet created or replaced while its watch was disconnected is missing from the cache when its pod turns ready, and the relist that finds the newcomer already current delivers an Add or, for a same-name replacement, an Update whose UID differs. Each must wake the Agent, while the startup list, a create whose status is still empty, and a replacement that has not caught up must not.
 func TestAGatewayStatefulSetSeenFirstInARelistWakesItsAgent(t *testing.T) {
 	queue := shardedAgentQueue{shards: []agentQueue{newAgentQueue("agent")}, agents: ownedAgents(t, map[string]string{"agent-one": "owner"})}
 	defer queue.ShutDown()
@@ -229,6 +229,21 @@ func TestAGatewayStatefulSetSeenFirstInARelistWakesItsAgent(t *testing.T) {
 	assert.Equal(t, "agent-one", name)
 	assert.True(t, queue.shards[0].lanes.poppedUrgent(), "a gateway catching up is the readiness a caller is waiting on")
 	queue.shards[0].Done(name)
+
+	cached := gatewayStatefulSet(1, 2, 1, "rev-1", "4")
+	cached.UID = "cached"
+	replacement := gatewayStatefulSet(1, 1, 1, "rev-1", "5")
+	replacement.UID = "replacement"
+	watch.UpdateFunc(cached, replacement)
+	require.Equal(t, 1, queue.shards[0].Len(), "a replacement the relist delivered as an update woke nobody")
+	name, _ = queue.shards[0].Get()
+	assert.Equal(t, "agent-one", name)
+	queue.shards[0].Done(name)
+
+	behind := gatewayStatefulSet(1, 2, 1, "rev-1", "6")
+	behind.UID = "behind"
+	watch.UpdateFunc(replacement, behind)
+	assert.Zero(t, queue.shards[0].Len(), "a replacement that has not caught up woke the agent")
 }
 
 type hungRunnerReconcile struct {

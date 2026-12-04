@@ -761,12 +761,12 @@ func (l *agentLanes) Pop() string {
 	return name
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: readiness reads the gateway StatefulSet's observed generation and update revision, which the StatefulSet controller publishes after the pod those fields describe. A status that catches up wakes its Agent in the urgent lane, as the pod watch does; a gateway scaled to zero, a resync, and every other field wake nobody. A StatefulSet created or missed while the watch was down arrives in the relist as an Add whose pod may already be ready, so a non-initial Add of a current, scaled-up one wakes its Agent too, while the startup list and an ordinary create do not.
+// UNIT_BOUNDARY_DESCRIPTION: readiness reads the gateway StatefulSet's observed generation and update revision, which the StatefulSet controller publishes after the pod those fields describe. A status that catches up wakes its Agent in the urgent lane, as the pod watch does; a gateway scaled to zero, a resync, and every other field wake nobody. A StatefulSet created or missed while the watch was down arrives in the relist as an Add whose pod may already be ready, so a non-initial Add of a current, scaled-up one wakes its Agent too, while the startup list and an ordinary create do not; a same-name replacement arrives as an Update, and is judged the same way.
 func gatewayStatefulSetWatch(add func(background bool, name string)) cache.ResourceEventHandlerDetailedFuncs {
 	return cache.ResourceEventHandlerDetailedFuncs{
 		AddFunc: func(obj interface{}, isInInitialList bool) {
 			ss, ok := obj.(*appsv1.StatefulSet)
-			if !ok || isInInitialList || !gatewayScaledUp(ss) || ss.Status.UpdateRevision == "" || ss.Status.ObservedGeneration != ss.Generation {
+			if !ok || isInInitialList || !gatewayCurrent(ss) {
 				return
 			}
 			add(false, ss.Labels[reconciler.LabelAgent])
@@ -774,12 +774,25 @@ func gatewayStatefulSetWatch(add func(background bool, name string)) cache.Resou
 		UpdateFunc: func(oldObj, newObj interface{}) {
 			oldSS, oldOK := oldObj.(*appsv1.StatefulSet)
 			newSS, newOK := newObj.(*appsv1.StatefulSet)
-			if !oldOK || !newOK || oldSS.ResourceVersion == newSS.ResourceVersion || !gatewayStatusCaughtUp(oldSS, newSS) {
+			if !oldOK || !newOK {
+				return
+			}
+			if oldSS.UID != newSS.UID {
+				if gatewayCurrent(newSS) {
+					add(false, newSS.Labels[reconciler.LabelAgent])
+				}
+				return
+			}
+			if oldSS.ResourceVersion == newSS.ResourceVersion || !gatewayStatusCaughtUp(oldSS, newSS) {
 				return
 			}
 			add(false, newSS.Labels[reconciler.LabelAgent])
 		},
 	}
+}
+
+func gatewayCurrent(ss *appsv1.StatefulSet) bool {
+	return gatewayScaledUp(ss) && ss.Status.UpdateRevision != "" && ss.Status.ObservedGeneration == ss.Generation
 }
 
 func gatewayScaledUp(ss *appsv1.StatefulSet) bool {
