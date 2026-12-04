@@ -749,6 +749,7 @@ export async function bootstrap() {
 
   const periodicJobs = createPeriodicJobs({
     connection: bullConnection,
+    redis: sharedRedis,
     log: (msg) => process.stderr.write(`[periodic-jobs] ${msg}\n`),
   });
 

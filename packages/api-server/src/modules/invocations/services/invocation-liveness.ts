@@ -15,6 +15,7 @@ import type { ScriptOutputs } from "./script-outputs.js";
 
 const SCRIPT_STEP = "script";
 const UNREAPED_AFTER_MS = 30_000;
+const SWEEP_BUDGET_MS = 5 * 60_000;
 
 const NO_SCRIPT_RUNNER_REASON =
   "the image's agent-runtime predates script sub-agents; rebuild the image on a current base image";
@@ -80,6 +81,14 @@ export function createInvocationLivenessSweep(
   async function tick(): Promise<void> {
     if (running) return;
     running = true;
+    const deadline = performance.now() + SWEEP_BUDGET_MS;
+    const overBudget = () => {
+      if (performance.now() < deadline) return false;
+      process.stderr.write(
+        "[invocation-liveness] sweep budget spent; the rest waits for the next tick\n",
+      );
+      return true;
+    };
     try {
       const expiredAt = now();
       const expired = await deps.repo.listExpiredRunning(
@@ -87,6 +96,7 @@ export function createInvocationLivenessSweep(
         deps.batchSize,
       );
       for (const row of expired) {
+        if (overBudget()) return;
         try {
           const reason = await expiryReason(row);
           if (await deps.repo.failExpired(row.runId!, reason, expiredAt))
@@ -102,9 +112,13 @@ export function createInvocationLivenessSweep(
         expiredAt,
         deps.batchSize,
       );
-      for (const row of forgotten) await deps.reaper.reap(row);
+      for (const row of forgotten) {
+        if (overBudget()) return;
+        await deps.reaper.reap(row);
+      }
 
       for (const row of await deps.repo.listCancelPending(deps.batchSize)) {
+        if (overBudget()) return;
         try {
           await deps.cancel.settled(row);
         } catch (err) {
@@ -116,6 +130,7 @@ export function createInvocationLivenessSweep(
 
       const stillRunning = await deps.repo.listRunning(deps.batchSize);
       for (const row of stillRunning) {
+        if (overBudget()) return;
         try {
           const refusal = await harnessConfigRefusalFor(
             row,
@@ -161,6 +176,7 @@ export function createInvocationLivenessSweep(
         deps.batchSize,
       );
       for (const row of unreaped) {
+        if (overBudget()) return;
         if (row.status === "done" && !(await deps.reportedReap.due(row)))
           continue;
         await deps.reaper.reap(row);
