@@ -10,7 +10,9 @@ use crate::api::{
 use crate::cache::{archive_path, digest_path, staged_path, PARTIAL_PREFIX};
 use crate::cacheapi;
 use crate::forward::HEALTH_TIMEOUT;
-use crate::imagecache::{CacheConfig, ImageCache, Images, HOLD_LEASE, REF_FRESH};
+use crate::imagecache::{
+    CacheConfig, ImageCache, Images, HOLD_LEASE, PUBLIC_FRESH, PUBLIC_GRACE, REF_FRESH,
+};
 use crate::launch::{ImageLaunch, LAUNCH_FILE};
 use crate::plan::{READY_GRACE, STALLED_RESTART, UNHEALTHY_RESTART};
 use crate::state::RUNTIME_FILE;
