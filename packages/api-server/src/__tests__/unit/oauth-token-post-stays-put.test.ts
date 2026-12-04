@@ -55,7 +55,9 @@ describe("a token request", () => {
       asked.push(req.url ?? "");
       res.end("{}");
     });
-    const port = await listen((_req, res) => {
+    const posted: string[] = [];
+    const port = await listen((req, res) => {
+      posted.push(`${req.method} ${req.url}`);
       res.writeHead(307, { location: `http://127.0.0.1:${elsewhere}/token` });
       res.end();
     });
@@ -64,6 +66,7 @@ describe("a token request", () => {
     await expect(
       made.clientCredentials({ provider, audience: "a" }),
     ).rejects.toThrow();
+    expect(posted).toEqual(["POST /token"]);
     expect(asked).toEqual([]);
   });
 
