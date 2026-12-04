@@ -87,6 +87,15 @@ harnessTemplates:
 # server limit at 460Mi, below its ~600Mi resident footprint, so every insert
 # and query fails with MEMORY_LIMIT_EXCEEDED. Rendered only with CLICKSTACK=1.
 clickstack:
+  # Known dev passwords for the local cluster — never used in production. The
+  # chart refuses the subchart's examples, and an upgrade renders the same
+  # values, so the app keeps the connection it seeded on the first install.
+  clickstack:
+    secrets:
+      MONGODB_PASSWORD: dev-mongo
+      CLICKHOUSE_PASSWORD: dev-ingest
+      CLICKHOUSE_APP_PASSWORD: dev-app
+      HYPERDX_API_KEY: 00000000-0000-0000-0000-000000000000
   clickhouse:
     cluster:
       spec:
