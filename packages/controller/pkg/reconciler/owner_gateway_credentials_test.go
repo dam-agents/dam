@@ -86,7 +86,7 @@ func TestOwnerLeafCertificate_NamesTheUnionOfHosts(t *testing.T) {
 		{Secrets: []corev1.Secret{gh}},
 	}, nil)
 	assert.Equal(t, []string{"api.github.com", "l7.example"}, cert.Spec.DNSNames)
-	_, isAgentLeaf := agentNameFromLeafSecret(corev1.Secret{Type: corev1.SecretTypeTLS, ObjectMeta: cert.ObjectMeta})
+	_, isAgentLeaf := unlabelledLeafAgent(&corev1.Secret{Type: corev1.SecretTypeTLS, ObjectMeta: cert.ObjectMeta})
 	assert.False(t, isAgentLeaf, "the orphan leaf sweep must not take the owner's leaf for a missing agent's")
 }
 
