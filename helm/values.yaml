@@ -771,7 +771,12 @@ virtualization:
 # -- Target namespace for agent workloads (agents, templates, runs)
 agentNamespace: platform-agents
 
-# -- Whether to create the agent namespace (disable if it already exists or is managed externally)
+# -- Whether to create the agent namespace (disable if it already exists or is managed externally).
+# The chart keeps the namespace on uninstall, and when this turns off, because it holds every
+# owner's runner claims (their Machine Disks). Each Agent's gateway keeps running in it too:
+# after an uninstall, `kubectl -n <agentNamespace> delete statefulsets,deployments --all` stops
+# them, and deleting the namespace removes the disks as well. Turn this off only on a release
+# that already carries the keep policy, or that upgrade still deletes the namespace.
 createAgentNamespace: true
 
 # -- OpenShift-specific knobs. No-op on vanilla Kubernetes.
