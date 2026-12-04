@@ -92,6 +92,7 @@ export async function startFakeApiServer(
   }) as unknown as ApiContext;
 
   target.actOnAgent = async () => ({ ok: true, ctx });
+  target.acrossAgents = async () => ctx;
   if (opts.ctx) {
     Object.defineProperties(target, Object.getOwnPropertyDescriptors(opts.ctx));
   }

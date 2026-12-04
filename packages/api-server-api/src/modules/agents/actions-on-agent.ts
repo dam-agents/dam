@@ -53,3 +53,25 @@ export const ACTIONS_ON_AGENT = {
 } as const satisfies Record<string, ActionOnAgentRule>;
 
 export type ActionOnAgent = keyof typeof ACTIONS_ON_AGENT;
+
+/* UNIT_BOUNDARY_DESCRIPTION: The actions a key that belongs to an Agent holds: on the Agent itself, and on the sub-agents that belong to it. Nothing else decides what such a key may do. */
+export interface AgentKeyActions {
+  itself: readonly ActionOnAgent[];
+  subAgents: readonly ActionOnAgent[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: What every Agent's own key holds. It is one rule for all of them, written here and stored nowhere, until an owner can choose the actions of one Agent. */
+export const AGENT_KEY_ACTIONS: AgentKeyActions = {
+  itself: ["agent:read"],
+  subAgents: [],
+};
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a list of actions gives the one a procedure needs. An action gives itself, and managing a thing gives reading that same thing. */
+export function holdsAction(
+  held: readonly ActionOnAgent[],
+  needs: ActionOnAgent,
+): boolean {
+  if (held.includes(needs)) return true;
+  const [thing, verb] = needs.split(":");
+  return verb === "read" && held.includes(`${thing}:manage` as ActionOnAgent);
+}

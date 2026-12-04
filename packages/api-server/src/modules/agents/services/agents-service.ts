@@ -1857,7 +1857,7 @@ export function createAgentsService(deps: {
           for (const [id, scope] of inherited) scopes.set(id, scope);
         }
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A child that keeps in step with its parent's Connections holds it only when its parent does, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which reads that Agent and changes nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A child that keeps in step with its parent's Connections holds it only when its parent does, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
       const platform =
         deps.grantProvisioner && input.environmentOf === undefined
           ? await deps.grantProvisioner.platformConnection()

@@ -1,6 +1,6 @@
 # Connection presets
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 A **preset** is a shipped Connection Template: what it asks for, which hosts it reaches, how the gateway adds its credential, and what a grant puts into the agent.
 This page goes through the presets whose shape needs explaining.
@@ -59,7 +59,7 @@ So the route needs no public address and works on every install.
 No other Connection may name that host.
 A grant also delivers the `dam` skill as files, so only an agent that holds the Connection reads it.
 
-Every Agent with a harness holds this Connection **as itself**, with a key of its own that opens nothing ([grant-scopes](grant-scopes.md#the-dam-connection)).
+Every Agent with a harness holds this Connection **as itself**, with a key of its own that reads that Agent and changes nothing ([grant-scopes](grant-scopes.md#the-dam-connection)).
 The owner may let one Agent act **as its owner** instead, with the CLI alone, and then anyone who can drive that agent acts as the owner too.
 
 ### App preset: IBM LiteLLM proxy

@@ -230,8 +230,11 @@ export {
 } from "./modules/agents/permissions.js";
 export {
   ACTIONS_ON_AGENT,
+  AGENT_KEY_ACTIONS,
+  holdsAction,
   type ActionOnAgent,
   type ActionOnAgentRule,
+  type AgentKeyActions,
 } from "./modules/agents/actions-on-agent.js";
 export {
   budgetCpuSchema,

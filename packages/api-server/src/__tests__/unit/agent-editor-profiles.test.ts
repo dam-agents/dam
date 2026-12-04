@@ -106,6 +106,7 @@ function world(user: UserIdentity) {
       self: () => ctx,
       agentOfTarget: resolveTarget,
       editorStanding: standing,
+      subAgentParent: async () => null,
       contextFor: (identity) => {
         madeFor.push(identity);
         return { ...ownerCtx, user: identity };
