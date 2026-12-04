@@ -171,7 +171,7 @@ function makeDeps(opts?: {
       wrote.push(patch);
       if (tx) calls.push(`record:${patch.lastFiredResult}`);
       if (patch.lastFiredAt !== undefined) {
-        storedLastRun = WAKE_STAMP;
+        storedLastRun = patch.lastFiredAt.toISOString();
         if (patch.nextRun === undefined)
           stampedFires.push(patch.lastFiredResult as string);
         else
@@ -264,8 +264,8 @@ function makeDeps(opts?: {
       restored.push(stamp);
     },
     activityStamps: stamps,
-    triggerDelivery: async (agentId: string, scheduleId: string) => {
-      asked.push(`${agentId}/${scheduleId}`);
+    triggerDelivery: async (eventId: string) => {
+      asked.push(eventId);
       if (opts?.triggerDelivery instanceof Error) throw opts.triggerDelivery;
       return opts?.triggerDelivery ?? "not-dispatched";
     },
@@ -898,12 +898,10 @@ describe("scheduler-runner fire", () => {
 
   // TEST_SCENARIO: the delivery worker can settle the event before the fire returns; delivering must already be there for the settle listener to replace.
   it("records a one-time fire as delivering in the transaction that commits its event", async () => {
-    const { runner, calls, fires } = makeDeps({ once: true });
+    const { runner, calls, fires, events, lastRun } = makeDeps({ once: true });
+    const firedAt = new Date("2026-06-12T10:29:00Z");
 
-    await runner.buildFireHandler()(
-      SCHEDULE_ID,
-      new Date("2026-06-12T10:30:00Z"),
-    );
+    await runner.buildFireHandler()(SCHEDULE_ID, firedAt);
 
     expect(calls).toEqual([
       "begin",
@@ -914,6 +912,8 @@ describe("scheduler-runner fire", () => {
       `wake:${AGENT_ID}`,
     ]);
     expect(fires).toEqual([{ result: "delivering", nextRun: null }]);
+    expect(events).toEqual([`${SCHEDULE_ID}:${firedAt.getTime()}`]);
+    expect(lastRun()).toBe("2026-06-12T10:29:00.000Z");
   });
 
   // TEST_SCENARIO: once the event is committed the task will run when the Agent is Ready, so a poke that fails afterwards must not overwrite delivering with the error — the settle listener replaces delivering only, and a failed result would hide a task that ran.
@@ -1011,7 +1011,7 @@ describe("scheduler-runner fire", () => {
 
     await runner.restoreAll();
 
-    expect(asked).toEqual([`${AGENT_ID}/${SCHEDULE_ID}`]);
+    expect(asked).toEqual([`${SCHEDULE_ID}:${new Date(WAKE_STAMP).getTime()}`]);
     expect(replaced).toEqual([{ expected: "delivering", next: "success" }]);
     expect(events).toEqual([]);
     expect(enqueued).toEqual([]);

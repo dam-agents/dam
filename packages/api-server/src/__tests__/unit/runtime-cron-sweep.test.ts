@@ -5,6 +5,7 @@
  *  re-enqueued, so a failing check never silences the recovery path. */
 import { describe, it, expect } from "vitest";
 import { createCronSweep } from "../../modules/runtime-delivery/services/cron-sweep.js";
+import type { Db } from "db";
 import type {
   OutboxRepo,
   OutboxRow,
@@ -21,11 +22,11 @@ function row(agentId: string): OutboxRow {
   return outboxRow({ agentId, version: 3, lastSettledVersion: 2 });
 }
 
-function expiredEvent(id: string): PendingEventRow {
+function expiredEvent(id: string, kind = "trigger"): PendingEventRow {
   return {
     id,
     agentId: "agent-expired",
-    kind: "trigger",
+    kind: kind as PendingEventRow["kind"],
     payload: {},
     version: 4,
     expiresAt: new Date("2026-06-12T09:00:00Z"),
@@ -39,24 +40,41 @@ function harness(opts: {
   runningCheckConcurrency?: number;
   expired?: PendingEventRow[];
   notifyLifecycle?: EventLifecycleNotifier;
+  expiryBatchSize?: number;
+  expiryBatchesPerTick?: number;
 }) {
   const enqueued: string[] = [];
   const logs: string[] = [];
-  let expiredDrops = 0;
+  const reads: (string | null)[] = [];
   let expired = opts.expired ?? [];
   const deleted: string[][] = [];
+  const committed: string[] = [];
   const outboxRepo = {
     listRetryable: async () => opts.retryable,
-    expiredEvents: async () => {
-      expiredDrops += 1;
-      return expired;
+    expiredEvents: async (_tx: unknown, input: { after: string | null }) => {
+      reads.push(input.after);
+      const batch = expired
+        .filter((e) => input.after === null || e.id > input.after)
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .slice(0, opts.expiryBatchSize ?? 500);
+      return batch;
     },
-    deleteEvents: async (ids: string[]) => {
+    deleteEvents: async (_tx: unknown, ids: string[]) => {
       deleted.push(ids);
       expired = expired.filter((e) => !ids.includes(e.id));
       return ids.length;
     },
   } as unknown as OutboxRepo;
+  const db = {
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+      const before = expired.map((e) => e.id);
+      const result = await fn({});
+      committed.push(
+        ...before.filter((id) => !expired.some((e) => e.id === id)),
+      );
+      return result;
+    },
+  } as unknown as Db;
   const queue = {
     enqueue: async (agentId: string) => {
       enqueued.push(agentId);
@@ -66,6 +84,7 @@ function harness(opts: {
     },
   } as unknown as StateQueue;
   const sweep = createCronSweep({
+    db,
     outboxRepo,
     queue,
     agentRunningPort: { isRunning: opts.isRunning },
@@ -77,13 +96,20 @@ function harness(opts: {
     ...(opts.runningCheckConcurrency !== undefined
       ? { runningCheckConcurrency: opts.runningCheckConcurrency }
       : {}),
+    ...(opts.expiryBatchSize !== undefined
+      ? { expiryBatchSize: opts.expiryBatchSize }
+      : {}),
+    ...(opts.expiryBatchesPerTick !== undefined
+      ? { expiryBatchesPerTick: opts.expiryBatchesPerTick }
+      : {}),
   });
   return {
     sweep,
     enqueued,
     logs,
     deleted,
-    expiredDrops: () => expiredDrops,
+    reads,
+    committed,
     expiredLeft: () => expired.length,
   };
 }
@@ -168,7 +194,7 @@ describe("runtime cron-sweep", () => {
   /** TEST_SCENARIO: a check that never settles cannot wedge the tick — the
    *  deadline resolves it as unknown and the sweep runs to completion. */
   it("re-enqueues and completes the tick when the running-state check hangs", async () => {
-    const { sweep, enqueued, logs, expiredDrops } = harness({
+    const { sweep, enqueued, logs, reads } = harness({
       retryable: [row("agent-hung")],
       isRunning: () => new Promise<boolean>(() => {}),
       runningCheckTimeoutMs: 10,
@@ -178,21 +204,22 @@ describe("runtime cron-sweep", () => {
 
     expect(enqueued).toEqual(["agent-hung"]);
     expect(logs.join("\n")).toContain("timed out after 10ms");
-    expect(expiredDrops()).toBe(1);
+    expect(reads).toEqual([null]);
   });
 
   /** TEST_SCENARIO: the expired-event drop is not gated on the running check,
    *  so it still runs on a tick where every row is skipped. */
   it("drops expired events even when every row is skipped", async () => {
-    const { sweep, enqueued, expiredDrops } = harness({
+    const { sweep, enqueued, expiredLeft } = harness({
       retryable: [row("agent-a")],
       isRunning: async () => false,
+      expired: [expiredEvent("sched-1:1")],
     });
 
     await sweep.tick();
 
     expect(enqueued).toEqual([]);
-    expect(expiredDrops()).toBe(1);
+    expect(expiredLeft()).toBe(0);
   });
 
   /** TEST_SCENARIO: while the readiness source is down every check is a live
@@ -274,11 +301,11 @@ describe("runtime cron-sweep", () => {
     expect(logs.join("\n")).not.toContain("skipped");
   });
 
-  /** TEST_SCENARIO: a settle listener that fails must not lose the expired
-   *  event it belongs to: the sweep keeps that row, and the next tick notifies
-   *  it again and deletes it once the listener succeeds. Deleting first would
-   *  strand a one-time Schedule in delivering forever. */
-  it("keeps an expired event whose listener failed, and deletes it on the retry", async () => {
+  /** TEST_SCENARIO: an expired trigger's listener writes the fire's miss to its
+   *  Schedule, so the sweep notifies it while the row is locked and deletes it
+   *  only once that listener succeeded. A listener that fails leaves the row in
+   *  place, and the next tick notifies it again and deletes it. */
+  it("keeps an expired trigger whose listener failed, and deletes it on the retry", async () => {
     const id = "sched-1:1758090000000";
     let attempts = 0;
     const notified: string[] = [];
@@ -291,7 +318,7 @@ describe("runtime cron-sweep", () => {
       },
       (msg) => logs.push(msg),
     );
-    const { sweep, deleted, expiredLeft } = harness({
+    const { sweep, deleted, expiredLeft, committed } = harness({
       retryable: [],
       isRunning: async () => true,
       expired: [expiredEvent(id)],
@@ -302,6 +329,7 @@ describe("runtime cron-sweep", () => {
 
     expect(attempts).toBe(1);
     expect(deleted.flat()).toEqual([]);
+    expect(committed).toEqual([]);
     expect(expiredLeft()).toBe(1);
     expect(logs.join("\n")).toContain("listener for");
 
@@ -309,6 +337,95 @@ describe("runtime cron-sweep", () => {
 
     expect(notified).toEqual([id]);
     expect(deleted.flat()).toEqual([id]);
+    expect(committed).toEqual([id]);
     expect(expiredLeft()).toBe(0);
+  });
+
+  /** TEST_SCENARIO: only a trigger's listener settles anything. Every other
+   *  kind is deleted and then notified as before, so a notice that failed is
+   *  logged rather than turning the retry into duplicate notices with fresh
+   *  ids. */
+  it("deletes other kinds before notifying them, and does not retry them", async () => {
+    const id = "sess-1:1758090000000";
+    const notifyLifecycle = createEventLifecycleNotifier(
+      () => async () => {
+        throw new Error("channel is down");
+      },
+      () => {},
+    );
+    const { sweep, deleted, expiredLeft } = harness({
+      retryable: [],
+      isRunning: async () => true,
+      expired: [expiredEvent(id, "session-message")],
+      notifyLifecycle,
+    });
+
+    await sweep.tick();
+
+    expect(deleted.flat()).toEqual([id]);
+    expect(expiredLeft()).toBe(0);
+  });
+
+  /** TEST_SCENARIO: a large backlog must not arrive as one statement or one
+   *  unbounded delete: each pass reads a bounded page past the last id it
+   *  examined, and later ticks take what a tick's pages leave. */
+  it("pages through the backlog by id and stops at the tick's last page", async () => {
+    const ids = [
+      "sched-1:1",
+      "sched-1:2",
+      "sched-1:3",
+      "sched-1:4",
+      "sched-1:5",
+    ];
+    const { sweep, reads, deleted, expiredLeft } = harness({
+      retryable: [],
+      isRunning: async () => true,
+      expired: ids.map((id) => expiredEvent(id)),
+      expiryBatchSize: 2,
+      expiryBatchesPerTick: 2,
+    });
+
+    await sweep.tick();
+
+    expect(reads).toEqual([null, "sched-1:2"]);
+    expect(deleted.flat()).toEqual([
+      "sched-1:1",
+      "sched-1:2",
+      "sched-1:3",
+      "sched-1:4",
+    ]);
+    expect(expiredLeft()).toBe(1);
+
+    await sweep.tick();
+
+    expect(deleted.flat()).toContain("sched-1:5");
+    expect(expiredLeft()).toBe(0);
+  });
+
+  /** TEST_SCENARIO: a row a listener left behind keeps its place in the order
+   *  and is not re-read within the same tick, so one failing row cannot hold
+   *  the rest of the backlog back for that tick. */
+  it("moves past a kept row within the tick", async () => {
+    const kept = "sched-1:2";
+    const notifyLifecycle = createEventLifecycleNotifier(
+      () => async (event) => {
+        if (event.id === kept) throw new Error("postgres is down");
+      },
+      () => {},
+    );
+    const { sweep, reads, deleted, expiredLeft } = harness({
+      retryable: [],
+      isRunning: async () => true,
+      expired: ["sched-1:1", kept, "sched-1:3"].map((id) => expiredEvent(id)),
+      notifyLifecycle,
+      expiryBatchSize: 1,
+      expiryBatchesPerTick: 5,
+    });
+
+    await sweep.tick();
+
+    expect(reads).toEqual([null, "sched-1:1", kept, "sched-1:3"]);
+    expect(deleted.flat()).toEqual(["sched-1:1", "sched-1:3"]);
+    expect(expiredLeft()).toBe(1);
   });
 });

@@ -1,13 +1,18 @@
-import type { OutboxRepo } from "../infrastructure/outbox-repo.js";
+import type {
+  OutboxRepo,
+  PendingEventRow,
+} from "../infrastructure/outbox-repo.js";
 import type { StateQueue } from "../infrastructure/state-queue.js";
 import type { IsAgentRunning } from "./worker-handler.js";
 import type { EventLifecycleNotifier } from "./event-lifecycle.js";
+import type { Db } from "db";
 
 export interface CronSweep {
   tick(): Promise<void>;
 }
 
 interface CronSweepDeps {
+  db: Db;
   outboxRepo: OutboxRepo;
   queue: StateQueue;
   agentRunningPort: IsAgentRunning;
@@ -15,21 +20,29 @@ interface CronSweepDeps {
   log: (msg: string) => void;
   runningCheckConcurrency?: number;
   runningCheckTimeoutMs?: number;
+  expiryBatchSize?: number;
+  expiryBatchesPerTick?: number;
 }
 
 const DEFAULT_RUNNING_CHECK_CONCURRENCY = 16;
 const DEFAULT_RUNNING_CHECK_TIMEOUT_MS = 5_000;
+const DEFAULT_EXPIRY_BATCH_SIZE = 500;
+const DEFAULT_EXPIRY_BATCHES_PER_TICK = 5;
 
 type RunningCheck =
   | { state: "running" }
   | { state: "stopped" }
   | { state: "unknown"; reason: string };
 
+/* UNIT_BOUNDARY_DESCRIPTION: the sweep that re-enqueues agents that are behind and disposes of expired events. An expired trigger is locked, handed to the schedules listener, and deleted only if that listener succeeded, all in one transaction, so a fire's expiry reaches its Schedule and a worker's dispatch receipt cannot land on a row the sweep is about to delete. The listener writes through the pool while the sweep's transaction holds one connection, and one tick runs at a time per replica, so a listener waits on the sweep's row lock rather than on another sweep. */
 export function createCronSweep(deps: CronSweepDeps): CronSweep {
   const checkConcurrency =
     deps.runningCheckConcurrency ?? DEFAULT_RUNNING_CHECK_CONCURRENCY;
   const checkTimeoutMs =
     deps.runningCheckTimeoutMs ?? DEFAULT_RUNNING_CHECK_TIMEOUT_MS;
+  const expiryBatchSize = deps.expiryBatchSize ?? DEFAULT_EXPIRY_BATCH_SIZE;
+  const expiryBatchesPerTick =
+    deps.expiryBatchesPerTick ?? DEFAULT_EXPIRY_BATCHES_PER_TICK;
   let running = false;
 
   async function checkRunning(agentId: string): Promise<RunningCheck> {
@@ -87,6 +100,46 @@ export function createCronSweep(deps: CronSweepDeps): CronSweep {
     return checks;
   }
 
+  async function disposeExpiredBatch(after: string | null): Promise<{
+    removed: number;
+    kept: number;
+    after: string | null;
+    deferred: PendingEventRow[];
+  }> {
+    return deps.db.transaction(async (tx) => {
+      const expired = await deps.outboxRepo.expiredEvents(tx, {
+        after,
+        limit: expiryBatchSize,
+      });
+      if (expired.length === 0) {
+        return { removed: 0, kept: 0, after: null, deferred: [] };
+      }
+      const triggers = expired.filter((e) => e.kind === "trigger");
+      const others = expired.filter((e) => e.kind !== "trigger");
+      const removedOthers = await deps.outboxRepo.deleteEvents(
+        tx,
+        others.map((e) => e.id),
+      );
+      const notified =
+        triggers.length === 0
+          ? []
+          : ((await deps.notifyLifecycle?.(triggers, "expired")) ?? triggers);
+      const removedTriggers = await deps.outboxRepo.deleteEvents(
+        tx,
+        notified.map((e) => e.id),
+      );
+      return {
+        removed: removedOthers + removedTriggers,
+        kept: triggers.length - removedTriggers,
+        after:
+          expired.length < expiryBatchSize
+            ? null
+            : expired[expired.length - 1]!.id,
+        deferred: others,
+      };
+    });
+  }
+
   async function tick(): Promise<void> {
     if (running) return;
     running = true;
@@ -128,22 +181,22 @@ export function createCronSweep(deps: CronSweepDeps): CronSweep {
         );
       }
 
-      const expired = await deps.outboxRepo.expiredEvents();
-      if (expired.length > 0) {
-        const notified =
-          (await deps.notifyLifecycle?.(expired, "expired")) ?? expired;
-        const removed = await deps.outboxRepo.deleteEvents(
-          notified.map((e) => e.id),
-        );
-        if (removed > 0) {
-          deps.log(`[runtime-sweep] dropped-expired ${removed} events`);
+      let after: string | null = null;
+      for (let page = 0; page < expiryBatchesPerTick; page += 1) {
+        const batch = await disposeExpiredBatch(after);
+        if (batch.deferred.length > 0) {
+          await deps.notifyLifecycle?.(batch.deferred, "expired");
         }
-        const kept = expired.length - removed;
-        if (kept > 0) {
+        if (batch.removed > 0) {
+          deps.log(`[runtime-sweep] dropped-expired ${batch.removed} events`);
+        }
+        if (batch.kept > 0) {
           deps.log(
-            `[runtime-sweep] kept ${kept} expired events whose listener failed; the next tick retries them`,
+            `[runtime-sweep] kept ${batch.kept} expired trigger events whose listener failed; the next tick retries them`,
           );
         }
+        if (batch.after === null) break;
+        after = batch.after;
       }
     } catch (err) {
       const e = err as Error & { cause?: unknown };

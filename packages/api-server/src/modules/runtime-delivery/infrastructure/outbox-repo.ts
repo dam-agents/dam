@@ -125,9 +125,12 @@ export interface OutboxRepo {
     kind: RuntimeEventKind,
     tx?: Db | DbTx,
   ): Promise<void>;
-  expiredEvents(): Promise<PendingEventRow[]>;
-  deleteEvents(ids: string[]): Promise<number>;
-  triggerDispatched(agentId: string, scheduleId: string): Promise<boolean>;
+  expiredEvents(
+    tx: Db | DbTx,
+    input: { after: string | null; limit: number },
+  ): Promise<PendingEventRow[]>;
+  deleteEvents(tx: Db | DbTx, ids: string[]): Promise<number>;
+  triggerDispatched(eventId: string): Promise<boolean>;
   deleteForAgent(agentId: string): Promise<void>;
   listAgentIds(): Promise<string[]>;
   insertEvent(
@@ -582,36 +585,36 @@ export function createOutboxRepo(db: Db): OutboxRepo {
       return [...new Set([...outbox, ...events].map((r) => r.agentId))];
     },
 
-    async triggerDispatched(agentId, scheduleId): Promise<boolean> {
+    async triggerDispatched(eventId): Promise<boolean> {
       const rows = await db
         .select({ dispatchedAt: runtimeEvents.dispatchedAt })
         .from(runtimeEvents)
-        .where(
-          and(
-            eq(runtimeEvents.agentId, agentId),
-            eq(runtimeEvents.kind, "trigger"),
-            sql`${runtimeEvents.id} like ${`${scheduleId}:%`}`,
-          ),
-        )
+        .where(eq(runtimeEvents.id, eventId))
         .limit(1);
       return rows[0]?.dispatchedAt != null;
     },
 
-    async expiredEvents(): Promise<PendingEventRow[]> {
-      return (await db
+    async expiredEvents(tx, input): Promise<PendingEventRow[]> {
+      return (await tx
         .select(pendingEventColumns)
         .from(runtimeEvents)
         .where(
           and(
             isNull(runtimeEvents.dispatchedAt),
             lt(runtimeEvents.expiresAt, sql`now()` as unknown as Date),
+            input.after === null
+              ? undefined
+              : sql`${runtimeEvents.id} > ${input.after}`,
           ),
-        )) as PendingEventRow[];
+        )
+        .orderBy(runtimeEvents.id)
+        .limit(input.limit)
+        .for("update", { skipLocked: true })) as PendingEventRow[];
     },
 
-    async deleteEvents(ids): Promise<number> {
+    async deleteEvents(tx, ids): Promise<number> {
       if (ids.length === 0) return 0;
-      const result = (await db
+      const result = (await tx
         .delete(runtimeEvents)
         .where(inArray(runtimeEvents.id, ids))
         .returning({ id: runtimeEvents.id })) as { id: string }[];
