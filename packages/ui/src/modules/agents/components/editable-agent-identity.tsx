@@ -9,7 +9,12 @@ import { cn } from "@/lib/utils";
 import type { AgentView } from "../../../types.js";
 import { useFreshAvatars } from "../../getting-started/hooks/use-unlocked-avatars.js";
 import { useUpdateAgent } from "../api/mutations.js";
-import { AgentAvatar, resolveCharacter } from "./avatar/agent-avatar.js";
+import {
+  AgentAvatar,
+  type AgentAvatarMood,
+  avatarMood,
+  resolveCharacter,
+} from "./avatar/agent-avatar.js";
 import { AvatarPicker } from "./avatar/avatar-picker.js";
 import { NewAvatarDot } from "./avatar/new-avatar-dot.js";
 
@@ -38,6 +43,7 @@ export function EditableAgentIdentity({
       {...display}
       name={name}
       avatar={avatar}
+      mood={avatarMood(undefined, agent)}
       onRename={async (next) => {
         if (next === agent.name) return;
         const keepNameDerivedAvatar = agent.avatar
@@ -69,6 +75,7 @@ interface IdentityDisplay {
 export function EditableIdentity({
   name,
   avatar,
+  mood = "awake",
   onRename,
   onAvatarChange,
   avatarSize,
@@ -77,6 +84,8 @@ export function EditableIdentity({
 }: {
   name: string;
   avatar: string | null | undefined;
+  /** UNIT_BOUNDARY_DESCRIPTION: asleep and grey for a disabled Agent, as everywhere else it is drawn. */
+  mood?: AgentAvatarMood;
   onRename: (name: string) => Promise<void> | void;
   onAvatarChange: (avatar: AvatarCharacter) => void;
 } & IdentityDisplay) {
@@ -118,7 +127,12 @@ export function EditableIdentity({
   return (
     <>
       <AvatarPicker value={current} onChange={onAvatarChange}>
-        <AgentAvatar name={name} avatar={avatar} size={avatarSize} />
+        <AgentAvatar
+          name={name}
+          avatar={avatar}
+          size={avatarSize}
+          mood={mood}
+        />
         {hasNewAvatar && <NewAvatarDot className="-top-1 -right-1" />}
       </AvatarPicker>
       {draft === null ? (

@@ -34,7 +34,7 @@ async function readStatus(
 ): Promise<z.infer<typeof statusSchema>> {
   const res = await fetch(
     `http://${agentServiceAddress(agentId, namespace)}/api/status`,
-    { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) },
+    { redirect: "error", signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) },
   );
   if (!res.ok) throw new Error(`agent service status returned ${res.status}`);
   return statusSchema.parse(await res.json());

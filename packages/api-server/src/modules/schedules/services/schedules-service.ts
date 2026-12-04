@@ -29,6 +29,7 @@ import { composedSubagent } from "../../harness-config/domain/session-pair.js";
 
 const RUN_NOW_REFUSAL: Record<Exclude<RunNowResult, "started">, string> = {
   "onboarding-pending": "the agent has not finished onboarding yet",
+  "agent-disabled": "the agent is disabled. Enable it to run its schedules",
   "spend-limit":
     "the agent reached its spend limit for today. Continue the limit, or wait until midnight UTC",
   "spend-ceiling":

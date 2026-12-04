@@ -38,6 +38,12 @@ const NEVER_REACHED_CODES = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
 const MAYBE_REACHED_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+const REQUEST_HEADER_ALLOWLIST = new Set([
+  "accept",
+  "content-type",
+  "trpc-accept",
+]);
+const RESPONSE_HEADER_ALLOWLIST = new Set(["content-type"]);
 
 function retryableFor(method: string, replayable: boolean) {
   if (method === "GET" || method === "HEAD")
@@ -127,9 +133,11 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
 
     const qs = c.req.url.includes("?") ? "?" + c.req.url.split("?")[1] : "";
     const upstreamUrl = `${upstreamBase(agentId)}/api/trpc${rest}${qs}`;
-    const headers = new Headers(c.req.raw.headers);
-    headers.delete("host");
-    headers.delete("authorization");
+    const headers = new Headers();
+    for (const [name, value] of c.req.raw.headers) {
+      if (REQUEST_HEADER_ALLOWLIST.has(name.toLowerCase()))
+        headers.set(name, value);
+    }
     try {
       const body = await replayableBody(c.req.raw);
       const replayable = !(body instanceof ReadableStream);
@@ -140,6 +148,7 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
             method: c.req.method,
             headers,
             body,
+            redirect: "error",
             // @ts-expect-error -- node fetch supports duplex
             duplex: "half",
           }),
@@ -151,9 +160,14 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
           log: (msg) => getLogger().info({ agentId }, msg),
         },
       );
+      const outHeaders = new Headers();
+      for (const [name, value] of upstream.headers) {
+        if (RESPONSE_HEADER_ALLOWLIST.has(name.toLowerCase()))
+          outHeaders.set(name, value);
+      }
       return new Response(upstream.body, {
         status: upstream.status,
-        headers: upstream.headers,
+        headers: outHeaders,
       });
     } catch (err) {
       getLogger().warn(

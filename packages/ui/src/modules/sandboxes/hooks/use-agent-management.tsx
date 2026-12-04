@@ -1,14 +1,19 @@
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
-import { useDeleteAgent, useLeaveAgent } from "../../agents/api/mutations.js";
+import {
+  useDeleteAgent,
+  useLeaveAgent,
+  useSetAgentDisabled,
+} from "../../agents/api/mutations.js";
 import { useConfirmDeleteAgent } from "../../agents/hooks/use-confirm-delete-agent.js";
 import { useRestartAgent } from "../../agents/hooks/use-restart-agent.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the management tasks of an Agent, each behind
- * the confirmation it has wherever it is offered: restart, delete, and leave
- * for an Agent Editor. The agent's General and People sections, the command
+ * the confirmation it has wherever it is offered: restart, disable and enable,
+ * delete, and leave for an Agent Editor. A disable is confirmed and can be
+ * undone from the toast that reports it; an enable needs no confirmation. The agent's General and People sections, the command
  * palette and the Agent actions menu run the same tasks. Once a delete is
  * confirmed, or a leave has gone through, the Agent's settings modal closes
  * and its chat gives way to Home; anywhere else the person stays where they
@@ -19,11 +24,49 @@ export function useAgentManagement() {
   const confirmDelete = useConfirmDeleteAgent();
   const deleteAgent = useDeleteAgent();
   const leaveAgent = useLeaveAgent();
+  const setAgentDisabled = useSetAgentDisabled();
   const { restart } = useRestartAgent();
 
   return {
     deleting: deleteAgent.isPending,
     leaving: leaveAgent.isPending,
+    togglingDisabled: setAgentDisabled.isPending,
+    disable: async (agent: AgentView) => {
+      if (
+        !(await showConfirm(
+          <>
+            It stops replying and running schedules until you enable it. Its
+            sessions, files and settings are kept, and it moves to{" "}
+            <strong className="font-semibold text-foreground">Disabled</strong>{" "}
+            on Home.
+          </>,
+          `Disable “${agent.name}”?`,
+          { confirmLabel: "Disable" },
+        ))
+      )
+        return;
+      /* UNIT_BOUNDARY_DESCRIPTION: the toast follows the awaited write rather than a per-call callback, because the menu that asked is often gone by then: the row leaves the sidebar, or moves under Disabled on Home. A failed write already shows its own error toast. */
+      const done = await setAgentDisabled
+        .mutateAsync({ id: agent.id, disabled: true })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (!done) return;
+      emitToast({
+        kind: "info",
+        message: `${agent.name} is disabled. Find it under Disabled on Home.`,
+        ttl: 10_000,
+        action: {
+          label: "Undo",
+          onClick: () =>
+            setAgentDisabled.mutate({ id: agent.id, disabled: false }),
+        },
+      });
+    },
+    enable: (agent: AgentView) => {
+      setAgentDisabled.mutate({ id: agent.id, disabled: false });
+    },
     restart: async (agent: AgentView) => {
       if (
         await showConfirm(

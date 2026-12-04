@@ -1230,15 +1230,22 @@
     {
       "idx": 175,
       "version": "7",
-      "when": 1796315959100,
-      "tag": "0175_ui_events",
+      "when": 1796367827506,
+      "tag": "0175_agent_disabled_by",
       "breakpoints": true
     },
     {
       "idx": 176,
       "version": "7",
-      "when": 1796315960892,
-      "tag": "0176_ui_events_views",
+      "when": 1796382650997,
+      "tag": "0176_ui_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 177,
+      "version": "7",
+      "when": 1796382652919,
+      "tag": "0177_ui_events_views",
       "breakpoints": true
     }
   ]

@@ -146,6 +146,7 @@ export const controlAgentSignals = control.table(
     stopRequestToken: text("stop_request_token"),
     stopRequestedAt: timestamp("stop_requested_at", { withTimezone: true }),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    disabledBy: text("disabled_by"),
     rollRev: text("roll_rev").notNull().default(""),
     reclaimedAt: timestamp("reclaimed_at", { withTimezone: true }),
     reclaimedActivityToken: uuid("reclaimed_activity_token"),

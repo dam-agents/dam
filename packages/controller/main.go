@@ -76,10 +76,7 @@ func main() {
 	}
 
 	// UNIT_BOUNDARY_DESCRIPTION: a reconcile spends almost all of its time waiting for this limiter rather than for the API server. Measured on a 80-agent install: each reconcile issues around thirty calls, every one of them answered in single-digit milliseconds and then followed by a wait until the next token — twenty milliseconds apart at fifty a second, which is where a 700 ms reconcile goes. The drift sweep hands the queue every agent at once, so the fleet costs thirty calls times its size, and an agent created during that window waits behind all of it. Raising the ceiling is what shortens that wait: the agent workers all queue for the same tokens, since the limiter is shared, so more workers buy no throughput, and the API server was never the thing saying no.
-	if restCfg.QPS == 0 {
-		restCfg.QPS = 200
-		restCfg.Burst = 400
-	}
+	restCfg.QPS, restCfg.Burst = cfg.KubeQPS, cfg.KubeBurst
 	slog.Info("kube client rate limits", "qps", restCfg.QPS, "burst", restCfg.Burst)
 
 	restCfg.Wrap(telemetry.WrapTransport)
@@ -535,7 +532,7 @@ const maxReconcileRetries = 15
 
 type agentReconcile interface {
 	Reconcile(ctx context.Context, agent *apiv1.Agent) error
-	SetBackoffExceeded(ctx context.Context, name string, attempts int, cause error)
+	SetBackoffExceeded(ctx context.Context, name string, cause error)
 }
 
 func runAgentWorker(ctx context.Context, r agentReconcile, agents cache.GenericNamespaceLister, queue agentQueue) {
@@ -567,7 +564,7 @@ func runAgentWorker(ctx context.Context, r agentReconcile, agents cache.GenericN
 				requeues := queue.NumRequeues(name)
 				telemetry.SetRequeues(rctx, requeues)
 				if requeues >= maxReconcileRetries {
-					r.SetBackoffExceeded(rctx, name, requeues, err)
+					r.SetBackoffExceeded(rctx, name, err)
 					slog.ErrorContext(rctx, "reconcile agent: backoff limit exceeded",
 						"name", name, "requeues", requeues, "error", err)
 					finish(telemetry.OutcomeBackoffExceeded, err)

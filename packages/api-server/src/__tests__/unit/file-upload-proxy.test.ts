@@ -11,6 +11,7 @@ interface Received {
   method: string;
   url: string;
   body: Buffer;
+  headers: IncomingMessage["headers"];
 }
 
 const closers: (() => Promise<void>)[] = [];
@@ -32,6 +33,7 @@ async function runtime(status = 200): Promise<{
         method: req.method ?? "",
         url: req.url ?? "",
         body: Buffer.concat(chunks),
+        headers: req.headers,
       });
       res.writeHead(status, { "content-type": "application/json" });
       res.end(
@@ -109,6 +111,52 @@ describe("raw file upload proxy", () => {
       "/api/files/upload?path=.uploads%2Fs1%2Fa-clip.mp4&overwrite=1",
     );
     expect(new Uint8Array(rt.received[0]!.body)).toEqual(bytes);
+  });
+
+  // TEST_SCENARIO: the caller's browser sends its session cookie and an Authorization header with the upload. Only the content type and length cross to the runtime, so nothing of the caller's session reaches code inside the Agent.
+  it("sends only the content type and length to the runtime", async () => {
+    const rt = await runtime();
+    const res = await proxyApp(rt.port).request(
+      "/api/agents/a1/files/upload?path=a.txt",
+      {
+        method: "PUT",
+        headers: {
+          "content-length": "1",
+          "content-type": "application/octet-stream",
+          cookie: "platform_session=abc",
+          authorization: "Bearer token",
+        },
+        body: new Uint8Array(1),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(rt.received[0]!.headers.cookie).toBeUndefined();
+    expect(rt.received[0]!.headers.authorization).toBeUndefined();
+    expect(rt.received[0]!.headers["content-type"]).toBe(
+      "application/octet-stream",
+    );
+    expect(rt.received[0]!.headers["content-length"]).toBe("1");
+  });
+
+  // TEST_SCENARIO: the runtime answers the upload with a redirect. The caller gets an error instead of a redirect, whatever address the runtime names.
+  it("refuses a redirect from the runtime", async () => {
+    const rt = await runtime();
+    const redirecting = createServer((_req, res) => {
+      res.writeHead(307, { location: "http://elsewhere.test/upload" });
+      res.end();
+    });
+    await new Promise<void>((r) => redirecting.listen(0, "127.0.0.1", r));
+    closers.push(() => {
+      redirecting.closeAllConnections();
+      return new Promise<void>((r) => redirecting.close(() => r()));
+    });
+    const res = await put(
+      proxyApp((redirecting.address() as AddressInfo).port),
+      "path=a.txt",
+      new Uint8Array(1),
+    );
+    expect(res.status).toBe(502);
+    expect(rt.received).toEqual([]);
   });
 
   // TEST_SCENARIO: a file over the cap is refused with the limit in the message before the runtime is called, so nothing of it reaches the agent.

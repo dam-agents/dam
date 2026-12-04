@@ -47,6 +47,7 @@ import {
   READY_REASON_HIBERNATED,
   READY_REASON_OVER_BUDGET,
   READY_REASONS_AWAITING_ROOM,
+  DISABLED_BY_KEY,
   DISABLED_KEY,
   STOP_REQUESTED_KEY,
   VERSION,
@@ -127,6 +128,8 @@ export interface InfraAgent {
   hibernated: boolean;
   stopRequested: boolean;
   disabled: boolean;
+  disabledAt?: string;
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;
@@ -243,6 +246,7 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     ready?.status === "False" && ready.reason === READY_REASON_HIBERNATED;
   const annotations = obj.metadata?.annotations ?? {};
   const kbShareRoots = splitRoots(annotations[ANN_KB_SHARE_ROOTS]);
+  const disabledAt = validDate(annotations[DISABLED_KEY]);
   const lifetimeMs = Number.parseInt(annotations[ANN_LIFETIME_MS] ?? "", 10);
   const kindParse = agentKindSchema.safeParse(annotations[ANN_AGENT_KIND]);
   const hibernatedSince = hibernated
@@ -341,6 +345,11 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     hibernated,
     stopRequested: !!annotations[STOP_REQUESTED_KEY],
     disabled: !!annotations[DISABLED_KEY],
+    ...(annotations[DISABLED_KEY] &&
+      annotations[DISABLED_BY_KEY] && {
+        disabledBy: annotations[DISABLED_BY_KEY],
+      }),
+    ...(disabledAt && { disabledAt: disabledAt.toISOString() }),
     overBudget:
       ready?.status === "False" && ready.reason === READY_REASON_OVER_BUDGET,
     overBudgetMessage:
@@ -439,6 +448,9 @@ export function assembleAgent(
     ),
     error: infra.error,
     stopRequested: infra.stopRequested,
+    disabled: infra.disabled,
+    ...(infra.disabledAt ? { disabledAt: infra.disabledAt } : {}),
+    ...(infra.disabledBy ? { disabledBy: infra.disabledBy } : {}),
     overBudget: infra.overBudget,
     overBudgetMessage: infra.overBudgetMessage,
     startWaitMessage: infra.startWaitMessage,

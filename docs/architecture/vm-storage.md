@@ -1,6 +1,6 @@
 # VM storage
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 Each machine keeps one disk, its **Machine Disk**, on its owner's [VM runner](vm-runner.md), and all of an owner's disks sit on one claim.
 The disk holds the agent's home and the changes the agent made to its image's root, so both survive sleep, restarts and new images.
@@ -67,6 +67,11 @@ The disks are sparse, so together they can promise more than the claim holds.
 A guest would see its own disk as free while the claim under it fills.
 So the runner measures the claim by the blocks its own files take, against those plus what the filesystem still gives it.
 When use climbs, it asks each running guest to give back its share of cache, and stops asking once use is back down.
+
+A block a guest frees becomes a hole in its disk, which frees it in the claim's filesystem.
+The storage under the claim gets it back only through a trim of that filesystem.
+The runner has no right to trim it, and a trim the storage schedules reaches only a mounted claim.
+So the controller trims the claim right before it scales an idle runner to zero ([scale to zero](vm-runner-scale-to-zero.md)).
 
 ### The runner holds each guest to the claim's room
 
