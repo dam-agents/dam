@@ -2279,7 +2279,15 @@ export async function bootstrap() {
         templateDescription: async (id) =>
           (await templatesRepo.readSpec(id))?.spec.description ?? null,
         channelRegistry,
-        unbindSlackChannel: deleteSlackChannelBinding(db),
+        unbindSlackChannel: async (agentId, slackChannelId) => {
+          const bound = await findSlackBindingsByChannelId(db)(slackChannelId);
+          await deleteSlackChannelBinding(db)(agentId, slackChannelId);
+          for (const row of bound)
+            if (row.agentId === agentId)
+              await slackOwnedThreads
+                .forgetChat(agentId, slackChannelId, row.teamId)
+                .catch(() => 0);
+        },
         dmBridges,
         setSlackChannelAmbient: setSlackChannelAmbient(db),
         setSlackChannelHistory: setSlackChannelHistory(db),
