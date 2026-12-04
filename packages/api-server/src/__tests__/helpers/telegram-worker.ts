@@ -46,7 +46,7 @@ export function telegramWorkerHarness(
     channelPair?: ChannelPair;
     artifacts?: StubArtifact[];
     ownerOf?: (agentId: string) => Promise<string | null>;
-    boundAgent?: () => string;
+    boundAgent?: () => string | null;
   } = {},
 ) {
   const pending: TelegramUpdate[] = [];
@@ -140,11 +140,16 @@ export function telegramWorkerHarness(
     state: createMemoryState(),
     agents: () => ({ ensureReady: async () => {} }) as unknown as AgentsService,
     conversations: {
-      findAgentByConversation: async () => ({
-        agentId: opts.boundAgent?.() ?? "agent-1",
-        authorizedBy: "kc|owner-1",
-        ambient: opts.ambient ?? false,
-      }),
+      findAgentByConversation: async () => {
+        const agentId = opts.boundAgent ? opts.boundAgent() : "agent-1";
+        return agentId
+          ? {
+              agentId,
+              authorizedBy: "kc|owner-1",
+              ambient: opts.ambient ?? false,
+            }
+          : null;
+      },
       bind: async () => "bound" as const,
       listByAgent: async () => [],
       listAuthorizedBy: async () => [],
