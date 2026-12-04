@@ -83,6 +83,7 @@ export function createSlackTokenRotation(creds: {
       const res = await fetch(`https://slack.com/api/${method}`, {
         method: "POST",
         signal: AbortSignal.timeout(GRANT_TIMEOUT_MS),
+        redirect: "error",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           ...params,
