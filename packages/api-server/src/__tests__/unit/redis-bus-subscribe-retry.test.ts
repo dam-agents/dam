@@ -21,6 +21,9 @@ const { FakeRedis, instances } = vi.hoisted(() => {
       this.handlers.set(event, fn);
       return this;
     }
+    duplicate() {
+      return new FakeRedis();
+    }
     subscribe(channel: string) {
       this.subscribeCalls.push(channel);
       return this.subscribeImpl(channel);

@@ -127,6 +127,7 @@ export interface InfraAgent {
   ready: boolean;
   hibernated: boolean;
   stopRequested: boolean;
+  pinned: boolean;
   disabled: boolean;
   disabledAt?: string;
   disabledBy?: string;
@@ -283,11 +284,12 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
           : undefined;
   const readySince =
     ready?.status === "True" ? validDate(ready.lastTransitionTime) : undefined;
-  const quietSince =
+  const pinned =
     annotations[ACTIVE_SESSION_KEY] === "true" ||
-    annotations[INVOCATIONS_ACTIVE_KEY] === "true"
-      ? undefined
-      : validDate(annotations[LAST_ACTIVITY_KEY]);
+    annotations[INVOCATIONS_ACTIVE_KEY] === "true";
+  const quietSince = pinned
+    ? undefined
+    : validDate(annotations[LAST_ACTIVITY_KEY]);
   return {
     id,
     name: spec.name,
@@ -344,6 +346,7 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     ready: ready?.status === "True",
     hibernated,
     stopRequested: !!annotations[STOP_REQUESTED_KEY],
+    pinned,
     disabled: !!annotations[DISABLED_KEY],
     ...(annotations[DISABLED_KEY] &&
       annotations[DISABLED_BY_KEY] && {

@@ -21,6 +21,7 @@ export function ownedAgents(
 ): Partial<AgentsService> {
   return {
     ...agents,
+    isOwned: async (id) => (await agents.get?.(id)) !== null,
     listWithAccess: async () => ((await agents.list?.()) ?? []).map(owned),
     getWithAccess: async (id) => {
       const agent = await agents.get?.(id);

@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
 import { useActivitySessions } from "../../home/hooks/use-activity-sessions.js";
+import { sidebarAgentViewEnds } from "../../platform/lib/sidebar-agent-view.js";
 import { useAgentsWithUnreadListedSessions } from "../../sessions/api/queries.js";
 import { useStartSession } from "../../sessions/hooks/use-start-session.js";
 import { useAgentSessionFilters } from "../../sessions/lib/agent-session-filters.js";
@@ -53,7 +54,7 @@ export function SidebarAgents({
   const viewGone =
     sidebarAgent !== null &&
     agentsData !== undefined &&
-    !findAgent(agentsData, sidebarAgent);
+    sidebarAgentViewEnds(sidebarAgent, findAgent(agentsData, sidebarAgent));
   useEffect(() => {
     if (viewGone) setSidebarAgent(null);
   }, [viewGone, setSidebarAgent]);

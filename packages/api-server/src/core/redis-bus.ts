@@ -4,6 +4,7 @@ export type BusListener = (payload: string) => void;
 
 export interface RedisBus {
   publish(channel: string, payload: string): Promise<void>;
+  publishNow(channel: string, payload: string): Promise<void>;
   subscribe(
     channel: string,
     listener: BusListener,
@@ -16,6 +17,13 @@ export interface RedisBusOptions {
   password?: string;
 }
 
+export class NotSentError extends Error {}
+
+const PRE_WRITE_FAILURES = new Set([
+  "Stream isn't writeable and enableOfflineQueue options is false",
+  "Command cannot be queued during a connection handoff because enableOfflineQueue is false",
+]);
+
 export function createRedisBus(
   url: string,
   options: RedisBusOptions = {},
@@ -27,6 +35,11 @@ export function createRedisBus(
   };
   const publisher: RedisClient = new Redis(url, opts);
   const subscriber: RedisClient = new Redis(url, opts);
+  const requests: RedisClient = publisher.duplicate({
+    enableOfflineQueue: false,
+    autoResendUnfulfilledCommands: false,
+    maxRetriesPerRequest: 0,
+  });
 
   const listeners = new Map<string, Set<BusListener>>();
   const attachCallbacks = new Map<string, Set<() => void>>();
@@ -101,6 +114,23 @@ export function createRedisBus(
       }
     },
 
+    async publishNow(channel, payload) {
+      try {
+        await requests.publish(channel, payload);
+      } catch (err) {
+        if (err instanceof Error && PRE_WRITE_FAILURES.has(err.message))
+          throw new NotSentError(err.message);
+        console.warn(
+          "[redis-bus] request-publish-failed",
+          JSON.stringify({
+            channel,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+        throw err;
+      }
+    },
+
     subscribe(channel, listener, onAttached) {
       let set = listeners.get(channel);
       const firstListener = set === undefined;
@@ -143,7 +173,11 @@ export function createRedisBus(
     async close() {
       for (const timer of retryTimers.values()) clearTimeout(timer);
       retryTimers.clear();
-      await Promise.all([publisher.quit(), subscriber.quit()]);
+      await Promise.all([
+        publisher.quit(),
+        subscriber.quit(),
+        requests.quit().catch(() => requests.disconnect()),
+      ]);
     },
   };
 }

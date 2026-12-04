@@ -9,10 +9,12 @@ import { emit, EventType } from "../../events.js";
 
 function fakeRedisBus() {
   const listeners = new Map<string, Set<(payload: string) => void>>();
+  const publish = async (channel: string, payload: string) => {
+    for (const fn of listeners.get(channel) ?? []) fn(payload);
+  };
   const bus: RedisBus = {
-    async publish(channel, payload) {
-      for (const fn of listeners.get(channel) ?? []) fn(payload);
-    },
+    publish,
+    publishNow: publish,
     subscribe(channel, listener, onAttached) {
       const set = listeners.get(channel) ?? new Set();
       set.add(listener);

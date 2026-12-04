@@ -14,7 +14,10 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
@@ -31,6 +34,41 @@ func TestVMBackendStopsTheMachineOnHardStop(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.False(t, node.spec("my-agent").Running)
 	assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")))
+}
+
+// TEST_SCENARIO: a Sleep stops the machine without the credentials a start needs: the leaf Secret is not issuing, and the machine still comes down and the pass settles as hibernated.
+func TestASleepStopsTheMachineWithoutTheLeafSecret(t *testing.T) {
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	ctx := context.Background()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.True(t, node.spec("my-agent").Running)
+
+	require.NoError(t, r.client.CoreV1().Secrets("test-agents").Delete(ctx, EnvoyLeafSecretName("my-agent"), metav1.DeleteOptions{}))
+	agent.Annotations[annStopRequested] = time.Now().UTC().Format(time.RFC3339)
+	reconcileErr := r.Reconcile(ctx, agent)
+	assert.False(t, node.spec("my-agent").Running, "the machine stops although the leaf Secret a start reads is missing")
+	require.NoError(t, reconcileErr)
+}
+
+// TEST_SCENARIO: a Sleep that arrives before the machine's first boot, while the Agent's pull Secret cannot be read, asks the runner for the stop alone: a spec that names an image makes the runner's own plan create the machine, pulling a private image without the auth that could not be read.
+func TestASleepBeforeTheFirstBootSendsABareStop(t *testing.T) {
+	agent := vmAgentCR()
+	agent.Annotations[annStopRequested] = time.Now().UTC().Format(time.RFC3339)
+	agent.Spec.ImagePullSecretRef = "unreadable-pull-secret"
+	r, node, _ := setupVMReconciler(t, agent)
+	r.client.(*fake.Clientset).PrependReactor("get", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.(k8stesting.GetAction).GetName() == "unreadable-pull-secret" {
+			return true, nil, errors.New("the pull Secret cannot be read")
+		}
+		return false, nil, nil
+	})
+
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+	ensures := node.ensures()
+	require.NotEmpty(t, ensures)
+	assert.False(t, ensures[0].Running)
+	assert.Empty(t, ensures[0].Image, "a stop sends no image, so the runner's plan cannot create the machine")
 }
 
 // TEST_SCENARIO: deleting the Agent deletes the machine and its disk on the node — the only place a vm agent's workspace lives.
