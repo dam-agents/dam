@@ -42,6 +42,9 @@ A generation is a key an image declares in its environment, and the runner compa
 The default image names one, and an image the platform builds on it appends its own segment.
 An image changes its key only when a change would break an older root.
 Any other key boots onto an empty upper layer, so what must outlast that belongs under `HOME`.
+The runner names the boot's image in the share, and the disk records the image of the root it holds.
+A boot that cannot read either record stops with the reason on the machine's console.
+It leaves the kept root as it is: a record it cannot read says nothing about the image.
 
 Nothing the platform writes at boot lands in the kept root, since a file written there would hide every later image's copy.
 So the CA bundle is built under `/run`, and the entry that maps the `agent` login to uid 0 is in a layer platform-init builds in memory at every boot.
@@ -117,6 +120,7 @@ A flush is never retried, since a second fsync could report data written that th
 - A boot never seeds a fresh home onto a disk that held one.
 - Nothing from `HOME` is ever run by platform-init.
 - Nothing the platform writes at boot lands in the kept root.
+- A boot that cannot read the image generation record never clears the kept root.
 - Cache eviction deletes only from `HOME`'s `.cache` and `.npm`, and only whole entries.
 - A storage refusal never stops a running machine.
 - A guest write the claim has no room for waits instead of failing as a broken disk.

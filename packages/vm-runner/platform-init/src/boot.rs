@@ -484,24 +484,21 @@ fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: boots the image on the platform's root: an overlay whose lower layer is the image tree the VMM shares, and whose upper and work layers are on the disk. The upper layer is kept while the machine boots the image that wrote it, as the runner names it in the share, and emptied when the image changed or either side names none, so what the image writes outside HOME lasts exactly as long as that image. The VM's own mounts go in before the pivot: /dev, /proc and /sys move over from init.krun, /run is a fresh tmpfs, every share goes to the path it belongs at, and the platform's part of the disk to guest::DISK_PATH. Everything else of the agent rootfs, the whole disk among it, stays with the old root, which is detached. A failure is fatal: the image cannot run as an agent without its root.
+// UNIT_BOUNDARY_DESCRIPTION: boots the image on the platform's root: an overlay whose lower layer is the image tree the VMM shares, and whose upper and work layers are on the disk. The upper layer is kept while the machine boots the image that wrote it, as the runner names it in the share, and emptied when the image changed or either side names none, so what the image writes outside HOME lasts exactly as long as that image. A record that is there but cannot be read stops the boot instead of emptying the root, since it says nothing about the image. The VM's own mounts go in before the pivot: /dev, /proc and /sys move over from init.krun, /run is a fresh tmpfs, every share goes to the path it belongs at, and the platform's part of the disk to guest::DISK_PATH. Everything else of the agent rootfs, the whole disk among it, stays with the old root, which is detached. A failure is fatal: the image cannot run as an agent without its root.
 fn fresh_root(disk: &Path, machine: &vm::Machine) {
     let layers = FreshRoot::on(disk);
-    let booting = image_record(
-        &Path::new(guest::STAGE0_SHARE).join(
-            Path::new(guest::IMAGE_PATH)
-                .strip_prefix(guest::SHARE_PATH)
-                .expect("the image record is in the share"),
-        ),
-    );
-    let recorded = image_record(&layers.image);
-    let fresh = fresh_reason(booting.as_deref(), recorded.as_deref());
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    if let Err(e) = layers.clear(fresh.is_some(), stamp) {
-        fatal!("{e}");
-    }
+    let booting_record = Path::new(guest::STAGE0_SHARE).join(
+        Path::new(guest::IMAGE_PATH)
+            .strip_prefix(guest::SHARE_PATH)
+            .expect("the image record is in the share"),
+    );
+    let (booting, fresh) = match layers.keep_or_clear(&booting_record, stamp) {
+        Ok(verdict) => verdict,
+        Err(e) => fatal!("{e}"),
+    };
     let make = || {
         [&layers.upper, &layers.work, &layers.merged]
             .into_iter()
@@ -840,11 +837,20 @@ fn vm_mounts(root: &Path, disk: &Path, machine: &vm::Machine) -> io::Result<()> 
     })
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one image record, the runner's in the share or the disk's beside the root, as its one line. A record that is missing, unreadable or empty names no image.
-fn image_record(path: &Path) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
+// UNIT_BOUNDARY_DESCRIPTION: one image record, the runner's in the share or the disk's beside the root, as its one line. A record that is absent or empty names no image. One that cannot be read, or holds bytes that are not text, is an error and not an image called nothing: the caller has no proof the image changed, and must not discard a root on no proof.
+fn image_record(path: &Path) -> io::Result<Option<String>> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(io::Error::new(
+                e.kind(),
+                format!("reading the image record at {}: {e}", path.display()),
+            ))
+        }
+    };
     let line = text.trim();
-    (!line.is_empty()).then(|| line.to_string())
+    Ok((!line.is_empty()).then(|| line.to_string()))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: why this boot starts from an empty upper layer, or nothing when it keeps the last one. A root is kept only when the runner names the image of this boot and the disk records that same image for the root. A share that names none is from a runner that does not write the record; a disk that records none is new, from the layout that emptied the root on every boot, or was cut short while its root was cleared. Either way nothing says the root came from this image, so it is not kept.
@@ -900,6 +906,19 @@ impl FreshRoot {
             merged: store.join("merged"),
             store,
         }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: reads both generation records, the runner's from the share and the disk's from beside the kept root, and clears what their verdict discards (fresh_reason), returning that verdict beside the image the runner names. A record that cannot be read fails here, before anything is moved: the kept root and its record are left as they are for a later boot that can read them.
+    fn keep_or_clear(
+        &self,
+        booting: &Path,
+        stamp: u64,
+    ) -> io::Result<(Option<String>, Option<&'static str>)> {
+        let booting = image_record(booting)?;
+        let recorded = image_record(&self.image)?;
+        let fresh = fresh_reason(booting.as_deref(), recorded.as_deref());
+        self.clear(fresh.is_some(), stamp)?;
+        Ok((booting, fresh))
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: empties the work layer, and with `fresh` the kept upper and its image record together, so a boot cut short leaves no record and the next boot is fresh too. Each is renamed aside, which is one step however many files it holds; only a rename that fails deletes in place.
@@ -5564,16 +5583,69 @@ mod tests {
         }
     }
 
-    // TEST_SCENARIO: the records are read as one trimmed line. A missing or empty record names no image, so a share from an older runner reads as unknown rather than as an image called "".
+    // TEST_SCENARIO: the records are read as one trimmed line. A missing or empty record names no image, so a share from an older runner reads as unknown rather than as an image called "". A record that is present but holds no text, or that cannot be read at all, is an error rather than a name.
     #[test]
     fn an_image_record_is_one_line_or_none() {
         let dir = TempDir::new("record");
         let path = dir.path().join("image");
-        assert_eq!(image_record(&path), None);
+        assert_eq!(image_record(&path).unwrap(), None);
         fs::write(&path, "\n").unwrap();
-        assert_eq!(image_record(&path), None);
+        assert_eq!(image_record(&path).unwrap(), None);
         fs::write(&path, "quay.io/x/vm:1\n").unwrap();
-        assert_eq!(image_record(&path).as_deref(), Some("quay.io/x/vm:1"));
+        assert_eq!(
+            image_record(&path).unwrap().as_deref(),
+            Some("quay.io/x/vm:1")
+        );
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(
+            image_record(&path).is_err(),
+            "a record of no text read as none"
+        );
+        assert!(
+            image_record(&path.join("image")).is_err(),
+            "an unreadable record read as none"
+        );
+    }
+
+    // TEST_SCENARIO: a generation record the boot cannot read says nothing about the image, so the kept root of the last boot is not touched: the boot fails naming the record it could not read, leaving the upper layer and its record where the next boot finds them. The first read is a path under a file, which no reader can open; the second is a record that holds bytes of no text.
+    #[test]
+    fn an_unreadable_generation_record_leaves_the_kept_root_alone() {
+        let disk = TempDir::new("unreadable-record");
+        let layers = FreshRoot::on(disk.path());
+        let share = TempDir::new("record-share");
+        let booting = share.path().join("image");
+        fs::write(&booting, b"image-a\n").unwrap();
+        fs::create_dir_all(layers.upper.join("usr/local")).unwrap();
+        fs::write(layers.upper.join("usr/local/tool"), b"x").unwrap();
+        fs::write(&layers.image, b"image-a\n").unwrap();
+
+        let blocker = share.path().join("blocker");
+        fs::write(&blocker, b"x").unwrap();
+        let refused = layers
+            .keep_or_clear(&blocker.join("image"), 1)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("image record"), "{refused}");
+
+        fs::write(&layers.image, [0xff, 0xfe]).unwrap();
+        let refused = layers.keep_or_clear(&booting, 2).unwrap_err().to_string();
+        assert!(refused.contains("image record"), "{refused}");
+
+        assert!(
+            layers.upper.join("usr/local/tool").is_file(),
+            "an unreadable record cleared the kept root"
+        );
+        assert!(layers.image.is_file(), "the record went with the root");
+        assert!(!with_suffix(&layers.kept, ".discarded.1").exists());
+        assert!(!with_suffix(&layers.kept, ".discarded.2").exists());
+
+        fs::write(&layers.image, b"image-a\n").unwrap();
+        assert_eq!(
+            layers.keep_or_clear(&booting, 3).unwrap(),
+            (Some("image-a".to_string()), None),
+            "a readable record of the same image no longer keeps the root"
+        );
+        assert!(layers.upper.join("usr/local/tool").is_file());
     }
 
     // TEST_SCENARIO: the last boot's /tmp is moved aside so the boot starts on an empty one, and the background delete reclaims it and a home cache an earlier boot moved aside by name, without following a link and without touching anything else. An empty folder, or none, is left as it is.
@@ -5640,7 +5712,7 @@ mod tests {
             aside.join("upper/usr/local/tool").is_file(),
             "the old root was deleted on the boot path"
         );
-        assert!(image_record(&aside.join("image")).is_some());
+        assert!(image_record(&aside.join("image")).unwrap().is_some());
 
         purge_discarded(&layers.store, &DISCARDED_LAYERS);
         assert!(!aside.exists());
