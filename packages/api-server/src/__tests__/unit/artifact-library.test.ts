@@ -1,4 +1,15 @@
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
+import type { ApiContext, UserIdentity } from "api-server-api";
+import { appRouter } from "api-server-api/router";
+import { markTermsProven } from "api-server-api/trpc";
+
+import type { ApiVariables } from "../../core/http-context.js";
+import type { ApiServerDeps } from "../../apps/api-server/deps.js";
+import { createApiContextFactory } from "../../apps/api-server/trpc/context.js";
+import type { ArtifactScope } from "../../modules/artifact-library/services/artifact-library-service.js";
+import { createArtifactLibraryRoutes } from "../../modules/artifact-library/library-routes.js";
+import { callerContext } from "../helpers/caller-context.js";
 
 import {
   DEFAULT_CONTENT_TYPE,
@@ -1317,5 +1328,155 @@ describe("library service — an interactive artifact is never public", () => {
       visibility: "public",
       shareUrl: "http://share.localhost/a/slug-a",
     });
+  });
+});
+
+function deepStub(): unknown {
+  const stub: unknown = new Proxy(() => {}, {
+    get: (_target, key) =>
+      key === "then"
+        ? undefined
+        : key === Symbol.toPrimitive
+          ? () => ""
+          : key === Symbol.iterator
+            ? function* () {}
+            : stub,
+    apply: () => stub,
+    construct: () => stub as object,
+  });
+  return stub;
+}
+
+// TEST_SCENARIO: one owner, three Agents, each with an artifact. The tRPC library is the one the production context builds for the caller, so the scope it applies is what is tested. A key bound to Agent A reads A's artifact over tRPC and downloads it over HTTP, and meets B's as not found on both, before a URL is minted; it lists only A's artifacts and cannot read the owner's folders. A key bound to A and B reads both and never C's. A key bound to no Agent reads all three and the folders.
+describe("an API key bound to an Agent reads only that Agent's artifacts", () => {
+  const rows = () => [
+    artifactRow({ id: "art-a", agentId: "agent-a", storageRef: "a.html" }),
+    artifactRow({ id: "art-b", agentId: "agent-b", storageRef: "b.html" }),
+    artifactRow({ id: "art-c", agentId: "agent-c", storageRef: "c.html" }),
+  ];
+
+  async function world(agentIds: string[] | "*") {
+    const { createArtifactLibraryService } =
+      await import("../../modules/artifact-library/services/artifact-library-service.js");
+    const minted: string[] = [];
+    const artifacts = stubArtifacts({
+      createDownloadUrl: (key) => {
+        minted.push(key);
+        return Promise.resolve(`https://store/${key}`);
+      },
+    });
+    const libraryFor = (
+      owner: string,
+      _surface: string,
+      opts?: { scope?: ArtifactScope },
+    ) =>
+      createArtifactLibraryService({
+        ...idleAgentApiDeps(),
+        ...(opts?.scope ? { scope: opts.scope } : {}),
+        surface: "ui",
+        repo: fakeRepo(rows()),
+        owner,
+        shareBaseUrl: "http://share.localhost",
+        artifacts,
+      });
+    const user = {
+      sub: "o1",
+      preferredUsername: "o1",
+      scopes: ["agents:read"],
+      agentIds,
+    } satisfies UserIdentity;
+    const app = new Hono<{ Variables: ApiVariables }>();
+    app.use("*", (c, next) => {
+      c.set("user", user);
+      c.set("surface", "ui");
+      return next();
+    });
+    app.route(
+      "/",
+      createArtifactLibraryRoutes({
+        artifactLibraryFor: libraryFor,
+        artifacts,
+      }),
+    );
+    const contextFor = createApiContextFactory(
+      new Proxy(
+        {},
+        {
+          get: (_target, key) =>
+            key === "artifactLibraryFor" ? libraryFor : deepStub(),
+        },
+      ) as ApiServerDeps,
+    );
+    const ctx = callerContext({
+      user,
+      artifactLibrary: contextFor(user, "ui").artifactLibrary,
+    } as unknown as Partial<ApiContext>);
+    markTermsProven(ctx);
+    return {
+      download: async (id: string) =>
+        (await app.request(`/${id}/download`)).status,
+      trpc: appRouter.createCaller(ctx).artifactLibrary,
+      minted,
+    };
+  }
+
+  it("reads the bound Agent's artifact and not the other's", async () => {
+    const w = await world(["agent-a"]);
+    expect(await w.download("art-a")).toBe(200);
+    expect(await w.download("art-b")).toBe(404);
+    expect(w.minted).toEqual(["a.html"]);
+
+    await expect(w.trpc.get({ id: "art-a" })).resolves.toMatchObject({
+      id: "art-a",
+    });
+    await expect(w.trpc.get({ id: "art-b" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(w.trpc.getContent({ id: "art-b" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(w.trpc.listVersions({ id: "art-b" })).rejects.toThrow(
+      /not found/,
+    );
+    expect((await w.trpc.list()).map((a) => a.id)).toEqual(["art-a"]);
+    await expect(w.trpc.listFolders()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(w.trpc.folderShareUrl({ id: "f1" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("lets a key bound to two Agents read both, never a third, and no folders", async () => {
+    const w = await world(["agent-a", "agent-b"]);
+    expect(await w.download("art-b")).toBe(200);
+    expect(await w.download("art-c")).toBe(404);
+    expect(w.minted).toEqual(["b.html"]);
+    expect((await w.trpc.list()).map((a) => a.id).sort()).toEqual([
+      "art-a",
+      "art-b",
+    ]);
+    await expect(w.trpc.get({ id: "art-c" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(w.trpc.listFolders()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("lets a key bound to no Agent read all three", async () => {
+    const w = await world("*");
+    expect(await w.download("art-a")).toBe(200);
+    expect(await w.download("art-b")).toBe(200);
+    expect(w.minted).toEqual(["a.html", "b.html"]);
+    await expect(w.trpc.get({ id: "art-b" })).resolves.toMatchObject({
+      id: "art-b",
+    });
+    expect((await w.trpc.list()).map((a) => a.id).sort()).toEqual([
+      "art-a",
+      "art-b",
+      "art-c",
+    ]);
+    await expect(w.trpc.listFolders()).resolves.toEqual([]);
   });
 });
