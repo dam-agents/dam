@@ -90,6 +90,16 @@ export function heldReview(
     : { page, kit: loaded.data };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what a kit page shows: the skeleton while its load or this mount's refetch is pending, the error only when the load failed or settled with no view, the held view otherwise. */
+export function kitPageState(
+  reviewed: StarterKitView | undefined,
+  query: { isPending: boolean; isFetching: boolean; isError: boolean },
+): "skeleton" | "error" | "ready" {
+  if (query.isError) return "error";
+  if (reviewed !== undefined) return "ready";
+  return query.isPending || query.isFetching ? "skeleton" : "error";
+}
+
 export function buildStarterKitApplyInput(
   kit: Pick<
     StarterKitView,

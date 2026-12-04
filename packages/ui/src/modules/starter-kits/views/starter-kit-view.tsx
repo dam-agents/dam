@@ -62,6 +62,7 @@ import {
   describeAccepts,
   heldReview,
   isStarterKitSetupComplete,
+  kitPageState,
   preselectedGrants,
   shortKitVersion,
   startupItemCommandLine,
@@ -182,6 +183,7 @@ export function StarterKitDetailView() {
   const held = useRef<{ page: string; kit: StarterKitView } | null>(null);
   held.current = heldReview(held.current, `${catalog}/${kitId}`, kit);
   const reviewed = held.current?.kit;
+  const pageState = kitPageState(reviewed, kit);
   const setView = useStore((s) => s.setView);
   const setKitBrowserOpen = useStore((s) => s.setKitBrowserOpen);
   const close = () => setView("home");
@@ -190,7 +192,7 @@ export function StarterKitDetailView() {
     setKitBrowserOpen(true);
   };
 
-  if (!kit.isPending && (kit.isError || reviewed === undefined)) {
+  if (pageState === "error") {
     return (
       <KitLoadErrorModal
         linkReason={

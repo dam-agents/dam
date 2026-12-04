@@ -11,6 +11,7 @@ import {
   heldReview,
   isProviderRequirement,
   isStarterKitSetupComplete,
+  kitPageState,
   kitScheduleCadence,
   ownedMatches,
   preselectedGrants,
@@ -174,6 +175,37 @@ describe("heldReview", () => {
       buildStarterKitApplyInput(held!.kit, complete, owned, templates)
         .reviewedDigest,
     ).toBe("e".repeat(64));
+  });
+});
+
+describe("kitPageState", () => {
+  const view = kit as StarterKitView;
+  const q = (isPending: boolean, isFetching: boolean, isError: boolean) => ({
+    isPending,
+    isFetching,
+    isError,
+  });
+
+  test("a cached view whose mount refetch is pending shows the skeleton, not the error", () => {
+    expect(kitPageState(undefined, q(false, true, false))).toBe("skeleton");
+  });
+
+  test("the first load shows the skeleton", () => {
+    expect(kitPageState(undefined, q(true, true, false))).toBe("skeleton");
+  });
+
+  test("a failed refetch shows the error", () => {
+    expect(kitPageState(undefined, q(false, false, true))).toBe("error");
+    expect(kitPageState(view, q(false, false, true))).toBe("error");
+  });
+
+  test("a settled load with no view shows the error", () => {
+    expect(kitPageState(undefined, q(false, false, false))).toBe("error");
+  });
+
+  test("a held view shows the page", () => {
+    expect(kitPageState(view, q(false, false, false))).toBe("ready");
+    expect(kitPageState(view, q(false, true, false))).toBe("ready");
   });
 });
 
