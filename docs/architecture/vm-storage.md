@@ -1,6 +1,6 @@
 # VM storage
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 Each machine keeps one disk, its **Machine Disk**, on its owner's [VM runner](vm-runner.md), and all of an owner's disks sit on one claim.
 The disk holds the agent's home and the changes the agent made to its image's root, so both survive sleep, restarts and new images.
@@ -72,6 +72,14 @@ A block a guest frees becomes a hole in its disk, which frees it in the claim's 
 The storage under the claim gets it back only through a trim of that filesystem.
 The runner has no right to trim it, and a trim the storage schedules reaches only a mounted claim.
 So the controller trims the claim right before it scales an idle runner to zero ([scale to zero](vm-runner-scale-to-zero.md)).
+
+### Restoring a claim
+
+The claim holds smolvm's database, which records every machine, beside the machines' directories and disks.
+The runner treats a machine directory that no database record owns as left over from a delete.
+It deletes that directory, disk and home included, when it next creates a machine under that name, so a new Agent never boots on a deleted one's home.
+So a claim is restored whole, with the database and the disks from the same copy.
+A machine directory restored without its database record is deleted when the runner next creates a machine under that name.
 
 ### The runner holds each guest to the claim's room
 
