@@ -10,12 +10,20 @@ import {
 import type { SlackEmailUser } from "../../modules/channels/infrastructure/slack-gateway.js";
 import type { SlackWorker } from "../../modules/channels/infrastructure/slack.js";
 
-function fakeBus(): RedisBus {
+function fakeBus(hold?: string): RedisBus & { release: () => void } {
   const listeners = new Map<string, Set<BusListener>>();
+  const held: Array<() => void> = [];
   return {
     async publish(channel, payload) {
       await Promise.resolve();
-      for (const fn of listeners.get(channel) ?? []) fn(payload);
+      const deliver = () => {
+        for (const fn of listeners.get(channel) ?? []) fn(payload);
+      };
+      if (channel === hold) held.push(deliver);
+      else deliver();
+    },
+    release() {
+      for (const deliver of held.splice(0)) deliver();
     },
     subscribe(channel, listener) {
       let set = listeners.get(channel);
@@ -450,6 +458,44 @@ describe("channel outbound across replicas", () => {
       await follower.postMessage("agent-1", ChannelType.Slack, "hi"),
     ).toEqual({ error: expect.stringMatching(/timed out/) });
 
+    await follower.stopAll();
+  });
+
+  /**
+   * TEST_SCENARIO: Redis can hand a request over after the caller gave up on
+   * it. The leader must not start it then: a post the agent already reported as
+   * failed must not reach Slack minutes later.
+   */
+  it("does not start a request that arrives after its deadline", async () => {
+    const bus = fakeBus("rpc:channels");
+    const leaderWorker = fakeSlackWorker();
+    const rpc = () =>
+      createBusRpc<ChannelRpcRequest, unknown>({
+        bus,
+        service: "channels",
+        timeoutMs: 20,
+      });
+    const leader = createChannelManager({
+      slackWorker: leaderWorker,
+      rpc: rpc(),
+      isLeader: () => true,
+    });
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: rpc(),
+      isLeader: () => false,
+    });
+    await leader.bootstrap(new Map());
+
+    expect(
+      await follower.postMessage("agent-1", ChannelType.Slack, "hi"),
+    ).toEqual({ error: expect.stringMatching(/timed out/) });
+
+    bus.release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(leaderWorker.postMessage).not.toHaveBeenCalled();
+
+    await leader.stopAll();
     await follower.stopAll();
   });
 

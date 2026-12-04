@@ -22,7 +22,10 @@ export function createRedisBus(
     maxRetriesPerRequest: null,
     password: options.password,
   };
-  const publisher: RedisClient = new Redis(url, opts);
+  const publisher: RedisClient = new Redis(url, {
+    ...opts,
+    enableOfflineQueue: false,
+  });
   const subscriber: RedisClient = new Redis(url, opts);
 
   const listeners = new Map<string, Set<BusListener>>();
@@ -116,7 +119,10 @@ export function createRedisBus(
     async close() {
       for (const timer of retryTimers.values()) clearTimeout(timer);
       retryTimers.clear();
-      await Promise.all([publisher.quit(), subscriber.quit()]);
+      await Promise.all([
+        publisher.quit().catch(() => publisher.disconnect()),
+        subscriber.quit(),
+      ]);
     },
   };
 }

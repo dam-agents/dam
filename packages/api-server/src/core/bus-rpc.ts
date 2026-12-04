@@ -8,7 +8,12 @@ export interface BusRpc<Req, Res> {
   close(): void;
 }
 
-type Envelope<T> = { id: string; replyTo: string; body: T };
+type Envelope<T> = {
+  id: string;
+  replyTo: string;
+  body: T;
+  expiresAt?: number;
+};
 type Reply<T> =
   { id: string; ok: true; body: T } | { id: string; ok: false; error: string };
 
@@ -16,6 +21,7 @@ const envelopeSchema = z.object({
   id: z.string(),
   replyTo: z.string(),
   body: z.unknown(),
+  expiresAt: z.number().optional(),
 });
 const replySchema = z.union([
   z.object({ id: z.string(), ok: z.literal(true), body: z.unknown() }),
@@ -75,6 +81,7 @@ export function createBusRpc<Req, Res>(opts: {
             id,
             replyTo: replyChannel,
             body: request,
+            expiresAt: Date.now() + timeoutMs,
           } satisfies Envelope<Req>),
         );
       });
@@ -88,10 +95,20 @@ export function createBusRpc<Req, Res>(opts: {
           const body = opts.requestSchema
             ? opts.requestSchema.parse(parsed.body)
             : (parsed.body as Req);
-          envelope = { id: parsed.id, replyTo: parsed.replyTo, body };
+          envelope = {
+            id: parsed.id,
+            replyTo: parsed.replyTo,
+            body,
+            expiresAt: parsed.expiresAt,
+          };
         } catch {
           return;
         }
+        if (
+          envelope.expiresAt !== undefined &&
+          Date.now() >= envelope.expiresAt
+        )
+          return;
         void (async () => {
           if (opts.claim) {
             let won = false;
