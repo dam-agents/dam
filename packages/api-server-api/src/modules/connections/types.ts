@@ -520,6 +520,9 @@ export interface ConnectionsService {
     opts?: { returnTo?: string; popup?: boolean },
   ): Promise<{ authUrl: string }>;
 
+  /** UNIT_BOUNDARY_DESCRIPTION: finishes the sign-in this person started, and only theirs. The ticket names the flow the provider just answered, and only the browser the provider returned to holds it; the caller's own credential must be the account that started the flow, so a link handed to someone else writes nothing. Single use. */
+  finishOAuth(ticket: string): Promise<{ connectionId: string }>;
+
   update(
     id: string,
     credential: ConnectionCredentialUpdate,

@@ -46,12 +46,16 @@ export interface OAuthFlowService {
   completeOAuth(
     state: string,
     code: string,
+  ): Promise<{ ticket: string; connectionId: string }>;
+  finishOAuth(
+    ticket: string,
   ): Promise<{ connectionId: string; ownerId: string }>;
 }
 
 export interface OAuthFlowPendingCtx {
   connectionId: string;
   ownerId: string;
+  host?: string;
   accessTokenRef: SecretRef;
   refreshTokenRef?: SecretRef;
   returnTo?: string;
@@ -118,6 +122,7 @@ export function createOAuthFlowService(deps: {
         ctx: {
           connectionId,
           ownerId: deps.ownerId,
+          host: conn.auth.host,
           accessTokenRef: conn.auth.accessTokenRef,
           ...(conn.auth.refreshTokenRef
             ? { refreshTokenRef: conn.auth.refreshTokenRef }
@@ -130,22 +135,58 @@ export function createOAuthFlowService(deps: {
     },
 
     async completeOAuth(state, code) {
-      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(state);
-      if (!pending) throw new Error("invalid or expired OAuth state");
+      const parked = await deps.engine.peek<OAuthFlowPendingCtx>(state);
+      const ticket = await deps.engine.park(state, code);
+      if (!ticket || !parked) throw new Error("invalid or expired OAuth state");
+      return { ticket, connectionId: parked.ctx.connectionId };
+    },
 
+    async finishOAuth(ticket) {
+      const parked = await deps.engine.peek<OAuthFlowPendingCtx>(ticket);
+      if (!parked?.code)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This sign-in has expired or was already finished.",
+        });
+      if (parked.ctx.ownerId !== deps.ownerId)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This sign-in was started by another account.",
+        });
+      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(ticket);
+      if (!pending?.code)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This sign-in has expired or was already finished.",
+        });
+      const code = pending.code;
       const conn = await deps.repo.get(
         pending.ctx.connectionId,
         pending.ctx.ownerId,
       );
       if (!conn) {
-        throw new Error(`connection ${pending.ctx.connectionId} not found`);
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "That connection no longer exists.",
+        });
       }
       if (conn.auth.kind !== "oauth") {
-        throw new Error(
-          `connection ${conn.id} auth kind is ${conn.auth.kind}; not OAuth`,
-        );
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "That connection is not an OAuth sign-in.",
+        });
       }
-
+      if (
+        pending.ctx.host !== undefined &&
+        conn.auth.host !== undefined &&
+        pending.ctx.host !== conn.auth.host
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This sign-in was started on another host of this connection.",
+        });
+      }
       const clientSecret = await resolveOAuthClientSecret({
         ...deps,
         conn,
@@ -170,7 +211,21 @@ export function createOAuthFlowService(deps: {
 
       await deps.connectionLock(connectionRefreshLockKey(conn.id), async () => {
         const fresh = await deps.repo.get(conn.id, pending.ctx.ownerId);
-        if (!fresh || fresh.auth.kind !== "oauth") return;
+        if (!fresh || fresh.auth.kind !== "oauth")
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "That connection changed while the sign-in finished.",
+          });
+        if (
+          pending.ctx.host !== undefined &&
+          fresh.auth.host !== undefined &&
+          pending.ctx.host !== fresh.auth.host
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "That connection moved to another host while the sign-in finished.",
+          });
 
         const fields: Record<string, string> = {
           access_token: tokens.accessToken,
