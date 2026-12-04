@@ -286,7 +286,9 @@ describe("custom MCP OAuth client", () => {
         throw new Error("MCP unavailable");
       });
       stubSetupFetch(afterStart);
-      await flow.completeOAuth(started.searchParams.get("state")!, "code");
+      const startedState = started.searchParams.get("state")!;
+      const { ticket } = await flow.completeOAuth(startedState, "code");
+      await flow.finishOAuth(ticket);
       expect(conn.auth).toMatchObject({
         scopes: ["openid", "service_account"],
       });

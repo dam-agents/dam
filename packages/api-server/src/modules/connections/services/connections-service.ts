@@ -2965,6 +2965,11 @@ export function createConnectionsService(deps: {
       return deps.oauthFlow.startOAuth(connectionId, opts);
     },
 
+    async finishOAuth(ticket: string): Promise<{ connectionId: string }> {
+      const finished = await deps.oauthFlow.finishOAuth(ticket);
+      return { connectionId: finished.connectionId };
+    },
+
     async update(
       id: string,
       credential: ConnectionCredentialUpdate,
