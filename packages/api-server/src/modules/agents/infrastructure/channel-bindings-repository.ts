@@ -1,5 +1,5 @@
 import type { Db } from "db";
-import { channels, eq, and, inArray, sql } from "db";
+import { channels, eq, and, sql } from "db";
 import {
   ChannelType,
   type ChannelConfig,
@@ -126,16 +126,6 @@ export function deleteChannelByType(db: Db, owner: string) {
           eq(channels.type, type),
         ),
       );
-  };
-}
-
-export function deleteChannelsByAgentIds(db: Db, owner: string) {
-  return async (agentIds: string[]): Promise<void> => {
-    if (agentIds.length === 0) return;
-    const condition = owner
-      ? and(inArray(channels.agentId, agentIds), eq(channels.owner, owner))
-      : inArray(channels.agentId, agentIds);
-    await db.delete(channels).where(condition);
   };
 }
 
