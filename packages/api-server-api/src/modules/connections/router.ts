@@ -3,14 +3,14 @@ import type { ApiContext } from "../../context.js";
 import { t } from "../../trpc.js";
 import { hiddenHarnessesFor } from "../features/modes.js";
 import {
-  agentPermission,
+  onAgent,
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
   manageCredentialsProcedure,
   readBoundAgentProcedure,
   readCredentialsProcedure,
-  requireWildcardBinding,
+  readOwnerCredentialsProcedure,
   signedInProcedure,
 } from "../../auth-procedures.js";
 import {
@@ -59,29 +59,27 @@ export const connectionsRouter = t.router({
     ctx.connections.listAndReconcileConnections(),
   ),
 
-  catalog: readCredentialsProcedure
-    .use(requireWildcardBinding)
-    .query(async ({ ctx }) => {
-      const catalog = await ctx.connections.modelCatalog();
-      const hidden = hiddenHarnessesFor(await ctx.features.flags());
-      return {
-        ...catalog,
-        harnesses: catalog.harnesses.filter((h) => !hidden.has(h.name)),
-      };
-    }),
+  catalog: readOwnerCredentialsProcedure.query(async ({ ctx }) => {
+    const catalog = await ctx.connections.modelCatalog();
+    const hidden = hiddenHarnessesFor(await ctx.features.flags());
+    return {
+      ...catalog,
+      harnesses: catalog.harnesses.filter((h) => !hidden.has(h.name)),
+    };
+  }),
 
   /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. Only an unrestricted principal sees the unattached ones; an Agent Editor's and a bound key's context is bound to the agent, so they see its grants alone. */
-  agentCatalog: readBoundAgentProcedure
-    .input(connectionAgentCatalogInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.connections.modelCatalog(
-        input.unattached && ctx.user.agentIds === "*"
-          ? undefined
-          : input.agentId,
-      );
-    }),
+  agentCatalog: onAgent(
+    readBoundAgentProcedure,
+    "view",
+    connectionAgentCatalogInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).query(({ ctx, input }) => {
+    checkAgentBinding(ctx, input.agentId);
+    return ctx.connections.modelCatalog(
+      input.unattached && ctx.user.agentIds === "*" ? undefined : input.agentId,
+    );
+  }),
 
   /* UNIT_BOUNDARY_DESCRIPTION: the person's own create of the Connection that drives this install, one per owner: the api-server mints its key, and answers with the Connection they already hold if there is one. */
   createDam: manageCredentialsProcedure.mutation(({ ctx }) =>
@@ -205,40 +203,48 @@ export const connectionsRouter = t.router({
     .input(secretRequestIdInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.cancel(input.requestId)),
 
-  getAgentConnections: readBoundAgentProcedure
-    .input(connectionGetAgentConnectionsInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.connections.getAgentConnections(input.agentId);
-    }),
+  getAgentConnections: onAgent(
+    readBoundAgentProcedure,
+    "view",
+    connectionGetAgentConnectionsInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).query(({ ctx, input }) => {
+    checkAgentBinding(ctx, input.agentId);
+    return ctx.connections.getAgentConnections(input.agentId);
+  }),
 
-  setAgentConnections: manageAgentsProcedure
-    .input(connectionSetAgentConnectionsInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      await refuseOnEnvironment(ctx, input.agentId);
-      return ctx.connections.setAgentConnections(
-        input.agentId,
-        input.connectionIds,
-      );
-    }),
+  setAgentConnections: onAgent(
+    manageAgentsProcedure,
+    "connections",
+    connectionSetAgentConnectionsInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).mutation(async ({ ctx, input }) => {
+    await refuseOnEnvironment(ctx, input.agentId);
+    return ctx.connections.setAgentConnections(
+      input.agentId,
+      input.connectionIds,
+    );
+  }),
 
-  updateAgentConnections: manageAgentsProcedure
-    .input(connectionUpdateAgentConnectionsInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      await refuseOnEnvironment(ctx, input.agentId);
-      return ctx.connections.updateAgentConnections(input.agentId, {
-        grant: input.grant,
-        revoke: input.revoke,
-      });
-    }),
+  updateAgentConnections: onAgent(
+    manageAgentsProcedure,
+    "connections",
+    connectionUpdateAgentConnectionsInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).mutation(async ({ ctx, input }) => {
+    await refuseOnEnvironment(ctx, input.agentId);
+    return ctx.connections.updateAgentConnections(input.agentId, {
+      grant: input.grant,
+      revoke: input.revoke,
+    });
+  }),
 
-  setPreferredConnection: manageAgentsProcedure
-    .input(connectionSetPreferredConnectionInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) =>
-      ctx.connections.setPreferredConnection(input.agentId, input.connectionId),
-    ),
+  setPreferredConnection: onAgent(
+    manageAgentsProcedure,
+    "connections",
+    connectionSetPreferredConnectionInputSchema,
+    (input) => agentTarget(input.agentId),
+  ).mutation(({ ctx, input }) =>
+    ctx.connections.setPreferredConnection(input.agentId, input.connectionId),
+  ),
 });

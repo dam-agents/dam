@@ -5,6 +5,7 @@ import { storageFullSchema } from "./modules/budgets/schemas.js";
 import type { BudgetStorageFull } from "./modules/budgets/types.js";
 import { scanFailureSchema } from "./modules/skills/schemas.js";
 import { PRE_TERMS_PROCEDURES } from "./modules/terms/types.js";
+import type { ProcedureMeta } from "./procedure-rule.js";
 import { withTrpcTelemetry } from "./trpc-telemetry.js";
 
 function extractScanFailure(cause: unknown): unknown {
@@ -67,25 +68,28 @@ const REDACTED_MESSAGES: Partial<Record<TRPCError["code"], string>> = {
   UNSUPPORTED_MEDIA_TYPE: "unsupported content-type",
 };
 
-const tBase = initTRPC.context<ApiContext>().create({
-  errorFormatter: ({ shape, error }) => {
-    const scanFailure = extractScanFailure(error.cause);
-    const storageFull = extractStorageFull(error.cause);
-    return {
-      ...shape,
-      message: REDACTED_MESSAGES[error.code] ?? shape.message,
-      data: {
-        ...shape.data,
-        stack: undefined,
-        ...(scanFailure ? { scanFailure } : {}),
-        ...(storageFull ? { storageFull } : {}),
-        ...(isTermsStaleCause(error.cause)
-          ? { termsStale: true as const }
-          : {}),
-      },
-    };
-  },
-});
+const tBase = initTRPC
+  .context<ApiContext>()
+  .meta<ProcedureMeta>()
+  .create({
+    errorFormatter: ({ shape, error }) => {
+      const scanFailure = extractScanFailure(error.cause);
+      const storageFull = extractStorageFull(error.cause);
+      return {
+        ...shape,
+        message: REDACTED_MESSAGES[error.code] ?? shape.message,
+        data: {
+          ...shape.data,
+          stack: undefined,
+          ...(scanFailure ? { scanFailure } : {}),
+          ...(storageFull ? { storageFull } : {}),
+          ...(isTermsStaleCause(error.cause)
+            ? { termsStale: true as const }
+            : {}),
+        },
+      };
+    },
+  });
 
 const termsProven = new WeakSet<ApiContext>();
 

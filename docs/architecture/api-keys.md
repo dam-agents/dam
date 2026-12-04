@@ -39,11 +39,14 @@ No person states entries: what an Agent's key may do follows its grant.
 
 ### Gates
 
-Every procedure of the API sits behind a gate that names the area and action it needs.
-Some gates also need the reach to be every Agent.
+Every procedure of the API declares its rule: the gate it sits behind, and whether it acts on one Agent.
+A gate names the area and action it needs, and some gates also need the reach to be every Agent.
 The gate refuses a caller with no entry that covers the need.
 Otherwise the procedure runs bound to the reach of the covering entries.
 Code behind the gate reads that binding and nothing else, so one call never mixes the reach of two actions.
+A procedure that acts on one Agent names it in its input, or names a record of it, such as a schedule.
+One check, made before the procedure runs, refuses a caller whose reach does not hold that Agent.
+A test fails when a procedure declares no rule or enforces another gate than it declares, and a file in the tests lists every rule.
 The relays to an Agent ask whether the key operates that Agent: its live sockets, its runtime relay and its file routes.
 A part of the API that names no area and action sees only the Agents that every entry of the key reaches.
 

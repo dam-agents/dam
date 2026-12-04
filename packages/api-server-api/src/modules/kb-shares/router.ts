@@ -4,7 +4,6 @@ import {
   checkAgentBinding,
   readBoundAgentProcedure,
   readOwnerProcedure,
-  requireWildcardBinding,
 } from "../../auth-procedures.js";
 import {
   kbShareAgentInputSchema,
@@ -22,9 +21,7 @@ export const kbSharesRouter = t.router({
       return ctx.kbShares.status(input.agentId);
     }),
 
-  list: readOwnerProcedure
-    .use(requireWildcardBinding)
-    .query(({ ctx }) => ctx.kbShares.list()),
+  list: readOwnerProcedure.query(({ ctx }) => ctx.kbShares.list()),
 
   defaults: readBoundAgentProcedure
     .input(kbShareAgentInputSchema)

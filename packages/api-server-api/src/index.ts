@@ -1410,3 +1410,10 @@ export {
   environmentNameSchema,
   environmentReadyPathSchema,
 } from "./modules/environments/schemas.js";
+export {
+  gateLabel,
+  ruleLabel,
+  type ProcedureGate,
+  type ProcedureMeta,
+  type ProcedureRule,
+} from "./procedure-rule.js";
