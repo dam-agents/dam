@@ -138,7 +138,7 @@ The api-server never touches the machine's disk.
 - The api-server is the only writer of an Agent's definition; the controller writes only what it observes.
 - Whether an Agent runs is derived from its activity and never stored.
 - `Ready` is the one answer to whether an Agent can be called.
-- The idle checker hibernates only when the activity signals and agent-runtime both say idle; missing data keeps an Agent running.
+- The idle checker hibernates only when the activity signals and agent-runtime both say idle, the signals re-read under the owner's lock before the stop; missing data keeps an Agent running.
 - An Agent is published hibernated only after its runner confirmed the machine stopped.
 - A channel reaches an Agent only through the ACP relay, never the management endpoints.
 - An image pull credential never enters the machine.
