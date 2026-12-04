@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import {
+  AGENT_SCOPES,
   TELEMETRY_EXPORT_MAX_ROWS,
   telemetryExportQuerySchema,
   type UserIdentity,
@@ -47,6 +48,15 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
   const routes = new Hono<AppEnv>();
 
   routes.get("/api/telemetry/export", async (c) => {
+    const user = c.get("user");
+    if (!AGENT_SCOPES.some((scope) => user.scopes.includes(scope)))
+      return c.json(
+        {
+          error: "forbidden",
+          message: `Requires one of: ${AGENT_SCOPES.join(", ")}`,
+        },
+        403,
+      );
     const reader = deps.reader;
     if (!reader) {
       return c.json({ error: TELEMETRY_DISABLED_REASON }, 412);
@@ -63,7 +73,7 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
       return c.json({ error: "invalid export query" }, 400);
     }
     const query = parsed.data;
-    const ids = await ownedIds(deps, c.get("user"), query.agentId);
+    const ids = await ownedIds(deps, user, query.agentId);
 
     const stampFor = new Date().toISOString().slice(0, 10);
     const scopeFor = query.agentId ?? "all-agents";
