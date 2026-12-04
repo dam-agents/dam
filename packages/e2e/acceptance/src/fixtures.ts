@@ -732,7 +732,7 @@ export const test = base.extend<
             .toBe(1);
           world.held.set(agent, { approvalId, url, results });
         }
-        // UNIT_BOUNDARY_DESCRIPTION: a request that joins a waiting approval files nothing of its own, so the time it takes to reach the gateway is waited out rather than seen.
+        // UNIT_BOUNDARY_DESCRIPTION: a request that joins a waiting approval files nothing of its own, so the time it takes to reach the gateway is waited out rather than seen. Ceiling: a second request that takes longer than this to arrive would find the rule an allow always wrote, so that example could pass with one waiter; the upgrade is a waiter count on the approval that the spec can read.
         if (times > 1)
           await new Promise((resolve) => setTimeout(resolve, 5_000));
         world.undo.push(async () => {

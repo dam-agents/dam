@@ -82,8 +82,23 @@ When(
 
 When(
   "{word} always allows that request",
-  async ({ driver, person, world }, persona: Persona) =>
-    driver.egress.answer(await person(persona), heldAgent(world), "always"),
+  async ({ driver, person, world }, persona: Persona) => {
+    const owner = await person(persona);
+    const agentId = world.agent(heldAgent(world)).id;
+    const known = new Set(
+      (await owner.api.egressRules.listForAgent.query({ agentId })).map(
+        (r) => r.id,
+      ),
+    );
+    world.undo.push(async () => {
+      for (const r of await owner.api.egressRules.listForAgent.query({
+        agentId,
+      }))
+        if (!known.has(r.id))
+          await owner.api.egressRules.revoke.mutate({ id: r.id });
+    });
+    await driver.egress.answer(owner, heldAgent(world), "always");
+  },
 );
 
 When(
