@@ -661,6 +661,105 @@ func TestPostgresUnchangedStatusWritesNothing(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: A status write rewrites only the conditions whose observation
+// TEST_SCENARIO: changed. Every condition row it rewrites fires the change feed
+// TEST_SCENARIO: and advances the status version, so a write that rewrote all of
+// TEST_SCENARIO: them told the api-server five conditions had moved when one had,
+// TEST_SCENARIO: and queued the Agent for five reconciles of the same rows.
+func TestPostgresStatusWriteRewritesOnlyChangedConditions(t *testing.T) {
+	ownerURL, controllerURL := postgresURLs(t)
+	owner, err := pgxpool.New(context.Background(), ownerURL)
+	if err != nil {
+		t.Fatalf("connecting as the owner: %v", err)
+	}
+	t.Cleanup(func() { owner.Close() })
+	seedAgent(t, owner)
+	t.Cleanup(func() { cleanup(t, owner) })
+	s, _ := openAs(t, controllerURL)
+	ctx := context.Background()
+
+	observe := func(status *apiv1.AgentStatus, restarts int32, ready metav1.ConditionStatus, readyReason string) {
+		status.AgentPodRestarts = restarts
+		for _, c := range []struct {
+			condType string
+			value    metav1.ConditionStatus
+			reason   string
+		}{
+			{apiv1.ConditionAgentPodReady, metav1.ConditionTrue, "PodRunning"},
+			{apiv1.ConditionGatewayPodReady, metav1.ConditionFalse, "Hibernated"},
+			{apiv1.ConditionReady, ready, readyReason},
+			{"NestedVirtualization", metav1.ConditionTrue, "Enabled"},
+			{apiv1.ConditionReconciled, metav1.ConditionTrue, "Reconciled"},
+		} {
+			apimeta.SetStatusCondition(&status.Conditions, metav1.Condition{
+				Type: c.condType, Status: c.value, Reason: c.reason, ObservedGeneration: 7,
+			})
+		}
+	}
+	if err := s.UpdateStatus(ctx, testAgent, func(status *apiv1.AgentStatus) {
+		observe(status, 2, metav1.ConditionTrue, "PodsReady")
+	}); err != nil {
+		t.Fatalf("writing the observed status: %v", err)
+	}
+
+	xmin := func() map[string]string {
+		t.Helper()
+		rows, err := owner.Query(ctx, "SELECT type, xmin::text FROM control.agent_conditions WHERE agent_id = $1", testAgent)
+		if err != nil {
+			t.Fatalf("reading the condition rows: %v", err)
+		}
+		defer rows.Close()
+		got := map[string]string{}
+		for rows.Next() {
+			var condType, version string
+			if err := rows.Scan(&condType, &version); err != nil {
+				t.Fatalf("scanning a condition row: %v", err)
+			}
+			got[condType] = version
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("reading the condition rows: %v", err)
+		}
+		return got
+	}
+	statusVersion := func() int64 {
+		t.Helper()
+		var v int64
+		if err := owner.QueryRow(ctx, "SELECT version FROM control.agent_status WHERE agent_id = $1", testAgent).Scan(&v); err != nil {
+			t.Fatalf("reading the status version: %v", err)
+		}
+		return v
+	}
+
+	before, beforeVersion := xmin(), statusVersion()
+	if len(before) != 5 {
+		t.Fatalf("wrote %d condition rows, want 5", len(before))
+	}
+	// TEST_SCENARIO: The second write moves the restart count and the ready
+	// TEST_SCENARIO: condition only: the status is not the one the row holds, so
+	// TEST_SCENARIO: every condition is upserted again.
+	if err := s.UpdateStatus(ctx, testAgent, func(status *apiv1.AgentStatus) {
+		observe(status, 3, metav1.ConditionFalse, "PodsNotReady")
+	}); err != nil {
+		t.Fatalf("writing the changed status: %v", err)
+	}
+	after, afterVersion := xmin(), statusVersion()
+	for condType, version := range before {
+		if condType == apiv1.ConditionReady {
+			if after[condType] == version {
+				t.Fatal("the condition that changed was not rewritten")
+			}
+			continue
+		}
+		if after[condType] != version {
+			t.Fatalf("an unchanged condition was rewritten: %q", condType)
+		}
+	}
+	if moved := afterVersion - beforeVersion; moved != 2 {
+		t.Fatalf("the status version moved by %d, want 2: one for the status row and one for the changed condition", moved)
+	}
+}
+
 // TEST_SCENARIO: A scoped grant reaches the controller with the key of its derived credential, and a grant
 // TEST_SCENARIO: with no scope reaches it as before. Changing the key advances the Agent's generation, so its
 // TEST_SCENARIO: gateway renders again; changing the scope alone, which the gateway never sees, does not.
