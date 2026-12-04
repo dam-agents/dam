@@ -58,8 +58,7 @@ function auth(requiredRole?: string) {
         value: {
           id: "key-1",
           ownerSub: "owner-1",
-          scopes: ["agents:operate"],
-          agentIds: "*",
+          scopes: ["sessions:manage"],
         },
       }),
       verifyOwnerActive: createOwnerActiveProbe({ directory: userDirectory }),
