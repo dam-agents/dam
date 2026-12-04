@@ -71,7 +71,7 @@ export const outboundFetch: OutboundFetch = async (url, init) => {
   const refused =
     credentialReason(target) ??
     (await refusedTargetReason(target.hostname, init?.signal ?? undefined));
-  if (refused !== null) throw new Error(refused);
+  if (refused !== null) throw new RefusedTarget(refused);
   setupAgent ??= new Agent({ connect: { lookup: connectLookup } });
   let res: Response;
   try {
@@ -84,6 +84,10 @@ export const outboundFetch: OutboundFetch = async (url, init) => {
     throw refusalOf(err) ?? err;
   }
   if (res.status >= 300 && res.status < 400)
-    throw new Error(`${target.origin} answered with a redirect`);
+    throw new RefusedTarget(
+      res.headers.get("location") === null
+        ? `${target.origin} answered HTTP ${res.status}, which setup does not read past`
+        : `${target.origin} answered with a redirect`,
+    );
   return res;
 };

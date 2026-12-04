@@ -421,3 +421,51 @@ describe("the lookup a socket opens with", () => {
     expect(failure?.message).toContain("private network");
   });
 });
+
+describe("a refusal the setup states itself", () => {
+  // TEST_SCENARIO: an address the policy refuses before the connection is a refusal the caller can tell from a network failure, and it carries the policy's reason.
+  it("is a refusal of the policy, with its reason", async () => {
+    const failure = await outboundFetch("http://127.0.0.1:3000/mcp").catch(
+      (err: unknown) => err,
+    );
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect((failure as Error).message).toContain("loopback");
+  });
+
+  // TEST_SCENARIO: an address that carries a credential is refused the same way, and the refusal does not repeat the credential.
+  it("is the same type for an address that carries a credential", async () => {
+    const failure = await outboundFetch(
+      "https://user:secret-pw@203.0.113.9/mcp",
+    ).catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect((failure as Error).message).toContain("credential");
+    expect((failure as Error).message).not.toContain("secret-pw");
+  });
+
+  // TEST_SCENARIO: an answer that would move the request to another address is refused the same way, so a caller reports one kind of refusal for every address the platform does not go on to.
+  it("is the same type for a redirect", async () => {
+    stubFetch(() => redirect("http://203.0.113.9/mcp"));
+
+    const failure = await outboundFetch("http://203.0.113.9/mcp").catch(
+      (err: unknown) => err,
+    );
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect((failure as Error).message).toContain("redirect");
+  });
+
+  // TEST_SCENARIO: an answer that ends the request without naming another address is reported as its status, not as a redirect it is not.
+  it("names the status when the answer names no address", async () => {
+    stubFetch(() => new Response(null, { status: 304 }));
+
+    const failure = await outboundFetch("http://203.0.113.9/mcp").catch(
+      (err: unknown) => err,
+    );
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect((failure as Error).message).toContain("304");
+    expect((failure as Error).message).not.toContain("redirect");
+  });
+});

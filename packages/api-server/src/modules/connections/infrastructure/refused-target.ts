@@ -83,9 +83,11 @@ export function addressRefusalReason(address: string): string | null {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the refusal a connection carries when the address
- * it would open to is refused, so a caller can tell a policy refusal from a
- * network failure and report the policy's reason.
+ * UNIT_BOUNDARY_DESCRIPTION: the one refusal the platform states for a target it
+ * does not send a request to, or does not read past: an address the policy
+ * refuses, an address that carries a credential of its own, and an answer that
+ * would move the request to another address or ends it with no address to go to.
+ * A caller tells it from a network failure and reports the platform's reason.
  */
 export class RefusedTarget extends Error {
   constructor(reason: string) {
