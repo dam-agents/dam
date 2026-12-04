@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -45,6 +46,51 @@ func TestBuildGatewayStatefulSet_Shape(t *testing.T) {
 	assert.Equal(t, "/etc/envoy/credentials/cred-platform-cred-aaa", mountPaths["cred-platform-cred-aaa"])
 	assert.Equal(t, "/etc/envoy/tls", mountPaths["envoy-tls"])
 	assert.Equal(t, "/etc/envoy", mountPaths["envoy-bootstrap"])
+}
+
+// TEST_SCENARIO: a Connection Secret holds more than its chains read, such as the client secret and the refresh token the api-server keeps beside the keys the gateway sends. The gateway mounts only the files its chains name, so the rest never reaches the pod.
+func TestBuildGatewayStatefulSet_MountsOnlyTheKeysItsChainsRead(t *testing.T) {
+	host := "api.example.com"
+	cred := credSecret("platform-cred-aaa", host)
+	cred.Annotations[envoyInjectionHostsAnn] = `[{"host":"` + host + `","headerName":"Authorization","caKey":"ca.pem","sdsKey":"` + sdsFileKeyForHost(host) + `"}]`
+	cred.Data["ca.pem"] = []byte("ca")
+	cred.Data["refresh_token"] = []byte("refresh")
+	cred.Data["client_secret"] = []byte("client")
+
+	assert.ElementsMatch(t,
+		[]string{sdsFileKeyForHost(host), "ca.pem"},
+		mountedKeysOf(t, BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), []corev1.Secret{cred}, nil, gatewayChoices{}), cred.Name),
+	)
+}
+
+// TEST_SCENARIO: an entry may name its own SDS file, which the gateway must mount whatever its name looks like, or the chain would find no credential there.
+func TestBuildGatewayStatefulSet_MountsTheSDSFileAnEntryNames(t *testing.T) {
+	cred := credSecret("platform-cred-aaa", "api.example.com")
+	cred.Annotations[envoyInjectionHostsAnn] = `[{"host":"api.example.com","headerName":"Authorization","sdsKey":"delivered-credential"}]`
+	delete(cred.Data, sdsFileKeyForHost("api.example.com"))
+	cred.Data["delivered-credential"] = []byte("resources: []")
+
+	assert.Equal(t,
+		[]string{"delivered-credential"},
+		mountedKeysOf(t, BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), []corev1.Secret{cred}, nil, gatewayChoices{}), cred.Name),
+	)
+}
+
+func mountedKeysOf(t *testing.T, ss *appsv1.StatefulSet, secretName string) []string {
+	t.Helper()
+	for _, v := range ss.Spec.Template.Spec.Volumes {
+		if v.Name != "cred-"+secretName {
+			continue
+		}
+		require.NotNil(t, v.Secret)
+		keys := make([]string, 0, len(v.Secret.Items))
+		for _, item := range v.Secret.Items {
+			keys = append(keys, item.Key)
+		}
+		return keys
+	}
+	require.FailNow(t, "no volume for "+secretName)
+	return nil
 }
 
 func TestBuildGatewayStatefulSet_Hibernated(t *testing.T) {
