@@ -23,10 +23,7 @@ export interface EgressRulesRepository {
     method: string,
     path: string,
   ): Promise<EgressRuleRow | null>;
-  listUserRulesForHost(
-    agentId: string,
-    host: string,
-  ): Promise<EgressRuleRow[]>;
+  listUserRulesForHost(agentId: string, host: string): Promise<EgressRuleRow[]>;
   listConnectionDerivedForAgent(agentId: string): Promise<EgressRuleRow[]>;
   revokePresetRowsForAgent(agentId: string): Promise<void>;
   markPresetUnderConnections(
