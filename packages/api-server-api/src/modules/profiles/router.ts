@@ -22,6 +22,7 @@ import {
 
 export const profilesRouter = t.router({
   list: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(profileListInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
     .output(profileViewSchema.array())

@@ -3,6 +3,7 @@ import {
   checkAgentBinding,
   operateAgentsProcedure,
   readAgentProcedure,
+  requireWildcardBinding,
 } from "../../auth-procedures.js";
 import {
   invocationAnswerInputSchema,
@@ -16,6 +17,7 @@ import {
 
 export const invocationsRouter = t.router({
   tree: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(invocationsTreeInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.driverAgentId);
@@ -34,6 +36,7 @@ export const invocationsRouter = t.router({
       return ctx.invocationsQuery.running(input);
     }),
   transcript: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(invocationTranscriptInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.driverAgentId);

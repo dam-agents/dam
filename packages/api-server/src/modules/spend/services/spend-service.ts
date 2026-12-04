@@ -351,7 +351,9 @@ export function createSpendService(deps: {
         startedAt,
         now,
         ownsAgentFromBeforeStart:
-          noticeOpen && (await deps.ownedAgentCreatedBefore(startedAt)),
+          noticeOpen &&
+          deps.agentBinding === "*" &&
+          (await deps.ownedAgentCreatedBefore(startedAt)),
         telemetryStoreOn: deps.telemetryStoreOn,
       });
     },

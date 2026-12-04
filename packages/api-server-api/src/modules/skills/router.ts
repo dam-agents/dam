@@ -8,6 +8,7 @@ import {
   checkAgentBinding,
   manageAgentsProcedure,
   readAgentProcedure,
+  requireWildcardBinding,
 } from "../../auth-procedures.js";
 import {
   localSkillSchema,
@@ -57,6 +58,7 @@ async function listSkills(
 export const skillsRouter = t.router({
   sources: t.router({
     list: readAgentProcedure
+      .use(requireWildcardBinding)
       .input(skillListSourcesInputSchema)
       .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
       .output(z.array(skillSourceSchema))
@@ -88,18 +90,21 @@ export const skillsRouter = t.router({
   }),
 
   list: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(skillListInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(z.array(skillSchema))
     .query(async ({ ctx, input }) => (await listSkills(ctx, input)).skills),
 
   listWithScan: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(skillListInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(skillListResultSchema)
     .query(({ ctx, input }) => listSkills(ctx, input)),
 
   getSkillContent: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(skillGetContentInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(skillContentSchema)
@@ -132,6 +137,7 @@ export const skillsRouter = t.router({
 
   sets: t.router({
     list: readAgentProcedure
+      .use(requireWildcardBinding)
       .input(skillSetListInputSchema)
       .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
       .output(z.array(skillSetSchema))

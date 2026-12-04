@@ -50,9 +50,9 @@ export const channelsRouter = t.router({
     .use(requireWildcardBinding)
     .query(({ ctx }) => ctx.channels.slackChannelChoices()),
 
-  slackDmStatus: readAgentProcedure.query(({ ctx }) =>
-    ctx.channels.slackDm.status(),
-  ),
+  slackDmStatus: readAgentProcedure
+    .use(requireWildcardBinding)
+    .query(({ ctx }) => ctx.channels.slackDm.status()),
 
   slackDmConnect: manageAgentsProcedure
     .input(slackDmAgentInputSchema)

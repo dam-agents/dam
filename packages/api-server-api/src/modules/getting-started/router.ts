@@ -2,6 +2,7 @@ import { t } from "../../trpc.js";
 import {
   browserOnlyProcedure,
   readAgentProcedure,
+  requireWildcardBinding,
 } from "../../auth-procedures.js";
 import {
   markAvatarPickedInputSchema,
@@ -10,9 +11,9 @@ import {
 } from "./schemas.js";
 
 export const gettingStartedRouter = t.router({
-  progress: readAgentProcedure.query(({ ctx }) =>
-    ctx.gettingStarted.progress(),
-  ),
+  progress: readAgentProcedure
+    .use(requireWildcardBinding)
+    .query(({ ctx }) => ctx.gettingStarted.progress()),
 
   markUnlockSeen: browserOnlyProcedure
     .input(markUnlockSeenInputSchema)
