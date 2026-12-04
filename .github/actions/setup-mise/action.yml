@@ -76,18 +76,21 @@ runs:
     # Only the full install is cached, on x64 alone: a subset installs in
     # seconds without one (mirror-images: 3 s), and on arm64 only
     # build-images installs everything, on main.
-    # cache_save is off for a pull request, so those saves
-    # never reach this cache. The writers left are the default-branch schedules
-    # and dispatches, pushes of main, and the ref's own pushes and dispatches;
-    # GitHub scopes a non-default ref's entry to that ref, so a release reads
-    # main's entry and its own tag's, and nothing else.
+    # cache_save is on for main alone. A tag's entry lives on the tag's own
+    # ref, which nothing else can read. A release pins its own mise and its own
+    # copy of this file, so its key matches main's only when the two agree;
+    # v0.3.5 and v0.3.5-rc.1 pinned an older mise and wrote 1.3 GB of the
+    # repo's 10 GB between them that nothing read. A tag whose key misses
+    # installs every tool either way; the entry there only saves a rerun of the
+    # same tag, about 4 minutes of a release, against 660 MB of the limit.
+    # Main's schedules and dispatches still save.
     # jactionlint ignore=cache-poisoning
     - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       with:
         version: "2026.12.0"
         install_args: ${{ inputs.install_args }}
         cache: ${{ inputs.cache == 'true' && inputs.install_args == '' && runner.arch == 'X64' }}
-        cache_save: ${{ github.event_name != 'pull_request' }}
+        cache_save: ${{ github.ref == 'refs/heads/main' }}
     - if: inputs.quay-username != ''
       shell: bash
       env:

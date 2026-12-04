@@ -200,6 +200,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	if err != nil {
 		return false, err
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	if r.runnerDeploys != nil {
 		r.runnerDeploys.Mutation(updated)
 	}
@@ -248,6 +249,7 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 	if err != nil {
 		return err
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	if r.runnerDeploys != nil {
 		r.runnerDeploys.Mutation(updated)
 	}
@@ -889,7 +891,7 @@ func sameRunnerTemplate(rs, dep corev1.PodTemplateSpec) bool {
 	return equality.Semantic.DeepEqual(strip(rs), strip(dep))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether another owner's runner already runs this Deployment's pod shape and is ready, which is what tells a refusal that names one owner from one the release causes for every runner: the runners share a namespace, a ServiceAccount and a security policy, so a refusal of the pod shape refuses them all, and one ready peer on that shape proves it is admitted. A pod refused for its owner's own objects leaves its peers standing, so a ready peer is what says the refusal names one owner.
+// UNIT_BOUNDARY_DESCRIPTION: whether another owner's runner already runs this Deployment's pod shape and is ready, which is what tells a refusal that names one owner from one the release causes for every runner: the runners share a namespace, a ServiceAccount and a security policy, so a refusal of the pod shape refuses them all, and one ready peer on that shape proves it is admitted. A pod refused for its owner's own objects leaves its peers standing, so a ready peer is what says the refusal names one owner. A runner scaled to zero reports zero replicas as its settled state, which says a pod was ready once rather than that one serves this shape now, so the peer must have a ready replica of its current revision.
 func (r *AgentReconciler) runnerTemplateRunsElsewhere(ctx context.Context, dep *appsv1.Deployment) bool {
 	want, err := runnerShapeHash(dep, dep.Name)
 	if err != nil {
@@ -901,7 +903,7 @@ func (r *AgentReconciler) runnerTemplateRunsElsewhere(ctx context.Context, dep *
 		return false
 	}
 	return slices.ContainsFunc(list.Items, func(peer appsv1.Deployment) bool {
-		if peer.Name == dep.Name || !runnerPodRolledOut(&peer) {
+		if peer.Name == dep.Name || !runnerPodRolledOut(&peer) || peer.Status.UpdatedReplicas < 1 || peer.Status.ReadyReplicas < 1 {
 			return false
 		}
 		shape, err := runnerShapeHash(&peer, peer.Name)
@@ -909,9 +911,11 @@ func (r *AgentReconciler) runnerTemplateRunsElsewhere(ctx context.Context, dep *
 	})
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the hash of a pod template with the owner's name and the runner's own name replaced by placeholders, which is the part of a runner's shape every owner shares: one install's runners differ in the owner label and in the claim, Secret and volume names built from the runner's name, and in nothing else. Every field admission reads is kept — the image and its pull policy, the resource limits and requests, the priority class, the security context, the capability list — since a peer on an image or a limit that is not the candidate's says nothing about whether the candidate is admitted. So the whole stored template is hashed, not the rollout's equivalence form, which drops the image, the resources and the priority class. The replacement is textual on the marshalled spec rather than field by field, since those names appear in it many ways.
+// UNIT_BOUNDARY_DESCRIPTION: the hash of a pod template with the owner's name and the runner's own name replaced by placeholders, which is the part of a runner's shape every owner shares: one install's runners differ in the owner label and in the claim, Secret and volume names built from the runner's name, and in nothing else. Every field admission reads is kept — the image and its pull policy, the resource limits and requests, the priority class, the security context, the capability list — since a peer on an image or a limit that is not the candidate's says nothing about whether the candidate is admitted. So the whole stored template is hashed, not the rollout's equivalence form, which drops the image, the resources and the priority class. The one field left out is the marker a wake from zero writes, which no release sets and the rendered pod never carries. The replacement is textual on the marshalled spec rather than field by field, since those names appear in it many ways.
 func runnerShapeHash(dep *appsv1.Deployment, name string) (string, error) {
-	raw, err := json.Marshal(dep.Spec.Template)
+	template := *dep.Spec.Template.DeepCopy()
+	delete(template.Annotations, annRunnerStartedAt)
+	raw, err := json.Marshal(template)
 	if err != nil {
 		return "", err
 	}
@@ -1013,6 +1017,7 @@ func (r *AgentReconciler) ReconcileRunnerRollout(ctx context.Context) {
 		return
 	}
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Name < list.Items[j].Name })
+	r.pruneRunnerHandoffUnstaged(ctx, list.Items)
 	refs := r.runnerOwnerRef(ctx)
 	turns := make(chan string)
 	var wg sync.WaitGroup

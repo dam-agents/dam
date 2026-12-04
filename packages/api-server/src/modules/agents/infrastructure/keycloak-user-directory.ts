@@ -99,6 +99,7 @@ export function createKeycloakUserDirectory(
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: params,
+        redirect: "error",
         signal,
       },
     );
