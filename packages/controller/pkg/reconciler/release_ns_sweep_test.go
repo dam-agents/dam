@@ -60,3 +60,56 @@ func TestReleaseNsSweepRemovesOnlyOrphansAfterTheGrace(t *testing.T) {
 	_, err = client.CoreV1().Services(r.config.ReleaseNamespace).Get(ctx, r.config.ExtAuthzServiceName("gone-agent"), metav1.GetOptions{})
 	assert.True(t, apierrors.IsNotFound(err), "an orphan outlived its grace")
 }
+
+// TEST_SCENARIO: A clean pass over a fleet of healthy Agents lists the fleet once and reads no Agent
+// TEST_SCENARIO: live; the one object whose Agent is gone is the only thing re-read, and only to
+// TEST_SCENARIO: confirm the row is gone before its grace starts.
+func TestReleaseNsSweepReadsTheFleetOnceAndRechecksOnlySuspects(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(5)
+	r, client := setupReconciler(t, nil)
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	createAgents(t, r, agents...)
+	for _, agent := range agents {
+		_, err := client.CoreV1().Services(r.config.ReleaseNamespace).Create(ctx, &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      r.config.ExtAuthzServiceName(agent.Name),
+				Namespace: r.config.ReleaseNamespace,
+				Labels:    map[string]string{LabelAgent: agent.Name},
+			},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	lists, gets := backend.readCounts()
+	require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+	afterLists, afterGets := backend.readCounts()
+	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
+	assert.Equal(t, 0, afterGets-gets, "the sweep read a healthy Agent live")
+	for _, agent := range agents {
+		_, err := client.CoreV1().Services(r.config.ReleaseNamespace).Get(ctx, r.config.ExtAuthzServiceName(agent.Name), metav1.GetOptions{})
+		require.NoError(t, err, "a live Agent's ext-authz Service was removed")
+	}
+
+	orphan := agents[3]
+	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Delete(ctx, orphan.Name, metav1.DeleteOptions{}))
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	lists, gets = backend.readCounts()
+	require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+	afterLists, afterGets = backend.readCounts()
+	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
+	assert.Equal(t, 1, afterGets-gets, "the sweep read more than the one suspect live")
+	_, err := client.CoreV1().Services(r.config.ReleaseNamespace).Get(ctx, r.config.ExtAuthzServiceName(orphan.Name), metav1.GetOptions{})
+	require.NoError(t, err, "an orphan was removed before its grace ran out")
+
+	now = now.Add(orphanGrace + time.Minute)
+	lists, gets = backend.readCounts()
+	require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+	afterLists, afterGets = backend.readCounts()
+	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
+	assert.Equal(t, 1, afterGets-gets, "the sweep read more than the one suspect live")
+	_, err = client.CoreV1().Services(r.config.ReleaseNamespace).Get(ctx, r.config.ExtAuthzServiceName(orphan.Name), metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err), "an orphan outlived its grace")
+}

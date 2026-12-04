@@ -1032,9 +1032,16 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 		slog.Warn("orphan leaf Secret GC: skipped, the Agent store is not the absorbed one", "error", err)
 		return
 	}
-	secrets, err := r.client.CoreV1().Secrets(r.config.Namespace).List(ctx, metav1.ListOptions{})
+	secrets, err := r.client.CoreV1().Secrets(r.config.Namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: "type=" + string(corev1.SecretTypeTLS),
+	})
 	if err != nil {
 		slog.Warn("orphan leaf Secret GC: listing Secrets failed", "error", err)
+		return
+	}
+	agents, err := r.incarnationsOf(ctx)
+	if err != nil {
+		slog.Warn("orphan leaf Secret GC: listing Agents failed", "error", err)
 		return
 	}
 	deleted := 0
@@ -1045,6 +1052,9 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 			continue
 		}
 		scanned++
+		if _, live := agents[agentName]; live {
+			continue
+		}
 		_, err := r.backend.Get(ctx, agentName)
 		if err == nil {
 			continue

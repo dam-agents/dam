@@ -488,6 +488,53 @@ func TestReconcileOrphanLeafSecrets(t *testing.T) {
 	assert.NoError(t, err, "non-TLS Secret with similar name must not be touched")
 }
 
+// TEST_SCENARIO: A clean pass over a fleet of healthy Agents asks the API server for the TLS Secrets
+// TEST_SCENARIO: only, lists the fleet once and reads no Agent live; the Secret whose Agent is gone is
+// TEST_SCENARIO: the only one re-read, and it is still removed.
+func TestReconcileOrphanLeafSecretsReadsTheFleetOnce(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(5)
+	r, client := setupReconciler(t, nil)
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	createAgents(t, r, agents...)
+	for _, agent := range agents {
+		_, err := client.CoreV1().Secrets(r.config.Namespace).Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName(agent.Name), Namespace: r.config.Namespace},
+			Type:       corev1.SecretTypeTLS,
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	client.ClearActions()
+	lists, gets := backend.readCounts()
+	r.ReconcileOrphanLeafSecrets(ctx)
+	afterLists, afterGets := backend.readCounts()
+	assert.Equal(t, 1, afterLists-lists, "the pass read the fleet more than once")
+	assert.Equal(t, 0, afterGets-gets, "the pass read a healthy Agent live")
+	var secretLists []string
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "list" && action.GetResource().Resource == "secrets" {
+			secretLists = append(secretLists, action.(k8stesting.ListAction).GetListRestrictions().Fields.String())
+		}
+	}
+	assert.Equal(t, []string{"type=kubernetes.io/tls"}, secretLists, "the pass listed every Secret in the namespace")
+	for _, agent := range agents {
+		_, err := client.CoreV1().Secrets(r.config.Namespace).Get(ctx, EnvoyLeafSecretName(agent.Name), metav1.GetOptions{})
+		require.NoError(t, err, "a live Agent's leaf Secret was removed")
+	}
+
+	orphan := agents[2]
+	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Delete(ctx, orphan.Name, metav1.DeleteOptions{}))
+	lists, gets = backend.readCounts()
+	r.ReconcileOrphanLeafSecrets(ctx)
+	afterLists, afterGets = backend.readCounts()
+	assert.Equal(t, 1, afterLists-lists, "the pass read the fleet more than once")
+	assert.Equal(t, 1, afterGets-gets, "the pass read more than the one suspect live")
+	_, err := client.CoreV1().Secrets(r.config.Namespace).Get(ctx, EnvoyLeafSecretName(orphan.Name), metav1.GetOptions{})
+	assert.True(t, errors.IsNotFound(err), "the leaf Secret of a deleted Agent outlived the pass")
+}
+
 func TestEnsureLeafSecretOwnerReference_NoSecretYetIsNoop(t *testing.T) {
 	agent := agentCR()
 	r, _ := setupReconciler(t, agent)

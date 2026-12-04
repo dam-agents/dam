@@ -215,10 +215,18 @@ func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue fu
 		return fmt.Errorf("listing agent anchors: %w", err)
 	}
 	now := r.clockNow()
+	agents, err := r.incarnationsOf(ctx)
+	if err != nil {
+		return fmt.Errorf("listing Agents for the anchor sweep: %w", err)
+	}
 	for i := range anchors.Items {
 		anchor := &anchors.Items[i]
 		name := anchor.Labels[LabelAgent]
 		if name == "" || anchorName(name) != anchor.Name {
+			continue
+		}
+		if incarnation, live := agents[name]; live && string(incarnation) == anchor.Data[anchorIncarnation] {
+			r.anchorOrphanSince.Delete(name)
 			continue
 		}
 		live, err := r.backend.Get(ctx, name)

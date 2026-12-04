@@ -39,6 +39,22 @@ type AgentBackend interface {
 	Healthy() error
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: incarnationsOf is the fleet as one read of the backend returns it, by name, so a
+// UNIT_BOUNDARY_DESCRIPTION: sweep that asks only whether an Agent is there pays one list rather than one live
+// UNIT_BOUNDARY_DESCRIPTION: read per child object. It is a hint, never the decision: a child whose Agent it does
+// UNIT_BOUNDARY_DESCRIPTION: not name is read again live before anything is removed.
+func (r *AgentReconciler) incarnationsOf(ctx context.Context) (map[string]types.UID, error) {
+	agents, err := r.backend.List(ctx, labels.Everything())
+	if err != nil {
+		return nil, err
+	}
+	incarnations := make(map[string]types.UID, len(agents))
+	for i := range agents {
+		incarnations[agents[i].GetName()] = agents[i].GetUID()
+	}
+	return incarnations, nil
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: crAgentBackend is the custom-resource authority: the same calls the
 // UNIT_BOUNDARY_DESCRIPTION: controller made before the rows existed.
 type crAgentBackend struct {
