@@ -214,7 +214,6 @@ func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue fu
 	if err != nil {
 		return fmt.Errorf("listing agent anchors: %w", err)
 	}
-	now := r.clockNow()
 	agents, err := r.incarnationsOf(ctx)
 	if err != nil {
 		return fmt.Errorf("listing Agents for the anchor sweep: %w", err)
@@ -248,6 +247,8 @@ func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue fu
 		// UNIT_BOUNDARY_DESCRIPTION: same grace a machine gets, because a read that comes
 		// UNIT_BOUNDARY_DESCRIPTION: back empty is not proof the Agent is gone and its disk
 		// UNIT_BOUNDARY_DESCRIPTION: has no backup. The feed's own delete is immediate.
+		// UNIT_BOUNDARY_DESCRIPTION: the grace is measured from the read that confirmed the anchor unclaimed, not from the pass's start, so a slow fleet read cannot shorten it.
+		now := r.clockNow()
 		first, seen := r.anchorOrphanSince.LoadOrStore(name, now)
 		if !seen {
 			slog.Info("anchor sweep: an anchor's Agent is gone; it is removed if that lasts", "agent", name, "grace", orphanGrace)
