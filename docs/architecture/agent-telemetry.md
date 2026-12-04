@@ -28,6 +28,10 @@ Spans carry no prompt id, so a span joins the Turn whose records share its trace
 Records with no prompt id fall back to grouping by time.
 The response says which rule made each Turn, so a consumer can tell a keyed Turn from an inferred one.
 
+A Turn's calls, tokens and models come from the harness's own call records.
+The Model Router's records count only for an agent run that recorded no harness call of its own, so a call cannot count twice.
+One limit follows: the router's record carries no prompt id, so it groups by time like any other unkeyed record and need not land with the harness's own.
+
 ### Joining a record to its call
 
 A model call's full report sits only on its log record, so the record must be joined to the call's span.

@@ -1904,6 +1904,8 @@ apiServer:
     # poolMax, and mid-rollout so do the surge pod and the pod still draining:
     # keep (replicas + 2) × poolMax under the server's `max_connections`
     # (Postgres defaults to 100, less 3 reserved, shared with Keycloak).
+    # Two at least: a lock is a transaction of its own while the work inside it
+    # reads the pool, so a pool of one waits on itself.
     poolMax: 32
     # Postgres TLS mode for an external DB: require | verify-ca | verify-full.
     # null = no TLS (the in-cluster postgres). verify-ca/verify-full need caCert.

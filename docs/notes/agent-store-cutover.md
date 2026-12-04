@@ -240,6 +240,29 @@ The kinds themselves stay on the cluster, for as long as any install anywhere re
 Nothing in this procedure deletes a shared CRD, and no release, chart or hook does either.
 An install that still runs on the custom resources keeps working in its own namespace beside a contracted one.
 
+## Restoring the database
+
+Once an install serves from the rows, Postgres is the only record of which Agents exist.
+A backup taken after the absorb carries the same absorb stamp, so the controller accepts it.
+Restored to an earlier point, it drops every Agent created after that point, while its anchor, its machine and its Machine Disk remain.
+The controller reads that as a deletion: the anchor sweep deletes the disk after its grace, a running controller's relist hands the delete over at once, and machine collection on each runner deletes a machine no row claims.
+It can also bring back an Agent deleted after the backup, which the controller then starts again.
+
+Until the platform guards against it, an operator restores the database only this way:
+
+1. Stop both writers before the restore starts: scale the api-server and controller Deployments to zero, or set `agentStore.frozen` where the chart still accepts it (it refuses it after `contract`).
+   Keep deployment automation from scaling them back, and confirm no pod of either remains and the controller's Lease has expired.
+2. Restore, then build the inventory while both stay stopped:
+   - each anchor, the ConfigMap `<agent>-anchor` in the agent namespace, against `SELECT id, owner_sub, incarnation FROM control.agents`, by name and by its `incarnation` key;
+   - the machines on each owner's runner against the rows, including machines with no anchor;
+   - the rows with no anchor, which are Agents the backup brings back.
+3. Settle every difference before either Deployment runs again.
+   A disk is kept only when its row is back with the original id, incarnation and owner; a new Agent under the same name has another incarnation, and the controller deletes the old one's disk at its first pass.
+   Delete a returning row that should stay deleted, and where a row cannot be put back exactly, keep both Deployments stopped and copy the disk out first.
+
+The guard this procedure stands in for belongs to the cutover: the api-server records the intent to delete on the Agent's anchor before it deletes the row, and the controller deletes a machine or a disk, through any path, only for an anchor that carries that intent.
+A restored database then cannot look like a deletion, and anything with no row and no intent is reported, never collected.
+
 ## A new install beside the others
 
 A new install's namespace holds no custom resource, so the switch release is already an empty absorb:

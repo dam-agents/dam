@@ -19,14 +19,18 @@ The controller and the api-server never call each other: they meet in the Agent 
 ### controller
 
 The `controller` is a stateless Go reconciler: it reads the Agent rows, wakes on the store's change feed and on the pods it renders, and checks again on a timer.
-Its workers each take the owners hashed to them, so one owner's hung runner delays only its own owners.
+Workers take the owners hashed to them, so a hung runner delays only its worker's owners.
 
-It computes readiness from the machine and the gateway and writes it into the Agent's observations.
-It hibernates an idle agent: it stops the machine and scales the gateway to zero.
-It also evicts a gateway pod stuck on a configuration it has replaced ([credential-gateway](credential-gateway.md)).
+It writes readiness, from the machine and the gateway, into the observations.
+It hibernates an idle agent: the machine stops and the gateway scales to zero.
+It evicts a gateway pod stuck on a configuration it replaced ([credential-gateway](credential-gateway.md)).
 
-One replica leads, on a Lease it keeps through a 20-second control-plane stall.
-It opens its store before it campaigns; a leader whose store stops answering is replaced.
+One replica leads, on a Kubernetes Lease it keeps through a 20-second control-plane stall.
+It opens its store before it campaigns.
+Its liveness probe fails a leader with no progress for three minutes, in a startup stage or a Postgres store feed.
+A Postgres leader fails after two minutes without a ping.
+Restarts follow a minute and a half later: three minutes after a silent ping, four and a half after a silent stage or store.
+The startup probe reads readiness, which waits for no list or sweep; a worker wedged after startup is not detected.
 
 ### api-server
 
@@ -42,8 +46,7 @@ An error the caller did not cause leaves as an internal error whose message and 
 
 Every relay and proxy to an agent checks the caller first.
 It verifies a Keycloak token or an API key, then the caller's ownership of the Agent, the operate scope, and any binding of the key to agents.
-Then it strips the caller's credential and forwards nothing in its place.
-It also wakes a hibernated agent before forwarding a session's first message.
+The api-server also wakes a hibernated agent before it forwards the first message of a session.
 
 Several replicas can run side by side, sharing state through Redis and Postgres.
 Recurring sweeps run once per period across all replicas ([schedules](schedules.md)).
@@ -51,7 +54,6 @@ The MCP endpoint is stateless, so any replica serves any harness call.
 The channel workers need one holder per install, on a Kubernetes Lease ([channels](channels.md)).
 
 **Live updates.** A service emits a domain event in its own process after its write commits.
-Events are advisory: nothing may depend on one arriving, and each domain whose events matter has a reconciliation that bounds a loss.
 Sagas consume them, such as the audit trail, and one turns them into thin per-owner hints carried across replicas over Redis.
 A hint names a topic and ids, never entity state, and means "re-read this" to each browser tab's one live subscription.
 A subscription starts with a hint to re-read everything, so a reconnect heals by refetch, not replay.
@@ -68,8 +70,7 @@ It:
 - answers the health check that makes the Agent Ready;
 - under memory pressure, kills the largest tool process so the agent survives ([agent-lifecycle](agent-lifecycle.md)).
 
-The machine holds no credential.
-Its only route is its gateway: the machine's egress allowlist names that gateway's address and nothing else ([vm-runner](vm-runner.md)).
+Its egress allowlist names its gateway's address and nothing else ([vm-runner](vm-runner.md)).
 
 ### VM runner
 
@@ -133,7 +134,7 @@ An install whose fleet is not yet in Postgres keeps Agents and budgets as custom
 
 ## Tenancy
 
-An install assumes it is the only tenant of its cluster.
+An install assumes its cluster has no other tenant.
 The chart renders its CAs as cluster-scoped issuers.
 One signs the leaves a machine accepts for the hosts its gateway intercepts; the other signs a runner's serving certificate, which the controller accepts.
 

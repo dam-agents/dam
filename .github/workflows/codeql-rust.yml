@@ -3,6 +3,10 @@ name: CodeQL (rust)
 on:
   push:
     branches: [main]
+    paths:
+      - "packages/vm-runner/**"
+      - ".github/workflows/codeql-analyze.yml"
+      - ".github/workflows/codeql-rust.yml"
   pull_request:
     branches: [main]
     paths:

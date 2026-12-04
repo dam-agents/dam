@@ -6,12 +6,31 @@ import type {
 } from "../agents/infrastructure/agent-state-cache.js";
 import type { KubeObject } from "../agents/infrastructure/k8s.js";
 import type { AgentObservation } from "../agents/infrastructure/out-of-memory-watch.js";
-import { LABEL_OWNER } from "../agents/infrastructure/labels.js";
+import {
+  LABEL_OWNER,
+  LAST_ACTIVITY_KEY,
+} from "../agents/infrastructure/labels.js";
 import type { AgentChangeFeed } from "./feed.js";
 import { readAgentRows, readOneAgent } from "./control-read.js";
 import { resourceFromRows } from "./rows.js";
 
 const OBSERVE_TIMEOUT_MS = 2_000;
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what an activity bump rewrites and nothing else: the
+ * last-activity annotation, and the signals version the row trigger moves on
+ * every update of the row that carries it. A change confined to them is a new
+ * value to read, not a reason to make every open tab read the fleet again; the
+ * custom resource's watch answers the same question by leaving that annotation
+ * out of the fingerprint it compares.
+ */
+const withoutActivity = (obj: KubeObject): KubeObject => {
+  const annotations = { ...obj.metadata?.annotations };
+  delete annotations[LAST_ACTIVITY_KEY];
+  const status = { ...(obj.status as Record<string, unknown> | undefined) };
+  delete status.signalVersion;
+  return { ...obj, metadata: { ...obj.metadata, annotations }, status };
+};
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the Agent cache the api-server's readers and its
@@ -70,7 +89,10 @@ export function createControlAgentStateCache(deps: {
       for (const [id, obj] of next) {
         const before = cached.get(id);
         if (!before) deps.observe("add", obj);
-        else if (!isDeepStrictEqual(before, obj)) deps.observe("update", obj);
+        else if (
+          !isDeepStrictEqual(withoutActivity(before), withoutActivity(obj))
+        )
+          deps.observe("update", obj);
       }
     }
     cached = next;
@@ -90,7 +112,9 @@ export function createControlAgentStateCache(deps: {
       stale.delete(id);
       if (deps.observe && resource !== null) {
         if (!before) deps.observe("add", resource);
-        else if (!isDeepStrictEqual(before, resource))
+        else if (
+          !isDeepStrictEqual(withoutActivity(before), withoutActivity(resource))
+        )
           deps.observe("update", resource);
       } else if (deps.observe && before) deps.observe("delete", before);
     }

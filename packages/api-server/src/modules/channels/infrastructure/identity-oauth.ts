@@ -62,12 +62,10 @@ export async function exchangeCodeForTokens(
       client_id: cfg.keycloakClientId,
       code_verifier: codeVerifier,
     }),
+    redirect: "error",
   });
 
-  if (!res.ok) {
-    const body = await res.text();
-    return { error: `token exchange failed: ${res.status} ${body}` };
-  }
+  if (!res.ok) return { error: `token exchange failed with ${res.status}` };
 
   const tokenData = (await res.json()) as {
     access_token: string;

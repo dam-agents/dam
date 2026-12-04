@@ -30,6 +30,11 @@ import type {
 } from "../../../modules/harness-config/index.js";
 import { prepareRunFrame } from "./saved-default.js";
 import { stampSender } from "./sender-stamp.js";
+import {
+  createSendStallWatch,
+  SEND_STALL_CLOSE_CODE,
+  SEND_STALL_REASON,
+} from "./send-stall.js";
 
 const PENDING_BUFFER_MAX_BYTES = 1 * 1024 * 1024;
 
@@ -83,6 +88,14 @@ function connectUpstream(url: string): Promise<WebSocket> {
   });
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the chat relay, between the socket a client opens
+ * and the runtime's own. Once the runtime is open, every frame is forwarded and
+ * the send queue of the socket it went to is watched: the relay closes both
+ * sides with 1013 when a peer has read nothing for the whole stall window, so
+ * a chat that stopped reading cannot grow this process's memory, and one that
+ * lags loses nothing.
+ */
 export function createAcpRelay(
   namespace: string,
   repo: AgentsRepository,
@@ -111,6 +124,21 @@ export function createAcpRelay(
       keepAlive(client);
       actor.opened(client);
 
+      let agent: WebSocket | null = null;
+      let overloaded = false;
+      const closeOverloaded = (ws: WebSocket) => {
+        try {
+          ws.close(SEND_STALL_CLOSE_CODE, SEND_STALL_REASON);
+        } catch {
+          ws.terminate();
+        }
+      };
+      const stall = createSendStallWatch(() => {
+        overloaded = true;
+        closeOverloaded(client);
+        if (agent) closeOverloaded(agent);
+      });
+
       const passive =
         new URL(req.url ?? "", "http://localhost").searchParams.get(
           "passive",
@@ -124,7 +152,9 @@ export function createAcpRelay(
       const mirroredRows = new Map<string, string>();
 
       const unsubInjects = approvals.subscribeFrameInjects(agentId, (frame) => {
-        if (client.readyState === WebSocket.OPEN) client.send(frame);
+        if (overloaded || client.readyState !== WebSocket.OPEN) return;
+        client.send(frame);
+        stall.afterSend(client);
       });
       client.once("close", () => {
         unsubInjects();
@@ -289,25 +319,30 @@ export function createAcpRelay(
             return;
           }
           actor.attached();
+          agent = upstream;
 
           let held: Promise<void> | null = null;
           let queuedMs = Date.now() - heldSince;
           const send = (
             data: Buffer | ArrayBuffer | Buffer[] | string,
             isBinary: boolean,
-          ) => {
-            if (upstream.readyState !== WebSocket.OPEN) return;
+          ): boolean => {
+            if (overloaded || upstream.readyState !== WebSocket.OPEN)
+              return false;
             upstream.send(data, { binary: isBinary });
+            stall.afterSend(upstream);
             if (
               !isBinary &&
               (typeof data === "string" || Buffer.isBuffer(data))
             )
               requests.sent(data, queuedMs);
+            return true;
           };
           const forward = (
             data: Buffer | ArrayBuffer | Buffer[] | string,
             isBinary: boolean,
             parsed: unknown,
+            after?: () => void,
           ) => {
             const filled = prepareRunFrame(
               parsed,
@@ -322,14 +357,15 @@ export function createAcpRelay(
               return null;
             });
             if (!filled && !held) {
-              send(data, isBinary);
+              if (send(data, isBinary)) after?.();
               return;
             }
             const before = held ?? Promise.resolve();
             const sent = before
               .then(async () => {
                 const frame = await filled;
-                send(frame ? JSON.stringify(frame) : data, isBinary);
+                if (send(frame ? JSON.stringify(frame) : data, isBinary))
+                  after?.();
               })
               .catch((err: unknown) => {
                 getLogger().warn(
@@ -372,21 +408,25 @@ export function createAcpRelay(
               stamped ? JSON.stringify(stamped) : data,
               isBinary,
               stamped ?? parsed,
+              isResponse(parsed)
+                ? () => mirrorPermissionResponse(parsed)
+                : undefined,
             );
-            if (isResponse(parsed)) mirrorPermissionResponse(parsed);
           });
 
           upstream.on("message", (data, isBinary) => {
-            if (client.readyState !== WebSocket.OPEN) return;
+            if (overloaded || client.readyState !== WebSocket.OPEN) return;
 
             if (isBinary) {
               client.send(data, { binary: true });
+              stall.afterSend(client);
               return;
             }
 
             requests.answered(data as Buffer);
             const parsed = tryParse(data);
             client.send(data, { binary: false });
+            stall.afterSend(client);
             if (
               isRequest<RelayParams>(parsed) &&
               parsed.method === "session/request_permission"
