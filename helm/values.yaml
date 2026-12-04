@@ -773,7 +773,10 @@ virtualization:
       limits:
         memory: 1Gi
 
-# -- Target namespace for agent workloads (agents, templates, runs)
+# -- Target namespace for agent workloads (agents, templates, runs). It must
+# differ from the release namespace: the api-server reaches Secrets across it,
+# and the release namespace holds the bundled stores' passwords. A render that
+# sets them the same fails.
 agentNamespace: platform-agents
 
 # -- Whether to create the agent namespace (disable if it already exists or is managed externally).
