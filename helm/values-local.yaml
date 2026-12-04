@@ -87,6 +87,9 @@ harnessTemplates:
 # server limit at 460Mi, below its ~600Mi resident footprint, so every insert
 # and query fails with MEMORY_LIMIT_EXCEEDED. Rendered only with CLICKSTACK=1.
 clickstack:
+  # A known dev password for the login the api-server reads telemetry with;
+  # never used in production.
+  readerPassword: dev-reader
   clickhouse:
     cluster:
       spec:

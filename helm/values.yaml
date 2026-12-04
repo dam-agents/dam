@@ -1059,6 +1059,13 @@ clickstack:
       waitForMongodb:
         image: "quay.io/dam-agents/busybox:1.38.0"
 
+  # The password of the api-server's telemetry login, which holds no write
+  # grant and whose queries cannot run past the store's bounds. A Secret of its
+  # own, so rotating it rolls the api-server alone; the chart refuses a render
+  # without one. The login is named `reader`: a name of its own cannot collide
+  # with the collector's accounts.
+  readerPassword: ""
+
   mongodb:
     spec:
       # Overrides the subchart's default (5.0.32), so the server version is a
@@ -1100,6 +1107,26 @@ clickstack:
             requests:
               storage: 20Gi
         settings:
+          extraUsersConfig:
+            # The api-server's login: no write, and a query it sends cannot run
+            # past these bounds. Constraints, not defaults, so the readers'
+            # own tighter limits stand and a looser one cannot replace them.
+            profiles:
+              readonly:
+                readonly: 2
+                max_execution_time: 60
+                max_memory_usage: 2000000000
+                # As constraints, these are ceilings the login cannot raise;
+                # a scalar alone would only be a default it may replace.
+                constraints:
+                  max_execution_time: {max: 60}
+                  max_memory_usage: {max: 2000000000}
+            users:
+              reader:
+                profile: readonly
+                password_sha256_hex: '{{ .Values.readerPassword | toString | sha256sum }}'
+                grants:
+                  - query: "GRANT SELECT ON default.*"
           # The all-grants `default` user's password, from the Secret in
           # templates/clickstack/clickhouse-default-user.yaml. Plaintext type, so
           # the operator also writes it into the pod's clickhouse-client config

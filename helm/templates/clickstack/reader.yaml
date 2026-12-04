@@ -1,0 +1,18 @@
+{{- if .Values.clickstack.enabled }}
+{{- /*
+The password of the login the api-server reads telemetry with. A Secret of its
+own, not a key of clickstack-secret: the collector hashes that one into its pod
+template, so a rotation here would restart it for nothing.
+*/ -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "platform.clickstack.readerSecretName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickstack-reader
+type: Opaque
+data:
+  password: {{ .Values.clickstack.readerPassword | toString | b64enc | quote }}
+{{- end }}

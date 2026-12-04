@@ -698,6 +698,11 @@ seLinuxOptions:
 {{- ternary .Release.Name (printf "%s-clickstack" .Release.Name) (contains "clickstack" .Release.Name) | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
+{{/* The Secret holding the password of the api-server's telemetry login. */}}
+{{- define "platform.clickstack.readerSecretName" -}}
+{{- printf "%s-clickhouse-reader" (include "platform.clickstack.fullname" .) }}
+{{- end }}
+
 {{/* HTTP endpoint of the ClickStack ClickHouse store — the api-server's
      owner-scoped telemetry read path queries it directly (docs/architecture/
      observability.md). The operator names the headless Service

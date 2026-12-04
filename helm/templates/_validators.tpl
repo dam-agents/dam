@@ -33,6 +33,7 @@ add it to the include list in `platform.validate`.
 {{- include "platform.validate.environmentsUrlNamesTheDomain" . -}}
 {{- include "platform.validate.backchannelHostsAreItsOwn" . -}}
 {{- include "platform.validate.agentStore" . -}}
+{{- include "platform.validate.clickstackReader" . -}}
 {{- include "platform.validate.agentNamespaceIsItsOwn" . -}}
 {{- include "platform.validate.noContainerAgents" . -}}
 {{- end -}}
@@ -905,6 +906,20 @@ A kind, and a `string|number` pair of them, as the sentence that names it.
 {{- $words = append $words (index $names $kind) -}}
 {{- end -}}
 {{- join " or " $words -}}
+{{- end -}}
+
+{{/*
+The api-server reads telemetry with a ClickHouse login of its own, and a login
+with no password is one nobody should ship: the store would refuse the
+api-server, and the install would not say why.
+*/}}
+{{- define "platform.validate.clickstackReader" -}}
+{{- if .Values.clickstack.enabled -}}
+{{- $password := toString (.Values.clickstack.readerPassword | default "") -}}
+{{- if or (eq (trim $password) "") (contains (print "{" "{") $password) -}}
+{{- fail "clickstack.enabled needs clickstack.readerPassword: the api-server reads telemetry with it, and writes nothing." -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*

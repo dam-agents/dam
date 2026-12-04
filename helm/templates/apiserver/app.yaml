@@ -109,8 +109,9 @@ spec:
       # the pod when the rendered templates change, making `helm upgrade` of a
       # template take effect instead of serving stale ones until the next restart.
       # Credentials arrive through secretKeyRefs, which a Secret change doesn't
-      # refresh either, so the credentials Secret, and the ClickHouse password
-      # in clickstack.clickstack.secrets, roll the pod the same way.
+      # refresh either, so the credentials Secret, the ClickHouse password in
+      # clickstack.clickstack.secrets, and the telemetry login's own Secret roll
+      # the pod the same way.
       {{- $checksums := dict
             "checksum/harness-templates" (include (print $.Template.BasePath "/harness-templates.yaml") . | sha256sum)
             "checksum/starter-kits" (include (print $.Template.BasePath "/starter-kits.yaml") . | sha256sum)
@@ -118,6 +119,9 @@ spec:
             "checksum/extra-cas" (include (print $.Template.BasePath "/apiserver/extra-cas.yaml") . | sha256sum) }}
       {{- if .Values.clickstack.enabled }}
       {{- $_ := set $checksums "checksum/clickstack-secrets" (toJson .Values.clickstack.clickstack.secrets | sha256sum) }}
+      {{- /* The telemetry login's password is its own Secret, so it rolls this
+             pod and not the collector's. */}}
+      {{- $_ := set $checksums "checksum/clickstack-reader" (include (print $.Template.BasePath "/clickstack/reader.yaml") . | sha256sum) }}
       {{- end }}
       {{- include "platform.podAnnotations" (dict "root" $ "component" .Values.apiServer "internal" $checksums) | nindent 6 }}
     spec:
@@ -220,21 +224,19 @@ spec:
             {{- end }}
             {{- if .Values.clickstack.enabled }}
             # Agent-telemetry read path: HTTP-query the ClickStack ClickHouse
-            # store using the same credentials the collector writes with
-            # (clickstack-config/secret). Unset when clickstack is disabled, so
-            # the telemetry API fails closed. See docs/architecture/observability.md.
+            # store with a login of its own, which reads the telemetry tables
+            # and nothing else (clickstack-config/secret). Unset when clickstack
+            # is disabled, so the telemetry API fails closed. See
+            # docs/architecture/observability.md.
             - name: CLICKHOUSE_URL
               value: {{ include "platform.clickstack.clickhouse.httpUrl" . | quote }}
             - name: CLICKHOUSE_USER
-              valueFrom:
-                configMapKeyRef:
-                  name: clickstack-config
-                  key: CLICKHOUSE_USER
+              value: "reader"
             - name: CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: clickstack-secret
-                  key: CLICKHOUSE_PASSWORD
+                  name: {{ include "platform.clickstack.readerSecretName" . }}
+                  key: password
             {{- end }}
             - name: NAMESPACE
               value: {{ .Values.agentNamespace | quote }}
