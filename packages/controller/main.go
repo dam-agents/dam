@@ -29,6 +29,7 @@ import (
 	coreinformers "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
 	coordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/leaderelection"
@@ -89,6 +90,11 @@ func main() {
 	dynClient, err := dynamic.NewForConfig(restCfg)
 	if err != nil {
 		slog.Error("creating dynamic client", "error", err)
+		os.Exit(1)
+	}
+	metaClient, err := metadata.NewForConfig(restCfg)
+	if err != nil {
+		slog.Error("creating metadata client", "error", err)
 		os.Exit(1)
 	}
 
@@ -154,7 +160,7 @@ func main() {
 		os.Exit(1)
 	}
 	leaderelection.RunOrDie(ctx, leaderElection(cfg, leaseClient.CoordinationV1(), func(ctx context.Context) {
-		run(ctx, client, dynClient, cfg, postgres, marker[agentstore.KeyAbsorbed], health)
+		run(ctx, client, dynClient, metaClient, cfg, postgres, marker[agentstore.KeyAbsorbed], health)
 	}))
 }
 
@@ -189,7 +195,7 @@ func logLevel() slog.Level {
 	return level
 }
 
-func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Interface, cfg *config.Config, postgres *store.Store, absorbedStamp string, health *healthState) {
+func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Interface, metaClient metadata.Interface, cfg *config.Config, postgres *store.Store, absorbedStamp string, health *healthState) {
 	slog.Info("started leading", "namespace", cfg.Namespace, "agentStore", cfg.AgentStore)
 
 	// UNIT_BOUNDARY_DESCRIPTION: The rows are the Agent source in Postgres mode, so no informer watches
@@ -224,7 +230,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		stripManagedFields,
 	).Apps().V1().StatefulSets().Informer()
 
-	agentReconciler := reconciler.NewAgentReconciler(client, dynClient, cfg).WithPodCache(podInformer.Lister()).WithStatefulSetCache(statefulSetInformer)
+	agentReconciler := reconciler.NewAgentReconciler(client, dynClient, cfg).WithSecretMeta(metaClient).WithPodCache(podInformer.Lister()).WithStatefulSetCache(statefulSetInformer)
 	if postgres != nil {
 		agentReconciler.WithAgentBackend(postgres).
 			WithAgentCache(postgres.Lister()).
