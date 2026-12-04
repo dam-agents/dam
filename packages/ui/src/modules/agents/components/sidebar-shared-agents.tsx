@@ -47,43 +47,25 @@ export function SidebarSharedAgents({
     onNavigate?.();
   };
 
-  const row = (agent: AgentView) => {
-    const current = agent.id === openAgentId && !sessionOpen;
+  const openFor = (agent: AgentView) => {
     if (!holds(agent.access, "sessions"))
-      return (
-        <SharedAgentRow
-          key={agent.id}
-          agent={agent}
-          current={current}
-          onSelect={navigate(() => openAgentSettings(agent.id))}
-          actions={
-            <SidebarAgentActions agent={agent} onNavigate={onNavigate} />
-          }
-        />
-      );
-    if (agent.disabled)
-      return (
-        <SharedAgentRow
-          key={agent.id}
-          agent={agent}
-          current={current}
-          onSelect={navigate(() => selectAgent(agent.id))}
-          actions={
-            <SidebarAgentActions agent={agent} onNavigate={onNavigate} />
-          }
-        />
-      );
+      return () => openAgentSettings(agent.id);
+    if (agent.disabled) return () => selectAgent(agent.id);
+    return () => {
+      setSidebarAgent(agent.id);
+      startSession(agent.id);
+    };
+  };
+  const row = (agent: AgentView) => {
+    const narrows = holds(agent.access, "sessions") && !agent.disabled;
     return (
       <SharedAgentRow
         key={agent.id}
         agent={agent}
-        current={current}
-        selected={agent.id === sidebarAgent}
-        filtered={agentFilters.has(agent.id)}
-        onSelect={navigate(() => {
-          setSidebarAgent(agent.id);
-          startSession(agent.id);
-        })}
+        current={agent.id === openAgentId && !sessionOpen}
+        selected={narrows && agent.id === sidebarAgent}
+        filtered={narrows && agentFilters.has(agent.id)}
+        onSelect={navigate(openFor(agent))}
         actions={<SidebarAgentActions agent={agent} onNavigate={onNavigate} />}
       />
     );

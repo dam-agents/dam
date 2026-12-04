@@ -2,7 +2,6 @@
 // TEST_OVERVIEW: the Disable confirmation and its toast say where the disabled Agent goes for the person who disabled it: the owner finds it under Disabled on Home, and an Agent Editor, whose Home lists only their own Agents, keeps it under Shared with me in the sidebar.
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentView } from "../../types.js";
@@ -81,9 +80,11 @@ afterEach(() => {
 
 async function disable(role: "owner" | "editor") {
   await act(() => management.disable(agentOf(role)));
-  const dialog = renderToStaticMarkup(
-    createElement("div", null, fake.confirmed[0]),
-  ).replace(/<[^>]+>/g, "");
+  const shown = document.createElement("div");
+  const dialogRoot = createRoot(shown);
+  act(() => dialogRoot.render(createElement("div", null, fake.confirmed[0])));
+  const dialog = shown.textContent ?? "";
+  act(() => dialogRoot.unmount());
   return { dialog, toast: fake.toasts[0]?.message };
 }
 

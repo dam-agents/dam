@@ -56,6 +56,7 @@ The owner's sidebar leaves a disabled Agent out, and Home lists it under *Disabl
 Its card stays as it is and only its avatar turns grey.
 An Agent Editor's Home lists only their own Agents, so for them it stays in the sidebar under *Shared with me*, with the grey avatar.
 A click on that row opens its chat but not its Sessions list, since the Sessions are on the stopped machine.
+A sidebar narrowed to an Agent goes back to all agents when that Agent is disabled, for the same reason.
 Its chat still opens, but without an input box.
 In its place a bar says who disabled the Agent and when, with an *Enable* button.
 The chat offers nothing that reads from the stopped machine: no file tree, browser, processes or Git Changes.
