@@ -1,10 +1,11 @@
-import { TRPCError, type TRPCMiddlewareFunction } from "@trpc/server";
+import { TRPCError } from "@trpc/server";
+import type { z } from "zod";
 import { t } from "./trpc.js";
-import type { ApiContext } from "./context.js";
-import type {
-  AgentPermission,
-  AgentTarget,
-} from "./modules/agents/permissions.js";
+import {
+  ACTIONS_ON_AGENT,
+  type ActionOnAgent,
+} from "./modules/agents/actions-on-agent.js";
+import type { AgentTarget } from "./modules/agents/permissions.js";
 import { AGENT_SCOPES, CREDENTIAL_SCOPES } from "./modules/api-keys/schemas.js";
 import type { Scope } from "./modules/api-keys/types.js";
 
@@ -46,6 +47,10 @@ export const operateAgentsProcedure = t.procedure.use(
   requireScope("agents:operate"),
 );
 
+export const operateOwnerProcedure = t.procedure
+  .use(requireScope("agents:operate"))
+  .use(requireWildcardBinding);
+
 export const manageAgentsProcedure = t.procedure
   .use(requireScope("agents:manage"))
   .use(requireWildcardBinding);
@@ -53,6 +58,10 @@ export const manageAgentsProcedure = t.procedure
 export const readCredentialsProcedure = t.procedure.use(
   requireScope(...CREDENTIAL_SCOPES),
 );
+
+export const readOwnerCredentialsProcedure = t.procedure
+  .use(requireScope(...CREDENTIAL_SCOPES))
+  .use(requireWildcardBinding);
 
 export const manageCredentialsProcedure = t.procedure.use(
   requireScope("credentials:manage"),
@@ -93,45 +102,66 @@ export const signedInProcedure = t.procedure.use(({ ctx, next }) => {
   return next();
 });
 
-export function checkAgentBinding(ctx: ApiContext, agentId: string): void {
-  if (ctx.user.agentIds === "*") return;
-  if (!ctx.user.agentIds.includes(agentId)) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `API key is not bound to agent ${agentId}`,
-    });
-  }
-}
-
 export function agentTarget(agentId: string | undefined): AgentTarget | null {
   return agentId === undefined ? null : { kind: "agent", agentId };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the gate an action asks of the caller before the input is read, by the scope its table line names for a person's key. Reading with `everyAgent` is a read across the owner's Agents, which a key bound to some Agents is refused. */
+function gateOf(needs: ActionOnAgent, everyAgent: boolean) {
+  switch (ACTIONS_ON_AGENT[needs].key) {
+    case "agents:read":
+      return everyAgent ? readOwnerProcedure : readBoundAgentProcedure;
+    case "agents:operate":
+      return operateAgentsProcedure;
+    case "agents:manage":
+      return manageAgentsProcedure;
+    case null:
+      return signedInProcedure;
+  }
+}
+
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The check an agent-scoped procedure declares:
- * which Agent Permission it needs on the Agent its input names. Only an Agent
- * Editor is affected. An editor who holds the permission runs the procedure
- * in the owner's context, bound to that one Agent, because the Agent runs on
- * its owner's budget, connections and skill library. An editor without it
- * gets FORBIDDEN. Everyone else runs as themselves, so the services' own
- * owner checks answer them as before.
+ * UNIT_BOUNDARY_DESCRIPTION: A procedure that acts on one Agent, declared in
+ * one place: the action it needs, its input, and which Agent the input names.
+ * The checks are built here from those three and from nothing else. Before
+ * the input is read, the action's gate answers a caller who may never make
+ * the call. Then the request's own check answers for the Agent the input
+ * names: a caller bound to some Agents, such as an API key, is refused an
+ * Agent outside its binding, and runs bound to the Agents the input names.
+ * An Agent Editor who holds the action's permission runs in the owner's
+ * context, bound to that one Agent, because the Agent runs on its owner's
+ * budget, connections and skill library; an editor without it is refused,
+ * and where the action names no permission an editor is answered as any other
+ * caller. Everyone else runs as themselves, so the services' own owner
+ * checks answer them. A target of null means the input names no Agent: the
+ * procedure then runs across the caller's binding, as its gate says.
  */
-export function agentPermission<TInput>(
-  permission: AgentPermission,
-  targetOf: (input: TInput) => AgentTarget | null,
-): TRPCMiddlewareFunction<ApiContext, object, object, object, TInput> {
-  return async ({ ctx, input, path, type, next }) => {
-    const target = targetOf(input);
-    if (target === null) return next();
-    const acting = await ctx.actOnAgent(target, permission, {
-      path,
-      mutation: type === "mutation",
-    });
-    if (!acting.ok)
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "Only the agent's owner can do this.",
+export function actsOnAgent<TSchema extends z.ZodType>(rule: {
+  needs: ActionOnAgent;
+  everyAgent?: true;
+  input: TSchema;
+  target: (input: z.output<TSchema>) => AgentTarget | null;
+}) {
+  const everyAgent = rule.everyAgent === true;
+  const { editor } = ACTIONS_ON_AGENT[rule.needs];
+  return gateOf(rule.needs, everyAgent)
+    .meta({ needs: rule.needs, ...(everyAgent ? { everyAgent } : {}) })
+    .input(rule.input)
+    .use(async ({ ctx, input, path, type, next }) => {
+      const target = rule.target(input as z.output<TSchema>);
+      if (target === null) return next();
+      const acting = await ctx.actOnAgent(target, editor, {
+        path,
+        mutation: type === "mutation",
       });
-    return acting.ctx === ctx ? next() : next({ ctx: acting.ctx });
-  };
+      if (!acting.ok)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            acting.lacks === "agent"
+              ? `API key is not bound to agent ${acting.agentId}`
+              : "Only the agent's owner can do this.",
+        });
+      return acting.ctx === ctx ? next() : next({ ctx: acting.ctx });
+    });
 }

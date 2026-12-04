@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and a procedure's gate is the one that admits exactly the principals the procedure admits. A file names the gate of each procedure, so a change to who may call what shows as a changed line.
+// TEST_OVERVIEW: who may call each procedure of the API, for every set of scopes a key can carry, bound to every agent or to one, and for a signed-in person. Each gate is written here as the rule of scopes and one agent binding that API keys were first given, and a procedure's gate is the one that admits exactly the principals the procedure admits. A procedure that acts on one agent also names the action it needs there, which is read from its declaration. A file names both for each procedure, so a change to who may call what shows as a changed line.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -114,16 +114,27 @@ async function gateOf(path: string): Promise<string> {
   return `no known gate: ${row.map((ok) => (ok ? "1" : "0")).join("")}`;
 }
 
+const PROCEDURES = appRouter._def.procedures as unknown as Record<
+  string,
+  { _def: { meta?: { needs?: string } } }
+>;
+
+function actionOf(path: string): string {
+  const needs = PROCEDURES[path]!._def.meta?.needs;
+  return needs === undefined ? "" : `; ${needs} on one agent`;
+}
+
 const RECORD = fileURLToPath(
   new URL("./procedure-access.json", import.meta.url),
 );
 
 describe("the gate of every procedure", () => {
-  // TEST_SCENARIO: every procedure is called as every principal with no input, which the gate answers before the input is read, and with services that all throw, so a procedure that is let through stops at its first step. Each one admits exactly the principals of one known gate, and that gate is the one the record names for it.
+  // TEST_SCENARIO: every procedure is called as every principal with no input, which the gate answers before the input is read, and with services that all throw, so a procedure that is let through stops at its first step. Each one admits exactly the principals of one known gate, and that gate, with the action the procedure declares, is what the record names for it.
   it("is the one the record names", async () => {
     const paths = Object.keys(appRouter._def.procedures).sort();
     const found: Record<string, string> = {};
-    for (const path of paths) found[path] = await gateOf(path);
+    for (const path of paths)
+      found[path] = `${await gateOf(path)}${actionOf(path)}`;
     if (process.env.RECORD_PROCEDURE_ACCESS === "1")
       writeFileSync(RECORD, `${JSON.stringify(found, null, 2)}\n`);
     expect(found).toEqual(JSON.parse(readFileSync(RECORD, "utf8")));
