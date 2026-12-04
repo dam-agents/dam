@@ -136,16 +136,17 @@ describe("ownedApiRequests", () => {
     expect(scans(ownedApiRequests({ sessionId: "s-1", hours: 24 }))).toBe(8);
   });
 
-  it("bounds by the absolute range as half-open [from, to)", () => {
+  // TEST_SCENARIO: the store keeps nanoseconds, so a bound parsed to the second floors the window and drops the records of a sub-second range.
+  it("bounds by the absolute range as half-open [from, to) at the store's precision", () => {
     const sql = ownedApiRequests({
-      fromIso: "2026-07-01",
-      toIso: "2026-08-01",
+      fromIso: "2026-07-01T00:00:00.100Z",
+      toIso: "2026-07-01T00:00:00.301Z",
     });
     expect(sql).toContain(
-      "Timestamp >= parseDateTimeBestEffort({fromIso:String})",
+      "Timestamp >= parseDateTime64BestEffort({fromIso:String}, 9)",
     );
     expect(sql).toContain(
-      "Timestamp < parseDateTimeBestEffort({toIso:String})",
+      "Timestamp < parseDateTime64BestEffort({toIso:String}, 9)",
     );
   });
 
