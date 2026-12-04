@@ -10,7 +10,7 @@ const PUBLISH_TTL_MS = 30_000;
 const ROUND_DEADLINE_MS = 10_000;
 const DIAL_TIMEOUT_MS = 5_000;
 const BROKEN_ROUNDS_FOR_READY = 4;
-const WITNESSES_FOR_BROKEN = 2;
+const WITNESSES_FOR_BROKEN_NODES = 2;
 const STALE_EVIDENCE_MS = 45_000;
 const WITHDRAW_DEADLINE_MS = 2_000;
 const BROKEN_MS_FOR_LIVE = 10 * 60_000;
@@ -32,6 +32,7 @@ export interface MeshSelfcheckSnapshot {
   brokenRounds: number;
   brokenSince: string | null;
   lastRoundAt: string | null;
+  lastRoundAgeMs: number | null;
   loopP99Ms: number | null;
   loopSlowWindows: number;
 }
@@ -51,6 +52,7 @@ export interface MeshSelfcheckDeps {
   releaseName: string;
   name: string | undefined;
   ip: string | undefined;
+  node: string | undefined;
   port: number;
   now: () => number;
   dial?: (url: string) => Promise<DialOutcome>;
@@ -59,12 +61,13 @@ export interface MeshSelfcheckDeps {
 interface Sibling {
   name: string;
   ip: string;
+  node: string | undefined;
   ok: boolean;
 }
 
 interface RoundOutcome {
   passed: boolean;
-  witnesses: string[];
+  witnessNodes: string[];
   dialed: string[];
   failures: { sibling: string; reason: string }[];
 }
@@ -77,9 +80,18 @@ interface Verdicts {
 function parseSibling(name: string, raw: string | null): Sibling | null {
   if (raw === null) return null;
   try {
-    const value = JSON.parse(raw) as { ip?: unknown; ok?: unknown };
+    const value = JSON.parse(raw) as {
+      ip?: unknown;
+      node?: unknown;
+      ok?: unknown;
+    };
     if (typeof value.ip !== "string" || isIP(value.ip) === 0) return null;
-    return { name, ip: value.ip, ok: value.ok === true };
+    return {
+      name,
+      ip: value.ip,
+      node: typeof value.node === "string" ? value.node : undefined,
+      ok: value.ok === true,
+    };
   } catch {
     return null;
   }
@@ -90,18 +102,22 @@ function parseSibling(name: string, raw: string | null): Sibling | null {
  * event loop and its kubelet probes (they bypass the mesh) cannot show. Each
  * replica publishes whether its round of fresh outbound connections to its
  * siblings answered, and counts itself mesh-broken only while it cannot reach
- * anyone AND two other replicas report themselves well: a mesh-wide outage, a
- * fault in one replica's inbound, or a fault in this check leaves the fleet
- * Ready. With fewer than three replicas no round is ever broken, so a
- * two-replica install is not checked at all, and an inbound-only fault goes
- * unseen at any size. A key counts as a witness while it exists, so freshness
- * is Redis's TTL and never a clock two pods could disagree about. A round still
- * in flight skips the next one, and a round that outlasts its deadline or hits
- * a Redis error fails open, so a hung client cannot hold a pod out of service.
- * No verdict for 45 s reads as healthy too: a stale verdict is no evidence. */
+ * anyone AND two replicas elsewhere report themselves well: a mesh-wide outage,
+ * a fault in one replica's inbound, or a fault in this check leaves the fleet
+ * Ready. The witnesses must sit on two different nodes that are not this pod's
+ * own, because two replicas on one impaired node can vouch for each other. With
+ * fewer than three replicas, or fewer than two witness nodes, no round is ever
+ * broken, so such an install is not checked at all, and an inbound-only fault
+ * goes unseen at any size. A key counts as a witness while it exists, so
+ * freshness is Redis's TTL and never a clock two pods could disagree about. A
+ * round still in flight skips the next one, and a round that outlasts its
+ * deadline or hits a Redis error fails open, so a hung client cannot hold a pod
+ * out of service. No verdict for 45 s reads as healthy too, and resets the
+ * streak rather than letting a gap build toward a restart. */
 export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
   const name = deps.name ?? "";
   const ip = deps.ip ?? "";
+  const node = deps.node;
   const enabled = deps.name !== undefined && deps.ip !== undefined;
   const key = `${deps.releaseName}:mesh-selfcheck:${name}`;
   const dial = deps.dial ?? dialHealth;
@@ -111,6 +127,7 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
   let loopP99Ms: number | null = null;
   let loopSlowWindows = 0;
   let inFlight: Promise<void> | null = null;
+  let stopped = false;
   let roundTimer: ReturnType<typeof setInterval> | undefined;
   let loopTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -161,7 +178,7 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
       cursor = next;
       found = found.concat(keys);
     } while (cursor !== "0");
-    const others = found.filter((k) => k !== key);
+    const others = [...new Set(found)].filter((k) => k !== key);
     if (others.length === 0) return [];
     const values = await deps.redis.mget(...others);
     return others.flatMap((k, i) => {
@@ -181,7 +198,9 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
     }
   };
 
-  const computeRound = async (): Promise<RoundOutcome> => {
+  const computeRound = async (
+    mayPublish: () => boolean,
+  ): Promise<RoundOutcome> => {
     const siblings = await readSiblings();
     const dialed = siblings.filter((s) => s.ip !== ip);
     const attempts = await Promise.all(
@@ -195,15 +214,26 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
     const passed =
       attempts.every((a) => a.outcome.kind === "status") ||
       attempts.some((a) => a.outcome.kind === "ok");
-    await deps.redis.set(
-      key,
-      JSON.stringify({ ip, ok: passed, at: deps.now() }),
-      "PX",
-      PUBLISH_TTL_MS,
-    );
+    if (mayPublish())
+      await deps.redis.set(
+        key,
+        JSON.stringify({ ip, node, ok: passed, at: deps.now() }),
+        "PX",
+        PUBLISH_TTL_MS,
+      );
+    const witnessNodes =
+      node === undefined
+        ? []
+        : [
+            ...new Set(
+              siblings.flatMap((s) =>
+                s.ok && s.node !== undefined && s.node !== node ? [s.node] : [],
+              ),
+            ),
+          ];
     return {
       passed,
-      witnesses: siblings.filter((s) => s.ok).map((s) => s.name),
+      witnessNodes,
       dialed: dialed.map((s) => s.name),
       failures: attempts.flatMap((a) =>
         a.outcome.kind === "ok"
@@ -228,7 +258,10 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
       brokenSinceMs = null;
     } else {
       lastRoundAt = deps.now();
-      if (outcome.passed || outcome.witnesses.length < WITNESSES_FOR_BROKEN) {
+      if (
+        outcome.passed ||
+        outcome.witnessNodes.length < WITNESSES_FOR_BROKEN_NODES
+      ) {
         brokenRounds = 0;
         brokenSinceMs = null;
       } else {
@@ -242,7 +275,7 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
         brokenSinceMs === null ? null : new Date(brokenSinceMs).toISOString(),
       lastRoundAt:
         lastRoundAt === null ? null : new Date(lastRoundAt).toISOString(),
-      witnesses: outcome?.witnesses ?? [],
+      witnessNodes: outcome?.witnessNodes ?? [],
       dialed: outcome?.dialed ?? [],
       failures: outcome?.failures ?? [],
     });
@@ -251,10 +284,14 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
   const runRound = async (): Promise<void> => {
     if (!enabled || inFlight !== null) return;
     let abandoned = false;
+    if (stale()) {
+      brokenRounds = 0;
+      brokenSinceMs = null;
+    }
     const round = (async () => {
       let outcome: RoundOutcome | null = null;
       try {
-        outcome = await computeRound();
+        outcome = await computeRound(() => !abandoned && !stopped);
       } catch (err) {
         getLogger().warn(
           { event: "mesh.selfcheck", reason: String(err) },
@@ -300,6 +337,7 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
 
   const start = (): void => {
     if (!enabled || roundTimer !== undefined) return;
+    stopped = false;
     const fire = () =>
       void runRound().catch((err: unknown) =>
         getLogger().warn(
@@ -321,6 +359,7 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
 
   const stop = async (): Promise<void> => {
     if (!enabled) return;
+    stopped = true;
     clearInterval(roundTimer);
     clearInterval(loopTimer);
     roundTimer = undefined;
@@ -353,6 +392,7 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
         brokenSinceMs === null ? null : new Date(brokenSinceMs).toISOString(),
       lastRoundAt:
         lastRoundAt === null ? null : new Date(lastRoundAt).toISOString(),
+      lastRoundAgeMs: lastRoundAt === null ? null : deps.now() - lastRoundAt,
       loopP99Ms,
       loopSlowWindows,
     }),
@@ -373,13 +413,19 @@ export function registerMeshSelfcheckMetrics(
     "platform.apiserver.mesh_selfcheck.loop_p99_ms",
     { description: "Event loop delay p99 over the last sampling window" },
   );
+  const lastRoundAge = meter.createObservableGauge(
+    "platform.apiserver.mesh_selfcheck.last_round_age_ms",
+    { description: "Milliseconds since this replica's last completed round" },
+  );
   meter.addBatchObservableCallback(
     (result) => {
       const state = snapshot();
       result.observe(broken, state.brokenRounds > 0 ? 1 : 0);
       if (state.loopP99Ms !== null) result.observe(loopP99, state.loopP99Ms);
+      if (state.enabled && state.lastRoundAgeMs !== null)
+        result.observe(lastRoundAge, state.lastRoundAgeMs);
     },
-    [broken, loopP99],
+    [broken, loopP99, lastRoundAge],
   );
 }
 

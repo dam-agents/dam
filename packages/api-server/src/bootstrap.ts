@@ -761,6 +761,7 @@ export async function bootstrap() {
     releaseName: config.releaseName,
     name: config.podName,
     ip: config.podIp,
+    node: config.nodeName,
     port: config.port,
     now: () => Date.now(),
   });
