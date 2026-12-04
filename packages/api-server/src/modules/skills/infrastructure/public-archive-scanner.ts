@@ -20,6 +20,13 @@ export class PublicArchiveNotFoundError extends Error {
   }
 }
 
+export class PublicArchiveTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PublicArchiveTooLargeError";
+  }
+}
+
 export class SkillSourcePathError extends Error {
   constructor(
     readonly reason: SourcePathReason,
@@ -32,7 +39,37 @@ export class SkillSourcePathError extends Error {
 }
 
 const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
+const MAX_UNPACKED_BYTES = 4 * MAX_TARBALL_BYTES;
+const MAX_TARBALL_ENTRIES = 20_000;
+const MAX_DECOMPRESSION_RATIO = 100;
+const MAX_ARCHIVE_READ_BYTES = 1024 * 1024;
 const MAX_SKILL_MD_BYTES = 1024 * 1024;
+
+// UNIT_BOUNDARY_DESCRIPTION: a response body read chunk by chunk and refused once it passes `maxBytes`, so a body of any size costs at most the cap: the read stops, the connection is cancelled, and the caller reads the message that names the limit.
+async function* boundedChunks(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  tooLarge: string,
+): AsyncGenerator<Uint8Array> {
+  const reader = body.getReader();
+  let total = 0;
+  let readToEnd = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        readToEnd = true;
+        return;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) throw new PublicArchiveTooLargeError(tooLarge);
+      yield value;
+    }
+  } finally {
+    reader.releaseLock();
+    if (!readToEnd) await body.cancel().catch(() => {});
+  }
+}
 
 export async function scanPublicGithubArchive(
   gitUrl: string,
@@ -58,13 +95,70 @@ export async function scanPublicGithubArchive(
 
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "platform-public-scan-"));
   try {
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.byteLength > MAX_TARBALL_BYTES) {
-      throw new Error(`tarball too large: ${buf.byteLength} bytes`);
+    const body = res.body;
+    if (!body) throw new Error(`github archive had no body for ${gitUrl}`);
+    const declared = Number(res.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_TARBALL_BYTES) {
+      await body.cancel().catch(() => {});
+      throw new PublicArchiveTooLargeError(
+        `tarball too large: more than ${MAX_TARBALL_BYTES} bytes`,
+      );
     }
     const tgz = path.join(tmp, "src.tgz");
-    await fs.writeFile(tgz, buf);
-    await tar.x({ file: tgz, cwd: tmp });
+    const file = await fs.open(tgz, "w");
+    try {
+      for await (const chunk of boundedChunks(
+        body,
+        MAX_TARBALL_BYTES,
+        `tarball too large: more than ${MAX_TARBALL_BYTES} bytes`,
+      )) {
+        let written = 0;
+        while (written < chunk.byteLength) {
+          const { bytesWritten } = await file.write(
+            chunk,
+            written,
+            chunk.byteLength - written,
+          );
+          if (bytesWritten === 0) throw new Error("wrote no bytes");
+          written += bytesWritten;
+        }
+      }
+    } finally {
+      await file.close();
+    }
+    let entries = 0;
+    let unpacked = 0;
+    let overLimit: PublicArchiveTooLargeError | null = null;
+    try {
+      await tar.x({
+        file: tgz,
+        cwd: tmp,
+        maxDecompressionRatio: MAX_DECOMPRESSION_RATIO,
+        maxReadSize: MAX_ARCHIVE_READ_BYTES,
+        filter: (_entryPath, entry) => {
+          if (overLimit !== null) return false;
+          entries += 1;
+          unpacked += entry.size;
+          if (entries > MAX_TARBALL_ENTRIES)
+            overLimit = new PublicArchiveTooLargeError(
+              `tarball has more than ${MAX_TARBALL_ENTRIES} entries`,
+            );
+          else if (unpacked > MAX_UNPACKED_BYTES)
+            overLimit = new PublicArchiveTooLargeError(
+              `tarball expands to more than ${MAX_UNPACKED_BYTES} bytes`,
+            );
+          return overLimit === null;
+        },
+      });
+    } catch (err) {
+      if (overLimit !== null) throw overLimit;
+      if (err instanceof Error && /decompression ratio/i.test(err.message))
+        throw new PublicArchiveTooLargeError(
+          "tarball expands far past its compressed size",
+        );
+      throw err;
+    }
+    if (overLimit !== null) throw overLimit;
     await fs.rm(tgz);
 
     const extracted = (await fs.readdir(tmp, { withFileTypes: true })).filter(
@@ -82,10 +176,13 @@ export async function scanPublicGithubArchive(
     const scanned = await Promise.all(
       skillDirs.map(async (rel) => {
         const absDir = path.join(repoDir, rel);
-        const content = await fs.readFile(
-          path.join(absDir, "SKILL.md"),
-          "utf8",
-        );
+        const manifest = path.join(absDir, "SKILL.md");
+        const { size } = await fs.stat(manifest);
+        if (size > MAX_SKILL_MD_BYTES)
+          throw new PublicArchiveTooLargeError(
+            `SKILL.md too large: more than ${MAX_SKILL_MD_BYTES} bytes`,
+          );
+        const content = await fs.readFile(manifest, "utf8");
         const fm = parseFrontmatter(content);
         const contentHash = await hashSkillDir(absDir);
         return {
@@ -107,7 +204,12 @@ export async function scanPublicGithubArchive(
     }
     return kept.sort((a, b) => a.name.localeCompare(b.name));
   } finally {
-    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(tmp, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 20,
+    });
   }
 }
 
@@ -126,9 +228,14 @@ export async function readPublicGithubSkillFile(
   if (res.status === 404) throw new PublicArchiveNotFoundError(gitUrl);
   if (!res.ok) throw new Error(`github raw ${res.status} for ${gitUrl}`);
 
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.byteLength > MAX_SKILL_MD_BYTES) {
-    throw new Error(`SKILL.md too large: ${buf.byteLength} bytes`);
-  }
-  return buf.toString("utf8");
+  const body = res.body;
+  if (!body) return "";
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of boundedChunks(
+    body,
+    MAX_SKILL_MD_BYTES,
+    `SKILL.md too large: more than ${MAX_SKILL_MD_BYTES} bytes`,
+  ))
+    chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
 }
