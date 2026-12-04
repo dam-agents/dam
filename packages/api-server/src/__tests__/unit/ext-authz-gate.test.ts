@@ -546,6 +546,60 @@ describe("ext-authz gate", () => {
     expect(await retry).toBe("allow");
   });
 
+  // TEST_SCENARIO: two identical requests wait on one network approval, and the owner allows one. The answer releases the request that used it up, and the other is refused with a body that says why, so one press sends one request and no more.
+  it("sends only the request that an allow once released", async () => {
+    const repo = makeFakeRepo();
+    const bus = makeFakeBus();
+    const gate = createExtAuthzGate({
+      toolAccess: noToolAccessLimit,
+      toolCallLabels: noToolCallLabels,
+      waitingRuleSpeaksFor: ruleSpeaksFor,
+      repo: repo.repo,
+      bus: bus.bus,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
+      identityResolver,
+      ruleMatcher: noMatchRules,
+      providerScopes: noProviderScopes,
+      holdSeconds: 30,
+      spend: noSpend,
+      questions: noQuestions,
+      platformAllowedAuthorities: [],
+    });
+    const request = {
+      agentId: "inst-1",
+      host: "h",
+      port: 443,
+      tls: true,
+      method: "GET",
+      path: "/p",
+    };
+
+    const first = gate.gateRequest(request);
+    await flushMicrotasks();
+    const second = gate.gateRequest(request);
+    await flushMicrotasks();
+    expect(repo.inserts).toBe(1);
+
+    const id = repo.rows[0].id;
+    repo.resolve(id, "allow_once");
+    bus.fire(`approval:${id}`, "");
+
+    const decisions = await Promise.all([first, second]);
+    expect(decisions.filter((decision) => decision === "allow")).toHaveLength(
+      1,
+    );
+    const refused = decisions.find((decision) => decision !== "allow");
+    expect(refused).toMatchObject({
+      verdict: "refuse",
+      basis: "allow-once-taken",
+      response: { status: 403 },
+    });
+    const body = typeof refused === "object" ? refused.response.body : "";
+    expect(body).toContain("the owner allowed one request to h");
+    expect(body).toContain("another request was already made with that answer");
+  });
+
   it("raises the prompt of a hold opened before the current session attached (#4327)", async () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();

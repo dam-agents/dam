@@ -41,7 +41,12 @@ export type ExtAuthzDecision =
   | {
       readonly verdict: "refuse";
       readonly basis:
-        "spend" | "rule" | "web-search" | "tool-access" | "hold-released";
+        | "spend"
+        | "rule"
+        | "web-search"
+        | "tool-access"
+        | "hold-released"
+        | "allow-once-taken";
       readonly response: DeniedResponse;
     };
 
@@ -602,8 +607,45 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           ownerRoute: routed.route,
         });
       }
-      if (verdict === "allow")
-        await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => null);
+      if (verdict === "allow" && settledVerdict.singleUse) {
+        const claimed = await deps.repo
+          .consumeAllowOnce({ id: pendingId })
+          .catch(() => undefined);
+        if (claimed === undefined) {
+          securityLog("warn", "egress.decision", {
+            category: "egress",
+            actor: identity.ownerSub,
+            actorKind: "agent",
+            surface: "ext-authz",
+            agentId: identity.agentId,
+            target: host,
+            decision: "deny",
+            correlationId: pendingId,
+            reason: "allow-once-unreadable",
+            detail: { method, path, basis: "hold", via, ...routeDetail },
+          });
+          return "deny";
+        }
+        if (claimed === null) {
+          securityLog("warn", "egress.decision", {
+            category: "egress",
+            actor: identity.ownerSub,
+            actorKind: "agent",
+            surface: "ext-authz",
+            agentId: identity.agentId,
+            target: host,
+            decision: "deny",
+            correlationId: pendingId,
+            reason: "allow-once-taken",
+            detail: { method, path, basis: "hold", via, ...routeDetail },
+          });
+          return {
+            verdict: "refuse",
+            basis: "allow-once-taken",
+            response: takenRefusal(host),
+          };
+        }
+      }
       securityLog(verdict === "deny" ? "warn" : "info", "egress.decision", {
         category: "egress",
         actor: identity.ownerSub,
@@ -624,6 +666,17 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         };
       return verdict;
     },
+  };
+}
+
+function takenRefusal(host: string): DeniedResponse {
+  return {
+    status: 403,
+    headers: {
+      "content-type": "text/plain",
+      [PLATFORM_REFUSAL_HEADER]: "egress",
+    },
+    body: `Blocked by the egress gateway, not the upstream: the owner allowed one request to ${host}, and another request was already made with that answer. This request was not sent.`,
   };
 }
 
