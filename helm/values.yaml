@@ -2094,8 +2094,12 @@ controller:
   agent:
     base:
       # Install-wide default pull secrets, listed after an Agent's own
-      # `imagePullSecretRef`. The runner fetches with them instead of the
-      # kubelet (see `virtualization.imageCache`).
+      # `imagePullSecretRef`. The runner hands them to the node image cache
+      # instead of the kubelet fetching with them (see
+      # `virtualization.imageCache`), and the cache offers them to every
+      # owner's pull. An image they authorize therefore boots for any owner:
+      # hold only credentials for images every owner may use, and give an
+      # owner's own image its own `imagePullSecretRef`.
       imagePullSecrets: [] # must exist in agentNamespace
 
       # Lifecycle. A machine starts fast, so every agent takes this unless

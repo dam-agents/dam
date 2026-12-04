@@ -1,6 +1,6 @@
 # VM image cache
 
-Last verified: 2026-12-04
+Last verified: 2026-12-05
 
 A machine can reach only its gateway, so it cannot fetch its own image.
 The **node image cache** fetches each image for it, unpacks it once into a tree, and every machine of that image on the node boots that tree read-only.
@@ -101,8 +101,11 @@ A reference that would turn into an entry's name is refused, since it would bypa
 - A tree keeps its setuid binaries, because a guest boots it as root on its own kernel.
   The node directory is closed to every host uid but root, so the host never runs them.
 - What a runner may read on the node is not gated.
-  Any runner of the install on the node, and any guest that escapes into one, reads every cached tree, other owners' private images included.
+  Any runner of the install on the node, and any guest that escapes into one, reads every tree in the cache directory it mounts, other owners' private images included.
+  The runner process is therefore part of the trust boundary.
 - The socket does not tell runners apart, so what a caller can make the service do is bounded rather than attributed.
+- The install's default pull secrets serve every owner's pull, not one owner's image.
+  An image they authorize therefore boots for any owner, so they must hold only credentials for images every owner may use.
 
 ## Guarantees
 

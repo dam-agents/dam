@@ -1,6 +1,6 @@
 # Platform topology
 
-Last verified: 2026-12-02
+Last verified: 2026-12-05
 
 DAM runs as a few long-lived parts on Kubernetes.
 The `controller` turns the fleet's record into running parts.
@@ -19,13 +19,13 @@ The controller and the api-server never call each other: they meet in the Agent 
 ### controller
 
 The `controller` is a stateless Go reconciler: it reads the Agent rows, wakes on the store's change feed and on the pods it renders, and checks again on a timer.
-Its workers each take the owners hashed to them, so one owner's hung runner delays only the owners on its worker.
+Its workers each take the owners hashed to them, so one owner's hung runner delays only its own owners.
 
 It computes readiness from the machine and the gateway and writes it into the Agent's observations.
 It hibernates an idle agent: it stops the machine and scales the gateway to zero.
 It also evicts a gateway pod stuck on a configuration it has replaced ([credential-gateway](credential-gateway.md)).
 
-One replica leads, on a Kubernetes Lease it keeps through a 20-second control-plane stall.
+One replica leads, on a Lease it keeps through a 20-second control-plane stall.
 It opens its store before it campaigns; a leader whose store stops answering is replaced.
 
 ### api-server
@@ -37,19 +37,18 @@ The `api-server` is a TypeScript server with two listeners:
   Agents call it for their MCP tools, the runtime channel's `hello` and trigger hand-off.
 
 The router enforces Terms of Use on every procedure except the terms procedures themselves.
-Two reads on the public port need no sign-in: the version, for the CLI's compatibility check, and the `/api/public` prefix for the [public agent page](public-agent-page.md).
-An error the caller did not cause leaves as an internal error, its message and stack logged on the server only.
+Two reads on the public port need no sign-in: the version, for the CLI, and the `/api/public` prefix for the [public agent page](public-agent-page.md).
+An error the caller did not cause leaves as an internal error whose message and stack stay on the server.
 
 Every relay and proxy to an agent checks the caller first.
 It verifies a Keycloak token or an API key, then the caller's ownership of the Agent, the operate scope, and any binding of the key to agents.
 Then it strips the caller's credential and forwards nothing in its place.
-`agent-runtime` authenticates nobody: the runner's NetworkPolicy, which admits a machine's ports only from the api-server and the controller, is the boundary.
-The api-server also wakes a hibernated agent before it forwards the first message of a session.
+It also wakes a hibernated agent before forwarding a session's first message.
 
 Several replicas can run side by side, sharing state through Redis and Postgres.
-Recurring sweeps, such as the [schedules](schedules.md) loop, run once per period across all replicas.
+Recurring sweeps run once per period across all replicas ([schedules](schedules.md)).
 The MCP endpoint is stateless, so any replica serves any harness call.
-The channel workers need one holder per install, elected on a Kubernetes Lease ([channels](channels.md)).
+The channel workers need one holder per install, on a Kubernetes Lease ([channels](channels.md)).
 
 **Live updates.** A service emits a domain event in its own process after its write commits.
 Events are advisory: nothing may depend on one arriving, and each domain whose events matter has a reconciliation that bounds a loss.
@@ -77,7 +76,6 @@ Its only route is its gateway: the machine's egress allowlist names that gateway
 Every agent runs on a **VM runner**: one pod per owner, which the controller creates and removes.
 Each Agent is a persistent machine on it, published through the agent's own Service.
 The runner is the trust boundary between agents, per owner and not per Agent.
-A change to the runner pod reboots that owner's machines, so the controller rolls runners a few owners at a time.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
 
 ### gateway
@@ -93,7 +91,7 @@ With `virtualization.gateway.perOwner` on, one gateway pod serves all of an owne
 The web app is a React single-page app, built into the api-server's image and served from the API's own origin.
 It uses tRPC over one authenticated WebSocket, and live hints replace list polling.
 Chat, permission prompts and streaming output flow over relayed ACP WebSockets.
-The URL names the session on screen, and following it is owner-scoped: another owner's Agent is not there.
+The URL names the session on screen, and following it stays owner-scoped.
 
 ## Protocols
 
@@ -122,7 +120,7 @@ The record splits by writer:
 
 - **Definition and signals** are the user's intent and the changes that need no definition, such as activity, a stop request or a restart.
   The api-server writes them, except the reclaim mark, which is the controller's ([budgets](budgets.md)).
-- **Observations** are what the controller saw: the conditions `Ready`, `AgentPodReady`, `GatewayPodReady` and `Reconciled`, and the machine's restart count with its cause.
+- **Observations** are what the controller saw: the conditions `Ready`, `AgentPodReady`, `GatewayPodReady` and `Reconciled`, and the machine's restart count and its cause.
 
 The api-server routes on `Ready` and holds no permission to read pods.
 Anything a reader needs to know about a machine or a gateway is the controller's to observe and publish.
@@ -132,6 +130,12 @@ The restart count exists because a revived guest looks healthy again, so only th
 For each Agent the controller renders a machine and a gateway, both stopped while it hibernates.
 Around them it renders their Services, a ServiceAccount the gateway runs as, the Istio policies and NetworkPolicies, and the gateway's configuration and certificate.
 An install whose fleet is not yet in Postgres keeps Agents and budgets as custom resources instead ([persistence](persistence.md)).
+
+## Tenancy
+
+An install assumes it is the only tenant of its cluster.
+The chart renders its CAs as cluster-scoped issuers.
+One signs the leaves a machine accepts for the hosts its gateway intercepts; the other signs a runner's serving certificate, which the controller accepts.
 
 ## Guarantees
 
