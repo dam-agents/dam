@@ -1,8 +1,9 @@
 {{- if and .Values.monitoring.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
 {{- /*
-Alerts on the users' VM pools and on what the cluster holds for them. No series
-names a user: a runner alert names the runner's scrape address, and the Warning
-Events on the user's Agents name the user. See docs/architecture/observability.md.
+Alerts on the users' VM pools, on what the cluster holds for them, and on the
+telemetry store and its collector. No series names a user: a runner alert names
+the runner's scrape address, and the Warning Events on the user's Agents name
+the user. See docs/architecture/observability.md.
 */ -}}
 {{- $t := .Values.monitoring.thresholds }}
 {{- $events := printf "kubectl get events -n %s --field-selector reason=%%s finds the user's agents." .Values.agentNamespace }}
@@ -193,4 +194,53 @@ spec:
             summary: The nodes are nearly out of room for VM runners.
             description: >-
               The users' runners reserve {{ "{{ $value | humanizePercentage }}" }} of the {{ "{{ $labels.platform_vm_pool_resource }}" }} the nodes that can run a runner hold.
+    {{- if .Values.clickstack.enabled }}
+    {{- $volume := printf `namespace="%s", persistentvolumeclaim=~".*%s-clickhouse.*"` .Release.Namespace (include "platform.clickstack.fullname" .) }}
+    {{- $available := printf "kubelet_volume_stats_available_bytes{%s}" $volume }}
+    {{- $capacity := printf "kubelet_volume_stats_capacity_bytes{%s}" $volume }}
+    {{- $collector := printf `job="platform-collector", namespace="%s", exporter="clickhouse"` .Release.Namespace }}
+    # The telemetry store and its collector. A store whose volume fills before
+    # retention frees room refuses every insert; the collector then retries
+    # from a bounded queue and drops what no longer fits, while its health
+    # check stays green. The volume series are the kubelet's, which the
+    # cluster's Prometheus scrapes itself; the collector's come from its export.
+    - name: platform-telemetry
+      rules:
+        - alert: TelemetryStoreFillingUp
+          expr: {{ $available }} / {{ $capacity }} < 0.25 and predict_linear({{ $available }}[6h], 4 * 24 * 3600) < 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: The telemetry store's volume fills within four days.
+            description: >-
+              The volume {{ "{{ $labels.persistentvolumeclaim }}" }} has {{ "{{ $value | humanizePercentage }}" }} free and, at the rate of the last six hours, fills within four days, before retention frees room; once it is full, every insert fails and the collector drops telemetry. Grow the claim (clickstack.clickhouse.cluster.spec.dataVolumeClaimSpec), or lower clickstack.collector.ttl and apply it to the existing tables, which a changed value alone does not do.
+        - alert: TelemetryStoreNearlyFull
+          expr: {{ $available }} / {{ $capacity }} < 0.1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: The telemetry store's volume is nearly full.
+            description: >-
+              The volume {{ "{{ $labels.persistentvolumeclaim }}" }} has {{ "{{ $value | humanizePercentage }}" }} free; once it is full, every insert fails and the collector drops telemetry.
+        - alert: TelemetryQueueFilling
+          expr: max by (namespace, data_type) (otelcol_exporter_queue_size{ {{- $collector -}} } / otelcol_exporter_queue_capacity{ {{- $collector -}} }) > 0.5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: The collector's queue to the telemetry store is filling.
+            description: >-
+              The collector's {{ "{{ $labels.data_type }}" }} queue to the telemetry store is {{ "{{ $value | humanizePercentage }}" }} full, so the store takes less than arrives; once the queue is full, new records are dropped. Look at the store first: its volume, memory and logs.
+        - alert: TelemetryLost
+          expr: sum by (namespace) (rate({__name__=~"otelcol_exporter_(send|enqueue)_failed_.+", {{ $collector }}}[5m])) > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: The collector is losing telemetry.
+            description: >-
+              The collector drops {{ "{{ $value | humanize }}" }} records a second: its queue to the telemetry store is full, or the store refused them after every retry. Those records are gone, and a telemetry query shows the gap as if nothing happened. Look at the store first: its volume, memory and logs.
+    {{- end }}
 {{- end }}
