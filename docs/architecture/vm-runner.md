@@ -1,6 +1,6 @@
 # VM runner
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 A **VM Runner** is the pod that runs one owner's agents, each as a microVM of its own.
 There is one runner per owner: the controller creates it for the first Agent, [scales it to zero](vm-runner-scale-to-zero.md) while idle, and removes it with the last.
@@ -20,7 +20,7 @@ For each owner the controller builds a Deployment, a volume claim, a Service, a 
 The claim holds every **Machine Disk** of that owner ([vm-storage](vm-storage.md)).
 The chart's runner ServiceAccount owns the runner objects, so an uninstall collects them.
 The claim is the one object left without an owner, so deleting that account cannot take every user's disks at once.
-After an uninstall, an operator deletes the leftover claims by their `vm-runner` component label.
+An uninstall keeps the claims and their namespace; an operator deletes them by their `vm-runner` label.
 The serving certificate comes from a CA that signs runner certificates alone, and the controller trusts a runner through that CA only.
 
 ### The machine API
