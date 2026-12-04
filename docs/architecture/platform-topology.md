@@ -18,7 +18,7 @@ The controller and the api-server never call each other: they meet in the Agent 
 
 ### controller
 
-The `controller` is a stateless Go reconciler: it reads the Agent rows, wakes on the store's change feed and its own pods, and rechecks on a timer.
+The `controller` is a stateless Go reconciler: it reads the Agent rows, wakes on the store's change feed and on the pods it renders, and rechecks on a timer.
 Workers take the owners hashed to them, so a hung runner delays only its worker's owners.
 
 It writes readiness, from the machine and the gateway, into the observations.
@@ -44,12 +44,12 @@ The router enforces Terms of Use on every procedure except the terms procedures 
 Two public reads need no sign-in: the version, for the CLI's compatibility check, and `/api/public/*` for the [public agent page](public-agent-page.md).
 An error the caller did not cause leaves as an internal error, its message and stack logged on the server only.
 
-Every relay and proxy checks the caller first: a Keycloak token or an API key, the caller's ownership of the Agent, the operate scope, and the key's agent bindings.
+Every relay and proxy to an agent checks first a Keycloak token or an API key, the caller's ownership of the Agent, the operate scope, and key bindings.
 It also wakes a hibernated agent before forwarding a session's first message.
 
 Several replicas share state through Redis and Postgres.
-**Probes.** A replica whose fresh connections to its siblings fail, while a sibling's succeed, turns unready within a minute and restarts after ten.
-A mesh-wide fault leaves every replica Ready; an inbound-only fault goes unseen.
+**Probes.** A replica that cannot reach its siblings while two of them report themselves well leaves its Services in about two minutes, and restarts after eleven.
+Fewer than three replicas, a mesh-wide fault or an inbound-only fault trigger nothing.
 Recurring sweeps, such as the [schedules](schedules.md) loop, run once per period across all replicas.
 The MCP endpoint is stateless, so any replica serves any harness call.
 The channel workers need one holder per install, elected on a Kubernetes Lease ([channels](channels.md)).
@@ -127,7 +127,7 @@ The record splits by writer:
 - **Observations** are what the controller saw: the conditions `Ready`, `AgentPodReady`, `GatewayPodReady` and `Reconciled`, and the machine's restart count with its cause.
 
 The api-server routes on `Ready` and cannot read pods: anything a reader needs to know about a machine or a gateway is the controller's to observe and publish.
-The one shortcut is a relay waiting out a wake, which opens once the agent answers its health check ([agent-lifecycle](agent-lifecycle.md#wake)).
+The one shortcut is a relay waiting out a wake, which also opens once the agent answers its health check ([agent-lifecycle](agent-lifecycle.md#wake)).
 The restart count exists because a revived guest looks healthy again, so only the count shows that it crashed.
 
 For each Agent the controller renders a machine and a gateway, both stopped while it hibernates.
