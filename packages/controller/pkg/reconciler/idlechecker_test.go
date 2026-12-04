@@ -179,6 +179,39 @@ func TestIdleChecker_HibernatesASilentAgentWhoseMachineDoesNotReadReady(t *testi
 	assert.Equal(t, int32(0), *gotSS.Spec.Replicas, "a silent machine that does not read ready hibernates without a probe answer")
 }
 
+// TEST_SCENARIO: A boot that outlasts its hold reads not ready in the fleet the sweep read, and the guest answers no probe while it boots, so the sweep takes the silence as its state; the boot then turns ready while the sweep is on its way to the halt, which restarts the idle clock. The sweep must read the Agent again under the owner's lock before it stops the machine, and a machine the runner's prober now reports ready keeps it up.
+func TestIdleChecker_ABootThatTurnsReadyDuringTheSweepKeepsItsMachineAwake(t *testing.T) {
+	ctx := context.Background()
+	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	agent := idleAgentCR("booting-agent", staleTime, nil)
+	agent.Status.Conditions = []metav1.Condition{
+		idleReadyCondition(false, vmrunner.ReasonNotReady, time.Hour),
+		idleSessionCondition(false, "PodsNotReady", time.Hour),
+	}
+	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("booting-agent", 1))
+	checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
+		live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		booting := &apiv1.Agent{}
+		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, booting))
+		booting.Status.Conditions = []metav1.Condition{
+			idleReadyCondition(true, "PodReady", 0),
+			idleSessionCondition(false, "PodsNotReady", time.Hour),
+		}
+		raw, err := agentToUnstructured(booting)
+		require.NoError(t, err)
+		_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, raw, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		return false, false
+	}
+
+	checker.check(ctx)
+
+	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "booting-agent", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "a boot that turned ready while the sweep was checking it keeps its machine")
+}
+
 // TEST_SCENARIO: An answer of idle is the runtime agreeing that the agent is quiet, so it needs no second sweep to believe it: the probe's only job is to catch work the activity stamp cannot see, and a machine that says it is idle is that work being over.
 func TestIdleChecker_HibernatesAnAgentThatAnsweredIdleAtOnce(t *testing.T) {
 	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
