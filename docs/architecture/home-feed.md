@@ -117,6 +117,8 @@ The comparison runs both ways: a session the Agent no longer lists has its row r
 That is what keeps the Agent authoritative for existence in practice and not just in principle — a deleted session stops being mentioned rather than lingering as a card nothing stands behind.
 A backstop reconcile bounds the loss if a notice is missed, and Agents whose runtime image predates the watch surface are polled instead.
 A watch that ends is held again after a growing delay, so an Agent that stopped sending notices is watched again.
+A socket error also ends a watch and closes its connection: the client library keeps every failed reconnect in memory until one succeeds.
+Re-holds due together share one re-list.
 A capture that loses its watch writes nothing more, so a released watcher cannot overwrite the one that replaced it.
 An Agent that has not yet reported its runtime features is polled too, so a poll often targets a machine that is still starting or will never start.
 Each poll read is bounded in time and ends when the Agent leaves the watcher's list, so an Agent deleted before its machine answered does not leave a socket that retries until the replica restarts.
