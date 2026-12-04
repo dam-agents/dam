@@ -1,4 +1,10 @@
-import { refusedTargetReason } from "./refused-target.js";
+import { Agent, type Dispatcher, fetch as undiciFetch } from "undici";
+
+import {
+  RefusedTarget,
+  connectLookup,
+  refusedTargetReason,
+} from "./refused-target.js";
 
 export type OutboundFetch = (
   url: string | URL,
@@ -15,10 +21,47 @@ function credentialReason(target: URL): string | null {
     : null;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the refusal a failed connection carries. The
+ * transport reports a refused connect as a failed fetch, so this walks back to
+ * the address policy's reason, which is what the person reads. */
+function refusalOf(err: unknown): Error | null {
+  let seen: unknown = err;
+  for (let depth = 0; depth < 3 && seen instanceof Error; depth += 1) {
+    if (seen instanceof RefusedTarget) return seen;
+    seen = (seen as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+export type SetupFetch = (
+  target: URL,
+  init: RequestInit & { dispatcher?: Dispatcher },
+) => Promise<Response>;
+
+const connectWithPolicy: SetupFetch = async (target, init) =>
+  (await undiciFetch(
+    target,
+    init as Parameters<typeof undiciFetch>[1],
+  )) as unknown as Response;
+
+let transport: SetupFetch = connectWithPolicy;
+let setupAgent: Agent | null = null;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the transport the guarded fetch sends with, so a
+ * spec answers the request without a socket and the connection step keeps its
+ * one seam. The default is undici's fetch, whose connect step is the one the
+ * policy can reach. */
+export function configureOutboundTransport(next?: SetupFetch): void {
+  transport = next ?? connectWithPolicy;
+  void setupAgent?.destroy();
+  setupAgent = null;
+}
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the fetch that integration setup uses for the
  * addresses a person and a provider name. A refused target is answered with an
- * error before the connection opens, and a redirect is answered with an error
+ * error before the connection opens, the connection itself is refused when the
+ * address it would open to is refused, and a redirect is answered with an error
  * instead of a second request, so neither the endpoint nor anything it names
  * receives the api-server's request. The caller's signal covers the address
  * check as well as the request.
@@ -29,7 +72,17 @@ export const outboundFetch: OutboundFetch = async (url, init) => {
     credentialReason(target) ??
     (await refusedTargetReason(target.hostname, init?.signal ?? undefined));
   if (refused !== null) throw new Error(refused);
-  const res = await fetch(target, { ...init, redirect: "manual" });
+  setupAgent ??= new Agent({ connect: { lookup: connectLookup } });
+  let res: Response;
+  try {
+    res = await transport(target, {
+      ...init,
+      redirect: "manual",
+      dispatcher: setupAgent,
+    });
+  } catch (err) {
+    throw refusalOf(err) ?? err;
+  }
   if (res.status >= 300 && res.status < 400)
     throw new Error(`${target.origin} answered with a redirect`);
   return res;
