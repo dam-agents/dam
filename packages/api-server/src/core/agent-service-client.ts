@@ -33,6 +33,7 @@ export function agentServiceClient(
     fetch: ((request, init) =>
       fetchImpl(request, {
         ...init,
+        redirect: "error",
         signal: AbortSignal.any([
           ...(init?.signal ? [init.signal] : []),
           AbortSignal.timeout(timeoutMs),
