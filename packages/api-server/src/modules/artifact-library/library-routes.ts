@@ -33,6 +33,7 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
     Variables: ApiVariables;
   }>();
 
+  /* UNIT_BOUNDARY_DESCRIPTION: an upload stages content for a new artifact or a new version, so it asks what creating one asks: a caller who manages Agents, of every Agent. A download asks what reading an artifact asks: any scope on Agents; a key bound to some Agents then finds only their artifacts. */
   routes.post("/upload", async (c) => {
     const user = c.get("user");
     if (!user.scopes.includes("agents:manage"))

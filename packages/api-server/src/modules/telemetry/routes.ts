@@ -99,6 +99,7 @@ async function* withFirst(
 export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
   const routes = new Hono<AppEnv>();
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the export asks what reading telemetry asks anywhere else: any scope on Agents. A key that holds none is refused before the query is read; a key bound to some Agents exports only theirs. */
   routes.get("/api/telemetry/export", async (c) => {
     const user = c.get("user");
     if (!AGENT_SCOPES.some((scope) => user.scopes.includes(scope)))
