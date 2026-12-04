@@ -321,3 +321,4 @@ They flow independently.
 ## Invariants
 
 - **Every Contribution kind has exactly one rail.** The api-server's fan-out determines which rail per kind; drivers, controller-render, and Envoy never overlap responsibilities on the same kind.
+- Connection setup reaches a private or cluster address only when `connections.outbound.allowPrivateTargets` is on.

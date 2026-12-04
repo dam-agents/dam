@@ -313,6 +313,8 @@ const configSchema = z.object({
   slackCompanionAppIds: slackCompanionAppIdsSchema,
   slackClientId: z.string().nullable().default(null),
   slackClientSecret: z.string().nullable().default(null),
+  // UNIT_BOUNDARY_DESCRIPTION: the install's switch for the addresses inside its own network, which Connection setup reaches only when it is on. Off by default: an install that runs the service a Connection names sets it, and any other install keeps setup on the internet.
+  connectionsOutboundAllowPrivateTargets: z.stringbool().default(false),
   slackTokenRotation: z.coerce.boolean().default(false),
   slackAppTokenRotation: z.coerce.boolean().default(false),
   telegramBotToken: z.string().nullable().default(null),
@@ -539,6 +541,8 @@ export function loadConfig(): Config {
     slackCompanionAppIds: process.env.SLACK_COMPANION_APP_IDS,
     slackClientId: process.env.SLACK_CLIENT_ID,
     slackClientSecret: process.env.SLACK_CLIENT_SECRET,
+    connectionsOutboundAllowPrivateTargets:
+      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS,
     slackTokenRotation: process.env.SLACK_TOKEN_ROTATION,
     slackAppTokenRotation: process.env.SLACK_APP_TOKEN_ROTATION,
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,

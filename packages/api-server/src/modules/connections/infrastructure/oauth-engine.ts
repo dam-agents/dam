@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { TtlStore } from "../../../core/ttl-store.js";
+import { outboundFetch } from "./outbound-fetch.js";
 
 export interface OAuthProvider {
   id: string;
@@ -111,7 +112,7 @@ export interface CreateOAuthEngineOptions {
 
 export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
   const now = opts.now ?? (() => Date.now());
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = opts.fetchImpl ?? outboundFetch;
   const pendingFlows = opts.pendingStore;
 
   async function postTokenEndpoint(
