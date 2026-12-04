@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+#MISE description="image:pin-tags pins the digest of the release manifest each architecture of the runner image carries"
+#MISE sources=[".mise/tasks/image/pin-tags", ".mise/tasks/image/resolve", ".mise/tasks/check/pin-tags"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+set -euo pipefail
+pin="$(cd "$(dirname "$0")/../image" && pwd)/pin-tags"
+t="$(mktemp -d)"
+trap 'rm -rf "$t"' EXIT
+
+# A stub crane: the image the platform publishes on a main push is one manifest,
+# and on a release an index of one manifest per architecture, each carrying its
+# own release manifest in the release directory the pin reads.
+mkdir "$t/bin"
+cat > "$t/bin/crane" <<'SH'
+#!/bin/sh
+echo "$*" >> "$CRANE_CALLS"
+case "$1" in
+  digest) echo "sha256:0f0f0f0f0f0f" ;;
+  manifest)
+    if [ -n "${CRANE_INDEX:-}" ]; then
+      echo '{"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"platform":{"architecture":"amd64"}},{"platform":{"architecture":"arm64"}}]}'
+    else
+      echo '{"mediaType":"application/vnd.oci.image.manifest.v1+json","layers":[]}'
+    fi ;;
+  config) echo '{"architecture":"amd64"}' ;;
+  export)
+    arch=amd64
+    for arg in "$@"; do case "$arg" in linux/*) arch="${arg#linux/}" ;; esac; done
+    d="$(mktemp -d)"
+    mkdir -p "$d/usr/local/libexec/vm-runner"
+    printf '{"files":{"vm-runner":"%s"}}\n' "$arch" > "$d/usr/local/libexec/vm-runner/manifest.json"
+    tar -C "$d" -cf - usr
+    rm -rf "$d" ;;
+esac
+SH
+chmod +x "$t/bin/crane"
+
+manifest_digest() { printf '{"files":{"vm-runner":"%s"}}\n' "$1" | sha256sum | cut -d' ' -f1; }
+source_shas="$(mise run image:resolve -- list-pinned-tags | tr ' ' '\n' | jq -Rn '[inputs | {(.): "cafe"}] | add')"
+values() {
+  mkdir -p "$t/$1/helm"
+  cat > "$t/$1/helm/values.yaml" <<'YAML'
+  runner:
+    image:
+      repository: quay.io/dam-agents/vm-runner
+      tag: ""
+      digest: "" # @ci-pin vm-runner-image-digest
+    releaseDigest: [] # @ci-pin vm-runner-release-digest
+YAML
+}
+values one
+values many
+
+fail=0
+assert() { [ "$2" = "$3" ] || { echo "FAIL: $1 is [$2], want [$3]" >&2; fail=1; }; }
+run() {
+  : > "$t/calls"
+  env PATH="$t/bin:$PATH" CRANE_CALLS="$t/calls" "$pin" "$source_shas" "$t/$1/helm/values.yaml" >/dev/null
+}
+# The image's digest is read once, and every archive read names that digest, so
+# the pins cannot come from two images of one moving tag.
+one_image() {
+  assert "$1: digest reads" "$(grep -c '^digest ' "$t/calls")" 1
+  assert "$1: archive reads naming the resolved digest" \
+    "$(grep -E '^(manifest|config|export) ' "$t/calls" | grep -vc '@sha256:0f0f0f0f0f0f')" 0
+}
+
+run one
+assert "the release digest pinned from an image of one manifest" \
+  "$(grep -o 'releaseDigest: .*' "$t/one/helm/values.yaml")" \
+  "releaseDigest: [\"sha256:$(manifest_digest amd64)\"]"
+assert "the image digest pinned beside it" \
+  "$(grep -o 'digest: "sha256:[0-9a-f]*"' "$t/one/helm/values.yaml")" \
+  'digest: "sha256:0f0f0f0f0f0f"'
+one_image one
+
+CRANE_INDEX=1 run many
+assert "the release digests of an image published for two architectures" \
+  "$(grep -o 'releaseDigest: .*' "$t/many/helm/values.yaml")" \
+  "releaseDigest: [\"sha256:$(manifest_digest amd64)\", \"sha256:$(manifest_digest arm64)\"]"
+one_image many
+
+[ "$fail" = 0 ] && echo "pin-tags check OK" || exit 1

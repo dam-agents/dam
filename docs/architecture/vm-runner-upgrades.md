@@ -1,6 +1,6 @@
 # VM runner upgrades
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 A change to the [runner](vm-runner.md) reaches owners whose machines are running in one of two ways.
 A **roll** restarts the runner pod, which reboots every machine of that owner.
@@ -34,7 +34,6 @@ A release-driven roll ignores an unreadable inventory and rolls.
 Only a roll onto a release whose machines must reboot bypasses the busy-agent wait; a runtime release that rolls still waits for the busy machines it can see.
 A runner with a busy agent holds no place, and other owners roll meanwhile.
 `idleWait`, a day by default, bounds that wait, so an owner who is never idle still gets the release.
-A runner that has been unable to reach its node's [image cache](vm-image-cache.md) for a minute skips that wait, since it refuses every new image meanwhile.
 
 ### A broken release halts the fleet
 
@@ -48,7 +47,6 @@ A few states no release can cause are skipped instead of halting.
 They are a claim held by Multi-Attach, an old pod on a lost node, and an admission refusal while a ready peer runs the same template.
 Each is reported as an error, and other owners keep rolling.
 
-The controller writes a Kubernetes Event on the runner's Deployment once per transition of a held roll, not once per pass.
 A metric gives the age of the roll held longest, and names no owner.
 Rolls advance as agents reconcile and on a periodic sweep, so owners whose agents all sleep still roll.
 A runner is asked about its machines only on its own owner's turn, so a runner that stops answering holds up only its own owner.
@@ -84,6 +82,12 @@ The machine API is down for seconds, and connections open through a published po
 A release that exits within a minute of taking over is held as **failed**, and the loader goes back to the release it replaced (9).
 The loader also reaps every VMM whose runner exited, and records how it died for the runner that adopts it.
 
+### A release is checked before it runs
+
+The image carries a manifest of each file's digest, and a published chart pins that manifest's digest.
+The loader checks the release it copied against both, and holds a mismatch as one the stager has not reached.
+A chart rendered from git pins neither, and runs a release unchecked.
+
 ### Machines keep the runtime they booted
 
 A handed-off machine keeps running on the runtime it booted, and moves to the new one at its next boot.
@@ -115,6 +119,7 @@ What the loader is given, what the controller names, and what the runner reports
 - A release held as failed is never rolled onto.
 - Every pod roll but a reboot-key roll waits for the owner's agents to be idle, for at most `idleWait`.
 - The stager is the only writer of the release directory, and runner pods only read it.
+- A staged release runs only where its bytes are the ones the controller named; an install that pins no digest runs it unchecked.
 - A machine boots the platform-init of the release that wrote its share.
 
 ## Related

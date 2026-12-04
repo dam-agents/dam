@@ -223,6 +223,7 @@ async fn main() -> anyhow::Result<()> {
                 },
                 args,
                 target_file: release::target_file(&loader_dir),
+                target_digest_file: release::target_digest_file(&loader_dir),
                 status_file: release::status_file(&loader_dir),
                 handover_file: handover_path,
                 handover,
@@ -252,6 +253,8 @@ struct Loader {
     releases: Releases,
     args: Vec<String>,
     target_file: PathBuf,
+    // UNIT_BOUNDARY_DESCRIPTION: the digests the controller named with that release, which the release it copied into the pod is checked against before any of it runs. A controller older than this file names none, and the release is run as one that was never checked.
+    target_digest_file: PathBuf,
     status_file: PathBuf,
     handover_file: PathBuf,
     // UNIT_BOUNDARY_DESCRIPTION: what the loader this process replaced left for it, which an exec keeps no other trace of: the loader binary this process is, the release it accepted for this one to start, and the release it ran before.
@@ -338,6 +341,19 @@ impl Loader {
         release::read_target(&self.target_file)
     }
 
+    // UNIT_BOUNDARY_DESCRIPTION: the digests the controller named with the target release, one per line, by which the loader tells whether the release staged on this node is the one it was asked for. A controller older than this file names none, and the release is then run unchecked; a file that cannot be read is held rather than read as none.
+    fn target_digests(&self) -> Result<String, (&'static str, String)> {
+        release::read_digests(&self.target_digest_file).map_err(|e| {
+            (
+                HELD_UNSTAGED,
+                format!(
+                    "reading the digests the controller named in {}: {e}",
+                    self.target_digest_file.display()
+                ),
+            )
+        })
+    }
+
     fn builtin(&self) -> Release {
         Release {
             name: self.releases.builtin_release.clone(),
@@ -368,7 +384,8 @@ impl Loader {
         if let Some((_, message)) = self.unloadable.as_ref().filter(|(name, _)| name == target) {
             return Err((HELD_RUNTIME, message.clone()));
         }
-        let (name, dir, runtime) = match self.releases.choose(target) {
+        let digests = self.target_digests()?;
+        let (name, dir, runtime) = match self.releases.choose(target, &digests) {
             Choice::Held { held, message } => return Err((held, message)),
             Choice::Run { dir, .. } if dir == self.releases.builtin => return Ok(self.builtin()),
             Choice::Run {
@@ -395,6 +412,14 @@ impl Loader {
         });
         let release =
             copied.map_err(|e| (HELD_UNSTAGED, format!("copying {name} into the pod: {e:#}")))?;
+        // UNIT_BOUNDARY_DESCRIPTION: the copy is checked again, since it is what runs: a node directory rewritten between the release's own check and this copy leaves a copy of neither, and that is held rather than run.
+        if !digests.is_empty() {
+            if let Err(e) = release::verify(&release.dir, &digests) {
+                let message = format!("the copy of {name} in this pod: {e:#}");
+                tracing::warn!(release = name, error = %format!("{e:#}"), "the copy of the release in this pod is not the one the controller named; holding it as not staged");
+                return Err((HELD_UNSTAGED, message));
+            }
+        }
         if let Err(outcome) = loads(&release.dir.join(RUNNER)).await {
             let message =
                 format!("{name} does not load in this pod ({outcome}), so only a new pod runs it");

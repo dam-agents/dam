@@ -1034,6 +1034,31 @@ func TestANewRunnerImageReachesEveryOwnerWithoutAPodRoll(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: a published chart pins the digests of the runner image's release manifest, and the controller passes them to the runner with the release it names, so the pod's loader checks the release the stager put on its node before it runs any of it. A runner that forgot the release is told it again, digests included. An install rendered from git pins none, and the release is then named with nothing to check it against.
+func TestTheDigestsAPublishedChartPinsAreNamedWithTheRelease(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	createRolloutRunner(t, r, "owner-a")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.config.VM.Runner.Image = runnerV2
+	r.config.VM.Runner.ReleaseDigest = []string{"sha256:1", "sha256:3"}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.Equal(t, []string{runnerV2}, nodes["owner-a"].named)
+	assert.Equal(t, [][]string{{"sha256:1", "sha256:3"}}, nodes["owner-a"].digests,
+		"the release is named with the digests its chart pinned")
+
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, [][]string{{"sha256:1", "sha256:3"}, {"sha256:1", "sha256:3"}}, nodes["owner-a"].digests,
+		"a runner told the release again is told its digests again")
+
+	r.config.VM.Runner.ReleaseDigest = nil
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Empty(t, nodes["owner-a"].digests[len(nodes["owner-a"].digests)-1],
+		"an install that pins no digest names none")
+}
+
 // TEST_SCENARIO: a runner pod that restarted, after the controller named it a release, runs its own image again and has forgotten the name. The controller still records the release on the Deployment, so on the owner's next turn it names it again, and a restarted controller does the same from that record.
 func TestARunnerThatForgotItsReleaseIsNamedItAgain(t *testing.T) {
 	ctx := context.Background()

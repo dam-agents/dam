@@ -283,6 +283,18 @@ from="$(mise config get -f "$repo/.mise/config.toml" vars.base_image_debian)"
 # the pod rolls, which reboots its machines. Bumped by the change that needs the
 # reboot, as an agent image declares its root generation.
 install -m 644 reboot-id "$rel/reboot-id"
+# The manifest of the release's bytes: what a runner pod's loader checks every
+# file it is about to run against, and what the chart pins the digest of (see
+# image:pin-tags). It names the files above and not itself, and the names are
+# sorted so two builds of one release write the same bytes.
+( cd "$rel" && LC_ALL=C sha256sum * ) |
+  jq -Rn '{files: reduce inputs as $line ({}; ($line | split("  ")) as $file | .[$file[1]] = $file[0])}' > "$work/manifest.json"
+# A manifest that does not name every file's digest is a release no loader runs:
+# it ships and every hand-off onto it is held, so the build refuses it here.
+jq -e '.files["vm-runner"] and (.files | to_entries | all(.value | test("^[0-9a-f]{64}$")))' \
+  "$work/manifest.json" >/dev/null ||
+  { echo "the release manifest does not name every file's sha256" >&2; exit 1; }
+install -m 644 "$work/manifest.json" "$rel/manifest.json"
 project="$work/project"
 mkdir -p "$project" "$work"/{data,cache,state,config}
 cp image.toml "$project/mise.toml"
