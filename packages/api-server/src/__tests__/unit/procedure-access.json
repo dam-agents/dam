@@ -16,6 +16,7 @@
   "agents.retryWorkspace": "agents: manage, every agent; lifecycle:manage on one agent",
   "agents.runtimeFleet": "agents: read",
   "agents.setCredentialInjection": "agents: manage, every agent; credentialInjection:manage on one agent",
+  "agents.setDisabled": "agents: manage, every agent; lifecycle:manage on one agent",
   "agents.setEditors": "a signed-in person; editors:manage on one agent",
   "agents.setEnv": "agents: manage, every agent; envVars:manage on one agent",
   "agents.setSecretRef": "agents: manage, every agent; secretRef:manage on one agent",
