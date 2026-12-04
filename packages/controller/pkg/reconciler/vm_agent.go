@@ -253,6 +253,10 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		NestedVirtualization: wantsNesting(agent, r.config.HarnessTemplateDefaults) && r.config.VM.Runner.NestedVirtualization,
 		AdmitMiB:             admitMiB,
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: a stop that goes ahead although a credential could not be read asks for the stop alone. The runner's own plan creates a machine it does not hold from any spec that names an image, so a start's spec sent here would pull a private image without the auth that could not be read, under a stop request.
+	if !running && (leafErr != nil || pullErr != nil || secErr != nil) {
+		machine = vmrunner.MachineSpec{Running: false}
+	}
 	st, err := runner.Ensure(ctx, name, machine)
 	r.stallRunnerHandoffOnEnsure(ctx, owner, err)
 	if err == nil && running {
