@@ -63,7 +63,7 @@ describe("finishing a sign-in that came back", () => {
 
     await finishReturnedSignIn();
 
-    expect(linkWhilePending).not.toContain("ticket");
+    expect(linkWhilePending).toBe("");
     expect(window.location.search).toBe("?oauth=success&connection=conn-2");
   });
 

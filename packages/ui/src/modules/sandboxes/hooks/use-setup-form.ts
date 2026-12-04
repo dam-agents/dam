@@ -136,14 +136,18 @@ export function useSetupForm(
     /* UNIT_BOUNDARY_DESCRIPTION: a sign-in that came back with a ticket is
      * finished before this reads the link, so what it reads is the finished
      * Connection or the reason the sign-in did not finish. */
-    void finishReturnedSignIn().then(readReturnedConnection);
+    void finishReturnedSignIn().then((finished) => {
+      if (finished !== null && window.location.search.includes("connection="))
+        return readReturnedConnection(finished);
+      readReturnedConnection();
+    });
 
-    function readReturnedConnection(): void {
+    function readReturnedConnection(finished?: string): void {
       const params = new URLSearchParams(window.location.search);
       const result = params.get("oauth");
       if (!result) return;
       window.history.replaceState({}, "", returnPath);
-      const connectionId = params.get("connection");
+      const connectionId = finished ?? params.get("connection");
       if (result === "success" && connectionId) {
         void returnedConnectionKind(connectionId).then((kind) =>
           match(kind)

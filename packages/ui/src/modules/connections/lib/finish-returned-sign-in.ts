@@ -35,8 +35,13 @@ export function finishReturnedSignIn(): Promise<string | null> {
   const started = attempts.get(ticket);
   if (started) return started;
 
+  /* UNIT_BOUNDARY_DESCRIPTION: while the request is in flight the link says
+   * nothing about the outcome, so no view announces a success the server has
+   * not confirmed yet. */
   const params = new URLSearchParams(window.location.search);
   params.delete("ticket");
+  params.delete("oauth");
+  params.delete("connection");
   replaceSearch(params.toString());
 
   const attempt = api.connections.finishOAuth
@@ -66,6 +71,7 @@ export function finishReturnedSignIn(): Promise<string | null> {
     )
     .finally(() => {
       attempts.delete(ticket);
+      if (last === attempt) last = null;
     });
   attempts.set(ticket, attempt);
   last = attempt;

@@ -216,6 +216,16 @@ export function createOAuthFlowService(deps: {
             code: "CONFLICT",
             message: "That connection changed while the sign-in finished.",
           });
+        if (
+          pending.ctx.host !== undefined &&
+          fresh.auth.host !== undefined &&
+          pending.ctx.host !== fresh.auth.host
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "That connection moved to another host while the sign-in finished.",
+          });
 
         const fields: Record<string, string> = {
           access_token: tokens.accessToken,

@@ -106,6 +106,15 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
       }
       if (!trusted) return;
       if (!isResult(e.data)) return;
+      /* UNIT_BOUNDARY_DESCRIPTION: a late result can reach this window from a
+       * popup another view opened, so a message that names a connection is
+       * taken only when it names the one this wait is for. */
+      if (
+        expectedRef.current &&
+        e.data.connection &&
+        e.data.connection !== expectedRef.current
+      )
+        return;
       popupRef.current?.close();
       void finish(e.data).then(settle);
     };
