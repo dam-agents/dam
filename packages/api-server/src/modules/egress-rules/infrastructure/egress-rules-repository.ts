@@ -23,7 +23,7 @@ export interface EgressRulesRepository {
     method: string,
     path: string,
   ): Promise<EgressRuleRow | null>;
-  listUserDenialsForHost(
+  listUserRulesForHost(
     agentId: string,
     host: string,
   ): Promise<EgressRuleRow[]>;
@@ -189,7 +189,7 @@ export function createEgressRulesRepository(db: Db): EgressRulesRepository {
       return match ?? null;
     },
 
-    async listUserDenialsForHost(agentId, host) {
+    async listUserRulesForHost(agentId, host) {
       const rows = await db.execute<RawRule>(sql`
         SELECT id, agent_id AS "agentId", host, port, method, path_pattern AS "pathPattern",
                verdict, decided_by AS "decidedBy", decided_at AS "decidedAt", status, source
@@ -197,7 +197,6 @@ export function createEgressRulesRepository(db: Db): EgressRulesRepository {
         WHERE agent_id = ${agentId}
           AND host = ${host}
           AND status = 'active'
-          AND verdict = 'deny'
           AND source IN ('manual', 'inbox')
       `);
       return (rows as unknown as RawRule[]).map(toRow);
