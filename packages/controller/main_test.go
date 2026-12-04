@@ -386,9 +386,11 @@ func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
 
 	notYetServed := leader()
 	notYetServed.blockedOn("the Agent store's first list")
+	notYetServed.leadingSince.Store(time.Now().Add(-4 * time.Minute).Unix())
+	notYetServed.stageSince.Store(time.Now().Add(-2 * time.Minute).Unix())
 	notYetServed.storeServedAt = func() time.Time { return time.Time{} }
 	if got := probe(notYetServed); got.Code != http.StatusOK {
-		t.Fatalf("a store that has not answered yet is an outage before its first list returns: %d %s", got.Code, got.Body)
+		t.Fatalf("a leader that has led for four minutes and waited on its first list for two is an outage, though its store has never answered and no stage stalled: %d %s", got.Code, got.Body)
 	}
 
 	reached := leader()
