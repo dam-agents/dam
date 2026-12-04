@@ -330,6 +330,57 @@ func TestTheUsageSecretHoldsACapabilityAndNeverTheToken(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: a usage Secret written before the runner's labels is still the runner's, by the label the api-server selects it by. A write that changes its data stamps the rest of the runner's labels with it, so the platform's capability never sits in a Secret a secretRef would accept.
+func TestTheUsageSecretTakesTheRunnersLabelsWithItsData(t *testing.T) {
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	ctx := context.Background()
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	name := r.runnerUsageName(testOwner)
+	_, err := secrets.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{
+			envoyOwnerLabel:    testOwner,
+			vmRunnerUsageLabel: "true",
+		}},
+		Data: map[string][]byte{"capability": []byte("stale")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+	labels[vmRunnerUsageLabel] = "true"
+	require.NoError(t, r.writeRunnerUsageSecret(ctx, name, r.config.Namespace, labels, map[string][]byte{
+		"url":        []byte("https://runner:31000"),
+		"ca.crt":     []byte("ca"),
+		"capability": []byte("cap"),
+	}, nil))
+
+	again, err := secrets.Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, vmRunnerComponent, again.Labels["app.kubernetes.io/component"])
+	assert.Equal(t, "cap", string(again.Data["capability"]))
+}
+
+// TEST_SCENARIO: a Secret that a person created under the usage Secret's name is theirs: the controller neither takes its data nor stamps it with the runner's labels, and it reports the name it could not take.
+func TestAUsageNameAnotherSecretHoldsIsLeftAlone(t *testing.T) {
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	ctx := context.Background()
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	name := r.runnerUsageName(testOwner)
+	_, err := secrets.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{envoyOwnerLabel: testOwner}},
+		Data:       map[string][]byte{"mine": []byte("keep")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+	labels[vmRunnerUsageLabel] = "true"
+	require.Error(t, r.writeRunnerUsageSecret(ctx, name, r.config.Namespace, labels, map[string][]byte{"capability": []byte("cap")}, nil))
+
+	again, err := secrets.Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "keep", string(again.Data["mine"]))
+	assert.Empty(t, again.Labels["app.kubernetes.io/component"])
+}
+
 // TEST_SCENARIO: the default template's mounts — HOME persisted, /tmp not — are what every shipped template and starter kit declares, and they are exactly what a machine already does: HOME on the disk, everything else discarded with the root at the next stop. So the common case reconciles with nothing to decide.
 func TestVMBackendAcceptsTheDefaultMounts(t *testing.T) {
 	agent := vmAgentCR()

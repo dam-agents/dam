@@ -38,7 +38,7 @@ const (
 	annStatefulSetTemplate = "agent-platform.ai/statefulset-template"
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: an Agent's secretRef names a Secret by name alone, in the namespace that also holds every other owner's credentials, the runners' tokens and the gateways' keys, and every key of it lands in the machine's environment. So only a Secret carrying the Agent's own owner label is honoured, and never one the platform manages — the credentials a gateway injects and the pull Secrets the api-server writes carry the managed-by label, and a runner's token and certificate its component — because those are meant for everything except the agent. The refusal names the label to add rather than the Secret's contents, so an operator's Secret that predates the rule is one label away from working.
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's secretRef names a Secret by name alone, in the namespace that also holds every other owner's credentials, the runners' tokens and the gateways' keys, and every key of it lands in the machine's environment. So only a Secret carrying the Agent's own owner label is honoured, and never one the platform manages — the credential and pull Secrets the api-server writes carry the managed-by label, and a runner's token and certificate, and an owner gateway's credentials and leaf, their component — because those are meant for everything except the agent. The refusal names the label to add rather than the Secret's contents, so an operator's Secret that predates the rule is one label away from working.
 func (r *AgentReconciler) ownedSecretRef(ctx context.Context, agent *apiv1.Agent) (*corev1.Secret, error) {
 	name := agent.Spec.SecretRef
 	if name == "" {
@@ -52,10 +52,16 @@ func (r *AgentReconciler) ownedSecretRef(ctx context.Context, agent *apiv1.Agent
 	if owner == "" || sec.Labels[envoyOwnerLabel] != owner {
 		return nil, secretRefRefused(fmt.Sprintf("secretRef %s does not carry this agent's owner label (%s), so its keys are not given to the agent; label the Secret with its owner to use it", name, envoyOwnerLabel))
 	}
-	if sec.Labels[envoyManagedByLabel] != "" || sec.Labels["app.kubernetes.io/component"] == vmRunnerComponent {
+	if component := sec.Labels["app.kubernetes.io/component"]; hasLabel(sec.Labels, envoyManagedByLabel) || component == vmRunnerComponent || (component == ownerGatewayComponent && sec.Labels[LabelRole] == RoleGateway) {
 		return nil, secretRefRefused(fmt.Sprintf("secretRef %s is a Secret the platform manages, which is never given to an agent", name))
 	}
 	return sec, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a Secret carries a label at all, whatever its value: the platform's managed-by marker refuses a Secret by being there, and Kubernetes allows it empty.
+func hasLabel(labels map[string]string, name string) bool {
+	_, ok := labels[name]
+	return ok
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a secretRef the agent may not have, as against one that could not be read. A refusal is final for the Secret as it stands, so the agent is rendered without it — which also takes it off an agent that already had it — and the reconcile reports it; a read that failed is retried instead.
