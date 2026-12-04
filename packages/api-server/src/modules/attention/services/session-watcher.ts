@@ -175,7 +175,10 @@ export function createSessionWatcher(deps: {
         : [...entry.known.keys()].filter((sessionId) => !listed.has(sessionId));
       if (gone.length > 0) {
         if (!mine()) return;
+        await deps.repo.deleteSessionDismissals(agentId, gone);
+        if (!mine()) return;
         await deps.repo.deleteSessions(agentId, gone);
+        if (!mine()) return;
         for (const sessionId of gone) entry.known.delete(sessionId);
         deps.onSessionsGone?.(agentId, gone);
         wrote = true;
@@ -223,13 +226,6 @@ export function createSessionWatcher(deps: {
     reconnects.delete(agentId);
   }
 
-  /**
-   * UNIT_BOUNDARY_DESCRIPTION: A tRPC subscription that errors ends for good, and
-   * its socket may stay up, so nothing would notice that an Agent stopped
-   * sending. The entry is released and held again after a delay that doubles
-   * with each failed attempt, because a runtime that ends every subscription at
-   * once would otherwise be dialled in a loop.
-   */
   function reholdLater(agent: InfraAgent, entry: Held): void {
     if (held.get(agent.id) !== entry) return;
     release(agent.id);

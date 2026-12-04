@@ -67,6 +67,10 @@ export function createSessionWatchClient(
           log(`session watch dropped for ${agentId}`);
           onEnd();
         },
+        onStopped: () => {
+          log(`session watch stopped for ${agentId}`);
+          onEnd();
+        },
       });
 
       return {
