@@ -67,11 +67,7 @@ if (isOtelEnabled(process.env)) {
       new HttpInstrumentation({
         ignoreIncomingRequestHook: (req) => {
           const path = (req.url ?? "").split("?", 1)[0];
-          return (
-            path === "/api/health" ||
-            path === "/api/health/mesh" ||
-            path === "/api/ready"
-          );
+          return path === "/api/health" || path === "/api/ready";
         },
       }),
       new UndiciInstrumentation({ requestHook: redactTelegramBotToken }),

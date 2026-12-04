@@ -54,7 +54,6 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
 
 const PUBLIC_PATHS = [
   "/api/health",
-  "/api/health/mesh",
   "/api/ready",
   "/api/version",
   "/api/auth/config",
@@ -169,6 +168,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
       process.stderr.write(
         `api-server listening on http://localhost:${config.port}\n`,
       );
+      deps.meshSelfcheck.start();
     },
   );
 

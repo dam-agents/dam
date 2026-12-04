@@ -28,7 +28,11 @@ type App = Hono<{ Variables: ApiVariables }>;
 export function mountRoutes(app: App, boot: ApiServerDeps): void {
   const { config, terms, jwksWarmup } = boot;
 
-  app.get("/api/health", (c) => c.json({ status: "ok" }));
+  app.get("/api/health", (c) => {
+    if (c.req.query("probe") !== "live") return c.json({ status: "ok" });
+    const state = boot.meshSelfcheck.snapshot();
+    return c.json(state, state.live ? 200 : 503);
+  });
   mountBrowserStreamPage(app);
   app.get("/api/ready", (c) => {
     if (!jwksWarmup.ready())
@@ -36,13 +40,6 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
     return boot.meshSelfcheck.ready()
       ? c.json({ status: "ok" })
       : c.json({ status: "unready", waitingFor: "mesh" }, 503);
-  });
-  app.get("/api/health/mesh", (c) => {
-    const state = boot.meshSelfcheck.snapshot();
-    const probe = c.req.query("probe");
-    const failing =
-      (probe === "ready" && !state.ready) || (probe === "live" && !state.live);
-    return c.json(state, failing ? 503 : 200);
   });
   app.get("/api/version", (c) =>
     c.json({

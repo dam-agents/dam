@@ -758,12 +758,12 @@ export async function bootstrap() {
 
   const meshSelfcheck = createMeshSelfcheck({
     redis: sharedRedis,
+    releaseName: config.releaseName,
     name: config.podName,
     ip: config.podIp,
     port: config.port,
     now: () => Date.now(),
   });
-  meshSelfcheck.start();
   registerMeshSelfcheckMetrics(
     metrics.getMeter("platform-apiserver"),
     meshSelfcheck.snapshot,

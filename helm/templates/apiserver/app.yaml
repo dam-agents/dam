@@ -782,10 +782,13 @@ spec:
           # keeps the old pod serving until this pod can verify tokens. The mesh
           # self-check (see POD_IP/POD_NAME above) holds it at 503 once this
           # replica has failed four rounds of fresh connections to its siblings
-          # while a sibling reported itself well — a fault this pod's own event
-          # loop and its kubelet probes cannot see, because probes bypass the
-          # mesh. A mesh-wide outage, or a fault in the check itself, never
-          # reaches that verdict, so it cannot pull every replica out.
+          # while two other replicas reported themselves well — a fault this
+          # pod's own event loop and its kubelet probes cannot see, because
+          # probes bypass the mesh. Two witnesses, because one pod that cannot
+          # reach a single sibling may be the healthy end of that pair: with
+          # fewer than three replicas no round counts, so a two-replica install
+          # is not checked. A mesh-wide outage, or a fault in the check itself,
+          # never reaches that verdict, so it cannot pull every replica out.
           # Both probes set an explicit timeout: Kubernetes defaults
           # `timeoutSeconds` to 1, which under CPU pressure the event loop
           # cannot meet even on a static route. A missed readiness check pulls
@@ -804,15 +807,20 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
           # Liveness reads the same self-check, on its own thresholds: a mesh
-          # streak of 10 minutes, or three consecutive 10 s windows whose event
-          # loop delay p99 exceeds 2 s. Both are far slower than readiness, so a
-          # fault that self-heals never restarts the pod, and neither a blocked
-          # mesh nor a stalled loop turns into a restart storm. A failing verdict
-          # restarts the pod after six failed probes (60 s more), and a loop
-          # blocked outright fails them by the 5 s timeout, after about 60 s.
+          # streak of 10 minutes, or six consecutive 10 s windows (a minute)
+          # whose event loop delay p99 exceeds 2 s. The loop signal has no
+          # sibling guard, so it moves slower than readiness would. Both are far
+          # slower than readiness, so a fault that self-heals never restarts the
+          # pod, and neither a blocked mesh nor a stalled loop turns into a
+          # restart storm. A failing verdict restarts the pod after six failed
+          # probes (60 s more), and a loop blocked outright fails them by the
+          # 5 s timeout, after about 60 s.
+          # The query is additive: an older image ignores it and answers the
+          # static health route, so a chart and image that disagree cannot
+          # restart-loop the pods.
           livenessProbe:
             httpGet:
-              path: /api/health/mesh?probe=live
+              path: /api/health?probe=live
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
