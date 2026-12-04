@@ -1598,7 +1598,7 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning and a parent that holds it as its owner pass that. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope. A grant the Agent already holds keeps what it has. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning and a parent that holds it as its owner pass that. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope. A grant the Agent already holds keeps what it has. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
@@ -1721,6 +1721,19 @@ export function createConnectionsService(deps: {
             derivedKey,
           );
         }
+        const fanOutInput = {
+          agentId,
+          ownerId: deps.ownerId,
+          grantedConnections,
+          allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
+        };
+        try {
+          await deps.fanOut.project(fanOutInput);
+        } catch (err) {
+          for (const id of toGrant) await deps.repo.revoke(id, agentId);
+          throw err;
+        }
+
         for (const id of toRevoke) {
           if (scopedGrants.has(id)) touched.add(id);
           await deps.repo.revoke(id, agentId);
@@ -1737,12 +1750,7 @@ export function createConnectionsService(deps: {
           });
         }
 
-        await deps.fanOut.apply({
-          agentId,
-          ownerId: deps.ownerId,
-          grantedConnections,
-          allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
-        });
+        await deps.fanOut.publish(agentId);
       });
     } catch (err) {
       await releaseUnnamed(agentId, touched);

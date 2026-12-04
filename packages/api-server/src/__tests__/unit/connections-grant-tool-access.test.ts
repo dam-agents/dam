@@ -48,6 +48,8 @@ function harness(
     lock?: XactLock;
     children?: Record<string, string[]>;
     subsetChildren?: Record<string, string[]>;
+    fanOutApply?: (agentId: string) => Promise<void>;
+    fanOutPublish?: (agentId: string) => Promise<void>;
   } = {},
 ) {
   const parentOf = async (agentId: string) =>
@@ -63,6 +65,8 @@ function harness(
     ...(opts.ownerId ? { ownerId: opts.ownerId } : {}),
     ...(opts.store ? { store: opts.store } : {}),
     ...(opts.lock ? { lock: opts.lock } : {}),
+    ...(opts.fanOutApply ? { fanOutApply: opts.fanOutApply } : {}),
+    ...(opts.fanOutPublish ? { fanOutPublish: opts.fanOutPublish } : {}),
     ...(opts.children
       ? {
           mirroredChildren: async (agentId: string) =>
@@ -282,6 +286,50 @@ describe("setting the tool access of one grant", () => {
       access: { ...ALLOW_ALL, overrides: { notes_write: "block" } },
     });
     expect(asksForBodies(h, notes)).toBe(true);
+  });
+});
+
+describe("revoking a grant", () => {
+  // TEST_SCENARIO: the gateway carries a Connection's credential until the controller projects the grant set without it and reloads. The grant's tool access must therefore hold until that projection succeeds, and the runtime is told only once the revoked row is gone: a set that adds one Connection and revokes another leaves every grant as it was when the projection fails, and the next call converges.
+  it("keeps the grants while the gateway's reach is not projected", async () => {
+    let failProjection = false;
+    const published: { agentId: string; stillHeld: boolean }[] = [];
+    let notesId = "";
+    const h = harness({
+      fanOutApply: async () => {
+        if (failProjection) throw new Error("projection failed");
+      },
+      fanOutPublish: async (agentId) => {
+        published.push({
+          agentId,
+          stillHeld: h.grants.has(`${notesId}|${agentId}`),
+        });
+      },
+    });
+    const notes = await connectNotes(h);
+    const slack = await connectSlack(h);
+    notesId = notes.id;
+    await h.svc.setAgentConnections("agent-1", [notes.id]);
+    await h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: notes.id,
+      access: ALLOW_ALL,
+    });
+
+    published.length = 0;
+    failProjection = true;
+    await expect(
+      h.svc.setAgentConnections("agent-1", [slack.id]),
+    ).rejects.toThrow(/projection failed/);
+    expect(h.grants.has(`${notes.id}|agent-1`)).toBe(true);
+    expect(h.grantAccess.get(`${notes.id}|agent-1`)).toEqual(ALLOW_ALL);
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
+
+    failProjection = false;
+    await h.svc.setAgentConnections("agent-1", [slack.id]);
+    expect(h.grants.has(`${notes.id}|agent-1`)).toBe(false);
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(true);
+    expect(published).toEqual([{ agentId: "agent-1", stillHeld: false }]);
   });
 });
 

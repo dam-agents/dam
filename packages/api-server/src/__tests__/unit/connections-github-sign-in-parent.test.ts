@@ -330,6 +330,8 @@ function makeService(initial: Connection[] = [signIn()]) {
     repo,
     secretStore: secrets.store,
     fanOut: {
+      project: async (input) => void fannedOut.push(input.agentId),
+      publish: async () => {},
       apply: async (input) => void fannedOut.push(input.agentId),
     },
     oauthFlow: unusedOAuthFlow,

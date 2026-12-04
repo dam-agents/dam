@@ -25,6 +25,7 @@ import {
 } from "./hold-route.js";
 import type { ModelCallBody, WebSearchGate } from "./web-search-gate.js";
 import type { ToolAccessGate } from "./tool-access-gate.js";
+import { unheldConnectionRefusal } from "../domain/tool-access-refusal.js";
 import { createToolCallHold, type ToolCallLabels } from "./tool-call-hold.js";
 import { takeAllowOnce } from "./allow-once.js";
 
@@ -178,6 +179,33 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       }
 
       const via = identity.agentId !== agentId ? agentId : undefined;
+      const unheldConnection = (): ExtAuthzDecision => {
+        securityLog("warn", "egress.decision", {
+          category: "egress",
+          actor: identity.ownerSub,
+          actorKind: "agent",
+          surface: "ext-authz",
+          agentId: identity.agentId,
+          target: host,
+          decision: "deny",
+          reason: "tool-access-connection-unheld",
+          detail: {
+            method,
+            path: path.split("?")[0],
+            basis: "tool-access",
+            via,
+          },
+        });
+        return {
+          verdict: "refuse",
+          basis: "tool-access",
+          response: unheldConnectionRefusal({ host }),
+        };
+      };
+      const unheldAfterWait = async (verdict: ExtAuthzDecision) =>
+        verdict === "allow" &&
+        connectionId != null &&
+        !(await deps.toolAccess.stillHeld({ agentId, identity, connectionId }));
       const dotSegmentDeny = (): ExtAuthzDecision => {
         securityLog("warn", "egress.decision", {
           category: "egress",
@@ -281,6 +309,16 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           toolCall: tools.toolCall,
           signal,
         });
+        if (
+          held.kind === "allow" &&
+          connectionId != null &&
+          !(await deps.toolAccess.stillHeld({
+            agentId,
+            identity,
+            connectionId,
+          }))
+        )
+          return unheldConnection();
         return match(held)
           .returnType<ExtAuthzDecision>()
           .with({ kind: "allow" }, () => "allow")
@@ -409,6 +447,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
               detail: { method, path, basis: "child-rule-waiting", via },
             },
           );
+          if (await unheldAfterWait(settled.verdict)) return unheldConnection();
           return settled.verdict === "allow"
             ? "allow"
             : {
@@ -602,6 +641,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           ownerRoute: routed.route,
         });
       }
+      if (await unheldAfterWait(verdict)) return unheldConnection();
       if (verdict === "allow")
         await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => null);
       securityLog(verdict === "deny" ? "warn" : "info", "egress.decision", {

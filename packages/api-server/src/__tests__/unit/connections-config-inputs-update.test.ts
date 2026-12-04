@@ -63,6 +63,8 @@ function makeService() {
       putFields: async (ref) => void secretWrites.push(ref.path),
     }),
     fanOut: {
+      project: async ({ agentId }) => void fannedOut.push(agentId),
+      publish: async () => {},
       apply: async ({ agentId }) => void fannedOut.push(agentId),
     },
     oauthFlow: unused(),

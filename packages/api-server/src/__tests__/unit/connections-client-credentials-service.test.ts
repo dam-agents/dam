@@ -139,7 +139,11 @@ function makeService(
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo,
     secretStore: store,
-    fanOut: { apply: async () => {} },
+    fanOut: {
+      project: async () => {},
+      publish: async () => {},
+      apply: async () => {},
+    },
     oauthFlow,
     oauthEngine: engine,
     githubAppEngine: createGitHubAppEngine(),
