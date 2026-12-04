@@ -23,7 +23,10 @@ export interface EgressRulesRepository {
     method: string,
     path: string,
   ): Promise<EgressRuleRow | null>;
-  hasUserOwnedRuleForHost(agentId: string, host: string): Promise<boolean>;
+  listUserDenialsForHost(
+    agentId: string,
+    host: string,
+  ): Promise<EgressRuleRow[]>;
   listConnectionDerivedForAgent(agentId: string): Promise<EgressRuleRow[]>;
   revokePresetRowsForAgent(agentId: string): Promise<void>;
   markPresetUnderConnections(
@@ -186,17 +189,18 @@ export function createEgressRulesRepository(db: Db): EgressRulesRepository {
       return match ?? null;
     },
 
-    async hasUserOwnedRuleForHost(agentId, host) {
-      const rows = await db.execute<{ exists: boolean }>(sql`
-        SELECT 1 AS exists
+    async listUserDenialsForHost(agentId, host) {
+      const rows = await db.execute<RawRule>(sql`
+        SELECT id, agent_id AS "agentId", host, port, method, path_pattern AS "pathPattern",
+               verdict, decided_by AS "decidedBy", decided_at AS "decidedAt", status, source
         FROM ${egressRules}
         WHERE agent_id = ${agentId}
           AND host = ${host}
           AND status = 'active'
+          AND verdict = 'deny'
           AND source IN ('manual', 'inbox')
-        LIMIT 1
       `);
-      return (rows as unknown as Array<unknown>).length > 0;
+      return (rows as unknown as RawRule[]).map(toRow);
     },
 
     async listConnectionDerivedForAgent(agentId) {

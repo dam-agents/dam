@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EgressRuleSource } from "api-server-api";
 import type { EgressRulesRepository } from "../infrastructure/egress-rules-repository.js";
+import { allowBeatsBlock } from "../domain/owner-block.js";
 
 export interface ConnectionRulesSync {
   syncForAgent(input: {
@@ -82,15 +83,21 @@ export function createConnectionRulesSync(deps: {
           const pathPattern = normalizePath(rule.pathPattern);
           if (currentByTriple.has(tripleKey(connId, rule.host, pathPattern)))
             continue;
-          if (await deps.repo.hasUserOwnedRuleForHost(agentId, rule.host))
-            continue;
-          await deps.repo.insertOrPromoteFromPreset({
-            id: randomUUID(),
-            agentId,
+          const allow = {
             host: rule.host,
             ...(rule.port ? { port: rule.port } : {}),
             method: "*",
             pathPattern,
+          };
+          const denials = await deps.repo.listUserDenialsForHost(
+            agentId,
+            rule.host,
+          );
+          if (denials.some((deny) => allowBeatsBlock(allow, deny))) continue;
+          await deps.repo.insertOrPromoteFromPreset({
+            id: randomUUID(),
+            agentId,
+            ...allow,
             verdict: "allow",
             decidedBy,
             source,
