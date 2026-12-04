@@ -50,6 +50,7 @@ export type RelayAdmissionResult =
       user: UserIdentity;
       surface: string;
       editor: RelayEditor | null;
+      stillAllowed: () => Promise<boolean>;
       attached: () => void;
       opened: (client: WebSocket) => void;
       watchKey: (onDead: () => void) => () => void;
@@ -65,6 +66,7 @@ export interface RelayAdmissionDeps {
   editorSockets: EditorSockets;
   isTermsAccepted: IsAcceptedPort;
   surfaceAttribution: SurfaceAttribution;
+  ownerMayAct?: (sub: string) => Promise<boolean>;
 }
 
 export type RelayAdmission = (
@@ -168,6 +170,19 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       ok: true,
       user,
       surface,
+      stillAllowed: async () => {
+        try {
+          if (deps.ownerMayAct && !(await deps.ownerMayAct(user.sub)))
+            return false;
+          const again = await deps.standingOf(agentId, user);
+          if (again === null) return false;
+          return editor
+            ? again.role === "editor" && again.permissions.includes(permission)
+            : again.role === "owner";
+        } catch {
+          return true;
+        }
+      },
       editor: editor && {
         email: editor.email,
         ownerSub: editor.ownerSub,
@@ -227,6 +242,8 @@ export type UpgradeRouteHandler = (
 
 const HSTS = "Strict-Transport-Security: max-age=31536000; includeSubDomains";
 
+const STANDING_RECHECK_MS = 60_000;
+
 export function addUpgradeSecurityHeaders(wss: WebSocketServer): void {
   wss.on("headers", (headers) => {
     headers.push(HSTS);
@@ -246,20 +263,21 @@ export function createUpgradeHandler(
     socket: Duplex,
     head: Buffer,
   ): Promise<void> => {
-    const url = new URL(req.url!, `http://${req.headers.host}`);
-    for (const { pattern, handler } of table) {
-      const match = pattern.exec(url.href);
-      if (!match) continue;
-      try {
+    let path = "";
+    try {
+      const url = new URL(req.url!, `http://${req.headers.host}`);
+      path = url.pathname;
+      for (const { pattern, handler } of table) {
+        const match = pattern.exec(url.href);
+        if (!match) continue;
         await handler(req, socket, head, url, match.pathname.groups);
-      } catch (err) {
-        getLogger().error(
-          { path: url.pathname, error: (err as Error).message },
-          "upgrade.route.failed",
-        );
-        socket.destroy();
+        return;
       }
-      return;
+    } catch (err) {
+      getLogger().error(
+        { path, error: (err as Error).message },
+        "upgrade.route.failed",
+      );
     }
     socket.destroy();
   };
@@ -296,6 +314,13 @@ export function relayRoute(
     if (agentAllows && !(await agentAllows(agentId)))
       return deny("not-permitted");
     if (socket.destroyed) return;
+    const standing = setInterval(() => {
+      if (socket.destroyed) return;
+      void admitted.stillAllowed().then((allowed) => {
+        if (!allowed) socket.destroy();
+      });
+    }, STANDING_RECHECK_MS);
+    socket.once("close", () => clearInterval(standing));
     socket.once(
       "close",
       admitted.watchKey(() => socket.destroy()),
