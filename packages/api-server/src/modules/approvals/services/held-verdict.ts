@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { OwnerRoute } from "api-server-api";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
+import type { PendingApprovalRow } from "../domain/types.js";
 import type { RedisBus } from "../../../core/redis-bus.js";
 import { getLogger } from "../../../core/logger.js";
 import { formatError } from "../../../core/format-error.js";
@@ -62,6 +63,18 @@ export interface HoldWaiters {
 const WAIT_LEASE_RENEW_MS = 30_000;
 
 const RELEASE_REASON = "hold-released";
+
+function resolvedOutcome(
+  row: Pick<PendingApprovalRow, "verdict">,
+): SettledVerdict {
+  return {
+    verdict:
+      row.verdict === "allow" || row.verdict === "allow_once"
+        ? "allow"
+        : "deny",
+    reason: "hold-resolved",
+  };
+}
 
 function releaseOf(raw: string): TurnRelease | null {
   try {
@@ -148,17 +161,18 @@ export async function waitForVerdict(
     };
 
     const checkResolved = async () => {
-      const row = await deps.repo.getPending(id);
+      const row = await deps.repo.getPending(id).catch((err: unknown) => {
+        getLogger().warn(
+          { pendingId: id, reason: formatError(err) },
+          "egress.hold_read_error",
+        );
+        return undefined;
+      });
+      if (row === undefined) return;
       if (!ownsRequest && (!row || row.status === "expired"))
         return settle({ verdict: "deny", reason: "hold-withdrawn" });
       if (!row || row.status !== "resolved") return;
-      settle({
-        verdict:
-          row.verdict === "allow" || row.verdict === "allow_once"
-            ? "allow"
-            : "deny",
-        reason: "hold-resolved",
-      });
+      settle(resolvedOutcome(row));
     };
 
     const unsubscribe = deps.bus.subscribe(
@@ -222,7 +236,7 @@ export async function waitForVerdict(
       const row = await deps.repo.getPending(id).catch(() => null);
       const left = row ? row.expiresAt.getTime() - Date.now() : 0;
       if (row?.status === "pending" && left > 0) return arm(left);
-      if (row?.status === "resolved") return void checkResolved();
+      if (row?.status === "resolved") return settle(resolvedOutcome(row));
       const flipped = await deps.repo
         .expirePending(id, { onlyIfDue: true })
         .catch((err) => {
