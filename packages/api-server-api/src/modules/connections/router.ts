@@ -75,8 +75,10 @@ export const connectionsRouter = t.router({
   agentCatalog: readAgentProcedure
     .input(connectionAgentCatalogInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
+    .query(async ({ ctx, input }) => {
       checkAgentBinding(ctx, input.agentId);
+      if (!(await ctx.agents.isOwned(input.agentId)))
+        throw new TRPCError({ code: "NOT_FOUND" });
       return ctx.connections.modelCatalog(
         input.unattached && ctx.user.agentIds === "*"
           ? undefined
@@ -221,8 +223,14 @@ export const connectionsRouter = t.router({
   getAgentConnections: readAgentProcedure
     .input(connectionGetAgentConnectionsInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
+    .query(async ({ ctx, input }) => {
       checkAgentBinding(ctx, input.agentId);
+      /* UNIT_BOUNDARY_DESCRIPTION: an Agent the caller does not hold answers as
+       * one that does not exist, so naming another owner's Agent reads nothing
+       * of its grants. An Agent Editor reaches this with the owner's own
+       * context, so their editor standing is what was checked above. */
+      if (!(await ctx.agents.isOwned(input.agentId)))
+        throw new TRPCError({ code: "NOT_FOUND" });
       return ctx.connections.getAgentConnections(input.agentId);
     }),
 

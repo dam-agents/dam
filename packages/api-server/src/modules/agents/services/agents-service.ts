@@ -1491,6 +1491,10 @@ export function createAgentsService(deps: {
       return project(infra);
     },
 
+    isOwned(id) {
+      return deps.repo.isOwnedBy(id, deps.owner ?? "");
+    },
+
     backgroundWork: executeBackgroundWorkRead({
       getAgent: (id) => deps.repo.get(id, deps.owner),
       agentServiceStatus: deps.agentServiceStatus,
