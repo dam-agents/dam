@@ -163,7 +163,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	var refused secretRefRefused
 	if errors.As(secErr, &refused) {
 		sec = nil
-	} else if secErr != nil {
+	} else if secErr != nil && running {
 		return vmrunner.MachineStatus{}, false, secErr
 	}
 	if sec != nil {
@@ -193,14 +193,17 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	}
 	storageGiB := r.machineDiskGiB(ctx, runner, owner, agent.Name, legacyGiB)
 
-	if k8serrors.IsNotFound(leafErr) {
-		return vmrunner.MachineStatus{}, false, errLeafSecretPending
-	}
-	if leafErr != nil {
-		return vmrunner.MachineStatus{}, false, fmt.Errorf("reading envoy leaf Secret: %w", leafErr)
-	}
-	if pullErr != nil {
-		return vmrunner.MachineStatus{}, false, pullErr
+	// UNIT_BOUNDARY_DESCRIPTION: only a start reads the leaf certificate and the pull auths, so only a start waits for them: a leaf that is not issuing or a pull Secret that cannot be read otherwise leaves a machine running under a stop request that the runner can carry out without either.
+	if running {
+		if k8serrors.IsNotFound(leafErr) {
+			return vmrunner.MachineStatus{}, false, errLeafSecretPending
+		}
+		if leafErr != nil {
+			return vmrunner.MachineStatus{}, false, fmt.Errorf("reading envoy leaf Secret: %w", leafErr)
+		}
+		if pullErr != nil {
+			return vmrunner.MachineStatus{}, false, pullErr
+		}
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a machine that should stop is sized from the install's fallback when the pool cannot be read, and takes no admission ceiling either. A stop acts on no size, and refusing it would leave a machine up that the controller asked to stop, holding everything the stop releases.
 	memoryMiB, err := r.machineMemoryMiB(ctx, owner)
@@ -230,13 +233,17 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	}
 	r.grantHolds.Delete(name)
 
+	var leafCA []byte
+	if leaf != nil {
+		leafCA = leaf.Data["ca.crt"]
+	}
 	machine := vmrunner.MachineSpec{
 		Image:                spec.Image,
 		CPUs:                 max(r.config.VM.Runner.MachineCPUs, 1),
 		MemoryMiB:            memoryMiB,
 		StorageGiB:           storageGiB,
 		Env:                  env,
-		CACert:               machineTrustedCAs(string(leaf.Data["ca.crt"]), r.config),
+		CACert:               machineTrustedCAs(string(leafCA), r.config),
 		AllowCIDRs:           allow,
 		GatewayHostPort:      gatewayHostPort,
 		GuestResolver:        resolver,
@@ -245,6 +252,10 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		PullAuths:            pullAuths,
 		NestedVirtualization: wantsNesting(agent, r.config.HarnessTemplateDefaults) && r.config.VM.Runner.NestedVirtualization,
 		AdmitMiB:             admitMiB,
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a stop that goes ahead although a credential could not be read asks for the stop alone. The runner's own plan creates a machine it does not hold from any spec that names an image, so a start's spec sent here would pull a private image without the auth that could not be read, under a stop request.
+	if !running && (leafErr != nil || pullErr != nil || secErr != nil) {
+		machine = vmrunner.MachineSpec{Running: false}
 	}
 	st, err := runner.Ensure(ctx, name, machine)
 	r.stallRunnerHandoffOnEnsure(ctx, owner, err)
