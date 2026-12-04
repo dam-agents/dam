@@ -53,8 +53,9 @@ Nothing needs to be set up again: its Schedules and channels work as before.
 ### In the web UI
 
 The sidebar leaves a disabled Agent out, and Home lists it under *Disabled*.
-Its chat still opens, with a grey avatar, a notice of who disabled it and when, and an *Enable* button.
-The composer takes no prompt.
+Its card stays as it is and only its avatar turns grey.
+Its chat still opens, but without an input box.
+In its place a bar says who disabled the Agent and when, with an *Enable* button.
 The chat offers nothing that reads from the stopped machine: no file tree, browser, processes or Git Changes.
 A past Session does not open, because its transcript is on the machine, and the chat says so.
 Once the Agent is enabled, the open chat wakes it and opens that Session again.

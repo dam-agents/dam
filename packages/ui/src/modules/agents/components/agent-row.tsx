@@ -1,7 +1,6 @@
 import { Chemistry } from "@carbon/icons-react";
 
 import { Card } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
 
 import type { AgentView } from "../../../types.js";
 import { KitUpdateTag } from "../../starter-kits/components/kit-update-tag.js";
@@ -38,10 +37,7 @@ export function AgentRow({
     <Card
       data-testid="agent-row"
       onClick={onSelect}
-      className={cn(
-        "group flex cursor-pointer items-center justify-between gap-3 border border-border p-4 anim-in transition-colors hover:not-has-[button:not([data-row-main]):hover]:bg-muted/40",
-        agent.disabled && "bg-muted/30",
-      )}
+      className="group flex cursor-pointer items-center justify-between gap-3 border border-border p-4 anim-in transition-colors hover:not-has-[button:not([data-row-main]):hover]:bg-muted/40"
     >
       <AgentSummary
         agent={agent}
@@ -49,12 +45,7 @@ export function AgentRow({
         usage={usage}
         working={working}
         title={
-          <h2
-            className={cn(
-              "w-full min-w-0 truncate text-base font-medium text-foreground transition-colors md:w-auto [.group:hover:not(:has(button:not([data-row-main]):hover))_&]:text-primary",
-              agent.disabled && "text-muted-foreground",
-            )}
-          >
+          <h2 className="w-full min-w-0 truncate text-base font-medium text-foreground transition-colors md:w-auto [.group:hover:not(:has(button:not([data-row-main]):hover))_&]:text-primary">
             <button
               type="button"
               data-row-main

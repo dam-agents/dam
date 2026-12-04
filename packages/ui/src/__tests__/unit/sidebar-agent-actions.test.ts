@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: an Agent's row in the sidebar shows the Agent actions menu alone, with no New session icon (a click on the row starts one) and no Agent settings wrench: the menu holds Agent settings with every other action the viewer may take. The owner sees Rename, the messengers the installation has, Add editors, Agent settings, Disable (Enable on a disabled Agent) and Delete; an Agent Editor sees only what their permissions allow, and Leave in place of Delete.
+// TEST_OVERVIEW: an Agent's row in the sidebar shows the Agent actions menu alone, with no New session icon (a click on the row starts one) and no Agent settings wrench: the menu holds Agent settings with every other action the viewer may take. The owner sees Rename, Add editors and the messengers the installation has, then Agent settings, Disable (Enable on a disabled Agent) and Delete; an Agent Editor sees only what their permissions allow, and Leave in place of Delete.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -117,9 +117,9 @@ describe("the Agent actions menu", () => {
     await openMenu();
     expect(labels()).toEqual([
       "Rename",
+      "Add editors",
       "Add to Slack channel",
       "Add to Telegram chat",
-      "Add editors",
       "Agent settings",
       "Disable",
       "Delete",

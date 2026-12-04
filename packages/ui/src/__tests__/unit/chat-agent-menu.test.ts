@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The chat's agent menu, as the design's chat refresh draws it: the Agent's avatar and name, with a down chevron, are one button that opens Rename, Artifacts and File tree (checked while open), Git Changes, Add editors and Agent settings, then Disable (Enable on a disabled Agent) and Delete for a viewer who may use them; Browser and Processes join the same menu, checked the same way, for an Agent that has them, since the design has no other way to open them. Rename opens the Rename agent dialog, Add editors the settings' People, Agent settings their General. The running count shows the Agent's processes through the chat's toggle, and docking them asks first to discard an unsaved draft the dock holds.
+// TEST_OVERVIEW: The chat's agent menu is the sidebar's menu with the chat's own group in the middle: the Agent's avatar and name, with a down chevron, are one button that opens Rename, Add editors and Add to Slack channel; then Artifacts and File tree (checked while open), with Browser and Git Changes for an Agent that has them; then Agent settings, Disable (Enable on a disabled Agent) and Delete for a viewer who may use them. Processes is not in the menu: the running count opens them. Rename opens the Rename agent dialog, Add editors the settings' People, Agent settings their General. The running count shows the Agent's processes through the chat's toggle, and docking them asks first to discard an unsaved draft the dock holds.
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +32,13 @@ vi.mock("../../modules/agents/api/mutations.js", () => ({
       renames.push(v);
     },
   }),
+}));
+const channels = vi.hoisted(() => ({
+  value: {} as { slack?: boolean; telegram?: boolean },
+}));
+vi.mock("../../modules/agents/api/queries.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useAgents: () => ({ data: { availableChannels: channels.value } }),
 }));
 vi.mock("../../modules/sandboxes/hooks/use-agent-management.js", () => ({
   useAgentManagement: () => management,
@@ -67,7 +74,6 @@ const toggles = {
   artifacts: vi.fn(),
   files: vi.fn(),
   browser: vi.fn(),
-  processes: vi.fn(),
   changes: vi.fn(),
 };
 
@@ -93,7 +99,6 @@ function menu(
         ? null
         : { open: opts.filesOpen ?? false, onToggle: toggles.files },
       browser: extras ? { open: true, onToggle: toggles.browser } : null,
-      processes: extras ? { open: false, onToggle: toggles.processes } : null,
       changes: extras ? toggles.changes : null,
       onOpenSettings,
     }),
@@ -151,31 +156,52 @@ describe("the agent menu's button", () => {
 });
 
 describe("the agent menu", () => {
-  // TEST_SCENARIO: the menu lists the design's items in its order, with Browser and Processes after File tree for an Agent that has them.
+  // TEST_SCENARIO: the menu lists the design's groups in order — quick settings, the chat's own items with Browser and Git Changes for an Agent that has them, then settings — and no Processes, which the running count opens.
   it("lists the design's items", async () => {
     menu();
     await openMenu();
     expect(labels()).toEqual([
       "Rename",
+      "Add editors",
       "Artifacts",
       "File tree",
       "Browser",
-      "Processes",
       "Git Changes",
-      "Add editors",
       "Agent settings",
     ]);
   });
 
-  // TEST_SCENARIO: an Agent with no browser, no processes and no repository gets the design's items alone.
+  // TEST_SCENARIO: a viewer who manages the Agent's channels, on an installation with Slack, finds Add to Slack channel among the quick settings, as in the sidebar's menu.
+  it("offers Add to Slack channel with the quick settings", async () => {
+    channels.value = { slack: true };
+    const owner = {
+      ...ALPHA,
+      access: {
+        role: "owner",
+        editors: [],
+        permissions: ["settings", "editors", "channels"],
+      },
+    } as unknown as AgentView;
+    menu({ extras: false, agent: owner });
+    await openMenu();
+    expect(labels()?.slice(0, 4)).toEqual([
+      "Rename",
+      "Add editors",
+      "Add to Slack channel",
+      "Artifacts",
+    ]);
+    channels.value = {};
+  });
+
+  // TEST_SCENARIO: an Agent with no browser and no repository gets the design's items alone.
   it("leaves out what the Agent does not have", async () => {
     menu({ extras: false });
     await openMenu();
     expect(labels()).toEqual([
       "Rename",
+      "Add editors",
       "Artifacts",
       "File tree",
-      "Add editors",
       "Agent settings",
     ]);
   });
@@ -215,8 +241,8 @@ describe("the agent menu", () => {
     await openMenu();
     expect(labels()).toEqual([
       "Rename",
-      "Artifacts",
       "Add editors",
+      "Artifacts",
       "Agent settings",
     ]);
   });

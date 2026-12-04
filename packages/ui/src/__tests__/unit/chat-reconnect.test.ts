@@ -749,7 +749,7 @@ it("offers Retry on a conversation that would not load", () => {
   ).toBe(false);
 });
 
-// TEST_SCENARIO: a past session of a disabled agent cannot open, since its transcript lives on the stopped machine; the chat says why instead of a spinner that never ends, and a refusal that comes back reads the same rather than as a broken conversation.
+// TEST_SCENARIO: a past session of a disabled agent cannot open, since its transcript lives on the stopped machine; the chat says why instead of a spinner that never ends, and offers no input box, only the Enable notice, and a refusal that comes back reads the same rather than as a broken conversation.
 it("says why a disabled agent's session does not open", () => {
   fake.disabled = true;
   fake.loadingSession = true;
@@ -757,6 +757,7 @@ it("says why a disabled agent's session does not open", () => {
   const notice = el.querySelector('[data-testid="disabled-session-notice"]');
   expect(notice?.textContent).toContain("Code Guardian is disabled");
   expect(el.textContent).not.toContain("Loading session");
+  expect(el.querySelector("textarea")).toBeNull();
 
   fake.loadingSession = false;
   useStore.setState({
