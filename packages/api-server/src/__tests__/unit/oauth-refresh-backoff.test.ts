@@ -1,6 +1,6 @@
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import type { Db } from "db";
+import { DEFAULT_DB_POOL_MAX, type Db } from "db";
 import type { ConnectionAuthConfig } from "api-server-api";
 import { createOAuthRefreshLoop } from "../../modules/connections/services/oauth-refresh.js";
 import { backoffDelayMs } from "../../modules/connections/domain/refresh-failure-marker.js";
@@ -158,6 +158,7 @@ function makeLoop(opts?: {
     });
 
   const db = {
+    $client: { options: { max: DEFAULT_DB_POOL_MAX } },
     transaction: async <T>(fn: (tx: unknown) => Promise<T>) =>
       fn({ execute: async () => [] }),
     select: () => ({

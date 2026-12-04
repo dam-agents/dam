@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,6 +29,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/retry"
 	"log/slog"
@@ -58,11 +58,14 @@ type AgentReconciler struct {
 	runnerRollMu          sync.Mutex
 	runnerRoll            runnerRollView
 	runnerRollWaitLogged  map[string]string
+	runnerStagerMu        sync.Mutex
+	runnerStagerWaits     map[string]runnerStagerWait
 	rollViewTTL           time.Duration
 	requeue               func(name string, after time.Duration)
 	lifetime              context.Context
 	podResize             atomic.Int32
 	backend               AgentBackend
+	listSecretMeta        func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error)
 	anchors               bool
 	absorbed              func(context.Context) error
 	anchorOrphanSince     sync.Map
@@ -143,6 +146,17 @@ func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, cfg 
 	}
 	r.podStatus = func(ctx context.Context, name string) (bool, bool) {
 		return agentIdleStatus(ctx, r.config.Namespace, name)
+	}
+	r.listSecretMeta = func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error) {
+		list, err := client.CoreV1().Secrets(cfg.Namespace).List(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		objects := make([]metav1.Object, 0, len(list.Items))
+		for i := range list.Items {
+			objects = append(objects, &list.Items[i])
+		}
+		return objects, nil
 	}
 	return r
 }
@@ -875,7 +889,7 @@ func (r *AgentReconciler) podCurrentAndReady(ctx context.Context, ssName string)
 		return false
 	}
 	pod, _ := r.readPod(ctx, ssName)
-	if pod == nil {
+	if pod == nil || pod.DeletionTimestamp != nil {
 		return false
 	}
 	return isPodReady(*pod) &&
@@ -1028,28 +1042,37 @@ func (r *AgentReconciler) deletePVCs(ctx context.Context, agentName string) erro
 	}
 	return stderrors.Join(errs...)
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: the sweep collects only the leaves this platform labelled, which cert-manager copies from their Certificate onto the Secret it issues, so a Secret of another product's Certificate in the same namespace is never a candidate and no Secret payload enters the controller: the list carries metadata, and the type field selector keeps everything that is not a certificate Secret out of it. A Secret whose label does not name its own leaf, as a stale label does, is skipped.
+// UNIT_BOUNDARY_DESCRIPTION: leaves issued before their Certificate carried the label have none, and are left alone. An orphan among them is removed by Kubernetes GC through its owner reference to the Agent, and cert-manager copies the label onto a live leaf from the next renewal, or as soon as its Certificate is written again.
 func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 	if err := r.assertStoreAbsorbed(ctx); err != nil {
 		slog.Warn("orphan leaf Secret GC: skipped, the Agent store is not the absorbed one", "error", err)
 		return
 	}
-	secrets, err := r.client.CoreV1().Secrets(r.config.Namespace).List(ctx, metav1.ListOptions{
+	leaves, err := r.listSecretMeta(ctx, metav1.ListOptions{
+		LabelSelector: labelEnvoyLeaf,
 		FieldSelector: "type=" + string(corev1.SecretTypeTLS),
 	})
 	if err != nil {
-		slog.Warn("orphan leaf Secret GC: listing Secrets failed", "error", err)
+		slog.Warn("orphan leaf Secret GC: listing leaf Secrets failed", "error", err)
 		return
+	}
+	type leafSecret struct {
+		object metav1.Object
+		agent  string
+	}
+	var candidates []leafSecret
+	for _, object := range leaves {
+		agent := object.GetLabels()[labelEnvoyLeaf]
+		if agent == "" || object.GetName() != EnvoyLeafSecretName(agent) {
+			continue
+		}
+		candidates = append(candidates, leafSecret{object: object, agent: agent})
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the fleet is the shortcut only where the rows are the authority, which is also
 	// UNIT_BOUNDARY_DESCRIPTION: the side that has a leaf Secret per Agent: on the custom resources every candidate
 	// UNIT_BOUNDARY_DESCRIPTION: is read live, as before, so a failed bulk list costs no collection there.
-	type leafSecret struct{ name, agent string }
-	var candidates []leafSecret
-	for _, sec := range secrets.Items {
-		if agentName, ok := agentNameFromLeafSecret(sec); ok {
-			candidates = append(candidates, leafSecret{name: sec.Name, agent: agentName})
-		}
-	}
 	var agents map[string]types.UID
 	if r.anchors && len(candidates) > 0 {
 		if agents, err = r.incarnationsOf(ctx); err != nil {
@@ -1070,11 +1093,18 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 			slog.Warn("orphan leaf Secret GC: API lookup failed", "agent", one.agent, "error", err)
 			continue
 		}
-		if err := r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, one.name, metav1.DeleteOptions{}); err != nil {
-			slog.Warn("orphan leaf Secret GC: delete failed", "secret", one.name, "agent", one.agent, "error", err)
+		uid, version := one.object.GetUID(), one.object.GetResourceVersion()
+		err = r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, one.object.GetName(), metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version},
+		})
+		if errors.IsConflict(err) {
 			continue
 		}
-		slog.Info("orphan leaf Secret GC: deleted Secret for missing agent", "secret", one.name, "agent", one.agent)
+		if err != nil {
+			slog.Warn("orphan leaf Secret GC: delete failed", "secret", one.object.GetName(), "agent", one.agent, "error", err)
+			continue
+		}
+		slog.Info("orphan leaf Secret GC: deleted Secret for missing agent", "secret", one.object.GetName(), "agent", one.agent)
 		deleted++
 	}
 	if deleted > 0 {
@@ -1082,12 +1112,21 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 	}
 }
 
-func agentNameFromLeafSecret(sec corev1.Secret) (string, bool) {
-	if sec.Type != corev1.SecretTypeTLS {
-		return "", false
+// UNIT_BOUNDARY_DESCRIPTION: the sweep's view of the namespace's Secret metadata. A reconciler with no metadata client answers through the typed client, whose List carries every Secret's payload through the controller, so production always sets one. The delete names the UID and the resource version the sweep listed, so a Secret that changed in between waits for the next pass.
+func (r *AgentReconciler) WithSecretMeta(meta metadata.Interface) *AgentReconciler {
+	namespace := r.config.Namespace
+	r.listSecretMeta = func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error) {
+		list, err := meta.Resource(secretsGVR).Namespace(namespace).List(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		objects := make([]metav1.Object, 0, len(list.Items))
+		for i := range list.Items {
+			objects = append(objects, &list.Items[i])
+		}
+		return objects, nil
 	}
-	name, ok := strings.CutSuffix(sec.Name, envoyLeafSecretSuffix)
-	return name, ok && name != ""
+	return r
 }
 
 func (r *AgentReconciler) setError(ctx context.Context, name, msg string) error {
