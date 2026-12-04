@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -47,6 +48,65 @@ func TestBuildGatewayStatefulSet_Shape(t *testing.T) {
 	assert.Equal(t, "/etc/envoy", mountPaths["envoy-bootstrap"])
 }
 
+// TEST_SCENARIO: a Connection Secret holds more than its chains read, such as the client secret and the refresh token the api-server keeps beside the keys the gateway sends. The gateway mounts only the files its chains name, so the rest never reaches the pod.
+func TestBuildGatewayStatefulSet_MountsOnlyTheKeysItsChainsRead(t *testing.T) {
+	host := "api.example.com"
+	cred := credSecret("platform-cred-aaa", host)
+	cred.Annotations[envoyInjectionHostsAnn] = `[{"host":"` + host + `","headerName":"Authorization","caKey":"ca.pem","sdsKey":"` + sdsFileKeyForHost(host) + `"}]`
+	cred.Data["ca.pem"] = []byte("ca")
+	cred.Data["refresh_token"] = []byte("refresh")
+	cred.Data["client_secret"] = []byte("client")
+
+	assert.ElementsMatch(t,
+		[]string{sdsFileKeyForHost(host), "ca.pem"},
+		mountedKeysOf(t, BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), []corev1.Secret{cred}, nil, gatewayChoices{}), cred.Name),
+	)
+}
+
+// TEST_SCENARIO: an entry may name its own SDS file, which the gateway must mount whatever its name looks like, or the chain would find no credential there.
+func TestBuildGatewayStatefulSet_MountsTheSDSFileAnEntryNames(t *testing.T) {
+	cred := credSecret("platform-cred-aaa", "api.example.com")
+	cred.Annotations[envoyInjectionHostsAnn] = `[{"host":"api.example.com","headerName":"Authorization","sdsKey":"delivered-credential"}]`
+	delete(cred.Data, sdsFileKeyForHost("api.example.com"))
+	cred.Data["delivered-credential"] = []byte("resources: []")
+
+	assert.Equal(t,
+		[]string{"delivered-credential"},
+		mountedKeysOf(t, BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), []corev1.Secret{cred}, nil, gatewayChoices{}), cred.Name),
+	)
+}
+
+func mountedKeysOf(t *testing.T, ss *appsv1.StatefulSet, secretName string) []string {
+	t.Helper()
+	for _, v := range ss.Spec.Template.Spec.Volumes {
+		if v.Name != "cred-"+secretName {
+			continue
+		}
+		require.NotNil(t, v.Secret)
+		keys := make([]string, 0, len(v.Secret.Items))
+		for _, item := range v.Secret.Items {
+			keys = append(keys, item.Key)
+		}
+		return keys
+	}
+	require.FailNow(t, "no volume for "+secretName)
+	return nil
+}
+
+// TEST_SCENARIO: the proxy holds every Agent's credentials, and its own configuration is rendered from hosts a user names. So it runs in a shape that cannot gain privilege: no capability, no privilege escalation, the runtime's own seccomp profile, and a read-only root.
+func TestBuildGatewayStatefulSet_TheProxyCannotGainPrivilege(t *testing.T) {
+	ss := BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	envoy := ss.Spec.Template.Spec.Containers[0]
+
+	require.NotNil(t, envoy.SecurityContext)
+	assert.Equal(t, []corev1.Capability{"ALL"}, envoy.SecurityContext.Capabilities.Drop)
+	assert.False(t, *envoy.SecurityContext.AllowPrivilegeEscalation)
+	assert.True(t, *envoy.SecurityContext.RunAsNonRoot)
+	assert.True(t, *envoy.SecurityContext.ReadOnlyRootFilesystem)
+	require.NotNil(t, envoy.SecurityContext.SeccompProfile)
+	assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, envoy.SecurityContext.SeccompProfile.Type)
+}
+
 func TestBuildGatewayStatefulSet_Hibernated(t *testing.T) {
 	ss := BuildGatewayStatefulSet("my-instance", testOwner, true, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	assert.Equal(t, int32(0), *ss.Spec.Replicas, "gateway scales with the agent")
@@ -78,6 +138,27 @@ func TestBuildGatewayStatefulSet_NoAgentVolumes(t *testing.T) {
 		assert.NotEqual(t, "ca-cert", v.Name,
 			"ca-cert is the agent-side projection; gateway holds the full leaf Secret")
 	}
+}
+
+// TEST_SCENARIO: Envoy reads its bootstrap once, at start, so an input that reaches only the rendered bootstrap must change the gateway pod template or the running pod keeps the old value. The egress approval timeout is such an input: it is in no other part of the template, so changing it alone must change the template hash, and a reconcile from unchanged inputs must not.
+func TestAGatewayRollsWhenItsRenderedBootstrapChanges(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	hash := func() string {
+		ss, err := r.client.AppsV1().StatefulSets(testConfig.Namespace).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
+		require.NoError(t, err)
+		return templateHash(ss.Spec.Template, ss.Spec.UpdateStrategy)
+	}
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	before := hash()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, before, hash(), "an unchanged render must not roll the gateway")
+
+	r.config.ExtAuthzHoldSeconds += 60
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.NotEqual(t, before, hash(), "the rendered bootstrap must roll the gateway")
 }
 
 func TestBuildGatewayService(t *testing.T) {

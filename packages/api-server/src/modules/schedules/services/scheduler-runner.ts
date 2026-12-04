@@ -8,7 +8,10 @@ import type {
   Schedule,
   ScheduleSpecOnce,
 } from "api-server-api";
-import type { SchedulesRepository } from "../infrastructure/schedules-repository.js";
+import type {
+  SchedulesRepository,
+  ScheduleStatusWrite,
+} from "../infrastructure/schedules-repository.js";
 import type { ScheduleQueue } from "../infrastructure/schedule-queue.js";
 import { nextFireAt, triggerExpiry } from "../domain/recurrences.js";
 import { onceFireAction, onceFireAt } from "../domain/once.js";
@@ -21,6 +24,8 @@ import type {
   EventLifecycleTransition,
   RuntimeMutator,
 } from "../../runtime-delivery/index.js";
+import type { TriggerDeliveryReader } from "../domain/trigger-delivery.js";
+import { triggerEventId } from "../domain/trigger-event.js";
 import type { TtlStore } from "../../../core/ttl-store.js";
 import type { SpendHoldGate, SpendHoldReason } from "../../spend/index.js";
 import {
@@ -96,6 +101,7 @@ export interface SchedulerRunnerDeps {
   agentDisabled: (agentId: string) => Promise<boolean>;
   log?: (msg: string) => void;
   now?: () => Date;
+  triggerDelivery: TriggerDeliveryReader;
 }
 
 const SPEND_HOLD = {
@@ -161,6 +167,10 @@ export function createSchedulerRunner(
     sched: Schedule,
     spec: ScheduleSpecOnce,
   ): Promise<void> {
+    if (sched.status?.lastResult === OnceResult.Delivering) {
+      await recordDeliveredOnce(sched);
+      return;
+    }
     if (sched.status?.lastRun) return;
     const at = onceFireAt(spec, sched.status, now());
     if (at) {
@@ -182,6 +192,59 @@ export function createSchedulerRunner(
     lastFiredResult: OnceResult.Missed,
     nextRun: null,
   });
+
+  async function recordDeliveredOnce(sched: Schedule): Promise<void> {
+    try {
+      const firedAt = sched.status?.lastRun
+        ? new Date(sched.status.lastRun)
+        : null;
+      if (firedAt === null) return;
+      const delivery = await deps.triggerDelivery(
+        triggerEventId(sched.id, firedAt),
+      );
+      const transition = match(delivery)
+        .with("dispatched", () => "settled" as const)
+        .with("not-dispatched", () => null)
+        .exhaustive();
+      if (transition === null) return;
+      log(
+        `restore: one-time schedule ${sched.id} was left delivering; its event dispatched`,
+      );
+      await recordDelivery(sched.id, transition);
+    } catch (err) {
+      log(
+        `restore: one-time schedule ${sched.id} delivery record failed: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  async function recordDelivery(
+    scheduleId: string,
+    transition: EventLifecycleTransition,
+  ): Promise<void> {
+    const sched = await deps.repo.getById(scheduleId);
+    if (sched?.spec.type !== "once") return;
+    const outcome = match(transition)
+      .with("settled", () => OnceResult.Success)
+      .with("expired", () => OnceResult.Missed)
+      .exhaustive();
+    const changed = await deps.repo.replaceResult(
+      scheduleId,
+      OnceResult.Delivering,
+      outcome,
+    );
+    if (!changed) {
+      log(
+        `delivery: one-time schedule ${scheduleId} is at ${sched.status?.lastResult ?? "no result"}, not ${OnceResult.Delivering}; ${outcome} dropped`,
+      );
+      return;
+    }
+    await emitChanged(sched.agentId, scheduleId);
+    await emitFired(
+      sched,
+      outcome === OnceResult.Success ? "success" : "failure",
+    );
+  }
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: which harness a fire ran on, keyed by schedule
@@ -359,11 +422,16 @@ export function createSchedulerRunner(
 
   async function commitTrigger(
     sched: Schedule,
-    eventId: string,
+    trigger: { id: string; firedAt: Date },
     payload: Record<string, unknown>,
     expiresAt: Date,
   ): Promise<void> {
-    const event = { id: eventId, kind: "trigger" as const, payload, expiresAt };
+    const event = {
+      id: trigger.id,
+      kind: "trigger" as const,
+      payload,
+      expiresAt,
+    };
     if (sched.spec.type !== "once") {
       await deps.runtimeMutator.bump(sched.agentId, [event]);
       return;
@@ -372,7 +440,7 @@ export function createSchedulerRunner(
       await deps.repo.writeStatus(
         sched.id,
         {
-          lastFiredAt: now(),
+          lastFiredAt: trigger.firedAt,
           lastFiredResult: OnceResult.Delivering,
           nextRun: null,
         },
@@ -440,7 +508,6 @@ export function createSchedulerRunner(
       await emitChanged(sched.agentId, sched.id);
       return;
     }
-    const eventId = `${sched.id}:${fireAt.getTime()}`;
     if (action.kind === "poke") {
       log(`fire: one-time schedule ${sched.id} is committed; poking again`);
     } else {
@@ -465,7 +532,12 @@ export function createSchedulerRunner(
           await emitChanged(sched.agentId, sched.id);
           return;
         }
-        await commitTrigger(sched, eventId, payload, action.expiresAt);
+        await commitTrigger(
+          sched,
+          { id: triggerEventId(sched.id, fireAt), firedAt: fireAt },
+          payload,
+          action.expiresAt,
+        );
       } catch (err) {
         const reason = (err as Error).message ?? String(err);
         log(`fire: one-time schedule ${sched.id} failed: ${reason}`);
@@ -486,7 +558,7 @@ export function createSchedulerRunner(
       }
     }
     try {
-      await pokeAgent(sched, eventId);
+      await pokeAgent(sched, triggerEventId(sched.id, fireAt));
     } catch (err) {
       log(
         `fire: one-time schedule ${sched.id} is committed but the poke failed: ${(err as Error).message}; it stays delivering`,
@@ -520,12 +592,24 @@ export function createSchedulerRunner(
     }
     const spec = sched.spec;
     if (spec.type === "once") return fireOnce(sched, spec, fireAt, lastAttempt);
+    const replaceNext = async (
+      patch: ScheduleStatusWrite,
+      overtaken?: ScheduleStatusWrite,
+    ): Promise<boolean> => {
+      if (await deps.repo.replaceNextRun(scheduleId, fireAt, patch, overtaken))
+        return true;
+      log(
+        `fire: schedule ${scheduleId} changed while its fire was in flight; its edit keeps the next run and the job`,
+      );
+      return false;
+    };
     const hold = async (result: string) => {
       const after = nextFireAt(spec, now());
-      await deps.repo
-        .writeStatus(scheduleId, { lastFiredResult: result, nextRun: after })
-        .catch(() => {});
-      if (after) await deps.queue.enqueue(scheduleId, after, now());
+      const won = await replaceNext({
+        lastFiredResult: result,
+        nextRun: after,
+      });
+      if (won && after) await deps.queue.enqueue(scheduleId, after, now());
     };
     if (await deps.onboardingPending?.(sched.agentId)) {
       log(`fire: agent ${sched.agentId} has not finished onboarding; holding`);
@@ -540,7 +624,6 @@ export function createSchedulerRunner(
       return;
     }
 
-    const eventId = `${scheduleId}:${fireAt.getTime()}`;
     const firedAt = now();
     const expiresAt = triggerExpiry(
       firedAt,
@@ -558,29 +641,31 @@ export function createSchedulerRunner(
         await hold(held.result);
         return;
       }
-      await commitTrigger(sched, eventId, payload, expiresAt);
+      await commitTrigger(
+        sched,
+        { id: triggerEventId(scheduleId, fireAt), firedAt: fireAt },
+        payload,
+        expiresAt,
+      );
       stage = "poke";
-      await pokeAgent(sched, eventId);
+      await pokeAgent(sched, triggerEventId(scheduleId, fireAt));
     } catch (err) {
       const result = (err as Error).message ?? String(err);
       log(`fire: schedule ${scheduleId} failed: ${result}`);
       noteFire("failure", { stage });
       const final = lastAttempt || noModelForGood(err);
       const after = final ? nextFireAt(spec, now()) : fireAt;
-      if (stage === "commit")
-        await deps.repo
-          .writeStatus(scheduleId, { lastFiredResult: result, nextRun: after })
-          .catch(() => {});
-      else
-        await deps.repo
-          .writeStatus(scheduleId, {
-            lastFiredAt: now(),
-            lastFiredResult: result,
-            nextRun: after,
-          })
-          .catch(() => {});
+      const run = { lastFiredAt: now(), lastFiredResult: result };
+      const won = await replaceNext(
+        {
+          ...(stage === "poke" && { lastFiredAt: run.lastFiredAt }),
+          lastFiredResult: result,
+          nextRun: after,
+        },
+        stage === "poke" ? run : { lastFiredResult: result },
+      );
       if (final) {
-        if (after) await deps.queue.enqueue(scheduleId, after, now());
+        if (won && after) await deps.queue.enqueue(scheduleId, after, now());
         await emitFired(sched, "failure");
       }
       if (final && !lastAttempt) return;
@@ -588,19 +673,13 @@ export function createSchedulerRunner(
     }
 
     const next = nextFireAt(spec, now());
-    if (!spec.precheck)
-      await deps.repo.writeStatus(scheduleId, {
-        lastFiredAt: now(),
-        lastFiredResult: "success",
-        nextRun: next,
-      });
-    else if (isFailureResult(sched.status?.lastResult))
-      await deps.repo.writeStatus(scheduleId, {
-        lastFiredResult: null,
-        nextRun: next,
-      });
-    else await deps.repo.writeStatus(scheduleId, { nextRun: next });
-    if (next) await deps.queue.enqueue(scheduleId, next, now());
+    const run = { lastFiredAt: now(), lastFiredResult: "success" as const };
+    const won = !spec.precheck
+      ? await replaceNext({ ...run, nextRun: next }, run)
+      : isFailureResult(sched.status?.lastResult)
+        ? await replaceNext({ lastFiredResult: null, nextRun: next })
+        : await replaceNext({ nextRun: next });
+    if (won && next) await deps.queue.enqueue(scheduleId, next, now());
     noteFire("success");
     await emitFired(sched, "success");
   }
@@ -655,7 +734,12 @@ export function createSchedulerRunner(
           log(`run-now: agent ${sched.agentId} ${held.result}; refusing`);
           return held.runNow;
         }
-        await commitTrigger(sched, eventId, payload, expiresAt);
+        await commitTrigger(
+          sched,
+          { id: eventId, firedAt },
+          payload,
+          expiresAt,
+        );
       } catch (err) {
         log(
           `run-now: schedule ${scheduleId} commit failed: ${(err as Error).message}`,
@@ -765,30 +849,7 @@ export function createSchedulerRunner(
       }
     },
 
-    async recordDelivery(scheduleId, transition): Promise<void> {
-      const sched = await deps.repo.getById(scheduleId);
-      if (sched?.spec.type !== "once") return;
-      const outcome = match(transition)
-        .with("settled", () => OnceResult.Success)
-        .with("expired", () => OnceResult.Missed)
-        .exhaustive();
-      const changed = await deps.repo.replaceResult(
-        scheduleId,
-        OnceResult.Delivering,
-        outcome,
-      );
-      if (!changed) {
-        log(
-          `delivery: one-time schedule ${scheduleId} is at ${sched.status?.lastResult ?? "no result"}, not ${OnceResult.Delivering}; ${outcome} dropped`,
-        );
-        return;
-      }
-      await emitChanged(sched.agentId, scheduleId);
-      await emitFired(
-        sched,
-        outcome === OnceResult.Success ? "success" : "failure",
-      );
-    },
+    recordDelivery,
 
     async recordOnceFailure(scheduleId, reason): Promise<void> {
       const sched = await deps.repo.getById(scheduleId);

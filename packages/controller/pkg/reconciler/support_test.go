@@ -13,6 +13,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	metadatafake "k8s.io/client-go/metadata/fake"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -155,12 +157,40 @@ func credSecret(name, host string) corev1.Secret {
 	}
 }
 
+// TEST_SCENARIO: the orphan leaf sweep reads Secret metadata through a client of its own, so a test seeding a Secret seeds what that client answers too.
+func secretMetadataClient(objects ...runtime.Object) *metadatafake.FakeMetadataClient {
+	scheme := metadatafake.NewTestScheme()
+	metav1.AddMetaToScheme(scheme)
+	var metas []runtime.Object
+	for _, object := range objects {
+		secret, ok := object.(*corev1.Secret)
+		if !ok {
+			continue
+		}
+		meta := &metav1.PartialObjectMetadata{ObjectMeta: *secret.ObjectMeta.DeepCopy()}
+		meta.APIVersion, meta.Kind = "v1", "Secret"
+		metas = append(metas, meta)
+	}
+	return metadatafake.NewSimpleMetadataClient(scheme, metas...)
+}
+
 func envToMap(envs []corev1.EnvVar) map[string]string {
 	out := map[string]string{}
 	for _, e := range envs {
 		out[e.Name] = e.Value
 	}
 	return out
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a fleet on the custom-resource side of the backend, so a test removes one Agent and a list and a live read answer the same way about it.
+func createAgents(t *testing.T, r *AgentReconciler, agents ...*apiv1.Agent) {
+	t.Helper()
+	for _, agent := range agents {
+		u, err := agentToUnstructured(agent)
+		require.NoError(t, err)
+		_, err = r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Create(context.Background(), u, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
 }
 
 func agentSSReplicas(t *testing.T, r *AgentReconciler, name string) int32 {

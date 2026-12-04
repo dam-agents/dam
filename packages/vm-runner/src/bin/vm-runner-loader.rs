@@ -377,11 +377,20 @@ impl Loader {
                 runtime,
             } => (release, dir, runtime),
         };
+        let builtin_id = release::runtime_id(&self.releases.builtin);
         let copied = release::stage_files(&dir, &self.copies, &name).and_then(|dir| {
+            let id = release::runtime_id(&dir)
+                .ok_or_else(|| anyhow::anyhow!("the copy of {name} names no VM runtime"))?;
             let runtime = match runtime {
-                None => self.releases.builtin_runtime.clone(),
-                Some(staged) => {
-                    let id = release::runtime_id(&dir).unwrap_or_default();
+                None if builtin_id.as_deref() == Some(id.as_str()) => {
+                    self.releases.builtin_runtime.clone()
+                }
+                None => anyhow::bail!(
+                    "{name} was copied naming runtime {id}, and this pod runs its own ({})",
+                    builtin_id.as_deref().unwrap_or("none")
+                ),
+                Some(_) => {
+                    let staged = release::runtime_dir(&self.releases.staged, &id);
                     let copy = self.runtimes.join(&id);
                     release::copy_tree(&staged, &copy)?;
                     copy

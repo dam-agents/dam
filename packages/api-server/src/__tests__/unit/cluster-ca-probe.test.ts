@@ -25,8 +25,9 @@ describe("probeClusterCa", () => {
     server.close();
   });
 
+  // TEST_SCENARIO: the TLS server of this case listens on this machine's loopback, which the real address check refuses, so the case answers the check itself and reads the handshake.
   it("reports a self-signed endpoint as reachable but not trusted", async () => {
-    const result = await probeClusterCa(`127.0.0.1:${port}`);
+    const result = await probeClusterCa(`127.0.0.1:${port}`, async () => null);
     expect(result.reachable).toBe(true);
     expect(result.trusted).toBe(false);
     expect(result.error).toBeTruthy();

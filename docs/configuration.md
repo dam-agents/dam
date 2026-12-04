@@ -29,19 +29,17 @@ A connection that carries its upstream's own CA still validates against that CA 
 
 ### Agents that inject only addressed requests
 
-A new agent requires **named connections**: its gateway injects a Connection's credential only when the request names the Connection, by its token placeholder or by its `/__platform_conn/<connection id>/` path prefix.
+A gateway injects a Connection's credential only when the request names the Connection, by its token placeholder or by its `/__platform_conn/<connection id>/` path prefix.
 Every other request keeps its own credential, so tools that call the same services with their own credentials or none — Docker containers, nested agents, the browser panel — are left alone.
-Only such an agent offers the browser panel.
+This holds for every Agent, whether it carries the setting below or not.
 
-With it off, a gateway injects a Connection's credential into every request to its host, replacing whatever credential the request carries, unless two Connections compete for the same header.
-Agents created before named connections became the default keep their setting.
-
-It is always on for a new Agent and no user-facing setting changes it: the interface shows no switch, though an Agent created before that still carries the value it was given.
+An Agent may also **require named connections**, which is on for a new Agent and no user-facing setting changes it: the interface shows no switch, though an Agent created before that still carries the value it was given.
+It tells the Agent's guest to offer the browser panel, and only such an Agent offers it.
 
 - **Starter kit:** `requireConnectionAddress: true` or `false` in `kit.yaml`; a kit that names neither gets the default, on.
 
 Values the platform hands an agent already carry an address.
-A Custom Header Connection that sets no environment variable must be reached through its path prefix on such an agent.
+A Custom Header Connection that sets no environment variable must be reached through its path prefix.
 
 ## Skills
 
@@ -164,8 +162,7 @@ A Slack channel binds to at most one instance globally; the binding routes every
 The scope is opt-in.
 It is not in the provided manifest, and the install does not request it.
 To use it, add `chat:write.customize` to your Slack app's bot scopes and re-run the install flow for each workspace.
-For the agent's avatar to show too, set `--set=apiServer.imgbbApiKey=<key>` ([ImgBB API](https://api.imgbb.com)): Slack fetches message icons from the public internet, so the api-server uploads each avatar there as a PNG, named by a hash.
-Those images are public to anyone holding the URL.
+The post also shows the agent's avatar: Slack fetches it from the platform's public source repository on GitHub, where each of the eight characters is a PNG.
 Without the scope, an agent's post goes out as the app and its text opens with an emoji and the agent's name in bold.
 The emoji is a robot face.
 To use the workspace's own emoji instead, upload one per agent avatar and turn on **Use custom emoji for agents** where the agent's Slack channel is connected or edited.

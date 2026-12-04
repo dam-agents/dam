@@ -82,6 +82,8 @@ function setup(stored: { avatar?: string } = {}) {
     listChannelsByAgent: async () => [],
     deleteChannelByType: async () => {},
     deleteSlackChannelByAgent: async () => false,
+    forgetSlackThreads: async () => 0,
+    forgetAllSlackThreads: async () => {},
     unitOfWork: unused(),
     channelsTxRepo: unused(),
     resolveSlackWorkspace: async () => ({ kind: "unknown" }),

@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
 An **Artifact** belongs to its owner, names the Agent that published it, and outlives both the sandbox and the Agent.
@@ -20,15 +20,14 @@ Bytes live in the object store ([persistence](persistence.md)) and metadata in P
 
 An artifact is attributed to the Agent that published it, or to the sandbox's Agent when a person promotes a workspace file, or to the user for an upload.
 An Agent's own artifact tools see only the artifacts that Agent published, so a person who talks to a shared Agent cannot reach the owner's other work through it.
-The owner sees the whole library on the **Artifacts** page, and an Agent's chat lists its artifacts alone, to [Agent Editors](agent-editors.md) too.
+The owner sees the whole library on the **Artifacts** page, and an Agent's chat lists that Agent's artifacts alone.
 
-Every publish appends a version, and the owner reads the whole history in the app, or edits a text artifact's current version.
+Every publish appends a version; the owner reads the whole history in the app, or edits a text artifact's current version.
 A version records who wrote it and, when known, the Session that produced it, which the Home feed shows.
 Of two concurrent publishes, one wins and the other is refused.
 An owner's edit in the app names the version it changed and is refused when a newer one exists, so it never silently replaces an Agent's revision.
 
-An artifact's kind is fixed at creation, and no revision can change it.
-So a link vetted while it served plain text can never start serving executing HTML.
+An artifact's kind is fixed at creation, and no revision can change it, so a link vetted as plain text never starts serving HTML.
 
 From any surface that shows an artifact, the user can **continue** it: a new session opens on the publishing Agent with the artifact's reference in the composer and nothing sent.
 
@@ -58,9 +57,9 @@ A profile that cannot run on the Agent refuses the prompt before the Agent wakes
 
 ### Viewers of a shared page
 
-A viewer of a restricted interactive page acts under the owner's grant, as a person in a shared Slack channel does.
+A viewer of a restricted interactive page acts under the owner's grant, as in a shared Slack channel.
 Each call needs the share page's relay token, bound to the viewer, the artifact and its version, so artifact code cannot borrow the viewer's session.
-Each call checks the viewer and the artifact again, so a viewer the owner removes is stopped at the next call.
+Each call checks the viewer and the artifact again, so a removed viewer is stopped at the next call.
 
 A viewer's prompt starts or continues the viewer's own Session on the Agent, titled with their email, so the owner sees who asked what.
 An Agent at a spend limit is not woken, and the viewer is told why ([spend-limits](spend-limits.md#unattended-work)).
@@ -99,7 +98,7 @@ The **content host** serves only the framed artifact and its raw bytes, with no 
 The app origin shares no cookie and no token with either host, so a malicious artifact cannot reach the app's tokens or its API.
 
 A restricted artifact needs a viewer identity that is not the app's.
-The share host signs a visitor in through its own identity-provider client, whose tokens are useless against the `api-server`, and the browser holds only an opaque cookie.
+The share host signs a visitor in through its own identity-provider client, whose tokens are useless against the `api-server`; the browser holds only an opaque cookie.
 
 A share page is two documents from two origins: the platform's page on the share host, and the artifact in a frame from the content host.
 Artifact code runs as the content origin, so it can neither read the share session nor call the share host as the viewer.
@@ -131,6 +130,7 @@ Sharing counts only when an artifact leaves private.
 - Only the owner, in the Share dialog, lifts a restriction or widens an interactive page's audience.
 - A page reaches only the Agent that published it, and every call runs under the owner's grant.
 - User content never runs on the app origin, and the by-link hosts share no cookie or token with it.
+- A vendor file an artifact page loads from cdnjs states the hash of that file.
 - A relayed call from a shared page is refused without the share page's relay token, whatever its cookie.
 - A version is never misattributed: when the Session is unknown, it stays unattributed.
 

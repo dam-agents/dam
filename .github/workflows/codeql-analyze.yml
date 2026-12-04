@@ -1,9 +1,11 @@
 name: CodeQL analyze
 
 # One language's code scanning, called by the codeql-<language>.yml workflows.
-# Each caller carries its own `paths` filter, so a pull request that touches no
-# file of a language never starts that language's workflow, and holds no runner
-# slot for it. Default setup could not filter: it analysed every language on
+# Each caller carries the same `paths` filter on `pull_request` and on `push`,
+# so a push or a pull request that changes none of a language's paths (its
+# source files and its workflow files) never starts that language's workflow,
+# and holds no runner slot for it; the Monday schedule keeps a full analysis of
+# every language. Default setup could not filter: it analysed every language on
 # every pull request.
 #
 # The category matches default setup's (`/language:<language>`), so alerts keep

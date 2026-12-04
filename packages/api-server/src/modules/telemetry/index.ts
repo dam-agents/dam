@@ -4,9 +4,7 @@ export { attachLogsToSpans, type UnattachedLog } from "./domain/attach-logs.js";
 export {
   createDisabledTelemetryService,
   createTelemetryService,
-  ownedTelemetryScope,
   scopeOwnedAgentIds,
-  type OwnedAgent,
   type TelemetryReader,
 } from "./services/telemetry-service.js";
 export {

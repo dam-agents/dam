@@ -325,13 +325,6 @@ spec:
                   name: {{ include "platform.apiserver.secrets.fullname" . }}
                   key: TELEGRAM_BOT_TOKEN
             {{- end }}
-            {{- if .Values.apiServer.imgbbApiKey }}
-            - name: IMGBB_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" . }}
-                  key: IMGBB_API_KEY
-            {{- end }}
             {{- if dig "webSearch" "apiKey" "" .Values.apiServer }}
             - name: WEB_SEARCH_API_KEY
               valueFrom:
@@ -375,6 +368,10 @@ spec:
               value: {{ .Values.virtualization.runner.machineCPUs | default 0 | toString | quote }}
             {{- if .Values.apiServer.activityTracking.enabled }}
             - name: ACTIVITY_TRACKING_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if .Values.connections.outbound.allowPrivateTargets }}
+            - name: CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS
               value: "true"
             {{- end }}
             - name: CASE_STUDIES_RETENTION_DAYS

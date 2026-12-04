@@ -73,6 +73,7 @@ async function exchangeInstallCode(
     const res = await fetch("https://slack.com/api/oauth.v2.access", {
       method: "POST",
       signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
+      redirect: "error",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         code,

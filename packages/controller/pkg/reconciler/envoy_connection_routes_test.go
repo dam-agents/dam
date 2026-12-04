@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
 func connectionChain(host string, creds ...envoyCredential) envoyHostChain {
@@ -623,8 +625,21 @@ func TestRenderEnvoyBootstrap_RequireAddressLeavesCredentialsWithoutAConnectionP
 
 func TestEnvoyGatewayRev_RollsTheGatewayWhenRequireAddressToggles(t *testing.T) {
 	assert.Equal(t, envoySecretsRev(nil, nil), envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{}),
-		"an agent that leaves the flag off keeps today's revision")
+		"a render that asks for no address requirement keeps the plain revision")
 	assert.NotEqual(t, envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{}), envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{RequireAddress: true}))
+}
+
+// TEST_SCENARIO: an Agent may carry no address setting at all — an Agent created before the setting existed, or one whose kit turned it off — and its gateway must still add a Connection's credential only to a request that names that Connection. The spec's own field still tells the guest what to show, but the gateway renders the same either way.
+func TestEveryAgentsGatewayRendersTheAddressGate(t *testing.T) {
+	owner := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "owner", UID: "uid"}
+	secret := ownerSecret("platform-conn-anthropic", "connection", "conn-anthropic")
+	delete(secret.Annotations, envoyHostPatternAnn)
+	secret.Annotations[envoyInjectionHostsAnn] = `[{"host":"api.anthropic.com","headerName":"Authorization"}]`
+	secret = withHostSDS(secret, "api.anthropic.com")
+
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, owner, []corev1.Secret{secret}, nil, gatewayChoicesOf(&apiv1.AgentSpec{}))
+	require.NoError(t, err)
+	assert.Contains(t, cm.Data["envoy.yaml"], "matcher_list", "the injector is gated on the address even when the Agent leaves the setting off")
 }
 
 func TestBuildEnvoyBootstrapConfigMap_RequireAddressReachesEveryChain(t *testing.T) {
@@ -668,7 +683,7 @@ func signingChain(host string, signers ...envoySigner) envoyHostChain {
 	return c
 }
 
-// TEST_SCENARIO: An Agent that does not require addresses still must not have the platform's own presigned artifact links, or any foreign request on the endpoint, re-signed with a user's keys. Both signing steps gate on the Connection's address whatever the Agent setting says.
+// TEST_SCENARIO: A chain rendered without the address requirement still must not have the platform's own presigned artifact links, or any foreign request on the endpoint, re-signed with a user's keys. Both signing steps gate on the Connection's address either way.
 func TestRenderEnvoyBootstrap_SigningStepsGateOnTheAddressEvenWhenNotRequired(t *testing.T) {
 	signer := signingConnection("conn-cos", "platform-conn-cos")
 	chain := signingChain("s3.example.cloud", signer)
@@ -753,6 +768,30 @@ func TestRenderEnvoyBootstrap_EachSignerIsBoundedByItsOwnConnectionsScopes(t *te
 	assertInjectsOnlyWhenAddressed(t, signingFilter(t, filters, wide.GuardFilterName()), "conn-wide")
 
 	assert.Equal(t, []string{"/"}, chain.ScopesOf("conn-scratch"), "the bound lives in the guard, not in the routes")
+}
+
+// TEST_SCENARIO: a Connection limited to one bucket reads its source from that bucket, but an S3 copy reads another: the request's path names the destination only. So the guard of a bucket-scoped Connection refuses a request that carries a copy source, and a Connection with no bucket keeps signing the whole host, copies included.
+func TestRenderEnvoyBootstrap_ABucketScopedSignerRefusesAServerSideCopy(t *testing.T) {
+	scoped := signingConnection("conn-scratch", "platform-conn-scratch")
+	scoped.PathPatterns = []string{"/scratch", "/scratch?*", "/scratch/*"}
+	wide := signingConnection("conn-wide", "platform-conn-wide")
+	chain := signingChain("s3.example.cloud", scoped, wide)
+	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{chain}, false)
+	require.NoError(t, err)
+	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
+
+	scopedScript := guardScriptOf(t, filters, scoped)
+	assert.Contains(t, scopedScript, `local COPY_SOURCE = "x-amz-copy-source"`)
+	assert.Contains(t, scopedScript, "The storage connection conn-scratch is limited to /scratch, /scratch?*, /scratch/* on s3.example.cloud")
+	assert.Contains(t, scopedScript, `  if COPY_BODY ~= "" and h:get(COPY_SOURCE) ~= nil then
+    rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, COPY_BODY)
+    return
+  end`)
+	assert.Less(t, strings.Index(scopedScript, "h:get(COPY_SOURCE)"), strings.Index(scopedScript, `h:get("x-amz-content-sha256")`),
+		"a copy is refused before the body's shape is looked at")
+
+	wideScript := guardScriptOf(t, filters, wide)
+	assert.Contains(t, wideScript, `local COPY_BODY = ""`, "no bucket, so a copy is signed like any other request on the host")
 }
 
 func TestBuildChainForwardRoutes_SignerBesideAHeaderInjectorLeavesTheInjectorPlain(t *testing.T) {

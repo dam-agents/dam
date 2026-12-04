@@ -4,6 +4,7 @@ import { slackThreadKey, type AgentsService } from "api-server-api";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
 import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
+import type { ChannelTurnOpening } from "../../core/turn-attendance.js";
 import { stubTurnAttendance } from "../helpers/turn-attendance.js";
 import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
 import type { AcpClient, SendPromptOpts } from "../../core/acp-client.js";
@@ -46,6 +47,7 @@ function harness(opts: {
   const prompts: Array<string | ContentBlock[]> = [];
   const nudges: Array<string | ContentBlock[]> = [];
   const sendOpts: SendPromptOpts[] = [];
+  const openedTurns: ChannelTurnOpening[] = [];
   const ambientCalls: Array<{
     agentId: string;
     channelId: string;
@@ -118,7 +120,13 @@ function harness(opts: {
     isTermsAccepted: async (sub) => opts.termsAccepted?.(sub) ?? true,
     uiBaseUrl: "http://ui",
     linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
+    attendance: {
+      ...stubTurnAttendance(),
+      openChannelTurn: (_agentId, turn) => {
+        openedTurns.push(turn);
+        return () => {};
+      },
+    },
     workspaceFiles: stubWorkspaceFiles(),
     listWorkspaces: async () => [],
     emit: (e) => events.push(e),
@@ -137,6 +145,7 @@ function harness(opts: {
     prompts,
     nudges,
     sendOpts,
+    openedTurns,
     ambientCalls,
     worker,
     async message(
@@ -725,6 +734,7 @@ describe("slack ambient inbound", () => {
     expect(prompt).toContain("Slack user id U-BOT");
     expect(h.reactions()).toHaveLength(0);
     expect(h.messages()).toHaveLength(0);
+    expect(h.openedTurns[0]).toEqual({ channel: "slack", addressed: true });
   });
 
   /**
@@ -753,6 +763,7 @@ describe("slack ambient inbound", () => {
     expect(prompt).toContain("<reading-along>");
     expect(prompt).not.toContain("<addressed-to-you>");
     expect(prompt).toContain("Slack user id U-BOT");
+    expect(h.openedTurns).toEqual([{ channel: "slack", addressed: false }]);
   });
 });
 

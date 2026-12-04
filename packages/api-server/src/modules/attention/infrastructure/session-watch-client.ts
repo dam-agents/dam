@@ -20,7 +20,11 @@ export interface SessionSubscription {
 }
 
 export interface SessionWatchClient {
-  watchAgent(agentId: string, onNotice: () => void): SessionSubscription;
+  watchAgent(
+    agentId: string,
+    onNotice: () => void,
+    onEnd: () => void,
+  ): SessionSubscription;
   listSessions(
     agentId: string,
     signal: AbortSignal,
@@ -49,7 +53,7 @@ export function createSessionWatchClient(
     });
 
   return {
-    watchAgent(agentId, onNotice) {
+    watchAgent(agentId, onNotice, onEnd) {
       const { wsClient, client } = connect(agentId);
       const subscription = client.sessions.watch.subscribe(undefined, {
         onData: (raw) => {
@@ -59,7 +63,14 @@ export function createSessionWatchClient(
           }
           onNotice();
         },
-        onError: () => log(`session watch dropped for ${agentId}`),
+        onError: () => {
+          log(`session watch dropped for ${agentId}`);
+          onEnd();
+        },
+        onStopped: () => {
+          log(`session watch stopped for ${agentId}`);
+          onEnd();
+        },
       });
 
       return {
