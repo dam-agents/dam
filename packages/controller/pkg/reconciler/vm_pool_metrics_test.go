@@ -91,7 +91,7 @@ func eventsWithReason(t *testing.T, r *AgentReconciler, reason string) int {
 	return n
 }
 
-// TEST_SCENARIO: committed is what the runners' limits and claims promise, reserved what their requests hold, capacity what the nodes hold; storage capacity is absent until the claims' storage driver publishes one, and then it is that. Each user's runner counts once per resource at the level its own usage read gives.
+// TEST_SCENARIO: committed is what the runners' limits and claims promise, reserved what their requests hold, capacity what the nodes hold; storage capacity stays absent even where the storage driver publishes what it has left to provision. Each user's runner counts once per resource at the level its own usage read gives.
 func TestThePoolPassSumsWhatThePoolsPromiseAgainstTheCluster(t *testing.T) {
 	r, node, _ := poolPassReconciler(t)
 	node.usage.Memory.LimitMiB, node.usage.Memory.CommittedMiB = 12288, 3072

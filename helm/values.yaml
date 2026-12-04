@@ -994,8 +994,8 @@ monitoring:
     critical: 0.9
     # Share of scheduler periods the runner's CPU limit throttled.
     throttled: 0.2
-    # The users' pools against what the nodes (memory) or the storage driver
-    # (storage) hold.
+    # The users' runner memory limits against the memory the nodes that can
+    # run a runner hold.
     overcommit: 1.5
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
