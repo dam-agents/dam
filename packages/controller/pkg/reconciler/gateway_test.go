@@ -126,6 +126,27 @@ func TestBuildGatewayStatefulSet_NoAgentVolumes(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: Envoy reads its bootstrap once, at start, so an input that reaches only the rendered bootstrap must change the gateway pod template or the running pod keeps the old value. The egress approval timeout is such an input: it is in no other part of the template, so changing it alone must change the template hash, and a reconcile from unchanged inputs must not.
+func TestAGatewayRollsWhenItsRenderedBootstrapChanges(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	hash := func() string {
+		ss, err := r.client.AppsV1().StatefulSets(testConfig.Namespace).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
+		require.NoError(t, err)
+		return templateHash(ss.Spec.Template, ss.Spec.UpdateStrategy)
+	}
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	before := hash()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, before, hash(), "an unchanged render must not roll the gateway")
+
+	r.config.ExtAuthzHoldSeconds += 60
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.NotEqual(t, before, hash(), "the rendered bootstrap must roll the gateway")
+}
+
 func TestBuildGatewayService(t *testing.T) {
 	svc := BuildGatewayService("my-instance", testConfig, configMapOwnerRef(testOwnerCM))
 	assert.Equal(t, "my-instance-gateway", svc.Name)

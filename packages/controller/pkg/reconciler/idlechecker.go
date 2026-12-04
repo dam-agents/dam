@@ -394,7 +394,7 @@ func hibernationOverride(agent *unstructured.Unstructured) *metav1.Duration {
 // UNIT_BOUNDARY_DESCRIPTION: reports whether the agent's `/api/status` says `idle`, and whether it answered at all within three seconds. A runner roll takes a silence as idle, so a stuck guest does not hold up the roll that would replace it; the idle checker asks twice, since a working guest that misses one probe is not an idle one; and a reclaim does not take it at all, since a guest saturated by a long turn is silent too.
 func agentIdleStatus(ctx context.Context, namespace, agentName string) (idle, answered bool) {
 	url := fmt.Sprintf("http://%s.%s.svc:8080/api/status", agentName, namespace)
-	client := &http.Client{Timeout: 3 * time.Second, Transport: telemetry.WrapTransport(nil)}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: telemetry.WrapProbeTransport(nil)}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false, false

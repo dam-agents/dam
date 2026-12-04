@@ -136,12 +136,12 @@ It is refused, with the reason, for a one-time schedule, on an Agent still onboa
 
 - A fire is durable once its trigger commits, and the Agent wakes to receive it.
 - A redelivered fire never runs twice, and an expired one never replays.
-- A fire re-arms only while the schedule still runs there.
 - Quiet hours drop occurrences; they never defer them.
 - A broken Precheck allows the run.
 - A declined fire does not keep its Agent awake.
 - The last-run time moves only for a fire that actually ran.
 - A one-time schedule is never skipped by a Precheck, quiet hours or onboarding.
+- A one-time fire's delivery status is recovered, without running it again.
 
 ## Related
 

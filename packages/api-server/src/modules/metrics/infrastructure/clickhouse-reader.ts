@@ -7,6 +7,8 @@ import type {
   TokenSpendByModel,
   TokenSpendByProvider,
 } from "api-server-api";
+
+import { clampToDateTime64 } from "../../../core/clickhouse-time-bound.js";
 import type {
   MetricsReader,
   MetricsWindow,
@@ -67,10 +69,10 @@ const timeBounds = (w: MetricsWindow): string[] => [
     : ["Timestamp >= now() - toIntervalHour({hours:UInt32})"]),
   ...(w.fromIso === undefined
     ? []
-    : ["Timestamp >= parseDateTimeBestEffort({fromIso:String})"]),
+    : ["Timestamp >= parseDateTime64BestEffort({fromIso:String}, 9)"]),
   ...(w.toIso === undefined
     ? []
-    : ["Timestamp < parseDateTimeBestEffort({toIso:String})"]),
+    : ["Timestamp < parseDateTime64BestEffort({toIso:String}, 9)"]),
 ];
 
 const ownedCallRows = (w: MetricsWindow, gate: string): string =>
@@ -114,15 +116,16 @@ const ownedLogRows = (
 export const ownedApiRequests = (w: MetricsWindow, gate = AGENT_GATE): string =>
   ownedLogRows(w, [callRows(w, gate)], gate);
 
-export const ownedAgentLogs = (w: MetricsWindow): string => ownedLogRows(w, []);
+export const ownedAgentLogs = (w: MetricsWindow): string =>
+  ownedLogRows(w, [], CALLING_AGENT_GATE);
 
 export const ownedAgentSpans = (w: MetricsWindow): string => {
-  const base = [AGENT_GATE, ...timeBounds(w)];
+  const base = [CALLING_AGENT_GATE, ...timeBounds(w)];
   if (sessionMatch(w) === undefined) return base.join("\n  AND ");
   return [
     ...base,
     `TraceId IN (\n       SELECT DISTINCT TraceId FROM otel_logs
-       WHERE ${ownedApiRequests(w)}
+       WHERE ${ownedApiRequests(w, CALLING_AGENT_GATE)}
          AND TraceId != '')`,
   ].join("\n  AND ");
 };
@@ -130,8 +133,8 @@ export const ownedAgentSpans = (w: MetricsWindow): string => {
 const windowParams = (agentIds: readonly string[], w: MetricsWindow) => ({
   agentIds,
   ...(w.hours === undefined ? {} : { hours: w.hours }),
-  ...(w.fromIso === undefined ? {} : { fromIso: w.fromIso }),
-  ...(w.toIso === undefined ? {} : { toIso: w.toIso }),
+  ...(w.fromIso === undefined ? {} : { fromIso: clampToDateTime64(w.fromIso) }),
+  ...(w.toIso === undefined ? {} : { toIso: clampToDateTime64(w.toIso) }),
   ...(w.sessionId === undefined ? {} : { sessionId: w.sessionId }),
 });
 
@@ -451,7 +454,7 @@ export function createClickhouseReader(
     async sessionResolves(agentIds, window) {
       const r = await rows(
         `SELECT 1 AS present FROM otel_logs
-         WHERE ${ownedApiRequests(window)}
+         WHERE ${ownedApiRequests(window, CALLING_AGENT_GATE)}
            AND TraceId != ''
          LIMIT 1`,
         windowParams(agentIds, window),

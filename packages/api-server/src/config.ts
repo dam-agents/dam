@@ -317,7 +317,6 @@ const configSchema = z.object({
   slackTokenRotation: z.coerce.boolean().default(false),
   slackAppTokenRotation: z.coerce.boolean().default(false),
   telegramBotToken: z.string().nullable().default(null),
-  imgbbApiKey: z.string().nullable().default(null),
   webSearchApiKey: z
     .string()
     .nullable()
@@ -554,7 +553,6 @@ export function loadConfig(): Config {
     slackTokenRotation: process.env.SLACK_TOKEN_ROTATION,
     slackAppTokenRotation: process.env.SLACK_APP_TOKEN_ROTATION,
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,
-    imgbbApiKey: process.env.IMGBB_API_KEY,
     webSearchApiKey: process.env.WEB_SEARCH_API_KEY,
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME,
     e2eEnabled: process.env.E2E_ENABLED,

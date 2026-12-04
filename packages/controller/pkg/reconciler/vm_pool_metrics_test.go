@@ -91,7 +91,7 @@ func eventsWithReason(t *testing.T, r *AgentReconciler, reason string) int {
 	return n
 }
 
-// TEST_SCENARIO: committed is what the runners' limits and claims promise, reserved what their requests hold, capacity what the nodes hold; storage capacity is absent until the claims' storage driver publishes one, and then it is that. Each user's runner counts once per resource at the level its own usage read gives.
+// TEST_SCENARIO: committed is what the runners' limits and claims promise, reserved what their requests hold, capacity what the nodes hold; storage capacity stays absent even where the storage driver publishes what it has left to provision. Each user's runner counts once per resource at the level its own usage read gives.
 func TestThePoolPassSumsWhatThePoolsPromiseAgainstTheCluster(t *testing.T) {
 	r, node, _ := poolPassReconciler(t)
 	node.usage.Memory.LimitMiB, node.usage.Memory.CommittedMiB = 12288, 3072
@@ -105,8 +105,6 @@ func TestThePoolPassSumsWhatThePoolsPromiseAgainstTheCluster(t *testing.T) {
 	assert.Equal(t, int64(4<<30), pool.Reserved["memory"])
 	assert.Equal(t, int64(64<<30), pool.Capacity["memory"])
 	assert.Equal(t, int64(16000), pool.Capacity["cpu"])
-	_, has := pool.Capacity["storage"]
-	assert.False(t, has, "no driver publishes the claims' storage capacity")
 	assert.Equal(t, int64(1), pool.Runners[[2]string{"memory", "ok"}])
 	assert.Equal(t, int64(1), pool.Runners[[2]string{"storage", "warning"}])
 
@@ -117,7 +115,8 @@ func TestThePoolPassSumsWhatThePoolsPromiseAgainstTheCluster(t *testing.T) {
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	pool, _, _, _, _, _ = r.vmPool(context.Background())
-	assert.Equal(t, int64(1<<40), pool.Capacity["storage"])
+	_, has := pool.Capacity["storage"]
+	assert.False(t, has, "what a storage driver has left to provision is not the size of the pool the claims are on")
 }
 
 // TEST_SCENARIO: a pool that becomes critical names its user once, by a Warning Event on each of their vm Agents; a pool that stays critical across passes does not repeat it, and one that leaves and comes back does.

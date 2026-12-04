@@ -462,7 +462,7 @@ func TestDeletingAMachineWakesTheScaledDownRunnerAndAsksToRetry(t *testing.T) {
 	assert.Equal(t, []string{"my-agent"}, node.deleted)
 }
 
-// TEST_SCENARIO: a controller release changes the runner's pod while one owner's runner is scaled down. The rollout sweep must not roll it: there is no pod to reboot, and a roll would start a runner nobody asked for. The changed template reaches it at its next start, which writes the rendered pod directly.
+// TEST_SCENARIO: a controller release changes the runner's pod while one owner's runner is scaled down, and the stored runner keeps the API server's default history. The rollout sweep must not roll it: there is no pod to reboot, and a roll would start a runner nobody asked for. The changed template reaches it at its next start, which writes the rendered pod directly; only the revision history limit is written now, and it restarts nothing.
 func TestTheRolloutSweepLeavesAScaledDownRunnerAlone(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
@@ -471,12 +471,19 @@ func TestTheRolloutSweepLeavesAScaledDownRunnerAlone(t *testing.T) {
 	before := getRunnerDeployment(t, r)
 	r.config.VM.Runner.ReserveMiB = 1024
 	scaleRunnerToZero(t, r)
+	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+		ten := int32(10)
+		dep.Spec.RevisionHistoryLimit = &ten
+	})
 
 	r.ReconcileRunnerRollout(ctx)
 
 	dep := getRunnerDeployment(t, r)
+	require.NotNil(t, dep.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *dep.Spec.RevisionHistoryLimit, "the sweep left the runner on the API server's default history")
 	assert.Equal(t, int32(0), *dep.Spec.Replicas, "the rollout sweep scaled a runner up")
-	assert.Equal(t, before.Spec.Template.Spec.Containers[0].Args, dep.Spec.Template.Spec.Containers[0].Args, "the changed pod was applied to a runner that has none")
+	assert.Equal(t, before.Spec.Template, dep.Spec.Template, "the changed pod was applied to a runner that has none")
+	assert.Equal(t, before.Annotations[annRunnerTemplate], dep.Annotations[annRunnerTemplate], "the runner took a new template hash")
 	assert.NotContains(t, dep.Annotations, annRunnerRelease, "a release was named to a runner that is not running")
 	assert.NotContains(t, dep.Annotations, annRunnerHandoffAt)
 	assert.Empty(t, node.named)
