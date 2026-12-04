@@ -38,6 +38,13 @@ export interface SessionWatchClient {
  * the read and its retries outlive the Agent until the process restarts. A live
  * watch's read is bounded too: a runtime that stops answering must not leave a
  * capture waiting until the watch is released.
+ *
+ * A live watch whose socket fails to open is an end, like an error or a stop.
+ * The tRPC client keeps every failed reconnect attempt, about 50 KB each, in
+ * memory until a connect succeeds or the client is closed. A runtime that
+ * stays unreachable for hours made the lease holder grow by gigabytes. Ending
+ * the watch closes the client, and the watcher holds the Agent again after its
+ * backoff. A socket that drops and opens again is still not an end.
  */
 const READ_TIMEOUT_MS = 10_000;
 
@@ -46,15 +53,18 @@ export function createSessionWatchClient(
   log: (message: string) => void,
   webSocket?: typeof WebSocket,
 ): SessionWatchClient {
-  const connect = (agentId: string) =>
+  const connect = (agentId: string, onError?: () => void) =>
     agentServiceWsClient(agentId, namespace, {
       webSocket,
-      onError: () => log(`session watch errored for ${agentId}`),
+      onError: () => {
+        log(`session watch errored for ${agentId}`);
+        onError?.();
+      },
     });
 
   return {
     watchAgent(agentId, onNotice, onEnd) {
-      const { wsClient, client } = connect(agentId);
+      const { wsClient, client } = connect(agentId, onEnd);
       const subscription = client.sessions.watch.subscribe(undefined, {
         onData: (raw) => {
           if (!sessionNoticeSchema.safeParse(raw).success) {

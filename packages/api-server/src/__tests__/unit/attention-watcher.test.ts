@@ -871,6 +871,38 @@ describe("createSessionWatchClient", () => {
   });
 
   /*
+   * TEST_SCENARIO: a live watch targets a runtime whose socket never opens.
+   * tRPC would retry it forever and keep every failed attempt in memory, so
+   * the failure must reach the caller as an end, and closing the watch must
+   * stop the retries. The socket is a fake that fails every dial, so the test
+   * opens no network connection and does not depend on a proxy.
+   */
+  it("reports a watch whose socket cannot open, and stops dialling once closed", async () => {
+    const ended: string[] = [];
+    const sessions = createSessionWatchClient(
+      "no-such-namespace.invalid",
+      () => {},
+      UnreachableRuntimeSocket as unknown as typeof WebSocket,
+    );
+
+    const watch = sessions.watchAgent(
+      "agent-gone",
+      () => {},
+      () => ended.push("gone"),
+    );
+    try {
+      await vi.waitFor(() => expect(ended.length).toBeGreaterThan(0));
+    } finally {
+      watch.close();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const seenDials = dials.length;
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(dials.length).toBe(seenDials);
+  }, 10_000);
+
+  /*
    * TEST_SCENARIO: a one-off read targets an Agent whose runtime cannot be
    * reached. Once the caller gives up, the read must fail and its socket must
    * stop retrying, rather than keep dialling a name that no longer resolves.
