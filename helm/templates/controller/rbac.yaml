@@ -1,28 +1,65 @@
 {{/*
-Controller RBAC — ServiceAccount, Role/ClusterRole, RoleBinding/ClusterRoleBinding.
-When agentNamespace == release namespace, namespace-scoped RBAC is used (no cluster-admin required).
+Controller RBAC — one ServiceAccount, and a Role and RoleBinding in each of the
+two namespaces the controller works in: the agent namespace, where the fleet
+lives, and the release namespace, where an Agent's ext-authz Service and its
+AuthorizationPolicy sit. The chart requires them to differ, so both roles render. A ClusterRole carries only what no namespace boundary
+can: the node and CRD reads, the storage capacities of whichever namespace the
+driver keeps them in, and the SelfSubjectAccessReview the startup fence asks
+with.
 */}}
-{{- $clusterScoped := ne .Values.agentNamespace .Release.Namespace -}}
+{{- $sa := include "platform.controller.serviceAccountName" . -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "platform.controller.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
 ---
+# The release namespace: the Service the api-server listens on for one Agent's
+# ext-authz calls, and the AuthorizationPolicy that admits its caller. The
+# controller writes both per Agent, and the sweep removes the ones an Agent's
+# deletion left behind.
 apiVersion: rbac.authorization.k8s.io/v1
-{{- if $clusterScoped }}
-kind: ClusterRole
-{{- else }}
 kind: Role
-{{- end }}
 metadata:
-  name: {{ include "platform.controller.serviceAccountName" . }}
-  {{- if not $clusterScoped }}
-  namespace: {{ .Release.Namespace }}
-  {{- end }}
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "create", "update", "delete"]
+  - apiGroups: ["security.istio.io"]
+    resources: ["authorizationpolicies"]
+    verbs: ["get", "list", "create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $sa }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace | quote }}
+---
+# The agent namespace: the fleet and everything it runs on.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $sa }}
+  namespace: {{ .Values.agentNamespace | quote }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
@@ -48,9 +85,6 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps/finalizers"]
     verbs: ["update"]
-  - apiGroups: ["authorization.k8s.io"]
-    resources: ["selfsubjectaccessreviews"]
-    verbs: ["create"]
   {{- else }}
   - apiGroups: ["agent-platform.ai"]
     resources: ["agents"]
@@ -108,8 +142,8 @@ rules:
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Every agent runs on a VM runner, and the controller runs one per owner, so
   # it creates and removes those Deployments itself (see `virtualization` in
-  # values.yaml). Gated, because on a split-namespace install this is a
-  # ClusterRole and Deployment write includes the platform's own Deployments.
+  # values.yaml). This role stays inside the namespace agents run in, so the
+  # write reaches no Deployment outside it.
   # Read-only, and only to explain a failure the agent's status should name:
   # why a VM runner is not ready (its Deployment reports zero ready replicas
   # and nothing else, while the pod carries the scheduling or image failure).
@@ -181,39 +215,43 @@ rules:
     resources: ["reclaimspacejobs"]
     verbs: ["get", "create", "delete"]
 ---
-{{- if ne .Values.agentStore.authority "contract" }}
-# CRDs are cluster-scoped, so the startup schema assert needs a
-# ClusterRole even under otherwise namespace-scoped RBAC; resourceNames limits
-# it to read-only access on the two platform CRDs.
+# CRDs are cluster-scoped, so the startup schema assert needs a ClusterRole even
+# under otherwise namespace-scoped RBAC; resourceNames limits it to read-only
+# access on the two platform CRDs. A release that reads the rows asserts nothing
+# about their schema, so it renders the same objects without a rule: an install
+# applied with `kubectl apply` replaces the old grant rather than keeping it.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "platform.controller.serviceAccountName" . }}-crd-read
+  name: {{ $sa }}-crd-read
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
+{{- if eq .Values.agentStore.authority "crd" }}
 rules:
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
     verbs: ["get"]
     resourceNames: ["agents.agent-platform.ai", "userbudgets.agent-platform.ai"]
+{{- else }}
+rules: []
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "platform.controller.serviceAccountName" . }}-crd-read
+  name: {{ $sa }}-crd-read
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "platform.controller.serviceAccountName" . }}-crd-read
+  name: {{ $sa }}-crd-read
 subjects:
   - kind: ServiceAccount
-    name: {{ include "platform.controller.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
-{{- end }}
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace | quote }}
 ---
 # Nodes are cluster-scoped, so the vm preflight needs a ClusterRole even under
 # otherwise namespace-scoped RBAC. Read-only, and only to check that some node
@@ -221,12 +259,14 @@ subjects:
 # nodes hold for the operators' pool metrics, and to watch which of them are
 # ready, since a not-ready agent's reconcile asks that on every retry; without
 # it the controller logs that it cannot tell, rather than refusing the install.
-# Storage capacities live in the storage driver's namespace, so their list is
-# cluster-wide too; without it the pool metrics leave storage capacity out.
+# Storage capacities are a namespaced resource in whichever namespace the
+# driver keeps them in, which the chart does not know, so their list is
+# cluster-wide too: no namespaced role can name that namespace, and without
+# the list the pool metrics leave storage capacity out.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "platform.controller.serviceAccountName" . }}-vm-nodes-read
+  name: {{ $sa }}-vm-nodes-read
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
@@ -241,42 +281,94 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "platform.controller.serviceAccountName" . }}-vm-nodes-read
+  name: {{ $sa }}-vm-nodes-read
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "platform.controller.serviceAccountName" . }}-vm-nodes-read
+  name: {{ $sa }}-vm-nodes-read
 subjects:
   - kind: ServiceAccount
-    name: {{ include "platform.controller.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-{{- if $clusterScoped }}
-kind: ClusterRoleBinding
-{{- else }}
 kind: RoleBinding
-{{- end }}
 metadata:
-  name: {{ include "platform.controller.serviceAccountName" . }}
-  {{- if not $clusterScoped }}
-  namespace: {{ .Release.Namespace }}
-  {{- end }}
+  name: {{ $sa }}
+  namespace: {{ .Values.agentNamespace | quote }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  {{- if $clusterScoped }}
-  kind: ClusterRole
-  {{- else }}
   kind: Role
-  {{- end }}
-  name: {{ include "platform.controller.serviceAccountName" . }}
+  name: {{ $sa }}
 subjects:
   - kind: ServiceAccount
-    name: {{ include "platform.controller.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace | quote }}
+---
+# Empty, and kept: an install applied with `helm template | kubectl apply`
+# (docs/configuration.md) is not pruned the way `helm upgrade` prunes, so a
+# ClusterRole this release stopped granting would keep its cluster-wide rules on
+# such an install. Applying these rules leaves it granting nothing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $sa }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace | quote }}
+{{- if ne .Values.agentStore.authority "crd" }}
+---
+# A SelfSubjectAccessReview is cluster-scoped, so only a ClusterRole grants it:
+# the startup fence proves this identity can no longer write an Agent, and a
+# namespaced grant would answer Forbidden instead of no.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $sa }}-access-review
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+rules:
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["selfsubjectaccessreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $sa }}-access-review
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $sa }}-access-review
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace | quote }}
+{{- end }}
