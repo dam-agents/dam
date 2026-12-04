@@ -98,7 +98,7 @@ fn main() -> anyhow::Result<()> {
                 lifetime.clone(),
             ));
             let stop = lifetime.clone();
-            let serving = tokio::spawn({
+            let mut serving = tokio::spawn({
                 let socket = args.socket.clone();
                 let cache = cache.clone();
                 async move {
@@ -107,15 +107,22 @@ fn main() -> anyhow::Result<()> {
             });
             let mut term =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-            tokio::select! {
-                _ = term.recv() => {}
-                _ = tokio::signal::ctrl_c() => {}
-            }
+            // UNIT_BOUNDARY_DESCRIPTION: a server that stops on its own leaves nothing answering the socket, so the process exits with an error and the kubelet restarts it, rather than living on as a pod that reads Ready and serves nothing.
+            let ended = tokio::select! {
+                _ = term.recv() => None,
+                _ = tokio::signal::ctrl_c() => None,
+                served = &mut serving => Some(served),
+            };
+            let unasked = ended.is_some();
             lifetime.cancel();
             let _ = preloading.await;
-            let served = serving.await?;
+            let served = match ended {
+                Some(served) => served,
+                None => serving.await,
+            }?;
             tokio::task::spawn_blocking(move || cache.flush()).await?;
             served?;
+            anyhow::ensure!(!unasked, "the socket stopped serving before a signal asked it to");
             anyhow::Ok(())
         })
 }
