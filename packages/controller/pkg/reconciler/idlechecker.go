@@ -402,7 +402,7 @@ func agentIdleStatus(ctx context.Context, namespace, agentName string) (idle, an
 func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
 	client := &http.Client{
 		Timeout:   3 * time.Second,
-		Transport: telemetry.WrapTransport(nil),
+		Transport: telemetry.WrapProbeTransport(nil),
 		/* UNIT_BOUNDARY_DESCRIPTION: an answer about the guest's state is the one this address gives: a redirect would let the guest hand the question to another service, and the address it hands it to answer instead. */
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}

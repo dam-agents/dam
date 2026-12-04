@@ -1,6 +1,7 @@
 import type { ClickHouseClient } from "@clickhouse/client";
 import type { TelemetrySpan } from "api-server-api";
 
+import { clampToDateTime64 } from "../../../core/clickhouse-time-bound.js";
 import type { UnattachedLog } from "../domain/attach-logs.js";
 import type {
   TelemetryLogFilter,
@@ -30,10 +31,10 @@ function windowClauses(w: TelemetryWindow): string[] {
       : ["Timestamp >= now() - toIntervalHour({hours:UInt32})"]),
     ...(w.fromIso === undefined
       ? []
-      : ["Timestamp >= parseDateTimeBestEffort({fromIso:String})"]),
+      : ["Timestamp >= parseDateTime64BestEffort({fromIso:String}, 9)"]),
     ...(w.toIso === undefined
       ? []
-      : ["Timestamp < parseDateTimeBestEffort({toIso:String})"]),
+      : ["Timestamp < parseDateTime64BestEffort({toIso:String}, 9)"]),
   ];
 }
 
@@ -63,8 +64,8 @@ export const ownedLogs = (f: TelemetryLogFilter): string =>
             ? "LogAttributes['prompt.id'] = {promptId:String}"
             : `(LogAttributes['prompt.id'] = {promptId:String}
    OR (Body = '${MODEL_CALL_BODY}'
-     AND Timestamp >= parseDateTimeBestEffort({callsFromIso:String})
-     AND Timestamp < parseDateTimeBestEffort({callsToIso:String})))`,
+     AND Timestamp >= parseDateTime64BestEffort({callsFromIso:String}, 9)
+     AND Timestamp < parseDateTime64BestEffort({callsToIso:String}, 9)))`,
         ]),
     ...(f.event === undefined ? [] : ["Body = {event:String}"]),
     ...(f.contains === undefined
@@ -79,8 +80,8 @@ const windowParams = (agentIds: readonly string[], w: TelemetryWindow) => ({
   agentIds,
   ...(w.invocationIds === undefined ? {} : { invocationIds: w.invocationIds }),
   ...(w.hours === undefined ? {} : { hours: w.hours }),
-  ...(w.fromIso === undefined ? {} : { fromIso: w.fromIso }),
-  ...(w.toIso === undefined ? {} : { toIso: w.toIso }),
+  ...(w.fromIso === undefined ? {} : { fromIso: clampToDateTime64(w.fromIso) }),
+  ...(w.toIso === undefined ? {} : { toIso: clampToDateTime64(w.toIso) }),
   ...(w.sessionId === undefined ? {} : { sessionId: w.sessionId }),
 });
 
@@ -91,8 +92,8 @@ const logParams = (agentIds: readonly string[], f: TelemetryLogFilter) => ({
   ...(f.routerCallsWithin === undefined
     ? {}
     : {
-        callsFromIso: f.routerCallsWithin.fromIso,
-        callsToIso: f.routerCallsWithin.toIso,
+        callsFromIso: clampToDateTime64(f.routerCallsWithin.fromIso),
+        callsToIso: clampToDateTime64(f.routerCallsWithin.toIso),
       }),
   ...(f.event === undefined ? {} : { event: f.event }),
   ...(f.contains === undefined ? {} : { contains: f.contains }),

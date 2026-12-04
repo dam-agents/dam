@@ -205,6 +205,7 @@ describe("browser stream relay", () => {
       user: { sub: "u" } as never,
       surface: "web",
       editor: null,
+      stillAllowed: async () => true,
       attached: () => {},
       opened: () => {},
       watchKey: () => () => {},

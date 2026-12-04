@@ -545,7 +545,7 @@ func runAgentWorker(ctx context.Context, r agentReconcile, agents cache.GenericN
 		slog.DebugContext(ctx, "agent reconcile dequeued", "name", name, "queueDepth", queue.Len())
 		func() {
 			defer queue.Done(name)
-			rctx, finish := telemetry.StartReconcile(ctx, "agent", name)
+			rctx, finish := telemetry.StartReconcile(ctx, "agent")
 			obj, err := agents.Get(name)
 			var agent *apiv1.Agent
 			if err == nil {
