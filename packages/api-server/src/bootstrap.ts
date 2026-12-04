@@ -2677,6 +2677,10 @@ export async function bootstrap() {
     boundary: runBoundary,
     bullConnection,
     runtimeMutator: runtimeDelivery.runtimeMutator,
+    triggerDelivery: async (eventId) =>
+      (await runtimeDelivery.outboxRepo.triggerDispatched(eventId))
+        ? "dispatched"
+        : "not-dispatched",
     wakeAgent: (agentId) => agentsRepo.wakeIfHibernated(agentId),
     ensureDefault: (agentId) => defaultConverter.ensureForFire(agentId),
     scheduleModelFor,

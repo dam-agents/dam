@@ -125,7 +125,12 @@ export interface OutboxRepo {
     kind: RuntimeEventKind,
     tx?: Db | DbTx,
   ): Promise<void>;
-  deleteExpiredEvents(): Promise<PendingEventRow[]>;
+  expiredEvents(
+    tx: Db | DbTx,
+    input: { after: string | null; limit: number },
+  ): Promise<PendingEventRow[]>;
+  deleteEvents(tx: Db | DbTx, ids: string[]): Promise<number>;
+  triggerDispatched(eventId: string): Promise<boolean>;
   deleteForAgent(agentId: string): Promise<void>;
   listAgentIds(): Promise<string[]>;
   insertEvent(
@@ -580,17 +585,40 @@ export function createOutboxRepo(db: Db): OutboxRepo {
       return [...new Set([...outbox, ...events].map((r) => r.agentId))];
     },
 
-    async deleteExpiredEvents(): Promise<PendingEventRow[]> {
-      const result = (await db
-        .delete(runtimeEvents)
+    async triggerDispatched(eventId): Promise<boolean> {
+      const rows = await db
+        .select({ dispatchedAt: runtimeEvents.dispatchedAt })
+        .from(runtimeEvents)
+        .where(eq(runtimeEvents.id, eventId))
+        .limit(1);
+      return rows[0]?.dispatchedAt != null;
+    },
+
+    async expiredEvents(tx, input): Promise<PendingEventRow[]> {
+      return (await tx
+        .select(pendingEventColumns)
+        .from(runtimeEvents)
         .where(
           and(
             isNull(runtimeEvents.dispatchedAt),
             lt(runtimeEvents.expiresAt, sql`now()` as unknown as Date),
+            input.after === null
+              ? undefined
+              : sql`${runtimeEvents.id} > ${input.after}`,
           ),
         )
-        .returning(pendingEventColumns)) as PendingEventRow[];
-      return result;
+        .orderBy(runtimeEvents.id)
+        .limit(input.limit)
+        .for("update", { skipLocked: true })) as PendingEventRow[];
+    },
+
+    async deleteEvents(tx, ids): Promise<number> {
+      if (ids.length === 0) return 0;
+      const result = (await tx
+        .delete(runtimeEvents)
+        .where(inArray(runtimeEvents.id, ids))
+        .returning({ id: runtimeEvents.id })) as { id: string }[];
+      return result.length;
     },
 
     async insertEvent(input, tx = db): Promise<void> {
