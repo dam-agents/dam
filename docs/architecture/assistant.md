@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 The **assistant** is the Agent the platform gives every person, under the install brand's assistant name.
 It is an ordinary [Agent](agent-lifecycle.md), made through the ordinary create, and its owner may rename it, change its model, give it editors, bind it to a channel or delete it.
@@ -115,7 +115,7 @@ In that Session the assistant fixes only what the owner agrees to.
 ## Guarantees
 
 - A person's record names one assistant: concurrent requests never make two, and a later request never undoes a delete.
-- The assistant has no reserved permissions: it acts as its owner, which an owner can let any Agent but a child do.
+- The assistant's agent acts as its owner, and the platform lets no other Agent start to: no owner, key or Agent can ask for it.
 - An install never deletes a person's assistant.
 - Nothing runs on the person's behalf before they act: the greeting, its ideas and the error links send nothing.
 - The first result is recorded once per account, and only for the caller's own record.

@@ -1599,7 +1599,7 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A grant the Agent already holds keeps what it has. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform, and neither does anything else a caller can ask for: clearing the grant's scope is refused. A grant the Agent already holds keeps what it has. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
@@ -2202,7 +2202,7 @@ export function createConnectionsService(deps: {
     };
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: sets one Agent's scope on its grant of a Connection. A scope issues the Agent's derived credential before the grant names it; clearing it clears the grant before the credential goes, so the gateway never names a credential that is gone. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets one Agent's scope on its grant of a Connection. A scope issues the Agent's derived credential before the grant names it. Only a grant of a GitHub sign-in or installation is cleared, which gives the Agent everything that account reaches; the platform Connection's is never cleared. */
   async function scopeGrant(
     conn: Connection,
     agentId: string,
@@ -2222,26 +2222,23 @@ export function createConnectionsService(deps: {
       await collectGitHubGrantTokens(conn.id);
       return;
     }
-    if (scope !== null) {
-      const key = await ensureAgentDerived(conn.id, agentId);
-      await deps.repo.setGrantScope(conn.id, agentId, scope, key);
-      await fanOutToAgents(
-        conn.id,
-        [agentId],
-        owned,
-        "connection.grant_scope_fanout_failed",
-      );
-      return;
-    }
-    await deps.repo.setGrantScope(conn.id, agentId, null, null);
+    if (scope === null) throw ownerAccessRefused();
+    const key = await ensureAgentDerived(conn.id, agentId);
+    await deps.repo.setGrantScope(conn.id, agentId, scope, key);
     await fanOutToAgents(
       conn.id,
       [agentId],
       owned,
       "connection.grant_scope_fanout_failed",
     );
-    await removeAgentDerived(conn.id, agentId);
   }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the refusal of a request to clear an Agent's own scope on the platform Connection, which would give the Agent its owner's access. Nobody gives that by hand, the owner included: the one Agent that holds it is the assistant's, which the platform makes holding it. */
+  const ownerAccessRefused = (): TRPCError =>
+    new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Nothing gives an agent your access to ${deps.brandName}: only the assistant ${deps.brandName} made for you holds it.`,
+    });
 
   /* UNIT_BOUNDARY_DESCRIPTION: a child's grant of a Connection carries its parent's scope, so a change of the parent's scope reaches every child that took connections from it, kept in step or given a list, and through each its own children. Clearing the parent's scope reaches no child: a child keeps the scope it has until the owner clears it on that child. A child that does not hold the Connection is skipped. A child that cannot take the change makes the call fail, so the owner sees that a child still holds what the parent no longer does. */
   async function scopeChildren(
@@ -3947,17 +3944,8 @@ export function createConnectionsService(deps: {
         });
       }
       assertScopable(conn, input.scope);
-      if (
-        input.scope === null &&
-        isDamConnection(conn.templateId) &&
-        (await deps.parentOf(input.agentId)) !== null
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "An agent that took its connections from another agent always acts as itself on this install.",
-        });
-      }
+      if (input.scope === null && isDamConnection(conn.templateId))
+        throw ownerAccessRefused();
       const scope = await describedScope(conn, input.scope);
       const held = (await deps.repo.listAgentGrants(input.agentId)).find(
         (g) => g.connectionId === conn.id,

@@ -9,25 +9,23 @@ import { writeStdoutAndExit } from "../../shared/stdout.js";
 import type { ConnectionService } from "../services/connection-service.js";
 import { readBackWarning } from "./connect-account.js";
 
-export type PlatformAccessChange = "as-itself" | "as-owner";
-
 function describe(agent: string, scope: GrantScope | null): string {
   return scope === null
     ? `${agent} acts as you: it can do on the platform whatever you can`
     : `${agent} acts as itself, with a key of its own, which the platform lets do nothing`;
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own that the platform admits to nothing, or as its owner, with the Connection's own key. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
+/** UNIT_BOUNDARY_DESCRIPTION: shows how one Agent calls the platform through the platform Connection it holds, as itself with an API key of its own or as its owner with the Connection's own key, and with `asItself` makes it call as itself. Nothing here gives an Agent its owner's access: the platform alone does, to the assistant it makes. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
 export async function scopeGrantPlatformAccess(deps: {
   createAgentService: (host: string) => AgentService;
   svc: ConnectionService;
   host: string;
   connection: ConnectionView;
   agentRef: string;
-  change: PlatformAccessChange | null;
+  asItself: boolean;
   json: boolean;
 }): Promise<never> {
-  const { svc, host, connection, change, json } = deps;
+  const { svc, host, connection, asItself, json } = deps;
   const agent = await resolveAgentOrExit(
     deps.createAgentService(host),
     deps.agentRef,
@@ -49,12 +47,11 @@ export async function scopeGrantPlatformAccess(deps: {
   }
 
   let access = current;
-  if (change) {
-    const sent = change === "as-itself" ? OWN_SCOPE : null;
+  if (asItself) {
     const res = await svc.setGrantScope({
       agentId: agent.id,
       connectionId: connection.id,
-      scope: sent,
+      scope: OWN_SCOPE,
     });
     exitOnServiceError(res, host);
     const read = await stored();
@@ -66,23 +63,23 @@ export async function scopeGrantPlatformAccess(deps: {
           "changing",
         ),
       );
-    access = read === undefined ? sent : read;
+    access = read === undefined ? OWN_SCOPE : read;
   }
 
   if (json) {
     return writeStdoutAndExit(
-      `${JSON.stringify({ ...(change ? { ok: true } : {}), id: connection.id, name: connection.name, kind: "grant-scope", agentId: agent.id, agentName: agent.name, scope: access })}\n`,
+      `${JSON.stringify({ ...(asItself ? { ok: true } : {}), id: connection.id, name: connection.name, kind: "grant-scope", agentId: agent.id, agentName: agent.name, scope: access })}\n`,
       EXIT_SUCCESS,
     );
   }
-  if (!change) {
+  if (!asItself && access === null) {
     process.stderr.write(
       `hint: \`dam connection scope ${connection.name} --agent ${agent.name} --as-itself\` ` +
-        "makes it call the platform as itself, and `--as-owner` as you\n",
+        "makes it call the platform as itself; nothing gives it your access back\n",
     );
   }
   return writeStdoutAndExit(
-    `${change ? "✓ Set " : ""}${connection.name} (${connection.id}): ${describe(agent.name, access)}\n`,
+    `${asItself ? "✓ Set " : ""}${connection.name} (${connection.id}): ${describe(agent.name, access)}\n`,
     EXIT_SUCCESS,
   );
 }

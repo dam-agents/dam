@@ -64,7 +64,6 @@ interface ScopeOpts extends ScopeFlags {
   tool: string[];
   resetTool: string[];
   asItself?: boolean;
-  asOwner?: boolean;
   clear?: boolean;
   server?: string;
   json?: boolean;
@@ -144,10 +143,6 @@ export function buildScopeCommand(deps: {
       "--as-itself",
       "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own, which the platform lets do nothing",
     )
-    .option(
-      "--as-owner",
-      "with --agent, on the platform's own connection: the agent calls the platform as you again, with everything you can do",
-    )
     .addOption(new Option("--clear").hideHelp())
     .option(
       "--server <url>",
@@ -206,11 +201,12 @@ export function buildScopeCommand(deps: {
         "read, --write the rule of every other tool, and --tool gives one tool its own\n" +
         "rule. A flag you leave out keeps that part.\n" +
         "\nOn the platform's own connection, --agent shows whether that agent calls the\n" +
-        "platform as you or as itself. Every agent holds it as itself unless you chose\n" +
-        "otherwise, and `dam connection grant` gives it the same way. --as-itself\n" +
-        "gives an agent a key of its own, which the platform lets do nothing: every\n" +
-        "call made with it is refused, and the security log names the agent.\n" +
-        "--as-owner gives it your access and revokes its key. Only you can set this,\n" +
+        "platform as you or as itself. Every agent holds it as itself, and\n" +
+        "`dam connection grant` gives it the same way. Only the assistant the platform\n" +
+        "made for you calls it as you, and no command gives that to another agent.\n" +
+        "--as-itself gives an agent that calls it as you a key of its own, which the\n" +
+        "platform lets do nothing: every call made with it is refused, and the\n" +
+        "security log names the agent. It cannot be undone. Only you can set this,\n" +
         "signed in with `dam auth login`: an API key, and so an agent, is refused.\n",
     )
     .action(async (ref: string, opts: ScopeOpts) => {
@@ -265,26 +261,12 @@ export function buildScopeCommand(deps: {
         process.stderr.write(unresolvedConnectionRef(listed.value, ref));
         process.exit(EXIT_INVALID_INPUT);
       }
-      if (opts.asItself === true && opts.asOwner === true) {
-        process.stderr.write(
-          "error: --as-itself and --as-owner are the two answers to one question; pass one of them\n",
-        );
-        process.exit(EXIT_INVALID_INPUT);
-      }
-      const platformChange =
-        opts.asItself === true
-          ? ("as-itself" as const)
-          : opts.asOwner === true
-            ? ("as-owner" as const)
-            : null;
+      const asItself = opts.asItself === true;
       const ownConnection = match.templateId === DAM_TEMPLATE_ID;
-      if (
-        platformChange !== null &&
-        !(opts.agent !== undefined && ownConnection)
-      ) {
+      if (asItself && !(opts.agent !== undefined && ownConnection)) {
         process.stderr.write(
-          "error: --as-itself and --as-owner set how one agent calls the platform; " +
-            "pass them with --agent <agent> on the platform's own connection\n",
+          "error: --as-itself makes one agent call the platform as itself; " +
+            "pass it with --agent <agent> on the platform's own connection\n",
         );
         process.exit(EXIT_INVALID_INPUT);
       }
@@ -296,7 +278,7 @@ export function buildScopeCommand(deps: {
         ) {
           process.stderr.write(
             `error: ${match.name} is the platform's own connection: it has neither a scope nor tool access; ` +
-              "pass only --as-itself or --as-owner with --agent\n",
+              "pass only --as-itself with --agent\n",
           );
           process.exit(EXIT_INVALID_INPUT);
         }
@@ -306,7 +288,7 @@ export function buildScopeCommand(deps: {
           host,
           connection: match,
           agentRef: opts.agent,
-          change: platformChange,
+          asItself,
           json,
         });
       }

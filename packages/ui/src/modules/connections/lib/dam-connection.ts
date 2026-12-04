@@ -4,7 +4,7 @@ import { DAM_TEMPLATE_ID } from "api-server-api";
  * UNIT_BOUNDARY_DESCRIPTION: what the web app says about the Connection an
  * Agent reaches this install through. An Agent holds it as itself, so adding
  * it warns of nothing, and the app offers no way to make an Agent act as its
- * owner. For an Agent that does, by a grant made before or outside the app,
+ * owner. For an Agent that does, the assistant's or one from an earlier release,
  * every surface that shares the Agent with editors or binds it to a chat says
  * the same thing: whoever drives the Agent acts as the owner.
  */
@@ -26,7 +26,7 @@ export function damActsAsYou(brand: string): string {
   return `Acts as you on ${brand}`;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's line where no one Agent's grant is in view, on the Connections page and on a card an Agent does not hold: an Agent that gets it acts as itself, and acting as the owner is a choice the owner makes for one Agent. */
+/* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's line where no one Agent's grant is in view, on the Connections page and on a card an Agent does not hold: an Agent that gets it acts as itself, and only the platform makes one act as its owner, the assistant's. */
 export function damAgentsActAsThemselves(brand: string): string {
   return `Agents act as themselves on ${brand}`;
 }
