@@ -451,6 +451,12 @@ type nodeResizeMark struct {
 	uid types.UID
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the pod whose resize was refused, and when.
+type resizeRefusal struct {
+	uid types.UID
+	at  time.Time
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a runner pod that is running and reports neither what the node allocated its container nor the requests its status holds has no figure to admit against, and zero is not that figure: zero admits against the whole pool, which is the reading this ceiling exists to prevent. The resize the start needs is still asked for in the same reconcile, so the next retry reads what the node enacted.
 var errGrantUnknown = errors.New("the node has not reported what it holds for the owner's runner pod")
 
@@ -548,7 +554,7 @@ func (r *AgentReconciler) resizeRunnerPodFrom(ctx context.Context, owner string,
 		if marked, ok := r.noNodeResize.Load(owner); ok && marked.(nodeResizeMark).uid == pod.UID {
 			continue
 		}
-		if refused, ok := r.resizeRefused.Load(owner); ok && refused.(types.UID) == pod.UID {
+		if refused, ok := r.resizeRefused.Load(owner); ok && refused.(resizeRefusal).uid == pod.UID && time.Since(refused.(resizeRefusal).at) < grantProbeInterval {
 			continue
 		}
 		want, ok := r.runnerPodWants(ctx, owner, pod, demand)
@@ -576,10 +582,10 @@ func (r *AgentReconciler) resizeRunnerPodFrom(ctx context.Context, owner string,
 				slog.Warn("vm runner: this runner's node cannot resize the pod in place, its memory request and limit stay where the pod started and its CPU limit stays at the bound it was created with", "owner", owner, "pod", pod.Name, "node", pod.Spec.NodeName, "error", err)
 				return false
 			}
-			// UNIT_BOUNDARY_DESCRIPTION: a forbidden answer comes from a quota or an admission webhook as often as from the controller's own permissions, and those judge one pod, so the refusal holds for that pod alone and lapses with it. The pod keeps the size it has, and its node's grant stays its ceiling.
+			// UNIT_BOUNDARY_DESCRIPTION: a forbidden answer comes from a quota or an admission webhook as often as from the controller's own permissions, and those judge one pod and can change, so the refusal holds for that pod alone and is asked again after a while. The pod keeps the size it has meanwhile, and its node's grant stays its ceiling.
 			if k8serrors.IsForbidden(err) {
-				r.resizeRefused.Store(owner, pod.UID)
-				slog.Warn("vm runner: the runner pod's resize was refused, it keeps its memory request, memory limit and CPU limit until it is replaced", "owner", owner, "pod", pod.Name, "error", err)
+				r.resizeRefused.Store(owner, resizeRefusal{uid: pod.UID, at: time.Now()})
+				slog.Warn("vm runner: the runner pod's resize was refused, it keeps its memory request, memory limit and CPU limit until a later ask is granted", "owner", owner, "pod", pod.Name, "error", err)
 				return false
 			}
 			if k8serrors.IsMethodNotSupported(err) {

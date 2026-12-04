@@ -898,7 +898,7 @@ func TestAClusterWithoutInPlaceResizeKeepsReconciling(t *testing.T) {
 	assert.Equal(t, 1, asked, "the answer is kept for the process")
 }
 
-// TEST_SCENARIO: a refused resize is not asked again of the same pod, so a refusal that does not change between reconciles is reported once rather than on every one.
+// TEST_SCENARIO: a refused resize is not asked again of the same pod straight away, so a refusal that does not change between reconciles is not reported on every one.
 func TestARefusedResizeIsNotRetried(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
@@ -919,6 +919,29 @@ func TestARefusedResizeIsNotRetried(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.Equal(t, 1, resizeCalls(r))
+}
+
+// TEST_SCENARIO: a quota that refused the resize can be raised, so the pod is asked again once the refusal is old enough, rather than only after it is replaced.
+func TestARefusedResizeIsAskedAgainLater(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	r.config.VM.Runner.Resources = &corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
+	}
+	clusterResizesPods(r, true)
+	runnerPod(t, r, "1Gi", "16Gi")
+	refuseResizes(r, k8serrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "runner", errors.New("exceeded quota: runner-memory")))
+	ctx := context.Background()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, 1, resizeCalls(r))
+
+	refused, ok := r.resizeRefused.Load(testOwner)
+	require.True(t, ok, "the refusal was not recorded for the pod")
+	r.resizeRefused.Store(testOwner, resizeRefusal{uid: refused.(resizeRefusal).uid, at: time.Now().Add(-grantProbeInterval)})
+	require.NoError(t, r.Reconcile(ctx, agent))
+
+	assert.Equal(t, 2, resizeCalls(r), "a refusal that may have cleared was never asked again")
 }
 
 // TEST_SCENARIO: the owner label also selects runner pods a roll or an eviction left behind, Failed or Succeeded, and a pod still terminating. Resizing them does nothing for the machines and repeats on every reconcile, so only the live pod is resized.
