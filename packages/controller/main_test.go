@@ -21,12 +21,12 @@ import (
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/util/workqueue"
 
-	"errors"
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 	"github.com/dam-agents/dam/packages/controller/pkg/reconciler"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 )
 
 func agentObj(name, resourceVersion string) *unstructured.Unstructured {
@@ -349,12 +349,14 @@ func TestANameTheCacheDoesNotHoldIsDropped(t *testing.T) {
 	assert.Equal(t, 1, total)
 }
 
-// TEST_SCENARIO: The probes are what turn a leader whose store stopped answering into a restart, and what
-// TEST_SCENARIO: keeps a leader that has not listed yet out of the ready set. Readiness follows the list;
-// TEST_SCENARIO: liveness follows the store's last answer, with a two-minute grace so a short outage is not a
-// TEST_SCENARIO: restart storm.
+// TEST_SCENARIO: Readiness follows the store's last ping answer, with a thirty-second window, for a leader and a
+// TEST_SCENARIO: standby alike, so a replica that has not listed yet stays out of the ready set. Liveness follows a
+// TEST_SCENARIO: two-minute window, and only for a leader: a store outage both replicas share must not restart the
+// TEST_SCENARIO: standby too. A leader that cannot reconcile is held to a longer bound of its own, in
+// TEST_SCENARIO: TestOnlyALeaderBlockedForLongFailsLiveness.
 func TestHealthEndpoints(t *testing.T) {
-	h := &healthState{storeHealthy: func() error { return errors.New("no answer") }}
+	h := &healthState{hasStore: true, storeServedAt: func() time.Time { return time.Now() }}
+	h.lead()
 	h.markContact()
 	request := func(path string) int {
 		recorder := httptest.NewRecorder()
@@ -378,11 +380,105 @@ func TestHealthEndpoints(t *testing.T) {
 	if got := request("/healthz"); got != http.StatusServiceUnavailable {
 		t.Fatalf("a store silent for three minutes is healthy: %d", got)
 	}
-	noStore := &healthState{}
+	standby := &healthState{hasStore: true}
+	standby.lastOK.Store(time.Now().Add(-5 * time.Minute).Unix())
 	recorder := httptest.NewRecorder()
+	standby.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a standby whose store stopped answering reads ready: %d", recorder.Code)
+	}
+	recorder = httptest.NewRecorder()
+	standby.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("an outage both replicas share restarts the standby before it leads: %d", recorder.Code)
+	}
+	noStore := &healthState{}
+	recorder = httptest.NewRecorder()
 	noStore.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("the custom-resource mode has no store and is unhealthy: %d", recorder.Code)
+	}
+}
+
+// TEST_SCENARIO: A leader that has made no progress for longer than its bound fails liveness, so the kubelet restarts it and the standby takes the Lease in place of a leader that only renews it. A shorter stall does not, nor does a startup sweep that keeps finishing anchors however long it runs, nor a store that served between two probes, nor a standby, which is idle by design.
+func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
+	probe := func(h *healthState) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		h.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		return recorder
+	}
+	leader := func() *healthState {
+		h := &healthState{hasStore: true, storeServedAt: func() time.Time { return time.Now() }}
+		h.markContact()
+		h.lead()
+		h.blockedOn("the informer caches")
+		return h
+	}
+	h := leader()
+	h.stageSince.Store(time.Now().Add(-time.Minute).Unix())
+	if got := probe(h); got.Code != http.StatusOK {
+		t.Fatalf("a leader stalled for a minute is already restarting: %d %s", got.Code, got.Body)
+	}
+	h.stageSince.Store(time.Now().Add(-leaderBlockedTimeout - time.Minute).Unix())
+	blocked := probe(h)
+	if blocked.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a leader stalled for longer than the bound still reads live, so the standby never takes the lease: %d", blocked.Code)
+	}
+	if !strings.Contains(blocked.Body.String(), "informer caches") {
+		t.Fatalf("the answer does not name the stage the leader is stuck on: %s", blocked.Body)
+	}
+
+	sweep := leader()
+	sweep.blockedOn("the startup anchor sweep to finish")
+	sweep.stageSince.Store(time.Now().Add(-10 * time.Minute).Unix())
+	sweep.progress()
+	if got := probe(sweep); got.Code != http.StatusOK {
+		t.Fatalf("a startup sweep that keeps finishing anchors is restarting: %d %s", got.Code, got.Body)
+	}
+	served := time.Now().Add(-time.Hour)
+	sweep.storeServedAt = func() time.Time { return served }
+	sweep.progress()
+	if got := probe(sweep); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("sweep progress hides a store that stopped serving: %d", got.Code)
+	}
+
+	storeServed := leader()
+	storeServed.blockedOn("")
+	served = time.Now().Add(-time.Minute)
+	storeServed.storeServedAt = func() time.Time { return served }
+	if got := probe(storeServed); got.Code != http.StatusOK {
+		t.Fatalf("a store that served a minute ago is an outage: %d %s", got.Code, got.Body)
+	}
+	served = time.Now().Add(-2 * leaderBlockedTimeout)
+	if got := probe(storeServed); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a store that has served nothing for longer than the bound reads live: %d", got.Code)
+	}
+	served = time.Now()
+	if got := probe(storeServed); got.Code != http.StatusOK {
+		t.Fatalf("a store that served between two probes reads as one continuous outage: %d %s", got.Code, got.Body)
+	}
+
+	notYetServed := leader()
+	notYetServed.blockedOn("the Agent store's first list")
+	notYetServed.leadingSince.Store(time.Now().Add(-4 * time.Minute).Unix())
+	notYetServed.stageSince.Store(time.Now().Add(-2 * time.Minute).Unix())
+	notYetServed.storeServedAt = func() time.Time { return time.Time{} }
+	if got := probe(notYetServed); got.Code != http.StatusOK {
+		t.Fatalf("a leader that has led for four minutes and waited on its first list for two is an outage, though its store has never answered and no stage stalled: %d %s", got.Code, got.Body)
+	}
+
+	reached := leader()
+	reached.blockedOn("")
+	if got := probe(reached); got.Code != http.StatusOK {
+		t.Fatalf("a leader that reached its workers is restarting: %d", got.Code)
+	}
+
+	standby := &healthState{hasStore: true, storeServedAt: func() time.Time { return time.Time{} }}
+	standby.markContact()
+	standby.stageSince.Store(time.Now().Add(-time.Hour).Unix())
+	standby.stage.Store("the informer caches")
+	if got := probe(standby); got.Code != http.StatusOK {
+		t.Fatalf("a standby whose store is failing is restarted before it leads: %d", got.Code)
 	}
 }
 

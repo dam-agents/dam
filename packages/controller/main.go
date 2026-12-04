@@ -198,6 +198,7 @@ func logLevel() slog.Level {
 
 func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Interface, metaClient metadata.Interface, cfg *config.Config, postgres *store.Store, absorbedStamp string, health *healthState) {
 	slog.Info("started leading", "namespace", cfg.Namespace, "agentStore", cfg.AgentStore)
+	health.lead()
 
 	// UNIT_BOUNDARY_DESCRIPTION: The rows are the Agent source in Postgres mode, so no informer watches
 	// UNIT_BOUNDARY_DESCRIPTION: the custom resources there. Everything else — pods, machines, Secrets,
@@ -280,7 +281,10 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	if postgres != nil {
 		idleChecker.WithAgentBackend(postgres)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: the install check is synchronous, so the leader does not reach its workers until it answers; the stage holds that wait to the same bound as a first list that never finishes.
+	health.blockedOn("the VM install check to finish")
 	agentReconciler.CheckVMInstall(ctx)
+	health.blockedOn("")
 	go every(ctx, 5*time.Minute, func() { agentReconciler.CheckVMInstall(ctx) })
 	go idleChecker.RunLoop(ctx)
 
@@ -305,7 +309,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		}
 		if err := agentReconciler.ReconcileOrphanAnchors(sctx, func(name string) {
 			deleteQueue.Add(deletedAgent{name: name})
-		}); err != nil {
+		}, func() {}); err != nil {
 			slog.WarnContext(sctx, "anchor sweep failed", "error", err)
 		}
 		slog.DebugContext(sctx, "orphan sweep complete", "duration", time.Since(start))
@@ -355,6 +359,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 				agentQueue.add(!event.Urgent, event.Name)
 			}
 		})
+		health.blockedOn("the Agent store's first list")
 		waitForStore(ctx, postgres)
 		// UNIT_BOUNDARY_DESCRIPTION: the delete worker starts before the anchor pass, because the pass hands it
 		// UNIT_BOUNDARY_DESCRIPTION: every anchor of a previous incarnation, and waiting for that cleanup is the
@@ -367,11 +372,13 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			deleteQueue.Add(deletedAgent{name: name})
 		})
 		// UNIT_BOUNDARY_DESCRIPTION: a deletion that happened while no controller ran has its anchor and no row. It goes to the queue before any reconcile works, so the previous incarnation's children cannot be adopted by an Agent of the same name created since.
+		health.blockedOn("the startup anchor sweep to finish")
 		if err := agentReconciler.ReconcileOrphanAnchors(ctx, func(name string) {
 			deleteQueue.Add(deletedAgent{name: name})
-		}); err != nil {
+		}, health.progress); err != nil {
 			slog.Warn("the startup anchor sweep failed", "error", err)
 		}
+		health.blockedOn("")
 	} else {
 		agentInformer.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 			AddFunc: func(obj interface{}, isInInitialList bool) {
@@ -498,10 +505,12 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		synced = append(synced, agentInformer.Informer().HasSynced)
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants.
+	health.blockedOn("the informer caches")
 	if !cache.WaitForCacheSync(ctx.Done(), synced...) {
 		slog.Error("failed to sync informer caches")
 		return
 	}
+	health.blockedOn("")
 	slog.Info("informer caches synced")
 
 	const driftInterval = 5 * time.Minute
@@ -949,16 +958,27 @@ func recordAnchorsWhenReady(ctx context.Context, r *reconciler.AgentReconciler, 
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means this replica leads and has listed its fleet; healthy means the store answered within the last two minutes, so a leader holding the Lease with no fleet behind it is restarted instead of waiting for an operator.
+// UNIT_BOUNDARY_DESCRIPTION: leaderBlockedTimeout is how long a leader may stand unable to reconcile before its liveness probe gives up on it. A restart releases the Lease, and the standby takes over from a leader that only looked healthy: a store whose feed is down while it still answers a ping, or a startup stage that makes no progress (the install check, the first list, the anchor sweep, the cache sync). It sits well above a normal start and a resync, so a blip is not a restart, and a sweep that keeps finishing anchors is not a stall however long it runs.
+const leaderBlockedTimeout = 3 * time.Minute
+
+// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means the store answered a ping within the last thirty seconds, for a leader and a standby alike: a standby must read ready or a one-replica Deployment's rolling update never replaces the leader. Live means this replica does its work, and only a leader is judged by that: one with no progress in a startup stage, or whose store has not served the fleet, for leaderBlockedTimeout, is restarted and the standby takes the Lease, while a standby is not restarted by an outage both replicas share. A worker that wedges after startup is not what these probes see.
 type healthState struct {
-	storeHealthy func() error
-	lastOK       atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: the store answers the fleet on its own clock, so the probe reads when it last did rather than accumulating probe results: a feed that reconnected between two probes is recovery, and a store that has served for longer than the bound is an outage, whoever looked last. The probe reads nothing else from the store, because asking it for its fleet waits on a relist that compares the fleet under a lock.
+	hasStore      bool
+	storeServedAt func() time.Time
+	lastOK        atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: leadingSince is zero while this replica is a standby, and the instant it started leading otherwise; the store's health and the startup stages only decide the probes of a leader.
+	leadingSince atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: stage names what a starting leader waits for and stageSince when it last moved, which a sweep that finishes one anchor at a time refreshes; the empty stage means the leader reached its workers.
+	stage      atomic.Value
+	stageSince atomic.Int64
 }
 
 func newHealth(postgres *store.Store) *healthState {
 	h := &healthState{}
 	if postgres != nil {
-		h.storeHealthy = postgres.Healthy
+		h.hasStore = true
+		h.storeServedAt = postgres.ServedAt
 	}
 	h.markContact()
 	return h
@@ -966,10 +986,52 @@ func newHealth(postgres *store.Store) *healthState {
 
 func (h *healthState) markContact() { h.lastOK.Store(time.Now().Unix()) }
 
+func (h *healthState) lead() { h.leadingSince.Store(time.Now().Unix()) }
+
+// UNIT_BOUNDARY_DESCRIPTION: blockedOn names the stage a starting leader waits for and starts its clock; the empty stage clears both, which is where a leader that reached its workers stands.
+func (h *healthState) blockedOn(stage string) {
+	if stage == "" {
+		h.stage.Store("")
+		h.stageSince.Store(0)
+		return
+	}
+	h.stageSince.Store(time.Now().Unix())
+	h.stage.Store(stage)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: progress restarts a stage's clock, for a pass that works through the fleet one anchor at a time: a sweep that advances is not a wedged leader, however long it takes, and one that stands still is. It touches no other clock.
+func (h *healthState) progress() { h.stageSince.Store(time.Now().Unix()) }
+
+// UNIT_BOUNDARY_DESCRIPTION: blockedForSustained is what the liveness probe answers: why the leader cannot work, once it has been so for leaderBlockedTimeout, and nothing otherwise. Each clock is read once and a zero clock reads as recovered, so a leader that has just served the fleet again is never failed on a stale reading.
+func (h *healthState) blockedForSustained() error {
+	if h.leadingSince.Load() == 0 {
+		return nil
+	}
+	stage, _ := h.stage.Load().(string)
+	if since := h.stageSince.Load(); stage != "" && since != 0 && time.Since(time.Unix(since, 0)) >= leaderBlockedTimeout {
+		return fmt.Errorf("waiting for %s", stage)
+	}
+	if !h.hasStore {
+		return nil
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a store that has not answered yet is the startup stage's business, not an outage: the stage that waits for its first list is set before it, and counting both would fail a leader whose install check and first list each took most of the bound while neither stood still.
+	served := h.storeServedAt()
+	if served.IsZero() || time.Since(served) < leaderBlockedTimeout {
+		return nil
+	}
+	return fmt.Errorf("the Agent store has not answered for %s", time.Since(served).Round(time.Second))
+}
+
 func (h *healthState) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		if h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
+		if err := h.blockedForSustained(); err != nil {
+			slog.Error("the leader cannot reconcile; failing liveness", "reason", err, "for", leaderBlockedTimeout)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprintf(w, "the leader cannot reconcile: %s\n", err)
+			return
+		}
+		if h.leadingSince.Load() != 0 && h.hasStore && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "the Agent store has not answered\n")
 			return
@@ -982,7 +1044,7 @@ func (h *healthState) mux() *http.ServeMux {
 	// UNIT_BOUNDARY_DESCRIPTION: new pod's readiness before it stops the old one. Readiness here means the
 	// UNIT_BOUNDARY_DESCRIPTION: process can serve the moment it acquires the Lease, which is its store answering.
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 30*time.Second {
+		if h.hasStore && time.Since(time.Unix(h.lastOK.Load(), 0)) > 30*time.Second {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "the Agent store has not answered lately\n")
 			return
