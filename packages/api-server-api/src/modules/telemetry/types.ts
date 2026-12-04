@@ -106,6 +106,7 @@ export interface TelemetryLogs {
 export interface TelemetryInvocationTurns {
   available: true;
   turns: Record<string, TurnSummary>;
+  truncatedIds?: readonly string[];
 }
 
 export type TelemetryTurnsResult = TelemetryTurns | TelemetryUnavailable;
