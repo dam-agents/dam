@@ -108,7 +108,7 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
             <RadioGroupItem
               value="agent"
               label="One agent"
-              description="It holds the scopes you pick on that agent, and on its sub-agents what you pick for them. It never reaches your account or your other agents."
+              description="It holds the scopes you pick on that agent, and on its sub-agents what you pick for them. It never reaches your account or your other agents, and it can give an agent only what its own agent holds."
               className="rounded-lg p-2 enabled:cursor-pointer enabled:hover:bg-muted/40"
             />
           </RadioGroup>

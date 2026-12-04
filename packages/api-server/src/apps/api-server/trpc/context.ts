@@ -261,6 +261,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
+      ...(user.holder.kind === "agentKey"
+        ? { actingAgent: user.holder.agentId }
+        : {}),
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,

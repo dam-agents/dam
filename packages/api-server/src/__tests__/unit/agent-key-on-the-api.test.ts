@@ -177,16 +177,25 @@ describe("the key the platform gives every Agent", () => {
     });
   });
 
-  // TEST_SCENARIO: a scope the key does not hold is refused on its own Agent too, before the input is read: its Egress Rules, a change and a delete.
+  // TEST_SCENARIO: a scope the key does not hold is refused on its own Agent too, before the input is read: its Egress Rules and a delete. A change of its settings asks for a scope no Agent key ever holds, and the refusal says so.
   it.each([
-    ["egressRules.listForAgent", { agentId: "agent-a" }, "egressRules:read"],
-    ["agents.update", { id: "agent-a", description: "x" }, "settings:manage"],
-    ["agents.delete", { id: "agent-a" }, "agent:delete"],
-  ])("is refused %s on its own Agent", async (path, input, scope) => {
-    expect(await call(key, path, input)).toEqual({
-      refused: `This agent's key does not hold ${scope}.`,
-      boundTo: [],
-    });
+    [
+      "egressRules.listForAgent",
+      { agentId: "agent-a" },
+      "This agent's key does not hold egressRules:read.",
+    ],
+    [
+      "agents.delete",
+      { id: "agent-a" },
+      "This agent's key does not hold agent:delete.",
+    ],
+    [
+      "agents.update",
+      { id: "agent-a", description: "x" },
+      "An agent's key never holds settings:manage.",
+    ],
+  ])("is refused %s on its own Agent", async (path, input, refused) => {
+    expect(await call(key, path, input)).toEqual({ refused, boundTo: [] });
   });
 
   // TEST_SCENARIO: a procedure on the owner's account, and one any credential may call, refuses the key whatever it holds: making an Agent or a key, the owner's connections, the Terms of Use and the usage note.

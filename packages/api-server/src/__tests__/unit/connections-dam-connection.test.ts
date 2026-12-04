@@ -184,11 +184,19 @@ function harness(
     }) => Promise<void>;
     mirroredChildren?: (agentId: string) => Promise<string[]>;
     connectionChildren?: (agentId: string) => Promise<string[]>;
+    actingAgent?: string;
+    over?: {
+      store: ReturnType<typeof newConnectionsStore>;
+      keys: ReturnType<typeof fakeKeys>;
+    };
   } = {},
 ) {
-  const store = newConnectionsStore();
-  const keys = fakeKeys();
+  const store = opts.over?.store ?? newConnectionsStore();
+  const keys = opts.over?.keys ?? fakeKeys();
   const { svc, fannedOut } = serviceHarness({
+    ...(opts.actingAgent !== undefined
+      ? { actingAgent: opts.actingAgent }
+      : {}),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
       : {}),
@@ -799,6 +807,24 @@ describe("a new grant of the platform connection", () => {
         derivedKey: `agent-${agentId}`,
       });
     expect(keys.agentIssued).toHaveLength(2);
+  });
+
+  // TEST_SCENARIO: an Agent holds the platform Connection as its owner, and a call made with that Agent's key gives the Connection to its sub-agent. The sub-agent holds it as itself, with a key of its own: an Agent's key never passes its owner's access on.
+  it("is held as the sub-agent itself when its parent's key gives it", async () => {
+    const owner = harness();
+    const id = (await owner.svc.ensureDamConnection())!;
+    await owner.svc.setAgentConnections("parent", [id], {
+      asOwner: new Set([id]),
+    });
+    const asParent = harness(BASE_URL, { actingAgent: "parent", over: owner });
+
+    await asParent.svc.setAgentConnections("sub-agent", [id]);
+
+    expect(owner.store.grantScopes.has(`${id}|parent`)).toBe(false);
+    expect(owner.store.grantScopes.get(`${id}|sub-agent`)).toEqual({
+      scope: OWN,
+      derivedKey: "agent-sub-agent",
+    });
   });
 
   // TEST_SCENARIO: a set that names the Connection again changes nothing for an Agent that holds it: one that acts as its owner stays so, and one that acts as itself keeps its key. Only the signed-in owner changes which it is.
