@@ -808,7 +808,7 @@ postgres:
   # build it pulled first until the reference changes. `mise run
   # image:bump-bases` re-pins it, and the nightly "Base image pins are behind"
   # issue says when it is due.
-  image: registry.access.redhat.com/hi/postgresql:18@sha256:82aa15b3d6a770eac08bdb9ce9fd786527ddef4b3340b7758339136d95a7766e
+  image: registry.access.redhat.com/hi/postgresql:18@sha256:f93df9878a4930d8ae599d33c553e7e5ff9955e6b46284c842d85be10db67001
 
   # -- Four Postgres login roles: one per service, the controller's, plus a
   # dedicated SUPERUSER for DBA work. The app roles are NOSUPERUSER and own only
@@ -938,7 +938,7 @@ redis:
   annotations: {}
   podAnnotations: {}
   # Tag and digest, like postgres.image.
-  image: registry.access.redhat.com/hi/valkey:9.0@sha256:8ec03397aef24a08ed708b9f116f96d5a32a98d960f9d757a45ac76b820fac4c
+  image: registry.access.redhat.com/hi/valkey:9.0@sha256:93dd6f2fa0a795107c857c66d5c4c165a2b418d97d2a47a2012b39393a56b71a
   port: 6379
   storage: 1Gi
   storageClass: ""
@@ -961,7 +961,7 @@ seaweedfs:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: mirror.gcr.io/chrislusf/seaweedfs:4.55
+  image: mirror.gcr.io/chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
   # -- S3 identity of the api-server. Secret key auto-generated on first
   # install if null, persisted across upgrades in a Secret.
   accessKeyId: platform
@@ -1017,7 +1017,7 @@ clickstack:
     podAnnotations: {}
     # Mirror of otel/opentelemetry-collector-contrib. Registered in
     # .mise/tasks/image/mirror, which CI runs on every main push.
-    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.165.0
+    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
     # Retention for the otel_* tables, matching the ClickStack bundled collector's
     # default. Only applied when the exporter creates the tables — changing it later
     # requires ALTER TABLE ... MODIFY TTL by hand.
@@ -1055,9 +1055,12 @@ clickstack:
     deployment:
       image:
         repository: quay.io/dam-agents/hyperdx
+        # A plain tag: the subchart reads this field as the app's version, not
+        # only as an image reference, and its check-alerts CronJob refuses a
+        # digest with it.
         tag: "2.47.0"
       waitForMongodb:
-        image: "quay.io/dam-agents/busybox:1.38.0"
+        image: "quay.io/dam-agents/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e"
 
   mongodb:
     spec:
@@ -1088,13 +1091,13 @@ clickstack:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-keeper
-            tag: "26.8.37.168-alpine"
+            tag: "26.8.37.168-alpine@sha256:21d7d5fb6e3e6b8307f5b6af6331884faf2d867b2a66251f9eb2bea03beddc68"
     cluster:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-server
-            tag: "26.8.37.168-alpine"
+            tag: "26.8.37.168-alpine@sha256:1ce2d087a317a6e17369d2e358d496c04ba34cdf9f60593a85031218e98b60ff"
         dataVolumeClaimSpec:
           resources:
             requests:
