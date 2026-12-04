@@ -405,25 +405,46 @@ func TestAClaimOnItsWayOutIsNotAnnounced(t *testing.T) {
 	assert.Empty(t, eventsOn(t, r, r.runnerName(testOwner)), "a claim that is going needs no warning")
 }
 
-// TEST_SCENARIO: the Event of a failed step names the object by its UID, and a Service that cannot be read cannot be named. Nothing is written this pass, so the next one writes the Event this one could not, rather than an Event nobody can match to an object.
+// TEST_SCENARIO: the Event of a failed step names the object by its UID, and a Service that cannot be read cannot be named. Nothing is written that pass, and when the object can be read again — and still refuses its delete — the Event is written once: keyed by the object's identity, the sweeps after it leave that one Event as it is.
 func TestAFailedStepWhoseObjectCannotBeReadWritesNoEvent(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	leaveRunnerUnused(t, r, node)
+	removeRunnerPodObjects(t, r, testOwner)
+	service, err := r.client.CoreV1().Services("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	service.UID = "the-runners-service"
+	_, err = r.client.CoreV1().Services("test-agents").Update(ctx, service, metav1.UpdateOptions{})
+	require.NoError(t, err)
 
 	cs := r.client.(*fake.Clientset)
+	readable := false
 	cs.PrependReactor("delete", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewInternalError(stderrors.New("the Service cannot be removed"))
 	})
 	cs.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if readable {
+			return false, nil, nil
+		}
 		return true, nil, k8serrors.NewInternalError(stderrors.New("the Service cannot be read"))
 	})
 
 	r.ReconcileOrphanMachines(ctx)
 
 	assert.Empty(t, eventsOn(t, r, r.runnerName(testOwner)), "an Event with no identity is not written")
+
+	readable = true
+	r.ReconcileOrphanMachines(ctx)
+	r.ReconcileOrphanMachines(ctx)
+
+	events := eventsOn(t, r, r.runnerName(testOwner))
+	require.Len(t, events, 1, "one Event, however many sweeps find the object still there")
+	assert.Equal(t, "service-the-runners-service.left-behind", events[0].Name)
+	assert.Equal(t, reasonRunnerObjectLeftBehind, events[0].Reason)
+	assert.Equal(t, "Service", events[0].InvolvedObject.Kind)
+	assert.Equal(t, "the-runners-service", string(events[0].InvolvedObject.UID))
 }
 
 // TEST_SCENARIO: the same leftovers, and the owner has an Agent. The next reconcile builds the runner around what is there, so nothing of it is removed: a claim taken away would take the owner's machine disks.

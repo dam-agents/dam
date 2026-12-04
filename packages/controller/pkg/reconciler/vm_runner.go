@@ -922,6 +922,7 @@ func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 				for _, object := range left.objects {
 					if err := object.remove(); err != nil && !k8serrors.IsNotFound(err) {
 						slog.Warn("runner leftovers: an object was not removed", "owner", owner, "kind", object.kind, "name", object.name, "error", err)
+						r.leftoverEvent(ctx, object, ns, "the owner's VM runner was deleted and this object refuses its delete; an operator removes it when the runner's owner has no Agent left")
 					}
 				}
 				slog.Info("runner leftovers: removed what a deleted runner left of an owner with no agents", "owner", owner, "objects", len(left.objects), "claim", left.claim != nil)
@@ -957,27 +958,32 @@ func (r *AgentReconciler) runnerPodsAreGone(ctx context.Context, owner string) b
 	return len(pods) == 0
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the reason of the Event written on a claim a runner left behind, with the claim's name and UID, so an operator finds the disks and decides about them.
-func (r *AgentReconciler) claimLeftBehindEvent(ctx context.Context, namespace string, claim corev1.ObjectReference) {
+// UNIT_BOUNDARY_DESCRIPTION: a Warning Event on what a runner left behind, since the runner's Deployment, which carries the controller's other runner Events, is gone by then: the object itself is what an operator finds it by. The name is the caller's, and one already taken is an Event an earlier pass wrote about the same object, so it is left as it is; an Event that cannot be written never fails a removal.
+func (r *AgentReconciler) writeLeftoverEvent(ctx context.Context, name string, target corev1.ObjectReference, reason, message string) {
 	now := metav1.Now()
-	name := claim.Name + ".claim-left-behind"
-	if claim.UID != "" {
-		name = fmt.Sprintf("%s.%s.claim-left-behind", claim.Name, claim.UID)
-	}
 	event := &corev1.Event{
-		ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: namespace},
-		InvolvedObject: claim,
-		Reason:         reasonRunnerClaimLeftBehind,
-		Message:        "no VM runner is left for this claim and its owner has no Agent; this controller never deletes a claim, so an operator removes it when the disks on it are not needed",
+		ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: target.Namespace},
+		InvolvedObject: target,
+		Reason:         reason,
+		Message:        message,
 		Type:           corev1.EventTypeWarning,
 		Source:         corev1.EventSource{Component: "platform-controller"},
 		FirstTimestamp: now,
 		LastTimestamp:  now,
 		Count:          1,
 	}
-	if _, err := r.client.CoreV1().Events(namespace).Create(ctx, event, metav1.CreateOptions{}); err != nil && !k8serrors.IsAlreadyExists(err) {
-		slog.Warn("writing an event on a claim a VM runner left behind failed", "claim", claim.Name, "error", err)
+	if _, err := r.client.CoreV1().Events(target.Namespace).Create(ctx, event, metav1.CreateOptions{}); err != nil && !k8serrors.IsAlreadyExists(err) {
+		slog.Warn("writing an event on what a VM runner left behind failed", "object", target.Name, "reason", reason, "error", err)
 	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the Event written on a claim a runner left behind, keyed by the claim's name and UID, so an operator finds the disks and decides about them, and a claim of the same name gets a warning of its own.
+func (r *AgentReconciler) claimLeftBehindEvent(ctx context.Context, namespace string, claim corev1.ObjectReference) {
+	name := claim.Name + ".claim-left-behind"
+	if claim.UID != "" {
+		name = fmt.Sprintf("%s.%s.claim-left-behind", claim.Name, claim.UID)
+	}
+	r.writeLeftoverEvent(ctx, name, claim, reasonRunnerClaimLeftBehind, "no VM runner is left for this claim and its owner has no Agent; this controller never deletes a claim, so an operator removes it when the disks on it are not needed")
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what the runner component label finds of one release, by owner: the objects this controller gives an owner's runner and nothing else that carries the label, such as a Secret someone copied out of one of them, and the claim it never removes. A Secret list carries its payloads, which is what the sweep's other Secret list already costs, and every other list is small.
@@ -1219,7 +1225,7 @@ func (r *AgentReconciler) leftoverUID(ctx context.Context, left runnerObject, na
 	return "", nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: an Event on an object a runner's removal left behind, since the runner's Deployment, which carries the controller's other runner Events, is already gone by then: the object itself is what an operator finds it by. An Event that cannot be written is logged and never fails the removal.
+// UNIT_BOUNDARY_DESCRIPTION: the Event written on an object that refused its delete, keyed by the object's kind and UID: the removal writes it too, and a sweep every ten minutes that finds the same object still there writes nothing more. Its identity is read back here, so an object that cannot be read is reported by the next pass that can read it, and one that has gone has nothing left to report.
 func (r *AgentReconciler) leftoverEvent(ctx context.Context, left runnerObject, namespace, message string) {
 	uid, err := r.leftoverUID(ctx, left, namespace)
 	if k8serrors.IsNotFound(err) {
@@ -1229,27 +1235,16 @@ func (r *AgentReconciler) leftoverEvent(ctx context.Context, left runnerObject, 
 		slog.Warn("an event on an object a VM runner left behind is written on the next pass, its identity could not be read", "object", left.name, "reason", left.reason, "error", err)
 		return
 	}
-	now := metav1.Now()
-	event := &corev1.Event{
-		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-%s.%x", strings.ToLower(left.kind), left.name, now.UnixNano()), Namespace: namespace},
-		InvolvedObject: corev1.ObjectReference{
-			APIVersion: left.apiVersion,
-			Kind:       left.kind,
-			Name:       left.name,
-			Namespace:  namespace,
-			UID:        uid,
-		},
-		Reason:         left.reason,
-		Message:        message,
-		Type:           corev1.EventTypeWarning,
-		Source:         corev1.EventSource{Component: "platform-controller"},
-		FirstTimestamp: now,
-		LastTimestamp:  now,
-		Count:          1,
+	if uid == "" {
+		return
 	}
-	if _, err := r.client.CoreV1().Events(namespace).Create(ctx, event, metav1.CreateOptions{}); err != nil {
-		slog.Warn("writing an event on an object a VM runner left behind failed", "object", left.name, "reason", left.reason, "error", err)
-	}
+	r.writeLeftoverEvent(ctx, fmt.Sprintf("%s-%s.left-behind", strings.ToLower(left.kind), uid), corev1.ObjectReference{
+		APIVersion: left.apiVersion,
+		Kind:       left.kind,
+		Name:       left.name,
+		Namespace:  namespace,
+		UID:        uid,
+	}, left.reason, message)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner whose runner cannot be scheduled waits forever, and the Deployment only reports zero ready replicas — the pod holds the one account of why, so the agent's status carries it rather than "still starting" until someone reads the cluster by hand. An unschedulable runner gets a reason of its own, which the api-server reads as a failed start rather than one still coming up, and so does a runner on a node the cluster has lost, which no wait outgrows; a node that only blips is not lost, so its owners keep waiting for a runner that comes back with it. The node is not named: the message reaches the owner, who can do nothing with a hostname, while the Warning Event on their agents and the shipped alert carry it for the operator. A pod that has finished is not that runner: an evicted one is what a lost node leaves behind, and it must not speak over the replacement that is waiting for its claim.
