@@ -169,7 +169,7 @@ export function buildCreateCommand(deps: {
         '  dam agent create my-agent --template default --provider conn-123 --description "Coding helper"',
         "  dam agent create my-agent --avatar spark",
         "  dam agent create researcher --kit spotlights --connection github --json",
-        '  dam agent create helper --sub-agent-of "$PLATFORM_AGENT_ID" --wait',
+        '  dam agent create reviewer --sub-agent-of "$PLATFORM_AGENT_ID" --wait',
         "",
       ].join("\n"),
     )

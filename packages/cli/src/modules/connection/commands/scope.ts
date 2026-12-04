@@ -179,7 +179,7 @@ export function buildScopeCommand(deps: {
         "  dam connection scope slack --agent standup       # show one agent's tool access\n" +
         "  dam connection scope slack --agent standup --write ask \\\n" +
         "      --tool slack_add_reaction=allow              # writes wait, reactions pass\n" +
-        "  dam connection scope dam --agent helper --as-itself # it calls the platform as itself\n" +
+        "  dam connection scope dam --agent builder --as-itself # it calls the platform as itself\n" +
         "\nA GitHub sign-in or GitHub App installation is connected whole. What an\n" +
         "agent reaches through it is the scope on that agent's grant: set it with\n" +
         "--agent and the scope flags. An agent that does not hold it yet is given it\n" +

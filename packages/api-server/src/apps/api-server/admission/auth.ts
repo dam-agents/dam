@@ -5,11 +5,12 @@ import { JOSEError, JWKSInvalid, JWKSTimeout } from "jose/errors";
 import type { Context } from "hono";
 import {
   accessOf,
-  allows,
   allowsOnAgent,
   ALL_SCOPES,
+  holdsAction,
   narrowestReach,
   type AccessNeed,
+  type AgentPermission,
   type UserIdentity,
 } from "api-server-api";
 import type { Result } from "../../../core/result.js";
@@ -201,11 +202,21 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
 const OPERATE_AGENTS: AccessNeed = { area: "agents", action: "operate" };
 
 export function operatesAgents(user: UserIdentity): boolean {
-  return allows(accessOf(user), OPERATE_AGENTS);
+  return holdsAction(accessOf(user), OPERATE_AGENTS);
 }
 
-export function operatesAgent(user: UserIdentity, agentId: string): boolean {
-  return allowsOnAgent(accessOf(user), OPERATE_AGENTS, agentId);
+/* UNIT_BOUNDARY_DESCRIPTION: whether a caller operates one Agent. Asked with no permission, only an entry that operates the Agent whole answers. A relay or a route whose calls all need one Agent Permission asks with it, and an entry that names that permission then answers too. */
+export function operatesAgent(
+  user: UserIdentity,
+  agentId: string,
+  permission?: AgentPermission,
+): boolean {
+  return allowsOnAgent(
+    accessOf(user),
+    OPERATE_AGENTS,
+    agentId,
+    permission === undefined ? undefined : { permission },
+  );
 }
 
 export type AuthSite =

@@ -4,7 +4,7 @@ import { ALL_SCOPES, type accessEntrySchema } from "./schemas.js";
 import type { AgentPermission } from "../agents/permissions.js";
 import type { Scope } from "./types.js";
 
-/* UNIT_BOUNDARY_DESCRIPTION: One thing a principal may do: an area of the API, an action in it, and the Agents it reaches. A principal holds a list of them, and they add up. Reading an area comes with operating or managing it; operating and managing are separate. A scope is the name of one area and action, so a key made of scopes and one agent binding holds one entry for each scope, each with the binding as its reach. An entry on Agents may name Agent Permissions. It then gives its action for those permissions alone, and only to a procedure that acts on one Agent and declares one of them: it gives nothing across Agents, no other action, and nothing to a relay or a socket. An entry that names none gives every permission on its reach. */
+/* UNIT_BOUNDARY_DESCRIPTION: One thing a principal may do: an area of the API, an action in it, and the Agents it reaches. A principal holds a list of them, and they add up. Reading an area comes with operating or managing it; operating and managing are separate. A scope is the name of one area and action, so a key made of scopes and one agent binding holds one entry for each scope, each with the binding as its reach. An entry on Agents may name Agent Permissions. It then gives its action for those permissions alone, and only to a procedure, a relay or a route that acts on one Agent and declares one of them: it gives nothing across Agents and no other action. An entry that names none gives every permission on its reach. */
 export type AccessEntry = z.infer<typeof accessEntrySchema>;
 export type AccessArea = AccessEntry["area"];
 export type AccessAction = AccessEntry["action"];
@@ -32,7 +32,7 @@ function covers(held: AccessNeed, need: AccessNeed): boolean {
   return need.action === "read" && held.action !== "serve";
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: The act a need is asked for: on one Agent, with the Agent Permission the procedure declares, or null when it declares none. A need with no act is asked across Agents, or by a relay or a socket. */
+/* UNIT_BOUNDARY_DESCRIPTION: The act a need is asked for: on one Agent, with the Agent Permission the procedure declares, or null when it declares none. A need with no act is asked across Agents, or by a route to one Agent that carries calls of more than one permission. A relay or a route that carries the calls of one permission asks with that permission. */
 export interface AgentAct {
   permission: AgentPermission | null;
 }
@@ -86,9 +86,22 @@ export function allowsOnAgent(
   access: readonly AccessEntry[],
   need: AccessNeed,
   agentId: string,
+  act?: AgentAct,
 ): boolean {
-  const reach = reachOf(access, need);
+  const reach = reachOf(access, need, act);
   return reach === "all" || (reach !== null && reach.includes(agentId));
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: Whether a principal holds an action at all, also through an entry that names permissions. A route to one Agent asks it first, to tell a key that never does this from one that does it on other Agents. */
+export function holdsAction(
+  access: readonly AccessEntry[],
+  need: AccessNeed,
+): boolean {
+  return access.some((entry) =>
+    entry.permissions === undefined
+      ? covers(entry, need)
+      : entry.area === need.area && entry.action === need.action,
+  );
 }
 
 export function scopesThatAllow(need: AccessNeed): Scope[] {

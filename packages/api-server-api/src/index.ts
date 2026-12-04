@@ -1280,6 +1280,7 @@ export {
   accessOfScopes,
   allows,
   allowsOnAgent,
+  holdsAction,
   reachOf,
   type AgentAct,
   narrowestReach,

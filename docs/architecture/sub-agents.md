@@ -27,9 +27,12 @@ Sub-agents go one level deep: a parent that is itself a child of any kind, an En
 
 ### Working with one
 
-The parent's key operates the sub-agents that belong to it.
-`dam run` gives one work and `dam ssh connect` runs a command in it, through the routes to one Agent, which ask whether the key operates it.
+The parent's key reads the sub-agents that belong to it, and operates them with the Agent Permissions `sessions` and `terminal` alone.
+`dam run` gives one work through its session relay, and `dam ssh connect` runs a command in it through its SSH relay.
+`dam file` reads and writes its files.
+Each of those routes declares the permission it needs and asks whether the key operates the sub-agent with it.
 The key may delete a sub-agent of its Agent, and changes none of its settings.
+It gives a sub-agent no Connection or Satellite, and answers none of its approvals: those stay with the owner.
 Which sub-agents belong to the parent is read each time the key is used, so one made later is in reach at once.
 
 ### Its launch chain
@@ -45,6 +48,7 @@ Deleting the parent deletes its sub-agents too, as the platform, so none outlive
 ## Guarantees
 
 - A sub-agent never holds a Connection or a provider its parent does not hold.
+- A parent never gives its sub-agent a Connection, a Satellite or an approval after the create.
 - A sub-agent never makes sub-agents of its own.
 - An Agent's key reaches the sub-agents of its own Agent alone, and no other Agent's.
 - No sub-agent outlives its parent.

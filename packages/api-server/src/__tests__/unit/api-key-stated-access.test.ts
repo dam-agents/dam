@@ -66,7 +66,7 @@ function service(owned?: string[]) {
 }
 
 describe("the key the platform issues to an Agent", () => {
-  // TEST_SCENARIO: an Agent's key reads its Agent, manages its schedules and its sub-agents, and runs work in and deletes the sub-agents that belong to it. Its entries are stored with the reaches `self` and `subAgents`, and the owner sees them in the key list with each reach worked out: the key's Agent, and the sub-agents it has now.
+  // TEST_SCENARIO: an Agent's key reads its Agent, manages its schedules and its sub-agents, reads the sub-agents that belong to it, operates them for their sessions and terminals, and deletes them. Its entries are stored with the reaches `self` and `subAgents`, and the owner sees them in the key list with each reach worked out: the key's Agent, and the sub-agents it has now.
   it("shows its entries in the key list", async () => {
     const access = agentKeyAccess();
     expect(access).toEqual([
@@ -77,7 +77,13 @@ describe("the key the platform issues to an Agent", () => {
         reach: "self",
         permissions: ["schedules", "subAgents"],
       },
-      { area: "agents", action: "operate", reach: "subAgents" },
+      { area: "agents", action: "read", reach: "subAgents" },
+      {
+        area: "agents",
+        action: "operate",
+        reach: "subAgents",
+        permissions: ["sessions", "terminal"],
+      },
       {
         area: "agents",
         action: "manage",
@@ -109,7 +115,13 @@ describe("the key the platform issues to an Agent", () => {
         reach: ["bot"],
         permissions: ["schedules", "subAgents"],
       },
-      { area: "agents", action: "operate", reach: ["sub-1"] },
+      { area: "agents", action: "read", reach: ["sub-1"] },
+      {
+        area: "agents",
+        action: "operate",
+        reach: ["sub-1"],
+        permissions: ["sessions", "terminal"],
+      },
       {
         area: "agents",
         action: "manage",

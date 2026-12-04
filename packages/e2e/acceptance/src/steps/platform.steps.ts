@@ -22,11 +22,14 @@ Given(
     }),
 );
 
+/** UNIT_BOUNDARY_DESCRIPTION: the agent to delete is named by its id when the example has made it already, and by its name when a later step makes it, as a sub-agent of this agent; the CLI then finds it among the agents this agent sees. */
 Given(
   "{word} has a running agent called {string} that deletes {string} on the platform when it answers",
   async ({ setup, world }, persona: Persona, name: string, other: string) =>
     setup.runningAgent(persona, name, {
-      shell: onThePlatform(`agent delete ${world.agent(other).id} --yes`),
+      shell: onThePlatform(
+        `agent delete ${world.agents.get(other)?.id ?? world.unique(other)} --yes`,
+      ),
     }),
 );
 

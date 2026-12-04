@@ -72,8 +72,11 @@ export type RelayAdmission = (
   req: IncomingMessage,
   url: URL,
   agentId: string,
-  relay: { kind: string; permission: AgentPermission },
+  relay: { kind: string; permission: AgentPermission; carries?: RelayCarries },
 ) => Promise<RelayAdmissionResult>;
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a relay carries: the calls of the one Agent Permission it declares, or calls of many permissions, which it screens one by one for an Agent Editor. A caller that operates the Agent only for named permissions, such as an Agent's own key on its sub-agents, is let into a relay of the first kind when it holds that permission, and never into one of the second kind. */
+export type RelayCarries = "one-permission" | "many";
 
 const BEARER = "Bearer ";
 
@@ -91,7 +94,12 @@ export function upgradeToken(req: IncomingMessage, url: URL): string | null {
 }
 
 export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
-  return async (req, url, agentId, { kind: relayKind, permission }) => {
+  return async (
+    req,
+    url,
+    agentId,
+    { kind: relayKind, permission, carries = "one-permission" },
+  ) => {
     const connectedAt = performance.now();
     const site: WsAuthSite = {
       edge: "ws",
@@ -135,7 +143,10 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       });
       if (!allowed) return { ok: false, kind: "not-permitted" };
     }
-    if (!operatesAgent(user, agentId)) {
+    if (
+      !operatesAgent(user, agentId) &&
+      (carries === "many" || !operatesAgent(user, agentId, permission))
+    ) {
       return { ok: false, kind: "not-permitted" };
     }
 
@@ -273,6 +284,7 @@ export function relayRoute(
   relayKind: string,
   permission: AgentPermission,
   agentAllows?: (agentId: string) => Promise<boolean>,
+  carries: RelayCarries = "one-permission",
 ): UpgradeRouteHandler {
   return async (req, socket, head, url, params) => {
     if (params.id === undefined) {
@@ -287,6 +299,7 @@ export function relayRoute(
     const admitted = await admission(req, url, agentId, {
       kind: relayKind,
       permission,
+      carries,
     });
     if (!admitted.ok) return deny(admitted.kind);
     if (agentAllows && !(await agentAllows(agentId)))

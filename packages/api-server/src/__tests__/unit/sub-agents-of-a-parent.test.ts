@@ -1,4 +1,6 @@
-// TEST_OVERVIEW: A sub-agent that belongs to its parent, as `dam agent create --sub-agent-of` makes it through agents.createSubAgent. The agents service decides what it gets: only Connections its parent holds, its parent's provider unless it names another of them, its parent's egress rules and spend, no egress preset of its own, and the Agent Sweep after a week asleep at most. A parent that is itself a child of any kind is refused, one level deep. The procedure acts on the parent, so an Agent's own key makes sub-agents of itself and of no other Agent, and deletes only the sub-agents that belong to it. Deleting a parent deletes its sub-agents, as the platform.
+// TEST_OVERVIEW: A sub-agent that belongs to its parent, as `dam agent create --sub-agent-of` makes it through agents.createSubAgent. The agents service decides what it gets: only Connections its parent holds, its parent's provider unless it names another of them, its parent's egress rules and spend, no egress preset of its own, and the Agent Sweep after a week asleep at most. A parent that is itself a child of any kind is refused, one level deep. The procedure acts on the parent, so an Agent's own key makes sub-agents of itself and of no other Agent, and deletes only the sub-agents that belong to it. It operates them for their sessions and terminals alone, at the relays and at the route to their runtime, so it gives a sub-agent nothing its owner did not. Deleting a parent deletes its sub-agents, as the platform.
+import type { IncomingMessage } from "node:http";
+import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiContext, UserIdentity } from "api-server-api";
 import { narrowestReach } from "api-server-api";
@@ -11,6 +13,9 @@ import {
   operatesAgent,
   operatesAgents,
 } from "../../apps/api-server/admission/auth.js";
+import { createAgentTrpcProxy } from "../../apps/api-server/agent-proxies/trpc-proxy.js";
+import { createRelayAdmission } from "../../apps/api-server/agent-proxies/upgrade.js";
+import type { ApiVariables } from "../../apps/api-server/deps.js";
 import { createActOnAgent } from "../../apps/api-server/trpc/act-on-agent.js";
 import { createAgentTargetResolver } from "../../apps/api-server/trpc/agent-target.js";
 import { agentKeyAccess } from "../../modules/api-keys/services/agent-key-issuer.js";
@@ -218,9 +223,9 @@ describe("an Agent's own key and its sub-agents", () => {
   // TEST_SCENARIO: the key makes a sub-agent of its own Agent: the procedure runs, and hands the service the parent the input names.
   it("makes a sub-agent of its own Agent", async () => {
     const { api, createSubAgent } = caller(BOT_KEY);
-    await api.agents.createSubAgent({ parentId: "bot", name: "helper" });
+    await api.agents.createSubAgent({ parentId: "bot", name: "reviewer" });
     expect(createSubAgent).toHaveBeenCalledWith(
-      expect.objectContaining({ parentId: "bot", name: "helper" }),
+      expect.objectContaining({ parentId: "bot", name: "reviewer" }),
     );
   });
 
@@ -230,7 +235,9 @@ describe("an Agent's own key and its sub-agents", () => {
     async (parentId) => {
       const { api, createSubAgent } = caller(BOT_KEY);
       expect(
-        await refusal(api.agents.createSubAgent({ parentId, name: "helper" })),
+        await refusal(
+          api.agents.createSubAgent({ parentId, name: "reviewer" }),
+        ),
       ).not.toBeNull();
       expect(createSubAgent).not.toHaveBeenCalled();
     },
@@ -257,23 +264,124 @@ describe("an Agent's own key and its sub-agents", () => {
     );
   });
 
-  // TEST_SCENARIO: the relays to an Agent, which `dam run` and `dam ssh connect` go through, ask whether the key operates it. The key operates the sub-agent that belongs to its Agent, and neither its own Agent nor another one.
-  it("runs work in and enters only its sub-agents", () => {
+  // TEST_SCENARIO: the key operates its sub-agent for the Agent Permissions `sessions` and `terminal` alone, never whole, and operates neither its own Agent nor another one for any permission.
+  it("operates its sub-agents for sessions and terminals alone", () => {
     expect(operatesAgents(BOT_KEY)).toBe(true);
-    expect(operatesAgent(BOT_KEY, "sub-agent-1")).toBe(true);
-    expect(operatesAgent(BOT_KEY, "bot")).toBe(false);
-    expect(operatesAgent(BOT_KEY, "other-agent")).toBe(false);
+    expect(operatesAgent(BOT_KEY, "sub-agent-1", "sessions")).toBe(true);
+    expect(operatesAgent(BOT_KEY, "sub-agent-1", "terminal")).toBe(true);
+    expect(operatesAgent(BOT_KEY, "sub-agent-1")).toBe(false);
+    expect(operatesAgent(BOT_KEY, "sub-agent-1", "connections")).toBe(false);
+    expect(operatesAgent(BOT_KEY, "bot", "sessions")).toBe(false);
+    expect(operatesAgent(BOT_KEY, "other-agent", "terminal")).toBe(false);
   });
 
-  // TEST_SCENARIO: before its Agent has a sub-agent, the key operates no Agent, so every relay refuses it; its entry that reaches no Agent does not narrow what it reads.
+  // TEST_SCENARIO: the relays `dam run` and `dam ssh connect` go through carry the calls of one permission each, so the key is let into them for its sub-agent. The relay of the runtime's whole API carries calls of many permissions and refuses the key; so does every relay to its own Agent.
+  it("is let into the session and SSH relays of its sub-agent only", async () => {
+    const admit = (
+      agentId: string,
+      relay: Parameters<ReturnType<typeof createRelayAdmission>>[3],
+    ) =>
+      createRelayAdmission({
+        authenticate: async () =>
+          ({
+            ok: true,
+            principal: { user: BOT_KEY, azp: "", roles: [] },
+          }) as never,
+        standingOf: async () => ({ role: "owner" }),
+        editorSockets: { track: () => {}, close: () => {} },
+        isTermsAccepted: async () => true,
+        surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
+      })(
+        { headers: {}, socket: {} } as IncomingMessage,
+        new URL(`http://x/api/agents/${agentId}/acp?token=pk_x&passive=1`),
+        agentId,
+        relay,
+      );
+    expect(
+      await admit("sub-agent-1", { kind: "acp", permission: "sessions" }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await admit("sub-agent-1", { kind: "ssh", permission: "terminal" }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await admit("sub-agent-1", {
+        kind: "trpc",
+        permission: "sessions",
+        carries: "many",
+      }),
+    ).toEqual({ ok: false, kind: "not-permitted" });
+    expect(await admit("bot", { kind: "acp", permission: "sessions" })).toEqual(
+      { ok: false, kind: "not-permitted" },
+    );
+  });
+
+  // TEST_SCENARIO: the key calls its sub-agent's runtime over HTTP. A call that needs `sessions` or `terminal` is passed on, the SSH key that `dam ssh connect` registers included. A call that stays with whoever operates the Agent whole is refused, also when it shares a batch with one that is allowed, and so is every call to its own Agent.
+  it("calls only the session and terminal procedures of its sub-agent's runtime", async () => {
+    const passed: string[] = [];
+    const app = new Hono<{ Variables: ApiVariables }>();
+    app.use("*", async (c, next) => {
+      c.set("user", BOT_KEY);
+      await next();
+    });
+    app.all(
+      "/api/agents/:id/trpc/*",
+      createAgentTrpcProxy({
+        namespace: "ns",
+        verifyOwner: async () => true,
+        editorRuntime: async () => false,
+        ensureReady: async () => {
+          passed.push("ready");
+          throw new Error("no machine in a unit test");
+        },
+      }),
+    );
+    const status = async (agentId: string, paths: string) =>
+      (await app.request(`/api/agents/${agentId}/trpc/${paths}`)).status;
+    expect(await status("sub-agent-1", "sessions.list")).toBe(502);
+    expect(await status("sub-agent-1", "ssh.authorizeKey")).toBe(502);
+    expect(await status("sub-agent-1", "files.read,sessions.history")).toBe(
+      502,
+    );
+    expect(passed).toHaveLength(3);
+    expect(await status("sub-agent-1", "skills.publish")).toBe(403);
+    expect(await status("sub-agent-1", "sessions.list,skills.publish")).toBe(
+      403,
+    );
+    expect(await status("sub-agent-1", "sessions.list%2Cskills.publish")).toBe(
+      403,
+    );
+    expect(await status("bot", "sessions.list")).toBe(403);
+    expect(passed).toHaveLength(3);
+  });
+
+  // TEST_SCENARIO: what operating a sub-agent whole would give is refused to the key: a Connection or a Satellite its parent may not hold, an answer to the sub-agent's approvals, and a file put into it past its sessions.
+  it("gives its sub-agent nothing its owner did not", async () => {
+    const { api } = caller(BOT_KEY);
+    for (const call of [
+      api.connections.setAgentConnections({
+        agentId: "sub-agent-1",
+        connectionIds: ["conn-slack"],
+      } as never),
+      api.satellites.grant({ agentId: "sub-agent-1", satellite: "laptop" }),
+      api.approvals.listForInstance({ agentId: "sub-agent-1" } as never),
+      api.files.upload({
+        agentId: "sub-agent-1",
+        path: "notes.txt",
+        contentBase64: "",
+      }),
+    ])
+      expect(await refusal(call)).toMatch(/^Requires one of: /);
+  });
+
+  // TEST_SCENARIO: before its Agent has a sub-agent, the key operates no Agent; its entries that reach no Agent do not narrow what it reads.
   it("operates nothing before it has a sub-agent", () => {
     const none = resolvedAccess(agentKeyAccess(), {
       agentId: "bot",
       subAgents: [],
     });
     const key = { ...BOT_KEY, access: none, agentIds: narrowestReach(none) };
-    expect(operatesAgent(key, "bot")).toBe(false);
-    expect(operatesAgent(key, "sub-agent-1")).toBe(false);
+    expect(operatesAgent(key, "bot", "sessions")).toBe(false);
+    expect(operatesAgent(key, "sub-agent-1", "sessions")).toBe(false);
     expect(key.agentIds).toEqual(["bot"]);
   });
 

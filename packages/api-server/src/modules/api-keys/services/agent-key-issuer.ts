@@ -7,7 +7,7 @@ import type {
   StoredAccessEntry,
 } from "../domain/types.js";
 
-/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent, manage that Agent's schedules and make sub-agents of it, run work in and enter the sub-agents that belong to it, and delete those. It is stored as access entries whose reaches name those relations, `self` and `subAgents`, with no scopes and an empty binding, so each later reach of an Agent's key is one more entry here. A key keeps the entries it was issued with, so a change here comes with a migration that writes the same entries on the keys already issued. */
+/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's own key may do: read its Agent, manage that Agent's schedules and make sub-agents of it, read the sub-agents that belong to it, operate them for the Agent Permissions `sessions` and `terminal` alone, which is running work in them and entering them, and delete them. Operating a sub-agent whole would also answer its approvals and give it a Satellite, which its parent must not decide. It is stored as access entries whose reaches name those relations, `self` and `subAgents`, with no scopes and an empty binding, so each later reach of an Agent's key is one more entry here. A key keeps the entries it was issued with, so a change here comes with a migration that writes the same entries on the keys already issued. */
 export function agentKeyAccess(): StoredAccessEntry[] {
   return [
     { area: "agents", action: "read", reach: "self" },
@@ -17,7 +17,13 @@ export function agentKeyAccess(): StoredAccessEntry[] {
       reach: "self",
       permissions: ["schedules", "subAgents"],
     },
-    { area: "agents", action: "operate", reach: "subAgents" },
+    { area: "agents", action: "read", reach: "subAgents" },
+    {
+      area: "agents",
+      action: "operate",
+      reach: "subAgents",
+      permissions: ["sessions", "terminal"],
+    },
     {
       area: "agents",
       action: "manage",
