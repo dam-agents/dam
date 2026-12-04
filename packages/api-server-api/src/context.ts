@@ -182,5 +182,8 @@ export interface ApiContext {
     call: { path: string; mutation: boolean },
   ) => Promise<AgentActing>;
   /* UNIT_BOUNDARY_DESCRIPTION: the context a read across Agents runs in. An Agent key gets one bound to the Agents it holds the scope on: its own Agent, its sub-agents, or both. Every other caller keeps its own. */
-  acrossAgents: (needs: Scope) => Promise<ApiContext>;
+  acrossAgents: (
+    needs: Scope,
+    call: "query" | "mutation" | "subscription",
+  ) => Promise<ApiContext>;
 }

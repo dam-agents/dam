@@ -38,7 +38,7 @@ describe("the assistant's first-result report", () => {
 
   // TEST_SCENARIO: an Agent key cannot write the person's onboarding, whatever it holds: it is refused before the record is touched.
   it("refuses an agent key", async () => {
-    const w = setup(agentKey("agent-1", AGENT_KEY_SCOPES));
+    const w = setup(agentKey("agent-1", AGENT_KEY_SCOPES.itself));
     await expect(
       w.caller.assistants.recordFirstResult({ kind: "schedule" }),
     ).rejects.toThrow(/never on the owner's account/);

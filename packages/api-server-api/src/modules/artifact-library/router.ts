@@ -6,6 +6,7 @@ import {
   agentTarget,
   onAccount,
 } from "../../auth-procedures.js";
+import { actingAgentOf } from "../../context.js";
 import { editorEmailOf } from "../agents/editor-email.js";
 import {
   artifactAgentInputSchema,
@@ -24,6 +25,12 @@ import {
   folderIdInputSchema,
   folderUpdateInputSchema,
 } from "./schemas.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: whom a new version of an artifact is written by: the Agent whose key makes the call, or the owner. */
+const attributionOf = (user: Parameters<typeof actingAgentOf>[0]) => {
+  const agentId = actingAgentOf(user);
+  return agentId ? { agentId } : { user: true as const };
+};
 
 export const artifactLibraryRouter = t.router({
   touches: actsOnAgent({
@@ -66,30 +73,38 @@ export const artifactLibraryRouter = t.router({
     .input(artifactIdInputSchema)
     .query(({ ctx, input }) => ctx.artifactLibrary.listVersions(input.id)),
 
-  create: onAccount({ needs: "artifacts:manage" })
-    .input(artifactCreateInputSchema)
-    .mutation(({ ctx, input: { agentId, ...rest } }) =>
-      ctx.artifactLibrary.create(rest, {
-        author: "user",
-        ...(agentId === undefined ? {} : { agentId }),
-      }),
-    ),
+  create: actsOnAgent({
+    needs: "artifacts:manage",
+    input: artifactCreateInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).mutation(({ ctx, input: { agentId, ...rest } }) =>
+    ctx.artifactLibrary.create(rest, {
+      author: actingAgentOf(ctx.user) ? "agent" : "user",
+      ...(agentId === undefined ? {} : { agentId }),
+    }),
+  ),
 
-  update: onAccount({ needs: "artifacts:manage" })
-    .input(artifactUpdateInputSchema)
-    .mutation(({ ctx, input: { id, ...rest } }) =>
-      ctx.artifactLibrary.update(id, rest, { user: true }),
-    ),
+  update: actsOnAgent({
+    needs: "artifacts:manage",
+    input: artifactUpdateInputSchema,
+    target: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).mutation(({ ctx, input: { id, ...rest } }) =>
+    ctx.artifactLibrary.update(id, rest, attributionOf(ctx.user)),
+  ),
 
-  setSharing: onAccount({ needs: "artifacts:manage" })
-    .input(artifactSharingInputSchema)
-    .mutation(({ ctx, input: { id, ...rest } }) =>
-      ctx.artifactLibrary.setSharing(id, rest),
-    ),
+  setSharing: actsOnAgent({
+    needs: "artifacts:manage",
+    input: artifactSharingInputSchema,
+    target: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).mutation(({ ctx, input: { id, ...rest } }) =>
+    ctx.artifactLibrary.setSharing(id, rest),
+  ),
 
-  delete: onAccount({ needs: "artifacts:manage" })
-    .input(artifactIdInputSchema)
-    .mutation(({ ctx, input }) => ctx.artifactLibrary.delete(input.id)),
+  delete: actsOnAgent({
+    needs: "artifacts:manage",
+    input: artifactIdInputSchema,
+    target: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).mutation(({ ctx, input }) => ctx.artifactLibrary.delete(input.id)),
 
   createUploadUrl: onAccount({ needs: "artifacts:manage" })
     .input(artifactUploadUrlInputSchema)

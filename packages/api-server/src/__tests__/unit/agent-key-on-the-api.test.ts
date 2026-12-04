@@ -30,14 +30,35 @@ const SCHEDULES: Record<string, string> = {
   "sched-other": "agent-z",
 };
 
+const ENVIRONMENTS: Record<string, string> = {
+  "env-own": "agent-a",
+  "env-of-sub": "sub-1",
+};
+
+const ARTIFACTS: Record<string, string | null> = {
+  "art-own": "agent-a",
+  "art-of-sub": "sub-1",
+  "art-of-owner": null,
+  "art-other": "agent-z",
+};
+
 const resolveTarget = createAgentTargetResolver({
   schedules: {
     getById: async (id) =>
       SCHEDULES[id] === undefined ? null : { agentId: SCHEDULES[id] },
   },
   egressRules: { getById: async () => null },
-  environments: { get: async () => null },
+  environments: {
+    get: async (id) =>
+      ENVIRONMENTS[id] === undefined
+        ? null
+        : { owningAgentId: ENVIRONMENTS[id] },
+  },
   approvals: { getPending: async () => null },
+  artifacts: {
+    getById: async (id) =>
+      id in ARTIFACTS ? { agentId: ARTIFACTS[id] ?? null } : null,
+  },
 });
 
 const subAgentParent = async (agentId: string) =>
@@ -47,8 +68,11 @@ const reached = new Error("the service was reached");
 
 const SERVICES = [
   "agents",
+  "artifactLibrary",
   "invocationsQuery",
   "schedules",
+  "skills",
+  "environments",
   "egressRules",
   "connections",
   "apiKeys",
@@ -294,5 +318,149 @@ describe("a key that holds scopes on its Agent and on its sub-agents", () => {
     const { refused, boundTo } = await call(key, "agents.list");
     expect(refused).toBeNull();
     expect(boundTo[0]).toEqual(["agent-a", "sub-1"]);
+  });
+});
+
+describe("a key that deletes sub-agents and manages its own artifacts and skills", () => {
+  const key = keyOfAgentA({
+    itself: ["agent:delete", "artifacts:manage", "skills:manage"],
+    subAgents: ["agent:delete", "artifacts:manage", "skills:manage"],
+  });
+  const SKILL = {
+    source: "https://github.com/example/skills",
+    name: "review",
+    version: "abc123",
+  };
+
+  // TEST_SCENARIO: the key installs a skill on its own Agent, bound to that one Agent. On a sub-agent it is refused, though its list for sub-agents names the scope, because the table's row never gives that list skills; on another Agent it is refused too.
+  it("installs a skill on its own Agent alone", async () => {
+    expect(
+      await call(key, "skills.install", { ...SKILL, agentId: "agent-a" }),
+    ).toEqual({ refused: null, boundTo: [["agent-a"]] });
+    expect(
+      await call(key, "skills.install", { ...SKILL, agentId: "sub-1" }),
+    ).toEqual({
+      refused: "This agent's key does not hold skills:manage there.",
+      boundTo: [],
+    });
+    expect(
+      await call(key, "skills.install", { ...SKILL, agentId: "agent-z" }),
+    ).toEqual({ refused: NOT_ITS_AGENT("agent-z"), boundTo: [] });
+  });
+  const NOT_ITS_AGENT = (agentId: string) =>
+    `This agent's key acts on its own agent and its sub-agents, not on agent ${agentId}.`;
+
+  // TEST_SCENARIO: the key deletes a sub-agent that belongs to its Agent, bound to that sub-agent alone. It is refused deleting its own Agent, though its list for its own Agent names the scope, because the table's row never gives that list a delete; and it is refused deleting another Agent.
+  it("deletes a sub-agent, never its own Agent or another", async () => {
+    expect(await call(key, "agents.delete", { id: "sub-1" })).toEqual({
+      refused: null,
+      boundTo: [["sub-1"]],
+    });
+    expect(await call(key, "agents.delete", { id: "agent-a" })).toEqual({
+      refused: "This agent's key does not hold agent:delete there.",
+      boundTo: [],
+    });
+    expect(await call(key, "agents.delete", { id: "agent-z" })).toEqual({
+      refused: NOT_ITS_AGENT("agent-z"),
+      boundTo: [],
+    });
+  });
+
+  // TEST_SCENARIO: the key makes an artifact for its own Agent, and changes, shares and deletes one of its own Agent's artifacts, each bound to that one Agent. The calls that name only an artifact read its Agent from it.
+  it.each([
+    [
+      "artifactLibrary.create",
+      { title: "t", content: "c", agentId: "agent-a" },
+    ],
+    ["artifactLibrary.update", { id: "art-own", title: "t" }],
+    ["artifactLibrary.setSharing", { id: "art-own", visibility: "private" }],
+    ["artifactLibrary.delete", { id: "art-own" }],
+  ])("is let through %s on its own Agent", async (path, input) => {
+    expect(await call(key, path, input)).toEqual({
+      refused: null,
+      boundTo: [["agent-a"]],
+    });
+  });
+
+  // TEST_SCENARIO: an artifact of a sub-agent is refused, though the key's list for sub-agents names the scope, because the table's row never gives that list artifacts; so is one of another Agent, and making an artifact for either.
+  it.each([
+    ["artifactLibrary.update", { id: "art-of-sub", title: "t" }, null],
+    ["artifactLibrary.delete", { id: "art-of-sub" }, null],
+    [
+      "artifactLibrary.create",
+      { title: "t", content: "c", agentId: "sub-1" },
+      null,
+    ],
+    ["artifactLibrary.update", { id: "art-other", title: "t" }, "agent-z"],
+    ["artifactLibrary.setSharing", { id: "art-other" }, "agent-z"],
+    [
+      "artifactLibrary.create",
+      { title: "t", content: "c", agentId: "agent-z" },
+      "agent-z",
+    ],
+  ])("is refused %s %j", async (path, input, other) => {
+    expect(await call(key, path, input)).toEqual({
+      refused:
+        other === null
+          ? "This agent's key does not hold artifacts:manage there."
+          : NOT_ITS_AGENT(other),
+      boundTo: [],
+    });
+  });
+
+  // TEST_SCENARIO: an artifact of the owner's own belongs to no Agent, so a change of it runs bound to no Agent at all, and the library finds nothing in reach. Making an artifact that names no Agent would make one of the owner's own, and is refused.
+  it("reaches no artifact of the owner's own", async () => {
+    expect(
+      await call(key, "artifactLibrary.delete", { id: "art-of-owner" }),
+    ).toEqual({ refused: null, boundTo: [[]] });
+    expect(
+      await call(key, "artifactLibrary.create", { title: "t", content: "c" }),
+    ).toEqual({ refused: AGENT_KEY_NOT_HERE, boundTo: [] });
+  });
+});
+
+describe("a key that manages its own Agent's Environments", () => {
+  const key = keyOfAgentA({
+    itself: ["environments:manage", "environmentMembers:manage"],
+    subAgents: ["environments:manage", "environmentMembers:manage"],
+  });
+
+  // TEST_SCENARIO: the key keeps its own Agent's Environment awake, changes when it expires, "never" included, and deletes it, each bound to that one Agent, as the Agent's own Environment tools do.
+  it.each([
+    ["environments.setAwake", { id: "env-own", awake: true }],
+    ["environments.extend", { id: "env-own", expiresAt: "never" }],
+    ["environments.delete", { id: "env-own" }],
+  ])("is let through %s on its own Agent", async (path, input) => {
+    expect(await call(key, path, input)).toEqual({
+      refused: null,
+      boundTo: [["agent-a"]],
+    });
+  });
+
+  // TEST_SCENARIO: who may open an Environment is never an Agent key's to choose, on its own Agent or any other, whatever its lists name: the Agent's own tools refuse it too.
+  it.each([
+    [
+      "environments.setMembers",
+      { id: "env-own", emails: ["someone@example.com"] },
+    ],
+    [
+      "environments.setAgentMembers",
+      { owningAgentId: "agent-a", emails: ["someone@example.com"] },
+    ],
+  ])("is refused %s", async (path, input) => {
+    expect(await call(key, path, input)).toEqual({
+      refused: "An agent's key never holds environmentMembers:manage.",
+      boundTo: [],
+    });
+  });
+
+  // TEST_SCENARIO: a sub-agent's Environment is refused, though the key's list for sub-agents names the scope, because the table's row never gives that list Environments.
+  it("is refused deleting a sub-agent's Environment", async () => {
+    expect(
+      await call(key, "environments.delete", { id: "env-of-sub" }),
+    ).toEqual({
+      refused: "This agent's key does not hold environments:manage there.",
+      boundTo: [],
+    });
   });
 });

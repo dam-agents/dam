@@ -1,7 +1,7 @@
 import {
+  agentKeyHolds,
   EDITOR_PERMISSION_FOR,
   editorEmailOf,
-  holds,
   type AgentPermission,
   type AgentTarget,
   type ApiContext,
@@ -44,13 +44,20 @@ export function createActOnAgent(deps: {
       for (const agentId of agentIds) {
         const list =
           agentId === holder.agentId
-            ? holder.itself
+            ? "itself"
             : (await deps.subAgentParent(agentId)) === holder.agentId
-              ? holder.subAgents
+              ? "subAgents"
               : undefined;
         if (list === undefined)
           return { ok: false, error: "Forbidden", lacks: "agent", agentId };
-        if (!holds(list, needs))
+        if (
+          !agentKeyHolds(
+            holder[list],
+            list,
+            needs,
+            call.mutation ? "mutation" : "query",
+          )
+        )
           return { ok: false, error: "Forbidden", lacks: "scope" };
       }
       return { ok: true, ctx: deps.contextFor({ ...deps.user, agentIds }) };
@@ -104,12 +111,14 @@ export function createAcrossAgents(deps: {
   contextFor: (identity: UserIdentity) => ApiContext;
   subAgentsOf: (agentId: string) => Promise<string[]>;
 }): ApiContext["acrossAgents"] {
-  return async (needs) => {
+  return async (needs, call) => {
     const holder = deps.user.holder;
     if (holder.kind !== "agentKey") return deps.self();
     const agentIds = [
-      ...(holds(holder.itself, needs) ? [holder.agentId] : []),
-      ...(holds(holder.subAgents, needs)
+      ...(agentKeyHolds(holder.itself, "itself", needs, call)
+        ? [holder.agentId]
+        : []),
+      ...(agentKeyHolds(holder.subAgents, "subAgents", needs, call)
         ? await deps.subAgentsOf(holder.agentId)
         : []),
     ];

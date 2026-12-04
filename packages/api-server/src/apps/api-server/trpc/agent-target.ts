@@ -36,8 +36,9 @@ const found = (agentIds: readonly (string | undefined | null)[]): string[] => [
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Which Agents a procedure's input acts on, for
  * the check of a caller's binding and the Agent Permission check. Some
- * procedures name only a schedule, an Egress Rule, an Environment or
- * approvals, so the Agent is read from that record without any owner scope.
+ * procedures name only a schedule, an Egress Rule, an Environment, approvals
+ * or an artifact, so the Agent is read from that record without any owner
+ * scope. An artifact of the owner's own belongs to no Agent, so it names none.
  * For an Agent Editor, records given together must all belong to one Agent.
  * An approval also needs the permission of what it lets through: a harness
  * tool call needs `sessions`; network access, a web search, a proposed rule
@@ -56,6 +57,9 @@ export function createAgentTargetResolver(deps: {
     getPending(
       id: string,
     ): Promise<{ agentId: string; type: ApprovalType } | null>;
+  };
+  artifacts: {
+    getById(id: string): Promise<{ agentId: string | null } | null>;
   };
 }): (target: AgentTarget) => Promise<TargetAgents> {
   const oneAgent = (agentIds: readonly (string | undefined)[]) => {
@@ -87,6 +91,11 @@ export function createAgentTargetResolver(deps: {
       )
       .with({ kind: "environment" }, async ({ environmentId }) =>
         records([(await deps.environments.get(environmentId))?.owningAgentId]),
+      )
+      .with({ kind: "artifact" }, async ({ artifactId }) =>
+        records([
+          (await deps.artifacts.getById(artifactId))?.agentId ?? undefined,
+        ]),
       )
       .with({ kind: "approvals" }, async ({ approvalIds }) => {
         const rows = await Promise.all(

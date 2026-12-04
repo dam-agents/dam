@@ -783,6 +783,27 @@ describe("library service — an agent sees only what it published (#6181)", () 
     expect(rows).toHaveLength(3);
   });
 
+  // TEST_SCENARIO: a caller bound to no Agent at all, as an Agent key is when the artifact it names belongs to no Agent of its, finds nothing to change: the owner's own upload and every Agent's artifact are not found, and stay as they were.
+  it("changes nothing when it is bound to no agent", async () => {
+    const rows = library();
+    const service = await serviceFor(rows, [], {
+      kind: "agents",
+      agentIds: [],
+    });
+    for (const id of ["upload", "mine", "sibling"]) {
+      await expect(service.update(id, { title: "taken" })).rejects.toThrow(
+        /not found/,
+      );
+      await expect(
+        service.setSharing(id, { visibility: "public" }),
+      ).rejects.toThrow(/not found/);
+      await expect(service.delete(id)).rejects.toThrow(/not found/);
+    }
+    expect(rows.map((r) => [r.id, r.title, r.visibility])).toEqual(
+      library().map((r) => [r.id, r.title, r.visibility]),
+    );
+  });
+
   it("still manages its own artifacts", async () => {
     const rows = library();
     const service = await serviceFor(rows, [], agentA);

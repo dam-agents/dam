@@ -34,7 +34,7 @@ const agentKeyOf = (agentId: string): UserIdentity => ({
   holder: {
     kind: "agentKey",
     agentId,
-    itself: AGENT_KEY_SCOPES,
+    itself: AGENT_KEY_SCOPES.itself,
     subAgents: [],
   },
   agentIds: [agentId],
@@ -46,6 +46,7 @@ const resolveTarget = createAgentTargetResolver({
   egressRules: { getById: async () => null },
   environments: { get: async () => null },
   approvals: { getPending: async () => null },
+  artifacts: { getById: async () => null },
 });
 
 const editorOf: Record<string, string[]> = { [AGENT]: [EDITOR_EMAIL] };

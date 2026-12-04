@@ -37,7 +37,7 @@ export const environmentsRouter = t.router({
   }),
 
   setAgentMembers: actsOnAgent({
-    needs: "environments:manage",
+    needs: "environmentMembers:manage",
     input: environmentAgentMembersInputSchema,
     target: (input) => agentTarget(input.owningAgentId),
   }).mutation(({ ctx, input }) => {
@@ -48,7 +48,7 @@ export const environmentsRouter = t.router({
   }),
 
   setMembers: actsOnAgent({
-    needs: "environments:manage",
+    needs: "environmentMembers:manage",
     input: environmentMembersInputSchema,
     target: (input) => environmentTarget(input.id),
   }).mutation(({ ctx, input }) =>

@@ -1,3 +1,4 @@
+import { actingAgentOf } from "api-server-api";
 import type { ApiContext, UserIdentity } from "api-server-api";
 import {
   ChannelType,
@@ -16,7 +17,10 @@ import {
   connectionGrantProvisioner,
   inheritanceOf,
 } from "../../../modules/agents/index.js";
-import { artifactScopeOf } from "../../../modules/artifact-library/index.js";
+import {
+  artifactScopeOf,
+  createArtifactAgentLookup,
+} from "../../../modules/artifact-library/index.js";
 import { composeAssistantsForOwner } from "../../../modules/assistants/index.js";
 import { assistantProvisioningGuard } from "../../../modules/assistants/services/provisioning-guard-instance.js";
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
@@ -226,9 +230,12 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     egressRules: createEgressRulesRepository(db),
     environments: createEnvironmentsRepository(db),
     approvals: createApprovalsRepository(db),
+    artifacts: createArtifactAgentLookup(db),
   });
 
   const contextFor = (user: UserIdentity, surface: string): ApiContext => {
+    /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose key makes this call, or nothing for a person or an owner key: the one value every service is told who acts by. */
+    const actingAgent = actingAgentOf(user);
     const actOnAgent = createActOnAgent({
       user,
       self: () => ctx,
@@ -261,9 +268,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
-      ...(user.holder.kind === "agentKey"
-        ? { actingAgent: user.holder.agentId }
-        : {}),
+      ...(actingAgent ? { actingAgent } : {}),
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,
@@ -410,7 +415,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       boot: schedulesBoot,
       owner: user.sub,
       agentBinding: user.agentIds,
-      creator: user.holder.kind === "agentKey" ? "agent" : "user",
+      ...(actingAgent ? { actingAgent } : {}),
       agentExists,
     });
     const invocationsQuery = composeInvocationsQueryForOwner({
@@ -481,6 +486,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       agentStateCache: boot.agentStateCache,
       agentStore: { authority: config.agentStore },
       surface,
+      ...(actingAgent ? { actingAgent } : {}),
       api,
       namespace: config.namespace,
       owner: user.sub,
@@ -880,7 +886,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       egressRules,
       webSearch,
       invocationsQuery,
-      environments: environmentsFor(user.sub),
+      environments: environmentsFor(user.sub, actingAgent),
       invocationsControl,
       starterKits,
       kbShares,

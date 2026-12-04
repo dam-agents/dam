@@ -247,10 +247,12 @@ export interface SurfaceAttribution {
   coreRole?: string;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: which client a request comes from, for what it may do there and for the record: the web app, the CLI signed in, or anything else. A request made with an API key of any kind is always "other", whatever its token claims, so the web app's own surfaces, such as the artifact Share dialog, never answer a key. */
 export function clientSurface(
   principal: VerifiedPrincipal,
   attribution: SurfaceAttribution,
 ): string {
+  if (principal.user.keyId !== undefined) return "other";
   return principal.azp === attribution.uiClientId
     ? "ui"
     : principal.azp === attribution.cliClientId

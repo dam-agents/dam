@@ -63,7 +63,10 @@ export interface ComposeEnvironmentsDeps {
 }
 
 export interface EnvironmentsComposition {
-  environmentsFor: (owner: string) => EnvironmentsServiceImpl;
+  environmentsFor: (
+    owner: string,
+    actingAgent?: string,
+  ) => EnvironmentsServiceImpl;
   cleanupSource: {
     name: string;
     listAgentIds: () => Promise<string[]>;
@@ -135,9 +138,10 @@ export function composeEnvironmentsOver(
       );
     },
   };
-  const environmentsFor = (owner: string) =>
+  const environmentsFor = (owner: string, actingAgent?: string) =>
     createEnvironmentsService({
       owner,
+      ...(actingAgent ? { actingAgent } : {}),
       repo,
       members,
       editorsOf: deps.editorsOf,

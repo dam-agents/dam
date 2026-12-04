@@ -21,9 +21,10 @@
  * operator alone.
  *
  * `agentKey` says what an Agent key may do with the scope, and every row must
- * say it. An Agent holds its key itself, and whatever can make the Agent act
- * can use it, so a call made with an Agent key must never let any Agent reach
- * more than it could.
+ * say it: `never`, or one word for the key's own Agent (`itself`) and one for
+ * that Agent's sub-agents (`subAgents`). An Agent holds its key itself, and
+ * whatever can make the Agent act can use it, so a call made with an Agent
+ * key must never let any Agent reach more than it could.
  * - `never`: no Agent key is answered for it, whatever its lists name. This
  *   is what a row says until someone has read every procedure that asks for
  *   the scope, and everything those procedures set off. What they write could
@@ -34,16 +35,21 @@
  * - `reads`: the scope reads, gives nothing to reach, and reads nothing of
  *   an Agent other than the one the call names. Only a `read` scope may say
  *   it, and an Agent key is answered for it by a query alone.
- * - `works`: the scope makes an Agent work, or deletes it. What the Agent
- *   does changes, and what it can reach does not.
+ * - `changes`: the scope changes the Agent's own work, such as its schedules,
+ *   its artifacts and its skills, or removes a sub-agent. What the Agent does
+ *   or has made changes, and what any Agent can reach does not: no more than
+ *   the Agent's own platform tools already change.
  */
+type AgentKeyWord<Name extends string> = Name extends `${string}:read`
+  ? "never" | "reads"
+  : "never" | "changes";
+
 type ScopeRow<Name extends string> = { about: string } & (
   | { heldBy: "person" | "operator"; agentKey: "never" }
   | {
       heldBy: "anyone";
-      agentKey: Name extends `${string}:read`
-        ? "never" | "reads"
-        : "never" | "works";
+      agentKey:
+        "never" | { itself: AgentKeyWord<Name>; subAgents: AgentKeyWord<Name> };
     }
 );
 
@@ -61,12 +67,12 @@ export const SCOPES = scopeTable({
   },
   "agent:delete": {
     heldBy: "anyone",
-    agentKey: "works",
+    agentKey: { itself: "never", subAgents: "changes" },
     about: "delete an Agent",
   },
   "agent:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "an Agent's name, state and runtime",
   },
   "apiKeys:manage": {
@@ -81,12 +87,12 @@ export const SCOPES = scopeTable({
   },
   "artifacts:manage": {
     heldBy: "anyone",
-    agentKey: "never",
+    agentKey: { itself: "changes", subAgents: "never" },
     about: "make, change, share and delete artifacts and their folders",
   },
   "artifacts:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "artifacts and their folders",
   },
   "assistant:manage": {
@@ -97,7 +103,7 @@ export const SCOPES = scopeTable({
   },
   "backgroundWork:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "what an Agent runs in the background",
   },
   "caseStudies:manage": {
@@ -107,7 +113,7 @@ export const SCOPES = scopeTable({
   },
   "caseStudies:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "case studies",
   },
   "channelLinks:manage": {
@@ -132,7 +138,7 @@ export const SCOPES = scopeTable({
   },
   "chatForms:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "how an Agent asks with forms in a chat",
   },
   "connections:manage": {
@@ -142,7 +148,7 @@ export const SCOPES = scopeTable({
   },
   "connections:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "which Connections an Agent holds",
   },
   "costReviews:manage": {
@@ -182,7 +188,7 @@ export const SCOPES = scopeTable({
   },
   "egressRules:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "the hosts an Agent may reach",
   },
   "envVars:manage": {
@@ -190,14 +196,20 @@ export const SCOPES = scopeTable({
     agentKey: "never",
     about: "an Agent's environment variables",
   },
-  "environments:manage": {
+  "environmentMembers:manage": {
     heldBy: "anyone",
     agentKey: "never",
-    about: "make, change and delete an Agent's Environments",
+    about: "who may open an Agent's Environments: people and other Agents",
+  },
+  "environments:manage": {
+    heldBy: "anyone",
+    agentKey: { itself: "changes", subAgents: "never" },
+    about:
+      "keep an Agent's Environments awake, change when they expire, delete them",
   },
   "environments:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "Environments",
   },
   "feed:manage": {
@@ -262,7 +274,7 @@ export const SCOPES = scopeTable({
   },
   "knowledge:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "an Agent's knowledge bases",
   },
   "lifecycle:manage": {
@@ -272,12 +284,12 @@ export const SCOPES = scopeTable({
   },
   "metrics:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "an Agent's metrics",
   },
   "platform:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "what the install offers: templates, harnesses, providers, features",
   },
   "preferences:manage": {
@@ -295,7 +307,11 @@ export const SCOPES = scopeTable({
     agentKey: "never",
     about: "make, change and delete the owner's profiles",
   },
-  "profiles:read": { heldBy: "anyone", agentKey: "reads", about: "profiles" },
+  "profiles:read": {
+    heldBy: "anyone",
+    agentKey: { itself: "reads", subAgents: "reads" },
+    about: "profiles",
+  },
   "satellites:manage": {
     heldBy: "anyone",
     agentKey: "never",
@@ -303,7 +319,7 @@ export const SCOPES = scopeTable({
   },
   "satellites:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "Satellites and their jobs",
   },
   "satellites:serve": {
@@ -313,10 +329,14 @@ export const SCOPES = scopeTable({
   },
   "schedules:manage": {
     heldBy: "anyone",
-    agentKey: "works",
+    agentKey: { itself: "changes", subAgents: "changes" },
     about: "make, change, run and delete an Agent's schedules",
   },
-  "schedules:read": { heldBy: "anyone", agentKey: "reads", about: "schedules" },
+  "schedules:read": {
+    heldBy: "anyone",
+    agentKey: { itself: "reads", subAgents: "reads" },
+    about: "schedules",
+  },
   "secretRef:manage": {
     heldBy: "anyone",
     agentKey: "never",
@@ -334,7 +354,7 @@ export const SCOPES = scopeTable({
   },
   "sessions:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "an Agent's sessions",
   },
   "settings:manage": {
@@ -344,7 +364,7 @@ export const SCOPES = scopeTable({
   },
   "settings:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "an Agent's settings",
   },
   "skillPublish:manage": {
@@ -354,13 +374,17 @@ export const SCOPES = scopeTable({
   },
   "skills:manage": {
     heldBy: "anyone",
-    agentKey: "never",
+    agentKey: { itself: "changes", subAgents: "never" },
     about: "skills, skill sets and skill sources",
   },
-  "skills:read": { heldBy: "anyone", agentKey: "reads", about: "skills" },
+  "skills:read": {
+    heldBy: "anyone",
+    agentKey: { itself: "reads", subAgents: "reads" },
+    about: "skills",
+  },
   "spend:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "spend and its limits",
   },
   "spendLimits:manage": {
@@ -370,12 +394,12 @@ export const SCOPES = scopeTable({
   },
   "telegramChats:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "the Telegram chats an Agent is in",
   },
   "telemetry:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: { itself: "reads", subAgents: "reads" },
     about: "an Agent's logs and turns",
   },
   "terminal:manage": {
@@ -403,7 +427,36 @@ export const KEY_SCOPES: readonly Scope[] = SCOPE_NAMES.filter(
 
 export const isScope = (s: string): s is Scope => s in SCOPES;
 
-/* UNIT_BOUNDARY_DESCRIPTION: the scopes an Agent key may hold, on its Agent or on that Agent's sub-agents: every scope whose row in the table does not say `never`. Nothing else decides it. */
-export const AGENT_KEY_SCOPES: readonly Scope[] = SCOPE_NAMES.filter(
-  (s) => SCOPES[s].agentKey !== "never",
-);
+export type AgentKeyList = "itself" | "subAgents";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the word a scope's row says for one list of an Agent key: what the key may do with the scope on its own Agent, or on that Agent's sub-agents. */
+export function agentKeyWord(
+  needs: Scope,
+  list: AgentKeyList,
+): "never" | "reads" | "changes" {
+  const { agentKey } = SCOPES[needs];
+  return agentKey === "never" ? "never" : agentKey[list];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether one list of an Agent key answers a call. The row's word for that list answers first: `never` refuses, `reads` answers a query alone. Only then does the list itself count, so a list never opens what its row closes. Every check of an Agent key goes through here. */
+export function agentKeyHolds(
+  held: readonly Scope[],
+  list: AgentKeyList,
+  needs: Scope,
+  call: "query" | "mutation" | "subscription",
+): boolean {
+  const word = agentKeyWord(needs, list);
+  if (word === "never") return false;
+  if (word === "reads" && call !== "query") return false;
+  return holds(held, needs);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scopes an Agent key may hold, on its own Agent and on that Agent's sub-agents: every scope whose row does not say `never` for that list. Nothing else decides it. */
+export const AGENT_KEY_SCOPES: Readonly<
+  Record<AgentKeyList, readonly Scope[]>
+> = {
+  itself: SCOPE_NAMES.filter((s) => agentKeyWord(s, "itself") !== "never"),
+  subAgents: SCOPE_NAMES.filter(
+    (s) => agentKeyWord(s, "subAgents") !== "never",
+  ),
+};

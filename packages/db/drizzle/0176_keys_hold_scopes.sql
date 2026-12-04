@@ -10,9 +10,9 @@
 -- its scopes rewritten by one rule: each old scope becomes every new scope
 -- that it was enough for, and agents:operate also opens a terminal, as the
 -- relay asked of it, and a key bound to one Agent keeps only the scopes an
--- Agent key may hold: the rows of the scope table that do not say never.
--- That key becomes the Agent key of its Agent, and holds nothing on its
--- sub-agents, because it reached none. Every binding now lives in agent_id, so
+-- Agent key may hold on its own Agent: the rows of the scope table whose word
+-- for its own Agent is not never. That key becomes the Agent key of its
+-- Agent, and holds nothing on its sub-agents, because it reached none. Every binding now lives in agent_id, so
 -- the list of Agents a key was bound to, agent_ids, goes last.
 ALTER TABLE "api_keys" ADD COLUMN "sub_agent_scopes" text[];--> statement-breakpoint
 ALTER TABLE "api_keys" ADD COLUMN "revoked_reason" text;--> statement-breakpoint
@@ -110,6 +110,7 @@ SET scopes = ARRAY(
     ('agents:manage', 'egressRules:manage'),
     ('agents:manage', 'egressRules:read'),
     ('agents:manage', 'envVars:manage'),
+    ('agents:manage', 'environmentMembers:manage'),
     ('agents:manage', 'environments:manage'),
     ('agents:manage', 'environments:read'),
     ('agents:manage', 'feed:read'),
@@ -144,7 +145,7 @@ SET scopes = ARRAY(
     ('satellites:serve', 'satellites:serve')
   ) AS m(old, scope) ON m.old = held.old
   WHERE k.agent_ids IS NULL
-     OR m.scope IN ('agent:delete', 'agent:read', 'artifacts:read', 'backgroundWork:read', 'caseStudies:read', 'chatForms:read', 'connections:read', 'egressRules:read', 'environments:read', 'knowledge:read', 'metrics:read', 'platform:read', 'profiles:read', 'satellites:read', 'schedules:manage', 'schedules:read', 'sessions:read', 'settings:read', 'skills:read', 'spend:read', 'telegramChats:read', 'telemetry:read')
+     OR m.scope IN ('agent:read', 'artifacts:manage', 'artifacts:read', 'backgroundWork:read', 'caseStudies:read', 'chatForms:read', 'connections:read', 'egressRules:read', 'environments:manage', 'environments:read', 'knowledge:read', 'metrics:read', 'platform:read', 'profiles:read', 'satellites:read', 'schedules:manage', 'schedules:read', 'sessions:read', 'settings:read', 'skills:manage', 'skills:read', 'spend:read', 'telegramChats:read', 'telemetry:read')
   ORDER BY m.scope
 )
 WHERE k.agent_id IS NULL;--> statement-breakpoint
