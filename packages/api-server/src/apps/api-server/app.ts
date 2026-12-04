@@ -32,6 +32,7 @@ import {
   createUpgradeHandler,
   relayRoute,
   selfAuthenticated,
+  type UpgradeRouteHandler,
 } from "./agent-proxies/upgrade.js";
 import type { ApiServerDeps, ApiVariables } from "./deps.js";
 import { mountRoutes } from "./routes/index.js";
@@ -67,7 +68,8 @@ const PUBLIC_PATHS = [
   "/api/terms",
 ];
 
-export function startApiServerApp(deps: ApiServerDeps) {
+/* UNIT_BOUNDARY_DESCRIPTION: every way into the API server, put together before anything listens: the HTTP routes, and the paths that upgrade to a socket. The server serves exactly what this returns, and the test of every way in walks exactly what this returns, so nothing is served that the test does not see. */
+export function composeApiServerApp(deps: ApiServerDeps) {
   const { config } = deps;
   const verifyOwner = (agentId: string, ownerSub: string) =>
     deps.agentsRepo.isOwnedBy(agentId, ownerSub);
@@ -153,22 +155,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
   });
   if (ui) app.route("/", ui);
 
-  const server = serve(
-    {
-      fetch: app.fetch,
-      port: config.port,
-      serverOptions: {
-        requestTimeout: 0,
-        headersTimeout: 60_000,
-      },
-    },
-    () => {
-      process.stderr.write(
-        `api-server listening on http://localhost:${config.port}\n`,
-      );
-    },
-  );
-
   const trpcWs = createTrpcWsEndpoint({
     authenticate,
     surfaceAttribution: deps.surfaceAttribution,
@@ -215,7 +201,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
     deps.agentsRepo,
   );
 
-  const pathUpgrades = createUpgradeHandler({
+  const sockets: Record<string, UpgradeRouteHandler> = {
     "/api/trpc-ws": selfAuthenticated(trpcWs),
     "/api/agents/:id/acp": relayRoute(
       relayAdmission,
@@ -248,14 +234,11 @@ export function startApiServerApp(deps: ApiServerDeps) {
       "trpc",
       "sessions",
     ),
-  });
-  server.on("upgrade", (req, socket, head) => {
-    if (deps.environmentGate.handleUpgrade(req, socket as Duplex, head)) return;
-    void pathUpgrades(req, socket as Duplex, head);
-  });
+  };
 
   return {
-    server,
+    app,
+    sockets,
     trpcWs,
     closeRelays() {
       acpRelay.close();
@@ -266,4 +249,33 @@ export function startApiServerApp(deps: ApiServerDeps) {
       editorSockets.close();
     },
   };
+}
+
+export function startApiServerApp(deps: ApiServerDeps) {
+  const { config } = deps;
+  const { app, sockets, trpcWs, closeRelays } = composeApiServerApp(deps);
+
+  const server = serve(
+    {
+      fetch: app.fetch,
+      port: config.port,
+      serverOptions: {
+        requestTimeout: 0,
+        headersTimeout: 60_000,
+      },
+    },
+    () => {
+      process.stderr.write(
+        `api-server listening on http://localhost:${config.port}\n`,
+      );
+    },
+  );
+
+  const pathUpgrades = createUpgradeHandler(sockets);
+  server.on("upgrade", (req, socket, head) => {
+    if (deps.environmentGate.handleUpgrade(req, socket as Duplex, head)) return;
+    void pathUpgrades(req, socket as Duplex, head);
+  });
+
+  return { server, trpcWs, closeRelays };
 }
