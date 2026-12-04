@@ -1,4 +1,4 @@
-// UNIT_BOUNDARY_DESCRIPTION: the parts of a request path a security log may carry, the path itself and the names of its query parameters, never a parameter's value: a signed link carries its signature in the query and a caller can put a token there, so a log line is no place for one. The whole path is still what the rules match and what an approval shows its owner.
+// UNIT_BOUNDARY_DESCRIPTION: the parts of a request path an audit log may carry, the path itself and the names of its query parameters, never a parameter's value: a signed link carries its signature in the query and a caller can put a token there, so a log line is no place for one. The whole path is still what the rules match and what an approval shows its owner.
 export function auditPath(path: string): {
   path: string;
   queryParameters?: readonly string[];

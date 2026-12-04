@@ -1,8 +1,8 @@
-// TEST_OVERVIEW: the parts of a request path that a security log may carry. A query can hold a signed link's signature or a token a caller put there, so the log keeps the path and the names of its parameters, and never a value, whatever the query looks like.
+// TEST_OVERVIEW: the parts of a request path that an audit log may carry. A query can hold a signed link's signature or a token a caller put there, so the log keeps the path and the names of its parameters, and never a value, whatever the query looks like.
 import { describe, expect, it } from "vitest";
 import { auditPath } from "../../modules/approvals/domain/audit-path.js";
 
-describe("the path a security log keeps", () => {
+describe("the path a audit log keeps", () => {
   // TEST_SCENARIO: a path with no query, and one that ends at a bare question mark, keep the path alone: the question mark named nothing.
   it("keeps a path with no query, or an empty one", () => {
     expect(auditPath("/v1/x")).toEqual({ path: "/v1/x" });

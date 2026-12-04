@@ -93,7 +93,7 @@ describe("ext-authz gate", () => {
     expect(bus.publishes).toHaveLength(0);
   });
 
-  // TEST_SCENARIO: a request's query can carry a signed link's signature or a token the caller put there, so no security log line of any decision carries a query value: every line keeps the path and the names of its parameters, while the rules still match the whole path and the approval still shows it.
+  // TEST_SCENARIO: a request's query can carry a signed link's signature or a token the caller put there, so no audit log line of any decision carries a query value: every line keeps the path and the names of its parameters, while the rules still match the whole path and the approval still shows it.
   it("records the path and query parameter names, never a value", async () => {
     const log = vi.spyOn(securityLogModule, "securityLog");
     const path = "/v1/x?X-Amz-Signature=s3cr3t&sig=a%20b";
