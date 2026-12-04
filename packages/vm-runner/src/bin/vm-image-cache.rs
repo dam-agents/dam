@@ -35,11 +35,19 @@ struct Args {
     // UNIT_BOUNDARY_DESCRIPTION: the SELinux context to put on the cache directory before anything is written there, on a host that confines its containers: the directory the kubelet creates for a hostPath carries the host's own label, which a confined runner may not read, and every tree unpacked below it inherits the label this sets. Empty leaves the label alone.
     #[arg(long = "selinux-label", default_value = "")]
     selinux_label: String,
+    // UNIT_BOUNDARY_DESCRIPTION: the readiness probe: exits zero only when the socket accepts a connection, which a socket file an earlier container left on the hostPath does not.
+    #[arg(long)]
+    probe: bool,
 }
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().json().init();
     let args = Args::parse();
+    if args.probe {
+        std::os::unix::net::UnixStream::connect(&args.socket)
+            .with_context(|| format!("connecting to {}", args.socket.display()))?;
+        return Ok(());
+    }
     let budget = parse_quantity(&args.image_budget)
         .ok()
         .filter(|b| *b > 0)
@@ -98,7 +106,7 @@ fn main() -> anyhow::Result<()> {
                 lifetime.clone(),
             ));
             let stop = lifetime.clone();
-            let serving = tokio::spawn({
+            let mut serving = tokio::spawn({
                 let socket = args.socket.clone();
                 let cache = cache.clone();
                 async move {
@@ -107,15 +115,22 @@ fn main() -> anyhow::Result<()> {
             });
             let mut term =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-            tokio::select! {
-                _ = term.recv() => {}
-                _ = tokio::signal::ctrl_c() => {}
-            }
+            // UNIT_BOUNDARY_DESCRIPTION: a server that stops on its own leaves nothing answering the socket, so the process exits with an error and the kubelet restarts it, rather than living on as a pod that reads Ready and serves nothing.
+            let ended = tokio::select! {
+                _ = term.recv() => None,
+                _ = tokio::signal::ctrl_c() => None,
+                served = &mut serving => Some(served),
+            };
+            let unasked = ended.is_some();
             lifetime.cancel();
             let _ = preloading.await;
-            let served = serving.await?;
+            let served = match ended {
+                Some(served) => served,
+                None => serving.await,
+            }?;
             tokio::task::spawn_blocking(move || cache.flush()).await?;
             served?;
+            anyhow::ensure!(!unasked, "the socket stopped serving before a signal asked it to");
             anyhow::Ok(())
         })
 }
@@ -135,7 +150,7 @@ mod tests {
         let passed: Vec<(&str, &str)> = template
             .lines()
             .filter_map(|line| line.trim().strip_prefix("- --"))
-            .filter_map(|rest| rest.split_once('='))
+            .map(|rest| rest.split_once('=').unwrap_or((rest, "")))
             .collect();
         let names: Vec<&str> = passed.iter().map(|(name, _)| *name).collect();
         for expected in [

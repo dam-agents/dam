@@ -128,6 +128,17 @@ spec:
             {{- if $pullSecrets }}
             - --pull-secret-dir=/etc/vm-image-cache/pull-secrets
             {{- end }}
+          {{- /*
+          Ready once the socket accepts a connection: the cache opens its
+          directory before it binds, and a socket file an earlier container
+          left behind does not count.
+          */}}
+          readinessProbe:
+            exec:
+              command:
+                - vm-image-cache
+                - --probe
+                - --socket=/var/lib/platform/images/.cache.sock
           securityContext:
             {{- include "platform.vmImageCache.securityContext" . | nindent 12 }}
           resources:
@@ -168,6 +179,12 @@ spec:
             {{- if .Values.openshift.enabled }}
             - --selinux-label=system_u:object_r:container_file_t:s0
             {{- end }}
+          readinessProbe:
+            exec:
+              command:
+                - vm-image-cache
+                - --probe
+                - --socket=/var/lib/platform/images-legacy/.cache.sock
           securityContext:
             {{- include "platform.vmImageCache.securityContext" . | nindent 12 }}
           resources:
