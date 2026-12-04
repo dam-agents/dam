@@ -29,7 +29,7 @@ The same address answers the gateway's checks, so a record is tied to its agent 
 While a long call runs, the meter also sends its counts so far, so a call that a gateway restart cuts off still leaves its partial counts.
 
 Only model calls are metered, streamed or not.
-Model lists and token counting are free, and other paid paths, such as batch jobs, are not metered, so a limit does not see their spend.
+Model lists and token counting are free; every other request on a metered chain is metered, so a limit sees a new endpoint's spend and estimates a batch's.
 The session that the machine stamps on a call serves display only, and no total and no limit depends on it.
 
 ### Prices
