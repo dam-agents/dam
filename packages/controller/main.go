@@ -137,13 +137,13 @@ func main() {
 
 	health := newHealth(postgres)
 	go health.serve(ctx, cfg.HealthPort)
-	// UNIT_BOUNDARY_DESCRIPTION: the timer is what tells a blip from an outage, because the kubelet samples once every thirty seconds and a store that recovers and breaks again between two probes would otherwise read as one continuous failure.
-	go every(ctx, 5*time.Second, func() {
-		if postgres != nil && postgres.Ping(ctx) == nil {
-			health.markContact()
-		}
-		health.refreshBlocked()
-	})
+	if postgres != nil {
+		go every(ctx, 5*time.Second, func() {
+			if postgres.Ping(ctx) == nil {
+				health.markContact()
+			}
+		})
+	}
 
 	// UNIT_BOUNDARY_DESCRIPTION: the lease is renewed through a client of its own, whose rate limiter no backlog of reconciles can hold a renewal behind. Each call on it gives up within half the gap between the renew deadline and the lease's end: a leader that failed to renew still tries to release the lease, with one more call, before its workers stop, and that call must end before another candidate may take the lease.
 	leaseCfg := rest.CopyConfig(restCfg)
@@ -275,7 +275,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		idleChecker.WithAgentBackend(postgres)
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the install check is synchronous, so the leader does not reach its workers until it answers; the stage holds that wait to the same bound as a first list that never finishes.
-	health.blockedOn("the VM install check")
+	health.blockedOn("the VM install check to finish")
 	agentReconciler.CheckVMInstall(ctx)
 	health.blockedOn("")
 	go every(ctx, 5*time.Minute, func() { agentReconciler.CheckVMInstall(ctx) })
@@ -302,7 +302,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		}
 		if err := agentReconciler.ReconcileOrphanAnchors(sctx, func(name string) {
 			deleteQueue.Add(deletedAgent{name: name})
-		}); err != nil {
+		}, func() {}); err != nil {
 			slog.WarnContext(sctx, "anchor sweep failed", "error", err)
 		}
 		slog.DebugContext(sctx, "orphan sweep complete", "duration", time.Since(start))
@@ -365,10 +365,10 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			deleteQueue.Add(deletedAgent{name: name})
 		})
 		// UNIT_BOUNDARY_DESCRIPTION: a deletion that happened while no controller ran has its anchor and no row. It goes to the queue before any reconcile works, so the previous incarnation's children cannot be adopted by an Agent of the same name created since.
-		health.blockedOn("the startup anchor sweep")
+		health.blockedOn("the startup anchor sweep to finish")
 		if err := agentReconciler.ReconcileOrphanAnchors(ctx, func(name string) {
 			deleteQueue.Add(deletedAgent{name: name})
-		}); err != nil {
+		}, health.progress); err != nil {
 			slog.Warn("the startup anchor sweep failed", "error", err)
 		}
 		health.blockedOn("")
@@ -900,24 +900,27 @@ func recordAnchorsWhenReady(ctx context.Context, r *reconciler.AgentReconciler, 
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: leaderBlockedTimeout is how long a leader may stand unable to reconcile before its liveness probe gives up on it. A restart releases the Lease, and the standby takes over from a leader that only looked healthy: a store whose feed is down while it still answers a ping, or a startup stage that never finished (the install check, the first list, the anchor sweep, the cache sync). It sits well above a normal start and a resync, so a blip is not a restart.
+// UNIT_BOUNDARY_DESCRIPTION: leaderBlockedTimeout is how long a leader may stand unable to reconcile before its liveness probe gives up on it. A restart releases the Lease, and the standby takes over from a leader that only looked healthy: a store whose feed is down while it still answers a ping, or a startup stage that makes no progress (the install check, the first list, the anchor sweep, the cache sync). It sits well above a normal start and a resync, so a blip is not a restart, and a sweep that keeps finishing anchors is not a stall however long it runs.
 const leaderBlockedTimeout = 3 * time.Minute
 
-// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means the store answered a ping within the last thirty seconds, for a leader and a standby alike: a standby must read ready or a one-replica Deployment's rolling update never replaces the leader. Live means this replica does its work, and only a leader is judged by that: one whose store is unsafe to decide on, or that has waited on a startup stage for longer than leaderBlockedTimeout, is restarted and the standby takes the Lease, while a standby is not restarted by an outage both replicas share.
+// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means the store answered a ping within the last thirty seconds, for a leader and a standby alike: a standby must read ready or a one-replica Deployment's rolling update never replaces the leader. Live means this replica does its work, and only a leader is judged by that: one with no progress in a startup stage, or whose store has not served the fleet, for leaderBlockedTimeout, is restarted and the standby takes the Lease, while a standby is not restarted by an outage both replicas share. A worker that wedges after startup is not what these probes see.
 type healthState struct {
-	storeHealthy func() error
-	lastOK       atomic.Int64
-	// UNIT_BOUNDARY_DESCRIPTION: leadingSince is zero while this replica is a standby, and the instant it started leading otherwise; the store's health only decides the probes of a leader.
+	// UNIT_BOUNDARY_DESCRIPTION: the store answers the fleet on its own clock, so the probe reads when it last did rather than accumulating probe results: a feed that reconnected between two probes is recovery, and a store that has served for longer than the bound is an outage, whoever looked last.
+	storeHealthy  func() error
+	storeServedAt func() time.Time
+	lastOK        atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: leadingSince is zero while this replica is a standby, and the instant it started leading otherwise; the store's health and the startup stages only decide the probes of a leader.
 	leadingSince atomic.Int64
-	// UNIT_BOUNDARY_DESCRIPTION: blockedSince is the first instant a probe found the leader unable to work, and zero while it works: a failure is shown only once it has gone on for leaderBlockedTimeout.
-	blockedSince atomic.Int64
-	stage        atomic.Value
+	// UNIT_BOUNDARY_DESCRIPTION: stage names what a starting leader waits for and stageSince when it last moved, which a sweep that finishes one anchor at a time refreshes; the empty stage means the leader reached its workers.
+	stage      atomic.Value
+	stageSince atomic.Int64
 }
 
 func newHealth(postgres *store.Store) *healthState {
 	h := &healthState{}
 	if postgres != nil {
 		h.storeHealthy = postgres.Healthy
+		h.storeServedAt = postgres.ServedAt
 	}
 	h.markContact()
 	return h
@@ -927,44 +930,41 @@ func (h *healthState) markContact() { h.lastOK.Store(time.Now().Unix()) }
 
 func (h *healthState) lead() { h.leadingSince.Store(time.Now().Unix()) }
 
-// UNIT_BOUNDARY_DESCRIPTION: blockedOn names the stage a starting leader waits at, and the empty stage says it waits for nothing, which is where a leader that reached its workers stands.
-func (h *healthState) blockedOn(stage string) { h.stage.Store(stage) }
+// UNIT_BOUNDARY_DESCRIPTION: blockedOn names the stage a starting leader waits for and starts its clock; the empty stage clears both, which is where a leader that reached its workers stands.
+func (h *healthState) blockedOn(stage string) {
+	if stage == "" {
+		h.stage.Store("")
+		h.stageSince.Store(0)
+		return
+	}
+	h.stageSince.Store(time.Now().Unix())
+	h.stage.Store(stage)
+}
 
-// UNIT_BOUNDARY_DESCRIPTION: blocked names why the leader cannot reconcile, for the log that says which stage a restarted leader was stuck on, and is nil when the leader works or this replica is a standby.
-func (h *healthState) blocked() error {
+// UNIT_BOUNDARY_DESCRIPTION: progress restarts a stage's clock, for a pass that works through the fleet one anchor at a time: a sweep that advances is not a wedged leader, however long it takes, and one that stands still is. It touches no other clock.
+func (h *healthState) progress() { h.stageSince.Store(time.Now().Unix()) }
+
+// UNIT_BOUNDARY_DESCRIPTION: blockedForSustained is what the liveness probe answers: why the leader cannot work, once it has been so for leaderBlockedTimeout, and nothing otherwise. Each clock is read once and a zero clock reads as recovered, so a leader that has just served the fleet again is never failed on a stale reading.
+func (h *healthState) blockedForSustained() error {
 	if h.leadingSince.Load() == 0 {
 		return nil
 	}
-	if h.storeHealthy != nil {
-		if err := h.storeHealthy(); err != nil {
-			return err
-		}
-	}
 	stage, _ := h.stage.Load().(string)
-	if stage != "" {
+	if since := h.stageSince.Load(); stage != "" && since != 0 && time.Since(time.Unix(since, 0)) >= leaderBlockedTimeout {
 		return fmt.Errorf("waiting for %s", stage)
 	}
-	return nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: refreshBlocked records the first instant the leader stood blocked and clears the clock the moment it works again. It runs on the timer as well as in the probe, because a store that recovers and breaks again between two probes is two outages, and only the timer sees the recovery.
-func (h *healthState) refreshBlocked() error {
-	err := h.blocked()
-	if err == nil {
-		h.blockedSince.Store(0)
+	if h.storeHealthy == nil {
 		return nil
 	}
-	h.blockedSince.CompareAndSwap(0, time.Now().Unix())
-	return err
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: blockedForSustained is what the liveness probe answers: the leader's reason once it has held it for leaderBlockedTimeout, and nothing while the clock is shorter or the leader works.
-func (h *healthState) blockedForSustained() error {
-	err := h.refreshBlocked()
+	err := h.storeHealthy()
 	if err == nil {
 		return nil
 	}
-	if time.Since(time.Unix(h.blockedSince.Load(), 0)) < leaderBlockedTimeout {
+	served := h.storeServedAt()
+	if served.IsZero() {
+		served = time.Unix(h.leadingSince.Load(), 0)
+	}
+	if time.Since(served) < leaderBlockedTimeout {
 		return nil
 	}
 	return err

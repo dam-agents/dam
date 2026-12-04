@@ -26,7 +26,10 @@ It hibernates an idle agent: it stops the machine and scales the gateway to zero
 It evicts a gateway pod stuck on a configuration it replaced ([credential-gateway](credential-gateway.md)).
 
 One replica leads, on a Kubernetes Lease it keeps through a 20-second control-plane stall.
-It opens its store before it campaigns; a leader that cannot reconcile for three minutes fails liveness and restarts about four minutes in.
+It opens its store before it campaigns.
+A leader fails liveness after three minutes with no progress in a startup stage, or with a store that has served nothing for three minutes.
+In Postgres mode it also fails after two minutes without a store ping, and restarts about four minutes in.
+Workers that wedge after startup are not detected.
 
 ### api-server
 
@@ -42,7 +45,6 @@ An error the caller did not cause leaves as an internal error, its message and s
 
 Every relay and proxy to an agent checks the caller first.
 It verifies a Keycloak token or an API key, then the caller's ownership of the Agent, the operate scope, and any binding of the key to agents.
-Then it strips the caller's credential and forwards nothing in its place.
 `agent-runtime` authenticates nobody: the runner's NetworkPolicy, which admits a machine's ports only from the api-server and the controller, is the boundary.
 The api-server also wakes a hibernated agent before it forwards the first message of a session.
 
@@ -52,7 +54,6 @@ The MCP endpoint is stateless, so any replica serves any harness call.
 The channel workers need one holder per install, elected on a Kubernetes Lease ([channels](channels.md)).
 
 **Live updates.** A service emits a domain event in its own process after its write commits.
-Events are advisory: nothing may depend on one arriving, and each domain whose events matter has a reconciliation that bounds a loss.
 Sagas consume them, such as the audit trail, and one turns them into thin per-owner hints carried across replicas over Redis.
 A hint names a topic and ids, never entity state, and means "re-read this" to each browser tab's one live subscription.
 A subscription starts with a hint to re-read everything, so a reconnect heals by refetch, not replay.

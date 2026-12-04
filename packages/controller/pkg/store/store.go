@@ -115,6 +115,13 @@ func (s *Store) Healthy() error {
 	return nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: ServedAt is the last instant the store answered the fleet, as a list, a relist or a notification, and zero before its first answer. A leader's liveness measures an outage from it rather than from its own samples, because a feed that reconnected between two samples and broke again did serve the fleet in between, and that is recovery however briefly a probe looked.
+func (s *Store) ServedAt() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.contact
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: Get reads one Agent live: the reconcile of a victim and a delete both decide
 // UNIT_BOUNDARY_DESCRIPTION: from this rather than from the cache.
 func (s *Store) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {

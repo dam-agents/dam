@@ -307,16 +307,21 @@ func TestAnchorSweepFindsMissedDeletions(t *testing.T) {
 	now := time.Now()
 	r.clock = func() time.Time { return now }
 	var enqueued []string
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	advanced := 0
+	progress := func() { advanced++ }
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, progress))
 	assert.Empty(t, enqueued, "a live Agent's anchor was enqueued")
+	assert.NotZero(t, advanced, "the sweep read an anchor without reporting progress, so a leader counts a sweep that advances as a stall")
+	perSweep := advanced
 
 	backend.gone = true
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, progress))
 	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
 
 	now = now.Add(orphanGrace + time.Minute)
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, progress))
 	assert.Equal(t, []string{"my-agent"}, enqueued)
+	assert.Equal(t, 3*perSweep, advanced, "a sweep advanced the leader's clock fewer times than it read an anchor")
 }
 
 // TEST_SCENARIO: An Agent re-created under the same name gets a new anchor and

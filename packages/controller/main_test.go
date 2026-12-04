@@ -282,7 +282,7 @@ func TestANameTheCacheDoesNotHoldIsDropped(t *testing.T) {
 // TEST_SCENARIO: standby too. A leader that cannot reconcile is held to a longer bound of its own, in
 // TEST_SCENARIO: TestOnlyALeaderBlockedForLongFailsLiveness.
 func TestHealthEndpoints(t *testing.T) {
-	h := &healthState{storeHealthy: func() error { return errors.New("no answer") }}
+	h := &healthState{storeHealthy: func() error { return errors.New("no answer") }, storeServedAt: func() time.Time { return time.Time{} }}
 	h.lead()
 	h.markContact()
 	request := func(path string) int {
@@ -327,7 +327,7 @@ func TestHealthEndpoints(t *testing.T) {
 	}
 }
 
-// TEST_SCENARIO: A leader that has been unable to reconcile for longer than its bound fails liveness, so the kubelet restarts it and the standby takes the Lease in place of a leader that only renews it. A failure shorter than the bound does not, a leader that recovered does not, and neither does a standby, which is idle by design.
+// TEST_SCENARIO: A leader that has made no progress for longer than its bound fails liveness, so the kubelet restarts it and the standby takes the Lease in place of a leader that only renews it. A shorter stall does not, nor does a startup sweep that keeps finishing anchors however long it runs, nor a store that served between two probes, nor a standby, which is idle by design.
 func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
 	probe := func(h *healthState) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
@@ -335,79 +335,70 @@ func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
 		return recorder
 	}
 	leader := func() *healthState {
-		h := &healthState{}
+		h := &healthState{storeServedAt: func() time.Time { return time.Now() }}
 		h.markContact()
 		h.lead()
 		h.blockedOn("the informer caches")
 		return h
 	}
 	h := leader()
-	h.blockedSince.Store(time.Now().Add(-time.Minute).Unix())
+	h.stageSince.Store(time.Now().Add(-time.Minute).Unix())
 	if got := probe(h); got.Code != http.StatusOK {
-		t.Fatalf("a leader blocked for a minute is already restarting: %d %s", got.Code, got.Body)
+		t.Fatalf("a leader stalled for a minute is already restarting: %d %s", got.Code, got.Body)
 	}
-	h.blockedSince.Store(time.Now().Add(-leaderBlockedTimeout - time.Minute).Unix())
+	h.stageSince.Store(time.Now().Add(-leaderBlockedTimeout - time.Minute).Unix())
 	blocked := probe(h)
 	if blocked.Code != http.StatusServiceUnavailable {
-		t.Fatalf("a leader blocked for longer than the bound still reads live, so the standby never takes the lease: %d", blocked.Code)
+		t.Fatalf("a leader stalled for longer than the bound still reads live, so the standby never takes the lease: %d", blocked.Code)
 	}
 	if !strings.Contains(blocked.Body.String(), "informer caches") {
 		t.Fatalf("the answer does not name the stage the leader is stuck on: %s", blocked.Body)
 	}
-	storeFailing := leader()
-	storeFailing.blockedOn("")
-	storeFailing.storeHealthy = func() error { return errors.New("the Agent store's change feed is down") }
-	storeFailing.blockedSince.Store(time.Now().Add(-leaderBlockedTimeout - time.Minute).Unix())
-	if got := probe(storeFailing); got.Code != http.StatusServiceUnavailable {
-		t.Fatalf("a leader whose store cannot be trusted still reads live: %d", got.Code)
+
+	sweep := leader()
+	sweep.blockedOn("the startup anchor sweep to finish")
+	sweep.stageSince.Store(time.Now().Add(-10 * time.Minute).Unix())
+	sweep.progress()
+	if got := probe(sweep); got.Code != http.StatusOK {
+		t.Fatalf("a startup sweep that keeps finishing anchors is restarting: %d %s", got.Code, got.Body)
 	}
-	recovered := leader()
-	recovered.blockedSince.Store(time.Now().Add(-leaderBlockedTimeout - time.Minute).Unix())
-	recovered.blockedOn("")
-	if got := probe(recovered); got.Code != http.StatusOK {
+	sweep.storeHealthy = func() error { return errors.New("the Agent store's change feed is down") }
+	served := time.Now().Add(-time.Hour)
+	sweep.storeServedAt = func() time.Time { return served }
+	sweep.progress()
+	if got := probe(sweep); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("sweep progress hides a store that stopped serving: %d", got.Code)
+	}
+
+	storeServed := leader()
+	storeServed.blockedOn("")
+	storeServed.storeHealthy = func() error { return errors.New("the Agent store's change feed is down") }
+	served = time.Now().Add(-time.Minute)
+	storeServed.storeServedAt = func() time.Time { return served }
+	if got := probe(storeServed); got.Code != http.StatusOK {
+		t.Fatalf("a store that served a minute ago is an outage: %d %s", got.Code, got.Body)
+	}
+	served = time.Now().Add(-2 * leaderBlockedTimeout)
+	if got := probe(storeServed); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a store that has served nothing for longer than the bound reads live: %d", got.Code)
+	}
+	served = time.Now()
+	if got := probe(storeServed); got.Code != http.StatusOK {
+		t.Fatalf("a store that served between two probes reads as one continuous outage: %d %s", got.Code, got.Body)
+	}
+
+	reached := leader()
+	reached.blockedOn("")
+	if got := probe(reached); got.Code != http.StatusOK {
 		t.Fatalf("a leader that reached its workers is restarting: %d", got.Code)
 	}
-	if since := recovered.blockedSince.Load(); since != 0 {
-		t.Fatalf("the clock of a recovered leader did not reset: %d", since)
-	}
-	standby := &healthState{storeHealthy: func() error { return errors.New("no answer") }}
+
+	standby := &healthState{storeHealthy: func() error { return errors.New("no answer") }, storeServedAt: func() time.Time { return time.Time{} }}
 	standby.markContact()
-	standby.blockedSince.Store(time.Now().Add(-time.Hour).Unix())
+	standby.stageSince.Store(time.Now().Add(-time.Hour).Unix())
+	standby.stage.Store("the informer caches")
 	if got := probe(standby); got.Code != http.StatusOK {
 		t.Fatalf("a standby whose store is failing is restarted before it leads: %d", got.Code)
-	}
-}
-
-// TEST_SCENARIO: The clock starts at zero and is cleared where the leader recovers, not only where the kubelet looks. A store that serves between two probes and is down at each of them is a run of short outages, and the leader must not be restarted for the sum of them.
-func TestARecoveryBetweenProbesResetsTheBlockedClock(t *testing.T) {
-	failing := true
-	h := &healthState{storeHealthy: func() error {
-		if failing {
-			return errors.New("the Agent store's change feed is down")
-		}
-		return nil
-	}}
-	h.markContact()
-	h.lead()
-	probe := func() int {
-		recorder := httptest.NewRecorder()
-		h.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-		return recorder.Code
-	}
-	if got := probe(); got != http.StatusOK {
-		t.Fatalf("a leader blocked for no time is restarting: %d", got)
-	}
-	if h.blockedSince.Load() == 0 {
-		t.Fatal("the first failing probe did not start the clock")
-	}
-	failing = false
-	h.refreshBlocked()
-	failing = true
-	if since := h.blockedSince.Load(); since != 0 {
-		t.Fatalf("a recovery between probes did not reset the clock: %d", since)
-	}
-	if got := probe(); got != http.StatusOK {
-		t.Fatalf("a leader whose outages were short and separate is restarting: %d", got)
 	}
 }
 
