@@ -7,6 +7,7 @@ import {
 } from "../../modules/connections/infrastructure/mcp-discovery.js";
 import { outboundFetch } from "../../modules/connections/infrastructure/outbound-fetch.js";
 import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
+import { createCredentialProbe } from "../../modules/connections/infrastructure/credential-probe.js";
 import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 
@@ -204,6 +205,26 @@ describe("a redirect in integration setup", () => {
       }),
     ).rejects.toThrow(/redirect/);
     expect(asked).toEqual(["https://203.0.113.10/register"]);
+  });
+});
+
+describe("the credential check Connection creation makes", () => {
+  // TEST_SCENARIO: the host a person typed is the metadata address or the install's own loopback, so the token is not sent anywhere and the check reports nothing about it, whichever check the template names.
+  it.each([
+    ["kubernetes-token", "169.254.169.254"],
+    ["kubernetes-token", "127.0.0.1"],
+    ["github-user", "127.0.0.1"],
+  ] as const)("sends no %s to %s", async (kind, host) => {
+    const outcome = await createCredentialProbe().probe(
+      kind,
+      { host, port: 6443 },
+      "a-token",
+    );
+
+    expect(outcome).toMatchObject({
+      status: "unchecked",
+      reason: expect.stringMatching(/loopback|link-local/),
+    });
   });
 });
 
