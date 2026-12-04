@@ -1,9 +1,10 @@
 import type { z } from "zod";
 
 import { ALL_SCOPES, type accessEntrySchema } from "./schemas.js";
+import type { AgentPermission } from "../agents/permissions.js";
 import type { Scope } from "./types.js";
 
-/* UNIT_BOUNDARY_DESCRIPTION: One thing a principal may do: an area of the API, an action in it, and the Agents it reaches. A principal holds a list of them, and they add up. Reading an area comes with operating or managing it; operating and managing are separate. A scope is the name of one area and action, so a key made of scopes and one agent binding holds one entry for each scope, each with the binding as its reach. */
+/* UNIT_BOUNDARY_DESCRIPTION: One thing a principal may do: an area of the API, an action in it, and the Agents it reaches. A principal holds a list of them, and they add up. Reading an area comes with operating or managing it; operating and managing are separate. A scope is the name of one area and action, so a key made of scopes and one agent binding holds one entry for each scope, each with the binding as its reach. An entry on Agents may name Agent Permissions. It then gives its action for those permissions alone, and only to a procedure that acts on one Agent and declares one of them: it gives nothing across Agents, no other action, and nothing to a relay or a socket. An entry that names none gives every permission on its reach. */
 export type AccessEntry = z.infer<typeof accessEntrySchema>;
 export type AccessArea = AccessEntry["area"];
 export type AccessAction = AccessEntry["action"];
@@ -31,6 +32,22 @@ function covers(held: AccessNeed, need: AccessNeed): boolean {
   return need.action === "read" && held.action !== "serve";
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: The act a need is asked for: on one Agent, with the Agent Permission the procedure declares, or null when it declares none. A need with no act is asked across Agents, or by a relay or a socket. */
+export interface AgentAct {
+  permission: AgentPermission | null;
+}
+
+function gives(entry: AccessEntry, need: AccessNeed, act?: AgentAct): boolean {
+  if (entry.permissions === undefined) return covers(entry, need);
+  return (
+    entry.area === need.area &&
+    entry.action === need.action &&
+    act !== undefined &&
+    act.permission !== null &&
+    entry.permissions.includes(act.permission)
+  );
+}
+
 export function accessOfScopes(
   scopes: readonly Scope[],
   agentIds: readonly string[] | "*",
@@ -48,9 +65,10 @@ export function accessOf(principal: Principal): readonly AccessEntry[] {
 export function reachOf(
   access: readonly AccessEntry[],
   need: AccessNeed,
+  act?: AgentAct,
 ): AccessReach | null {
   const reaches = access
-    .filter((entry) => covers(entry, need))
+    .filter((entry) => gives(entry, need, act))
     .map((entry) => entry.reach);
   if (reaches.length === 0) return null;
   if (reaches.includes("all")) return "all";

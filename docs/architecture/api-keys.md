@@ -16,6 +16,9 @@ Each entry names an area of the API, an action in it, and a reach.
 The areas are agents, credentials and satellites.
 The actions are read, operate, manage and serve.
 The reach is every Agent, or a list of them.
+An entry on agents may also name Agent Permissions, the list [Agent Editors](agent-editors.md) are given from.
+It then gives its action for those permissions alone, and only to a procedure that acts on one Agent and declares one of them.
+Across Agents, and to a relay or a socket, such an entry gives nothing.
 
 Entries add up, and each keeps its own reach.
 A wider reach for one action never widens another.

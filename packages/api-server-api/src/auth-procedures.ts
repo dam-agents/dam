@@ -19,8 +19,8 @@ import type { ProcedureGate } from "./procedure-rule.js";
 
 function requireAccess(area: AccessArea, action: AccessAction) {
   const need = { area, action };
-  return t.middleware(({ ctx, next }) => {
-    const reach = reachOf(accessOf(ctx.user), need);
+  return t.middleware(({ ctx, meta, next }) => {
+    const reach = reachOf(accessOf(ctx.user), need, meta?.rule?.onAgent);
     if (reach === null) {
       throw new TRPCError({
         code: "FORBIDDEN",
