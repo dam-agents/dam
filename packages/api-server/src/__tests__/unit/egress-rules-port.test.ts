@@ -50,7 +50,7 @@ function fakeRepo(
       rows.push(...all.map(rowFrom));
     },
     listConnectionDerivedForAgent: async () => [],
-    hasUserOwnedRuleForHost: async () => false,
+    listUserRulesForHost: async () => [],
     findMatch: async () => null,
     getActiveByTuple: async () => null,
     getById: async (id) => rows.find((r) => r.id === id) ?? null,
