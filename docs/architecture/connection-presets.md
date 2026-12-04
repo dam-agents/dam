@@ -1,6 +1,6 @@
 # Connection presets
 
-Last verified: 2026-11-30
+Last verified: 2026-12-04
 
 What each shipped Connection Template gives an Agent: the template's shape, the hosts it reaches, the credential the gateway injects and the Contributions a grant materializes.
 The model they all share — a template, a grant, and which rail each Contribution kind takes — is on [connections](connections.md).
@@ -198,6 +198,7 @@ The pair is proven by use before anything is stored — a check against the buck
 The endpoint must be HTTPS on a DNS name: the gateway forwards plain HTTP without terminating it, so it could not sign there, and chains route on SNI, which clients do not send for an IP.
 The key's upstream role is the real permission limit, which is why the template suggests a read-only key for read-only access.
 A bucket, when given, narrows the egress rules and the gateway's signing to that bucket's paths on the endpoint; otherwise the whole host is allowed.
+A server-side copy is refused there, because the source it reads lies outside the path the limit covers.
 The build emits `egress-sign` for the endpoint and nothing else.
 
 What the agent gets comes from the grant: **AWS profiles**, one per storage Connection the Agent holds, named after the Connection.
