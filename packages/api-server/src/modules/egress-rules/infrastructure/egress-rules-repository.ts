@@ -129,6 +129,9 @@ function toRow(r: RawRule): EgressRuleRow {
   };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a rule's path pattern in the form its LIKE comparison reads: `*` stands for any run of characters, and a `%`, `_` or backslash it also carries stands for itself, so a rule written for `/repos/o/r_name` covers that path and no other.
+const likePathPattern = sql`replace(replace(replace(replace(path_pattern, '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '*', '%')`;
+
 export function createEgressRulesRepository(db: Db): EgressRulesRepository {
   return {
     async getById(id) {
@@ -163,8 +166,8 @@ export function createEgressRulesRepository(db: Db): EgressRulesRepository {
         sql`, `,
       );
       const pathMatches = denyIgnoresPathCase(host)
-        ? sql`(${path} LIKE replace(path_pattern, '*', '%') OR (verdict = 'deny' AND ${path} ILIKE replace(path_pattern, '*', '%')))`
-        : sql`${path} LIKE replace(path_pattern, '*', '%')`;
+        ? sql`(${path} LIKE ${likePathPattern} OR (verdict = 'deny' AND ${path} ILIKE ${likePathPattern}))`
+        : sql`${path} LIKE ${likePathPattern}`;
       const rows = await db.execute<RawRule>(sql`
         SELECT id, agent_id AS "agentId", host, port, method, path_pattern AS "pathPattern",
                verdict, decided_by AS "decidedBy", decided_at AS "decidedAt", status, source
@@ -178,7 +181,8 @@ export function createEgressRulesRepository(db: Db): EgressRulesRepository {
           CASE WHEN lower(host) = ${host} THEN 0 WHEN host = '*' THEN 2 ELSE 1 END,
           CASE WHEN method = '*' THEN 1 ELSE 0 END,
           CASE WHEN path_pattern = '*' THEN 1 ELSE 0 END,
-          length(path_pattern) DESC
+          length(path_pattern) DESC,
+          CASE WHEN verdict = 'deny' THEN 0 ELSE 1 END
       `);
       const match = (rows as unknown as RawRule[])
         .map(toRow)

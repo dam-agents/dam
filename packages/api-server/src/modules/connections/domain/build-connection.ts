@@ -401,6 +401,16 @@ async function buildOAuthDcr(
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: an address as an error may repeat it: the origin and the path, never the user name or password a person typed into it. */
+function withoutCredentials(raw: string): string {
+  try {
+    const url = new URL(raw);
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return "the address as given";
+  }
+}
+
 async function buildClientCredentials(
   template: Extract<ConnectionTemplate, { authKind: "client-credentials" }>,
   input: Extract<ConnectionCreateInput, { authKind: "client-credentials" }>,
@@ -418,7 +428,7 @@ async function buildClientCredentials(
     const meta = await discoverIssuerMetadata(explicitIssuer);
     if (!meta) {
       throw new Error(
-        `No OAuth authorization-server metadata found at ${explicitIssuer} — check that it is the issuer URL (its /.well-known/openid-configuration or /.well-known/oauth-authorization-server must resolve)`,
+        `No OAuth authorization-server metadata found at ${withoutCredentials(explicitIssuer)} — check that it is the issuer URL (its /.well-known/openid-configuration or /.well-known/oauth-authorization-server must resolve)`,
       );
     }
     issuerUrl = explicitIssuer;

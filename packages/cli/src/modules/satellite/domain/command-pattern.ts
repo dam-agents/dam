@@ -11,7 +11,7 @@ interface TokenElement {
   source: string;
   regexSource: string;
   open: boolean;
-  openAtStart: boolean;
+  dashNamed: boolean;
 }
 
 interface GroupElement {
@@ -75,6 +75,13 @@ function splitAlternatives(body: string): string[] {
   return parts;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a regex fixes the first character of every value it can match to a dash, which it does when every branch starts with one. The branches are split on every "|", so a "|" this reads inside a class or behind a backslash only ever adds a branch that names nothing, and the answer stays no. */
+function namesLeadingDash(body: string): boolean {
+  return body
+    .split("|")
+    .every((branch) => branch.replace(/^\^/, "").startsWith("-"));
+}
+
 function isRegexToken(token: string): boolean {
   return token.startsWith("^") && token.endsWith("$") && token.length > 1;
 }
@@ -97,7 +104,7 @@ function parseToken(token: string): ParseResult<TokenElement> {
         source: token,
         regexSource: `^(?:${body})$`,
         open: true,
-        openAtStart: false,
+        dashNamed: namesLeadingDash(body),
       },
     };
   }
@@ -109,13 +116,11 @@ function parseToken(token: string): ParseResult<TokenElement> {
 
   let pattern = "";
   let wildcards = 0;
-  let openAtStart = false;
   let i = 0;
   while (i < token.length) {
     const ch = token[i]!;
     if (ch === "*") {
       const double = token[i + 1] === "*";
-      if (i === 0) openAtStart = true;
       if (double && token[i + 2] === "/") {
         pattern += `(?:${SEGMENT}/)*`;
         i += 3;
@@ -150,7 +155,7 @@ function parseToken(token: string): ParseResult<TokenElement> {
       source: token,
       regexSource: `^${pattern}$`,
       open: wildcards > 0,
-      openAtStart,
+      dashNamed: token.startsWith("-"),
     },
   };
 }
@@ -227,7 +232,6 @@ export function parseCommandPattern(run: string): ParseResult<ParsedPattern> {
 
 interface MatchState {
   argv: string[];
-  dashDashSeen: boolean[];
   furthest: number;
   failure: string | null;
   steps: number;
@@ -249,14 +253,9 @@ export const localOracle: RegexOracle = (source, value) =>
 function checkValue(
   element: TokenElement,
   arg: string,
-  state: MatchState,
-  at: number,
+  dashDash: boolean,
 ): string | null {
-  if (
-    element.openAtStart &&
-    !(state.dashDashSeen[at] ?? false) &&
-    arg.startsWith("-")
-  )
+  if (!dashDash && arg.startsWith("-") && !element.dashNamed)
     return `"${arg}" may not begin with "-" before a literal "--"`;
   if (arg.split("/").includes(".."))
     return `"${arg}" may not contain a ".." segment`;
@@ -267,13 +266,14 @@ function matchToken(
   element: TokenElement,
   state: MatchState,
   at: number,
+  dashDash: boolean,
 ): boolean {
   const arg = state.argv[at];
   if (arg === undefined) return false;
   const matched = state.oracle(element.regexSource, arg);
   if (!matched) return false;
   if (!element.open) return true;
-  const problem = checkValue(element, arg, state, at);
+  const problem = checkValue(element, arg, dashDash);
   if (problem !== null) {
     state.failure ??= problem;
     return false;
@@ -281,39 +281,55 @@ function matchToken(
   return true;
 }
 
-type Continuation = (at: number) => boolean;
+type Continuation = (at: number, dashDash: boolean) => boolean;
 
 function matchSequence(
   elements: Element[],
   index: number,
   state: MatchState,
   at: number,
+  dashDash: boolean,
   cont: Continuation,
 ): boolean {
   if (state.steps++ > MAX_MATCH_STEPS) return false;
   if (at > state.furthest) state.furthest = at;
-  if (index === elements.length) return cont(at);
+  if (index === elements.length) return cont(at, dashDash);
   const element = elements[index]!;
-  const next: Continuation = (end) =>
-    matchSequence(elements, index + 1, state, end, cont);
+  const next: Continuation = (end, seen) =>
+    matchSequence(elements, index + 1, state, end, seen, cont);
 
   if (element.kind === "token") {
-    if (!matchToken(element, state, at)) return false;
-    return next(at + 1);
+    if (!matchToken(element, state, at, dashDash)) return false;
+    const seen =
+      dashDash || (element.source === "--" && state.argv[at] === "--");
+    return next(at + 1, seen);
   }
 
   for (const alternative of element.alternatives) {
-    const fromRepeat = (start: number, count: number): boolean =>
-      matchSequence(alternative, 0, state, start, (end) => {
-        if (end === start) return false;
-        if (next(end)) return true;
-        return (
-          element.repeat && count + 1 < MAX_REPEAT && fromRepeat(end, count + 1)
-        );
-      });
-    if (fromRepeat(at, 0)) return true;
+    const fromRepeat = (
+      start: number,
+      count: number,
+      afterDashDash: boolean,
+    ): boolean =>
+      matchSequence(
+        alternative,
+        0,
+        state,
+        start,
+        afterDashDash,
+        (end, seen) => {
+          if (end === start) return false;
+          if (next(end, seen)) return true;
+          return (
+            element.repeat &&
+            count + 1 < MAX_REPEAT &&
+            fromRepeat(end, count + 1, seen)
+          );
+        },
+      );
+    if (fromRepeat(at, 0, dashDash)) return true;
   }
-  return element.optional ? next(at) : false;
+  return element.optional ? next(at, dashDash) : false;
 }
 
 export interface CommandMatch {
@@ -326,16 +342,6 @@ export interface CommandRefusal {
   ok: false;
   reason: string;
   closest: string | null;
-}
-
-function markDashDash(argv: string[]): boolean[] {
-  const marks: boolean[] = [];
-  let seen = false;
-  for (const arg of argv) {
-    marks.push(seen);
-    if (arg === "--") seen = true;
-  }
-  return marks;
 }
 
 export function argvRefusal(argv: string[]): string | null {
@@ -355,7 +361,6 @@ export function matchCommand(
   const oversize = argvRefusal(argv);
   if (oversize !== null) return { ok: false, reason: oversize, closest: null };
 
-  const dashDashSeen = markDashDash(argv);
   let best: {
     furthest: number;
     pattern: ParsedPattern;
@@ -363,7 +368,6 @@ export function matchCommand(
   } | null = null;
   const state: MatchState = {
     argv,
-    dashDashSeen,
     furthest: 0,
     failure: null,
     steps: 0,
@@ -378,6 +382,7 @@ export function matchCommand(
       0,
       state,
       0,
+      false,
       (end) => end === argv.length,
     );
     if (matched) return { ok: true, index: i, pattern };

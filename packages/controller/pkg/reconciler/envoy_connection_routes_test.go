@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
 func connectionChain(host string, creds ...envoyCredential) envoyHostChain {
@@ -623,8 +625,21 @@ func TestRenderEnvoyBootstrap_RequireAddressLeavesCredentialsWithoutAConnectionP
 
 func TestEnvoyGatewayRev_RollsTheGatewayWhenRequireAddressToggles(t *testing.T) {
 	assert.Equal(t, envoySecretsRev(nil, nil), envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{}),
-		"an agent that leaves the flag off keeps today's revision")
+		"a render that asks for no address requirement keeps the plain revision")
 	assert.NotEqual(t, envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{}), envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{RequireAddress: true}))
+}
+
+// TEST_SCENARIO: an Agent may carry no address setting at all — an Agent created before the setting existed, or one whose kit turned it off — and its gateway must still add a Connection's credential only to a request that names that Connection. The spec's own field still tells the guest what to show, but the gateway renders the same either way.
+func TestEveryAgentsGatewayRendersTheAddressGate(t *testing.T) {
+	owner := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "owner", UID: "uid"}
+	secret := ownerSecret("platform-conn-anthropic", "connection", "conn-anthropic")
+	delete(secret.Annotations, envoyHostPatternAnn)
+	secret.Annotations[envoyInjectionHostsAnn] = `[{"host":"api.anthropic.com","headerName":"Authorization"}]`
+	secret = withHostSDS(secret, "api.anthropic.com")
+
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, owner, []corev1.Secret{secret}, nil, gatewayChoicesOf(&apiv1.AgentSpec{}))
+	require.NoError(t, err)
+	assert.Contains(t, cm.Data["envoy.yaml"], "matcher_list", "the injector is gated on the address even when the Agent leaves the setting off")
 }
 
 func TestBuildEnvoyBootstrapConfigMap_RequireAddressReachesEveryChain(t *testing.T) {
@@ -668,7 +683,7 @@ func signingChain(host string, signers ...envoySigner) envoyHostChain {
 	return c
 }
 
-// TEST_SCENARIO: An Agent that does not require addresses still must not have the platform's own presigned artifact links, or any foreign request on the endpoint, re-signed with a user's keys. Both signing steps gate on the Connection's address whatever the Agent setting says.
+// TEST_SCENARIO: A chain rendered without the address requirement still must not have the platform's own presigned artifact links, or any foreign request on the endpoint, re-signed with a user's keys. Both signing steps gate on the Connection's address either way.
 func TestRenderEnvoyBootstrap_SigningStepsGateOnTheAddressEvenWhenNotRequired(t *testing.T) {
 	signer := signingConnection("conn-cos", "platform-conn-cos")
 	chain := signingChain("s3.example.cloud", signer)

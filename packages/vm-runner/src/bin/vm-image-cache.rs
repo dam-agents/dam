@@ -5,7 +5,9 @@ use anyhow::Context;
 use clap::Parser;
 use tokio_util::sync::CancellationToken;
 use vm_runner::cacheapi;
-use vm_runner::imagecache::{node_fetch_ceiling, CacheConfig, ImageCache, HOLD_LEASE, REF_FRESH};
+use vm_runner::imagecache::{
+    node_fetch_ceiling, CacheConfig, ImageCache, HOLD_LEASE, PUBLIC_FRESH, PUBLIC_GRACE, REF_FRESH,
+};
 use vm_runner::preload::{self, parse_duration, parse_quantity};
 use vm_runner::release::relabel;
 
@@ -85,6 +87,8 @@ fn main() -> anyhow::Result<()> {
                 pins: images.clone(),
                 lifetime: lifetime.clone(),
                 ref_fresh: REF_FRESH,
+                public_fresh: PUBLIC_FRESH,
+                public_grace: PUBLIC_GRACE,
                 hold_lease: HOLD_LEASE,
                 hold_grace: HOLD_LEASE,
                 fetch_ceiling: node_fetch_ceiling(budget),

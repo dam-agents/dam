@@ -1261,10 +1261,14 @@ export function createTelegramWorker(deps: {
       }
 
       const thread = lastThread.get(agentId);
-      if (!thread)
+      const binding = thread
+        ? await deps.conversations
+            .findAgentByConversation(telegramChatOf(thread.id))
+            .catch(() => null)
+        : null;
+      if (!thread || binding?.agentId !== agentId)
         return {
-          error:
-            "no active Telegram thread; pass conversationId from list_channel_conversations",
+          error: "no active Telegram chat; pass chatId from describe_channel",
         };
       try {
         return sentPost(

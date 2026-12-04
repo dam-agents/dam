@@ -47,7 +47,7 @@ A kit may declare:
 - **Harnesses** it runs on, a **default model**, and an **avatar**.
 - **Its own image**, whose sessions then have no harness choice; without one, the kit runs on the default Template.
 - **Egress**: a preset and host rules, written before the first session runs and the owner's to edit afterwards.
-- Whether the gateway **requires naming** a Connection ([connections](connections.md#addressing-a-connection)).
+- Whether the Agent **requires naming** a Connection, which decides the browser panel ([connections](connections.md#addressing-a-connection)).
 - A **seed**: the kit's definition repository, checked out into the work directory or the home directory.
 - An **install command**, run once in the new agent's workspace, inside its own sandbox.
 - **Startup Items**, programs the agent runs at every boot ([agent-processes](agent-processes.md#startup-items)).
