@@ -807,8 +807,9 @@ spec:
           # streak of 10 minutes, or three consecutive 10 s windows whose event
           # loop delay p99 exceeds 2 s. Both are far slower than readiness, so a
           # fault that self-heals never restarts the pod, and neither a blocked
-          # mesh nor a stalled loop turns into a restart storm. A loop blocked
-          # outright still fails the probe by its 5 s timeout within about 30 s.
+          # mesh nor a stalled loop turns into a restart storm. A failing verdict
+          # restarts the pod after six failed probes (60 s more), and a loop
+          # blocked outright fails them by the 5 s timeout, after about 60 s.
           livenessProbe:
             httpGet:
               path: /api/health/mesh?probe=live
@@ -816,7 +817,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 5
-            failureThreshold: 3
+            failureThreshold: 6
           {{- end }}
           resources:
             {{- toYaml .Values.apiServer.resources | nindent 12 }}

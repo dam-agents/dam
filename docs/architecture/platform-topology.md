@@ -36,32 +36,28 @@ The startup probe reads readiness, which waits for no list or sweep; a worker we
 
 The `api-server` is a TypeScript server with two listeners:
 
-- The **public port** serves the web app, user-authenticated tRPC over HTTP and WebSocket, OAuth callbacks, and the relays to agents.
-- The **harness port** is reachable only inside the cluster, with no user authentication.
+- The **public port** serves the web app's static files, user-authenticated tRPC over HTTP and WebSocket, OAuth callbacks, and the relays to agents.
+- The **harness port** is reachable only inside the cluster and carries no user authentication.
   Agents call it for their MCP tools, the runtime channel's `hello` and trigger hand-off.
 
-The router enforces Terms of Use on every procedure but the terms ones.
+The router enforces Terms of Use on every procedure except the terms procedures themselves.
 Two public reads need no sign-in: the version, for the CLI's compatibility check, and `/api/public/*` for the [public agent page](public-agent-page.md).
-An error the caller did not cause is logged in full and leaves as an internal error.
+An error the caller did not cause leaves as an internal error, its message and stack logged on the server only.
 
-Every relay and proxy checks the caller first: a Keycloak token or an API key, the caller's ownership of the Agent, the operate scope, and key bindings.
+Every relay and proxy checks the caller first: a Keycloak token or an API key, the caller's ownership of the Agent, the operate scope, and the key's agent bindings.
 It also wakes a hibernated agent before forwarding a session's first message.
 
 Several replicas share state through Redis and Postgres.
+**Probes.** A replica whose fresh connections to its siblings fail, while a sibling's succeed, turns unready within a minute and restarts after ten.
+A mesh-wide fault leaves every replica Ready; an inbound-only fault goes unseen.
 Recurring sweeps, such as the [schedules](schedules.md) loop, run once per period across all replicas.
 The MCP endpoint is stateless, so any replica serves any harness call.
 The channel workers need one holder per install, elected on a Kubernetes Lease ([channels](channels.md)).
 
-**Probes.** Readiness and liveness also read a replica's own view of the mesh.
-It publishes in Redis whether its fresh connections to the other replicas answered.
-It is broken only while another replica reports itself well, so a mesh-wide fault leaves the fleet Ready.
-Readiness needs four such rounds, and liveness either ten minutes of them or three slow event-loop windows.
-An inbound-only fault goes undetected.
-
 **Live updates.** A service emits a domain event in its own process after its write commits.
-Sagas consume them, such as the audit trail, and one turns them into thin per-owner hints carried over Redis.
+Sagas consume them, such as the audit trail, and one turns them into thin per-owner hints carried across replicas over Redis.
 A hint names a topic and ids, never entity state, and means "re-read this" to each browser tab's one live subscription.
-A subscription starts with a hint to re-read everything, so a reconnect heals by refetch.
+A subscription starts with a hint to re-read everything, so a reconnect heals by refetch, not replay.
 
 ### agent-runtime
 
@@ -75,7 +71,8 @@ It:
 - answers the health check that makes the Agent Ready;
 - under memory pressure, kills the largest tool process so the agent survives ([agent-lifecycle](agent-lifecycle.md)).
 
-The machine holds no credential: its egress allowlist names its gateway's address and nothing else ([vm-runner](vm-runner.md)).
+The machine holds no credential.
+Its only route is its gateway: the machine's egress allowlist names that gateway's address and nothing else ([vm-runner](vm-runner.md)).
 
 ### VM runner
 
@@ -95,7 +92,7 @@ With `virtualization.gateway.perOwner` on, one gateway pod serves all of an owne
 
 ### ui
 
-The web app is a React single-page app, built into the api-server's image and served from its origin.
+The web app is a React single-page app, built into the api-server's image and served from the API's origin.
 It uses tRPC over one authenticated WebSocket, and live hints replace list polling.
 Chat, permission prompts and streaming output flow over relayed ACP WebSockets.
 The URL names the session on screen, and following it is owner-scoped: another owner's Agent is not there.
@@ -131,7 +128,7 @@ The record splits by writer:
 
 The api-server routes on `Ready` and cannot read pods: anything a reader needs to know about a machine or a gateway is the controller's to observe and publish.
 The one shortcut is a relay waiting out a wake, which opens once the agent answers its health check ([agent-lifecycle](agent-lifecycle.md#wake)).
-The restart count exists because a revived guest looks healthy again.
+The restart count exists because a revived guest looks healthy again, so only the count shows that it crashed.
 
 For each Agent the controller renders a machine and a gateway, both stopped while it hibernates.
 It renders their Services, the gateway's ServiceAccount, the Istio policies and NetworkPolicies, and the gateway's configuration and certificate.
@@ -156,7 +153,7 @@ An install whose fleet is not yet in Postgres keeps Agents and budgets as custom
 ## Related
 
 - [security-and-credentials](security-and-credentials.md): the trust boundaries, identities and credential rules.
-- [credential-gateway](credential-gateway.md): how the gateway checks and adds credentials.
+- [credential-gateway](credential-gateway.md): how the gateway intercepts, checks and adds credentials.
 - [persistence](persistence.md): the Agent Store and what lives where.
 - [vm-runner](vm-runner.md): the runner, its machine API and its guest; [vm-runner-upgrades](vm-runner-upgrades.md): its rolls.
 - [agent-lifecycle](agent-lifecycle.md): create, wake, hibernate and restart.
