@@ -29,6 +29,7 @@ A runner [scaled to zero](vm-runner-scale-to-zero.md) is not rolled either: its 
 
 A roll ends the turn an agent is in, so a changed runner first waits for its owner's agents to be idle.
 The controller asks each ready machine whether it is idle, and a machine that does not answer counts as idle.
+A runner whose machines cannot all be read waits the same way, and past `idleWait` it rolls with the machines it could not see.
 A runner with a busy agent holds no place, and other owners roll meanwhile.
 `idleWait`, a day by default, bounds that wait, so an owner who is never idle still gets the release.
 A runner that has been unable to reach its node's [image cache](vm-image-cache.md) for a minute skips that wait, since it refuses every new image meanwhile.

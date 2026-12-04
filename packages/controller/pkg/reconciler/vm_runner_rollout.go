@@ -166,8 +166,8 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 		}
 		return false, err
 	}
-	ready := r.readyMachines(ctx, owner)
-	interrupted, waits, over := r.runnerRollWaitsForIdle(ctx, owner, existing, reboots, ready)
+	ready, unreadable := r.readyMachines(ctx, owner)
+	interrupted, waits, over := r.runnerRollWaitsForIdle(ctx, owner, existing, reboots, ready, unreadable && !forRelease)
 	if waits {
 		return false, nil
 	}
@@ -329,12 +329,12 @@ func repairRunnerMeta(meta *metav1.ObjectMeta, labels map[string]string, refs []
 	return changed
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a roll reboots every machine of the owner, and an agent in the middle of a turn loses that turn. So a changed runner whose owner has a busy agent — one whose `/api/status` does not say `idle`, the idle checker's own probe — does not take its place in the roll: it holds no place, so other owners roll meanwhile, and the next pass or sweep offers it again. The agents are probed at once, so an owner with many machines waits one probe timeout rather than one per machine. `rollout.idleWait` bounds the wait from the first pass that found it busy, recorded on the Deployment so a controller restart does not start the wait over; past it, the runner rolls with the agent busy, since an owner who is never idle must still get the release. An agent that does not answer counts as idle. A roll that exists for a release whose machines must reboot onto it waits for nothing: that release's fix reaches a machine only by rebooting it, so waiting out a busy agent is what leaves the fix off it. It returns the machines in a turn, and the roll reports them once it wrote the Deployment, so the report names a roll that happened rather than one another runner took the place ahead of. A roll for a changed pod shape keeps the wait, since nothing of that release rides on it.
+// UNIT_BOUNDARY_DESCRIPTION: a roll reboots every machine of the owner, and an agent in the middle of a turn loses that turn. So a changed runner whose owner has a busy agent — one whose `/api/status` does not say `idle`, the idle checker's own probe — does not take its place in the roll: it holds no place, so other owners roll meanwhile, and the next pass or sweep offers it again. The agents are probed at once, so an owner with many machines waits one probe timeout rather than one per machine. `rollout.idleWait` bounds the wait from the first pass that found it busy, recorded on the Deployment so a controller restart does not start the wait over; past it, the runner rolls with the agent busy, since an owner who is never idle must still get the release. An agent that does not answer counts as idle. A runner whose machines cannot all be read waits the same way, bounded by the same `rollout.idleWait`: an inventory it could not read is not a runner with no machine. A roll that exists for a release whose machines must reboot onto it waits for nothing: that release's fix reaches a machine only by rebooting it, so waiting out a busy agent is what leaves the fix off it. It returns the machines in a turn, and the roll reports them once it wrote the Deployment, so the report names a roll that happened rather than one another runner took the place ahead of. A roll for a changed pod shape keeps the wait, since nothing of that release rides on it.
 // UNIT_BOUNDARY_DESCRIPTION: a runner that cannot reach the node's image cache service boots only the trees its own machines already hold, so every image its owner has not booted yet is refused, and the image update job holds every move it makes. Waiting for a turn to end protects that turn and, once the cache is truly gone, costs the owner every image move for as long as the idle wait — so such a runner rolls without waiting. Only that case, asked of the runner itself: a runner that answers nothing at all may still have a working cache and is waited for as before. And only once the refusal has lasted `defaultRunnerCacheDownGrace`: one refused connect is also what a cache service restarted or a socket rebound under a healthy runner looks like, and rolling on it would end the turns the wait exists to protect. The first pass that sees the refusal records when it saw it on the Deployment; the pass that finds it older than the grace rolls, or keeps waiting while the write that would clear it does not land.
 // UNIT_BOUNDARY_DESCRIPTION: a hold is recorded and reported once per transition rather than once per pass, and only after the write that records it landed: a pass whose annotation write conflicts reads the runner as it was, would report the same transition again, and the read-your-writes cache keeps that from happening at all. Its age is observed as a metric while it lasts. A pass that is about to roll writes nothing first: every stamp it would clear is cleared by the roll's own write, which carries the resource version this pass read, so an expired grace is never spent on a write the roll then loses to a conflict.
-func (r *AgentReconciler) runnerRollWaitsForIdle(ctx context.Context, owner string, existing *appsv1.Deployment, reboots bool, ready []string) (busy []string, waits bool, over rollWaitOver) {
+func (r *AgentReconciler) runnerRollWaitsForIdle(ctx context.Context, owner string, existing *appsv1.Deployment, reboots bool, ready []string, unreadable bool) (busy []string, waits bool, over rollWaitOver) {
 	busy = r.busyAgents(ctx, ready)
-	if len(busy) == 0 || reboots {
+	if reboots || len(busy) == 0 && !unreadable {
 		telemetry.RunnerRollEnded(owner)
 		return busy, false, rollWaitOver{}
 	}
@@ -369,9 +369,13 @@ func (r *AgentReconciler) runnerRollWaitsForIdle(ctx context.Context, owner stri
 	since, held := runnerHoldSince(existing, annRunnerBusy)
 	if held {
 		if age := time.Since(since); age >= wait {
-			slog.Warn("vm runner: the owner's agents stayed busy past the idle wait, rolling anyway", "owner", owner, "busy", busy, "since", since, "idleWait", wait)
+			slog.Warn("vm runner: the roll waited out the idle wait, rolling anyway", "owner", owner, "busy", busy, "unreadable", unreadable, "since", since, "idleWait", wait)
 			telemetry.RunnerRollEnded(owner)
-			return busy, false, rollWaitOver{reason: reasonRollIdleWaitOver, message: fmt.Sprintf("rolling this runner past the idle wait: %s stayed busy for %s, the whole %s, and its machines reboot when it rolls", strings.Join(busy, ", "), age.Truncate(time.Minute), wait)}
+			message := fmt.Sprintf("rolling this runner past the idle wait: %s stayed busy for %s, the whole %s, and its machines reboot when it rolls", strings.Join(busy, ", "), age.Truncate(time.Minute), wait)
+			if len(busy) == 0 {
+				message = fmt.Sprintf("rolling this runner past the idle wait: its machines could not all be read for %s, the whole %s, and they reboot when it rolls", age.Truncate(time.Minute), wait)
+			}
+			return busy, false, rollWaitOver{reason: reasonRollIdleWaitOver, message: message}
 		}
 	}
 	existing = r.runnerHoldEnds(ctx, existing, annRunnerCacheDown)
@@ -381,8 +385,12 @@ func (r *AgentReconciler) runnerRollWaitsForIdle(ctx context.Context, owner stri
 	}
 	now := time.Now()
 	if updated := r.annotateRunner(ctx, existing, annRunnerBusy, now.UTC().Format(time.RFC3339)); updated != nil {
-		slog.Info("vm runner: the pod changed, waiting for the owner's agents to finish their turns", "owner", owner, "busy", busy, "idleWait", wait)
-		r.runnerEvent(ctx, updated, corev1.EventTypeNormal, reasonRollHeldForIdle, fmt.Sprintf("holding this runner's changed pod back until %s goes idle, at most %s; its machines reboot when it rolls", strings.Join(busy, ", "), wait))
+		slog.Info("vm runner: the pod changed, holding its roll back", "owner", owner, "busy", busy, "unreadable", unreadable, "idleWait", wait)
+		message := fmt.Sprintf("holding this runner's changed pod back until %s goes idle, at most %s; its machines reboot when it rolls", strings.Join(busy, ", "), wait)
+		if len(busy) == 0 {
+			message = fmt.Sprintf("holding this runner's changed pod back until all its machines can be read, at most %s; its machines reboot when it rolls", wait)
+		}
+		r.runnerEvent(ctx, updated, corev1.EventTypeNormal, reasonRollHeldForIdle, message)
 	}
 	telemetry.RunnerRollHeld(owner, now)
 	return busy, true, rollWaitOver{}
@@ -489,24 +497,31 @@ func runnerImageCacheSource(dep *appsv1.Deployment) string {
 	return ""
 }
 
-func (r *AgentReconciler) readyMachines(ctx context.Context, owner string) []string {
+// UNIT_BOUNDARY_DESCRIPTION: the machines of an owner's runner that are ready right now, which are the ones a roll reboots and waits for, and whether any of them could not be read: a runner that cannot be dialled or listed, and a machine whose status read failed, leaves machines the roll cannot see, and an empty list of them is not a runner with no machine.
+func (r *AgentReconciler) readyMachines(ctx context.Context, owner string) (ready []string, unreadable bool) {
 	client, err := r.runnerFor(ctx, owner)
 	if err != nil {
-		return nil
+		slog.Warn("vm runner: cannot reach the owner's runner to list the machines to wait for after the roll", "owner", owner, "error", err)
+		return nil, true
 	}
 	ids, err := client.List(ctx)
 	if err != nil {
 		slog.Warn("vm runner: cannot list the machines to wait for after the roll", "owner", owner, "error", err)
-		return nil
+		return nil, true
 	}
-	var ready []string
 	for _, id := range ids {
-		if st, err := client.Status(ctx, id); err == nil && st.Ready {
+		st, err := client.Status(ctx, id)
+		if err != nil {
+			slog.Warn("vm runner: cannot read a machine to wait for after the roll", "owner", owner, "machine", id, "error", err)
+			unreadable = true
+			continue
+		}
+		if st.Ready {
 			ready = append(ready, id)
 		}
 	}
 	sort.Strings(ready)
-	return ready
+	return ready, unreadable
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the runners still mid-roll or mid-hand-off, read from the Deployments' annotations alone. Every owner's roll decision reads this under one lock, so it calls no runner: a hung runner would hold that lock for a call timeout and stall every owner's agent starts. Whether a runner's machines came back, or its runner took a new release, is asked on that owner's own turn (settleRunnerRoll, settleRunnerHandoff), which clears the annotations. A roll that has settled by its annotations alone — its new pod is ready and it had no machines to wait for — has them removed here, so the next pass reads it as settled. A roll whose new pod became ready but whose machines did not all come back within `rollout.settleTimeout` stops holding its place: a machine that never comes back, for a cause the owner's turn cannot read off its Agent, must not stall every other owner's upgrade. A machine whose Agent stopped during the roll is dropped from the wait on the owner's turn instead (agentLeftTheRoll), without waiting for the timeout. A roll whose new pod never became ready keeps its place instead — a pod that does not start is a broken runner release, and letting the next owner roll would break them too — and is marked stalled, reported at error level and counted, once — unless the pod never started for a fault of its owner alone (runnerPodStuckOnItsOwner), which is skipped, or its place has been held past `rollout.stalledTimeout` beside a ready peer on its pod shape (runnerRollGivenUp), which releases it and keeps the stalled mark until its pod is ready.

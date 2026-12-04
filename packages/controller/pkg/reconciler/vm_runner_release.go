@@ -72,7 +72,7 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	if err != nil || !free {
 		return err
 	}
-	ready := r.readyMachines(ctx, owner)
+	ready, _ := r.readyMachines(ctx, owner)
 	r.runnerRollMu.Lock()
 	rolling, free, err := r.runnerRollPlace(ctx, owner, dep.Name, handoffWaitsForPlace, true)
 	if err != nil || !free {
