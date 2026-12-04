@@ -77,9 +77,9 @@ So the controller trims the claim right before it scales an idle runner to zero 
 
 The claim holds smolvm's database, which records every machine, beside the machines' directories and disks.
 The runner treats a machine directory that no database record owns as left over from a delete.
-It deletes that directory, disk and home included, when it next creates a machine under that name, so a new Agent never boots on a deleted one's home.
+It deletes that directory, disk and home included, when it next creates or deletes a machine under that name, so a new Agent never boots on a deleted one's home.
 So a claim is restored whole, with the database and the disks from the same copy.
-A machine directory restored without its database record is deleted when the runner next creates a machine under that name.
+A machine directory restored without its database record is deleted at the runner's next create or delete under that name.
 
 ### The runner holds each guest to the claim's room
 
