@@ -62,6 +62,7 @@ const PUBLIC_PATHS = [
   "/api/oauth/callback",
   "/api/oauth/client-metadata.json",
   "/api/slack/oauth/callback",
+  "/api/slack/oauth/link/confirm",
   "/api/slack/install/callback",
   "/api/telegram/oauth/callback",
   "/api/terms",

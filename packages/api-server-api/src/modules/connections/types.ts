@@ -518,7 +518,10 @@ export interface ConnectionsService {
   startOAuth(
     connectionId: string,
     opts?: { returnTo?: string; popup?: boolean },
-  ): Promise<{ authUrl: string }>;
+  ): Promise<{ authUrl: string; state: string }>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: finishes the sign-in this person started, and only theirs: the browser or the CLI that began the flow proves itself with its own credential, so a link handed to someone else writes nothing. Single use, and only after the provider answered. */
+  finishOAuth(state: string): Promise<void>;
 
   update(
     id: string,

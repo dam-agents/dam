@@ -52,13 +52,16 @@ afterEach(() => {
 });
 
 function connect(create = vi.fn(async () => ok({ id: "conn-signin" }))) {
-  const startOAuth = vi.fn(async () => ok({ authUrl: "https://ghe/login" }));
+  const startOAuth = vi.fn(async () =>
+    ok({ authUrl: "https://ghe/login", state: "st-1" }),
+  );
   const command = buildConnectCommand(
     deps({
       list: async () => ok([]),
       listTemplates: async () => ok([GHE]),
       createConnection: create,
       startOAuth,
+      finishOAuth: async () => ok(undefined),
       getConnection: async () => ok({ ...signIn, connectedAt: "now" }),
     }),
   );
@@ -182,7 +185,9 @@ describe("dam connection connect github-enterprise", () => {
         listTemplates: async () =>
           ok([{ ...GHE, extras: { hostChoices: [HOSTS[0]] } }]),
         createConnection: create,
-        startOAuth: async () => ok({ authUrl: "https://ghe/login" }),
+        startOAuth: async () =>
+          ok({ authUrl: "https://ghe/login", state: "st-1" }),
+        finishOAuth: async () => ok(undefined),
         getConnection: async () => ok({ ...signIn, connectedAt: "now" }),
       }),
     );
@@ -215,7 +220,9 @@ describe("dam connection connect github-enterprise", () => {
         list: async () => ok([]),
         listTemplates: async () => ok([{ ...GHE, extras: {} }]),
         createConnection: create,
-        startOAuth: async () => ok({ authUrl: "https://ghe/login" }),
+        startOAuth: async () =>
+          ok({ authUrl: "https://ghe/login", state: "st-1" }),
+        finishOAuth: async () => ok(undefined),
         getConnection: async () => ok({ ...signIn, connectedAt: "now" }),
       }),
     );

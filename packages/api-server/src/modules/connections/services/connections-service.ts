@@ -2961,8 +2961,12 @@ export function createConnectionsService(deps: {
     startOAuth(
       connectionId: string,
       opts?: { returnTo?: string; popup?: boolean },
-    ): Promise<{ authUrl: string }> {
+    ): Promise<{ authUrl: string; state: string }> {
       return deps.oauthFlow.startOAuth(connectionId, opts);
+    },
+
+    async finishOAuth(state: string): Promise<void> {
+      await deps.oauthFlow.finishOAuth(state);
     },
 
     async update(

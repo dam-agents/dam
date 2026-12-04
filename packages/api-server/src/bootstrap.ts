@@ -141,6 +141,7 @@ import {
   type SlackDmBridgePort,
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
+import type { SlackLinkConfirm } from "./modules/channels/infrastructure/slack-oauth.js";
 import { createImgbbAgentIcons } from "./modules/channels/infrastructure/agent-avatar-icons.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
@@ -1802,6 +1803,11 @@ export async function bootstrap() {
     "oauth:slack",
     OAUTH_FLOW_TTL_MS,
   );
+  const pendingSlackLinkConfirms = createRedisTtlStore<SlackLinkConfirm>(
+    sharedRedis,
+    "oauth:slack-link-confirm",
+    OAUTH_FLOW_TTL_MS,
+  );
   const pendingTelegramOAuthFlows = createRedisTtlStore<TelegramOAuthPending>(
     sharedRedis,
     "oauth:telegram",
@@ -3321,6 +3327,7 @@ export async function bootstrap() {
     identityLinkService,
     slackDm,
     pendingSlackOAuthFlows,
+    pendingSlackLinkConfirms,
     pendingTelegramOAuthFlows,
     pendingSlackInstalls,
     slackInstalls,

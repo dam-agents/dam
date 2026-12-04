@@ -313,6 +313,9 @@ const unusedOAuthFlow: OAuthFlowService = {
   completeOAuth: async () => {
     throw new Error("completeOAuth must not be called");
   },
+  finishOAuth: async () => {
+    throw new Error("finishOAuth must not be called");
+  },
 };
 
 function makeService(initial: Connection[] = [signIn()]) {
@@ -1094,7 +1097,12 @@ describe("GitHub sign-in — signing in again", () => {
       createdAt: NOW_MS,
     };
     const engine = {
+      peek: async () => pending,
       consume: async () => pending,
+      park: async (_state: string, tokens: PendingFlow["tokens"]) => {
+        pending.tokens = tokens;
+        return true;
+      },
       exchange: async () => ({
         accessToken: "ghu_fresh",
         refreshToken: "ghr_fresh",
@@ -1135,8 +1143,12 @@ describe("GitHub sign-in — signing in again", () => {
       const auth = { ...(fresh.auth as OAuthAuth) };
       delete auth.connectedAt;
       delete auth.expiresAt;
-      await makeFlow([{ ...fresh, auth }]).flow.completeOAuth("s", "code");
-      await makeFlow([signIn()]).flow.completeOAuth("s", "code");
+      const first = makeFlow([{ ...fresh, auth }]).flow;
+      await first.completeOAuth("s", "code");
+      await first.finishOAuth("s");
+      const again = makeFlow([signIn()]).flow;
+      await again.completeOAuth("s", "code");
+      await again.finishOAuth("s");
       expect(
         seen.map(
           (e) => e.type === EventType.ConnectionCreated && e.connectionKey,
@@ -1170,6 +1182,7 @@ describe("GitHub sign-in — signing in again", () => {
     stored.set("secret-full", { access_token: "ghu_user" });
 
     await flow.completeOAuth("s", "code");
+    await flow.finishOAuth("s");
 
     expect(stored.get(PARENT_SECRET)).toEqual({
       access_token: "ghu_fresh",
@@ -1198,6 +1211,7 @@ describe("GitHub sign-in — signing in again", () => {
     ]);
 
     await flow.completeOAuth("s", "code");
+    await flow.finishOAuth("s");
 
     expect(
       oauthAuthOf(rows.get(split.id)).githubUserTokenScope,

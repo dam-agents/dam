@@ -42,10 +42,10 @@ export interface OAuthFlowService {
   startOAuth(
     connectionId: string,
     opts?: { returnTo?: string; popup?: boolean },
-  ): Promise<{ authUrl: string }>;
-  completeOAuth(
+  ): Promise<{ authUrl: string; state: string }>;
+  completeOAuth(state: string, code: string): Promise<{ connectionId: string }>;
+  finishOAuth(
     state: string,
-    code: string,
   ): Promise<{ connectionId: string; ownerId: string }>;
 }
 
@@ -80,7 +80,10 @@ export function createOAuthFlowService(deps: {
     githubAppEngine: deps.githubAppEngine,
   });
   return {
-    async startOAuth(connectionId, opts): Promise<{ authUrl: string }> {
+    async startOAuth(
+      connectionId,
+      opts,
+    ): Promise<{ authUrl: string; state: string }> {
       const conn = await deps.repo.get(connectionId, deps.ownerId);
       if (!conn) throw new TRPCError({ code: "NOT_FOUND" });
       if (conn.auth.kind !== "oauth") {
@@ -112,7 +115,7 @@ export function createOAuthFlowService(deps: {
         template?.authKind === "oauth"
           ? template.localhostCallbackAlias
           : undefined;
-      const { authUrl } = await deps.engine.start<OAuthFlowPendingCtx>({
+      const { authUrl, state } = await deps.engine.start<OAuthFlowPendingCtx>({
         provider,
         redirectUri: applyCallbackAlias(deps.callbackUrl, alias),
         ctx: {
@@ -126,11 +129,11 @@ export function createOAuthFlowService(deps: {
           ...(opts?.popup ? { popup: true } : {}),
         },
       });
-      return { authUrl };
+      return { authUrl, state };
     },
 
     async completeOAuth(state, code) {
-      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(state);
+      const pending = await deps.engine.peek<OAuthFlowPendingCtx>(state);
       if (!pending) throw new Error("invalid or expired OAuth state");
 
       const conn = await deps.repo.get(
@@ -155,13 +158,49 @@ export function createOAuthFlowService(deps: {
         ...pending.provider,
         ...(clientSecret ? { clientSecret } : {}),
       };
+      const tokens = await deps.engine.exchange({ ...pending, provider }, code);
+      if (!(await deps.engine.park(state, tokens)))
+        throw new Error("invalid or expired OAuth state");
+      return { connectionId: pending.ctx.connectionId };
+    },
+
+    async finishOAuth(state) {
+      const parked = await deps.engine.peek<OAuthFlowPendingCtx>(state);
+      if (!parked) throw new Error("invalid or expired OAuth state");
+      if (parked.ctx.ownerId !== deps.ownerId)
+        throw new Error("this sign-in belongs to another person");
+      if (!parked.tokens) throw new Error("the provider has not answered yet");
+      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(state);
+      if (!pending?.tokens) throw new Error("invalid or expired OAuth state");
+      const tokens = pending.tokens;
+
+      const conn = await deps.repo.get(
+        pending.ctx.connectionId,
+        pending.ctx.ownerId,
+      );
+      if (!conn) {
+        throw new Error(`connection ${pending.ctx.connectionId} not found`);
+      }
+      if (conn.auth.kind !== "oauth") {
+        throw new Error(
+          `connection ${conn.id} auth kind is ${conn.auth.kind}; not OAuth`,
+        );
+      }
+      const clientSecret = await resolveOAuthClientSecret({
+        ...deps,
+        conn,
+        auth: conn.auth,
+      });
+      const provider = {
+        ...pending.provider,
+        ...(clientSecret ? { clientSecret } : {}),
+      };
       const client: OAuthClient = {
         clientId: provider.clientId,
         ...(provider.clientSecret
           ? { clientSecret: provider.clientSecret }
           : {}),
       };
-      const tokens = await deps.engine.exchange({ ...pending, provider }, code);
 
       const isReauth =
         conn.auth.kind === "oauth" &&

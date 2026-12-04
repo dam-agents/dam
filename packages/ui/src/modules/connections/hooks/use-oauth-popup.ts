@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { api } from "../../../api.js";
+
 export interface OAuthPopupResult {
   ok: boolean;
   message?: string;
@@ -9,6 +11,7 @@ interface PopupMessage {
   source?: string;
   oauth?: string;
   connection?: string;
+  state?: string;
   message?: string;
 }
 
@@ -53,6 +56,22 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
       ok: data.oauth === "success",
       message: typeof data.message === "string" ? data.message : undefined,
     });
+    /* UNIT_BOUNDARY_DESCRIPTION: the provider answers the popup, not this
+     * window, so the sign-in is finished here, by the person who started it:
+     * the callback wrote nothing and the flow names this person's account. */
+    const finish = async (data: PopupMessage): Promise<OAuthPopupResult> => {
+      if (data.oauth !== "success" || !data.state) return resultOf(data);
+      try {
+        await api.connections.finishOAuth.mutate({ state: data.state });
+        return resultOf(data);
+      } catch (err) {
+        return {
+          ok: false,
+          message:
+            err instanceof Error ? err.message : "The sign-in did not finish.",
+        };
+      }
+    };
     const isResult = (data: unknown): data is PopupMessage =>
       !!data && (data as PopupMessage).source === "platform-oauth";
 
@@ -60,7 +79,7 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
       if (e.origin !== window.location.origin) return;
       if (!isResult(e.data)) return;
       popupRef.current?.close();
-      settle(resultOf(e.data));
+      void finish(e.data).then(settle);
     };
     window.addEventListener("message", onMessage);
 
@@ -74,7 +93,7 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
         if (!expectedRef.current || e.data.connection !== expectedRef.current)
           return;
         popupRef.current?.close();
-        settle(resultOf(e.data));
+        void finish(e.data).then(settle);
       };
 
     return () => {

@@ -16,6 +16,7 @@ export interface PkcePair {
 
 export interface TokenExchangeResult {
   keycloakSub: string;
+  preferredUsername?: string;
 }
 
 export function generatePkce(): PkcePair {
@@ -75,9 +76,12 @@ export async function exchangeCodeForTokens(
 
   const payload = JSON.parse(
     Buffer.from(tokenData.access_token.split(".")[1], "base64url").toString(),
-  ) as { sub: string };
+  ) as { sub: string; preferred_username?: string };
 
   return {
     keycloakSub: payload.sub,
+    ...(typeof payload.preferred_username === "string"
+      ? { preferredUsername: payload.preferred_username }
+      : {}),
   };
 }

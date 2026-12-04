@@ -33,7 +33,10 @@ export interface ConnectionService {
     id: string,
     credential: ConnectionCredentialUpdate,
   ): Promise<ConnResult<void>>;
-  startOAuth(connectionId: string): Promise<ConnResult<{ authUrl: string }>>;
+  startOAuth(
+    connectionId: string,
+  ): Promise<ConnResult<{ authUrl: string; state: string }>>;
+  finishOAuth(state: string): Promise<ConnResult<void>>;
   requestSecret(
     input: ConnectionRequestSecretInput,
   ): Promise<ConnResult<SecretRequestTicket>>;
@@ -101,6 +104,11 @@ export function createConnectionService(deps: {
       return trpcCall(() =>
         deps.trpc.connections.startOAuth.mutate({ connectionId }),
       );
+    },
+    async finishOAuth(state) {
+      return trpcCall(async () => {
+        await deps.trpc.connections.finishOAuth.mutate({ state });
+      });
     },
     async requestSecret(input) {
       return trpcCall(() => deps.trpc.connections.requestSecret.mutate(input));

@@ -303,12 +303,15 @@ describe("commands on a sign-in and its connections", () => {
 
   /** TEST_SCENARIO: a connection's token comes from its sign-in, so re-authenticating the connection signs in again for the sign-in, which renews every connection made from it. */
   it("re-authenticates a connection's sign-in", async () => {
-    const startOAuth = vi.fn(async () => ok({ authUrl: "https://github" }));
+    const startOAuth = vi.fn(async () =>
+      ok({ authUrl: "https://github", state: "st-1" }),
+    );
     const out = await run(
       buildReauthCommand(
         deps({
           list: async () => ok([signIn, fullChild]),
           startOAuth,
+          finishOAuth: async () => ok(undefined),
           getConnection: async () =>
             ok({ ...signIn, connectedAt: "2026-10-26T10:00:00Z" }),
         }),

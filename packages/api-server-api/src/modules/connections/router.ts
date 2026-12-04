@@ -31,6 +31,7 @@ import {
   connectionUpdateAgentConnectionsInputSchema,
   connectionSetPreferredConnectionInputSchema,
   connectionStartOAuthInputSchema,
+  connectionFinishOAuthInputSchema,
   connectionUpdateInputSchema,
   connectionRequestSecretInputSchema,
   secretRequestIdInputSchema,
@@ -126,6 +127,10 @@ export const connectionsRouter = t.router({
   probeClusterCa: manageCredentialsProcedure
     .input(connectionProbeClusterCaInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.probeClusterCa(input)),
+
+  finishOAuth: manageCredentialsProcedure
+    .input(connectionFinishOAuthInputSchema)
+    .mutation(({ ctx, input }) => ctx.connections.finishOAuth(input.state)),
 
   probeGitHubAppInstallation: manageCredentialsProcedure
     .input(connectionProbeGitHubAppInputSchema)

@@ -2,13 +2,19 @@ import { useCallback, useEffect, useState } from "react";
 
 import { emitToast } from "@/lib/toast";
 
+import { api } from "../../../api.js";
+import { queryClient } from "../../../query-client.js";
+import { trpc } from "../../../trpc.js";
 import { useAgents } from "../../agents/api/queries.js";
 import { parseRoute } from "../../platform/lib/routes.js";
 import { useAgentConnectionGrants } from "../../sandboxes/hooks/use-agent-connection-grants.js";
 import { useAppConnections } from "../api/queries.js";
 import { useGrantScopeAgent } from "../hooks/use-grant-scope-agent.js";
 import { parentAddedMessage } from "../lib/connection-hierarchy.js";
-import { signedInConnectionId } from "../lib/oauth-return.js";
+import {
+  signedInConnectionId,
+  signedInFlowState,
+} from "../lib/oauth-return.js";
 import { signInFollowUpStep } from "../lib/sign-in-follow-up.js";
 import { GrantGithubScopeDialog } from "./grant-github-scope-dialog.js";
 
@@ -19,6 +25,27 @@ export function SignInFollowUp() {
       ? null
       : signedInConnectionId(window.location.search),
   );
+  /* UNIT_BOUNDARY_DESCRIPTION: a sign-in that came back in this window is
+   * finished here, with this person's credential; the callback stored nothing.
+   * A finish that fails leaves the Connection as it was and says so. */
+  useEffect(() => {
+    const state = signedInFlowState(window.location.search);
+    if (!state) return;
+    void api.connections.finishOAuth
+      .mutate({ state })
+      .then(() =>
+        queryClient.invalidateQueries({
+          queryKey: trpc.connections.list.queryKey(),
+        }),
+      )
+      .catch((err: unknown) =>
+        emitToast({
+          kind: "error",
+          message:
+            err instanceof Error ? err.message : "The sign-in did not finish.",
+        }),
+      );
+  }, []);
   const clear = useCallback(() => setConnectionId(null), []);
   if (connectionId === null) return null;
   const route = parseRoute(window.location.pathname);

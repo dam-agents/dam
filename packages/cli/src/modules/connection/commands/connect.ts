@@ -479,7 +479,7 @@ export function buildConnectCommand(deps: {
 
       const oauthRes = await svc.startOAuth(id);
       exitOnServiceError(oauthRes, host);
-      const { authUrl } = oauthRes.value;
+      const { authUrl, state } = oauthRes.value;
 
       const noBrowser = opts.browser === false;
       if (noBrowser) {
@@ -494,11 +494,17 @@ export function buildConnectCommand(deps: {
       }
       process.stderr.write("Waiting for authorization…\n");
 
-      const active = await pollUntil(() => svc.getConnection(id), {
-        timeoutSeconds,
-        intervalMs: POLL_INTERVAL_MS,
-        until: (res) => res.ok && res.value?.status === "active",
-      });
+      const active = await pollUntil(
+        async () => {
+          await svc.finishOAuth(state);
+          return svc.getConnection(id);
+        },
+        {
+          timeoutSeconds,
+          intervalMs: POLL_INTERVAL_MS,
+          until: (res) => res.ok && res.value?.status === "active",
+        },
+      );
       if (!active) {
         process.stderr.write(
           `error: couldn't confirm the connection finished within ${timeoutSeconds}s; ` +
