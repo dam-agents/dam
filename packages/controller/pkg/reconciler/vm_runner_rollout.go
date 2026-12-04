@@ -200,6 +200,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	if err != nil {
 		return false, err
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	if r.runnerDeploys != nil {
 		r.runnerDeploys.Mutation(updated)
 	}
@@ -248,6 +249,7 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 	if err != nil {
 		return err
 	}
+	r.forgetRunnerHandoffUnstaged(dep.Name)
 	if r.runnerDeploys != nil {
 		r.runnerDeploys.Mutation(updated)
 	}
@@ -1013,6 +1015,7 @@ func (r *AgentReconciler) ReconcileRunnerRollout(ctx context.Context) {
 		return
 	}
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Name < list.Items[j].Name })
+	r.pruneRunnerHandoffUnstaged(ctx, list.Items)
 	refs := r.runnerOwnerRef(ctx)
 	turns := make(chan string)
 	var wg sync.WaitGroup

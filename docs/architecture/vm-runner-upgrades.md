@@ -104,6 +104,7 @@ A runner is mid-hand-off until it reports the release running and every machine 
 A release held as failed, a refused ensure, or no settling within the settle timeout marks the hand-off stalled.
 A stalled hand-off keeps its place until the configured image changes, or an operator removes the stall mark.
 Time spent waiting for the stager to reach the node does not count.
+A hand-off that waits for its node's stager past the settle timeout is logged and counted, and keeps its place in the roll.
 What the loader is given, what the controller names, and what the runner reports are held in [`packages/vm-runner/contract/`](../../packages/vm-runner/contract/).
 
 ## Guarantees

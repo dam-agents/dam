@@ -58,6 +58,8 @@ type AgentReconciler struct {
 	runnerRollMu          sync.Mutex
 	runnerRoll            runnerRollView
 	runnerRollWaitLogged  map[string]string
+	runnerStagerMu        sync.Mutex
+	runnerStagerWaits     map[string]runnerStagerWait
 	rollViewTTL           time.Duration
 	requeue               func(name string, after time.Duration)
 	lifetime              context.Context
