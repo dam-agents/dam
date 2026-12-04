@@ -8,6 +8,7 @@ import {
 } from "../infrastructure/acp-frames.js";
 import { securityLog } from "../../../core/security-log.js";
 import { emit, EventType } from "../../../events.js";
+import { auditPath } from "../domain/audit-path.js";
 import { hasDotSegment } from "../domain/dot-segment.js";
 import { canonicalEgressHost, PLATFORM_REFUSAL_HEADER } from "api-server-api";
 import type { SpendCheck } from "../../spend/index.js";
@@ -172,7 +173,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           target: host,
           decision: "deny",
           reason: "identity-unresolved",
-          detail: { method, path },
+          detail: { method, ...auditPath(path) },
         });
         return "deny";
       }
@@ -188,7 +189,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           target: host,
           decision: "deny",
           reason: "dot-segment",
-          detail: { method, path, via },
+          detail: { method, ...auditPath(path), via },
         });
         return "deny";
       };
@@ -220,7 +221,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
               .exhaustive(),
             detail: {
               method,
-              path: path.split("?")[0],
+              ...auditPath(path),
               basis: "spend",
               status: spend.response.status,
               via,
@@ -304,7 +305,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           agentId: identity.agentId,
           target: host,
           decision: "allow",
-          detail: { method, path: path.split("?")[0], basis: "platform", via },
+          detail: {
+            method,
+            ...auditPath(path),
+            basis: "platform",
+            via,
+          },
         });
         return "allow";
       }
@@ -333,7 +339,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           target: host,
           decision: "allow",
           ...(overridden ? { reason: "provider-over-deny-rule" } : {}),
-          detail: { method, path, basis: "provider", via },
+          detail: { method, ...auditPath(path), basis: "provider", via },
         });
         return "allow";
       }
@@ -349,7 +355,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             agentId: identity.agentId,
             target: host,
             decision: matched.verdict,
-            detail: { method, path, basis: "rule", via },
+            detail: { method, ...auditPath(path), basis: "rule", via },
           },
         );
         return matched.verdict === "deny"
@@ -391,7 +397,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             target: host,
             decision: "hold",
             correlationId: waiting.id,
-            detail: { method, path, via, basis: "child-rule-waiting" },
+            detail: {
+              method,
+              ...auditPath(path),
+              via,
+              basis: "child-rule-waiting",
+            },
           });
           const settled = await waitForVerdict(deps, waiting.id, {
             ownsRequest: false,
@@ -410,7 +421,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
                 settled.reason === "hold-expired" ? "expired" : settled.verdict,
               correlationId: waiting.id,
               reason: settled.reason,
-              detail: { method, path, basis: "child-rule-waiting", via },
+              detail: {
+                method,
+                ...auditPath(path),
+                basis: "child-rule-waiting",
+                via,
+              },
             },
           );
           return settled.verdict === "allow"
@@ -430,7 +446,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           target: host,
           decision: "deny",
           reason: "open-child-unlisted",
-          detail: { method, path, via },
+          detail: { method, ...auditPath(path), via },
         });
         return "deny";
       }
@@ -454,7 +470,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           decision: "allow",
           correlationId: usedOnce,
           reason: "allow-once-used",
-          detail: { method, path, basis: "hold", via },
+          detail: { method, ...auditPath(path), basis: "hold", via },
         });
         return "allow";
       }
@@ -530,7 +546,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             target: host,
             decision: "hold",
             correlationId: pendingId,
-            detail: { method, path, via, expiresAt: raisedUntil.toISOString() },
+            detail: {
+              method,
+              ...auditPath(path),
+              via,
+              expiresAt: raisedUntil.toISOString(),
+            },
           });
         }
       } else if (
@@ -552,7 +573,13 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           decision: "deny",
           correlationId: pendingId,
           reason: routed.basis,
-          detail: { method, path, basis: "unattended", via, ...routeDetail },
+          detail: {
+            method,
+            ...auditPath(path),
+            basis: "unattended",
+            via,
+            ...routeDetail,
+          },
         });
         return "deny";
       }
@@ -576,7 +603,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         correlationId: pendingId,
         detail: {
           method,
-          path,
+          ...auditPath(path),
           via,
           joined: existing !== null,
           ...routeDetail,
@@ -618,7 +645,13 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         decision: reason === "hold-expired" ? "expired" : verdict,
         correlationId: pendingId,
         reason,
-        detail: { method, path, basis: "hold", via, ...routeDetail },
+        detail: {
+          method,
+          ...auditPath(path),
+          basis: "hold",
+          via,
+          ...routeDetail,
+        },
       });
       if (reason === "hold-released")
         return {
