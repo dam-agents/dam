@@ -138,12 +138,14 @@ export function createOAuthFlowService(deps: {
     },
 
     async finishOAuth(ticket) {
-      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(ticket);
-      if (!pending?.code) throw new Error("invalid or expired sign-in");
-      if (pending.ctx.ownerId !== deps.ownerId)
+      const parked = await deps.engine.peek<OAuthFlowPendingCtx>(ticket);
+      if (!parked?.code) throw new Error("invalid or expired sign-in");
+      if (parked.ctx.ownerId !== deps.ownerId)
         throw new Error(
           "this sign-in was started by another account, so nothing was written",
         );
+      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(ticket);
+      if (!pending?.code) throw new Error("invalid or expired sign-in");
       const code = pending.code;
       const conn = await deps.repo.get(
         pending.ctx.connectionId,

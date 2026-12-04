@@ -35,6 +35,12 @@ export function SignInFollowUp() {
           queryKey: trpc.connections.list.queryKey(),
         });
         setConnectionId((held) => held ?? finished.connectionId);
+        window.history.replaceState(
+          {},
+          "",
+          `${window.location.pathname}?oauth=success&connection=${encodeURIComponent(finished.connectionId)}`,
+        );
+        emitToast({ kind: "success", message: "Connection authorized." });
       })
       .catch((err: unknown) =>
         emitToast({

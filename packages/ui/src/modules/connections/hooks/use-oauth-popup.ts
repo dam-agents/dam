@@ -19,6 +19,8 @@ const POPUP_NAME = "platform-oauth";
 const POPUP_FEATURES = "popup,width=640,height=760";
 const OAUTH_FLOW_TIMEOUT_MS = 10 * 60 * 1000;
 
+const finishing = new Map<string, Promise<void>>();
+
 export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
   const popupRef = useRef<Window | null>(null);
   const timeoutRef = useRef<number | null>(null);
@@ -61,7 +63,6 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
      * the callback wrote nothing and the flow names this person's account. The
      * callback page reports twice, over the opener and over the channel, so one
      * finish is shared by both reports of the same flow. */
-    const finishing = new Map<string, Promise<void>>();
     const finish = async (data: PopupMessage): Promise<OAuthPopupResult> => {
       if (data.oauth !== "success" || !data.ticket) return resultOf(data);
       let asked = finishing.get(data.ticket);
@@ -117,7 +118,11 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
     if (channel)
       channel.onmessage = (e: MessageEvent) => {
         if (!isResult(e.data)) return;
-        if (!expectedRef.current || e.data.connection !== expectedRef.current)
+        const ownsTicket = Boolean(e.data.ticket);
+        if (
+          !ownsTicket &&
+          (!expectedRef.current || e.data.connection !== expectedRef.current)
+        )
           return;
         popupRef.current?.close();
         void finish(e.data).then(settle);

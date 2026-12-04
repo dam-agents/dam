@@ -103,7 +103,7 @@ describe("a Connection sign-in and the person who started it", () => {
     expect(h.authUpdates).toHaveLength(1);
   });
 
-  // TEST_SCENARIO: the provider's answer comes back in someone else's browser, as a forwarded link would. That browser's own credential is not the account that started the flow, so nothing is written and the flow cannot be used again.
+  // TEST_SCENARIO: the provider's answer comes back in someone else's browser, as a forwarded link would. That browser's own credential is not the account that started the flow, so nothing is written, and the flow is left for its initiator.
   it("refuses a sign-in finished by another account", async () => {
     const engine = engineOf();
     const mine = harness(OWNER, engine);
@@ -117,23 +117,28 @@ describe("a Connection sign-in and the person who started it", () => {
     );
     expect(theirs.written).toEqual({});
     expect(theirs.authUpdates).toEqual([]);
-    await expect(mine.flow.finishOAuth(ticket)).rejects.toThrow(
-      "invalid or expired",
-    );
-    expect(mine.written).toEqual({});
+
+    await mine.flow.finishOAuth(ticket);
+    expect(mine.written["conn-secret"]).toMatchObject({ access_token: "at-1" });
   });
 
-  // TEST_SCENARIO: the person who started the flow knows only its state; the browser the provider answered holds the ticket. A finish that names the state is refused, so the state alone cannot write anything.
+  // TEST_SCENARIO: the person who started the flow knows only its state; the browser the provider answered holds the ticket. A finish that names the state writes nothing, before or after the provider answers, and it leaves the flow for the browser that holds the ticket.
   it("refuses a finish that names the flow's state instead of the ticket", async () => {
     const h = harness(OWNER);
     const { authUrl } = await h.flow.startOAuth("conn-1");
     const state = new URL(authUrl).searchParams.get("state")!;
-    await h.flow.completeOAuth(state, "code");
 
     await expect(h.flow.finishOAuth(state)).rejects.toThrow(
       "invalid or expired",
     );
+    const { ticket } = await h.flow.completeOAuth(state, "code");
+    await expect(h.flow.finishOAuth(state)).rejects.toThrow(
+      "invalid or expired",
+    );
     expect(h.written).toEqual({});
+
+    await h.flow.finishOAuth(ticket);
+    expect(h.written["conn-secret"]).toMatchObject({ access_token: "at-1" });
   });
 
   // TEST_SCENARIO: the initiator finishes twice, as a second tab would. The second finish writes nothing more.
