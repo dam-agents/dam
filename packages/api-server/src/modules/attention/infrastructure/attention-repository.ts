@@ -46,6 +46,10 @@ export interface AttentionRepository {
     entries: readonly { kind: AttentionItemKind; itemId: string }[],
     at: Date,
   ): Promise<void>;
+  deleteSessionDismissals(
+    agentId: string,
+    sessionIds: readonly string[],
+  ): Promise<void>;
   deleteSessions(agentId: string, sessionIds: readonly string[]): Promise<void>;
   deleteDismissals(
     userSub: string,
@@ -262,7 +266,7 @@ export function createAttentionRepository(db: Db): AttentionRepository {
         );
     },
 
-    async deleteSessions(agentId, sessionIds) {
+    async deleteSessionDismissals(agentId, sessionIds) {
       if (sessionIds.length === 0) return;
       await db.delete(attentionState).where(
         and(
@@ -273,6 +277,10 @@ export function createAttentionRepository(db: Db): AttentionRepository {
           ),
         ),
       );
+    },
+
+    async deleteSessions(agentId, sessionIds) {
+      if (sessionIds.length === 0) return;
       await db
         .delete(attentionRecords)
         .where(
