@@ -39,12 +39,14 @@ export interface SessionWatchClient {
  * watch's read is bounded too: a runtime that stops answering must not leave a
  * capture waiting until the watch is released.
  *
- * A live watch whose socket fails to open is an end, like an error or a stop.
- * The tRPC client keeps every failed reconnect attempt, about 50 KB each, in
- * memory until a connect succeeds or the client is closed. A runtime that
- * stays unreachable for hours made the lease holder grow by gigabytes. Ending
- * the watch closes the client, and the watcher holds the Agent again after its
- * backoff. A socket that drops and opens again is still not an end.
+ * A socket error on a live watch is an end, like a procedure error or a stop.
+ * tRPC reports an error the same way whether the socket failed to open or
+ * failed after it opened. The tRPC client keeps every failed reconnect
+ * attempt, about 50 KB each, in memory until a connect succeeds or the client
+ * is closed. A runtime that stays unreachable for hours made the lease holder
+ * grow by gigabytes. Ending the watch closes the client, and the watcher holds
+ * the Agent again after its backoff, with a fresh read. A socket that closes
+ * without an error is still not an end: tRPC sends the subscription again.
  */
 const READ_TIMEOUT_MS = 10_000;
 

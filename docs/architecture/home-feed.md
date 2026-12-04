@@ -52,8 +52,8 @@ The watcher pulls the list, compares it with what it last wrote, and writes only
 The comparison runs both ways, so a Session the Agent no longer lists has its row removed.
 A backstop reconcile bounds the loss when a notice is missed.
 A watch that ends is held again after a growing delay, so an Agent that stopped sending notices is watched again.
-A watch whose socket fails to open also ends, and its connection is closed.
-The client library keeps every failed reconnect in memory until a connect succeeds, so an unreachable runtime would grow the lease holder without bound.
+A socket error also ends a watch and closes its connection: the client library keeps every failed reconnect in memory until one succeeds.
+Re-holds due together share one re-list.
 A capture that loses its watch writes nothing more, so a released watcher cannot overwrite the one that replaced it.
 When it writes, it sends the owner's open tabs an invalidation hint, and they re-read.
 
