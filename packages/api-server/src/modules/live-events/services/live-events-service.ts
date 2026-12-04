@@ -22,12 +22,14 @@ export function createLiveEventsService(deps: {
 }): LiveEventsService {
   return {
     async *ownerStream({ sub, editorEmail }, signal) {
-      const pending: LiveEvent[] = [{ topic: "sync" }];
+      const pending: LiveEvent[] = [];
       let wake: (() => void) | undefined;
       const listener = (event: LiveEvent) => {
         if (pending.length >= MAX_PENDING) {
           pending.length = 0;
           pending.push({ topic: "sync" });
+        } else if (event.topic === "sync" && pending.at(-1)?.topic === "sync") {
+          return;
         } else {
           pending.push(event);
         }
