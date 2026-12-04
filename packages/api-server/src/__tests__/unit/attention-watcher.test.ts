@@ -10,13 +10,15 @@ import { createSessionWatcher } from "../../modules/attention/services/session-w
 /*
  * TEST_OVERVIEW: the lease-elected watcher's write path — one capture per
  * agent at a time, a row removed when the agent stops listing its session,
- * and a failed pass retried instead of waiting for a notice that may never
- * come.
+ * a failed pass retried instead of waiting for a notice that may never
+ * come, a watch that ended held again, and a released capture that writes
+ * nothing more.
  */
 
 const CAPTURE_RETRY_MS = 15_000;
 const CAPTURE_DEBOUNCE_MS = 250;
 const RECONCILE_COALESCE_MS = 250;
+const REHOLD_BASE_MS = 1_000;
 
 function session(
   sessionId: string,
@@ -61,6 +63,8 @@ function agent(id: string, owner: string): InfraAgent {
 interface Harness {
   watcher: ReturnType<typeof createSessionWatcher>;
   notify: () => void;
+  endWatch: () => void;
+  watches: number;
   upserted: string[];
   deleted: string[][];
   turnEnded: string[];
@@ -69,15 +73,22 @@ interface Harness {
   failNextWrite: () => void;
   settleRead: () => void;
   holdReads: (held: boolean) => void;
+  blockUpsert: (sessionId: string) => void;
+  releaseUpserts: () => void;
+  awaitingWrite: boolean;
 }
 
 function harness(): Harness {
   let listed: Session[] = [];
   let incomplete = false;
   let onNotice: () => void = () => {};
+  let onEnd: () => void = () => {};
+  let watching = false;
   let failWrite = false;
   let holding = false;
   let releaseRead: (() => void) | null = null;
+  let blockNext: string | null = null;
+  let releaseUpsert: (() => void) | null = null;
   const stored = new Map<string, AttentionRecordRow>();
 
   const state: Partial<Harness> = {
@@ -85,6 +96,8 @@ function harness(): Harness {
     deleted: [],
     turnEnded: [],
     reads: 0,
+    watches: 0,
+    awaitingWrite: false,
   };
 
   const repo: AttentionRepository = {
@@ -97,6 +110,14 @@ function harness(): Harness {
       if (failWrite) {
         failWrite = false;
         throw new Error("postgres is away");
+      }
+      if (blockNext === row.sessionId) {
+        blockNext = null;
+        state.awaitingWrite = true;
+        await new Promise<void>((resolve) => {
+          releaseUpsert = resolve;
+        });
+        state.awaitingWrite = false;
       }
       stored.set(row.sessionId, row);
       state.upserted?.push(row.sessionId);
@@ -135,9 +156,17 @@ function harness(): Harness {
     runtimeFeaturesFor: async () =>
       new Map([["a1", { liveUpdates: true } as never]]),
     sessions: {
-      watchAgent: (_agentId, notice) => {
+      watchAgent: (_agentId, notice, end) => {
+        state.watches = (state.watches ?? 0) + 1;
+        watching = true;
         onNotice = notice;
-        return { close: () => {}, listSessions: read };
+        onEnd = end;
+        return {
+          close: () => {
+            watching = false;
+          },
+          listSessions: read,
+        };
       },
       listSessions: read,
     },
@@ -147,7 +176,13 @@ function harness(): Harness {
 
   return Object.assign(state, {
     watcher,
-    notify: () => onNotice(),
+    notify: () => {
+      if (watching) onNotice();
+    },
+    endWatch: () => {
+      watching = false;
+      onEnd();
+    },
     setSessions: (sessions: Session[], partial = false) => {
       listed = sessions;
       incomplete = partial;
@@ -161,6 +196,13 @@ function harness(): Harness {
     settleRead: () => {
       releaseRead?.();
       releaseRead = null;
+    },
+    blockUpsert: (sessionId: string) => {
+      blockNext = sessionId;
+    },
+    releaseUpserts: () => {
+      releaseUpsert?.();
+      releaseUpsert = null;
     },
   }) as Harness;
 }
@@ -258,6 +300,85 @@ describe("createSessionWatcher", () => {
 
     expect(h.deleted).toEqual([["s2"]]);
     h.watcher.stop();
+  });
+
+  /*
+   * TEST_SCENARIO: an Agent's live watch ends while its socket stays up, which
+   * is what a procedure error does. Nothing else would notice that the Agent
+   * stopped sending notices, so the entry must be released and held again
+   * after a backoff, and its notices must reach the record again.
+   */
+  it("holds an agent again after its live watch ended", async () => {
+    const h = harness();
+    h.setSessions([session("s1", "2026-09-10T00:00:00.000Z")]);
+
+    h.watcher.start();
+    await flush();
+    expect(h.watches).toBe(1);
+    expect(h.upserted).toEqual(["s1"]);
+
+    h.endWatch();
+    h.setSessions([
+      session("s1", "2026-09-10T00:00:00.000Z"),
+      session("s2", "2026-09-10T00:00:00.000Z"),
+    ]);
+    h.notify();
+    await vi.advanceTimersByTimeAsync(CAPTURE_DEBOUNCE_MS);
+    await flush();
+    expect(h.upserted).toEqual(["s1"]);
+
+    await vi.advanceTimersByTimeAsync(REHOLD_BASE_MS);
+    await flush();
+    expect(h.watches).toBe(2);
+    expect(h.upserted).toEqual(["s1", "s2"]);
+
+    h.setSessions([
+      session("s1", "2026-09-10T00:00:00.000Z"),
+      session("s2", "2026-09-10T00:00:00.000Z"),
+      session("s3", "2026-09-10T00:00:00.000Z"),
+    ]);
+    h.notify();
+    await vi.advanceTimersByTimeAsync(CAPTURE_DEBOUNCE_MS);
+    await flush();
+    expect(h.upserted).toEqual(["s1", "s2", "s3"]);
+
+    h.watcher.stop();
+  });
+
+  /*
+   * TEST_SCENARIO: a capture is released while one of its writes is in flight.
+   * A leader hand-off and a re-hold both release synchronously, so the pass
+   * runs on into the writes it has left. Those must be dropped: they would
+   * overwrite the state of the holder that replaced it, and a delete would
+   * clear a row it restored.
+   */
+  it("writes nothing more once its capture is released", async () => {
+    const h = harness();
+    h.setSessions([
+      session("s1", "2026-09-10T00:00:00.000Z"),
+      session("s2", "2026-09-10T00:00:00.000Z"),
+    ]);
+
+    h.watcher.start();
+    await flush();
+    expect(h.upserted).toEqual(["s1", "s2"]);
+
+    h.setSessions([
+      session("s1", "2026-09-10T00:00:01.000Z"),
+      session("s3", "2026-09-10T00:00:00.000Z"),
+    ]);
+    h.blockUpsert("s1");
+    h.notify();
+    await vi.advanceTimersByTimeAsync(CAPTURE_DEBOUNCE_MS);
+    await flush();
+    expect(h.awaitingWrite).toBe(true);
+
+    h.watcher.stop();
+    h.releaseUpserts();
+    await flush();
+
+    expect(h.upserted).toEqual(["s1", "s2", "s1"]);
+    expect(h.deleted).toEqual([]);
   });
 
   /*
@@ -544,7 +665,11 @@ describe("createSessionWatchClient", () => {
       () => {},
       UnreachableRuntimeSocket as unknown as typeof WebSocket,
     );
-    const watch = sessions.watchAgent("agent-gone", () => {});
+    const watch = sessions.watchAgent(
+      "agent-gone",
+      () => {},
+      () => {},
+    );
 
     try {
       const read = watch.listSessions();
