@@ -164,8 +164,7 @@ A Slack channel binds to at most one instance globally; the binding routes every
 The scope is opt-in.
 It is not in the provided manifest, and the install does not request it.
 To use it, add `chat:write.customize` to your Slack app's bot scopes and re-run the install flow for each workspace.
-For the agent's avatar to show too, set `--set=apiServer.imgbbApiKey=<key>` ([ImgBB API](https://api.imgbb.com)): Slack fetches message icons from the public internet, so the api-server uploads each avatar there as a PNG, named by a hash.
-Those images are public to anyone holding the URL.
+The post also shows the agent's avatar: Slack fetches it from the platform's public source repository on GitHub, where each of the eight characters is a PNG.
 Without the scope, an agent's post goes out as the app and its text opens with an emoji and the agent's name in bold.
 The emoji is a robot face.
 To use the workspace's own emoji instead, upload one per agent avatar and turn on **Use custom emoji for agents** where the agent's Slack channel is connected or edited.
