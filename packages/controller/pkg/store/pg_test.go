@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -273,6 +276,122 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	items, err := s.Lister().ByNamespace(testNamespace).List(labels.SelectorFromSet(labels.Set{labelOwner: testOwner}))
 	if err != nil || len(items) != 1 {
 		t.Fatalf("the lister answered %d agents, err = %v", len(items), err)
+	}
+}
+
+type recordedStatement struct {
+	sql  string
+	args []any
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: records every query a pool's connections run, so a test can tell what the
+// UNIT_BOUNDARY_DESCRIPTION: store asked the server for rather than only what it made of the answer.
+type statementRecorder struct {
+	mu         sync.Mutex
+	statements []recordedStatement
+}
+
+func (r *statementRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.statements = append(r.statements, recordedStatement{sql: data.SQL, args: data.Args})
+	return ctx
+}
+
+func (r *statementRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (r *statementRecorder) controlReads() []recordedStatement {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []recordedStatement
+	for _, statement := range r.statements {
+		if strings.Contains(statement.sql, "FROM control.") {
+			out = append(out, statement)
+		}
+	}
+	return out
+}
+
+// TEST_SCENARIO: An owner's list reads that owner at the server. The label the sweeps select by is the
+// TEST_SCENARIO: definition's owner column, so the children a list asks for are that owner's Agents and not
+// TEST_SCENARIO: the whole fleet's, which a sweep of one owner hydrated for nothing. A selector without an
+// TEST_SCENARIO: owner still reads the fleet.
+func TestPostgresListReadsOneOwner(t *testing.T) {
+	ownerURL, controllerURL := postgresURLs(t)
+	owner, err := pgxpool.New(context.Background(), ownerURL)
+	if err != nil {
+		t.Fatalf("connecting as the owner: %v", err)
+	}
+	t.Cleanup(func() { owner.Close() })
+	const wanted, other = "sub-store-wanted", "sub-store-other"
+	removeSeeded := func() {
+		mustExec(t, owner, "DELETE FROM control.agents WHERE owner_sub IN ($1, $2)", wanted, other)
+	}
+	removeSeeded()
+	t.Cleanup(removeSeeded)
+	for _, agent := range []struct{ id, owner string }{
+		{"wanted-1", wanted}, {"wanted-2", wanted}, {"other-1", other}, {"other-2", other},
+	} {
+		mustExec(t, owner, `
+			INSERT INTO control.agents (id, owner_sub, image, cpu_limit, memory_limit)
+			VALUES ($1, $2, 'agent:1', '1', '2Gi')`, agent.id, agent.owner)
+		mustExec(t, owner, `INSERT INTO control.agent_signals (agent_id) VALUES ($1)`, agent.id)
+		mustExec(t, owner, `INSERT INTO control.agent_l7_hosts (agent_id, host) VALUES ($1, 'a.test')`, agent.id)
+	}
+
+	s, _ := openAs(t, controllerURL)
+	s.pool.Close()
+	config, err := pgxpool.ParseConfig(controllerURL)
+	if err != nil {
+		t.Fatalf("parsing the database URL: %v", err)
+	}
+	recorder := &statementRecorder{}
+	config.ConnConfig.Tracer = recorder
+	if s.pool, err = pgxpool.NewWithConfig(context.Background(), config); err != nil {
+		t.Fatalf("opening the traced pool: %v", err)
+	}
+
+	ctx := context.Background()
+	items, err := s.List(ctx, labels.SelectorFromSet(labels.Set{labelOwner: wanted}))
+	if err != nil {
+		t.Fatalf("listing the owner's Agents: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("the owner's list answered %d Agents, want its own 2", len(items))
+	}
+	for _, item := range items {
+		if got := item.GetLabels()[labelOwner]; got != wanted {
+			t.Fatalf("the owner's list answered an Agent of %q", got)
+		}
+	}
+
+	reads := recorder.controlReads()
+	if len(reads) != 4 {
+		t.Fatalf("the list ran %d reads against the control schema, want the definitions and their three children", len(reads))
+	}
+	if !strings.Contains(reads[0].sql, "a.owner_sub = $1") {
+		t.Fatalf("the definitions read was not narrowed to the owner: %s", reads[0].sql)
+	}
+	if len(reads[0].args) != 1 || reads[0].args[0] != wanted {
+		t.Fatalf("the definitions read bound %v, want the owner", reads[0].args)
+	}
+	for _, read := range reads[1:] {
+		ids, ok := read.args[0].([]string)
+		if !ok || !slices.Equal(sorted(slices.Clone(ids)), []string{"wanted-1", "wanted-2"}) {
+			t.Fatalf("a child read asked for %v, want the owner's Agents", read.args)
+		}
+	}
+
+	// TEST_SCENARIO: The fleet-wide read, which the relist depends on, still sees every owner.
+	if items, err = s.List(ctx, labels.Everything()); err != nil {
+		t.Fatalf("listing the fleet: %v", err)
+	}
+	owners := map[string]bool{}
+	for _, item := range items {
+		owners[item.GetLabels()[labelOwner]] = true
+	}
+	if !owners[wanted] || !owners[other] {
+		t.Fatalf("an unfiltered list answered the Agents of %v, want every owner's", owners)
 	}
 }
 
