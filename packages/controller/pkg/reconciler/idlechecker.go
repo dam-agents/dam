@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -249,6 +251,18 @@ func (c *IdleChecker) hibernateIdle(ctx context.Context, agent *unstructured.Uns
 		slog.Info("idle checker: skipping an agent that woke since the sweep read it", "agent", name)
 		return 0
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: the boot hold is the one guard the sweep's own reading of whether the pair is at zero can switch off, and a wake brings a pair up without taking the owner's lock, so an Agent the sweep read at zero is read again here when a boot hold is what it now has: one whose gateway came up is copying a disk, and the sweep must not stop it. A read that fails skips the stop, since a pair this sweep cannot place is one it must not decide for.
+	if atZero && vmStartHolds(live, effective, now) {
+		zero, err := c.agentAtZero(ctx, name)
+		if err != nil {
+			slog.ErrorContext(ctx, "idle checker: re-reading whether the pair is at zero", "agent", name, "error", err)
+			return 0
+		}
+		if !zero {
+			slog.Info("idle checker: skipping an agent whose gateway woke since the sweep read it", "agent", name)
+			return 0
+		}
+	}
 	if vmKeepsMachineUp(live, effective, atZero, now) || (silent && machineReadsReady(live)) {
 		slog.Info("idle checker: skipping an agent a machine now holds up", "agent", name)
 		return 0
@@ -379,31 +393,55 @@ func (c *IdleChecker) agentsAtZero(ctx context.Context) map[string]bool {
 		slog.ErrorContext(ctx, "idle checker: listing statefulsets", "error", err)
 		return nil
 	}
-	scaledUp := map[string]bool{}
-	seen := map[string]bool{}
-	for i := range sss.Items {
-		ss := &sss.Items[i]
-		name := ss.Labels[LabelAgent]
-		if name == "" {
-			continue
-		}
-		seen[name] = true
-		if ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 {
-			scaledUp[name] = true
+	sets := map[string][]appsv1.StatefulSet{}
+	for _, ss := range sss.Items {
+		if name := ss.Labels[LabelAgent]; name != "" {
+			sets[name] = append(sets[name], ss)
 		}
 	}
 	atZero := map[string]bool{}
-	for name := range seen {
-		atZero[name] = !scaledUp[name]
+	for name := range sets {
+		atZero[name] = pairAtZero(sets[name], nil)
 	}
 	svcs, err := c.client.CoreV1().Services(c.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelRole + "=" + RoleGateway})
 	if err != nil {
 		slog.ErrorContext(ctx, "idle checker: listing gateway services", "error", err)
 		return atZero
 	}
-	for i := range svcs.Items {
-		if up, ok := desiredUpRecord(&svcs.Items[i]); ok {
-			atZero[svcs.Items[i].Labels[LabelAgent]] = !up
+	gateways := map[string][]corev1.Service{}
+	for _, svc := range svcs.Items {
+		gateways[svc.Labels[LabelAgent]] = append(gateways[svc.Labels[LabelAgent]], svc)
+	}
+	for name, own := range gateways {
+		atZero[name] = pairAtZero(sets[name], own)
+	}
+	return atZero
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether one Agent's pair reads at zero now, by the rule the whole-fleet read applies to every Agent. The sweep's own reading is a pass old by the time it reaches an Agent, and a wake brings a pair up without taking the owner's lock, so the reading that decides whether a boot hold applies is taken again here, under that lock.
+func (c *IdleChecker) agentAtZero(ctx context.Context, name string) (bool, error) {
+	sss, err := c.client.AppsV1().StatefulSets(c.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelAgent + "=" + name})
+	if err != nil {
+		return false, fmt.Errorf("listing statefulsets for %s: %w", name, err)
+	}
+	svcs, err := c.client.CoreV1().Services(c.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelRole + "=" + RoleGateway + "," + LabelAgent + "=" + name})
+	if err != nil {
+		return false, fmt.Errorf("listing gateway services for %s: %w", name, err)
+	}
+	return pairAtZero(sss.Items, svcs.Items), nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a pair reads at zero: the desired-up record of its gateway Services, written before the pods move, decides where there is one, and otherwise every StatefulSet of it holds no replica. A name nothing is known about is not at zero.
+func pairAtZero(sets []appsv1.StatefulSet, gateways []corev1.Service) bool {
+	atZero := len(sets) > 0
+	for _, ss := range sets {
+		if ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 {
+			atZero = false
+		}
+	}
+	for _, svc := range gateways {
+		if up, ok := desiredUpRecord(&svc); ok {
+			atZero = !up
 		}
 	}
 	return atZero
