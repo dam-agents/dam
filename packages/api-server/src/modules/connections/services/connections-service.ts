@@ -1654,6 +1654,7 @@ export function createConnectionsService(deps: {
     try {
       await deps.connectionLock(`agent:connections:${agentId}`, async () => {
         const current = await deps.repo.listAgentGrants(agentId);
+        const ownerRows = await deps.repo.listByOwner(deps.ownerId);
         const scopedGrants = new Set(
           current
             .filter((g) => g.derivedKey !== null)
@@ -1732,24 +1733,27 @@ export function createConnectionsService(deps: {
         try {
           await deps.fanOut.project(fanOutInput);
         } catch (err) {
-          const held = await deps.repo.listByOwner(deps.ownerId);
-          await deps.fanOut
+          for (const grant of rescoped)
+            await deps.repo
+              .setGrantScope(
+                grant.connectionId,
+                agentId,
+                grant.scope,
+                grant.derivedKey,
+              )
+              .catch(() => {});
+          const restored = await deps.fanOut
             .project({
               ...fanOutInput,
               grantedConnections: current.flatMap((grant) => {
-                const conn = held.find((c) => c.id === grant.connectionId);
+                const conn = ownerRows.find((c) => c.id === grant.connectionId);
                 return conn ? [conn] : [];
               }),
             })
-            .catch(() => {});
-          for (const id of toGrant) await deps.repo.revoke(id, agentId);
-          for (const grant of rescoped)
-            await deps.repo.setGrantScope(
-              grant.connectionId,
-              agentId,
-              grant.scope,
-              grant.derivedKey,
-            );
+            .then(() => true)
+            .catch(() => false);
+          if (restored)
+            for (const id of toGrant) await deps.repo.revoke(id, agentId);
           throw err;
         }
 
