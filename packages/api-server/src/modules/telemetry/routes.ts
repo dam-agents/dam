@@ -6,7 +6,10 @@ import {
 } from "api-server-api";
 
 import type { ApiVariables } from "../../core/http-context.js";
-import type { TelemetryReader } from "./services/telemetry-service.js";
+import type {
+  TelemetryExport,
+  TelemetryReader,
+} from "./services/telemetry-service.js";
 import {
   scopeOwnedAgentIds,
   TELEMETRY_DISABLED_REASON,
@@ -41,6 +44,38 @@ async function ownedIds(
 
 function ndjson(rows: readonly unknown[]): string {
   return rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+}
+
+const encoder = new TextEncoder();
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the export body, written one row at a time as the
+ * store hands them over, so the api-server holds one record however large the
+ * export is. The stream pulls a row only when the response can take it, which
+ * is what keeps a slow reader from filling memory, and its cancel is the
+ * client hanging up: it stops the query rather than draining what nobody reads.
+ */
+function ndjsonStream(
+  rows: AsyncIterable<unknown>,
+  stop: AbortController,
+): ReadableStream<Uint8Array> {
+  const row = rows[Symbol.asyncIterator]();
+  let wrote = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await row.next();
+      if (next.done) {
+        if (!wrote) controller.enqueue(encoder.encode("\n"));
+        controller.close();
+        return;
+      }
+      wrote = true;
+      controller.enqueue(encoder.encode(JSON.stringify(next.value) + "\n"));
+    },
+    cancel() {
+      stop.abort();
+    },
+  });
 }
 
 export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
@@ -86,18 +121,30 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
       ...(query.sessionId === undefined ? {} : { sessionId: query.sessionId }),
     };
 
-    let rows: readonly unknown[];
+    const stop = new AbortController();
+    const abort = AbortSignal.any([c.req.raw.signal, stop.signal]);
+    let exported: TelemetryExport<unknown>;
     try {
-      rows =
+      exported =
         query.signal === "logs"
-          ? await reader.logRecords(ids, window, TELEMETRY_EXPORT_MAX_ROWS)
-          : await reader.sessionSpans(ids, window, TELEMETRY_EXPORT_MAX_ROWS);
+          ? await reader.exportLogs(
+              ids,
+              window,
+              TELEMETRY_EXPORT_MAX_ROWS,
+              abort,
+            )
+          : await reader.exportSpans(
+              ids,
+              window,
+              TELEMETRY_EXPORT_MAX_ROWS,
+              abort,
+            );
     } catch (err) {
       return c.json({ error: storeFailureMessage(err) }, 502);
     }
 
-    withHeaders(rows.length >= TELEMETRY_EXPORT_MAX_ROWS);
-    return c.body(ndjson(rows));
+    withHeaders(exported.truncated);
+    return c.body(ndjsonStream(exported.rows, stop));
   });
 
   return routes;

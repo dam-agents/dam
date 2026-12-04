@@ -1,6 +1,6 @@
 # Agent Telemetry (trace and log read path)
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 **Agent telemetry** is the read path over the raw signals an agent produced: its **Telemetry Traces**, the **Telemetry Spans** inside them and its **Telemetry Log Records**.
 It answers what an agent did in one exchange, and where the time and money went.
@@ -66,6 +66,7 @@ The contract offers four owner-scoped reads:
 - **Log records**: a flat read across traces, filtered by Session, event or text.
 
 A separate route exports the same owner-scoped spans or log records as newline-delimited JSON, so a user can take an agent's telemetry elsewhere.
+It writes each record as the store hands it over, so the api-server holds one record however much the export carries, and a client that disconnects stops the query.
 
 ### Inside the conversation
 

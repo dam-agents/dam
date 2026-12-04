@@ -15,6 +15,10 @@ import {
  * that records the allowlist it was handed and never a real query.
  */
 
+const notUsed = (): Promise<never> => {
+  throw new Error("the telemetry service never exports");
+};
+
 function spyReader(over: Partial<TelemetryReader> = {}) {
   const seen: { ids: readonly string[] }[] = [];
   const reader: TelemetryReader = {
@@ -26,6 +30,8 @@ function spyReader(over: Partial<TelemetryReader> = {}) {
       seen.push({ ids });
       return [];
     },
+    exportSpans: notUsed,
+    exportLogs: notUsed,
     ...over,
   };
   return { reader, seen };
@@ -793,6 +799,8 @@ describe("reading one turn", () => {
         seen.logFilter = filter;
         return [];
       },
+      exportSpans: notUsed,
+      exportLogs: notUsed,
     };
     return { reader, seen };
   }
