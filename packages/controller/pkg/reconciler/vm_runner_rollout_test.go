@@ -2094,3 +2094,20 @@ func TestTheLastRunnerWithNoMachinesIsStillBounded(t *testing.T) {
 	assert.Empty(t, annotations[annRunnerRolledAt], "its own turn gives up the place past the bound")
 	assert.NotEmpty(t, annotations[annRunnerStalled], "the stalled mark stays")
 }
+
+// TEST_SCENARIO: a runner with no ready machine rolls onto a new pod, which becomes ready, so the roll waits on nothing and no other owner is there to ask for a roll place. The mark that records the roll must go on the owner's own turn: while it stays, the idle checker never scales that runner to zero, and the last owner of an upgrade would keep a pod forever.
+func TestASuccessfulRollWithNothingToAwaitClearsItsMark(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a")
+	changeRunnerPod(r)
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.NotEmpty(t, runnerAnnotations(t, r, "owner-a")[annRunnerRolledAt], "the changed pod rolls")
+	require.Empty(t, runnerAnnotations(t, r, "owner-a")[annRunnerAwaiting], "a runner with no ready machine waits on no machine")
+
+	settleRunnerPod(t, r, "owner-a")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Empty(t, runnerAnnotations(t, r, "owner-a")[annRunnerRolledAt], "a roll that waits on nothing is settled on the owner's own turn")
+	rolling, _, err := r.runnersMidRoll(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, rolling, "a settled roll holds no place")
+}
