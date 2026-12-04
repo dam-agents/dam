@@ -4,11 +4,13 @@
  * `read`, `manage`, or one verb of its own such as `agent:delete`. Managing a
  * thing includes reading that same thing, and no other scope includes another.
  *
- * Every caller holds scopes from this list and from nothing else. The owner
- * holds every scope that `heldBy` does not keep for an operator. A person's API
- * key holds the ones it was made with, on the Agents it is bound to. An Agent
- * Editor holds a list on one Agent. An Agent's own key holds a list on its own
- * Agent and a list on its sub-agents.
+ * Every caller holds scopes from this list and from nothing else. The owner,
+ * signed in, holds every scope that `heldBy` does not keep for an operator.
+ * An owner key holds the ones it was made with, on all of the owner's Agents
+ * and the account. An Agent key holds a list on its one Agent and a list on
+ * that Agent's sub-agents, and reaches nothing else: the Agent's own key, which
+ * the platform issues, and one a person makes for an Agent are the same kind.
+ * An Agent Editor holds a list on one Agent.
  *
  * Where a scope applies is said by the procedure that asks for it: on one
  * Agent, across the caller's Agents, or on the owner's account. A list held on
@@ -239,3 +241,59 @@ export function holds(held: readonly Scope[], needs: Scope): boolean {
   const [thing, verb] = needs.split(":");
   return verb === "read" && held.includes(`${thing}:manage` as Scope);
 }
+
+export const SCOPE_NAMES = Object.keys(SCOPES) as Scope[];
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scopes a key may hold: every scope an owner may give, and none kept for the signed-in owner or for an operator. */
+export const KEY_SCOPES: readonly Scope[] = SCOPE_NAMES.filter(
+  (s) => SCOPES[s].heldBy === "anyone",
+);
+
+export const isScope = (s: string): s is Scope => s in SCOPES;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scopes that mean something on one Agent: an Agent key holds these and no other. A procedure that applies on one Agent or across Agents asks for one of them, and the sockets of a session and a terminal ask for theirs; a test holds the list to what the procedures ask. */
+export const AGENT_KEY_SCOPES: readonly Scope[] = [
+  "agent:delete",
+  "agent:read",
+  "approvals:manage",
+  "artifacts:read",
+  "backgroundWork:read",
+  "caseStudies:manage",
+  "caseStudies:read",
+  "channels:manage",
+  "chatForms:manage",
+  "chatForms:read",
+  "connections:manage",
+  "connections:read",
+  "credentialInjection:manage",
+  "egressRules:manage",
+  "egressRules:read",
+  "envVars:manage",
+  "environments:manage",
+  "environments:read",
+  "files:manage",
+  "invocations:manage",
+  "invocations:read",
+  "knowledge:read",
+  "lifecycle:manage",
+  "metrics:read",
+  "platform:read",
+  "profiles:read",
+  "satellites:manage",
+  "satellites:read",
+  "schedules:manage",
+  "schedules:read",
+  "secretRef:manage",
+  "sessions:manage",
+  "sessions:read",
+  "settings:manage",
+  "settings:read",
+  "skillPublish:manage",
+  "skills:manage",
+  "skills:read",
+  "spend:read",
+  "spendLimits:manage",
+  "telegramChats:read",
+  "telemetry:read",
+  "terminal:manage",
+];

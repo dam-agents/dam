@@ -10,7 +10,8 @@ import {
   isAgentWakeTimeoutError,
 } from "../../../modules/agents/index.js";
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
-import { clientIp, hasAgentBinding, hasScope } from "../admission/auth.js";
+import { clientIp, hasAgentBinding } from "../admission/auth.js";
+import { holdsScope } from "api-server-api";
 import type { ApiVariables } from "../deps.js";
 import type { EditorRuntimeAccess } from "./editor-runtime-access.js";
 import { streamToAgent } from "./stream-to-agent.js";
@@ -55,9 +56,9 @@ export function createFileUploadProxy(deps: FileUploadProxyDeps) {
       });
       return c.json({ error: "not found" }, 404);
     }
-    if (!hasScope(user, "agents:operate")) {
+    if (!holdsScope(user, "sessions:manage")) {
       return c.json(
-        { error: "forbidden", message: "Requires agents:operate" },
+        { error: "forbidden", message: "Requires sessions:manage" },
         403,
       );
     }

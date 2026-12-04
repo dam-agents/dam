@@ -1,8 +1,5 @@
 import { t } from "../../trpc.js";
-import {
-  browserOnlyProcedure,
-  readOwnerProcedure,
-} from "../../auth-procedures.js";
+import { onAccount } from "../../auth-procedures.js";
 import {
   markAvatarPickedInputSchema,
   markUnlockSeenInputSchema,
@@ -10,23 +7,23 @@ import {
 } from "./schemas.js";
 
 export const gettingStartedRouter = t.router({
-  progress: readOwnerProcedure.query(({ ctx }) =>
+  progress: onAccount({ needs: "preferences:read" }).query(({ ctx }) =>
     ctx.gettingStarted.progress(),
   ),
 
-  markUnlockSeen: browserOnlyProcedure
+  markUnlockSeen: onAccount({ needs: "preferences:manage" })
     .input(markUnlockSeenInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.gettingStarted.markUnlockSeen(input.task),
     ),
 
-  markAvatarPicked: browserOnlyProcedure
+  markAvatarPicked: onAccount({ needs: "preferences:manage" })
     .input(markAvatarPickedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.gettingStarted.markAvatarPicked(input.character),
     ),
 
-  setDismissed: browserOnlyProcedure
+  setDismissed: onAccount({ needs: "preferences:manage" })
     .input(setChecklistDismissedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.gettingStarted.setDismissed(input.dismissed),

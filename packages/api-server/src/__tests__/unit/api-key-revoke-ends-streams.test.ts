@@ -43,7 +43,10 @@ function apiKey() {
             user: {
               sub: "owner-1",
               preferredUsername: "owner-1",
-              scopes: ["agents:read", "agents:operate"],
+              holder: {
+                kind: "ownerKey",
+                scopes: ["feed:read", "sessions:manage", "terminal:manage"],
+              },
               agentIds: "*",
               keyId: "key-1",
             },

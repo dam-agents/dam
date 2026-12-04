@@ -4,6 +4,8 @@ import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import { callerContext } from "../helpers/caller-context.js";
+import { agentKey, ownerKey, person } from "../helpers/callers.js";
+import { DAM_KEY_SCOPES } from "../../modules/connections/domain/dam-connection.js";
 
 type User = ApiContext["user"];
 
@@ -23,39 +25,15 @@ function setup(user: User) {
 describe("setting an agent's own scope", () => {
   // TEST_SCENARIO: the owner, signed in, sets the scope. The input reaches the service as given.
   it("lets the signed-in owner set it", async () => {
-    const { caller, connections } = setup({
-      sub: "owner-1",
-      preferredUsername: "owner",
-      scopes: ["agents:manage", "credentials:manage"],
-      agentIds: "*",
-    });
+    const { caller, connections } = setup(person());
     await caller.connections.setGrantScope(INPUT);
     expect(connections.setGrantScope).toHaveBeenCalledWith(INPUT);
   });
 
-  // TEST_SCENARIO: the platform connection's own key holds every scope a person's key has. An agent that holds it is still refused, as is any API key and an agent's own key.
+  // TEST_SCENARIO: the platform connection's own key holds every scope an owner key may hold. An agent that holds it is still refused, as is any API key and an agent's own key.
   it.each<[string, User]>([
-    [
-      "the platform connection's owner key",
-      {
-        sub: "owner-1",
-        preferredUsername: "owner-1",
-        scopes: ["agents:manage", "credentials:manage"],
-        agentIds: "*",
-        keyId: "key-1",
-      },
-    ],
-    [
-      "an agent's own key",
-      {
-        sub: "owner-1",
-        preferredUsername: "owner-1",
-        scopes: ["agents:read"],
-        agentIds: ["agent-1"],
-        keyId: "key-2",
-        actingAgent: "agent-1",
-      },
-    ],
+    ["the platform connection's owner key", ownerKey(DAM_KEY_SCOPES)],
+    ["an agent's own key", agentKey("agent-1", ["connections:manage"])],
   ])("refuses %s", async (_name, user) => {
     const { caller, connections } = setup(user);
     await expect(caller.connections.setGrantScope(INPUT)).rejects.toMatchObject(
@@ -68,12 +46,7 @@ describe("setting an agent's own scope", () => {
 
   // TEST_SCENARIO: the scope's shape is checked before the service runs: an unknown kind or reach, or an extra field, is refused.
   it("refuses a scope of an unknown shape", async () => {
-    const { caller, connections } = setup({
-      sub: "owner-1",
-      preferredUsername: "owner",
-      scopes: ["agents:manage"],
-      agentIds: "*",
-    });
+    const { caller, connections } = setup(person());
     await expect(
       caller.connections.setGrantScope({
         ...INPUT,

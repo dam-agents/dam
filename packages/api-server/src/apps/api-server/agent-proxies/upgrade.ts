@@ -9,7 +9,6 @@ import type { IsAcceptedPort } from "../../../modules/terms/index.js";
 import {
   clientSurface,
   hasAgentBinding,
-  hasScope,
   actorOf,
   logWsAttach,
   upgradeSourceIp,
@@ -18,6 +17,7 @@ import {
   type SurfaceAttribution,
   type WsAuthSite,
 } from "../admission/auth.js";
+import { holdsScope } from "api-server-api";
 import { watchApiKey } from "../admission/api-key-watch.js";
 import { emit, EventType } from "../../../events.js";
 import type { EditorSockets } from "./editor-sockets.js";
@@ -138,7 +138,13 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       });
       if (!allowed) return { ok: false, kind: "not-permitted" };
     }
-    if (!hasScope(user, "agents:operate") || !hasAgentBinding(user, agentId)) {
+    if (
+      !holdsScope(
+        user,
+        permission === "terminal" ? "terminal:manage" : "sessions:manage",
+      ) ||
+      !hasAgentBinding(user, agentId)
+    ) {
       return { ok: false, kind: "not-permitted" };
     }
 

@@ -299,7 +299,7 @@ async function runCreate(
     if (!connections.ok) {
       printServiceError(connections.error, host);
       process.stderr.write(
-        "hint: provider name lookup requires credentials:read; pass --provider <connection-id> to create with agents:manage alone\n",
+        "hint: provider name lookup requires credentials:read; pass --provider <connection-id> to create with agent:create alone\n",
       );
       process.exit(EXIT_RUNTIME_FAILURE);
     }

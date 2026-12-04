@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { AGENT_SCOPES } from "api-server-api";
+import { holdsScope } from "api-server-api";
 
 import { securityLog } from "../../core/security-log.js";
 import type { ArtifactService } from "../artifacts/services/artifact-service.js";
@@ -33,22 +33,18 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
     Variables: ApiVariables;
   }>();
 
-  /* UNIT_BOUNDARY_DESCRIPTION: an upload stages content for a new artifact or a new version, so it asks what creating one asks: a caller who manages Agents, of every Agent. A download asks what reading an artifact asks: any scope on Agents; a key bound to some Agents then finds only their artifacts. */
+  /* UNIT_BOUNDARY_DESCRIPTION: an upload stages content for a new artifact or a new version, so it asks what creating one asks: artifacts:manage. A download asks what reading an artifact asks: artifacts:read. */
   routes.post("/upload", async (c) => {
     const user = c.get("user");
-    if (!user.scopes.includes("agents:manage"))
-      return c.json(
-        { error: "forbidden", message: "Requires agents:manage" },
-        403,
-      );
-    if (user.agentIds !== "*")
+    if (!holdsScope(user, "artifacts:manage")) {
       return c.json(
         {
           error: "forbidden",
-          message: "Requires a key that is not bound to specific agents",
+          message: "Requires artifacts:manage",
         },
         403,
       );
+    }
     const fileName = c.req.query("filename");
     if (!fileName) return c.json({ error: "filename query is required" }, 400);
 
@@ -80,14 +76,15 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
 
   routes.get("/:id/download", async (c) => {
     const user = c.get("user");
-    if (!AGENT_SCOPES.some((scope) => user.scopes.includes(scope)))
+    if (!holdsScope(user, "artifacts:read")) {
       return c.json(
         {
           error: "forbidden",
-          message: `Requires one of: ${AGENT_SCOPES.join(", ")}`,
+          message: "Requires artifacts:read",
         },
         403,
       );
+    }
     const id = c.req.param("id");
 
     const audit = (

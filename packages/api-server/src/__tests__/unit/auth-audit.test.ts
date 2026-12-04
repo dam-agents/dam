@@ -8,7 +8,6 @@ vi.mock("jose", () => ({
 }));
 
 import { jwtVerify } from "jose";
-import { AGENT_KEY_ACTIONS } from "api-server-api";
 import {
   JOSEError,
   JWKSInvalid,
@@ -67,8 +66,7 @@ function keyMiddleware(belongsTo: { agentId?: string }) {
         value: {
           id: "key-1",
           ownerSub: "owner-1",
-          scopes: ["agents:read"],
-          agentIds: ["agent-1"],
+          scopes: ["agent:read"],
           ...belongsTo,
         },
       }),
@@ -265,8 +263,13 @@ describe("auth middleware audit", () => {
       expect(responses).toEqual([]);
       expect(seen).toMatchObject({
         sub: "owner-1",
-        actingAgent: "agent-1",
-        agentActions: AGENT_KEY_ACTIONS,
+        holder: {
+          kind: "agentKey",
+          agentId: "agent-1",
+          itself: ["agent:read"],
+          subAgents: [],
+        },
+        agentIds: ["agent-1"],
       });
     },
   );

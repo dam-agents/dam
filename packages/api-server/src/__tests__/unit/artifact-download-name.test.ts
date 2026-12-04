@@ -83,7 +83,7 @@ function libraryApp(fileName: string) {
     c.set("user", {
       sub: "u1",
       preferredUsername: "u1",
-      scopes: [...ALL_SCOPES],
+      holder: { kind: "ownerKey", scopes: ["artifacts:read"] },
       agentIds: "*",
     });
     c.set("surface", "ui");

@@ -1,9 +1,4 @@
-import {
-  actsOnAgent,
-  agentTarget,
-  readOwnerProcedure,
-  operateOwnerProcedure,
-} from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget, onAccount } from "../../auth-procedures.js";
 import { t } from "../../trpc.js";
 
 import {
@@ -13,11 +8,11 @@ import {
 } from "./schemas.js";
 
 export const attentionRouter = t.router({
-  listForOwner: readOwnerProcedure.query(({ ctx }) =>
+  listForOwner: onAccount({ needs: "feed:read" }).query(({ ctx }) =>
     ctx.attention.listForOwner(),
   ),
 
-  listForOwnerPage: readOwnerProcedure
+  listForOwnerPage: onAccount({ needs: "feed:read" })
     .input(attentionListForOwnerPageInputSchema)
     .query(({ ctx, input }) => ctx.attention.listForOwnerPage(input)),
 
@@ -29,7 +24,7 @@ export const attentionRouter = t.router({
     return ctx.attention.sessionsForAgent(input.agentId);
   }),
 
-  dismiss: operateOwnerProcedure
+  dismiss: onAccount({ needs: "feed:manage" })
     .input(attentionDismissInputSchema)
     .mutation(({ ctx, input }) => ctx.attention.dismiss(input)),
 });

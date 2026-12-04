@@ -5,9 +5,7 @@ import {
   acrossAgents,
   actsOnAgent,
   agentTarget,
-  manageAgentsProcedure,
-  readBoundAgentProcedure,
-  signedInProcedure,
+  onAccount,
 } from "../../auth-procedures.js";
 import {
   agentBackgroundWorkInputSchema,
@@ -71,7 +69,7 @@ export const agentsRouter = t.router({
         );
     }),
 
-  runtimeFleet: readBoundAgentProcedure.query(({ ctx }) =>
+  runtimeFleet: acrossAgents({ needs: "agent:read" }).query(({ ctx }) =>
     ctx.agents.runtimeFleet(
       ctx.user.agentIds === "*" ? undefined : ctx.user.agentIds,
     ),
@@ -111,7 +109,7 @@ export const agentsRouter = t.router({
       .exhaustive();
   }),
 
-  leave: signedInProcedure
+  leave: onAccount({ needs: "editorship:manage" })
     .input(agentLeaveInputSchema)
     .mutation(async ({ ctx, input }) => {
       const res = await ctx.agents.leave(input.id);
@@ -133,7 +131,7 @@ export const agentsRouter = t.router({
     return work;
   }),
 
-  create: manageAgentsProcedure
+  create: onAccount({ needs: "agent:create" })
     .input(agentCreateInputSchema)
     .mutation(async ({ ctx, input }) => {
       const agent = await ctx.agents.create(input);
@@ -348,11 +346,11 @@ export const agentsRouter = t.router({
     return toAgentView(agent);
   }),
 
-  peekSlackBindFlow: manageAgentsProcedure
+  peekSlackBindFlow: onAccount({ needs: "channelLinks:manage" })
     .input(agentPeekBindFlowInputSchema)
     .query(({ ctx, input }) => ctx.agents.peekSlackBindFlow(input.flowId)),
 
-  peekTelegramBindFlow: manageAgentsProcedure
+  peekTelegramBindFlow: onAccount({ needs: "channelLinks:manage" })
     .input(agentPeekBindFlowInputSchema)
     .query(({ ctx, input }) => ctx.agents.peekTelegramBindFlow(input.flowId)),
 

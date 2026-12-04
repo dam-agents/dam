@@ -2,13 +2,7 @@ import { TRPCError } from "@trpc/server";
 import type { ApiContext } from "../../context.js";
 import { t } from "../../trpc.js";
 import { hiddenHarnessesFor } from "../features/modes.js";
-import {
-  actsOnAgent,
-  agentTarget,
-  manageCredentialsProcedure,
-  readCredentialsProcedure,
-  signedInProcedure,
-} from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget, onAccount } from "../../auth-procedures.js";
 import {
   connectionCreateInputSchema,
   connectionDiscoverMcpInputSchema,
@@ -48,15 +42,15 @@ async function refuseOnEnvironment(
 }
 
 export const connectionsRouter = t.router({
-  listTemplates: readCredentialsProcedure.query(({ ctx }) =>
+  listTemplates: onAccount({ needs: "credentials:read" }).query(({ ctx }) =>
     ctx.connections.listTemplates(),
   ),
 
-  list: readCredentialsProcedure.query(({ ctx }) =>
+  list: onAccount({ needs: "credentials:read" }).query(({ ctx }) =>
     ctx.connections.listAndReconcileConnections(),
   ),
 
-  catalog: readCredentialsProcedure.query(async ({ ctx }) => {
+  catalog: onAccount({ needs: "credentials:read" }).query(async ({ ctx }) => {
     const catalog = await ctx.connections.modelCatalog();
     const hidden = hiddenHarnessesFor(await ctx.features.flags());
     return {
@@ -65,7 +59,7 @@ export const connectionsRouter = t.router({
     };
   }),
 
-  /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. Only an unrestricted principal sees the unattached ones; an Agent Editor's and a bound key's context is bound to the agent, so they see its grants alone. */
+  /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. Only an unrestricted principal sees the unattached ones; an Agent Editor's and an Agent key's context reaches the agent alone, so they see its grants alone. */
   agentCatalog: actsOnAgent({
     needs: "connections:read",
     input: connectionAgentCatalogInputSchema,
@@ -79,33 +73,33 @@ export const connectionsRouter = t.router({
   }),
 
   /* UNIT_BOUNDARY_DESCRIPTION: the person's own create of the Connection that drives this install, one per owner: the api-server mints its key, and answers with the Connection they already hold if there is one. */
-  createDam: manageCredentialsProcedure.mutation(({ ctx }) =>
+  createDam: onAccount({ needs: "credentials:manage" }).mutation(({ ctx }) =>
     ctx.connections.ensureDamConnection().then((id) => ({ id })),
   ),
 
-  get: readCredentialsProcedure
+  get: onAccount({ needs: "credentials:read" })
     .input(connectionIdInputSchema)
     .query(({ ctx, input }) => ctx.connections.getConnection(input.id)),
 
-  getProviderBalance: readCredentialsProcedure
+  getProviderBalance: onAccount({ needs: "credentials:read" })
     .input(connectionIdInputSchema)
     .query(({ ctx, input }) => ctx.connections.getProviderBalance(input.id)),
 
-  recheckProviderKeys: manageCredentialsProcedure.mutation(({ ctx }) =>
-    ctx.connections.recheckProviderKeys(),
+  recheckProviderKeys: onAccount({ needs: "credentials:manage" }).mutation(
+    ({ ctx }) => ctx.connections.recheckProviderKeys(),
   ),
 
-  checkCredential: manageCredentialsProcedure
+  checkCredential: onAccount({ needs: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.checkCredential(input.id)),
 
-  create: manageCredentialsProcedure
+  create: onAccount({ needs: "credentials:manage" })
     .input(connectionCreateInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.createFromTemplate(input).then((id) => ({ id })),
     ),
 
-  startOAuth: manageCredentialsProcedure
+  startOAuth: onAccount({ needs: "credentials:manage" })
     .input(connectionStartOAuthInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.startOAuth(input.connectionId, {
@@ -114,93 +108,95 @@ export const connectionsRouter = t.router({
       }),
     ),
 
-  discoverMcp: manageCredentialsProcedure
+  discoverMcp: onAccount({ needs: "credentials:manage" })
     .input(connectionDiscoverMcpInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.discoverMcp(input)),
 
-  probeClusterCa: manageCredentialsProcedure
+  probeClusterCa: onAccount({ needs: "credentials:manage" })
     .input(connectionProbeClusterCaInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.probeClusterCa(input)),
 
-  finishOAuth: manageCredentialsProcedure
+  finishOAuth: onAccount({ needs: "credentials:manage" })
     .input(connectionFinishOAuthInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.finishOAuth(input.ticket)),
 
-  probeGitHubAppInstallation: manageCredentialsProcedure
+  probeGitHubAppInstallation: onAccount({ needs: "credentials:manage" })
     .input(connectionProbeGitHubAppInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.probeGitHubAppInstallation(input),
     ),
 
-  probeGitHubAppInstallationForConnection: manageCredentialsProcedure
+  probeGitHubAppInstallationForConnection: onAccount({
+    needs: "credentials:manage",
+  })
     .input(connectionProbeGitHubAppForConnectionInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.probeGitHubAppInstallationForConnection(input),
     ),
 
-  githubAppInstallations: readCredentialsProcedure
+  githubAppInstallations: onAccount({ needs: "credentials:read" })
     .input(connectionProbeGitHubUserTokenInputSchema)
     .query(({ ctx, input }) =>
       ctx.connections.listGitHubAppInstallations(input),
     ),
 
-  probeGitHubUserTokenForConnection: manageCredentialsProcedure
+  probeGitHubUserTokenForConnection: onAccount({ needs: "credentials:manage" })
     .input(connectionProbeGitHubUserTokenInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.probeGitHubUserTokenForConnection(input),
     ),
 
-  setToolMode: manageCredentialsProcedure
+  setToolMode: onAccount({ needs: "credentials:manage" })
     .input(connectionSetToolModeInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.setToolMode(input)),
 
-  setGrantToolAccess: manageCredentialsProcedure
+  setGrantToolAccess: onAccount({ needs: "credentials:manage" })
     .input(connectionSetGrantToolAccessInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.setGrantToolAccess(input)),
 
-  setGrantScope: signedInProcedure
+  setGrantScope: onAccount({ needs: "grantScopes:manage" })
     .input(connectionSetGrantScopeInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.setGrantScope(input)),
 
-  refreshTools: manageCredentialsProcedure
+  refreshTools: onAccount({ needs: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.refreshTools(input)),
 
-  moveToHost: manageCredentialsProcedure
+  moveToHost: onAccount({ needs: "credentials:manage" })
     .input(connectionMoveToHostInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.moveToHost(input)),
 
-  update: manageCredentialsProcedure
+  update: onAccount({ needs: "credentials:manage" })
     .input(connectionUpdateInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.update(input.id, input)),
 
-  delete: manageCredentialsProcedure
+  delete: onAccount({ needs: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.deleteConnection(input.id)),
 
-  rotateDam: manageCredentialsProcedure
+  rotateDam: onAccount({ needs: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.rotateDamConnection(input.id),
     ),
 
-  requestSecret: manageCredentialsProcedure
+  requestSecret: onAccount({ needs: "credentials:manage" })
     .input(connectionRequestSecretInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.request(input)),
 
-  secretRequestStatus: manageCredentialsProcedure
+  secretRequestStatus: onAccount({ needs: "credentials:manage" })
     .input(secretRequestIdInputSchema)
     .query(({ ctx, input }) => ctx.secretRequests.status(input.requestId)),
 
-  getSecretRequest: manageCredentialsProcedure
+  getSecretRequest: onAccount({ needs: "credentials:manage" })
     .input(secretRequestIdInputSchema)
     .query(({ ctx, input }) => ctx.secretRequests.get(input.requestId)),
 
-  submitSecretRequest: manageCredentialsProcedure
+  submitSecretRequest: onAccount({ needs: "credentials:manage" })
     .input(secretRequestSubmitInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.submit(input)),
 
-  cancelSecretRequest: manageCredentialsProcedure
+  cancelSecretRequest: onAccount({ needs: "credentials:manage" })
     .input(secretRequestIdInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.cancel(input.requestId)),
 

@@ -5,6 +5,7 @@ import type { IncomingMessage } from "node:http";
 import { WebSocket } from "ws";
 import type { AgentPermission } from "api-server-api";
 import { createRelayAdmission } from "../../apps/api-server/agent-proxies/upgrade.js";
+import { person } from "../helpers/callers.js";
 import {
   ACCESS_REVOKED_CODE,
   createEditorSockets,
@@ -23,12 +24,7 @@ function admission() {
       ({
         ok: true,
         principal: {
-          user: {
-            sub: token,
-            preferredUsername: token,
-            scopes: ["agents:operate"],
-            agentIds: "*",
-          },
+          user: person(token ?? undefined),
           azp: "platform-ui",
           roles: [],
         },

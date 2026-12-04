@@ -1,10 +1,5 @@
 import { t } from "../../trpc.js";
-import {
-  agentTarget,
-  actsOnAgent,
-  browserOnlyProcedure,
-  readOwnerProcedure,
-} from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget, onAccount } from "../../auth-procedures.js";
 import {
   kbShareAgentInputSchema,
   kbShareCreateInputSchema,
@@ -20,25 +15,28 @@ export const kbSharesRouter = t.router({
     return ctx.kbShares.status(input.agentId);
   }),
 
-  list: readOwnerProcedure.query(({ ctx }) => ctx.kbShares.list()),
+  list: onAccount({ needs: "kbShares:read" }).query(({ ctx }) =>
+    ctx.kbShares.list(),
+  ),
 
-  create: browserOnlyProcedure
+  create: onAccount({ needs: "kbShares:manage" })
     .input(kbShareCreateInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.create(input)),
 
-  reveal: browserOnlyProcedure
+  reveal: onAccount({ needs: "kbShares:manage" })
     .input(kbShareAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.reveal(input.agentId)),
 
-  rotate: browserOnlyProcedure
+  rotate: onAccount({ needs: "kbShares:manage" })
     .input(kbShareAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.rotate(input.agentId)),
 
-  revoke: browserOnlyProcedure
+  revoke: onAccount({ needs: "kbShares:manage" })
     .input(kbShareAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.revoke(input.agentId)),
 
-  refresh: browserOnlyProcedure
+  refresh: onAccount({ needs: "kbShares:manage" })
     .input(kbShareRefreshInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.refresh(input)),
+
 });

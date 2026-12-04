@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import {
-  AGENT_SCOPES,
+  holdsScope,
   TELEMETRY_EXPORT_MAX_ROWS,
   telemetryExportQuerySchema,
   type UserIdentity,
@@ -99,17 +99,15 @@ async function* withFirst(
 export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
   const routes = new Hono<AppEnv>();
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the export asks what reading telemetry asks anywhere else: any scope on Agents. A key that holds none is refused before the query is read; a key bound to some Agents exports only theirs. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the export asks what reading telemetry asks anywhere else: telemetry:read. A key that does not hold it is refused before the query is read. */
   routes.get("/api/telemetry/export", async (c) => {
     const user = c.get("user");
-    if (!AGENT_SCOPES.some((scope) => user.scopes.includes(scope)))
+    if (!holdsScope(user, "telemetry:read")) {
       return c.json(
-        {
-          error: "forbidden",
-          message: `Requires one of: ${AGENT_SCOPES.join(", ")}`,
-        },
+        { error: "forbidden", message: "Requires telemetry:read" },
         403,
       );
+    }
     const reader = deps.reader;
     if (!reader) {
       return c.json({ error: TELEMETRY_DISABLED_REASON }, 412);

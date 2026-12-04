@@ -234,7 +234,7 @@ A flow that needs real Slack, real GitHub, a real model or real time passing is 
 - Exchanging messages with an agent; a message sent while the agent is still answering keeps each reply under its own message.
 - Deleting an inactive and an active session, landing on the right page.
 - The sidebar: dragging agents into a new order, sessions newest first, pinning a session above every agent, filtering and deleting a pinned session.
-- API keys and their scopes: a manage key creates and deletes agents, an operate key runs them, a read key only looks, and no key manages other keys.
+- API keys and their scopes: an owner key holds its scopes on all the owner's agents and the account; an agent key holds them on one agent and its sub-agents, never the account; a key does only what its scopes name, and no key manages other keys.
 - Network rules for one path, and a waiting network approval shown in the open conversation.
 - Sharing a knowledge base.
 - Satellites: registering a machine, granting it to an agent, draining and removing it, and seeing it among Connections.

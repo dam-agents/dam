@@ -1,8 +1,8 @@
 import { t } from "../../trpc.js";
 import {
+  acrossAgents,
   actsOnAgent,
   agentTarget,
-  operateAgentsProcedure,
 } from "../../auth-procedures.js";
 import type { AgentTarget } from "../agents/permissions.js";
 import {
@@ -22,7 +22,7 @@ function approvalsTarget(approvalIds: readonly string[]): AgentTarget {
 }
 
 export const approvalsRouter = t.router({
-  listForOwner: operateAgentsProcedure
+  listForOwner: acrossAgents({ needs: "approvals:manage" })
     .input(approvalListForOwnerInputSchema)
     .query(({ ctx, input }) => ctx.approvals.listForOwner(input)),
 

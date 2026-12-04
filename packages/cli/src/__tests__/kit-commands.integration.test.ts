@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TRPCError } from "@trpc/server";
 import {
-  ALL_SCOPES,
+  KEY_SCOPES,
   type Agent,
   type ConnectionTemplateView,
   type ConnectionView,
@@ -121,7 +121,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
     applied = [];
     updates = [];
     started = [];
-    scopes = ALL_SCOPES;
+    scopes = KEY_SCOPES;
     inspected = {};
     defaultProvider = undefined;
     owned = CONNECTIONS;
@@ -134,8 +134,8 @@ describe("dam kit and dam agent create --kit (integration)", () => {
       ctx: {
         user: {
           sub: "fixture-user",
-          get scopes() {
-            return scopes;
+          get holder() {
+            return { kind: "ownerKey", scopes };
           },
           agentIds: "*",
         },
@@ -579,7 +579,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
 
   /** TEST_SCENARIO: with no right to read connections the CLI cannot tell whether a granted id meets a need; saying "not done" would send the agent after a second secret. */
   it("leaves connection steps unchecked when connections cannot be read", async () => {
-    scopes = ALL_SCOPES.filter((s) => !s.startsWith("credentials:"));
+    scopes = KEY_SCOPES.filter((s) => !s.startsWith("credentials:"));
     const r = await dam(
       "agent",
       "create",

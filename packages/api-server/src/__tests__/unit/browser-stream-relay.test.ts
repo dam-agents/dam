@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
+import type { ApiContext } from "api-server-api";
+import { agentKey, person } from "../helpers/callers.js";
 import { createServer, type Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import {
@@ -110,9 +112,14 @@ describe("requiresConnectionAddress", () => {
 });
 
 const owned = "agent-mine";
-const users: Record<string, { sub: string; agentIds: string[] | "*" }> = {
-  alice: { sub: "alice", agentIds: "*" },
-  "alice-key-for-other": { sub: "alice", agentIds: ["agent-other"] },
+const users: Record<string, ApiContext["user"]> = {
+  alice: person("alice"),
+  "alice-key-for-other": agentKey(
+    "agent-other",
+    ["sessions:manage"],
+    [],
+    "alice",
+  ),
 };
 
 function aliceAdmission() {
@@ -123,12 +130,7 @@ function aliceAdmission() {
       return {
         ok: true,
         principal: {
-          user: {
-            sub: u.sub,
-            preferredUsername: u.sub,
-            scopes: ["agents:operate"],
-            agentIds: u.agentIds,
-          },
+          user: u,
           azp: "platform-ui",
           roles: [],
         },

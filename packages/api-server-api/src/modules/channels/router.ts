@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { t } from "../../trpc.js";
 import {
+  acrossAgents,
   actsOnAgent,
   agentTarget,
-  readBoundAgentProcedure,
-  readOwnerProcedure,
+  onAccount,
 } from "../../auth-procedures.js";
 import {
   sessionChoiceReferencesSchema,
@@ -33,7 +33,9 @@ export const slackDmAgentInputSchema = z.object({
 });
 
 export const channelsRouter = t.router({
-  available: readBoundAgentProcedure.query(({ ctx }) => ctx.channels.available),
+  available: acrossAgents({ needs: "platform:read" }).query(
+    ({ ctx }) => ctx.channels.available,
+  ),
 
   setChoice: actsOnAgent({
     needs: "settings:manage",
@@ -41,16 +43,16 @@ export const channelsRouter = t.router({
     target: (input) => agentTarget(input.agentId),
   }).mutation(({ ctx, input }) => ctx.channels.setChoice(input)),
 
-  telegramBot: readBoundAgentProcedure.query(({ ctx }) => {
+  telegramBot: acrossAgents({ needs: "platform:read" }).query(({ ctx }) => {
     const username = ctx.channels.telegramBotUsername();
     return username ? { username } : null;
   }),
 
-  slackChannelChoices: readOwnerProcedure.query(({ ctx }) =>
-    ctx.channels.slackChannelChoices(),
+  slackChannelChoices: onAccount({ needs: "channelLinks:read" }).query(
+    ({ ctx }) => ctx.channels.slackChannelChoices(),
   ),
 
-  slackDmStatus: readOwnerProcedure.query(({ ctx }) =>
+  slackDmStatus: onAccount({ needs: "channelLinks:read" }).query(({ ctx }) =>
     ctx.channels.slackDm.status(),
   ),
 

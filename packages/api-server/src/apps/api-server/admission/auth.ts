@@ -3,12 +3,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { match } from "ts-pattern";
 import { JOSEError, JWKSInvalid, JWKSTimeout } from "jose/errors";
 import type { Context } from "hono";
-import {
-  AGENT_KEY_ACTIONS,
-  ALL_SCOPES,
-  type Scope,
-  type UserIdentity,
-} from "api-server-api";
+import { actingAgentOf, type UserIdentity } from "api-server-api";
 import type { Result } from "../../../core/result.js";
 import {
   securityLog,
@@ -139,7 +134,7 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
         sub: payload.sub!,
         preferredUsername:
           (claims.preferred_username as string) ?? payload.sub!,
-        scopes: ALL_SCOPES,
+        holder: { kind: "person" },
         agentIds: "*",
         isOperator:
           !!config.operatorRole && roles.includes(config.operatorRole),
@@ -176,12 +171,18 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
       user: {
         sub: key.ownerSub,
         preferredUsername: key.ownerSub,
-        scopes: key.scopes,
-        agentIds: key.agentIds,
         keyId: key.id,
         ...(key.agentId === undefined
-          ? {}
-          : { actingAgent: key.agentId, agentActions: AGENT_KEY_ACTIONS }),
+          ? { holder: { kind: "ownerKey", scopes: key.scopes }, agentIds: "*" }
+          : {
+              holder: {
+                kind: "agentKey",
+                agentId: key.agentId,
+                itself: key.scopes,
+                subAgents: key.subAgentScopes ?? [],
+              },
+              agentIds: [key.agentId],
+            }),
       },
       azp: "",
       roles: [],
@@ -197,10 +198,6 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
 
 export function hasAgentBinding(user: UserIdentity, agentId: string): boolean {
   return user.agentIds === "*" || user.agentIds.includes(agentId);
-}
-
-export function hasScope(user: UserIdentity, scope: Scope): boolean {
-  return user.scopes.includes(scope);
 }
 
 export type AuthSite =
@@ -223,11 +220,11 @@ export type AuthDenialKind =
 
 /* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent and the address it called is not one an Agent's key may call. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
 export const AGENT_KEY_REFUSAL =
-  "This key belongs to an agent, and an agent's own key calls only the platform's API, not this address.";
+  "This key belongs to an agent, and an agent's key calls only the platform's API, not this address.";
 
 const AGENT_KEY_PATHS = [/^\/api\/trpc\//];
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a site answers an Agent's own key by the actions the key holds. The procedures of the API do: each one that such a key may call names the action it needs, and every other one refuses the key. Any other address, such as a socket, a sign-in flow, an upload or a report, decides by its owner alone, so an Agent's key is refused there. */
+/* UNIT_BOUNDARY_DESCRIPTION: whether a site answers an Agent key by the scopes the key holds. The procedures of the API do: each one that such a key may call names the scope it needs and where, and every other one refuses the key. Any other address, such as a socket, a sign-in flow, an upload or a report, decides by its owner alone, so an Agent key is refused there. */
 export function answersAgentKeys(site: AuthSite): boolean {
   return (
     site.edge === "http" &&
@@ -265,7 +262,7 @@ export function emitUserAuthenticated(
   principal: VerifiedPrincipal,
   attribution: SurfaceAttribution,
 ): void {
-  if (principal.user.actingAgent !== undefined) return;
+  if (actingAgentOf(principal.user) !== undefined) return;
   const surface = clientSurface(principal, attribution);
   const isCore = attribution.coreRole
     ? principal.roles.includes(attribution.coreRole)
@@ -424,9 +421,9 @@ export async function authenticatePrincipal(
     return { ok: false, kind: "unauthorized" };
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a key that belongs to an Agent passes this door, which every request and every socket passes, only to a site that answers it by the actions it holds. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes everywhere. */
-  if (principal.user.actingAgent !== undefined && !answersAgentKeys(site)) {
-    logDenial(site, "agent-key", { actor: principal.user.actingAgent });
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent key passes this door, which every request and every socket passes, only to a site that answers it by the scopes it holds. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes everywhere. */
+  if (actingAgentOf(principal.user) !== undefined && !answersAgentKeys(site)) {
+    logDenial(site, "agent-key", { actor: actingAgentOf(principal.user)! });
     return { ok: false, kind: "agent-key" };
   }
 
@@ -434,17 +431,18 @@ export async function authenticatePrincipal(
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: who a security log record names for a call. A call made with a key that belongs to an Agent is that Agent's call, so the record names the Agent, not the owner whose things it reaches. */
-export function actorOf(user: Pick<UserIdentity, "sub" | "actingAgent">): {
+export function actorOf(user: Pick<UserIdentity, "sub" | "holder">): {
   actor: string;
   actorKind: ActorKind;
 } {
-  return user.actingAgent === undefined
+  const agent = actingAgentOf(user);
+  return agent === undefined
     ? { actor: user.sub, actorKind: "user" }
-    : { actor: user.actingAgent, actorKind: "agent" };
+    : { actor: agent, actorKind: "agent" };
 }
 
 export function logWsAttach(
-  user: Pick<UserIdentity, "sub" | "actingAgent">,
+  user: Pick<UserIdentity, "sub" | "holder">,
   site: WsAuthSite,
   sinceConnectMs?: number,
 ): void {

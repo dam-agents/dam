@@ -135,7 +135,7 @@ export type ArtifactScope =
   | { kind: "agent"; agentId: string }
   | { kind: "agents"; agentIds: readonly string[] };
 
-/* UNIT_BOUNDARY_DESCRIPTION: the part of the owner's library a caller bound to some Agents reads: that one Agent's artifacts, or those of the Agents it is bound to; a caller bound to every Agent reads the whole library. */
+/* UNIT_BOUNDARY_DESCRIPTION: the part of the owner's library a caller reaches: an Agent key or an Agent Editor reads its one Agent's artifacts, a caller that reaches some Agents reads theirs, and one that reaches every Agent reads the whole library. */
 export function artifactScopeOf(
   agentIds: readonly string[] | "*",
 ): ArtifactScope | undefined {

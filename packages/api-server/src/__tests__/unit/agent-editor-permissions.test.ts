@@ -37,7 +37,7 @@ const EDITS: AgentPermission[] = [
 const person = (sub: string, email: string): UserIdentity => ({
   sub,
   preferredUsername: sub,
-  scopes: ["agents:manage", "agents:operate", "credentials:manage"],
+  holder: { kind: "person" },
   agentIds: "*",
   email,
   emailVerified: true,

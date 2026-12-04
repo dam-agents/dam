@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { t } from "../../trpc.js";
-import { agentTarget, actsOnAgent } from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget } from "../../auth-procedures.js";
 
 const uploadInputSchema = z.object({
   agentId: z.string().min(1),

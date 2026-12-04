@@ -6,8 +6,9 @@ export interface ApiKeyRow {
   name: string;
   hash: string;
   scopes: readonly Scope[];
-  agentIds: readonly string[] | null;
   agentId: string | null;
+  subAgentScopes: readonly Scope[] | null;
+  revokedReason: "not-one-agent" | null;
   expiresAt: Date | null;
   createdAt: Date;
   lastUsedAt: Date | null;
@@ -21,7 +22,7 @@ export type NewApiKey = Pick<
   | "name"
   | "hash"
   | "scopes"
-  | "agentIds"
   | "agentId"
+  | "subAgentScopes"
   | "expiresAt"
 >;

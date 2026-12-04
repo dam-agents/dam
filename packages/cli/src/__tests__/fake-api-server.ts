@@ -11,7 +11,6 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import type { AgentRuntimeContext } from "agent-runtime-api";
 import { appRouter as runtimeRouter } from "agent-runtime-api/router";
 import {
-  ALL_SCOPES,
   type Agent,
   type AgentsService,
   type ApiContext,
@@ -23,7 +22,7 @@ import { ownedAgents } from "./owned-agents.js";
 export const FIXTURE_USER: UserIdentity = {
   sub: "fixture-user",
   preferredUsername: "fixture-user",
-  scopes: ALL_SCOPES,
+  holder: { kind: "person" },
   agentIds: "*",
 };
 

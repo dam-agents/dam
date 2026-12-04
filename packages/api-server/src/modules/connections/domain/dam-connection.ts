@@ -1,7 +1,6 @@
 import {
-  AGENT_SCOPES,
-  CREDENTIAL_SCOPES,
   DAM_TEMPLATE_ID,
+  KEY_SCOPES,
   damKeyName,
   isGatewayHostname,
   type ApiKeysService,
@@ -61,10 +60,10 @@ export function damTargetOf(apiserverUrl: string): DamTarget | null {
   return { baseUrl: `https://${host}`, host };
 }
 
-export const DAM_KEY_SCOPES: readonly Scope[] = [
-  ...AGENT_SCOPES,
-  ...CREDENTIAL_SCOPES,
-];
+/* UNIT_BOUNDARY_DESCRIPTION: what the owner key of a Connection that acts as its owner holds: every scope a key may hold, except serving as a satellite, which no such Connection ever did. */
+export const DAM_KEY_SCOPES: readonly Scope[] = KEY_SCOPES.filter(
+  (s) => s !== "satellites:serve",
+);
 
 /* UNIT_BOUNDARY_DESCRIPTION: the owner's API keys, as the Connection that drives this install mints, revokes and reads one. `revoke` treats a key that is already revoked as done and throws only when the key store cannot be reached. `ledger` is the record a key is written to before anything uses it: an entry means the key is not a Connection's yet and must be revoked, so a crash anywhere between minting and the Connection naming it costs a key rather than leaving one live and untracked. */
 export interface DamKeyPort {
@@ -106,7 +105,6 @@ export function damKeyPortFor(
       const created = await keys.create({
         name: damKeyName(brandName),
         scopes: [...DAM_KEY_SCOPES],
-        agentIds: "*",
       });
       return { id: created.key.id, plaintext: created.plaintext };
     },

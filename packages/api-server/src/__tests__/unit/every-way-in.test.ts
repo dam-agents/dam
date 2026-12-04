@@ -10,11 +10,7 @@ import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import { afterAll, describe, expect, it } from "vitest";
 import { TRPCError } from "@trpc/server";
-import {
-  AGENT_KEY_ACTIONS,
-  type ApiContext,
-  type UserIdentity,
-} from "api-server-api";
+import type { ApiContext, UserIdentity } from "api-server-api";
 import { composeApiServerApp } from "../../apps/api-server/app.js";
 import { AGENT_KEY_REFUSAL } from "../../apps/api-server/admission/auth.js";
 import type { ApiServerDeps } from "../../apps/api-server/deps.js";
@@ -22,6 +18,8 @@ import { createUpgradeHandler } from "../../apps/api-server/agent-proxies/upgrad
 import { createCaseStudiesRoutes } from "../../modules/case-studies/routes.js";
 import { createTelemetryRoutes } from "../../modules/telemetry/routes.js";
 import { createUsageRoutes } from "../../modules/usage/routes.js";
+import { AGENT_OWN_KEY_SCOPES } from "../../modules/api-keys/index.js";
+import { agentKey, ownerKey, person } from "../helpers/callers.js";
 import { configureLogger } from "../../core/logger.js";
 
 configureLogger({ level: "error", write: () => {} });
@@ -53,22 +51,13 @@ const OWNER = "owner-1";
 const HOLDS_NOTHING = "key-that-holds-nothing";
 const AGENT_KEY = "key-of-an-agent";
 const CALLERS: Record<string, UserIdentity> = {
-  [HOLDS_NOTHING]: {
-    sub: OWNER,
-    preferredUsername: OWNER,
-    scopes: [],
-    agentIds: [],
-    keyId: "key-1",
-  },
-  [AGENT_KEY]: {
-    sub: OWNER,
-    preferredUsername: OWNER,
-    scopes: ["agents:read"],
-    agentIds: ["agent-1"],
-    keyId: "key-2",
-    actingAgent: "agent-1",
-    agentActions: AGENT_KEY_ACTIONS,
-  },
+  [HOLDS_NOTHING]: ownerKey([], OWNER),
+  [AGENT_KEY]: agentKey(
+    "agent-1",
+    AGENT_OWN_KEY_SCOPES.itself,
+    AGENT_OWN_KEY_SCOPES.subAgents,
+    OWNER,
+  ),
 };
 
 const uiRoot = mkdtempSync(join(tmpdir(), "every-way-in-"));
@@ -332,7 +321,7 @@ describe("every way into the API server", () => {
     );
   });
 
-  // TEST_SCENARIO: a key of the owner that holds no scope and reaches no Agent asks every way in that needs a credential. Each one refuses it, with 403 or with the 404 that hides what the caller may not know of, before anything behind the route runs. A route that reads its input or its data first is seen, because the stand-ins throw.
+  // TEST_SCENARIO: a key of the owner that holds no scope asks every way in that needs a credential. Each one refuses it, with 403 or with the 404 that hides what the caller may not know of, before anything behind the route runs. A route that reads its input or its data first is seen, because the stand-ins throw.
   it("answers a caller who holds nothing only where the way in is named", async () => {
     expectExactly(
       await answering(
@@ -344,7 +333,7 @@ describe("every way into the API server", () => {
     );
   });
 
-  // TEST_SCENARIO: a key that belongs to an Agent asks every way in that needs a credential. The door lets it through to the API's procedures alone, where each procedure answers by the actions the key holds; every other route and every socket path refuses it.
+  // TEST_SCENARIO: a key that belongs to an Agent asks every way in that needs a credential. The door lets it through to the API's procedures alone, where each procedure answers by the scopes the key holds; every other route and every socket path refuses it.
   it("lets a key that belongs to an agent through to the procedures alone", async () => {
     expect(
       await answering(AGENT_KEY, (a) => a.status !== 403, closed()),
@@ -373,7 +362,7 @@ describe("the procedures any credential may call", () => {
     readFileSync(new URL("./procedure-access.json", import.meta.url), "utf-8"),
   ) as Record<string, string>;
   const open = Object.entries(record)
-    .filter(([, gate]) => gate.split(";")[0] === "anyone")
+    .filter(([, rule]) => rule === "any credential")
     .map(([path]) => path);
   const named = (path: string) => (path.startsWith("e2e.") ? "e2e.*" : path);
 
@@ -387,7 +376,7 @@ describe("the procedures any credential may call", () => {
   // TEST_SCENARIO: an install that runs no end-to-end tests is asked every test hook, with no input. Each answers NOT_FOUND before its input is read, so a hook added without the check is seen.
   it("answer no test hook where no end-to-end tests run", async () => {
     const ctx = {
-      user: { sub: OWNER, preferredUsername: OWNER, scopes: [], agentIds: "*" },
+      user: person(OWNER),
       e2eEnabled: false,
     } as unknown as ApiContext;
     markTermsProven(ctx);

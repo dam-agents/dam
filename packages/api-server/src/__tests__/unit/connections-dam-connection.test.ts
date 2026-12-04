@@ -5,9 +5,8 @@ import {
 } from "api-server-api";
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_SCOPES,
-  CREDENTIAL_SCOPES,
   DAM_TEMPLATE_ID,
+  KEY_SCOPES,
   type ApiKeysService,
   type Connection,
   type ConnectionTemplateView,
@@ -22,6 +21,7 @@ import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import {
   DAM_KEY_INPUT,
+  DAM_KEY_SCOPES,
   DAM_SERVER_ENV,
   DAM_TOKEN_ENV,
   PLATFORM_DEFAULTS_INPUT,
@@ -88,7 +88,7 @@ function fakeKeys() {
   const calls: {
     name: string;
     scopes: readonly string[];
-    agentIds: unknown;
+    agentId: unknown;
   }[] = [];
   const revoked: string[] = [];
   const live = new Set<string>();
@@ -101,7 +101,7 @@ function fakeKeys() {
       calls.push({
         name: input.name,
         scopes: input.scopes,
-        agentIds: input.agentIds,
+        agentId: input.agentId,
       });
       const id = `key-${++minted}`;
       live.add(id);
@@ -110,7 +110,6 @@ function fakeKeys() {
           id,
           name: input.name,
           scopes: input.scopes,
-          agentIds: "*",
           expiresAt: null,
           createdAt: "2026-11-09T00:00:00.000Z",
           lastUsedAt: null,
@@ -447,8 +446,8 @@ describe("provisioning the DAM connection", () => {
     expect(keys.calls).toEqual([
       {
         name: `${BRAND} connection`,
-        scopes: [...AGENT_SCOPES, ...CREDENTIAL_SCOPES],
-        agentIds: "*",
+        scopes: DAM_KEY_SCOPES,
+        agentId: undefined,
       },
     ]);
 
@@ -785,7 +784,7 @@ describe("granting the DAM connection", () => {
 });
 
 describe("the minted key", () => {
-  it("carries every scope a person's key has, and no satellite's", async () => {
+  it("carries every scope an owner key may hold, and no satellite's", async () => {
     const keys = fakeKeys();
     const port = damKeyPortFor(
       keys.keys,
@@ -798,10 +797,9 @@ describe("the minted key", () => {
       plaintext: "pk_secret_key-1",
     });
     expect(keys.calls[0]?.scopes).not.toContain("satellites:serve");
-    expect(keys.calls[0]?.scopes).toEqual([
-      ...AGENT_SCOPES,
-      ...CREDENTIAL_SCOPES,
-    ]);
+    expect(keys.calls[0]?.scopes).toEqual(
+      KEY_SCOPES.filter((s) => s !== "satellites:serve"),
+    );
   });
 });
 

@@ -370,7 +370,7 @@ export function createApprovalsService(
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "letting an agent's sub-agents and Environments have network access of their own changes the agent at the root of the launch chain, so it requires an unrestricted (wildcard) principal; agent-bound API keys are refused.",
+            "letting an agent's sub-agents and Environments have network access of their own changes the agent at the root of the launch chain, so the owner or an owner key decides it; an agent's key is refused.",
         });
       }
       const { host, port, method, path, forAgentId } = row.payload;
@@ -483,7 +483,7 @@ async function answerSpendQuestion(
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
-        "continuing a spend limit raises it, so it requires an unrestricted (wildcard) principal; agent-bound API keys are refused.",
+        "continuing a spend limit raises it, so the owner or an owner key decides it; an agent's key is refused.",
     });
   }
   const casWon = await deps.repo.resolvePending(row.id, verdict, deps.actor);

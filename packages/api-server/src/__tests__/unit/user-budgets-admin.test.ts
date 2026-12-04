@@ -227,7 +227,9 @@ describe("compute budgets router", () => {
       user: {
         sub: "u",
         preferredUsername: "u",
-        scopes: [],
+        holder: keyId
+          ? { kind: "ownerKey", scopes: ["install:manage"] }
+          : { kind: "person" },
         agentIds: "*",
         isOperator,
         ...(keyId ? { keyId } : {}),
