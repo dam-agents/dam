@@ -39,7 +39,7 @@ export function createPeriodicJobs(opts: {
     const key = `${PERIODIC_QUEUE_PREFIX}${name}:running`;
     const token = randomUUID();
     if ((await opts.redis.set(key, token, "PX", RUN_TTL_MS, "NX")) !== "OK") {
-      opts.log(`periodic job ${name} skipped: the previous run is still going`);
+      opts.log(`periodic job ${name} skipped: another run holds its lock`);
       return;
     }
     const heldAt = performance.now();
