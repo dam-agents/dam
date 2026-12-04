@@ -52,6 +52,7 @@ export type RelayAdmissionResult =
       user: UserIdentity;
       surface: string;
       editor: RelayEditor | null;
+      expiresAt?: Date;
       attached: () => void;
       opened: (client: WebSocket) => void;
       watchKey: (onDead: () => void) => () => void;
@@ -169,6 +170,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       ok: true,
       user,
       surface,
+      expiresAt: admitted.principal.expiresAt,
       editor: editor && {
         email: editor.email,
         ownerSub: editor.ownerSub,
@@ -224,6 +226,8 @@ export type UpgradeRouteHandler = (
 
 const HSTS = "Strict-Transport-Security: max-age=31536000; includeSubDomains";
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 export function addUpgradeSecurityHeaders(wss: WebSocketServer): void {
   wss.on("headers", (headers) => {
     headers.push(HSTS);
@@ -243,20 +247,21 @@ export function createUpgradeHandler(
     socket: Duplex,
     head: Buffer,
   ): Promise<void> => {
-    const url = new URL(req.url!, `http://${req.headers.host}`);
-    for (const { pattern, handler } of table) {
-      const match = pattern.exec(url.href);
-      if (!match) continue;
-      try {
+    let path = "";
+    try {
+      const url = new URL(req.url!, `http://${req.headers.host}`);
+      path = url.pathname;
+      for (const { pattern, handler } of table) {
+        const match = pattern.exec(url.href);
+        if (!match) continue;
         await handler(req, socket, head, url, match.pathname.groups);
-      } catch (err) {
-        getLogger().error(
-          { path: url.pathname, error: (err as Error).message },
-          "upgrade.route.failed",
-        );
-        socket.destroy();
+        return;
       }
-      return;
+    } catch (err) {
+      getLogger().error(
+        { path, error: (err as Error).message },
+        "upgrade.route.failed",
+      );
     }
     socket.destroy();
   };
@@ -292,6 +297,21 @@ export function relayRoute(
     if (!admitted.ok) return deny(admitted.kind);
     if (agentAllows && !(await agentAllows(agentId)))
       return deny("not-permitted");
+    if (socket.destroyed) return;
+    const expiresAt = admitted.expiresAt?.getTime();
+    let expiry: NodeJS.Timeout | undefined;
+    if (expiresAt !== undefined) {
+      const arm = (): void => {
+        const left = expiresAt - Date.now();
+        if (left <= 0) {
+          socket.destroy();
+          return;
+        }
+        expiry = setTimeout(arm, Math.min(left, MAX_TIMER_MS));
+      };
+      arm();
+      socket.once("close", () => clearTimeout(expiry));
+    }
     if (socket.destroyed) return;
     socket.once(
       "close",

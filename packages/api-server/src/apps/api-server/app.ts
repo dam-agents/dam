@@ -34,6 +34,7 @@ import {
   selfAuthenticated,
 } from "./agent-proxies/upgrade.js";
 import type { ApiServerDeps, ApiVariables } from "./deps.js";
+import { getLogger } from "../../core/logger.js";
 import { mountRoutes } from "./routes/index.js";
 import { createUiRoutes } from "./routes/ui.js";
 import { createApiContextFactory } from "./trpc/context.js";
@@ -251,7 +252,13 @@ export function startApiServerApp(deps: ApiServerDeps) {
   });
   server.on("upgrade", (req, socket, head) => {
     if (deps.environmentGate.handleUpgrade(req, socket as Duplex, head)) return;
-    void pathUpgrades(req, socket as Duplex, head);
+    void pathUpgrades(req, socket as Duplex, head).catch((err: unknown) => {
+      getLogger().error(
+        { path: req.url?.split("?")[0], error: (err as Error).message },
+        "upgrade.unhandled",
+      );
+      socket.destroy();
+    });
   });
 
   return {
