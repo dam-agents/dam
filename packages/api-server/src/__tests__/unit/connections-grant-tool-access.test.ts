@@ -50,6 +50,7 @@ function harness(
     subsetChildren?: Record<string, string[]>;
     fanOutApply?: (agentId: string) => Promise<void>;
     fanOutPublish?: (agentId: string) => Promise<void>;
+    fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
   } = {},
 ) {
   const parentOf = async (agentId: string) =>
@@ -67,6 +68,7 @@ function harness(
     ...(opts.lock ? { lock: opts.lock } : {}),
     ...(opts.fanOutApply ? { fanOutApply: opts.fanOutApply } : {}),
     ...(opts.fanOutPublish ? { fanOutPublish: opts.fanOutPublish } : {}),
+    ...(opts.fanOutProject ? { fanOutProject: opts.fanOutProject } : {}),
     ...(opts.children
       ? {
           mirroredChildren: async (agentId: string) =>
@@ -294,8 +296,11 @@ describe("revoking a grant", () => {
   it("keeps the grants while the gateway's reach is not projected", async () => {
     let failProjection = false;
     const published: { agentId: string; stillHeld: boolean }[] = [];
+    const projected: string[][] = [];
     let notesId = "";
     const h = harness({
+      fanOutProject: async (_agentId, connectionIds) =>
+        void projected.push(connectionIds),
       fanOutApply: async () => {
         if (failProjection) throw new Error("projection failed");
       },
@@ -317,6 +322,7 @@ describe("revoking a grant", () => {
     });
 
     published.length = 0;
+    projected.length = 0;
     failProjection = true;
     await expect(
       h.svc.setAgentConnections("agent-1", [slack.id]),
@@ -324,6 +330,7 @@ describe("revoking a grant", () => {
     expect(h.grants.has(`${notes.id}|agent-1`)).toBe(true);
     expect(h.grantAccess.get(`${notes.id}|agent-1`)).toEqual(ALLOW_ALL);
     expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
+    expect(projected.at(-1)).toEqual([notes.id]);
 
     failProjection = false;
     await h.svc.setAgentConnections("agent-1", [slack.id]);

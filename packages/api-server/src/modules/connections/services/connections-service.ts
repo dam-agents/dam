@@ -1731,6 +1731,15 @@ export function createConnectionsService(deps: {
           await deps.fanOut.project(fanOutInput);
         } catch (err) {
           for (const id of toGrant) await deps.repo.revoke(id, agentId);
+          await deps.fanOut
+            .project({
+              ...fanOutInput,
+              grantedConnections: current.flatMap((grant) => {
+                const conn = ownedById.get(grant.connectionId);
+                return conn ? [conn] : [];
+              }),
+            })
+            .catch(() => {});
           throw err;
         }
 

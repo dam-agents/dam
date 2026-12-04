@@ -145,6 +145,7 @@ export function serviceHarness(opts: {
   mcpToolLister?: McpToolLister;
   insert?: (row: Connection) => Promise<void>;
   fanOutApply?: (agentId: string) => Promise<void>;
+  fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
   fanOutPublish?: (agentId: string) => Promise<void>;
   adoptDamKey?: (input: {
     id: string;
@@ -276,7 +277,11 @@ export function serviceHarness(opts: {
     secretStore: memorySecretStore(secrets, secretReads),
     fanOut: createContributionFanOut({
       port: unused<FanOutPort>({
-        setConnectionGrants: async (agentId) => void fannedOut.push(agentId),
+        setConnectionGrants: async (agentId, connectionIds) => {
+          fannedOut.push(agentId);
+          if (opts.fanOutProject)
+            await opts.fanOutProject(agentId, connectionIds);
+        },
         syncEgressHosts: async (input) => {
           if (opts.fanOutApply) await opts.fanOutApply(input.agentId);
         },

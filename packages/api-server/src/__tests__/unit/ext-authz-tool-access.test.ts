@@ -638,6 +638,20 @@ describe("a Connection that needs approval at the gate", () => {
     expect(response.body).toContain("does not hold a grant of");
   });
 
+  // TEST_SCENARIO: the same happens to a call the gateway sent without addressing it, so the hold itself names the Connection. A revoke while it waits must refuse it too.
+  it("does not release a call that named its Connection only by its host", async () => {
+    const w = asking();
+    const inflight = w.send(bodyOf(toolCall("notes_write", 5)));
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    w.granted.length = 0;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.status).toBe(503);
+    expect(response.body).toContain("does not hold a grant of");
+  });
+
   // TEST_SCENARIO: the owner denies the call. The agent gets a JSON-RPC error for the call's id on a successful HTTP reply, marked as the platform's refusal, so it can say why and its session goes on.
   it("answers a denied call with an error the agent can read", async () => {
     const w = asking();

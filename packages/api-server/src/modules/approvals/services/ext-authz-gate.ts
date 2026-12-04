@@ -311,11 +311,11 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         });
         if (
           held.kind === "allow" &&
-          connectionId != null &&
           !(await deps.toolAccess.stillHeld({
             agentId,
             identity,
-            connectionId,
+            connectionId:
+              connectionId ?? tools.toolCall.connection.connectionId,
           }))
         )
           return unheldConnection();
