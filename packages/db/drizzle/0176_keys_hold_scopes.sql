@@ -25,7 +25,7 @@ SET revoked_at = now(), revoked_reason = 'not-one-agent'
 WHERE agent_id IS NULL
   AND revoked_at IS NULL
   AND agent_ids IS NOT NULL
-  AND cardinality(agent_ids) <> 1;--> statement-breakpoint
+  AND (cardinality(agent_ids) <> 1 OR agent_ids[1] IS NULL);--> statement-breakpoint
 UPDATE api_keys AS k
 SET scopes = ARRAY(
   SELECT DISTINCT m.scope
@@ -144,7 +144,7 @@ SET scopes = ARRAY(
     ('satellites:serve', 'satellites:serve')
   ) AS m(old, scope) ON m.old = held.old
   WHERE k.agent_ids IS NULL
-     OR m.scope IN ('agent:delete', 'agent:read', 'artifacts:read', 'backgroundWork:read', 'caseStudies:read', 'chatForms:read', 'connections:manage', 'connections:read', 'egressRules:read', 'environments:read', 'invocations:read', 'knowledge:read', 'metrics:read', 'platform:read', 'profiles:read', 'satellites:read', 'schedules:manage', 'schedules:read', 'sessions:read', 'settings:read', 'skills:read', 'spend:read', 'telegramChats:read', 'telemetry:read')
+     OR m.scope IN ('agent:delete', 'agent:read', 'artifacts:read', 'backgroundWork:read', 'caseStudies:read', 'chatForms:read', 'connections:read', 'egressRules:read', 'environments:read', 'knowledge:read', 'metrics:read', 'platform:read', 'profiles:read', 'satellites:read', 'schedules:manage', 'schedules:read', 'sessions:read', 'settings:read', 'skills:read', 'spend:read', 'telegramChats:read', 'telemetry:read')
   ORDER BY m.scope
 )
 WHERE k.agent_id IS NULL;--> statement-breakpoint
@@ -153,5 +153,6 @@ SET agent_id = agent_ids[1],
     sub_agent_scopes = ARRAY[]::text[]
 WHERE agent_id IS NULL
   AND agent_ids IS NOT NULL
-  AND cardinality(agent_ids) = 1;--> statement-breakpoint
+  AND cardinality(agent_ids) = 1
+  AND agent_ids[1] IS NOT NULL;--> statement-breakpoint
 ALTER TABLE "api_keys" DROP COLUMN "agent_ids";

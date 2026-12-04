@@ -353,7 +353,7 @@ export function createConnectionsService(deps: {
   connectionChildren?: (agentId: string) => Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose key makes the call, when an Agent key does. Such a call gives an Agent only Connections this Agent holds itself. Absent for a person and an owner key, who give any Connection the owner has. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose key makes the call, when an Agent key does. Such a call gives an Agent only Connections this Agent holds itself. Absent for a person and an owner key, who give any Connection the owner has. The scope table closes `connections:manage` to Agent keys, so no procedure answers such a call; the write holds the rule by itself. */
   actingAgent?: string;
 }): ConnectionsService & ManagedProviderConnections {
   let catalog: ProviderModelCatalog | undefined;
@@ -1600,7 +1600,7 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds, and is the only place a call an Agent key can make writes a grant: what it writes passes `refuseWhatGiverLacks` first. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning and a parent that holds it as its owner pass that. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope. A grant the Agent already holds keeps what it has. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds, and is the one place a grant is written: what a call made with an Agent key would write passes `refuseWhatGiverLacks` first. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning and a parent that holds it as its owner pass that. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope. A grant the Agent already holds keeps what it has. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
@@ -1820,7 +1820,10 @@ export function createConnectionsService(deps: {
    * owner. So an Agent never gives itself, a sub-agent, or through the mirror
    * a sub-agent's own sub-agents, a Connection it was not given, or a wider
    * one. A revoke gives nothing and is not checked. A person and an owner key
-   * pass: they give any Connection the owner has.
+   * pass: they give any Connection the owner has. This guards the write and
+   * nothing around it: what a grant sets off afterwards, such as the network
+   * rules of the Connections an Agent holds, is not its question, which is
+   * why the scope table still closes `connections:manage` to Agent keys.
    */
   async function refuseWhatGiverLacks(
     agentId: string,

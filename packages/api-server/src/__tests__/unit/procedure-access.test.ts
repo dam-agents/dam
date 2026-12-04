@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: who may call each procedure of the API. Every procedure is called with no input as every kind of caller: a person signed in, an operator signed in, an owner key holding no scope or one scope of the table, and an Agent key holding one scope on its own Agent. The one scope that lets an owner key through, and whether an Agent key holding it is let through too, is what a committed file names for each procedure, so a change to who may call what shows as a changed line. The same calls hold the table to what the procedures ask: every scope is asked for somewhere, a scope kept for a person or an operator is asked only by procedures no key passes, and the scopes an Agent key may hold are exactly those of the procedures it passes. For an Agent key they also hold that the table's row decides and not the key's lists, that a scope which only reads changes nothing, and that every change such a key can make is one this file names.
+// TEST_OVERVIEW: who may call each procedure of the API. Every procedure is called with no input, and with one that names an Agent, as every kind of caller: a person signed in, an operator signed in, an owner key holding no scope or one scope of the table, and an Agent key holding one scope on its own Agent. The one scope that lets an owner key through, and whether an Agent key holding it is let through too, is what a committed file names for each procedure, so a change to who may call what shows as a changed line. The same calls hold the table to what the procedures ask: every scope is asked for somewhere, a scope kept for a person or an operator is asked only by procedures no key passes, and the scopes an Agent key may hold are exactly those of the procedures it passes. For an Agent key they also hold that the table's row decides and not the key's lists, that a scope which only reads changes nothing, and that every change such a key can make is one this file names.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -78,6 +78,7 @@ async function passes(call: () => Promise<unknown>): Promise<boolean> {
   }
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a procedure lets a caller through. It is called with no input, and with an input that names the one Agent of the test's Agent key: a procedure whose input may leave the Agent out refuses an Agent key when it does, and answers it when it names the key's own Agent. */
 async function admits(path: string, user: User): Promise<boolean> {
   const call = path
     .split(".")
@@ -85,7 +86,10 @@ async function admits(path: string, user: User): Promise<boolean> {
       (at, key) => (at as Record<string, unknown>)[key],
       appRouter.createCaller(contextOf(user)),
     ) as (input?: unknown) => Promise<unknown>;
-  return passes(() => call(undefined));
+  return (
+    (await passes(() => call(undefined))) ||
+    passes(() => call({ agentId: "agent-a" }))
+  );
 }
 
 const PROCEDURES = appRouter._def.procedures as unknown as Record<
@@ -232,32 +236,40 @@ describe("an agent key", () => {
     expect(await call(agentKey(["agent:read"]))).toBe(false);
   });
 
-  // TEST_SCENARIO: a procedure on one Agent whose input names no Agent changes something on the owner's account, as setting the owner's own spend limit does. It refuses an Agent key that holds the scope, and still answers an owner key.
-  it("changes nothing through a call that names no agent", async () => {
+  // TEST_SCENARIO: a procedure on one Agent whose input names no Agent reads or changes something of the owner's account, as reading the owner's profiles or setting the owner's own spend limit does. Read or change, it refuses an Agent key that holds the scope, and still answers an owner key.
+  it("is refused a call that names no agent", async () => {
     const onNoAgent = t.router({
+      read: actsOnAgent({
+        needs: "schedules:read",
+        input: z.undefined(),
+        target: () => null,
+      }).query(() => "read"),
       change: actsOnAgent({
         needs: "schedules:manage",
         input: z.undefined(),
         target: () => null,
       }).mutation(() => "changed"),
     });
-    const call = (user: User) =>
-      passes(() => onNoAgent.createCaller(contextOf(user)).change());
-    expect(await call(ownerKey(["schedules:manage"]))).toBe(true);
-    expect(await call(agentKey(["schedules:manage"]))).toBe(false);
-    expect(await call(agentKey([], ["schedules:manage"]))).toBe(false);
+    const as = (user: User) => onNoAgent.createCaller(contextOf(user));
+    const owner = ownerKey(["schedules:manage"]);
+    expect(await passes(() => as(owner).read())).toBe(true);
+    expect(await passes(() => as(owner).change())).toBe(true);
+    for (const key of [
+      agentKey(["schedules:manage"]),
+      agentKey([], ["schedules:manage"]),
+    ]) {
+      expect(await passes(() => as(key).read())).toBe(false);
+      expect(await passes(() => as(key).change())).toBe(false);
+    }
   });
 
-  // TEST_SCENARIO: these are all the changes a call made with an Agent key can make, whatever the key holds. Each deletes an Agent, makes it work on a schedule, or sets which Connections it holds, where the service gives only what the key's own Agent holds. A new procedure that changes something and lets an Agent key through fails here until it is named.
+  // TEST_SCENARIO: these are all the changes a call made with an Agent key can make, whatever the key holds. Each deletes an Agent or makes it work on a schedule: none gives any Agent something to reach. A new procedure that changes something and lets an Agent key through fails here until it is named.
   it("changes only what this list names", async () => {
     const all = await letThrough(agentKey(SCOPE_NAMES, SCOPE_NAMES));
     expect(
       all.filter((path) => PROCEDURES[path]!._def.type !== "query"),
     ).toEqual([
       "agents.delete",
-      "connections.setAgentConnections",
-      "connections.setPreferredConnection",
-      "connections.updateAgentConnections",
       "schedules.clearSessionChoices",
       "schedules.createCron",
       "schedules.createOnce",

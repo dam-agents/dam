@@ -87,10 +87,10 @@ export function agentTarget(agentId: string | undefined): AgentTarget | null {
  * without it is refused, and where the scope names no permission an editor is
  * answered as any other caller. A person and an owner key run as themselves,
  * so the services' own owner checks answer them. A target of null means the
- * input names no Agent: the procedure then runs across the caller's Agents,
- * and for an Agent key across the ones its lists hold the scope on. An Agent
- * key only reads that way: a change that names no Agent is a change on the
- * owner's account, such as the owner's own spend limit, and refuses it.
+ * input names no Agent: the procedure then runs across the caller's Agents.
+ * An Agent key is refused there, whatever it holds: a call that names no
+ * Agent reads or changes something of the owner's account, such as the
+ * owner's profiles or the owner's own spend limit.
  */
 export function actsOnAgent<TSchema extends z.ZodType>(rule: {
   needs: Scope;
@@ -104,7 +104,7 @@ export function actsOnAgent<TSchema extends z.ZodType>(rule: {
     .use(async ({ ctx, input, path, type, next }) => {
       const target = rule.target(input as z.output<TSchema>);
       if (target === null) {
-        if (type !== "query" && ctx.user.holder.kind === "agentKey")
+        if (ctx.user.holder.kind === "agentKey")
           throw new TRPCError({
             code: "FORBIDDEN",
             message: AGENT_KEY_NOT_HERE,

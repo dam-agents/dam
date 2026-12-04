@@ -46,6 +46,8 @@ What the key may do there is two lists of **key scopes**: on its own Agent, and 
 A key scope names a thing and what is done with it, such as `agent:read` or `schedules:manage`; managing a thing includes reading it.
 A procedure that acts on one Agent names the key scope it needs ([agent-editors](agent-editors.md#agent-permissions)).
 It lets the key through when the Agent the call names is the key's own Agent, or a sub-agent of it, and the list for that Agent holds the scope.
+No Agent is recorded as the sub-agent of another for this check yet, so the second list reaches no Agent.
+A call that names no Agent refuses the key.
 The procedure then runs bound to that one Agent.
 Every procedure on the owner's account refuses the key, whatever its lists hold.
 The key the platform issues holds the same two lists for every Agent: it reads its own Agent and manages that Agent's schedules, and holds nothing on sub-agents.
@@ -55,11 +57,10 @@ An Agent holds its key, and whatever makes the Agent act can use it.
 So a call made with an Agent key never lets any Agent reach more than it could.
 One table lists every key scope, and each row says what an Agent key may do with it.
 A row says never until every procedure behind the scope was read, and such a scope refuses an Agent key whatever its lists name.
-A key scope that only reads is answered by a read alone.
+A key scope that only reads the Agent a call names is answered by a read alone.
 One that makes an Agent work on a schedule, or deletes it, changes what the Agent does, not what it can reach.
-With `connections:manage`, an Agent key gives an Agent only a Connection that its own Agent holds, with the scope that Agent holds it with.
-It gives the DAM Connection only as the receiving Agent itself, never as its owner.
-Hosts, approvals, secrets, Satellites, spend limits, settings, channels, Environments, and starting or disabling an Agent stay with the owner.
+Connections, hosts, approvals, secrets, Satellites, spend limits, settings, channels, Environments, and starting or disabling an Agent stay with the owner.
+The service that writes a grant also refuses, by itself, a Connection that the key's own Agent does not hold.
 
 Every Agent with a harness holds the DAM Connection as itself from its create.
 A grant made by any other path starts as itself too.
@@ -97,7 +98,7 @@ Widening never does: a child keeps the scope it has until the owner changes it.
 - An Agent key does only what its two lists hold, on its own Agent and its sub-agents, and reaches no other address.
 - A procedure on the owner's account refuses an Agent key.
 - A key scope whose row says never refuses an Agent key, whatever the key's lists name.
-- A call made with an Agent key never gives an Agent a Connection that the key's own Agent does not hold, or a wider scope of one.
+- No call made with an Agent key gives an Agent a Connection.
 - A child never gets more than its parent's scope, and never the parent's credential.
 - Narrowing reaches children, and widening never does.
 

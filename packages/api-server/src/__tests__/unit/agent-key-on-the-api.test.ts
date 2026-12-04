@@ -273,20 +273,20 @@ describe("a key that holds scopes on its Agent and on its sub-agents", () => {
     });
   });
 
-  // TEST_SCENARIO: a read that may name an Agent and names none runs bound to the Agents the key holds the scope on, as a list across Agents does. A key that holds the scope on its own Agent and its sub-agents reads the logs of both, and one that holds it nowhere is refused.
-  it("reads across the Agents it holds the scope on when the input names none", async () => {
+  // TEST_SCENARIO: a read that may name an Agent and names none is a read of the owner's account, and refuses an Agent key whatever it holds. The same read that names the key's own Agent answers, bound to it.
+  it("is refused a read that names no Agent", async () => {
     const reads = keyOfAgentA({
       itself: ["telemetry:read"],
       subAgents: ["telemetry:read"],
     });
     expect(await call(reads, "telemetry.logs", {})).toEqual({
-      refused: null,
-      boundTo: [["agent-a", "sub-1"]],
-    });
-    expect(await call(key, "telemetry.logs", {})).toEqual({
-      refused: "This agent's key does not hold telemetry:read.",
+      refused:
+        "An agent's key acts on its own agent and its sub-agents, never on the owner's account.",
       boundTo: [],
     });
+    expect(await call(reads, "telemetry.logs", { agentId: "agent-a" })).toEqual(
+      { refused: null, boundTo: [["agent-a"]] },
+    );
   });
 
   // TEST_SCENARIO: a read across Agents runs bound to the Agents the key holds the scope on: its own and its sub-agents.
