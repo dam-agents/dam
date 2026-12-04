@@ -1,6 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { Queue, Worker, type ConnectionOptions } from "bullmq";
+import type { Redis } from "ioredis";
 
 const PERIODIC_QUEUE_PREFIX = "periodic.";
+const RUN_TTL_MS = 60_000;
+const REFRESH_EVERY_MS = RUN_TTL_MS / 3;
+const REFRESH_SCRIPT = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`;
+const RELEASE_SCRIPT = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
 
 export interface PeriodicJobs {
   register(
@@ -15,13 +21,45 @@ export interface PeriodicJobs {
 
 const RESCHEDULE_EVERY_MS = 10 * 60 * 1000;
 
+/** UNIT_BOUNDARY_DESCRIPTION: Every periodic job runs on its own queue, and the scheduler places the next occurrence as soon as a run starts, so a run that outlasts its period would otherwise overlap itself on another replica. A lock in Redis, per job, held for the run and refreshed while it lasts, makes that next occurrence a no-op: the queue stays one occurrence per period, the lock makes one run at a time install-wide. A replica that dies keeps the lock only until the TTL, and a release or refresh never touches a lock another replica has since taken. */
 export function createPeriodicJobs(opts: {
   connection: ConnectionOptions;
+  redis: Redis;
   log: (msg: string) => void;
 }): PeriodicJobs {
   const queues: Queue[] = [];
   const workers: Worker[] = [];
   let started = false;
+
+  const runOnce = async (
+    name: string,
+    tick: () => Promise<unknown>,
+  ): Promise<void> => {
+    const key = `${PERIODIC_QUEUE_PREFIX}${name}:running`;
+    const token = randomUUID();
+    if ((await opts.redis.set(key, token, "PX", RUN_TTL_MS, "NX")) !== "OK") {
+      opts.log(`periodic job ${name} skipped: the previous run is still going`);
+      return;
+    }
+    const refresh = setInterval(() => {
+      void opts.redis
+        .eval(REFRESH_SCRIPT, 1, key, token, String(RUN_TTL_MS))
+        .catch((err: unknown) =>
+          opts.log(`periodic job ${name} lock refresh failed: ${err}`),
+        );
+    }, REFRESH_EVERY_MS);
+    refresh.unref?.();
+    try {
+      await tick();
+    } finally {
+      clearInterval(refresh);
+      await opts.redis
+        .eval(RELEASE_SCRIPT, 1, key, token)
+        .catch((err: unknown) =>
+          opts.log(`periodic job ${name} lock release failed: ${err}`),
+        );
+    }
+  };
 
   const upsert = (queue: Queue, name: string, everyMs: number) =>
     queue.upsertJobScheduler(
@@ -53,7 +91,7 @@ export function createPeriodicJobs(opts: {
       queues.push(queue);
       await upsert(queue, name, everyMs);
       reupserts.push(() => upsert(queue, name, everyMs));
-      const worker = new Worker(queueName, async () => tick(), {
+      const worker = new Worker(queueName, () => runOnce(name, tick), {
         connection: opts.connection,
         concurrency: 1,
         autorun: false,

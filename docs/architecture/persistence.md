@@ -2,10 +2,9 @@
 
 Last verified: 2026-12-02
 
-DAM keeps its state in three durable places: Postgres, an object store, and each Agent's Machine Disk.
-The platform owns Postgres and the object store, and the agent holds no credential for either.
-The agent's only durable surface is its Machine Disk.
-A Redis beside them holds coordination state that the platform can afford to lose.
+DAM keeps its state in three durable places: Postgres, an object store, and each Agent's Machine Disk, the agent's only durable surface.
+The platform owns Postgres and the object store; the agent holds no credential for either.
+A Redis beside them holds coordination state the platform can afford to lose.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/persistence-substrates.dark.svg">
@@ -41,8 +40,7 @@ What Postgres holds, by the page that owns it:
 - delegation records, child inheritance and child egress grants: [invocations](invocations.md);
 - the spend ledger, limits, Spend Ceilings and model prices: [spend-limits](spend-limits.md).
 
-A Slack bot token is not stored in Postgres.
-It lives in a platform-owned Kubernetes Secret that only the api-server reads.
+A Slack bot token lives in a platform-owned Kubernetes Secret that only the api-server reads, not in Postgres.
 
 ### The Agent Store
 
@@ -78,8 +76,7 @@ For the same reason, schedules live in Postgres and templates are read-only Conf
 
 ### The object store
 
-The object store holds bulk binary data whose size, not queryability, is the point.
-It holds artifact-library content ([artifact-library](artifact-library.md)), published knowledge-base snapshots ([knowledge-bases](knowledge-bases.md)) and a script sub-agent's output ([invocations](invocations.md)).
+The object store holds bulk binary data whose size, not queryability, is the point: artifact-library content ([artifact-library](artifact-library.md)), published knowledge-base snapshots ([knowledge-bases](knowledge-bases.md)) and a script sub-agent's output ([invocations](invocations.md)).
 Postgres holds the reference to each blob, and the store holds no queryable state.
 
 The store is any S3-compatible endpoint.
@@ -90,15 +87,16 @@ An agent uses that link through its gateway, and a browser downloads with it dir
 The link is the authorization, so the gateway forwards a store request without asking a person.
 
 The api-server creates its bucket in the background, so it starts while the store is down.
-Until the store answers, only the features that store files fail, and they recover with no restart.
+Only the features that store files fail until it answers, and they recover with no restart.
 
 ### Redis
 
 The api-server does not start without Redis: a bundled single replica, or an external one.
 Redis holds coordination and short-lived state: job queues, presence, sign-in hand-offs, pending connection secret requests, and the sign-ins and render grants of [restricted artifacts](artifact-library.md).
-It also caches the spend day totals.
+It also caches spend day totals.
 Losing it signs restricted viewers out and interrupts pending sign-ins.
 No durable record is lost, and the periodic jobs register themselves again.
+A periodic job holds a Redis lock while it runs, so a second run is skipped.
 
 ### The Machine Disk
 
