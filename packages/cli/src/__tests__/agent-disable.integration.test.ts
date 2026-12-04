@@ -9,7 +9,6 @@ import { ownedAgents } from "./owned-agents.js";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "api-server-api/router";
 import {
-  ALL_SCOPES,
   type Agent,
   type AgentsService,
   type ApiContext,
@@ -19,7 +18,7 @@ import {
 const FIXTURE_USER: UserIdentity = {
   sub: "fixture-user",
   preferredUsername: "fixture-user",
-  scopes: ALL_SCOPES,
+  holder: { kind: "person" },
   agentIds: "*",
 };
 
@@ -33,6 +32,7 @@ async function startFixture(
       terms: { isAccepted: async () => true },
       user: FIXTURE_USER,
       actOnAgent: async () => ({ ok: true, ctx }),
+      acrossAgents: async () => ctx,
     } as Record<string, unknown>,
     {
       get(target, prop) {

@@ -5,9 +5,8 @@ import {
 } from "api-server-api";
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_SCOPES,
-  CREDENTIAL_SCOPES,
   DAM_TEMPLATE_ID,
+  KEY_SCOPES,
   type ApiKeysService,
   type Connection,
   type ConnectionTemplateView,
@@ -22,6 +21,7 @@ import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import {
   DAM_KEY_INPUT,
+  DAM_KEY_SCOPES,
   DAM_SERVER_ENV,
   DAM_TOKEN_ENV,
   damKeyPortFor,
@@ -86,7 +86,7 @@ function fakeKeys() {
   const calls: {
     name: string;
     scopes: readonly string[];
-    agentIds: unknown;
+    agentId: unknown;
   }[] = [];
   const revoked: string[] = [];
   const live = new Set<string>();
@@ -99,7 +99,7 @@ function fakeKeys() {
       calls.push({
         name: input.name,
         scopes: input.scopes,
-        agentIds: input.agentIds,
+        agentId: input.agentId,
       });
       const id = `key-${++minted}`;
       live.add(id);
@@ -108,7 +108,6 @@ function fakeKeys() {
           id,
           name: input.name,
           scopes: input.scopes,
-          agentIds: "*",
           expiresAt: null,
           createdAt: "2026-11-09T00:00:00.000Z",
           lastUsedAt: null,
@@ -185,11 +184,19 @@ function harness(
     }) => Promise<void>;
     mirroredChildren?: (agentId: string) => Promise<string[]>;
     connectionChildren?: (agentId: string) => Promise<string[]>;
+    actingAgent?: string;
+    over?: {
+      store: ReturnType<typeof newConnectionsStore>;
+      keys: ReturnType<typeof fakeKeys>;
+    };
   } = {},
 ) {
-  const store = newConnectionsStore();
-  const keys = fakeKeys();
+  const store = opts.over?.store ?? newConnectionsStore();
+  const keys = opts.over?.keys ?? fakeKeys();
   const { svc, fannedOut } = serviceHarness({
+    ...(opts.actingAgent !== undefined
+      ? { actingAgent: opts.actingAgent }
+      : {}),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
       : {}),
@@ -427,8 +434,8 @@ describe("provisioning the DAM connection", () => {
     expect(keys.calls).toEqual([
       {
         name: `${BRAND} connection`,
-        scopes: [...AGENT_SCOPES, ...CREDENTIAL_SCOPES],
-        agentIds: "*",
+        scopes: DAM_KEY_SCOPES,
+        agentId: undefined,
       },
     ]);
 
@@ -765,7 +772,7 @@ describe("granting the DAM connection", () => {
 });
 
 describe("the minted key", () => {
-  it("carries every scope a person's key has, and no satellite's", async () => {
+  it("carries every scope an owner key may hold, and no satellite's", async () => {
     const keys = fakeKeys();
     const port = damKeyPortFor(
       keys.keys,
@@ -778,10 +785,9 @@ describe("the minted key", () => {
       plaintext: "pk_secret_key-1",
     });
     expect(keys.calls[0]?.scopes).not.toContain("satellites:serve");
-    expect(keys.calls[0]?.scopes).toEqual([
-      ...AGENT_SCOPES,
-      ...CREDENTIAL_SCOPES,
-    ]);
+    expect(keys.calls[0]?.scopes).toEqual(
+      KEY_SCOPES.filter((s) => s !== "satellites:serve"),
+    );
   });
 });
 
@@ -801,6 +807,24 @@ describe("a new grant of the platform connection", () => {
         derivedKey: `agent-${agentId}`,
       });
     expect(keys.agentIssued).toHaveLength(2);
+  });
+
+  // TEST_SCENARIO: an Agent holds the platform Connection as its owner, and a call made with that Agent's key gives the Connection to its sub-agent. The sub-agent holds it as itself, with a key of its own: an Agent's key never passes its owner's access on.
+  it("is held as the sub-agent itself when its parent's key gives it", async () => {
+    const owner = harness();
+    const id = (await owner.svc.ensureDamConnection())!;
+    await owner.svc.setAgentConnections("parent", [id], {
+      asOwner: new Set([id]),
+    });
+    const asParent = harness(BASE_URL, { actingAgent: "parent", over: owner });
+
+    await asParent.svc.setAgentConnections("sub-agent", [id]);
+
+    expect(owner.store.grantScopes.has(`${id}|parent`)).toBe(false);
+    expect(owner.store.grantScopes.get(`${id}|sub-agent`)).toEqual({
+      scope: OWN,
+      derivedKey: "agent-sub-agent",
+    });
   });
 
   // TEST_SCENARIO: a set that names the Connection again changes nothing for an Agent that holds it: one that acts as its owner stays so, and one that acts as itself keeps its key. Only the signed-in owner changes which it is.

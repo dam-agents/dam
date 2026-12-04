@@ -1,27 +1,40 @@
-// TEST_OVERVIEW: An API key bound to some Agents holds no owner-wide reach over Connections. With every credential scope a person's key has, it cannot list, create, delete or rotate the owner's Connections, and it cannot rotate the Connection that drives the install. Reading the grants of an Agent it is bound to still works, and an unrestricted key behaves as before.
+// TEST_OVERVIEW: An Agent key holds no owner-wide reach over Connections. Every procedure on the owner's Connections is on the owner's account, and the table never opens credentials to an Agent key, so the key cannot list, read, create, delete or rotate them, nor rotate the Connection that drives the install, whatever its stored lists name. Reading the grants of its own Agent still works, and an owner key and a signed-in person keep the owner's reach.
 import { describe, expect, it, vi } from "vitest";
-import type { ApiContext } from "api-server-api";
+import type { ApiContext, Scope } from "api-server-api";
 import { appRouter } from "api-server-api/router";
-import { markTermsProven } from "api-server-api/trpc";
+import { AGENT_KEY_NOT_HERE, markTermsProven } from "api-server-api/trpc";
 import { callerContext } from "../helpers/caller-context.js";
 
 type User = ApiContext["user"];
 
-const BOUND: User = {
+/* UNIT_BOUNDARY_DESCRIPTION: the key of agent-1, with credential scopes written into its stored list as a tampered row would hold them, beside the read of its Agent's Connections that the table opens. */
+const AGENT_KEY: User = {
   sub: "owner-1",
   preferredUsername: "owner-1",
-  scopes: ["credentials:read", "credentials:manage", "agents:read"],
+  holder: {
+    kind: "agentKey",
+    agentId: "agent-1",
+    itself: [
+      "credentials:read",
+      "credentials:manage",
+      "connections:read",
+    ] as Scope[],
+    subAgents: [],
+  },
   agentIds: ["agent-1"],
   keyId: "key-1",
-} as unknown as User;
+};
 
-const UNRESTRICTED: User = {
+const OWNER_KEY: User = {
   sub: "owner-1",
   preferredUsername: "owner-1",
-  scopes: ["credentials:read", "credentials:manage", "agents:read"],
+  holder: {
+    kind: "ownerKey",
+    scopes: ["credentials:read", "credentials:manage", "agent:read"] as Scope[],
+  },
   agentIds: "*",
   keyId: "key-2",
-} as unknown as User;
+};
 
 function setup(user: User) {
   const connections = {
@@ -49,19 +62,19 @@ function setup(user: User) {
   return { caller: appRouter.createCaller(ctx), connections };
 }
 
-describe("a key bound to some agents and the owner's connections", () => {
-  // TEST_SCENARIO: a bound key holds every credential scope, yet rotating the Connection that drives the install is refused before the service runs.
+describe("an agent key and the owner's connections", () => {
+  // TEST_SCENARIO: the key's stored list names every credential scope, yet rotating the Connection that drives the install is refused before the service runs.
   it("refuses to rotate the platform connection", async () => {
-    const h = setup(BOUND);
+    const h = setup(AGENT_KEY);
     await expect(
       h.caller.connections.rotateDam({ id: "conn-dam" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(h.connections.rotateDamConnection).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the same key cannot list, read, create, change, delete or rotate any of the owner's Connections, and each refusal names the binding as the reason and runs ahead of the service.
+  // TEST_SCENARIO: the same key cannot list, read, create, delete or rotate any of the owner's Connections; each refusal says the call is on the owner's account and runs ahead of the service.
   it("refuses every owner-wide connection operation", async () => {
-    const h = setup(BOUND);
+    const h = setup(AGENT_KEY);
     const calls = [
       () => h.caller.connections.list(),
       () => h.caller.connections.get({ id: "conn-gh" }),
@@ -70,10 +83,10 @@ describe("a key bound to some agents and the owner's connections", () => {
       () => h.caller.connections.rotateDam({ id: "conn-dam" }),
     ];
     for (const call of calls)
-      await expect(call()).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(h.caller.connections.list()).rejects.toThrow(
-      /unrestricted|bound/i,
-    );
+      await expect(call()).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: AGENT_KEY_NOT_HERE,
+      });
     expect(h.connections.listAndReconcileConnections).not.toHaveBeenCalled();
     expect(h.connections.getConnection).not.toHaveBeenCalled();
     expect(h.connections.ensureDamConnection).not.toHaveBeenCalled();
@@ -81,9 +94,9 @@ describe("a key bound to some agents and the owner's connections", () => {
     expect(h.connections.rotateDamConnection).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the grants of the Agent the key is bound to stay readable, which is what an Agent's own page and its key need.
-  it("still reads the grants of the agent it is bound to", async () => {
-    const h = setup(BOUND);
+  // TEST_SCENARIO: the grants of the key's own Agent stay readable, which is what the Agent's own page and its key need.
+  it("still reads the grants of its own agent", async () => {
+    const h = setup(AGENT_KEY);
     const answer = await h.caller.connections.getAgentConnections({
       agentId: "agent-1",
     });
@@ -92,9 +105,9 @@ describe("a key bound to some agents and the owner's connections", () => {
     expect(h.connections.getAgentConnections).toHaveBeenCalledWith("agent-1");
   });
 
-  // TEST_SCENARIO: an unrestricted key of the same owner keeps the reach it had, for a read and for a rotation alike.
-  it("lets an unrestricted key list and rotate", async () => {
-    const h = setup(UNRESTRICTED);
+  // TEST_SCENARIO: an owner key of the same owner keeps the reach its scopes give, for a read and for a rotation alike.
+  it("lets an owner key list and rotate", async () => {
+    const h = setup(OWNER_KEY);
     await h.caller.connections.list();
     await h.caller.connections.rotateDam({ id: "conn-dam" });
     expect(h.connections.listAndReconcileConnections).toHaveBeenCalled();
@@ -103,7 +116,11 @@ describe("a key bound to some agents and the owner's connections", () => {
 
   // TEST_SCENARIO: a person signed in to the platform is not a key and keeps the owner's reach.
   it("lets a signed-in person rotate the platform connection", async () => {
-    const h = setup({ ...UNRESTRICTED, keyId: undefined });
+    const h = setup({
+      ...OWNER_KEY,
+      holder: { kind: "person" },
+      keyId: undefined,
+    } as User);
     await h.caller.connections.rotateDam({ id: "conn-dam" });
     expect(h.connections.rotateDamConnection).toHaveBeenCalledWith("conn-dam");
   });

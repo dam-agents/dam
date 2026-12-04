@@ -74,6 +74,8 @@ export interface AgentDirectory {
 
 export interface EnvironmentsDeps {
   owner: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose key makes the call, or nothing for a person or an owner key: the security log names it for a delete the call makes. */
+  actingAgent?: string;
   repo: EnvironmentsRepository;
   members: MembersRepository;
   editorsOf: (owningAgentId: string) => Promise<string[]>;
@@ -653,7 +655,7 @@ export function createEnvironmentsService(
     },
 
     async delete(id) {
-      await remove(await ownRecord(id), deps.owner);
+      await remove(await ownRecord(id), deps.actingAgent ?? deps.owner);
     },
 
     remove,

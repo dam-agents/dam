@@ -1,5 +1,5 @@
 import { t } from "../../trpc.js";
-import { agentTarget, actsOnAgent } from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget } from "../../auth-procedures.js";
 import {
   metricsOverviewInputSchema,
   metricsSpendBreakdownInputSchema,

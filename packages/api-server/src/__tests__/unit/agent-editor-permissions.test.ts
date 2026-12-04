@@ -37,7 +37,7 @@ const EDITS: AgentPermission[] = [
 const person = (sub: string, email: string): UserIdentity => ({
   sub,
   preferredUsername: sub,
-  scopes: ["agents:manage", "agents:operate", "credentials:manage"],
+  holder: { kind: "person" },
   agentIds: "*",
   email,
   emailVerified: true,
@@ -69,6 +69,7 @@ const resolveTarget = createAgentTargetResolver({
     get: async (id) => (id === "env-1" ? { owningAgentId: "alice-bot" } : null),
   },
   approvals: { getPending: async (id) => APPROVALS[id] ?? null },
+  artifacts: { getById: async () => null },
 });
 
 const editorTarget = async (target: Parameters<typeof resolveTarget>[0]) =>

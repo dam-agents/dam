@@ -24,7 +24,7 @@ function world(isOperator = true) {
   app.use("*", async (c, next) => {
     c.set("user", {
       sub: "u1",
-      scopes: ["agents:manage"],
+      holder: { kind: "person" },
       isOperator,
     } as never);
     await next();

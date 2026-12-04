@@ -1,22 +1,12 @@
-// TEST_OVERVIEW: The harnessConfig router refuses API keys that lack an agent scope, are bound to another agent, or try to change config without agents:manage, before the service is reached.
+// TEST_OVERVIEW: The harnessConfig router refuses keys that do not hold settings:read, the key of another agent, or a change of config without settings:manage, before the service is reached.
 import { describe, expect, it, vi } from "vitest";
 import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import { callerContext } from "../helpers/caller-context.js";
+import { agentKey, ownerKey, person } from "../helpers/callers.js";
 
 type User = ApiContext["user"];
-
-const key = (
-  scopes: User["scopes"],
-  agentIds: User["agentIds"] = "*",
-): User => ({
-  sub: "owner-1",
-  preferredUsername: "test",
-  scopes,
-  agentIds,
-  keyId: "key-1",
-});
 
 function setup(user: User) {
   const harnessConfig = {
@@ -44,40 +34,42 @@ function setup(user: User) {
 const reads = ["status", "settled", "snapshot"] as const;
 
 describe("harnessConfig router authorization", () => {
-  it.each(reads)("refuses %s to a key without an agent scope", async (op) => {
-    const { caller, harnessConfig } = setup(key(["credentials:read"]));
-    await expect(
-      caller.harnessConfig[op]({ agentId: "agent-a" }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(harnessConfig[op]).not.toHaveBeenCalled();
-  });
-
   it.each(reads)(
-    "refuses %s for an agent the key is not bound to",
+    "refuses %s to a key that does not read settings",
     async (op) => {
-      const { caller, harnessConfig } = setup(
-        key(["agents:read"], ["agent-a"]),
-      );
+      const { caller, harnessConfig } = setup(ownerKey(["credentials:read"]));
       await expect(
-        caller.harnessConfig[op]({ agentId: "agent-b" }),
+        caller.harnessConfig[op]({ agentId: "agent-a" }),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(harnessConfig[op]).not.toHaveBeenCalled();
     },
   );
 
+  it.each(reads)("refuses %s to the key of another agent", async (op) => {
+    const { caller, harnessConfig } = setup(
+      agentKey("agent-a", ["settings:read"]),
+    );
+    await expect(
+      caller.harnessConfig[op]({ agentId: "agent-b" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(harnessConfig[op]).not.toHaveBeenCalled();
+  });
+
   it.each(reads)("serves %s for the key's own agent", async (op) => {
-    const { caller, harnessConfig } = setup(key(["agents:read"], ["agent-a"]));
+    const { caller, harnessConfig } = setup(
+      agentKey("agent-a", ["settings:read"]),
+    );
     await caller.harnessConfig[op]({ agentId: "agent-a" });
     expect(harnessConfig[op].mock.calls[0]?.[0]).toBe("agent-a");
   });
 
   it.each([
-    { label: "an agents:read key", user: key(["agents:read"]) },
-    { label: "an agents:operate key", user: key(["agents:operate"]) },
-    { label: "a credentials:read key", user: key(["credentials:read"]) },
+    { label: "a settings:read key", user: ownerKey(["settings:read"]) },
+    { label: "a sessions:manage key", user: ownerKey(["sessions:manage"]) },
+    { label: "a credentials:read key", user: ownerKey(["credentials:read"]) },
     {
-      label: "an agent-bound agents:manage key",
-      user: key(["agents:manage"], ["agent-a"]),
+      label: "the settings:manage key of another agent",
+      user: agentKey("agent-a", ["settings:manage"]),
     },
   ])("refuses set to $label", async ({ user }) => {
     const { caller, harnessConfig } = setup(user);
@@ -88,12 +80,7 @@ describe("harnessConfig router authorization", () => {
   });
 
   it("applies set for a browser session", async () => {
-    const { caller, harnessConfig } = setup({
-      sub: "owner-1",
-      preferredUsername: "test",
-      scopes: ["agents:read", "agents:operate", "agents:manage"],
-      agentIds: "*",
-    });
+    const { caller, harnessConfig } = setup(person());
     await caller.harnessConfig.set({ agentId: "agent-b", model: "m" });
     expect(harnessConfig.apply).toHaveBeenCalledWith("agent-b", { model: "m" });
   });

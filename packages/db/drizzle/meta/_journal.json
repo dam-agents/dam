@@ -1240,6 +1240,13 @@
       "when": 1796388546482,
       "tag": "0176_drop_public_image_urls",
       "breakpoints": true
+    },
+    {
+      "idx": 177,
+      "version": "7",
+      "when": 1796400111845,
+      "tag": "0177_keys_hold_scopes",
+      "breakpoints": true
     }
   ]
 }

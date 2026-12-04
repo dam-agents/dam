@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import {
-  ALL_SCOPES,
   type ApiContext,
   type ConnectionCreateInput,
   type ConnectionRequestSecretInput,
@@ -32,7 +31,7 @@ import { runDam } from "./run-dam.js";
 const FIXTURE_USER: UserIdentity = {
   sub: "fixture-user",
   preferredUsername: "fixture-user",
-  scopes: ALL_SCOPES,
+  holder: { kind: "person" },
   agentIds: "*",
 };
 

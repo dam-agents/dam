@@ -7,6 +7,7 @@ import {
 } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
+import { agentKey, ownerKey } from "../helpers/callers.js";
 
 import type { AttentionRecordRow } from "../../modules/attention/domain/types.js";
 import type { AttentionRepository } from "../../modules/attention/infrastructure/attention-repository.js";
@@ -145,24 +146,16 @@ function caller(user: User) {
   return { caller: appRouter.createCaller(ctx), attention };
 }
 
-const key = (scopes: User["scopes"], agentIds: User["agentIds"]): User => ({
-  sub: "owner-1",
-  preferredUsername: "test",
-  scopes,
-  agentIds,
-  keyId: "key-1",
-});
-
 describe("attention.listForOwnerPage router", () => {
-  // TEST_SCENARIO: the record spans every agent its owner has, so a key bound to one agent may not read it; the owner's own key may.
-  it("refuses a key bound to one agent and serves a wildcard key", async () => {
-    const bound = caller(key(["agents:read"], ["agent-a"]));
+  // TEST_SCENARIO: the record is of the owner's account, so an Agent key may not read it; an owner key that reads the feed may.
+  it("refuses an agent key and serves an owner key", async () => {
+    const bound = caller(agentKey("agent-a", ["agent:read"]));
     await expect(
       bound.caller.attention.listForOwnerPage({}),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(bound.attention.listForOwnerPage).not.toHaveBeenCalled();
 
-    const wildcard = caller(key(["agents:read"], "*"));
+    const wildcard = caller(ownerKey(["feed:read"]));
     await wildcard.caller.attention.listForOwnerPage({});
     expect(wildcard.attention.listForOwnerPage).toHaveBeenCalledWith({});
   });

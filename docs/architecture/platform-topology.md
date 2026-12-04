@@ -1,6 +1,6 @@
 # Platform topology
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 DAM runs as a few long-lived parts on Kubernetes.
 The `controller` turns the fleet's record into running parts.
@@ -41,7 +41,7 @@ Two reads on the public port need no sign-in: the version, for the CLI's compati
 An error the caller did not cause leaves as an internal error, its message and stack logged on the server only.
 
 Every relay and proxy to an agent checks the caller first.
-It verifies a Keycloak token or an API key, then the caller's ownership of the Agent, the operate scope, and any binding of the key to agents.
+It verifies a Keycloak token or an owner key, the caller's ownership of the Agent and the scope the route asks for; an Agent key is refused.
 Then it strips the caller's credential and forwards nothing in its place.
 `agent-runtime` authenticates nobody: the runner's NetworkPolicy, which admits a machine's ports only from the api-server and the controller, is the boundary.
 The api-server also wakes a hibernated agent before it forwards the first message of a session.

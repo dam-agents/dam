@@ -24,7 +24,7 @@ function admission() {
               user: {
                 sub: "alice",
                 preferredUsername: "alice",
-                scopes: ["agents:operate"],
+                holder: { kind: "ownerKey", scopes: ["sessions:manage"] },
                 agentIds: "*",
                 keyId: "key-1",
               },

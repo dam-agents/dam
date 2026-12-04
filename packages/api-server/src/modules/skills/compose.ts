@@ -71,6 +71,7 @@ export function composeSkillsModule(deps: {
   namespace: string;
   owner: string;
   surface: string;
+  actingAgent?: string;
   db: Db;
   seedSources: SkillSourceSeed[];
   brandName: string;
@@ -85,6 +86,7 @@ export function composeSkillsModule(deps: {
   const egressRules = createEgressRuleMatchAdapter(db);
   return createSkillsService({
     surface: deps.surface,
+    ...(deps.actingAgent ? { actingAgent: deps.actingAgent } : {}),
     repo: createSkillsRepository(db, seedSources),
     skillSetsRepo: createSkillSetsRepository(db),
     agentSkillsRepo: createAgentSkillsRepository(db),

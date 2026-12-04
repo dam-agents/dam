@@ -47,7 +47,7 @@ function proxyApp(port: number) {
     c.set("user", {
       sub: "owner",
       preferredUsername: "owner",
-      scopes: ["agents:operate"],
+      holder: { kind: "ownerKey", scopes: ["sessions:manage"] },
       agentIds: "*",
     });
     await next();

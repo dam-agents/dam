@@ -42,16 +42,29 @@ Its derived credential is an API key that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
 The one place that admits a request lets such a key reach only the procedures of the API.
 
-What the key may do there is two lists of **actions**: on its own Agent, and on the sub-agents that belong to it.
-An action is a thing of an Agent and what is done with it, such as `agent:read` or `schedules:manage`; managing a thing includes reading it.
-A procedure that acts on one Agent names the action it needs ([agent-editors](agent-editors.md#agent-permissions)).
-It lets the key through when the Agent the call names is the key's own Agent, or a sub-agent of it, and the list for that Agent holds the action.
+What the key may do there is two lists of **key scopes**: on its own Agent, and on the sub-agents that belong to it.
+A key scope names a thing and what is done with it, such as `agent:read` or `schedules:manage`; managing a thing includes reading it.
+A procedure that acts on one Agent names the key scope it needs ([agent-editors](agent-editors.md#agent-permissions)).
+It lets the key through when the Agent the call names is the key's own Agent, or a sub-agent of it, and the list for that Agent holds the scope.
+No Agent is recorded as the sub-agent of another for this check yet, so the second list reaches no Agent.
+A call that names no Agent refuses the key.
 The procedure then runs bound to that one Agent.
-Every procedure that names no action refuses the key, whatever scopes it carries.
-Every Agent's key holds the same two lists today: it reads its own Agent and manages that Agent's schedules, and holds nothing on sub-agents.
-The lists are one rule in the code and are stored nowhere, until an owner can choose them for one Agent.
+Every procedure on the owner's account refuses the key, whatever its lists hold.
+The key the platform issues holds the same two lists for every Agent: it reads its own Agent and manages that Agent's schedules, and holds nothing on sub-agents.
+An owner can make a key of the same kind for one Agent, and picks its two lists.
 
-Every Agent with a harness holds the Connection this way from its create.
+An Agent holds its key, and whatever makes the Agent act can use it.
+So a call made with an Agent key never lets any Agent reach more than it could.
+One table lists every key scope, and each row gives an Agent key one word for its own Agent and one for its sub-agents: never, reads or changes.
+A row says never until every procedure behind the scope was read, and such a scope refuses an Agent key whatever its lists name.
+A key scope that only reads the Agent a call names is answered by a read alone.
+On its own Agent a key may also manage schedules, artifacts, skills and Environments, which the Agent's own platform tools already change.
+On a sub-agent it may manage schedules and delete the sub-agent, and it never deletes its own Agent.
+Its artifact changes are judged as a key's, never as the app's Share dialog.
+Connections, hosts, approvals, secrets, Satellites, spend limits, settings, channels, who may open an Environment, creating sub-agents, and starting or disabling an Agent stay with the owner.
+The service that writes a grant also refuses, by itself, a Connection that the key's own Agent does not hold.
+
+Every Agent with a harness holds the DAM Connection as itself from its create.
 A grant made by any other path starts as itself too.
 Only the owner, signed in, clears the scope, with `dam connection scope`; the web app offers no way to.
 The Agent then acts **as its owner**, with the Connection's own key.
@@ -84,8 +97,11 @@ Widening never does: a child keeps the scope it has until the owner changes it.
 - A scope exists only where the issuer of the credential enforces it.
 - Only the platform issues an Agent's key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
-- An Agent's own key does only what its two lists of actions hold, on its own Agent and its sub-agents, and reaches no other address.
-- A procedure that names no action refuses an Agent's own key.
+- An Agent key does only what its two lists hold, on its own Agent and its sub-agents, and reaches no other address.
+- A procedure on the owner's account refuses an Agent key.
+- A key scope whose row says never for a list refuses that list, whatever it names.
+- An Agent key never deletes its own Agent.
+- No call made with an Agent key gives an Agent a Connection.
 - A child never gets more than its parent's scope, and never the parent's credential.
 - Narrowing reaches children, and widening never does.
 

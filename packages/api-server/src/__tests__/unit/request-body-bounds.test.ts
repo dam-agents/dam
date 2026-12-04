@@ -45,7 +45,9 @@ async function userTrpc() {
     createTrpcHttpRoutes({
       composeApiContext: async () => {
         composed.count++;
-        return { user: { sub: "person-1" } } as ApiContext;
+        return {
+          user: { sub: "person-1", holder: { kind: "person" }, agentIds: "*" },
+        } as ApiContext;
       },
     }),
   );
@@ -224,7 +226,7 @@ describe("request body bounds", () => {
           user: {
             sub: "u1",
             preferredUsername: "u1",
-            scopes: [],
+            holder: { kind: "person" },
             agentIds: [],
           },
           azp: "ui",

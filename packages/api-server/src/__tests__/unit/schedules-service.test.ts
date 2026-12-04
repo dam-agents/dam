@@ -415,7 +415,7 @@ describe("session choices on a schedule", () => {
 });
 
 describe("createRRule createdBy", () => {
-  function makeCreateDeps(creator?: "user" | "agent") {
+  function makeCreateDeps(actingAgent?: string) {
     let created:
       { agentId: string; owner: string; spec: ScheduleSpec } | undefined;
     const repo = {
@@ -440,7 +440,7 @@ describe("createRRule createdBy", () => {
       runner,
       owner: OWNER,
       agentBinding: "*",
-      ...(creator ? { creator } : {}),
+      ...(actingAgent ? { actingAgent } : {}),
     });
     return { service, getCreated: () => created };
   }
@@ -469,9 +469,9 @@ describe("createRRule createdBy", () => {
     expect(getCreated()?.spec.createdBy).toBe("agent");
   });
 
-  // TEST_SCENARIO: the service is made for an Agent's own key, which names no creator in its calls. What it creates is the Agent's, as a schedule the Agent registers through its tool is.
+  // TEST_SCENARIO: the service is made for a call with an Agent's own key, which names no creator in its calls. What it creates is the Agent's, as a schedule the Agent registers through its tool is.
   it("labels what an Agent's own key creates as createdBy 'agent'", async () => {
-    const { service, getCreated } = makeCreateDeps("agent");
+    const { service, getCreated } = makeCreateDeps("agent-1");
 
     await service.createRRule(baseCreate);
 

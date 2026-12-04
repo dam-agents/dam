@@ -1,11 +1,6 @@
 import { t } from "../../trpc.js";
 import { TRPCError } from "@trpc/server";
-import {
-  actsOnAgent,
-  agentTarget,
-  manageAgentsProcedure,
-  readOwnerProcedure,
-} from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget, onAccount } from "../../auth-procedures.js";
 import type { ApiContext } from "../../context.js";
 import {
   newAgentDefaultSchema,
@@ -21,7 +16,6 @@ import {
 export const profilesRouter = t.router({
   list: actsOnAgent({
     needs: "profiles:read",
-    everyAgent: true,
     input: profileListInputSchema,
     target: (input) => agentTarget(input?.agentId),
   })
@@ -40,7 +34,7 @@ export const profilesRouter = t.router({
       return ctx.profiles.usage(input.id);
     }),
 
-  create: manageAgentsProcedure
+  create: onAccount({ needs: "profiles:manage" })
     .input(profileCreateInputSchema)
     .output(profileViewSchema)
     .mutation(async ({ ctx, input }) => {
@@ -48,7 +42,7 @@ export const profilesRouter = t.router({
       return ctx.profiles.create(input);
     }),
 
-  update: manageAgentsProcedure
+  update: onAccount({ needs: "profiles:manage" })
     .input(profileUpdateInputSchema)
     .output(profileViewSchema)
     .mutation(async ({ ctx, input }) => {
@@ -56,15 +50,15 @@ export const profilesRouter = t.router({
       return ctx.profiles.update(input);
     }),
 
-  newAgentDefault: readOwnerProcedure
+  newAgentDefault: onAccount({ needs: "profiles:read" })
     .output(newAgentDefaultSchema)
     .query(({ ctx }) => ctx.profiles.newAgentDefault()),
 
-  setNewAgentDefault: manageAgentsProcedure
+  setNewAgentDefault: onAccount({ needs: "profiles:manage" })
     .input(setNewAgentDefaultInputSchema)
     .mutation(({ ctx, input }) => ctx.profiles.setNewAgentDefault(input)),
 
-  delete: manageAgentsProcedure
+  delete: onAccount({ needs: "profiles:manage" })
     .input(profileIdInputSchema)
     .mutation(async ({ ctx, input }) => {
       await refuseEditorWrite(ctx, input.agentId);

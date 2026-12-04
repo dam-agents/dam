@@ -32,4 +32,5 @@ export type AgentTarget =
   | { kind: "schedules"; scheduleIds: readonly string[] }
   | { kind: "egressRule"; ruleId: string }
   | { kind: "environment"; environmentId: string }
-  | { kind: "approvals"; approvalIds: readonly string[] };
+  | { kind: "approvals"; approvalIds: readonly string[] }
+  | { kind: "artifact"; artifactId: string };

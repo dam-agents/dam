@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "api-server-api/router";
-import { ALL_SCOPES, type Agent, type ApiContext } from "api-server-api";
+import { type Agent, type ApiContext } from "api-server-api";
 import { appRouter as runtimeRouter } from "agent-runtime-api/router";
 import type { AgentRuntimeContext } from "agent-runtime-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -23,7 +23,7 @@ describe("dam file get --stdout (integration)", () => {
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), "dam-file-get-"));
     const apiContext = {
-      user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
+      user: { sub: "fixture-user", holder: { kind: "person" }, agentIds: "*" },
       actOnAgent: async () => ({ ok: true, ctx: apiContext }),
       acrossAgents: async () => apiContext,
       terms: { isAccepted: async () => true },

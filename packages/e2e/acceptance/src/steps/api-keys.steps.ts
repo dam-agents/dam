@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import type { Scope } from "api-server-api";
+import { isScope, type Scope } from "api-server-api";
 import { createBdd } from "playwright-bdd";
 
 import { mockTemplateId } from "../config.js";
@@ -17,54 +17,33 @@ function key(world: World, name: string) {
   return held.api;
 }
 
-const agentScope = (verb: string): Scope => {
-  if (verb !== "read" && verb !== "operate" && verb !== "manage")
-    throw new Error(`"${verb}" is no agent scope: read, operate or manage`);
-  return `agents:${verb}`;
+const scope = (name: string): Scope => {
+  if (!isScope(name)) throw new Error(`"${name}" is no scope of the table`);
+  return name;
 };
 
 Given(
-  "{word} has an API key called {string} that may {word} agents",
-  async ({ person, world }, persona: Persona, name: string, verb: string) =>
-    makeKey(
-      world,
-      world.keys,
-      await person(persona),
-      name,
-      [agentScope(verb)],
-      "*",
-    ),
+  "{word} has an API key called {string} that may {string}",
+  async ({ person, world }, persona: Persona, name: string, held: string) =>
+    makeKey(world, world.keys, await person(persona), name, [scope(held)]),
 );
 
 Given(
-  "{word} has an API key called {string} that may {word} agents, bound to {string}",
+  "{word} has an API key called {string} for {string} that may {string}",
   async (
     { person, world },
     persona: Persona,
     name: string,
-    verb: string,
     agent: string,
+    held: string,
   ) =>
     makeKey(
       world,
       world.keys,
       await person(persona),
       name,
-      [agentScope(verb)],
-      [world.agent(agent).id],
-    ),
-);
-
-Given(
-  "{word} has an API key called {string} that may read connections",
-  async ({ person, world }, persona: Persona, name: string) =>
-    makeKey(
-      world,
-      world.keys,
-      await person(persona),
-      name,
-      ["credentials:read"],
-      "*",
+      [scope(held)],
+      world.agent(agent).id,
     ),
 );
 
@@ -155,22 +134,21 @@ When(
     world.outcome = await attempt(() =>
       key(world, name).apiKeys.create.mutate({
         name: world.unique("another"),
-        scopes: ["agents:read"],
-        agentIds: "*",
+        scopes: ["agent:read"],
       }),
     );
   },
 );
 
 When(
-  "{word} makes an API key that may manage agents, bound to {string}",
-  async ({ person, world }, persona: Persona, agent: string) => {
+  "{word} makes an API key for {string} that may {string}",
+  async ({ person, world }, persona: Persona, agent: string, held: string) => {
     const owner = await person(persona);
     world.outcome = await attempt(async () => {
       const made = await owner.api.apiKeys.create.mutate({
-        name: world.unique("bound-manage"),
-        scopes: ["agents:manage"],
-        agentIds: [world.agent(agent).id],
+        name: world.unique("agent-key"),
+        scopes: [scope(held)],
+        agentId: world.agent(agent).id,
       });
       world.undo.push(() =>
         owner.api.apiKeys.revoke.mutate({ id: made.key.id }),
@@ -199,7 +177,7 @@ Then(
 );
 
 Then(
-  "{word} is told a key that may manage agents covers every agent",
+  "{word} is told the key may not hold that scope",
   async ({ world }, _persona: Persona) => {
     expect(world.outcome?.refused, "the key was made").toBe("BAD_REQUEST");
   },
@@ -229,20 +207,13 @@ Then("the file is in {string}", async ({ world }, _agent: string) => {
 });
 
 Then(
-  "the API key {string} of {word} no longer names {string}",
-  async ({ person, world }, name: string, persona: Persona, agent: string) => {
-    const owner = await person(persona);
-    const id = world.keys.get(name)!.id;
-    const agentId = world.agent(agent).id;
+  "the API key {string} of {word} is revoked",
+  async ({ world }, name: string, _persona: Persona) => {
     await expect
-      .poll(async () => {
-        const held = (await owner.api.apiKeys.list.query()).find(
-          (k) => k.id === id,
-        );
-        return held?.agentIds === "*"
-          ? true
-          : !held?.agentIds.includes(agentId);
-      })
-      .toBe(true);
+      .poll(
+        async () =>
+          (await attempt(() => key(world, name).agents.list.query())).refused,
+      )
+      .toBe("UNAUTHORIZED");
   },
 );

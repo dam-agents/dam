@@ -55,7 +55,7 @@ function harness(opts?: { roles?: string[]; enterpriseId?: string }) {
       c.set("user", {
         sub: OPERATOR,
         preferredUsername: "operator",
-        scopes: [],
+        holder: { kind: "person" },
         agentIds: "*",
       });
       await next();

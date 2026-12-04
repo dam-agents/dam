@@ -18,23 +18,23 @@ export interface Outcome {
   message?: string;
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: makes a key of the person's, through the browser-only procedure a signed-in person uses, and revokes it when the example ends. */
+/** UNIT_BOUNDARY_DESCRIPTION: makes a key of the person's, through the browser-only procedure a signed-in person uses, and revokes it when the example ends: an owner key, or an Agent key for the one Agent `agentId` names. */
 export async function makeKey(
   world: World,
   keys: Map<string, HeldKey>,
   person: Person,
   name: string,
   scopes: Scope[],
-  agentIds: string[] | "*",
+  agentId?: string,
 ): Promise<void> {
   const { key, plaintext } = await person.api.apiKeys.create.mutate({
     name: world.unique(name),
     scopes,
-    agentIds,
+    ...(agentId === undefined ? {} : { agentId }),
   });
   keys.set(name, { id: key.id, api: apiFor(async () => plaintext) });
   world.undo.push(() => person.api.apiKeys.revoke.mutate({ id: key.id }));
-  world.note({ step: "key made", name, scopes, agentIds });
+  world.note({ step: "key made", name, scopes, agentId: agentId ?? null });
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: runs one call and keeps what it came to, a refusal included, for the Then that reads it. */

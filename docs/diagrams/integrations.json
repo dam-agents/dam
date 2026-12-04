@@ -161,7 +161,7 @@
       "from": "satellite",
       "to": "api",
       "label": "polls for jobs",
-      "code": "packages/api-server-api/src/modules/api-keys/schemas.ts#satellites:serve"
+      "code": "packages/api-server-api/src/scopes.ts#\"satellites:serve\""
     },
     {
       "from": "api",

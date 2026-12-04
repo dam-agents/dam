@@ -1,32 +1,29 @@
 // TEST_OVERVIEW: the assistant reports its first result over the Connection that
-// TEST_OVERVIEW: lets it act as the person: the procedure takes the write scope an
-// TEST_OVERVIEW: Agent's key carries and an unrestricted key, because the record it
-// TEST_OVERVIEW: writes is the person's rather than one Agent's — a key bound to some
-// TEST_OVERVIEW: agents is refused, and the reference it carries is trimmed, may not
+// TEST_OVERVIEW: lets it act as the person: the procedure takes an owner key that
+// TEST_OVERVIEW: holds firstResult:manage, because the record it writes is of the
+// TEST_OVERVIEW: person's account rather than one Agent's — an Agent key is refused,
+// TEST_OVERVIEW: and the reference it carries is trimmed, may not
 // TEST_OVERVIEW: smuggle control characters into a page, and is dropped when blank.
 import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
+import { AGENT_KEY_SCOPES } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
-function setup(
-  opts: { scopes?: string[]; agentIds?: readonly string[] | "*" } = {},
-) {
+import { DAM_KEY_SCOPES } from "../../modules/connections/domain/dam-connection.js";
+import { agentKey, ownerKey } from "../helpers/callers.js";
+
+function setup(user: ApiContext["user"] = ownerKey(DAM_KEY_SCOPES)) {
   const recordFirstResult = vi.fn(async (input: unknown) => input);
   const ctx = {
     assistants: { recordFirstResult },
     terms: { isAccepted: async () => true },
-    user: {
-      sub: "user-1",
-      preferredUsername: "u",
-      scopes: opts.scopes ?? ["agents:operate"],
-      agentIds: opts.agentIds ?? "*",
-    },
+    user,
   } as unknown as ApiContext;
   return { caller: appRouter.createCaller(ctx), recordFirstResult };
 }
 
 describe("the assistant's first-result report", () => {
-  // TEST_SCENARIO: the assistant's own key — the Connection's, with the agents scope and no binding — records a result.
+  // TEST_SCENARIO: the assistant's own key — the Connection's owner key — records a result.
   it("accepts the Connection's own key", async () => {
     const w = setup();
     await w.caller.assistants.recordFirstResult({
@@ -39,18 +36,18 @@ describe("the assistant's first-result report", () => {
     });
   });
 
-  // TEST_SCENARIO: a key bound to some agents cannot write the person's onboarding: it is refused before the record is touched.
-  it("refuses a key bound to some agents", async () => {
-    const w = setup({ agentIds: ["agent-1"] });
+  // TEST_SCENARIO: an Agent key cannot write the person's onboarding, whatever it holds: it is refused before the record is touched.
+  it("refuses an agent key", async () => {
+    const w = setup(agentKey("agent-1", AGENT_KEY_SCOPES.itself));
     await expect(
       w.caller.assistants.recordFirstResult({ kind: "schedule" }),
-    ).rejects.toThrow(/unrestricted|wildcard/i);
+    ).rejects.toThrow(/never on the owner's account/);
     expect(w.recordFirstResult).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: a key without the write scope is refused as well.
-  it("refuses a read-only key", async () => {
-    const w = setup({ scopes: ["agents:read"] });
+  it("refuses a key that does not hold firstResult:manage", async () => {
+    const w = setup(ownerKey(["feed:read"]));
     await expect(
       w.caller.assistants.recordFirstResult({ kind: "artifact" }),
     ).rejects.toThrow();

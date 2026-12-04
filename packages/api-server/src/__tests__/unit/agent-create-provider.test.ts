@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: Agent-management API keys can create with a known provider without listing credentials; invalid providers fail before any agent or registry credential is persisted.
+// TEST_OVERVIEW: An owner key that may make Agents can create with a known provider without listing credentials; invalid providers fail before any agent or registry credential is persisted.
 import { describe, expect, it, vi } from "vitest";
 import type {
   ApiContext,
@@ -245,7 +245,7 @@ function setup(
     user: {
       sub: "owner-1",
       preferredUsername: "test",
-      scopes: ["agents:manage"],
+      holder: { kind: "ownerKey", scopes: ["agent:create"] },
       agentIds: "*",
       keyId: "key-1",
     },
@@ -282,7 +282,7 @@ const input = {
 };
 
 describe("agent creation with a designated provider", () => {
-  it("allows an agents:manage key to use a provider while denying connection listing", async () => {
+  it("allows a key that may make agents to use a provider while denying connection listing", async () => {
     const { caller, persist, applyGrants } = setup();
     await expect(caller.connections.list()).rejects.toMatchObject({
       code: "FORBIDDEN",

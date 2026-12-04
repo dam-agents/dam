@@ -1,3 +1,4 @@
+import { actingAgentOf } from "api-server-api";
 import type { ApiContext, UserIdentity } from "api-server-api";
 import {
   ChannelType,
@@ -16,7 +17,10 @@ import {
   connectionGrantProvisioner,
   inheritanceOf,
 } from "../../../modules/agents/index.js";
-import { artifactScopeOf } from "../../../modules/artifact-library/index.js";
+import {
+  artifactScopeOf,
+  createArtifactAgentLookup,
+} from "../../../modules/artifact-library/index.js";
 import { composeAssistantsForOwner } from "../../../modules/assistants/index.js";
 import { assistantProvisioningGuard } from "../../../modules/assistants/services/provisioning-guard-instance.js";
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
@@ -226,9 +230,12 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     egressRules: createEgressRulesRepository(db),
     environments: createEnvironmentsRepository(db),
     approvals: createApprovalsRepository(db),
+    artifacts: createArtifactAgentLookup(db),
   });
 
   const contextFor = (user: UserIdentity, surface: string): ApiContext => {
+    /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose key makes this call, or nothing for a person or an owner key: the one value every service is told who acts by. */
+    const actingAgent = actingAgentOf(user);
     const actOnAgent = createActOnAgent({
       user,
       self: () => ctx,
@@ -261,6 +268,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
+      ...(actingAgent ? { actingAgent } : {}),
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,
@@ -407,7 +415,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       boot: schedulesBoot,
       owner: user.sub,
       agentBinding: user.agentIds,
-      creator: user.actingAgent === undefined ? "user" : "agent",
+      ...(actingAgent ? { actingAgent } : {}),
       agentExists,
     });
     const invocationsQuery = composeInvocationsQueryForOwner({
@@ -456,11 +464,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       damConnection: () => connections.ensureDamConnection(),
     });
     const securityCheckOn = featureOn("security-check");
-    /* UNIT_BOUNDARY_DESCRIPTION: whether a person is asking for themselves. Only then does a switch give or take away a Schedule: an API key, a key bound to some agents and an editor acting on an owner's Agent may write the flag, and nothing follows from it. */
+    /* UNIT_BOUNDARY_DESCRIPTION: whether a person is asking for themselves. Only then does a switch give or take away a Schedule: an owner key, an Agent key and an editor acting on an owner's Agent may write the flag, and nothing follows from it. */
     const personRequest =
-      user.keyId === undefined &&
-      user.agentIds === "*" &&
-      user.actingEditor === undefined;
+      user.holder.kind === "person" && user.actingEditor === undefined;
     const securityChecks = composeSecurityChecksForOwner({
       db,
       owner: user.sub,
@@ -480,6 +486,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       agentStateCache: boot.agentStateCache,
       agentStore: { authority: config.agentStore },
       surface,
+      ...(actingAgent ? { actingAgent } : {}),
       api,
       namespace: config.namespace,
       owner: user.sub,
@@ -774,11 +781,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
 
     /* UNIT_BOUNDARY_DESCRIPTION: the assistant is on for everyone, so a person's first request gives them one — once, and never again after they delete theirs. It runs behind the replica's guard and is never awaited: a create takes as long as it takes, the person's page is answered without it, and the UI picks the Agent up from the agents live hint. It reads the person's record first, which is one indexed read for anyone who already has it. A request from an API key or from an Agent's own credentials is not a person arriving, so it gives nothing. */
     const provisionAssistant = (): void => {
-      if (
-        user.keyId !== undefined ||
-        user.agentIds !== "*" ||
-        user.actingEditor !== undefined
-      )
+      if (user.holder.kind !== "person" || user.actingEditor !== undefined)
         return;
       provisioning.start(user.sub, async () => {
         await ensureAssistant();
@@ -883,7 +886,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       egressRules,
       webSearch,
       invocationsQuery,
-      environments: environmentsFor(user.sub),
+      environments: environmentsFor(user.sub, actingAgent),
       invocationsControl,
       starterKits,
       kbShares,
