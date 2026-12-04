@@ -1366,6 +1366,19 @@ ingress:
   #     - secretName: platform-tls
   #       hosts: ["app.example.com", "api.example.com", "auth.example.com", "share.example.com", "content.example.com"]
 
+# -- Connection setup
+connections:
+  outbound:
+    # -- Reach an address inside the install's own network when a Connection is
+    # set up: RFC 1918, 100.64.0.0/10, IPv6 unique-local, and cluster Service
+    # names (`*.svc`, `*.svc.cluster.local`, single-label names). Off by
+    # default, so setup reaches only an address the internet routes to; an
+    # install whose Connection names an in-cluster or private service turns it
+    # on. Loopback, link-local and cloud-metadata addresses stay refused either
+    # way. The platform's own Connection is not affected: it is a header
+    # Connection with no MCP endpoint, so setup reads no address for it.
+    allowPrivateTargets: false
+
 # -- API Server
 apiServer:
   # -- CurveBender offered to every user of this install, called with the

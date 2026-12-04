@@ -10,12 +10,16 @@ const PROBE_TIMEOUT_MS = 5000;
 
 export async function probeClusterCa(
   host: string,
-  refuse: (host: string) => Promise<string | null> = refusedTargetReason,
+  refuse: (
+    host: string,
+    deadline: AbortSignal,
+  ) => Promise<string | null> = refusedTargetReason,
 ): Promise<ClusterCaProbe> {
   const parsed = parseClusterEndpoint(host);
   const hostname = parsed.host;
   const port = parsed.port ?? 443;
-  const refused = await refuse(hostname);
+  const deadline = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+  const refused = await refuse(hostname, deadline);
   if (refused !== null)
     return { reachable: false, trusted: false, error: refused };
   return new Promise<ClusterCaProbe>((resolve) => {

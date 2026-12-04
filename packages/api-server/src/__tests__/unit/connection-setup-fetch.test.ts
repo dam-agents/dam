@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: Integration setup talks to the addresses a person and a provider name. The api-server refuses a loopback, link-local or no-host target, and a name it cannot read, before it opens a connection, and it answers a redirect with an error instead of a second request, so the setup reaches the address it names and no other. A private address is reached, because an install may put a service inside its own network.
+// TEST_OVERVIEW: Integration setup talks to the addresses a person and a provider name. By default the api-server refuses a loopback, link-local, no-host, private or cluster address before it opens a connection, and a name it could not read in time, and it answers a redirect with an error instead of a second request, so the setup reaches the address it names and no other. The install's switch allows the private and cluster half for an install whose service sits in its own network.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { probeClusterCa } from "../../modules/connections/infrastructure/cluster-ca-probe.js";
 import {
@@ -6,9 +6,11 @@ import {
   registerOAuthClient,
 } from "../../modules/connections/infrastructure/mcp-discovery.js";
 import { outboundFetch } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  configureOutboundTargets({ allowPrivateTargets: false });
 });
 
 function stubFetch(answer: (url: string, init?: RequestInit) => Response) {
@@ -30,20 +32,33 @@ const ok = () => new Response("{}", { status: 200 });
 const redirect = (location: string) =>
   new Response(null, { status: 307, headers: { location } });
 
-describe("an address integration setup may not reach", () => {
-  // TEST_SCENARIO: the address is the api-server's own loopback, its link-local space, or a range that names no host, so nothing is sent to it.
+describe("an address integration setup may not reach, whatever the install allows", () => {
+  // TEST_SCENARIO: the address is the api-server's own loopback, its link-local space where a cloud serves metadata, or a range that names no host, so nothing is sent to it.
   it.each([
     "http://127.0.0.1:3000/mcp",
     "http://[::1]:3000/mcp",
     "http://[::ffff:169.254.169.254]/latest/meta-data",
     "http://169.254.169.254/latest/meta-data",
     "http://0.0.0.0:8080/mcp",
-  ])("is never fetched: %s", async (url) => {
+  ])("is never fetched with the switch off: %s", async (url) => {
     const { asked } = stubFetch(ok);
 
     await expect(outboundFetch(url)).rejects.toThrow(
       /loopback|link-local|names no host/,
     );
+    expect(asked).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the install allows private targets for its own network, but its own loopback, its link-local space and the metadata address stay out of reach.
+  it.each([
+    "http://127.0.0.1:3000/mcp",
+    "http://169.254.169.254/latest/meta-data",
+    "http://[::1]:3000/mcp",
+  ])("is never fetched with the switch on: %s", async (url) => {
+    configureOutboundTargets({ allowPrivateTargets: true });
+    const { asked } = stubFetch(ok);
+
+    await expect(outboundFetch(url)).rejects.toThrow(/loopback|link-local/);
     expect(asked).toEqual([]);
   });
 
@@ -54,6 +69,19 @@ describe("an address integration setup may not reach", () => {
     await expect(outboundFetch("http://localhost:3000/mcp")).rejects.toThrow(
       /loopback/,
     );
+    expect(asked).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the address carries the provider's user name and password, which a runtime's error would repeat back with the address in it, so nothing is sent and the address is not repeated.
+  it("is never fetched when the address carries a credential", async () => {
+    const { asked } = stubFetch(ok);
+
+    const failure = await outboundFetch(
+      "https://user:secret-pw@203.0.113.9/mcp",
+    ).catch((err: Error) => err);
+
+    expect((failure as Error).message).toContain("credential");
+    expect((failure as Error).message).not.toContain("secret-pw");
     expect(asked).toEqual([]);
   });
 
@@ -92,6 +120,57 @@ describe("an address integration setup may not reach", () => {
       error: expect.stringContaining("loopback"),
     });
   });
+});
+
+describe("a private or cluster address, with the install's switch off", () => {
+  // TEST_SCENARIO: an install connects hosted services, so an address inside its own network is not where setup goes: RFC 1918, shared address space, IPv6 unique-local, and the metadata address some clouds serve there.
+  it.each([
+    "http://10.0.0.5:8080/mcp",
+    "http://172.16.4.4:8080/mcp",
+    "http://192.168.1.10:8080/mcp",
+    "http://100.64.0.7:8080/mcp",
+    "http://[fd00::1]:8080/mcp",
+  ])("is never fetched: %s", async (url) => {
+    const { asked } = stubFetch(ok);
+
+    await expect(outboundFetch(url)).rejects.toThrow(/private network/);
+    expect(asked).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a cluster Service name is answered from inside the cluster, so setup does not read one; a single label is answered by the pod's own search path, which lands on a Service the same way.
+  it.each([
+    "http://api-server.default.svc.cluster.local:4000/api/",
+    "http://api-server.default.svc:4000/api/",
+    "http://valkey:6379/",
+  ])("is never fetched: %s", async (url) => {
+    const { asked } = stubFetch(ok);
+
+    await expect(outboundFetch(url)).rejects.toThrow(/cluster Service name/);
+    expect(asked).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the cluster certificate probe answers the same way for a person typing a private cluster address.
+  it("stops the cluster certificate probe", async () => {
+    expect(await probeClusterCa("10.0.0.5:6443")).toEqual({
+      reachable: false,
+      trusted: false,
+      error: expect.stringContaining("private network"),
+    });
+  });
+});
+
+describe("a private or cluster address, with the install's switch on", () => {
+  // TEST_SCENARIO: the install runs the service a Connection names inside its own network, so the private and cluster half is reachable.
+  it.each(["http://10.0.0.5:8080/mcp", "http://[fd00::1]:8080/mcp"])(
+    "is fetched: %s",
+    async (url) => {
+      configureOutboundTargets({ allowPrivateTargets: true });
+      const { asked } = stubFetch(ok);
+
+      expect((await outboundFetch(url)).status).toBe(200);
+      expect(asked).toEqual([url]);
+    },
+  );
 });
 
 describe("a redirect in integration setup", () => {
@@ -163,13 +242,5 @@ describe("an address integration setup may reach", () => {
 
     expect(res.status).toBe(200);
     expect(asked).toEqual(["https://203.0.113.9/mcp"]);
-  });
-
-  // TEST_SCENARIO: an install may put its service inside its own network, so a private address is fetched.
-  it("includes a private address, which an install may use", async () => {
-    const { asked } = stubFetch(ok);
-
-    expect((await outboundFetch("http://10.0.0.5:8080/mcp")).status).toBe(200);
-    expect(asked).toEqual(["http://10.0.0.5:8080/mcp"]);
   });
 });

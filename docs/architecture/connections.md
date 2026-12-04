@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
@@ -18,7 +18,7 @@ The credential stays on the gateway, so the agent holds only a placeholder.
 
 A premade template, such as GitHub, Anthropic or Figma MCP, ships full defaults: the sign-in flow, hosts, scopes and Contributions.
 A custom template (Custom MCP, Custom OAuth, Custom Header) ships the shape, and the user fills in the service.
-A template may group with others into a **Connection Family**, such as `github`, which the catalog shows as one connect page with several methods.
+A template may group into a **Connection Family**, such as `github`, which the catalog shows as one page with several methods.
 A [starter kit](starter-kits.md) names a family when it accepts any method of a provider.
 A template may also ask for config inputs at connect time, which become extra env Contributions.
 
@@ -27,12 +27,12 @@ A template may also ask for config inputs at connect time, which become extra en
 Every Connection has the same shape: an owner, its template, a name, the inputs, the credential state and the Contributions.
 A Connection made in an Agent's settings is granted to that Agent as it is made.
 The credential takes one of six modes: OAuth, client credentials, GitHub App, header, SigV4 key pair, or none.
-The secret itself sits in a Kubernetes Secret per Connection, mounted on the gateway pod and never in the machine.
+The secret sits in a Kubernetes Secret per Connection, mounted on the gateway pod and never in the machine.
 
 A credential is checked by use before it is stored, where the service allows it.
 Minting modes and storage key pairs fail at once when the secret does not work.
-GitHub tokens, Kubernetes tokens and model provider keys are tried against their service, and the result names the account where the service says it.
-A token that fails its check warns the user, who may still save it.
+GitHub, Kubernetes and model provider tokens are tried against their service, and the result names the account the service reports.
+A token that fails its check warns the user, who may save it.
 The result and its time stay on the Connection, so a broken credential does not read as healthy.
 
 A stored credential can be **rotated in place**.
@@ -42,7 +42,7 @@ An OAuth token the provider rejects marks the Connection **expired**, and it is 
 A Connection that acts as a person records **whose account** it uses, asked from the provider with the Connection's own credential.
 
 A secret can also be typed on a **secret-entry page** instead of into the client that asked for it.
-The client gets a single-use link that expires after a few minutes, and the page runs as the signed-in user who asked.
+The client gets a single-use link that expires in minutes, and the page runs as the user who asked.
 The page shows every host the secret will go to before the user types it.
 An agent can ask for this page through its platform MCP server, as its owner.
 Its request may send the secret only to the hosts its template presets, and the new Connection is granted to that agent.
@@ -117,7 +117,7 @@ A tool the server adds later follows the rule for every other tool.
 A grant that sets no access follows the Connection's **tool mode**: read only, needs approval, or allow all.
 A new grant starts at the stricter of a safe start and that mode.
 The safe start allows the read tools and asks for the rest.
-Setting the mode clears every grant's own access, so all Agents follow the mode again.
+Setting the mode clears each grant's own access, so all Agents follow the mode.
 
 The gateway enforces tool access on the Connection's MCP host ([security-and-credentials](security-and-credentials.md)).
 It reads the request body, finds the tool call, and refuses a blocked tool with an error the agent can read.
@@ -138,6 +138,7 @@ A custom MCP server with no auth has no Secret, so the gateway does not read its
 - Only the Connection's owner sets a grant's tool access, and every change is written to the security log.
 - The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
 - Approve once sends exactly one call.
+- Connection setup reaches a private or cluster address only when `connections.outbound.allowPrivateTargets` is on.
 
 ## Related
 
