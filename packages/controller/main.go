@@ -137,13 +137,13 @@ func main() {
 
 	health := newHealth(postgres)
 	go health.serve(ctx, cfg.HealthPort)
-	if postgres != nil {
-		go every(ctx, 5*time.Second, func() {
-			if postgres.Ping(ctx) == nil {
-				health.markContact()
-			}
-		})
-	}
+	// UNIT_BOUNDARY_DESCRIPTION: the timer is what tells a blip from an outage, because the kubelet samples once every thirty seconds and a store that recovers and breaks again between two probes would otherwise read as one continuous failure.
+	go every(ctx, 5*time.Second, func() {
+		if postgres != nil && postgres.Ping(ctx) == nil {
+			health.markContact()
+		}
+		health.refreshBlocked()
+	})
 
 	// UNIT_BOUNDARY_DESCRIPTION: the lease is renewed through a client of its own, whose rate limiter no backlog of reconciles can hold a renewal behind. Each call on it gives up within half the gap between the renew deadline and the lease's end: a leader that failed to renew still tries to release the lease, with one more call, before its workers stop, and that call must end before another candidate may take the lease.
 	leaseCfg := rest.CopyConfig(restCfg)
@@ -274,7 +274,10 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	if postgres != nil {
 		idleChecker.WithAgentBackend(postgres)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: the install check is synchronous, so the leader does not reach its workers until it answers; the stage holds that wait to the same bound as a first list that never finishes.
+	health.blockedOn("the VM install check")
 	agentReconciler.CheckVMInstall(ctx)
+	health.blockedOn("")
 	go every(ctx, 5*time.Minute, func() { agentReconciler.CheckVMInstall(ctx) })
 	go idleChecker.RunLoop(ctx)
 
@@ -351,7 +354,6 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		})
 		health.blockedOn("the Agent store's first list")
 		waitForStore(ctx, postgres)
-		health.blockedOn("")
 		// UNIT_BOUNDARY_DESCRIPTION: the delete worker starts before the anchor pass, because the pass hands it
 		// UNIT_BOUNDARY_DESCRIPTION: every anchor of a previous incarnation, and waiting for that cleanup is the
 		// UNIT_BOUNDARY_DESCRIPTION: only way a name gets its new anchor. The pass itself runs in the background:
@@ -363,11 +365,13 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			deleteQueue.Add(deletedAgent{name: name})
 		})
 		// UNIT_BOUNDARY_DESCRIPTION: a deletion that happened while no controller ran has its anchor and no row. It goes to the queue before any reconcile works, so the previous incarnation's children cannot be adopted by an Agent of the same name created since.
+		health.blockedOn("the startup anchor sweep")
 		if err := agentReconciler.ReconcileOrphanAnchors(ctx, func(name string) {
 			deleteQueue.Add(deletedAgent{name: name})
 		}); err != nil {
 			slog.Warn("the startup anchor sweep failed", "error", err)
 		}
+		health.blockedOn("")
 	} else {
 		agentInformer.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 			AddFunc: func(obj interface{}, isInInitialList bool) {
@@ -896,10 +900,10 @@ func recordAnchorsWhenReady(ctx context.Context, r *reconciler.AgentReconciler, 
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: leaderBlockedTimeout is how long a leader may stand unable to reconcile before its liveness probe gives up on it. A restart releases the Lease, and the standby takes over from a leader that only looked healthy: a store whose feed is down while it still answers a ping, or a first list or cache sync that never finished. It sits well above a normal start and a resync, so a blip is not a restart.
+// UNIT_BOUNDARY_DESCRIPTION: leaderBlockedTimeout is how long a leader may stand unable to reconcile before its liveness probe gives up on it. A restart releases the Lease, and the standby takes over from a leader that only looked healthy: a store whose feed is down while it still answers a ping, or a startup stage that never finished (the install check, the first list, the anchor sweep, the cache sync). It sits well above a normal start and a resync, so a blip is not a restart.
 const leaderBlockedTimeout = 3 * time.Minute
 
-// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means the store answered a ping within the last thirty seconds: a standby must read ready or a one-replica Deployment's rolling update never replaces the leader. Live means this replica does its work: a leader whose store is unsafe to decide on, or that has waited on its first list or its caches for longer than leaderBlockedTimeout, fails and is restarted, and the standby takes the Lease.
+// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means the store answered a ping within the last thirty seconds, for a leader and a standby alike: a standby must read ready or a one-replica Deployment's rolling update never replaces the leader. Live means this replica does its work, and only a leader is judged by that: one whose store is unsafe to decide on, or that has waited on a startup stage for longer than leaderBlockedTimeout, is restarted and the standby takes the Lease, while a standby is not restarted by an outage both replicas share.
 type healthState struct {
 	storeHealthy func() error
 	lastOK       atomic.Int64
@@ -943,19 +947,24 @@ func (h *healthState) blocked() error {
 	return nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: blockedForSustained is what the liveness probe answers: the leader's reason once it has held it for leaderBlockedTimeout. Recovery clears the clock, so a blip restarts nothing.
-func (h *healthState) blockedForSustained() error {
+// UNIT_BOUNDARY_DESCRIPTION: refreshBlocked records the first instant the leader stood blocked and clears the clock the moment it works again. It runs on the timer as well as in the probe, because a store that recovers and breaks again between two probes is two outages, and only the timer sees the recovery.
+func (h *healthState) refreshBlocked() error {
 	err := h.blocked()
 	if err == nil {
 		h.blockedSince.Store(0)
 		return nil
 	}
-	since := h.blockedSince.Load()
-	if since == 0 {
-		h.blockedSince.Store(time.Now().Unix())
+	h.blockedSince.CompareAndSwap(0, time.Now().Unix())
+	return err
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: blockedForSustained is what the liveness probe answers: the leader's reason once it has held it for leaderBlockedTimeout, and nothing while the clock is shorter or the leader works.
+func (h *healthState) blockedForSustained() error {
+	err := h.refreshBlocked()
+	if err == nil {
 		return nil
 	}
-	if time.Since(time.Unix(since, 0)) < leaderBlockedTimeout {
+	if time.Since(time.Unix(h.blockedSince.Load(), 0)) < leaderBlockedTimeout {
 		return nil
 	}
 	return err
@@ -970,7 +979,7 @@ func (h *healthState) mux() *http.ServeMux {
 			_, _ = fmt.Fprintf(w, "the leader cannot reconcile: %s\n", err)
 			return
 		}
-		if h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
+		if h.leadingSince.Load() != 0 && h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "the Agent store has not answered\n")
 			return

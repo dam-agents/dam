@@ -276,12 +276,14 @@ func TestANameTheCacheDoesNotHoldIsDropped(t *testing.T) {
 	assert.Equal(t, 1, total)
 }
 
-// TEST_SCENARIO: Readiness follows the store's last ping answer, with a thirty-second window, and liveness a
-// TEST_SCENARIO: two-minute one, so a replica that has not listed yet stays out of the ready set and a store that
-// TEST_SCENARIO: stopped answering pings is restarted, while a short outage is not a restart storm. A leader that
-// TEST_SCENARIO: cannot reconcile is held to a longer bound of its own, in TestOnlyALeaderBlockedForLongFailsLiveness.
+// TEST_SCENARIO: Readiness follows the store's last ping answer, with a thirty-second window, for a leader and a
+// TEST_SCENARIO: standby alike, so a replica that has not listed yet stays out of the ready set. Liveness follows a
+// TEST_SCENARIO: two-minute window, and only for a leader: a store outage both replicas share must not restart the
+// TEST_SCENARIO: standby too. A leader that cannot reconcile is held to a longer bound of its own, in
+// TEST_SCENARIO: TestOnlyALeaderBlockedForLongFailsLiveness.
 func TestHealthEndpoints(t *testing.T) {
 	h := &healthState{storeHealthy: func() error { return errors.New("no answer") }}
+	h.lead()
 	h.markContact()
 	request := func(path string) int {
 		recorder := httptest.NewRecorder()
@@ -305,8 +307,20 @@ func TestHealthEndpoints(t *testing.T) {
 	if got := request("/healthz"); got != http.StatusServiceUnavailable {
 		t.Fatalf("a store silent for three minutes is healthy: %d", got)
 	}
-	noStore := &healthState{}
+	standby := &healthState{storeHealthy: func() error { return errors.New("no answer") }}
+	standby.lastOK.Store(time.Now().Add(-5 * time.Minute).Unix())
 	recorder := httptest.NewRecorder()
+	standby.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a standby whose store stopped answering reads ready: %d", recorder.Code)
+	}
+	recorder = httptest.NewRecorder()
+	standby.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("an outage both replicas share restarts the standby before it leads: %d", recorder.Code)
+	}
+	noStore := &healthState{}
+	recorder = httptest.NewRecorder()
 	noStore.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("the custom-resource mode has no store and is unhealthy: %d", recorder.Code)
@@ -361,6 +375,39 @@ func TestOnlyALeaderBlockedForLongFailsLiveness(t *testing.T) {
 	standby.blockedSince.Store(time.Now().Add(-time.Hour).Unix())
 	if got := probe(standby); got.Code != http.StatusOK {
 		t.Fatalf("a standby whose store is failing is restarted before it leads: %d", got.Code)
+	}
+}
+
+// TEST_SCENARIO: The clock starts at zero and is cleared where the leader recovers, not only where the kubelet looks. A store that serves between two probes and is down at each of them is a run of short outages, and the leader must not be restarted for the sum of them.
+func TestARecoveryBetweenProbesResetsTheBlockedClock(t *testing.T) {
+	failing := true
+	h := &healthState{storeHealthy: func() error {
+		if failing {
+			return errors.New("the Agent store's change feed is down")
+		}
+		return nil
+	}}
+	h.markContact()
+	h.lead()
+	probe := func() int {
+		recorder := httptest.NewRecorder()
+		h.mux().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		return recorder.Code
+	}
+	if got := probe(); got != http.StatusOK {
+		t.Fatalf("a leader blocked for no time is restarting: %d", got)
+	}
+	if h.blockedSince.Load() == 0 {
+		t.Fatal("the first failing probe did not start the clock")
+	}
+	failing = false
+	h.refreshBlocked()
+	failing = true
+	if since := h.blockedSince.Load(); since != 0 {
+		t.Fatalf("a recovery between probes did not reset the clock: %d", since)
+	}
+	if got := probe(); got != http.StatusOK {
+		t.Fatalf("a leader whose outages were short and separate is restarting: %d", got)
 	}
 }
 
