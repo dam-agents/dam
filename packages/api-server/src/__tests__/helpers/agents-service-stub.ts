@@ -83,7 +83,6 @@ export function stubAgentsService(
     listChannelsByAgent: async () => [],
     deleteChannelByType: async () => {},
     deleteSlackChannelByAgent: async () => false,
-    deleteChannelsByAgentIds: async () => {},
     unitOfWork: unused(),
     channelsTxRepo: unused(),
     resolveSlackWorkspace: async () => ({ kind: "unknown" }),
