@@ -13,6 +13,7 @@ It is a host directory that the install's runners on the node share, so the same
 The cache has exactly one writer, a per-node **image cache service**.
 Runners mount the directory read-only and ask the service, over a socket inside it, for each image a machine boots.
 On a miss the service fetches and unpacks the image with the pull secrets the runner forwards for that machine.
+The pull Secret an Agent names is used at the Agent's place only when it carries the Agent's owner label, or none, which marks the install's own.
 It answers with the tree and what the image says to run.
 A runner that could write the shared directory would let an escaped guest rewrite a tree another owner's machines boot.
 

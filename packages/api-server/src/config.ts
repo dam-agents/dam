@@ -15,7 +15,7 @@ import {
 import { DEFAULT_DB_POOL_MAX } from "db";
 import { z } from "zod";
 import { getLogger } from "./core/logger.js";
-import { durationToMinutesStrict } from "./duration.js";
+import { durationToMinutesStrict, goDurationMsStrict } from "./duration.js";
 
 const DEFAULT_DELIVERY_CONCURRENCY = 256;
 const DEFAULT_WEB_SEARCH_PRICE_DOLLARS = 0.008;
@@ -289,10 +289,14 @@ const configSchema = z.object({
   extAuthzPort: z.coerce.number().default(4002),
   databaseUrl: z.string(),
   databaseCaCertPath: z.string().optional(),
+  /* UNIT_BOUNDARY_DESCRIPTION: the most connections the api-server's pool opens. Two at least, because a lock is a transaction of its own and the work inside it reads the pool: a pool of one would wait on itself. */
   databasePoolMax: z.coerce
     .number()
     .int()
-    .positive()
+    .min(
+      2,
+      "DATABASE_POOL_MAX must be 2 or more: a lock is a transaction, and the reads inside it need a connection of their own.",
+    )
     .default(DEFAULT_DB_POOL_MAX),
   runtimeDeliveryConcurrency: z.coerce
     .number()
@@ -317,7 +321,6 @@ const configSchema = z.object({
   slackTokenRotation: z.coerce.boolean().default(false),
   slackAppTokenRotation: z.coerce.boolean().default(false),
   telegramBotToken: z.string().nullable().default(null),
-  imgbbApiKey: z.string().nullable().default(null),
   webSearchApiKey: z
     .string()
     .nullable()
@@ -351,6 +354,7 @@ const configSchema = z.object({
   agentHome: z.string().default("/home/agent"),
   agentWorkDir: z.string().default("/home/agent/work"),
   agentIdleTimeoutMinutes: z.number().int().min(0),
+  agentIdleTimeoutMs: z.number().int().min(0),
   outageAlertDelayMinutes: z.number().int().min(0),
   agentDefaultCpuLimit: positiveQuantitySchema.default("1"),
   agentDefaultMemoryLimit: positiveQuantitySchema.default("1Gi"),
@@ -513,6 +517,7 @@ function recommendedClientCliVersion(appVersion: string): string | undefined {
 
 export function loadConfig(): Config {
   const appVersion = process.env.PLATFORM_APP_VERSION ?? "0.0.0";
+  const agentIdleTimeout = process.env.AGENT_IDLE_TIMEOUT ?? "5m";
   return validatedConfigSchema.parse({
     appVersion,
     namespace: process.env.NAMESPACE,
@@ -554,7 +559,6 @@ export function loadConfig(): Config {
     slackTokenRotation: process.env.SLACK_TOKEN_ROTATION,
     slackAppTokenRotation: process.env.SLACK_APP_TOKEN_ROTATION,
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,
-    imgbbApiKey: process.env.IMGBB_API_KEY,
     webSearchApiKey: process.env.WEB_SEARCH_API_KEY,
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME,
     e2eEnabled: process.env.E2E_ENABLED,
@@ -587,9 +591,8 @@ export function loadConfig(): Config {
     keycloakOperatorRole: process.env.KEYCLOAK_OPERATOR_ROLE,
     agentHome: process.env.AGENT_HOME,
     agentWorkDir: process.env.AGENT_WORK_DIR,
-    agentIdleTimeoutMinutes: durationToMinutesStrict(
-      process.env.AGENT_IDLE_TIMEOUT ?? "5m",
-    ),
+    agentIdleTimeoutMinutes: durationToMinutesStrict(agentIdleTimeout),
+    agentIdleTimeoutMs: goDurationMsStrict(agentIdleTimeout),
     outageAlertDelayMinutes: durationToMinutesStrict(
       process.env.OUTAGE_ALERT_DELAY ?? "15m",
     ),

@@ -634,6 +634,8 @@ func (r *AgentReconciler) applyRunnerDeployment(ctx context.Context, owner strin
 		podLabels[k] = v
 	}
 	replicas := int32(1)
+	// UNIT_BOUNDARY_DESCRIPTION: every wake of a runner writes the pod template with a new start marker, so each wake is a rollout, and the default history keeps ten ReplicaSets per owner for as long as it wakes. None of them is ever read back: a roll decides from the stored template and its hash, not from an older ReplicaSet, so the runner keeps none of them. The Recreate strategy still stops the old pod before the new one starts.
+	revisionHistoryLimit := int32(0)
 	var resources corev1.ResourceRequirements
 	if spec.Resources != nil {
 		resources = *spec.Resources.DeepCopy()
@@ -751,9 +753,10 @@ func (r *AgentReconciler) applyRunnerDeployment(ctx context.Context, owner strin
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels, OwnerReferences: refs},
 		Spec: appsv1.DeploymentSpec{
-			Replicas: &replicas,
-			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
-			Selector: &metav1.LabelSelector{MatchLabels: vmRunnerSelector(owner)},
+			Replicas:             &replicas,
+			RevisionHistoryLimit: &revisionHistoryLimit,
+			Strategy:             appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
+			Selector:             &metav1.LabelSelector{MatchLabels: vmRunnerSelector(owner)},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: podLabels},
 				Spec: corev1.PodSpec{
@@ -889,6 +892,7 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 		slog.Warn("removing a VM runner: deployment", "owner", owner, "error", err)
 		return false
 	}
+	r.forgetRunnerHandoffUnstaged(name)
 	for _, del := range []func() error{
 		func() error {
 			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, r.runnerTLSName(owner), opts)

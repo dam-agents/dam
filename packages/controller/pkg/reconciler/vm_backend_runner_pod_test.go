@@ -57,6 +57,19 @@ func TestTheRunnerPodRunsInAUserNamespace(t *testing.T) {
 	assert.False(t, *dep.Spec.Template.Spec.HostUsers)
 }
 
+// TEST_SCENARIO: every wake of a runner writes a new start marker into its pod template, so each wake is a rollout, and the default history would keep ten ReplicaSets per owner for as long as it wakes. Nothing reads them back — a roll decides from the stored template and its hash — so the runner keeps none of them.
+func TestTheRunnerKeepsNoOldReplicaSets(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+
+	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, dep.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *dep.Spec.RevisionHistoryLimit)
+}
+
 // TEST_SCENARIO: an owner's runner cannot be placed — no node advertises the KVM devices, or a namespace-wide node selector excludes the ones that do. The Deployment only ever says zero ready replicas, so without the pod's own account the agent reads "still starting" forever and nobody learns why.
 func TestAnUnschedulableRunnerSaysWhyOnTheAgent(t *testing.T) {
 	agent := vmAgentCR()

@@ -642,6 +642,20 @@ const streamingRefusedBody = "This request was refused by the egress gateway, no
 	"The gateway re-signs requests to this storage account with the account's own keys, and it cannot re-sign a streaming (aws-chunked) upload: the signature must cover a plain body.\n" +
 	"Set request_checksum_calculation = when_required in the client's AWS profile (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in its environment) and retry.\n"
 
+const copySourceHeader = "x-amz-copy-source"
+
+// UNIT_BOUNDARY_DESCRIPTION: a bucket limit covers the path a signed request names, which for a server-side copy is the destination alone. The source sits in a header, outside every egress rule and every scope this signer carries, so a Connection limited to one bucket refuses the copy rather than read a bucket it does not cover.
+func copyRefusedBody(c envoyHostChain, signer envoySigner) string {
+	if signer.HostWide() {
+		return ""
+	}
+	return fmt.Sprintf(
+		"This request was refused by the egress gateway, not by the storage service.\n"+
+			"The storage connection %s is limited to %s on %s, and a copy names its source bucket in a header the limit does not cover, so the gateway did not sign this copy with the connection's keys.\n"+
+			"Download the object through a profile whose connection covers it, and upload it through one that covers the destination.\n",
+		signer.ConnectionID, strings.Join(signer.PathPatterns, ", "), c.Host)
+}
+
 func outOfScopeRefusedBody(c envoyHostChain, signer envoySigner) string {
 	if signer.HostWide() {
 		return ""
@@ -683,6 +697,8 @@ func luaSigningGuardParams(c envoyHostChain, signer envoySigner) string {
 	}
 	return "local PATTERNS = " + luaStringList(patterns) + "\n" +
 		"local SCOPE_BODY = " + strconv.Quote(outOfScopeRefusedBody(c, signer)) + "\n" +
+		"local COPY_SOURCE = " + strconv.Quote(copySourceHeader) + "\n" +
+		"local COPY_BODY = " + strconv.Quote(copyRefusedBody(c, signer)) + "\n" +
 		"local ADDRESSED_PATH = " + strconv.Quote(luaAddressedPathPattern()) + "\n" +
 		"local PREFIX = " + strconv.Quote(streamingPayloadPrefix) + "\n" +
 		"local BODY = " + strconv.Quote(streamingRefusedBody) + "\n"
@@ -703,6 +719,10 @@ function envoy_on_request(rh)
   local h = rh:headers()
   if not path_in_scope(h:get(":path") or "/") then
     rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, SCOPE_BODY)
+    return
+  end
+  if COPY_BODY ~= "" and h:get(COPY_SOURCE) ~= nil then
+    rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, COPY_BODY)
     return
   end
   local sha = h:get("x-amz-content-sha256")

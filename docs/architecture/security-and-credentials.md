@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -35,7 +35,6 @@ Each hop has its own gate:
 - **A pod-level deny policy** on the api-server closes a direct bypass of the waypoint.
 - **api-server to the internet** goes out directly, through no gateway.
   It refreshes OAuth tokens, checks provider keys, calls Slack and Telegram, lists MCP tools, runs [platform web searches](web-search-control.md#platform-search) and reads public GitHub data.
-  With `imgbbApiKey` set, it uploads agent avatars to ImgBB, where Slack fetches them.
 
 Workspace contents are outside the trust boundary ([persistence](persistence.md#security)).
 

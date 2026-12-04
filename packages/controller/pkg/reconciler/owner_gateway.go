@@ -149,11 +149,13 @@ func buildOwnerGatewayDeployment(owner string, cfg *config.Config, ownerRefs []m
 	falseVal := false
 	grace := ownerGatewayTerminationGrace
 	one := int32(1)
+	revisionHistoryLimit := int32(0)
 	surge, unavailable := intstr.FromInt(1), intstr.FromInt(0)
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cfg.Namespace, Labels: labels, OwnerReferences: ownerRefs},
 		Spec: appsv1.DeploymentSpec{
-			Replicas: &one,
+			Replicas:             &one,
+			RevisionHistoryLimit: &revisionHistoryLimit,
 			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{
 				"app.kubernetes.io/component": ownerGatewayComponent,
 				envoyOwnerLabel:               owner,
@@ -613,7 +615,16 @@ func (r *AgentReconciler) applyOwnerGatewayDeployment(ctx context.Context, desir
 			return err
 		}
 		if existing.Annotations[annStatefulSetTemplate] == hash {
-			return r.settleOwnerGatewayRoll(ctx, existing)
+			adopted := adoptRevisionHistoryLimit(existing, desired.Spec.RevisionHistoryLimit)
+			settled := existing.Annotations[annRunnerRolledAt] != "" && runnerPodRolledOut(existing)
+			if settled {
+				delete(existing.Annotations, annRunnerRolledAt)
+			}
+			if !settled && !adopted {
+				return nil
+			}
+			_, err = cli.Update(ctx, existing, metav1.UpdateOptions{})
+			return err
 		}
 		r.runnerRollMu.Lock()
 		defer r.runnerRollMu.Unlock()
@@ -632,6 +643,7 @@ func (r *AgentReconciler) applyOwnerGatewayDeployment(ctx context.Context, desir
 		existing.Spec.Template = desired.Spec.Template
 		existing.Spec.Strategy = desired.Spec.Strategy
 		existing.Spec.Replicas = desired.Spec.Replicas
+		existing.Spec.RevisionHistoryLimit = desired.Spec.RevisionHistoryLimit
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, annStatefulSetTemplate, hash)
 		_, err = cli.Update(ctx, existing, metav1.UpdateOptions{})
 		return err
@@ -649,15 +661,6 @@ func (r *AgentReconciler) ownerGatewaysMidRoll(ctx context.Context) (rolling []s
 		}
 	}
 	return rolling, len(list.Items), nil
-}
-
-func (r *AgentReconciler) settleOwnerGatewayRoll(ctx context.Context, dep *appsv1.Deployment) error {
-	if dep.Annotations[annRunnerRolledAt] == "" || !runnerPodRolledOut(dep) {
-		return nil
-	}
-	delete(dep.Annotations, annRunnerRolledAt)
-	_, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, dep, metav1.UpdateOptions{})
-	return err
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner gateway pod that cannot serve — crash-looping, out of memory, an image that does not pull — is the reason every agent of the owner has no gateway, so each agent's GatewayPodReady carries that pod's own account, the warning the UI already shows for a failed gateway pod.

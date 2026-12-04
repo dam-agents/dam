@@ -179,6 +179,78 @@ func TestIdleChecker_HibernatesASilentAgentWhoseMachineDoesNotReadReady(t *testi
 	assert.Equal(t, int32(0), *gotSS.Spec.Replicas, "a silent machine that does not read ready hibernates without a probe answer")
 }
 
+// TEST_SCENARIO: A boot that outlasts its hold reads not ready in the fleet the sweep read, and the guest answers no probe while it boots, so the sweep takes the silence as its state; the boot then turns ready while the sweep is on its way to the halt, which restarts the idle clock. The sweep must read the Agent again under the owner's lock before it stops the machine, and a machine the runner's prober now reports ready keeps it up.
+func TestIdleChecker_ABootThatTurnsReadyDuringTheSweepKeepsItsMachineAwake(t *testing.T) {
+	ctx := context.Background()
+	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	agent := idleAgentCR("booting-agent", staleTime, nil)
+	agent.Status.Conditions = []metav1.Condition{
+		idleReadyCondition(false, vmrunner.ReasonNotReady, time.Hour),
+		idleSessionCondition(false, "PodsNotReady", time.Hour),
+	}
+	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("booting-agent", 1))
+	checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
+		live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		booting := &apiv1.Agent{}
+		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, booting))
+		booting.Status.Conditions = []metav1.Condition{
+			idleReadyCondition(true, "PodReady", 0),
+			idleSessionCondition(false, "PodsNotReady", time.Hour),
+		}
+		raw, err := agentToUnstructured(booting)
+		require.NoError(t, err)
+		_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, raw, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		return false, false
+	}
+
+	checker.check(ctx)
+
+	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "booting-agent", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "a boot that turned ready while the sweep was checking it keeps its machine")
+}
+
+// TEST_SCENARIO: A pair reads at zero with its hibernation not yet published, so the sweep's own reading would switch the boot hold off. A wake brings the pair back up while the sweep is on other agents, the machine starts copying a disk, the guest answers no probe, and the activity stamp the wake wrote is past the idle timeout again by the time the sweep reaches it. The pair state must be read again under the lock, and a gateway that came up keeps the disk copy.
+func TestIdleChecker_AGatewayThatWakesDuringTheSweepKeepsItsDiskCopy(t *testing.T) {
+	ctx := context.Background()
+	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	agent := idleAgentCR("waking-pair", staleTime, nil)
+	agent.Status.Conditions = []metav1.Condition{
+		idleReadyCondition(false, vmrunner.ReasonNotReady, time.Hour),
+		idleSessionCondition(false, "PodsNotReady", time.Hour),
+	}
+	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("waking-pair", 0))
+	checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
+		up := int32(1)
+		ss, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "waking-pair", metav1.GetOptions{})
+		require.NoError(t, err)
+		ss.Spec.Replicas = &up
+		_, err = client.AppsV1().StatefulSets("test-agents").Update(ctx, ss, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		woken := &apiv1.Agent{}
+		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, woken))
+		woken.Status.Conditions = []metav1.Condition{
+			idleReadyCondition(false, vmrunner.ReasonCopyingDisk, time.Minute),
+			idleSessionCondition(false, "PodsNotReady", time.Minute),
+		}
+		raw, err := agentToUnstructured(woken)
+		require.NoError(t, err)
+		_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, raw, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		return false, false
+	}
+
+	checker.check(ctx)
+
+	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "waking-pair", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "a pair that woke while the sweep was checking it keeps its disk copy")
+}
+
 // TEST_SCENARIO: An answer of idle is the runtime agreeing that the agent is quiet, so it needs no second sweep to believe it: the probe's only job is to catch work the activity stamp cannot see, and a machine that says it is idle is that work being over.
 func TestIdleChecker_HibernatesAnAgentThatAnsweredIdleAtOnce(t *testing.T) {
 	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
@@ -466,6 +538,45 @@ func TestIdleChecker_RollStartingDuringTheSweepKeepsItsMachineAwake(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), *ss.Spec.Replicas, "a machine a roll started waiting on is not scaled down")
 	assert.True(t, nodes[testOwner].spec("my-agent").Running, "a machine a roll started waiting on is not halted")
+}
+
+// TEST_SCENARIO: A wake or a Session can land while the sweep is checking an earlier Agent, after it read the fleet and while its probe still answers idle. The sweep must read the Agent again under the owner's lock, where a roll start cannot overtake it either, and leave up one its activity signals now hold awake; one still quiet is hibernated as before.
+func TestIdleChecker_ActivityLandingDuringTheSweepKeepsItsMachineAwake(t *testing.T) {
+	ctx := context.Background()
+	stale := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	cases := []struct {
+		name string
+		wake map[string]string
+		down int32
+	}{
+		{"a wake bumps the activity stamp", map[string]string{annLastActivity: time.Now().UTC().Format(time.RFC3339)}, 1},
+		{"a session opens", map[string]string{annActiveSession: "true"}, 1},
+		{"nothing changes", nil, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := idleAgentCR("waking-agent", stale, nil)
+			checker, client := newIdleChecker(t, time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("waking-agent", 1))
+			checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
+				live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+				require.NoError(t, err)
+				annotations := live.GetAnnotations()
+				for k, v := range tc.wake {
+					annotations[k] = v
+				}
+				live.SetAnnotations(annotations)
+				_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, live, metav1.UpdateOptions{})
+				require.NoError(t, err)
+				return true, true
+			}
+
+			checker.check(ctx)
+
+			ss, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "waking-agent", metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.down, *ss.Spec.Replicas, "only an agent still quiet when the sweep stops it is scaled down")
+		})
+	}
 }
 
 // TEST_SCENARIO: The pin read and the halt must be one decision, taken under the owner's lock, the one a runner roll start takes. A pin read before the probe, or a halt taken outside that lock, lets a roll begin in between and wait on a machine the sweep then stops. This asserts the lock is held at the moment of the halt, which is what closes that window.

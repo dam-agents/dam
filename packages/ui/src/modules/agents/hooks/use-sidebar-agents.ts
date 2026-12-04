@@ -14,7 +14,7 @@ function useShownAgentId() {
   return useStore((s) => (s.view === "chat" ? s.selectedAgent : null));
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent is out of the way: the sidebar leaves it out, and Home lists it under Disabled, where it is enabled again. */
+/* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent of the person's own is out of the way: the sidebar leaves it out, and Home lists it under Disabled, where it is enabled again. */
 const enabled = (agent: AgentView) => !agent.disabled;
 
 export function useSidebarAgents() {
@@ -48,7 +48,9 @@ export function useSidebarAgents() {
  * UNIT_BOUNDARY_DESCRIPTION: The Agents shared with this person, for the
  * sidebar's Shared with me section. Sorted by name: the owner's manual order
  * belongs to the owner, and an editor does not reorder them. They open to
- * their agent view, the same way the person's own agents do.
+ * their agent view, the same way the person's own agents do. A disabled one
+ * stays listed, since Home lists only the person's own Agents: without its
+ * row, an editor could not tell a disabled Agent from one taken away.
  */
 export function useSidebarSharedAgents() {
   const shared = useSharedAgents();
@@ -56,9 +58,7 @@ export function useSidebarSharedAgents() {
   const sidebarAgent = useStore((s) => s.sidebarAgent);
   return useMemo(
     () => ({
-      shared: shared
-        .filter(enabled)
-        .sort((a, b) => a.name.localeCompare(b.name)),
+      shared: [...shared].sort((a, b) => a.name.localeCompare(b.name)),
       openAgentId,
       sidebarAgent,
     }),

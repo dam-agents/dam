@@ -47,6 +47,36 @@ const rowsOf = (patch: Partial<KubeObject>): AgentRows => {
   return mapping.rows;
 };
 
+const agentRows = (
+  id: string,
+  owner: string,
+  patch: { image?: string; activity?: string; signalsVersion?: number } = {},
+): AgentRows => {
+  const rows = rowsOf({
+    metadata: {
+      name: id,
+      uid: "0f8fad5b-d9cb-469f-a165-70867728950e",
+      generation: 1,
+      creationTimestamp: "2026-10-01T08:00:00Z",
+      labels: { "agent-platform.ai/owner": owner },
+      annotations: {
+        "agent-platform.ai/last-activity":
+          patch.activity ?? "2026-10-24T10:00:00.000Z",
+      },
+    } as unknown as KubeObject["metadata"],
+    spec: {
+      image: patch.image ?? "agent:1",
+      name: id,
+      resources: { limits: { cpu: "1500m", memory: "6Gi" } },
+      backend: { type: "vm" },
+    },
+  });
+  return {
+    ...rows,
+    signals: { ...rows.signals, version: patch.signalsVersion ?? 1 },
+  };
+};
+
 const world = async () => {
   let fleet: AgentRows[] = [rowsOf({})];
   const observed: Array<{ kind: string; id: string | undefined }> = [];
@@ -145,5 +175,71 @@ describe("the row-backed Agent cache", () => {
     await cache.awaitObserved("agent-abc", "12");
     await cache.get("agent-abc");
     expect(observed).toEqual([{ kind: "add", id: "agent-abc" }]);
+  });
+
+  // TEST_SCENARIO: An activity bump is a write of its own: it moves the last-activity annotation and the signals version, and the cache must install both. What might notice is every open tab, and a hint for it would wake them onto a refetch of a list that shows nothing different — the custom resource's watch publishes nothing for such a change, so the relist must answer the same way.
+  it("publishes no hint for an activity-only change a relist finds", async () => {
+    const { cache, observed, setFleet } = await world();
+    setFleet([agentRows("agent-abc", "sub-1", { signalsVersion: 4 })]);
+    await cache.snapshot();
+    setFleet([
+      agentRows("agent-abc", "sub-1", {
+        activity: "2026-10-24T11:00:00.000Z",
+        signalsVersion: 5,
+      }),
+    ]);
+    await cache.snapshot();
+    expect(cache.peekCached("agent-abc")).toMatchObject({
+      metadata: {
+        annotations: {
+          "agent-platform.ai/last-activity": "2026-10-24T11:00:00.000Z",
+        },
+      },
+      status: { signalVersion: 5 },
+    });
+    expect(observed).toEqual([{ kind: "add", id: "agent-abc" }]);
+  });
+
+  // TEST_SCENARIO: The same bump read by the targeted path, which is how a reader reaches an Agent it was told about: it must install the new values and announce nothing, or every poll of a working Agent wakes its owner's tabs.
+  it("publishes no hint for an activity-only change a targeted read finds", async () => {
+    const { cache, observed, setFleet } = await world();
+    setFleet([agentRows("agent-abc", "sub-1", { signalsVersion: 4 })]);
+    await cache.snapshot();
+    setFleet([
+      agentRows("agent-abc", "sub-1", {
+        activity: "2026-10-24T11:00:00.000Z",
+        signalsVersion: 5,
+      }),
+    ]);
+    cache.invalidate("agent-abc");
+    await cache.get("agent-abc");
+    expect(cache.peekCached("agent-abc")).toMatchObject({
+      metadata: {
+        annotations: {
+          "agent-platform.ai/last-activity": "2026-10-24T11:00:00.000Z",
+        },
+      },
+      status: { signalVersion: 5 },
+    });
+    expect(observed).toEqual([{ kind: "add", id: "agent-abc" }]);
+  });
+
+  // TEST_SCENARIO: An activity bump rides along with the writes that matter — a pin, an image, a stop request — and each of those still changes what a browser shows. The suppression must be about the activity alone, so such a change is announced exactly once.
+  it("publishes one hint for an activity bump that changed something else", async () => {
+    const { cache, observed, setFleet } = await world();
+    setFleet([agentRows("agent-abc", "sub-1", { signalsVersion: 4 })]);
+    await cache.snapshot();
+    setFleet([
+      agentRows("agent-abc", "sub-1", {
+        activity: "2026-10-24T11:00:00.000Z",
+        signalsVersion: 5,
+        image: "agent:2",
+      }),
+    ]);
+    await cache.snapshot();
+    expect(observed).toEqual([
+      { kind: "add", id: "agent-abc" },
+      { kind: "update", id: "agent-abc" },
+    ]);
   });
 });
