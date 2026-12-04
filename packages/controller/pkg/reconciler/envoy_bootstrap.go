@@ -421,6 +421,14 @@ func buildInternalListener(p bootstrapParams) ev {
 	return out
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the Host names a chain answers to. The agent writes the Host header, but the chain and its credential are chosen by the TLS server name, so a chain that carries a credential answers only the name that selected it, with or without a port: any other Host reaches no route, rather than being judged under that host's rules and forwarded with this one's credential. A chain that adds nothing keeps the catch-all, since its upstream is the name the request carries.
+func chainDomains(c envoyHostChain) []any {
+	if !c.Credentialed() {
+		return []any{"*"}
+	}
+	return []any{c.Host, c.Host + ":*"}
+}
+
 func buildTerminatingChain(p bootstrapParams, c envoyHostChain) ev {
 	commonTLS := leafTLSContext(p)
 	if c.HTTP2 {
@@ -436,7 +444,7 @@ func buildTerminatingChain(p bootstrapParams, c envoyHostChain) ev {
 			"virtual_hosts": []any{
 				ev{
 					"name":                      "default",
-					"domains":                   []any{"*"},
+					"domains":                   chainDomains(c),
 					"routes":                    buildChainForwardRoutes(c),
 					"request_headers_to_remove": chainHeadersToRemoveFor(p, c),
 				},
