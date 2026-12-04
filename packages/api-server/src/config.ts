@@ -315,7 +315,7 @@ const configSchema = z.object({
   slackClientId: z.string().nullable().default(null),
   slackClientSecret: z.string().nullable().default(null),
   // UNIT_BOUNDARY_DESCRIPTION: the install's switch for the addresses inside its own network, which Connection setup reaches only when it is on. Off by default: an install that runs the service a Connection names sets it, and any other install keeps setup on the internet.
-  connectionsOutboundAllowPrivateTargets: z.coerce.boolean().default(false),
+  connectionsOutboundAllowPrivateTargets: z.stringbool().default(false),
   slackTokenRotation: z.coerce.boolean().default(false),
   slackAppTokenRotation: z.coerce.boolean().default(false),
   telegramBotToken: z.string().nullable().default(null),

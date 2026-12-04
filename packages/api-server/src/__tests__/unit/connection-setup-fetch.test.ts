@@ -7,6 +7,8 @@ import {
 } from "../../modules/connections/infrastructure/mcp-discovery.js";
 import { outboundFetch } from "../../modules/connections/infrastructure/outbound-fetch.js";
 import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
+import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
+import { createMemoryTtlStore } from "../../core/ttl-store.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -29,6 +31,8 @@ function stubFetch(answer: (url: string, init?: RequestInit) => Response) {
 }
 
 const ok = () => new Response("{}", { status: 200 });
+const engine = () =>
+  createOAuthEngine({ pendingStore: createMemoryTtlStore(600_000) });
 const redirect = (location: string) =>
   new Response(null, { status: 307, headers: { location } });
 
@@ -140,6 +144,7 @@ describe("a private or cluster address, with the install's switch off", () => {
   // TEST_SCENARIO: a cluster Service name is answered from inside the cluster, so setup does not read one; a single label is answered by the pod's own search path, which lands on a Service the same way.
   it.each([
     "http://api-server.default.svc.cluster.local:4000/api/",
+    "http://api-server.default.svc.cluster.local.:4000/api/",
     "http://api-server.default.svc:4000/api/",
     "http://valkey:6379/",
   ])("is never fetched: %s", async (url) => {
@@ -199,6 +204,49 @@ describe("a redirect in integration setup", () => {
       }),
     ).rejects.toThrow(/redirect/);
     expect(asked).toEqual(["https://203.0.113.10/register"]);
+  });
+});
+
+describe("a token request that Connection creation makes", () => {
+  // TEST_SCENARIO: the token endpoint is discovered or typed during creation, and the request carries the client secret; a redirect is refused and the address it names is never called.
+  it("is answered with an error on a redirect, not with a second request", async () => {
+    const { asked } = stubFetch(() => redirect("https://203.0.113.11/token"));
+
+    const failure = await engine()
+      .clientCredentials({
+        provider: {
+          id: "conn-1",
+          authorizationUrl: "https://203.0.113.10/authorize",
+          tokenEndpoint: "https://203.0.113.10/token",
+          clientId: "c",
+          clientSecret: "shh",
+          scopes: [],
+        },
+        audience: "https://203.0.113.10/mcp",
+      })
+      .catch((err: Error) => err);
+
+    expect((failure as Error).message).toContain("redirect");
+    expect(asked).toEqual(["https://203.0.113.10/token"]);
+  });
+
+  // TEST_SCENARIO: the token endpoint is the metadata address, so the client secret is not sent to it.
+  it("is not sent to a refused address", async () => {
+    const { asked } = stubFetch(ok);
+
+    await expect(
+      engine().clientCredentials({
+        provider: {
+          id: "conn-1",
+          tokenEndpoint: "http://169.254.169.254/token",
+          clientId: "c",
+          clientSecret: "shh",
+          scopes: [],
+        },
+        audience: "https://203.0.113.10/mcp",
+      }),
+    ).rejects.toThrow(/link-local/);
+    expect(asked).toEqual([]);
   });
 });
 

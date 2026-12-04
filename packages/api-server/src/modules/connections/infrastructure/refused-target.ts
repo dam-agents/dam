@@ -77,7 +77,7 @@ export async function refusedTargetReason(
   host: string,
   deadline?: AbortSignal,
 ): Promise<string | null> {
-  const bare = host.replace(/^\[|\]$/g, "");
+  const bare = host.replace(/^\[|\]$/g, "").replace(/\.$/, "");
   const family = isIP(bare);
   if (family !== 0) return addressReason(bare, family === 4 ? "ipv4" : "ipv6");
   if (bare === "localhost" || bare.endsWith(".localhost"))
