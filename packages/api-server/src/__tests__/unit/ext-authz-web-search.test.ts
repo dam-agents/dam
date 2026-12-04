@@ -368,6 +368,30 @@ describe("web search control at the gate", () => {
     expect(w.repo.inserts).toBe(2);
   });
 
+  // TEST_SCENARIO: two identical searches wait on one approval, and the owner allows one. The answer sends the search that used it up, and the other is refused as a failed search whose text says why, so one press runs one search.
+  it("sends only the search that an allow once released", async () => {
+    const w = world();
+    const first = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    const second = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    expect(w.repo.inserts).toBe(1);
+
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    const decisions = await Promise.all([first, second]);
+    expect(decisions.filter((decision) => decision === "allow")).toHaveLength(
+      1,
+    );
+    const refused = decisions.find((decision) => decision !== "allow");
+    expect(refused).toMatchObject({ verdict: "refuse", basis: "web-search" });
+    expect(refusedText(refused)).toContain(
+      "Another search that waited on the same approval ran with the owner's answer",
+    );
+  });
+
   // TEST_SCENARIO: two long searches whose first thousand characters match are two searches: each files its own approval, and each approval shows the shortened query.
   it("files long searches that share a prefix apart", async () => {
     const w = world();
