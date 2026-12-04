@@ -7,7 +7,10 @@ import {
 } from "api-server-api";
 
 import type { ApiVariables } from "../../core/http-context.js";
-import type { TelemetryReader } from "./services/telemetry-service.js";
+import type {
+  TelemetryExport,
+  TelemetryReader,
+} from "./services/telemetry-service.js";
 import {
   scopeOwnedAgentIds,
   TELEMETRY_DISABLED_REASON,
@@ -44,6 +47,55 @@ function ndjson(rows: readonly unknown[]): string {
   return rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
 }
 
+const encoder = new TextEncoder();
+
+function ndjsonStream(
+  rows: AsyncIterable<unknown>,
+  stop: AbortController,
+): ReadableStream<Uint8Array> {
+  const row = rows[Symbol.asyncIterator]();
+  let wrote = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const next = await row.next();
+        if (next.done) {
+          if (!wrote) controller.enqueue(encoder.encode("\n"));
+          controller.close();
+          return;
+        }
+        wrote = true;
+        controller.enqueue(encoder.encode(JSON.stringify(next.value) + "\n"));
+      },
+      cancel() {
+        stop.abort();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+async function* withFirst(
+  first: IteratorResult<unknown>,
+  rest: AsyncIterable<unknown>,
+): AsyncGenerator<unknown> {
+  if (first.done) return;
+  yield first.value;
+  yield* rest;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the export route answers with the rows the store
+ * holds as they arrive, so the api-server never assembles the whole export in
+ * memory: the body stream pulls one record at a time, and only into a read the
+ * client is waiting on, so a store that fails halfway breaks the download rather
+ * than ending the file quietly. A client that hangs up cancels the query
+ * instead of draining it. The first record is read before the response starts,
+ * which is how a store that cannot answer becomes a JSON error rather than a
+ * body that fails halfway, and how a capped export says so in a header. A HEAD
+ * asks only for those headers, so the query it opened is closed with the rest
+ * of its rows unread.
+ */
 export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
   const routes = new Hono<AppEnv>();
 
@@ -108,18 +160,36 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
       ...(query.sessionId === undefined ? {} : { sessionId: query.sessionId }),
     };
 
-    let rows: readonly unknown[];
+    const stop = new AbortController();
+    const abort = AbortSignal.any([c.req.raw.signal, stop.signal]);
+    let exported: TelemetryExport<unknown>;
+    let first: IteratorResult<unknown>;
     try {
-      rows =
+      exported =
         query.signal === "logs"
-          ? await reader.logRecords(ids, window, TELEMETRY_EXPORT_MAX_ROWS)
-          : await reader.sessionSpans(ids, window, TELEMETRY_EXPORT_MAX_ROWS);
+          ? await reader.exportLogs(
+              ids,
+              window,
+              TELEMETRY_EXPORT_MAX_ROWS,
+              abort,
+            )
+          : await reader.exportSpans(
+              ids,
+              window,
+              TELEMETRY_EXPORT_MAX_ROWS,
+              abort,
+            );
+      first = await exported.rows[Symbol.asyncIterator]().next();
     } catch (err) {
       return c.json({ error: storeFailureMessage(err) }, 502);
     }
 
-    withHeaders(rows.length >= TELEMETRY_EXPORT_MAX_ROWS);
-    return c.body(ndjson(rows));
+    withHeaders(exported.truncated);
+    if (c.req.method === "HEAD") {
+      await exported.rows[Symbol.asyncIterator]().return?.(undefined);
+      return c.body(null);
+    }
+    return c.body(ndjsonStream(withFirst(first, exported.rows), stop));
   });
 
   return routes;
