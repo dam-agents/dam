@@ -93,6 +93,20 @@ func mountedKeysOf(t *testing.T, ss *appsv1.StatefulSet, secretName string) []st
 	return nil
 }
 
+// TEST_SCENARIO: the proxy holds every Agent's credentials, and its own configuration is rendered from hosts a user names. So it runs in a shape that cannot gain privilege: no capability, no privilege escalation, the runtime's own seccomp profile, and a read-only root.
+func TestBuildGatewayStatefulSet_TheProxyCannotGainPrivilege(t *testing.T) {
+	ss := BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	envoy := ss.Spec.Template.Spec.Containers[0]
+
+	require.NotNil(t, envoy.SecurityContext)
+	assert.Equal(t, []corev1.Capability{"ALL"}, envoy.SecurityContext.Capabilities.Drop)
+	assert.False(t, *envoy.SecurityContext.AllowPrivilegeEscalation)
+	assert.True(t, *envoy.SecurityContext.RunAsNonRoot)
+	assert.True(t, *envoy.SecurityContext.ReadOnlyRootFilesystem)
+	require.NotNil(t, envoy.SecurityContext.SeccompProfile)
+	assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, envoy.SecurityContext.SeccompProfile.Type)
+}
+
 func TestBuildGatewayStatefulSet_Hibernated(t *testing.T) {
 	ss := BuildGatewayStatefulSet("my-instance", testOwner, true, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	assert.Equal(t, int32(0), *ss.Spec.Replicas, "gateway scales with the agent")
@@ -124,6 +138,27 @@ func TestBuildGatewayStatefulSet_NoAgentVolumes(t *testing.T) {
 		assert.NotEqual(t, "ca-cert", v.Name,
 			"ca-cert is the agent-side projection; gateway holds the full leaf Secret")
 	}
+}
+
+// TEST_SCENARIO: Envoy reads its bootstrap once, at start, so an input that reaches only the rendered bootstrap must change the gateway pod template or the running pod keeps the old value. The egress approval timeout is such an input: it is in no other part of the template, so changing it alone must change the template hash, and a reconcile from unchanged inputs must not.
+func TestAGatewayRollsWhenItsRenderedBootstrapChanges(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	hash := func() string {
+		ss, err := r.client.AppsV1().StatefulSets(testConfig.Namespace).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
+		require.NoError(t, err)
+		return templateHash(ss.Spec.Template, ss.Spec.UpdateStrategy)
+	}
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	before := hash()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, before, hash(), "an unchanged render must not roll the gateway")
+
+	r.config.ExtAuthzHoldSeconds += 60
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.NotEqual(t, before, hash(), "the rendered bootstrap must roll the gateway")
 }
 
 func TestBuildGatewayService(t *testing.T) {

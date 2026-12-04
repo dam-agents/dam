@@ -979,9 +979,10 @@ seaweedfs:
       cpu: 500m
       memory: 1Gi
 
-# Alert rules for operators on the users' VM pools and on what the cluster
-# holds for them. Needs clickstack.enabled: the platform collector exports the
-# pool series in Prometheus form on port 9464, and a ServiceMonitor and a
+# Alert rules for operators on the users' VM pools, on what the cluster holds
+# for them, and on the telemetry store and its collector. Needs
+# clickstack.enabled: the platform collector exports the pool series and its
+# own delivery counts in Prometheus form on port 9464, and a ServiceMonitor and a
 # PrometheusRule render when the cluster serves monitoring.coreos.com/v1
 # (prometheus-operator, OpenShift user-workload monitoring); without that API
 # nothing renders. No series names a user; the alerts point at the Warning
@@ -997,8 +998,8 @@ monitoring:
     critical: 0.9
     # Share of scheduler periods the runner's CPU limit throttled.
     throttled: 0.2
-    # The users' pools against what the nodes (memory) or the storage driver
-    # (storage) hold.
+    # The users' runner memory limits against the memory the nodes that can
+    # run a runner hold.
     overcommit: 1.5
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
@@ -1366,6 +1367,19 @@ ingress:
   #     - secretName: platform-tls
   #       hosts: ["app.example.com", "api.example.com", "auth.example.com", "share.example.com", "content.example.com"]
 
+# -- Connection setup
+connections:
+  outbound:
+    # -- Reach an address inside the install's own network when a Connection is
+    # set up: RFC 1918, 100.64.0.0/10, IPv6 unique-local, and cluster Service
+    # names (`*.svc`, `*.svc.cluster.local`, single-label names). Off by
+    # default, so setup reaches only an address the internet routes to; an
+    # install whose Connection names an in-cluster or private service turns it
+    # on. Loopback, link-local and cloud-metadata addresses stay refused either
+    # way. The platform's own Connection is not affected: it is a header
+    # Connection with no MCP endpoint, so setup reads no address for it.
+    allowPrivateTargets: false
+
 # -- API Server
 apiServer:
   # -- CurveBender offered to every user of this install, called with the
@@ -1503,12 +1517,6 @@ apiServer:
   # t.me connect links and for mention detection; when empty the api-server
   # discovers it at startup via the Bot API.
   telegramBotName: ""
-  # -- ImgBB API key (https://api.imgbb.com). Slack fetches a message's icon
-  # from the public internet, so agent avatars are uploaded to ImgBB for Slack
-  # replies to show them. The images are public to anyone with the URL and
-  # named by a hash, never by the agent name. Leave empty and Slack replies
-  # still carry the agent's name, with the app's own icon.
-  imgbbApiKey: ""
   webSearch:
     # -- Search key of the install (Tavily, https://tavily.com). With a key,
     # an agent with Web search control on searches through the platform's own
@@ -1910,6 +1918,8 @@ apiServer:
     # poolMax, and mid-rollout so do the surge pod and the pod still draining:
     # keep (replicas + 2) × poolMax under the server's `max_connections`
     # (Postgres defaults to 100, less 3 reserved, shared with Keycloak).
+    # Two at least: a lock is a transaction of its own while the work inside it
+    # reads the pool, so a pool of one waits on itself.
     poolMax: 32
     # Postgres TLS mode for an external DB: require | verify-ca | verify-full.
     # null = no TLS (the in-cluster postgres). verify-ca/verify-full need caCert.

@@ -1,0 +1,83 @@
+name: Cache prune
+
+# Every ref shares one 10 GB of Actions cache, and a save that no longer fits
+# evicts the entries read longest ago. The vm-runner's build caches are large
+# and read rarely, so they go first: they were restored at 18:38 on 2026-12-02,
+# and the 1.89 GB arm64 agent-tools entry a main push saved at 21:25 that day
+# pushed the total past the limit. A lane that has to build the vm-runner then
+# runs 15-20 minutes longer (see .github/actions/agent-tools and setup-mise,
+# which stopped the two writers that grew this budget).
+# Daily is enough: an entry is superseded only when a key changes, and the keys
+# change a few times a week.
+# A workflow of its own, not a job of cd.yml: there it would hold main's
+# concurrency group through the whole CI/CD run while it waited for a runner
+# slot, which is how a queued scan kept main waiting on 2026-12-04. Nothing in
+# build or publish waits for this.
+# Ceiling: a dependency update rewrites the tool trees' keys all at once, and
+# the old entries stay until this runs, so a save in between can still evict a
+# rarely read entry. Fewer cached gigabytes would fix that, not a shorter cron.
+
+on:
+  schedule:
+    # Half an hour after the nightly run, which saves the entries this reads.
+    - cron: "30 7 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  prune:
+    name: prune superseded caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the entries a key change or a finished tag superseded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" > "$RUNNER_TEMP/caches.json"
+          # Two families, each written on main alone. Keep the newest created
+          # entry of a family on main: created, not accessed, because a
+          # restore touches an older entry last and would save it from a newer
+          # key. Two go whole, because nothing writes on their ref or arch any
+          # more: a tag's ref (the API spells it refs/heads/refs/tags/...) and
+          # the arm64 agent-tools entry. Any other ref keeps its entries.
+          # CodeQL's trap files are out of scope: they are keyed by the commit
+          # they analysed, and which of those bases a pull request still
+          # restores cannot be read here.
+          jq -r '
+            [.[].actions_caches[]]
+            | map(. + {family: (
+                if (.key | startswith("mise-v1-")) then "mise-v1"
+                elif (.key | startswith("agent-tools-v2-Linux-X64-")) then "agent-tools-v2"
+                elif (.key | startswith("agent-tools-v2-Linux-ARM64-")) then "agent-tools-v2-arm64"
+                else null end)})
+            | map(select(.family != null))
+            | . as $all
+            | ($all
+                | map(select(.family == "mise-v1" and .ref == "refs/heads/main"))
+                | sort_by(.created_at)
+                | if length > 0 then .[-1].key else "" end) as $mise_live
+            | $all
+            | group_by([.family, .ref])
+            | map(if (.[0].ref | test("(^|/)refs/tags/")) then .[]
+                  elif .[0].family == "agent-tools-v2-arm64" then .[]
+                  elif .[0].ref == "refs/heads/main" then (sort_by(.created_at) | .[:-1] | .[])
+                  else empty end)
+            | .[]
+            | select(.key != $mise_live)
+            | .id
+          ' "$RUNNER_TEMP/caches.json" > "$RUNNER_TEMP/superseded.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/superseded.txt") entries to delete"
+          while read -r id; do
+            [ -n "$id" ] || continue
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+            echo "deleted $id"
+          done < "$RUNNER_TEMP/superseded.txt"

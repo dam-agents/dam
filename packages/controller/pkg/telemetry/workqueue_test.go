@@ -2,11 +2,13 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
@@ -68,9 +70,41 @@ func TestWorkqueueMetricsProvider(t *testing.T) {
 }
 
 func TestStartReconcileRecordsMetricsAndOutcome(t *testing.T) {
-	ctx, finish := StartReconcile(context.Background(), "agent", "my-agent")
+	ctx, finish := StartReconcile(context.Background(), "agent")
 	assert.NotNil(t, ctx)
 	finish(OutcomeSuccess, nil)
+}
+
+/* TEST_SCENARIO: a reconcile of `agent-7` fails with an error that names it, and the error reaches the log the worker writes. The span must keep only the bounded outcome: its description and its exception event would otherwise put the Agent's name into the trace store. */
+func TestStartReconcileSpanCarriesNoIdentity(t *testing.T) {
+	rec := recordSpans(t)
+
+	_, finish := StartReconcile(context.Background(), "agent")
+	finish(OutcomeError, errors.New(`agent-7: pods "agent-7-abc12" is forbidden`))
+
+	spans := rec.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, "reconcile agent", spans[0].Name())
+	assert.Equal(t, codes.Error, spans[0].Status().Code)
+	assert.Equal(t, OutcomeError, spans[0].Status().Description)
+	assert.Empty(t, spans[0].Events())
+	for _, a := range spans[0].Attributes() {
+		assert.NotContains(t, a.Value.String(), "agent-7")
+	}
+}
+
+/* TEST_SCENARIO: a sweep fails with an error that quotes the objects it could not read, and the log beside it keeps every word. The pass span must record only that the pass failed. */
+func TestStartPassSpanCarriesNoErrorText(t *testing.T) {
+	rec := recordSpans(t)
+
+	_, finish := StartPass(context.Background(), "idle check")
+	finish(errors.New(`agent-7: pods "agent-7-abc12" is forbidden`))
+
+	spans := rec.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, codes.Error, spans[0].Status().Code)
+	assert.Empty(t, spans[0].Status().Description)
+	assert.Empty(t, spans[0].Events())
 }
 
 func TestStartPassNoTelemetryIsNoop(t *testing.T) {

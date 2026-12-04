@@ -1,6 +1,6 @@
 # Agent Telemetry (trace and log read path)
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 **Agent telemetry** is the read path over the raw signals an agent produced: its **Telemetry Traces**, the **Telemetry Spans** inside them and its **Telemetry Log Records**.
 It answers what an agent did in one exchange, and where the time and money went.
@@ -28,6 +28,10 @@ Spans carry no prompt id, so a span joins the Turn whose records share its trace
 Records with no prompt id fall back to grouping by time.
 The response says which rule made each Turn, so a consumer can tell a keyed Turn from an inferred one.
 
+A Turn's calls, tokens and models come from the harness's own call records.
+The Model Router's records count only for an agent run that recorded no harness call of its own, so a call cannot count twice.
+One limit follows: the router's record carries no prompt id, so it groups by time like any other unkeyed record and need not land with the harness's own.
+
 ### Joining a record to its call
 
 A model call's full report sits only on its log record, so the record must be joined to the call's span.
@@ -45,6 +49,9 @@ The join happens in the service layer, so the API and the screen see one tree.
 
 Every read is gated on the gateway-stamped owner attribution and nothing else.
 The service turns the caller's owned agents into an allowlist, and an empty allowlist returns nothing without a query.
+A read over the conversation that names one agent settles that one agent alone: one live lookup by id and the owner table's row for it.
+The conversation polls this way while an agent answers, so the cost of a poll follows the agent in view, not the size of the caller's fleet.
+The export route lists the caller's agents first, whether the export covers one agent or all of them.
 The owned set is the same live-plus-deleted union that [metrics](metrics.md#ownership-scoping) uses, so a deleted agent's telemetry stays readable while the store keeps it.
 
 Only records attributed to an agent are served.
@@ -66,6 +73,7 @@ The contract offers four owner-scoped reads:
 - **Log records**: a flat read across traces, filtered by Session, event or text.
 
 A separate route exports the same owner-scoped spans or log records as newline-delimited JSON, so a user can take an agent's telemetry elsewhere.
+It writes each record as the store hands it over, so the api-server never assembles the full export in memory, and a client that disconnects stops the query.
 
 ### Inside the conversation
 

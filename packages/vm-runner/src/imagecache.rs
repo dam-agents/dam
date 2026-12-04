@@ -39,6 +39,12 @@ pub const ORIGIN_FILE: &str = "origin.json";
 // UNIT_BOUNDARY_DESCRIPTION: how long a tag's resolution is trusted without asking the registry again.
 pub const REF_FRESH: Duration = Duration::from_secs(10 * 60);
 
+// UNIT_BOUNDARY_DESCRIPTION: how long an image proven public is served to every caller without asking a registry again. A proof outlives every other thing the cache remembers on purpose: the platform's own images are public, they are what a node boots all day, and asking on every boot would put a registry read in the boot path of every machine. A proof is asked about again after this, and a repository that turned private is then served for at most one more `PUBLIC_GRACE`.
+pub const PUBLIC_FRESH: Duration = Duration::from_secs(24 * 60 * 60);
+
+// UNIT_BOUNDARY_DESCRIPTION: how long a public proof past `PUBLIC_FRESH` is honoured when the registry cannot answer it again. A registry that times out reads the same here as one that refuses, so a read that fails cannot tell a private repository from an unreachable one, and a public image must still boot for a caller with no credential. The window is what keeps that from lasting: past both, the proof is dropped and the boot is judged as one of an image nothing is known about.
+pub const PUBLIC_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
+
 // UNIT_BOUNDARY_DESCRIPTION: the longest one resolve may take, from the request to the answer: every registry read and probe it makes, and the fetch, share this one deadline. A resolve that waits for another caller's fetch of the same digest waits inside it too, since that fetch started earlier under a deadline of its own. The runner's client waits a little longer than this, so a slow service is told apart from a lost one.
 pub const RESOLVE_DEADLINE: Duration = Duration::from_secs(PULL_TIMEOUT.as_secs() + 5 * 60);
 
@@ -75,6 +81,8 @@ pub struct CacheConfig {
     pub pins: Vec<String>,
     pub lifetime: CancellationToken,
     pub ref_fresh: Duration,
+    pub public_fresh: Duration,
+    pub public_grace: Duration,
     pub hold_lease: Duration,
     pub hold_grace: Duration,
     pub fetch_ceiling: Option<u64>,
@@ -84,7 +92,7 @@ pub struct CacheConfig {
 #[derive(Default)]
 struct Memory {
     refs: HashMap<String, (String, Instant)>,
-    public: HashSet<String>,
+    public: HashMap<String, Instant>,
     private: HashMap<String, Instant>,
     granted: HashMap<(String, String), Instant>,
     holds: HashMap<String, Instant>,
@@ -206,6 +214,14 @@ impl ImageCache {
     #[cfg(test)]
     fn dir(&self) -> &Path {
         &self.config.dir
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: moves every public proof `by` into the past, so a test sees one lapse without waiting out a window measured in hours.
+    #[cfg(test)]
+    pub(crate) fn age_public(&self, by: Duration) {
+        for at in locked(&self.memory).public.values_mut() {
+            *at -= by;
+        }
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: moves every hold `by` into the past, so a test sees a hold lapse without waiting out a lease that a fetch on a loaded host could outlast.
@@ -434,7 +450,7 @@ impl ImageCache {
         Ok(Some((launch, origin)))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: a cache hit is a boot the registry never saw, so an entry that is not known to be public is served only after a registry still gives it to the caller where it came from: an anonymous read of one of its origin repositories first, which marks it public, then each of the caller's credentials against each origin in turn. The repository the caller names is never what is asked, because anyone can name any digest under a registry of their own that answers every read. A caller whose repository is not an origin and whose credentials read none is unproven rather than refused, and fetches the digest itself. It fails closed: a registry that cannot be reached refuses the boot. What is known to be public is kept in memory only, so after a restart every entry is checked once again. A boot the registry granted is remembered per digest and credential, and an anonymous read that failed per digest, each for `ref_fresh`: a fleet of creates on one private image then asks the registry once. A failed anonymous read only moves that read after the caller's credentials; it is never what refuses a boot, since a read that timed out reads the same as one refused, and a public image must still boot for a caller with no credential; and a revoked pull secret still boots a tree it was granted for that long, as a tag boots what it last resolved to.
+    // UNIT_BOUNDARY_DESCRIPTION: a cache hit is a boot the registry never saw, so an entry that is not known to be public is served only after a registry still gives it to the caller where it came from: an anonymous read of one of its origin repositories first, which marks it public, then each of the caller's credentials against each origin in turn. The repository the caller names is never what is asked, because anyone can name any digest under a registry of their own that answers every read. A caller whose repository is not an origin and whose credentials read none is unproven rather than refused, and fetches the digest itself. It fails closed: a registry that cannot be reached refuses the boot. What is known to be public is kept in memory only, so after a restart every entry is checked once again, and for `public_fresh`: a proof is asked about again after that, and a registry that cannot answer keeps it for `public_grace` more before the boot is judged as one of an image nothing is known about. A boot the registry granted is remembered per digest and credential, and an anonymous read that failed per digest, each for `ref_fresh`: a fleet of creates on one private image then asks the registry once. A failed anonymous read only moves that read after the caller's credentials; it is never what refuses a boot, since a read that timed out reads the same as one refused, and a public image must still boot for a caller with no credential; and a revoked pull secret still boots a tree it was granted for that long, as a tag boots what it last resolved to.
     fn may_reuse(
         &self,
         caller_repo: &str,
@@ -443,7 +459,8 @@ impl ImageCache {
         auths: &[String],
         deadline: Instant,
     ) -> anyhow::Result<Reuse> {
-        if locked(&self.memory).public.contains(digest) {
+        let proven = locked(&self.memory).public.get(digest).copied();
+        if proven.is_some_and(|at| at.elapsed() < self.config.public_fresh) {
             return Ok(Reuse::Granted);
         }
         let fresh = self.config.ref_fresh;
@@ -484,14 +501,21 @@ impl ImageCache {
                 .any(|at| fetch::readable(crane, at, ANONYMOUS, deadline, lifetime));
             let mut memory = locked(&self.memory);
             if public {
-                memory.public.insert(digest.to_string());
+                memory.public.insert(digest.to_string(), Instant::now());
             } else {
                 memory.private.insert(digest.to_string(), Instant::now());
             }
             public
         };
-        if !known_private && anonymous() {
+        // UNIT_BOUNDARY_DESCRIPTION: a stale public proof is asked about again even where a failed read marked the digest private, since that mark says a read failed and not that the image is private.
+        if (proven.is_some() || !known_private) && anonymous() {
             return Ok(Reuse::Granted);
+        }
+        if let Some(at) = proven {
+            if at.elapsed() < self.config.public_fresh + self.config.public_grace {
+                return Ok(Reuse::Granted);
+            }
+            locked(&self.memory).public.remove(digest);
         }
         if let Some(key) = auths.iter().zip(keys).find_map(|(auth, key)| {
             origins
@@ -502,7 +526,7 @@ impl ImageCache {
             locked(&self.memory).granted.insert(key, Instant::now());
             return Ok(Reuse::Granted);
         }
-        if known_private && anonymous() {
+        if proven.is_none() && known_private && anonymous() {
             return Ok(Reuse::Granted);
         }
         if origin.repositories.contains(caller_repo) {
@@ -741,7 +765,7 @@ impl ImageCache {
                 modified: SystemTime::now(),
             });
         if public {
-            memory.public.insert(digest.to_string());
+            memory.public.insert(digest.to_string(), Instant::now());
         }
         Ok(prepared.launch.clone())
     }

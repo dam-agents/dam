@@ -15,6 +15,7 @@ const RECONCILE_COALESCE_MS = 250;
 const CAPTURE_DEBOUNCE_MS = 250;
 const CAPTURE_RETRY_MS = 15_000;
 const COMPAT_POLL_MS = 15_000;
+const REHOLD_BASE_MS = 1_000;
 
 export interface SessionWatcher {
   start(): void;
@@ -61,6 +62,11 @@ interface Held {
   repeat: boolean;
 }
 
+interface Reconnect {
+  attempts: number;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
 function toDate(value: string | null | undefined): Date | null {
   if (!value) return null;
   const parsed = new Date(value);
@@ -103,6 +109,7 @@ export function createSessionWatcher(deps: {
   log: (message: string) => void;
 }): SessionWatcher {
   const held = new Map<string, Held>();
+  const reconnects = new Map<string, Reconnect>();
   let backstop: ReturnType<typeof setInterval> | null = null;
   let running = false;
   let reconciling = false;
@@ -136,8 +143,9 @@ export function createSessionWatcher(deps: {
   }
 
   async function captureOnce(agentId: string, entry: Held): Promise<void> {
+    const mine = () => held.get(agentId) === entry;
     const { sessions, incomplete } = await entry.read();
-    if (held.get(agentId) !== entry) return;
+    if (!mine()) return;
 
     let wrote = false;
     try {
@@ -147,9 +155,10 @@ export function createSessionWatcher(deps: {
           row,
         ]),
       );
-      if (held.get(agentId) !== entry) return;
+      if (!mine()) return;
 
       for (const session of sessions) {
+        if (!mine()) return;
         const next = toRow(agentId, entry.ownerSub, session);
         const current = entry.known.get(next.sessionId);
         if (current && sameRecord(current, next)) continue;
@@ -165,7 +174,11 @@ export function createSessionWatcher(deps: {
         ? []
         : [...entry.known.keys()].filter((sessionId) => !listed.has(sessionId));
       if (gone.length > 0) {
+        if (!mine()) return;
+        await deps.repo.deleteSessionDismissals(agentId, gone);
+        if (!mine()) return;
         await deps.repo.deleteSessions(agentId, gone);
+        if (!mine()) return;
         for (const sessionId of gone) entry.known.delete(sessionId);
         deps.onSessionsGone?.(agentId, gone);
         wrote = true;
@@ -206,6 +219,31 @@ export function createSessionWatcher(deps: {
     entry.retry = null;
   }
 
+  function clearReconnect(agentId: string): void {
+    const reconnect = reconnects.get(agentId);
+    if (!reconnect) return;
+    if (reconnect.timer) clearTimeout(reconnect.timer);
+    reconnects.delete(agentId);
+  }
+
+  function reholdLater(agent: InfraAgent, entry: Held): void {
+    if (held.get(agent.id) !== entry) return;
+    release(agent.id);
+    const attempts = (reconnects.get(agent.id)?.attempts ?? 0) + 1;
+    const delay = Math.min(
+      REHOLD_BASE_MS * 2 ** (attempts - 1),
+      RECONCILE_BACKSTOP_MS,
+    );
+    deps.log(`${agent.id} ended its live watch, re-holding it in ${delay} ms`);
+    const timer = setTimeout(() => {
+      const reconnect = reconnects.get(agent.id);
+      if (reconnect) reconnect.timer = null;
+      void reconcile();
+    }, delay);
+    timer.unref?.();
+    reconnects.set(agent.id, { attempts, timer });
+  }
+
   function release(agentId: string): void {
     const entry = held.get(agentId);
     if (!entry) return;
@@ -233,8 +271,13 @@ export function createSessionWatcher(deps: {
     };
     held.set(agent.id, entry);
     if (live) {
-      const subscription = deps.sessions.watchAgent(agent.id, () =>
-        scheduleCapture(agent.id),
+      const subscription = deps.sessions.watchAgent(
+        agent.id,
+        () => {
+          clearReconnect(agent.id);
+          scheduleCapture(agent.id);
+        },
+        () => reholdLater(agent, entry),
       );
       entry.close = () => subscription.close();
       entry.read = () => subscription.listSessions();
@@ -258,10 +301,14 @@ export function createSessionWatcher(deps: {
       if (!running) return;
       const wanted = new Map(agents.map((agent) => [agent.id, agent]));
 
-      for (const agentId of [...held.keys()]) {
-        if (!wanted.has(agentId)) release(agentId);
+      for (const agentId of new Set([...held.keys(), ...reconnects.keys()])) {
+        if (wanted.has(agentId)) continue;
+        release(agentId);
+        clearReconnect(agentId);
       }
-      const fresh = agents.filter((agent) => !held.has(agent.id));
+      const fresh = agents.filter(
+        (agent) => !held.has(agent.id) && !reconnects.get(agent.id)?.timer,
+      );
       if (fresh.length === 0) return;
 
       const features = await deps.runtimeFeaturesFor(fresh.map((a) => a.id));
@@ -296,6 +343,7 @@ export function createSessionWatcher(deps: {
       if (due) clearTimeout(due);
       due = null;
       again = false;
+      for (const agentId of [...reconnects.keys()]) clearReconnect(agentId);
       for (const agentId of [...held.keys()]) release(agentId);
     },
     agentsChanged() {

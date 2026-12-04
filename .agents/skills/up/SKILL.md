@@ -91,8 +91,8 @@ Never ask which dependencies to update: handle all.
 
 ### 1. Collect the vulnerabilities
 
-CI owns the `vulnerability` issues: `security.yml` keeps "Security vulnerabilities (automated scan)" (Trivy on every image, govulncheck, cargo audit, pnpm audit, Mend SCA), the nightly run keeps "Base image pins are behind (automated)".
-Each is rewritten every scan and closed by the first clean one.
+CI owns the `vulnerability` issues: `security.yml` keeps "Security vulnerabilities (automated scan)" (Trivy on every image in the nightly run, govulncheck, cargo audit, pnpm audit and Mend SCA on every push), the nightly run keeps "Base image pins are behind (automated)".
+The vulnerability summary is rewritten by a run where every scanner finished — the nightly run or a dispatch, which also scan the images — and closed by the first clean one.
 Never close or edit them by hand.
 
 Don't read the scan issue's table: it has one row per finding *per image* (a CVE repeats for every agent image on `claude-code`) and is truncated at GitHub's size limit.

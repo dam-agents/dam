@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { TtlStore } from "../../../core/ttl-store.js";
+import { outboundFetch } from "./outbound-fetch.js";
 
 export interface OAuthProvider {
   id: string;
@@ -37,12 +38,24 @@ export class OAuthTokenEndpointError extends Error {
   }
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the endpoint's own error code, kept only when it
+ * is shaped like one: a short lower-case identifier. Anything else the
+ * endpoint wrote is its text, which can echo a token, and never leaves this
+ * adapter. */
+const OAUTH_ERROR_CODE_SHAPE = /^[a-z][a-z0-9_.-]{0,63}$/;
+
+function oauthErrorCode(value: unknown): string | undefined {
+  return typeof value === "string" && OAUTH_ERROR_CODE_SHAPE.test(value)
+    ? value
+    : undefined;
+}
+
 function parseOAuthErrorCode(body: string): string | undefined {
   try {
     const json = JSON.parse(body) as { error?: unknown };
-    return typeof json.error === "string" ? json.error : undefined;
+    return oauthErrorCode(json.error);
   } catch {
-    return new URLSearchParams(body).get("error") ?? undefined;
+    return oauthErrorCode(new URLSearchParams(body).get("error"));
   }
 }
 
@@ -53,6 +66,7 @@ export interface PendingFlow<Ctx = unknown> {
   redirectUri: string;
   state: string;
   createdAt: number;
+  code?: string;
 }
 
 export interface TokenSet {
@@ -70,6 +84,7 @@ export interface OAuthEngine {
   }): Promise<{ authUrl: string; state: string }>;
   peek<Ctx = unknown>(state: string): Promise<PendingFlow<Ctx> | null>;
   consume<Ctx = unknown>(state: string): Promise<PendingFlow<Ctx> | null>;
+  park(state: string, code: string): Promise<string | null>;
   exchange(pending: PendingFlow, code: string): Promise<TokenSet>;
   refresh(opts: {
     provider: OAuthProvider;
@@ -99,7 +114,7 @@ export interface CreateOAuthEngineOptions {
 
 export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
   const now = opts.now ?? (() => Date.now());
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = opts.fetchImpl ?? outboundFetch;
   const pendingFlows = opts.pendingStore;
 
   async function postTokenEndpoint(
@@ -115,13 +130,20 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
       method: "POST",
       headers,
       body,
+      redirect: "error",
     });
     if (!res.ok) {
       const txt = await res.text();
       const oauthError = parseOAuthErrorCode(txt);
       const errCt = res.headers.get("content-type") ?? "";
+      /* UNIT_BOUNDARY_DESCRIPTION: the endpoint's own text stays out of the
+       * message, because a token endpoint can echo a token in it and the
+       * message reaches the log and the screen; the status and the OAuth error
+       * code say what happened. */
       throw new OAuthTokenEndpointError(
-        `OAuth token endpoint ${provider.id}: ${res.status} ${txt.slice(0, 500)}`,
+        `OAuth token endpoint ${provider.id}: ${res.status}${
+          oauthError ? ` (${oauthError})` : ""
+        }`,
         {
           status: res.status,
           ...(oauthError ? { oauthError } : {}),
@@ -151,19 +173,17 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
       };
       if (!data.access_token && !data.error) {
         throw new Error(
-          `OAuth token endpoint ${provider.id} returned non-JSON without access_token: ${text.slice(0, 200)}`,
+          `OAuth token endpoint ${provider.id} answered without an access_token`,
         );
       }
     }
     if (!data.access_token) {
-      const detail =
-        data.error_description ?? data.error ?? "no access_token in response";
-      const code = data.error ? `${data.error}: ` : "";
+      const error = oauthErrorCode(data.error);
       throw new OAuthTokenEndpointError(
-        `OAuth ${provider.id} rejected by provider — ${code}${detail}`,
+        `OAuth ${provider.id} rejected the request${error ? ` (${error})` : ""}`,
         {
           status: res.status,
-          ...(data.error ? { oauthError: data.error } : {}),
+          ...(error ? { oauthError: error } : {}),
           oauthShapedBody: true,
         },
       );
@@ -227,6 +247,14 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
       state: string,
     ): Promise<PendingFlow<Ctx> | null> {
       return (await pendingFlows.consume(state)) as PendingFlow<Ctx> | null;
+    },
+
+    async park(state, code) {
+      const pending = await pendingFlows.consume(state);
+      if (!pending) return null;
+      const ticket = crypto.randomBytes(16).toString("hex");
+      await pendingFlows.set(ticket, { ...pending, state: ticket, code });
+      return ticket;
     },
 
     async exchange(pending, code) {

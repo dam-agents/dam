@@ -196,6 +196,7 @@ export function createChildEgressSeeder(deps: {
               ...(rule.port !== undefined ? { port: rule.port } : {}),
               method: rule.method ?? "*",
               pathPattern: rule.pathPattern ?? "*",
+              verdict: rule.verdict,
             },
             block,
           ),

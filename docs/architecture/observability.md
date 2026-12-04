@@ -1,6 +1,6 @@
 # Observability (agent telemetry)
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 The **telemetry backend** receives and stores the OpenTelemetry logs, traces and metrics that agents and platform services export.
 It answers how agents run: their tokens, their cost and their sub-agents.
@@ -123,16 +123,16 @@ It removes every value the machine was given before it shows the console, becaus
 
 ### Alerts
 
-With `monitoring.enabled`, the collector exports the VM pool series to the cluster's Prometheus, and the chart adds alert rules.
-That one port admits any source, since Prometheus has no mesh identity, so it carries only those series.
-The rules fire on pools near full, runners under pressure, killed machines, refused starts, unavailable runners and lost nodes.
+With `monitoring.enabled`, the collector exports the VM pool series and its delivery counts to the cluster's Prometheus, and the chart adds alerts.
+That port admits any source, since Prometheus has no mesh identity.
+The rules fire on full pools, pressured runners, killed machines, refused starts, unavailable runners, lost nodes, a filling telemetry store and dropped telemetry.
 No alert names a user; an alert about a user's pool says how to find that user's agents.
 
 ## Guarantees
 
 - The mesh is the only gate to the collector, and it admits only the platform's namespaces.
 - Only the release namespace and their operators reach the stores.
-- With monitoring on, one more port admits any source, and it serves only the VM pool series.
+- With monitoring on, one more port admits any source; it serves only the pool series and the collector's delivery counts.
 - An agent's telemetry reaches the collector only through its gateway.
 - A record's trusted agent id always comes from the gateway's stamp, never from the agent.
 - An agent can misreport its own numbers, but can never make its telemetry count as another agent's or user's.

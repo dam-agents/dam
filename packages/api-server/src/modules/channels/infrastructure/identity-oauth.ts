@@ -16,6 +16,7 @@ export interface PkcePair {
 
 export interface TokenExchangeResult {
   keycloakSub: string;
+  preferredUsername?: string;
 }
 
 export function generatePkce(): PkcePair {
@@ -62,12 +63,10 @@ export async function exchangeCodeForTokens(
       client_id: cfg.keycloakClientId,
       code_verifier: codeVerifier,
     }),
+    redirect: "error",
   });
 
-  if (!res.ok) {
-    const body = await res.text();
-    return { error: `token exchange failed: ${res.status} ${body}` };
-  }
+  if (!res.ok) return { error: `token exchange failed with ${res.status}` };
 
   const tokenData = (await res.json()) as {
     access_token: string;
@@ -75,9 +74,12 @@ export async function exchangeCodeForTokens(
 
   const payload = JSON.parse(
     Buffer.from(tokenData.access_token.split(".")[1], "base64url").toString(),
-  ) as { sub: string };
+  ) as { sub: string; preferred_username?: string };
 
   return {
     keycloakSub: payload.sub,
+    ...(typeof payload.preferred_username === "string"
+      ? { preferredUsername: payload.preferred_username }
+      : {}),
   };
 }

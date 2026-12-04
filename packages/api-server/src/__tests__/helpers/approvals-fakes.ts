@@ -185,11 +185,13 @@ export interface FakeBus {
 export function makeFakeApprovalsBus(): FakeBus {
   const subs = new Map<string, Set<BusListener>>();
   const publishes: { channel: string; payload: string }[] = [];
+  const publish = async (channel: string, payload: string) => {
+    publishes.push({ channel, payload });
+  };
   return {
     bus: {
-      publish: async (channel, payload) => {
-        publishes.push({ channel, payload });
-      },
+      publish,
+      publishNow: publish,
       subscribe: (channel, listener) => {
         let set = subs.get(channel);
         if (!set) {

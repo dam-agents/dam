@@ -201,7 +201,8 @@ func (r *AgentReconciler) forgetAgent(name string) {
 // UNIT_BOUNDARY_DESCRIPTION: inferred from a cache. An anchor with no row is a deletion; one with a row of
 // UNIT_BOUNDARY_DESCRIPTION: another incarnation is the previous Agent's, which the current reconcile is
 // UNIT_BOUNDARY_DESCRIPTION: waiting on.
-func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue func(name string)) error {
+// UNIT_BOUNDARY_DESCRIPTION: progress is called before each anchor is read, so the leader's liveness measures a sweep that stands still rather than one that is long: a serial read per anchor is minutes on a large fleet and seconds on a small one, and only a stall is a leader that cannot work.
+func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue func(name string), progress func()) error {
 	if !r.anchors {
 		return nil
 	}
@@ -219,6 +220,7 @@ func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue fu
 		return fmt.Errorf("listing Agents for the anchor sweep: %w", err)
 	}
 	for i := range anchors.Items {
+		progress()
 		anchor := &anchors.Items[i]
 		name := anchor.Labels[LabelAgent]
 		if name == "" || anchorName(name) != anchor.Name {

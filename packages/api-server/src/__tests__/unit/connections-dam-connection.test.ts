@@ -28,6 +28,7 @@ import {
   damTargetOf,
 } from "../../modules/connections/domain/dam-connection.js";
 import { AGENT_NAME_ENV } from "../../modules/runtime-delivery/services/builtin-contributions.js";
+import { mcpServerOf } from "../../modules/connections/domain/tool-access.js";
 import { CONNECTION_TOKEN_PLACEHOLDER } from "../../modules/connections/domain/connection-sds.js";
 import {
   newConnectionsStore,
@@ -285,6 +286,22 @@ describe("the DAM connection template", () => {
     expect(String(skill?.kind === "file" && skill.content)).toMatch(
       /^---\nname: dam\ndescription: >\n/,
     );
+  });
+
+  /**
+   * TEST_SCENARIO: the platform's own Connection is a header Connection that
+   * carries no MCP entry, so neither Connection setup nor the tool-list read
+   * opens a connection anywhere for it. The api-server's own Service is inside
+   * the install's network, which setup refuses unless the install allows it, so
+   * this case fails the moment the Connection gains an MCP entry and needs that
+   * decision made for it.
+   */
+  it("names no MCP endpoint for Connection setup to read", async () => {
+    const { svc, store } = harness();
+    await svc.ensureDamConnection();
+    const [conn] = damRows(store.rows);
+    expect(conn).toBeDefined();
+    expect(mcpServerOf(conn!)).toBeNull();
   });
 
   // TEST_SCENARIO: the Slack DM Bridge rule checks that the person is reachable before it offers, connects the agent by the name the platform gives it in its environment, never offers to read the person's Slack, and on a yes sends a schedule's first result — the schedule itself, with any result already made — or a knowledge summary at once rather than at the next fire, without running the task again and without counting a question as the result.

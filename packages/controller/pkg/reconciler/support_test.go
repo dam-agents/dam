@@ -13,6 +13,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	metadatafake "k8s.io/client-go/metadata/fake"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -153,6 +155,23 @@ func credSecret(name, host string) corev1.Secret {
 		},
 		Data: map[string][]byte{sdsFileKeyForHost(host): []byte("resources: []")},
 	}
+}
+
+// TEST_SCENARIO: the orphan leaf sweep reads Secret metadata through a client of its own, so a test seeding a Secret seeds what that client answers too.
+func secretMetadataClient(objects ...runtime.Object) *metadatafake.FakeMetadataClient {
+	scheme := metadatafake.NewTestScheme()
+	metav1.AddMetaToScheme(scheme)
+	var metas []runtime.Object
+	for _, object := range objects {
+		secret, ok := object.(*corev1.Secret)
+		if !ok {
+			continue
+		}
+		meta := &metav1.PartialObjectMetadata{ObjectMeta: *secret.ObjectMeta.DeepCopy()}
+		meta.APIVersion, meta.Kind = "v1", "Secret"
+		metas = append(metas, meta)
+	}
+	return metadatafake.NewSimpleMetadataClient(scheme, metas...)
 }
 
 func envToMap(envs []corev1.EnvVar) map[string]string {

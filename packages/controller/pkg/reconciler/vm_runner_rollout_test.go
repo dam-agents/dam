@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -178,6 +179,34 @@ func TestAnUnchangedRunnerIsNotWritten(t *testing.T) {
 	for _, a := range cs.Actions() {
 		assert.False(t, a.GetVerb() == "update" && a.GetResource().Resource == "deployments", "unexpected %s of %s", a.GetVerb(), a.GetResource().Resource)
 	}
+}
+
+// TEST_SCENARIO: a runner written before the controller rendered a revision history limit carries none, so the API server's default of ten applies. It takes the field on its next pass, and the write is not a roll: the pod template, the hash the roll compares and the image the runner boots all stay as they were, so no machine reboots and no other owner waits for it.
+func TestAnOlderRunnerTakesTheRevisionHistoryLimitWithoutARoll(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a")
+	deps := r.client.AppsV1().Deployments("test-agents")
+	dep, err := deps.Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
+	require.NoError(t, err)
+	before := dep.DeepCopy()
+
+	dep.Spec.RevisionHistoryLimit = nil
+	hash, err := runnerTemplateHash(runnerRollSpec(dep.Spec))
+	require.NoError(t, err)
+	dep.Annotations[annRunnerTemplate] = hash
+	_, err = deps.Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+
+	after, err := deps.Get(ctx, r.runnerName("owner-a"), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, after.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *after.Spec.RevisionHistoryLimit)
+	assert.Equal(t, hash, after.Annotations[annRunnerTemplate], "the limit is not part of the pod, so the roll's hash does not change")
+	assert.Equal(t, before.Spec.Template, after.Spec.Template)
+	assert.Equal(t, runnerV1, after.Spec.Template.Spec.Containers[0].Image)
+	assert.NotContains(t, after.Annotations, annRunnerRolledAt, "nothing rolled")
 }
 
 // TEST_SCENARIO: a new runner image arrives while one owner's agent is in the middle of a turn. That runner does not roll — and holds no place, so another owner's runner rolls meanwhile — until the agent reports idle; an owner whose agent stays busy past `rollout.idleWait` rolls anyway.
@@ -399,6 +428,92 @@ func TestARunnerThatCannotBeAskedKeepsTheIdleWait(t *testing.T) {
 	events := eventsOn(t, r, r.runnerName("owner-a"))
 	require.Len(t, events, 1, "the wait is what holds it, and it says so once")
 	assert.Equal(t, reasonRollHeldForIdle, events[0].Reason)
+}
+
+// TEST_SCENARIO: a runner that cannot list its machines is not a runner with no machine. The roll waits the way it waits for a busy agent, recording the wait on the Deployment, and past `rollout.idleWait` it rolls with the machines it could not see.
+func TestARollWhoseMachinesCannotBeListedWaitsForTheIdleWait(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	changeRunnerPod(r)
+	nodes["owner-a"].failMachineList(true)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "nothing is known about the machines, so the pod did not roll")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy], "the roll waits as it does for a busy agent")
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt], "the roll did not start")
+	events := eventsOn(t, r, r.runnerName("owner-a"))
+	require.Len(t, events, 1)
+	assert.Equal(t, reasonRollHeldForIdle, events[0].Reason)
+
+	backdateRunnerAnnotation(t, r, "owner-a", annRunnerBusy, defaultRunnerIdleWait+time.Minute)
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"), "past the idle wait the roll proceeds")
+	assert.NotContains(t, runnerAnnotations(t, r, "owner-a"), annRunnerBusy)
+}
+
+// TEST_SCENARIO: a runner whose list answered but whose read of one machine failed listed what it holds. The machines it did read are probed, and the roll waits for the ones it could not read as it waits for a busy agent.
+func TestAPartialInventoryProbesWhatItReadAndWaitsForTheRest(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	for _, id := range []string{"read", "unread"} {
+		nodes["owner-a"].specs[id] = vmrunner.MachineSpec{Running: true}
+		nodes["owner-a"].set(id, vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
+	}
+	var mu sync.Mutex
+	probed := map[string]bool{}
+	r.busyProbe = func(_ context.Context, id string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		probed[id] = true
+		return false
+	}
+	changeRunnerPod(r)
+	nodes["owner-a"].failStatusOf("unread", true)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	mu.Lock()
+	assert.True(t, probed["read"], "the machine it read was probed")
+	assert.False(t, probed["unread"])
+	mu.Unlock()
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "a machine it could not read may be busy, so the roll waits")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy])
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt])
+	events := eventsOn(t, r, r.runnerName("owner-a"))
+	require.Len(t, events, 1)
+	assert.Contains(t, events[0].Message, "can be read")
+}
+
+// TEST_SCENARIO: a status read the runner answered headers for and never finished is not a machine that is not ready. The roll waits as it does for a busy agent rather than rebooting on a zero status.
+func TestATruncatedStatusAnswerHoldsTheRoll(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
+	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
+	changeRunnerPod(r)
+	nodes["owner-a"].truncateStatusReads(true)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "an answer that never finished is not a machine that is not ready")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy], "the roll waits as it does for a busy agent")
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt])
+}
+
+// TEST_SCENARIO: the runner answers a live machine's state as unknown when it cannot read it, with ready false. That machine may be busy, so the roll waits as it does for a machine it could not read rather than rolling at once.
+func TestAMachineOfUnknownStateHoldsTheRoll(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	nodes["owner-a"].specs["live"] = vmrunner.MachineSpec{Running: true}
+	nodes["owner-a"].set("live", vmrunner.MachineStatus{State: vmrunner.StateUnknown})
+	changeRunnerPod(r)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "a machine whose state the runner cannot read may be busy")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy], "the roll waits as it does for a machine it could not read")
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt])
 }
 
 // TEST_SCENARIO: a roll that says it passes the idle wait says so once it wrote the Deployment. A write that fails leaves the roll for the next pass, and the next pass is the one that announces it.
@@ -1031,6 +1146,173 @@ func TestAHandOffWaitingForItsReleaseToBeStagedDoesNotStall(t *testing.T) {
 	assert.Equal(t, runnerV2, namedRelease(t, r, "owner-b"))
 }
 
+// TEST_SCENARIO: a chart upgrade names the release before every node's stager has staged it. A wait that outlasts the settle timeout is said once in the controller's log, quoting the runner, and counted; nothing about it is written on the runner, so its Deployment takes exactly the writes the controller made before this change; and a hand-off that settles forgets the wait, so the next one on that runner is said once again.
+func TestAHandOffWaitingForItsStagerIsLoggedOnce(t *testing.T) {
+	captured := captureLog(t)
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	for _, owner := range []string{"owner-a", "owner-b"} {
+		createRolloutRunner(t, r, owner)
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
+	}
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged, Message: "the release of quay.io/dam-agents/vm-runner:2 is not staged on this node yet"}
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Empty(t, captured.lines(runnerStagerWaitingMessage), "a wait within the settle timeout is not said")
+
+	r.runnerStagerMu.Lock()
+	wait := r.runnerStagerWaits[r.runnerName("owner-a")]
+	wait.since = time.Now().Add(-defaultRunnerSettleTimeout - time.Minute)
+	r.runnerStagerWaits[r.runnerName("owner-a")] = wait
+	r.runnerStagerMu.Unlock()
+	for range 2 {
+		require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	}
+	lines := captured.lines(runnerStagerWaitingMessage)
+	require.Len(t, lines, 1, "the wait is said once, not on every pass")
+	assert.Contains(t, lines[0], "not staged on this node yet", "the line quotes what the runner said about the release")
+
+	annotations := runnerAnnotations(t, r, "owner-a")
+	keys := make([]string, 0, len(annotations))
+	for key := range annotations {
+		keys = append(keys, key)
+	}
+	assert.ElementsMatch(t, []string{annRunnerRelease, annRunnerReleaseNamedAt, annRunnerHandoffAt, annRunnerTemplate}, keys, "the runner takes exactly the writes it took before")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-b", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, namedRelease(t, r, "owner-b"), "a reported wait keeps its place in the roll")
+
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV2, Target: runnerV2}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.runnerStagerMu.Lock()
+	_, waiting := r.runnerStagerWaits[r.runnerName("owner-a")]
+	r.runnerStagerMu.Unlock()
+	assert.False(t, waiting, "a settled hand-off forgets its wait")
+}
+
+// TEST_SCENARIO: a stall the API server refused leaves the hand-off exactly as it was, so the wait it was watching for its node's stager is still that wait: a conflict on the stall's write must not forget it, or the same hand-off says so and counts it twice.
+func TestAConflictedStallKeepsItsStagerWaitReported(t *testing.T) {
+	captured := captureLog(t)
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	createRolloutRunner(t, r, "owner-a")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	unstaged := vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged, Message: "the release of quay.io/dam-agents/vm-runner:2 is not staged on this node yet"}
+	nodes["owner-a"].release = unstaged
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+
+	name := r.runnerName("owner-a")
+	r.runnerStagerMu.Lock()
+	wait := r.runnerStagerWaits[name]
+	wait.since = time.Now().Add(-defaultRunnerSettleTimeout - time.Minute)
+	r.runnerStagerWaits[name] = wait
+	r.runnerStagerMu.Unlock()
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.Len(t, captured.lines(runnerStagerWaitingMessage), 1)
+
+	refuse := true
+	cs := r.client.(*fake.Clientset)
+	cs.PrependReactor("update", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if !refuse {
+			return false, nil, nil
+		}
+		return true, nil, k8serrors.NewConflict(appsv1.Resource("deployments"), name, errors.New("the deployment moved on"))
+	})
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldFailed, Message: "the release exited right after it took over"}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.NotContains(t, runnerAnnotations(t, r, "owner-a"), annRunnerHandoffStalled, "the refusal left the hand-off as it was")
+
+	r.runnerStagerMu.Lock()
+	wait, waiting := r.runnerStagerWaits[name]
+	r.runnerStagerMu.Unlock()
+	require.True(t, waiting, "the hand-off is still under way, so its wait is still watched")
+	assert.True(t, wait.reported, "and it has already been said")
+
+	refuse = false
+	nodes["owner-a"].release = unstaged
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Len(t, captured.lines(runnerStagerWaitingMessage), 1, "the same hand-off is not said twice")
+}
+
+// TEST_SCENARIO: a runner an operator or a garbage collector removed must not keep a wait in the controller's memory until it restarts, and a runner recreated under the same name must not inherit the wait of the one before it. The sweep's list is filtered by a label that can drift, so a wait its list does not hold is confirmed by a read of that runner: a live runner on its old UID keeps it, while an absent one and one whose UID changed lose it.
+func TestTheSweepForgetsWaitsOfRunnersThatAreGone(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	for _, owner := range []string{"owner-a", "owner-b"} {
+		createRolloutRunner(t, r, owner)
+		dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+		require.NoError(t, err)
+		dep.UID = types.UID("runner-" + owner)
+		_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	watched := func(owner string) bool {
+		r.runnerStagerMu.Lock()
+		defer r.runnerStagerMu.Unlock()
+		_, waiting := r.runnerStagerWaits[r.runnerName(owner)]
+		return waiting
+	}
+	depA, err := r.runnerDeployment(ctx, r.runnerName("owner-a"), false)
+	require.NoError(t, err)
+	require.True(t, watched("owner-a"), "the hand-off's wait is held under the runner it belongs to")
+
+	r.runnerStagerMu.Lock()
+	r.runnerStagerWaits[r.runnerName("owner-b")] = runnerStagerWait{since: time.Now(), uid: types.UID("runner-owner-b")}
+	r.runnerStagerMu.Unlock()
+
+	r.pruneRunnerHandoffUnstaged(ctx, nil)
+	assert.True(t, watched("owner-a"), "a live runner the sweep's label filter missed keeps its wait")
+	assert.True(t, watched("owner-b"))
+
+	deps := r.client.AppsV1().Deployments("test-agents")
+	require.NoError(t, deps.Delete(ctx, r.runnerName("owner-b"), metav1.DeleteOptions{}))
+	r.pruneRunnerHandoffUnstaged(ctx, nil)
+	assert.False(t, watched("owner-b"), "a runner that is gone is forgotten, its own wait and nothing else")
+	assert.True(t, watched("owner-a"), "a runner that is still there keeps its wait")
+
+	replaced := depA.DeepCopy()
+	replaced.UID = "another-runner"
+	_, err = deps.Update(ctx, replaced, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	r.pruneRunnerHandoffUnstaged(ctx, nil)
+	assert.False(t, watched("owner-a"), "a runner recreated under the same name is forgotten too")
+}
+
+// TEST_SCENARIO: a replacement runner that resumes a hand-off before any sweep prunes the wait of the runner it replaced must not inherit that wait's age: the wait is dated from its own first sighting, so it is said once, and once more only if its own wait outlasts the settle timeout.
+func TestAReplacementRunnerStartsItsOwnWait(t *testing.T) {
+	captured := captureLog(t)
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t)
+	createRolloutRunner(t, r, "owner-a")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldUnstaged}
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	name := r.runnerName("owner-a")
+	dep, err := r.runnerDeployment(ctx, name, false)
+	require.NoError(t, err)
+
+	r.runnerStagerMu.Lock()
+	r.runnerStagerWaits[name] = runnerStagerWait{since: time.Now().Add(-defaultRunnerSettleTimeout - time.Minute), uid: "the-runner-it-replaced", reported: true}
+	r.runnerStagerMu.Unlock()
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.runnerStagerMu.Lock()
+	wait := r.runnerStagerWaits[name]
+	r.runnerStagerMu.Unlock()
+	assert.Equal(t, dep.UID, wait.uid, "the wait belongs to the runner that is there now")
+	assert.WithinDuration(t, time.Now(), wait.since, 5*time.Second, "and is dated from its own first sighting")
+	assert.False(t, wait.reported, "so the replacement's wait is still to be said")
+	assert.Empty(t, captured.lines(runnerStagerWaitingMessage), "an old wait's age is not said for the replacement")
+}
+
 func runnerAnnotations(t *testing.T, r *AgentReconciler, owner string) map[string]string {
 	t.Helper()
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(owner), metav1.GetOptions{})
@@ -1448,9 +1730,10 @@ func TestARunnerThatCarriedConfiguredCPUDoesNotRollOnTheUpgrade(t *testing.T) {
 			}
 			pod := configured.Template.DeepCopy()
 
-			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped. Neither vintage rendered a topology spread.
+			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped. Neither vintage rendered a topology spread, and neither rendered a revision history limit.
 			old := configured.DeepCopy()
 			old.Template.Spec.TopologySpreadConstraints = nil
+			old.RevisionHistoryLimit = nil
 			for i := range old.Template.Spec.Containers {
 				c := &old.Template.Spec.Containers[i]
 				c.Image = ""
@@ -1896,6 +2179,89 @@ func TestAReadyPeerOnAnotherImageDoesNotReleaseTheRoll(t *testing.T) {
 
 	assert.False(t, r.runnerPodRefusedForItsOwner(ctx, runnerDeploymentOf(t, r, "owner-a")), "a peer on another image says nothing of the refused one")
 	assert.Contains(t, midRoll(t, r), r.runnerName("owner-a"), "so the refused runner keeps its place")
+}
+
+// TEST_SCENARIO: a runner scaled to zero reports zero replicas as its settled state, and its template still shows the pod that ran there. Nothing serves that pod now, so it is no proof that another owner's refused pod is admitted: the refused runner keeps its place.
+func TestAZeroReplicaPeerIsNoProofOfTheRelease(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
+	changeRunnerPod(r)
+	readyRunnerOnCandidate(t, r, "owner-peer")
+	settleRunnerScaledToZero(t, r, "owner-peer")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
+
+	assert.False(t, r.runnerTemplateRunsElsewhere(ctx, runnerDeploymentOf(t, r, "owner-a")), "a peer with no pod runs nothing")
+}
+
+// TEST_SCENARIO: a runner woken from zero carries the marker its wake wrote into the pod template, which no release sets and the rendered pod never has. It is a healthy peer on the release, so it is proof that another owner's refused pod is admitted.
+func TestAReadyPeerThatDiffersOnlyInItsStartMarkerIsProofOfTheRelease(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
+	changeRunnerPod(r)
+	readyRunnerOnCandidate(t, r, "owner-peer")
+	editOwnerRunner(t, r, "owner-peer", func(dep *appsv1.Deployment) {
+		if dep.Spec.Template.Annotations == nil {
+			dep.Spec.Template.Annotations = map[string]string{}
+		}
+		dep.Spec.Template.Annotations[annRunnerStartedAt] = time.Now().UTC().Format(time.RFC3339Nano)
+	})
+	settleRunnerPod(t, r, "owner-peer")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
+
+	assert.True(t, r.runnerTemplateRunsElsewhere(ctx, runnerDeploymentOf(t, r, "owner-a")), "the marker a wake wrote is not another release")
+}
+
+// TEST_SCENARIO: a peer a wake sized for its own machines carries a memory request and a CPU limit of its own, and a refusal can be about a size: it passed another size than the one refused, so the refused runner keeps its place.
+func TestAReadyPeerWithAnotherSizeIsNoProofOfTheRelease(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, "owner-a", "owner-peer")
+	changeRunnerPod(r)
+	readyRunnerOnCandidate(t, r, "owner-peer")
+	editOwnerRunner(t, r, "owner-peer", func(dep *appsv1.Deployment) {
+		c := &dep.Spec.Template.Spec.Containers[0]
+		if c.Resources.Limits == nil {
+			c.Resources.Limits = corev1.ResourceList{}
+		}
+		if c.Resources.Requests == nil {
+			c.Resources.Requests = corev1.ResourceList{}
+		}
+		c.Resources.Requests[corev1.ResourceMemory] = resource.MustParse("3Gi")
+		c.Resources.Limits[corev1.ResourceCPU] = resource.MustParse("3")
+	})
+	settleRunnerPod(t, r, "owner-peer")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	runnerReplicaSet(t, r, "owner-a", "FailedCreate")
+
+	assert.False(t, r.runnerTemplateRunsElsewhere(ctx, runnerDeploymentOf(t, r, "owner-a")), "another size is another pod")
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one owner's runner Deployment, edited and written back, which is how a test writes what a wake or the idle checker wrote.
+func editOwnerRunner(t *testing.T, r *AgentReconciler, owner string, edit func(*appsv1.Deployment)) {
+	t.Helper()
+	ctx := context.Background()
+	deps := r.client.AppsV1().Deployments("test-agents")
+	dep, err := deps.Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+	require.NoError(t, err)
+	edit(dep)
+	_, err = deps.Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a runner the idle checker has scaled to zero, whose Deployment has settled at no replicas.
+func settleRunnerScaledToZero(t *testing.T, r *AgentReconciler, owner string) {
+	t.Helper()
+	ctx := context.Background()
+	deps := r.client.AppsV1().Deployments("test-agents")
+	dep, err := deps.Get(ctx, r.runnerName(owner), metav1.GetOptions{})
+	require.NoError(t, err)
+	dep.Spec.Replicas = new(int32(0))
+	updated, err := deps.Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	updated.Status = appsv1.DeploymentStatus{ObservedGeneration: updated.Generation}
+	_, err = deps.UpdateStatus(ctx, updated, metav1.UpdateOptions{})
+	require.NoError(t, err)
 }
 
 // TEST_SCENARIO: an older ReplicaSet of the same runner Deployment was refused for a pod the Deployment no longer asks for — an older image. That failure describes another pod, so it is not this roll's refusal: the roll keeps its place.
