@@ -140,7 +140,8 @@ jobs:
     # `build-images (arm64)` would never report on a run that changes no agent
     # and the PR would wait on it forever. A job in a called workflow reports
     # as `<calling job> / <name>`, so this one stays here. A skipped job is
-    # one this change does not need, as for a docs-only change.
+    # one this change does not need, as for a pull request that changes no
+    # image.
     needs: [build, e2e]
     if: ${{ always() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
