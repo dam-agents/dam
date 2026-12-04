@@ -1,6 +1,6 @@
 # Schedules
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 A **Schedule** is a task attached to an Agent that fires on its own: a recurrence or a single moment, and a task prompt.
 A recurring Schedule may carry a **Precheck**, a shell command that decides each occurrence before any model wakes.
@@ -141,6 +141,7 @@ It is refused, with the reason, for a one-time schedule, on an Agent still onboa
 - A declined fire does not keep its Agent awake.
 - The last-run time moves only for a fire that actually ran.
 - A one-time schedule is never skipped by a Precheck, quiet hours or onboarding.
+- A one-time fire's delivery status is recovered, without running it again.
 
 ## Related
 

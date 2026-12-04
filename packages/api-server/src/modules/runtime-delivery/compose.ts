@@ -195,6 +195,7 @@ export function composeRuntimeDelivery(
   });
 
   const sweep = createCronSweep({
+    db: opts.db,
     outboxRepo,
     queue,
     agentRunningPort: opts.agentRunningPort,

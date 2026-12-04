@@ -11,11 +11,13 @@ describe("agent hints without the custom-resource watch", () => {
   it("publishes the hint and runs the in-process reactions", () => {
     const published: Array<{ owner: string; event: unknown }> = [];
     const changed: string[] = [];
+    const publish = async (owner: string, event: unknown) => {
+      published.push({ owner, event });
+    };
     const module = composeLiveEventsModule({
       bus: {
-        publish: async (owner, event) => {
-          published.push({ owner, event });
-        },
+        publish,
+        publishNow: publish,
         subscribe: () => () => {},
         close: async () => {},
       },

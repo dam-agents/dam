@@ -997,8 +997,8 @@ monitoring:
     critical: 0.9
     # Share of scheduler periods the runner's CPU limit throttled.
     throttled: 0.2
-    # The users' pools against what the nodes (memory) or the storage driver
-    # (storage) hold.
+    # The users' runner memory limits against the memory the nodes that can
+    # run a runner hold.
     overcommit: 1.5
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
@@ -1503,12 +1503,6 @@ apiServer:
   # t.me connect links and for mention detection; when empty the api-server
   # discovers it at startup via the Bot API.
   telegramBotName: ""
-  # -- ImgBB API key (https://api.imgbb.com). Slack fetches a message's icon
-  # from the public internet, so agent avatars are uploaded to ImgBB for Slack
-  # replies to show them. The images are public to anyone with the URL and
-  # named by a hash, never by the agent name. Leave empty and Slack replies
-  # still carry the agent's name, with the app's own icon.
-  imgbbApiKey: ""
   webSearch:
     # -- Search key of the install (Tavily, https://tavily.com). With a key,
     # an agent with Web search control on searches through the platform's own
@@ -1910,6 +1904,8 @@ apiServer:
     # poolMax, and mid-rollout so do the surge pod and the pod still draining:
     # keep (replicas + 2) × poolMax under the server's `max_connections`
     # (Postgres defaults to 100, less 3 reserved, shared with Keycloak).
+    # Two at least: a lock is a transaction of its own while the work inside it
+    # reads the pool, so a pool of one waits on itself.
     poolMax: 32
     # Postgres TLS mode for an external DB: require | verify-ca | verify-full.
     # null = no TLS (the in-cluster postgres). verify-ca/verify-full need caCert.

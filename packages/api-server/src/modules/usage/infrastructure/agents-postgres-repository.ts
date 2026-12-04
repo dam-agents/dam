@@ -47,6 +47,22 @@ export function listAgentIdsByOwner(db: Db, pseudo: SubPseudonymizer) {
   };
 }
 
+export function ownsRegisteredAgent(db: Db, pseudo: SubPseudonymizer) {
+  return async (agentId: string, rawSub: string): Promise<boolean> => {
+    const rows = await db
+      .select({ id: agents.id })
+      .from(agents)
+      .where(
+        and(
+          eq(agents.id, agentId),
+          eq(agents.ownerSub, pseudo.hashSub(rawSub)),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  };
+}
+
 export function listLiveAgentIds(db: Db) {
   return async (): Promise<string[]> => {
     const rows = await db

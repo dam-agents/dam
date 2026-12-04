@@ -45,8 +45,10 @@ type Store struct {
 	fleet    map[string]*unstructured.Unstructured
 	indexer  cache.Indexer
 	synced   bool
-	contact  time.Time
 	feedDown bool
+
+	// UNIT_BOUNDARY_DESCRIPTION: servedAt is when the store last answered the fleet, in unix seconds and zero before its first answer. It is an atomic rather than a field of the guarded block because the liveness probe reads it with a five-second budget while a relist holds mu across a comparison of the whole fleet.
+	servedAt atomic.Int64
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: Open connects, but decides nothing about the fleet until Relist answers. TLS is the driver's: the URL carries sslmode and, when the install sets a CA, sslrootcert, so libpq's own rules apply — require plus a root certificate verifies, and verify-full checks the host name.
@@ -109,16 +111,26 @@ func (s *Store) Healthy() error {
 	if s.feedDown {
 		return errors.New("the Agent store's change feed is down")
 	}
-	if age := time.Since(s.contact); age > contactTimeout {
+	if age := time.Since(s.ServedAt()); age > contactTimeout {
 		return fmt.Errorf("the Agent store last answered %s ago", age.Round(time.Second))
 	}
 	return nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: ServedAt is the last instant the store answered the fleet, as a list, a relist or a notification, and the zero time before its first answer. A leader's liveness measures an outage from it rather than from its own samples, because a feed that reconnected between two samples and broke again did serve the fleet in between, and that is recovery however briefly a probe looked. It reads no lock, so it answers while a relist holds the fleet.
+func (s *Store) ServedAt() time.Time {
+	if at := s.servedAt.Load(); at != 0 {
+		return time.Unix(at, 0)
+	}
+	return time.Time{}
+}
+
+func (s *Store) markServed() { s.servedAt.Store(time.Now().Unix()) }
+
 // UNIT_BOUNDARY_DESCRIPTION: Get reads one Agent live: the reconcile of a victim and a delete both decide
 // UNIT_BOUNDARY_DESCRIPTION: from this rather than from the cache.
 func (s *Store) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
-	rows, err := s.read(ctx, name)
+	rows, err := s.read(ctx, name, "")
 	if err != nil {
 		return nil, err
 	}
@@ -129,9 +141,11 @@ func (s *Store) Get(ctx context.Context, name string) (*unstructured.Unstructure
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: List reads the fleet live, filtered by the same labels a custom-resource list
-// UNIT_BOUNDARY_DESCRIPTION: took.
+// UNIT_BOUNDARY_DESCRIPTION: took. An exact owner is the definition's own column, so an owner's list asks the
+// UNIT_BOUNDARY_DESCRIPTION: server for that owner's definitions and children alone, and never reads the fleet.
 func (s *Store) List(ctx context.Context, selector labels.Selector) ([]unstructured.Unstructured, error) {
-	rows, err := s.read(ctx, "")
+	owner, _ := selector.RequiresExactMatch(labelOwner)
+	rows, err := s.read(ctx, "", owner)
 	if err != nil {
 		return nil, err
 	}
@@ -173,10 +187,11 @@ FROM control.agents a
 LEFT JOIN control.agent_signals s ON s.agent_id = a.id
 LEFT JOIN control.agent_status st ON st.agent_id = a.id`
 
-// UNIT_BOUNDARY_DESCRIPTION: read loads the definitions with the rows the controller observes them by.
-// UNIT_BOUNDARY_DESCRIPTION: An Agent is always written with its signals row, but a reader that cannot
-// UNIT_BOUNDARY_DESCRIPTION: see the second yet must not report the first as absent.
-func (s *Store) read(ctx context.Context, name string) ([]loadedAgent, error) {
+// UNIT_BOUNDARY_DESCRIPTION: read loads the definitions with the rows the controller observes them by. An
+// UNIT_BOUNDARY_DESCRIPTION: Agent is always written with its signals row, but a reader that cannot see the
+// UNIT_BOUNDARY_DESCRIPTION: second yet must not report the first as absent. A name or an owner is applied
+// UNIT_BOUNDARY_DESCRIPTION: before the children are fetched, so neither reads rows its answer cannot hold.
+func (s *Store) read(ctx context.Context, name, owner string) ([]loadedAgent, error) {
 	// UNIT_BOUNDARY_DESCRIPTION: one read is one snapshot. A definition written between the four statements would otherwise be read as half its old spec and half its new children, and a relist built from that is a fleet that never existed.
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -184,9 +199,13 @@ func (s *Store) read(ctx context.Context, name string) ([]loadedAgent, error) {
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	query, args := definitionQuery, []any(nil)
-	if name != "" {
+	switch {
+	case name != "":
 		query += " WHERE a.id = $1"
 		args = append(args, name)
+	case owner != "":
+		query += " WHERE a.owner_sub = $1"
+		args = append(args, owner)
 	}
 	query += " ORDER BY a.id"
 	rows, err := tx.Query(ctx, query, args...)
@@ -414,8 +433,8 @@ func (s *Store) feed(ctx context.Context, notify func(Notify)) error {
 	}
 	s.mu.Lock()
 	s.feedDown = false
-	s.contact = time.Now()
 	s.mu.Unlock()
+	s.markServed()
 	// UNIT_BOUNDARY_DESCRIPTION: a reconnect is a fresh fleet. Every Agent is reconciled again, not only the ones that moved, because the reconciles it missed may have failed.
 	for _, name := range sorted(append(changed, s.Names()...)) {
 		notify(Notify{Name: name, Table: "agents", Urgent: false})
@@ -475,9 +494,7 @@ func (s *Store) feed(ctx context.Context, notify func(Notify)) error {
 			if !ok {
 				continue
 			}
-			s.mu.Lock()
-			s.contact = time.Now()
-			s.mu.Unlock()
+			s.markServed()
 			if event.Table == "user_budgets" {
 				notify(event)
 				continue
@@ -508,9 +525,7 @@ func (s *Store) feed(ctx context.Context, notify func(Notify)) error {
 			if err != nil {
 				return err
 			}
-			s.mu.Lock()
-			s.contact = time.Now()
-			s.mu.Unlock()
+			s.markServed()
 			for _, name := range changed {
 				notify(Notify{Name: name, Table: "agents", Urgent: false})
 			}
@@ -555,7 +570,7 @@ func (s *Store) setLocked(agent *unstructured.Unstructured) {
 // UNIT_BOUNDARY_DESCRIPTION: Comparing the objects rather than a sequence is what catches an observation
 // UNIT_BOUNDARY_DESCRIPTION: the api-server never versions.
 func (s *Store) relist(ctx context.Context) (changed, deleted []string, err error) {
-	rows, err := s.read(ctx, "")
+	rows, err := s.read(ctx, "", "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -595,8 +610,8 @@ func (s *Store) relist(ctx context.Context) (changed, deleted []string, err erro
 			}})
 		}
 	}
+	s.markServed()
 	s.synced = true
-	s.contact = time.Now()
 	return sorted(changed), sorted(deleted), nil
 }
 

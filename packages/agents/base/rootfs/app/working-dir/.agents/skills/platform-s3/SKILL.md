@@ -61,6 +61,9 @@ Always address buckets by name, never by subdomain: `aws s3 ls s3://<bucket>` an
 - A 403 whose body says the storage connection is limited to a bucket: the request named a bucket outside the one the Connection was created for, and the gateway did not sign it.
   Use that bucket, or another profile whose Connection covers the path.
   The platform user chose the bucket; report it, do not work around it.
+- A 403 whose body says the Connection is limited to a bucket and a copy names its source bucket in a header: the gateway cannot tell which bucket a server-side copy reads from, so it does not sign one on a bucket-limited Connection.
+  This includes a copy inside the one bucket the Connection was created for.
+  Download the object and upload it instead.
 - `SignatureDoesNotMatch` or `InvalidAccessKeyId` from the endpoint itself means the request never named a Connection the gateway could sign for.
   Send it through a platform profile with its placeholder as the access key ID.
 - `AccessDenied` is the key's own permission limit on the endpoint.

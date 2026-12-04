@@ -4,7 +4,8 @@ name: CI/CD
 # it on as inputs; build.yml (mise check and the images, then the dev chart
 # and the security scan) and e2e.yml (the smoke suite's two jobs) read the inputs
 # and never the event. On main, build.yml hands what the run published to
-# security.yml, which scans it. A tag's release publishes from here.
+# security.yml, which scans the lockfiles and, in the nightly run, the images.
+# A tag's release publishes from here.
 #
 # Steps that repeat across jobs live in .github/actions: setup-mise (mise and
 # the quay.io login) and agent-tools. They are referenced as `./`, not the
@@ -140,7 +141,8 @@ jobs:
     # `build-images (arm64)` would never report on a run that changes no agent
     # and the PR would wait on it forever. A job in a called workflow reports
     # as `<calling job> / <name>`, so this one stays here. A skipped job is
-    # one this change does not need, as for a docs-only change.
+    # one this change does not need, as for a pull request that changes no
+    # image.
     needs: [build, e2e]
     if: ${{ always() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest

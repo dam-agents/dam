@@ -75,7 +75,18 @@ func TestGatewayEgressReachesThePublicInternetButNoPrivateRange(t *testing.T) {
 	blocks := ipBlocks(gatewayEgressFor(t, nil))
 	require.Len(t, blocks, 2, "only the two public blocks without operator ranges")
 	assert.ElementsMatch(t, []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"}, blocks["0.0.0.0/0"])
-	assert.ElementsMatch(t, []string{"::1/128", "fc00::/7", "fe80::/10"}, blocks["::/0"])
+	// UNIT_BOUNDARY_DESCRIPTION: a NAT64 install translates a private IPv4 destination into 64:ff9b:: with that address in its last bytes, and the packet leaves as IPv6, so those forms are closed here too. Only the translated private ranges are: the whole prefix would cut off every public IPv4-only service the gateway must still reach.
+	assert.ElementsMatch(t, []string{
+		"::1/128", "fc00::/7", "fe80::/10",
+		"64:ff9b::/104", "64:ff9b::a00:0/104", "64:ff9b::6440:0/106", "64:ff9b::7f00:0/104",
+		"64:ff9b::a9fe:0/112", "64:ff9b::ac10:0/108", "64:ff9b::c0a8:0/112",
+	}, blocks["::/0"])
+}
+
+// TEST_SCENARIO: an install opens an IPv6 range for its own services. The cloud metadata endpoints stay closed in it, and they stay closed in the form a NAT64 install reaches them by.
+func TestGatewayEgressOpenedIPv6RangeStillClosesTheMetadataEndpoints(t *testing.T) {
+	blocks := ipBlocks(gatewayEgressFor(t, []string{"::/0"}))
+	assert.ElementsMatch(t, []string{"fd00:ec2::254/128", "64:ff9b::a9fe:a9fe/128", "64:ff9b::6464:64c8/128"}, blocks["::/0"])
 }
 
 func TestGatewayEgressAdmitsThePlatformPodsItDialsOnTheirPortsOnly(t *testing.T) {
