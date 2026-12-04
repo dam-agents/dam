@@ -185,6 +185,8 @@ export function startApiServerApp(deps: ApiServerDeps) {
     editorSockets,
     isTermsAccepted: deps.isTermsAccepted,
     surfaceAttribution: deps.surfaceAttribution,
+    ownerMayAct: async (sub) =>
+      (await deps.apiKeysModule.verifyOwnerActive(sub)) !== "inactive",
   });
   const acpRelay = createAcpRelay(
     config.namespace,

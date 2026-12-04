@@ -52,7 +52,7 @@ export type RelayAdmissionResult =
       user: UserIdentity;
       surface: string;
       editor: RelayEditor | null;
-      expiresAt?: Date;
+      stillAllowed: () => Promise<boolean>;
       attached: () => void;
       opened: (client: WebSocket) => void;
       watchKey: (onDead: () => void) => () => void;
@@ -68,6 +68,7 @@ export interface RelayAdmissionDeps {
   editorSockets: EditorSockets;
   isTermsAccepted: IsAcceptedPort;
   surfaceAttribution: SurfaceAttribution;
+  ownerMayAct?: (sub: string) => Promise<boolean>;
 }
 
 export type RelayAdmission = (
@@ -170,7 +171,19 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       ok: true,
       user,
       surface,
-      expiresAt: admitted.principal.expiresAt,
+      stillAllowed: async () => {
+        try {
+          if (deps.ownerMayAct && !(await deps.ownerMayAct(user.sub)))
+            return false;
+          const again = await deps.standingOf(agentId, user);
+          if (again === null) return false;
+          return (
+            again.role === "owner" || again.permissions.includes(permission)
+          );
+        } catch {
+          return true;
+        }
+      },
       editor: editor && {
         email: editor.email,
         ownerSub: editor.ownerSub,
@@ -226,7 +239,7 @@ export type UpgradeRouteHandler = (
 
 const HSTS = "Strict-Transport-Security: max-age=31536000; includeSubDomains";
 
-const MAX_TIMER_MS = 2 ** 31 - 1;
+const STANDING_RECHECK_MS = 60_000;
 
 export function addUpgradeSecurityHeaders(wss: WebSocketServer): void {
   wss.on("headers", (headers) => {
@@ -297,22 +310,12 @@ export function relayRoute(
     if (!admitted.ok) return deny(admitted.kind);
     if (agentAllows && !(await agentAllows(agentId)))
       return deny("not-permitted");
-    if (socket.destroyed) return;
-    const expiresAt = admitted.expiresAt?.getTime();
-    let expiry: NodeJS.Timeout | undefined;
-    if (expiresAt !== undefined) {
-      const arm = (): void => {
-        const left = expiresAt - Date.now();
-        if (left <= 0) {
-          socket.destroy();
-          return;
-        }
-        expiry = setTimeout(arm, Math.min(left, MAX_TIMER_MS));
-      };
-      arm();
-      socket.once("close", () => clearTimeout(expiry));
-    }
-    if (socket.destroyed) return;
+    const standing = setInterval(() => {
+      void admitted.stillAllowed().then((allowed) => {
+        if (!allowed) socket.destroy();
+      });
+    }, STANDING_RECHECK_MS);
+    socket.once("close", () => clearInterval(standing));
     socket.once(
       "close",
       admitted.watchKey(() => socket.destroy()),
