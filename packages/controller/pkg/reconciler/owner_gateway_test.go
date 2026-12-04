@@ -476,7 +476,7 @@ func TestOwnerGateway_AnOfferMovesOnlyTheVersion(t *testing.T) {
 	offered, err := renderOwnerGateway(agents, cfg, &ownerGatewayRepairPlan{version: ownerGatewayTemplateRev + "-repair-1"})
 	require.NoError(t, err)
 
-	assert.Equal(t, "o1-owner-gateway-repair-1", ownerGatewayLDSVersion(t, offered.LDS), "the files move, so the pod reads them again")
+	assert.Equal(t, ownerGatewayTemplateRev+"-repair-1", ownerGatewayLDSVersion(t, offered.LDS), "the files move, so the pod reads them again")
 	assert.Equal(t, plain.Revisions, offered.Revisions, "the revision a health path answers is what was rendered, not how often it was sent")
 	assert.Equal(t, resourcesOf(t, plain.LDS), resourcesOf(t, offered.LDS), "every listener is the one Envoy already has")
 	assert.Equal(t, resourcesOf(t, plain.CDS), resourcesOf(t, offered.CDS))
