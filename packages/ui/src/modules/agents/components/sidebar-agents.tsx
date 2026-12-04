@@ -87,13 +87,7 @@ export function SidebarAgents({
         startSession(agent.id);
       })}
       onOpenPeople={navigate(() => openAgentSettings(agent.id, "people"))}
-      actions={
-        <SidebarAgentActions
-          agent={agent}
-          onNewSession={navigate(() => startSession(agent.id))}
-          onNavigate={onNavigate}
-        />
-      }
+      actions={<SidebarAgentActions agent={agent} onNavigate={onNavigate} />}
     />
   );
 

@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
@@ -1277,6 +1278,55 @@ func TestTheSweepFollowsOwnersHandOffsInParallel(t *testing.T) {
 	assert.Less(t, elapsed, 2*takes+takes/2, "the sweep waited for the owners one after another")
 }
 
+// TEST_SCENARIO: the write that clears a settled hand-off is refused as a conflict once, as a real API server refuses a write from a copy of the Deployment that another write moved on. The sweep keeps following the hand-off and clears it on its next poll, so the runner's place in the roll is free within a poll rather than at the next sweep.
+func TestAConflictClearingASettledHandOffIsRetriedOnTheNextPoll(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.Contains(t, runnerAnnotations(t, r, "owner-a"), annRunnerHandoffAt)
+	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV2, Target: runnerV2}
+	conflicts := 0
+	r.client.(*fake.Clientset).PrependReactor("update", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		dep := action.(k8stesting.UpdateAction).GetObject().(*appsv1.Deployment)
+		if conflicts > 0 || dep.Annotations[annRunnerHandoffAt] != "" {
+			return false, nil, nil
+		}
+		conflicts++
+		return true, nil, k8serrors.NewConflict(appsv1.Resource("deployments"), dep.Name, errors.New("the object has been modified"))
+	})
+
+	started := time.Now()
+	r.followIdleRunnerHandoff(ctx, "owner-a")
+	assert.Equal(t, 1, conflicts, "the first clear was refused")
+	assert.NotContains(t, runnerAnnotations(t, r, "owner-a"), annRunnerHandoffAt, "the sweep cleared the settled hand-off after the conflict")
+	assert.Less(t, time.Since(started), 3*runnerHandoffFollowPoll, "the clear was retried on the next poll")
+}
+
+// TEST_SCENARIO: a release reaches the install one runner at a time, so every other runner finds no free place on each of its turns. Each logs that it waits once, not once per turn.
+func TestARunnerWaitingForAPlaceLogsItOnce(t *testing.T) {
+	ctx := context.Background()
+	owners := []string{"owner-a", "owner-b", "owner-c"}
+	r, _ := setupRolloutReconciler(t, owners...)
+	r.config.VM.Runner.Rollout.MaxConcurrent = 1
+	for _, owner := range owners {
+		require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
+	}
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	require.Equal(t, runnerV2, namedRelease(t, r, "owner-a"))
+	captured := captureLog(t)
+
+	for range 3 {
+		for _, owner := range owners[1:] {
+			require.NoError(t, r.applyRunnerDeployment(ctx, owner, r.runnerOwnerRef(ctx), true, nil))
+			require.Equal(t, runnerV1, namedRelease(t, r, owner), "the width's one place is taken")
+		}
+	}
+	assert.Len(t, captured.lines(handoffWaitsForPlace), 2, "one line for each waiting runner")
+}
+
 // TEST_SCENARIO: a place check reads every runner's Deployment and clears the rolls that settled. The settling of a hand-off lands between that read and the clear. The controller's own fake checks no resource version, so a clear that writes the whole Deployment it read puts the settled hand-off's place back, which is the lost update a real API server refuses as a conflict. That place belongs to no turn, so it holds a slot in the width and the next owner's turn finds no place until the runner's own reconcile settles the hand-off again. The clear removes its own three annotations as a merge patch, which cannot undo the write another turn made.
 func TestClearingASettledRollLeavesASettledHandOffCleared(t *testing.T) {
 	ctx := context.Background()
@@ -1398,8 +1448,9 @@ func TestARunnerThatCarriedConfiguredCPUDoesNotRollOnTheUpgrade(t *testing.T) {
 			}
 			pod := configured.Template.DeepCopy()
 
-			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped.
+			// TEST_SCENARIO: the stored hash is the pod as that release hashed it: the pod as it rendered it, less the image and the builtin release env, and less the memory the later vintage had already dropped. Neither vintage rendered a topology spread.
 			old := configured.DeepCopy()
+			old.Template.Spec.TopologySpreadConstraints = nil
 			for i := range old.Template.Spec.Containers {
 				c := &old.Template.Spec.Containers[i]
 				c.Image = ""
@@ -1446,6 +1497,23 @@ func TestARunnerPodTakesTheInstallsAffinity(t *testing.T) {
 	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, offGPU, dep.Spec.Template.Spec.Affinity)
+}
+
+// TEST_SCENARIO: a runner pod with no spread of its own gets the scheduler's default one, whose zone term pulls every new runner onto the nodes with no zone label. Every runner pod carries an explicit spread by node, which replaces the default. It selects only the owner's own runner, so it adds no count of other owners' runners over the scheduler's resource scoring. The pinned template hash above holds, so a runner that is up keeps its pod.
+func TestARunnerPodReplacesTheDefaultSpread(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	spread := getRunnerDeployment(t, r).Spec.Template.Spec.TopologySpreadConstraints
+	require.Len(t, spread, 1)
+	assert.Equal(t, corev1.LabelHostname, spread[0].TopologyKey)
+	assert.Equal(t, corev1.ScheduleAnyway, spread[0].WhenUnsatisfiable)
+	assert.EqualValues(t, 1, spread[0].MaxSkew)
+	selector, err := metav1.LabelSelectorAsSelector(spread[0].LabelSelector)
+	require.NoError(t, err)
+	assert.True(t, selector.Matches(labels.Set(vmRunnerLabels(testOwner, ""))), "the spread does not select the owner's own runner")
+	assert.False(t, selector.Matches(labels.Set(vmRunnerLabels("another-owner", ""))), "the spread counts another owner's runner")
 }
 
 // TEST_SCENARIO: the roll's width is a count or a share of the install's runners. A share is rounded up, so a share of a few owners still moves one at a time, and a share of none is one rather than none.

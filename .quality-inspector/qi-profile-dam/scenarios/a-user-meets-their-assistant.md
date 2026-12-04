@@ -8,15 +8,13 @@ Then Dammy is there as an ordinary agent, with its own avatar
 And it holds the *DAM connection*, which its Connections page lists as *Acts as you on DAM*
 And neither Settings → Experimental features nor Settings → Internal features offers a row for the assistant or for the DAM connection
 
-## AC-1b — the DAM connection is offered to the account's agents in the catalog
+## AC-1b — every other agent holds the DAM connection as itself
 
-Given that account with an agent's Connections page open
-When they choose *Add connection*
-Then *DAM connection* is offered, whose pane has no field to fill and one button, *Create connection*
-When they click it
-Then the agent's Connections page lists *DAM connection*, flagged *Acts as you on DAM*, and the API keys settings show a key named *DAM connection*
-And its ⋯ menu still offers *Remove from this agent* and *Rotate key*
-And another agent's *Add connection* offers the same connection, for a second grant
+Given that account with another agent of theirs, made after the assistant
+When they open that agent's Connections page
+Then it lists *DAM connection*, which reads *Acts as itself on DAM*, with no *Change* button
+And its ⋯ menu offers *Remove from this agent*
+And the API keys settings show a key of that agent's own, marked with the agent's id
 
 ## AC-2 — the assistant's first chat opens on its greeting
 

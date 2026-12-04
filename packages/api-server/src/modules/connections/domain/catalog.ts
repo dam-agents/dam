@@ -1058,7 +1058,7 @@ function dam(
     name: brandName,
     category: "app",
     isCustom: false,
-    description: `Drive this install as you, from an Agent: the \`dam\` CLI, already signed in.`,
+    description: `Lets an Agent call this install as itself: the \`dam\` CLI, already signed in.`,
     iconSlug: "key",
     authKind: "header",
     host: target.host,

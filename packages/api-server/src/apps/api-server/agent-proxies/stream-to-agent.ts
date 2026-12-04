@@ -2,22 +2,13 @@ import { request as httpRequest } from "node:http";
 import { Readable, Transform } from "node:stream";
 import type { TurnOutcome } from "../../../events.js";
 
-const PROXY_RESPONSE_HEADER_ALLOWLIST = new Set([
+const PROXY_REQUEST_HEADER_ALLOWLIST = new Set([
   "content-type",
   "content-length",
 ]);
-const PROXY_HOP_BY_HOP_HEADERS = new Set([
-  "host",
-  "authorization",
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-  "expect",
+const PROXY_RESPONSE_HEADER_ALLOWLIST = new Set([
+  "content-type",
+  "content-length",
 ]);
 
 export interface StreamToAgentInput {
@@ -47,8 +38,7 @@ export function streamToAgent(input: StreamToAgentInput): Promise<Response> {
   };
   const outHeaders: Record<string, string> = {};
   request.headers.forEach((v, k) => {
-    if (PROXY_HOP_BY_HOP_HEADERS.has(k.toLowerCase())) return;
-    outHeaders[k] = v;
+    if (PROXY_REQUEST_HEADER_ALLOWLIST.has(k.toLowerCase())) outHeaders[k] = v;
   });
 
   return new Promise<Response>((resolve) => {
@@ -80,6 +70,11 @@ export function streamToAgent(input: StreamToAgentInput): Promise<Response> {
         }
         const status = upstreamRes.statusCode ?? 502;
         report(status >= 200 && status < 300 ? "success" : "failure");
+        if (status >= 300 && status < 400) {
+          upstreamRes.destroy();
+          resolveOnce(json({ error: "instance answered a redirect" }, 502));
+          return;
+        }
         const body = Readable.toWeb(upstreamRes) as ReadableStream<Uint8Array>;
         resolveOnce(new Response(body, { status, headers: responseHeaders }));
       },

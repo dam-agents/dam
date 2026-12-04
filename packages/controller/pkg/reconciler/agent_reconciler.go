@@ -57,6 +57,7 @@ type AgentReconciler struct {
 	runnerEndpoint        func(owner string) string
 	runnerRollMu          sync.Mutex
 	runnerRoll            runnerRollView
+	runnerRollWaitLogged  map[string]string
 	rollViewTTL           time.Duration
 	requeue               func(name string, after time.Duration)
 	lifetime              context.Context
@@ -85,6 +86,7 @@ type AgentReconciler struct {
 	holdHeld              sync.Map
 	grantProbes           sync.Map
 	noNodeResize          sync.Map
+	resizeRefused         sync.Map
 	steppedSince          sync.Map
 	allocationWaits       sync.Map
 	vmDiskGrows           sync.Map
@@ -353,8 +355,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	}
 	agentSpec := &agent.Spec
 
-	credentialSecrets, err := listAgentCredentialSecrets(ctx, r.client, r.config.Namespace, name, owner,
-		agentSpec.GrantedSecretIDs, agentSpec.GrantedConnectionIDs)
+	credentialSecrets, err := listAgentCredentialSecrets(ctx, r.client, r.config.Namespace, name, owner, agentSpec)
 	if err != nil {
 		return r.setError(ctx, name, fmt.Sprintf("listing credential secrets: %v", err))
 	}
@@ -1084,8 +1085,8 @@ func (r *AgentReconciler) setError(ctx context.Context, name, msg string) error 
 	return fmt.Errorf("agent %s: %s", name, msg)
 }
 
-func (r *AgentReconciler) SetBackoffExceeded(ctx context.Context, name string, attempts int, cause error) {
-	msg := fmt.Sprintf("reconcile failed %d times, retrying with capped backoff: %v", attempts, cause)
+func (r *AgentReconciler) SetBackoffExceeded(ctx context.Context, name string, cause error) {
+	msg := fmt.Sprintf("reconcile keeps failing, retrying with capped backoff: %v", cause)
 	if err := r.updateStatus(ctx, name, func(s *apiv1.AgentStatus) {
 		setStatusCondition(s, apiv1.ConditionReconciled, false, "Reconciled", "BackoffLimitExceeded", msg, 0)
 	}); err != nil {

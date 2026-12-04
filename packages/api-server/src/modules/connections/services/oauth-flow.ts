@@ -27,7 +27,10 @@ import {
   resolveOAuthClientSecret,
 } from "./oauth-token.js";
 import { scopeGitHubUserToken, type OAuthClient } from "./github-user-token.js";
-import { rederiveGitHubChildren } from "./github-children.js";
+import {
+  rederiveGitHubChildren,
+  rederiveGitHubGrantTokens,
+} from "./github-children.js";
 import { withoutParentScope } from "../domain/github-parent.js";
 import { recordAccountLabel } from "./account-label.js";
 import { createMcpToolList } from "./mcp-tool-list.js";
@@ -177,7 +180,7 @@ export function createOAuthFlowService(deps: {
         }
         if (fresh.isParent) {
           await deps.secretStore.putFields(fresh.auth.accessTokenRef, fields);
-          const expiresAt = await rederiveGitHubChildren(
+          const childrenExpireAt = await rederiveGitHubChildren(
             {
               repo: deps.repo,
               secretStore: deps.secretStore,
@@ -187,6 +190,16 @@ export function createOAuthFlowService(deps: {
             tokens,
             client,
           );
+          const grants = await rederiveGitHubGrantTokens(
+            {
+              secretStore: deps.secretStore,
+              githubAppEngine: deps.githubAppEngine,
+            },
+            fresh,
+            tokens,
+            client,
+          );
+          const expiresAt = earliestExpiry(childrenExpireAt, grants.expiresAt);
           await deps.repo.updateAuth(conn.id, {
             ...withoutParentScope(
               fresh,
@@ -196,6 +209,7 @@ export function createOAuthFlowService(deps: {
             scopes:
               tokens.scopes ?? pending.provider.scopes ?? fresh.auth.scopes,
             ...(expiresAt !== undefined ? { expiresAt } : {}),
+            ...(grants.derived ? { derived: grants.derived } : {}),
           });
           return;
         }
@@ -256,7 +270,7 @@ export function createOAuthFlowService(deps: {
           reauth: isReauth,
         },
       });
-      if (!isReauth && !conn.isParent) {
+      if (!isReauth) {
         emit({
           type: EventType.ConnectionCreated,
           actorSub: pending.ctx.ownerId,

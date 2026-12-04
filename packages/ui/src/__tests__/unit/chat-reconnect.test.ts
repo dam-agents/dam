@@ -9,9 +9,11 @@ import { afterEach, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({
   operable: false,
   state: "running" as string,
+  disabled: false,
   connectionState: "reconnecting" as string,
   retryChannel: vi.fn(),
   resumeSession: vi.fn(),
+  resetSession: vi.fn(),
   busy: false,
   loadingSession: false,
   sendPrompt: vi.fn(async () => {}),
@@ -33,7 +35,14 @@ function mockModule(path: string, exports: Record<string, unknown>): void {
 
 const components = new Map<string, string[]>();
 for (const [path, names] of [
-  ["../../modules/agents/components/avatar/agent-avatar.js", ["AgentAvatar"]],
+  [
+    "../../modules/agents/components/avatar/agent-avatar.js",
+    ["AgentAvatar", "avatarMood"],
+  ],
+  [
+    "../../modules/agents/components/agent-disabled-notice.js",
+    ["AgentDisabledNotice"],
+  ],
   [
     "../../modules/agents/components/agent-start-notice.js",
     ["AgentStartNotice", "hasStartNotice"],
@@ -81,10 +90,6 @@ for (const [path, names] of [
   [
     "../../modules/sessions/components/background-work-indicator.js",
     ["BackgroundWorkIndicator"],
-  ],
-  [
-    "../../modules/starter-kits/components/onboarding-bar.js",
-    ["OnboardingBar"],
   ],
   ["../../modules/starter-kits/components/kit-update-bar.js", ["KitUpdateBar"]],
   ["../../modules/files/components/home-volume-bar.js", ["HomeVolumeBar"]],
@@ -269,7 +274,7 @@ mockModule("../../modules/sessions/hooks/use-app-side-panel-tabs.js", {
 });
 mockModule("../../modules/sessions/hooks/use-acp-session.js", {
   useAcpSession: () => ({
-    resetSession: vi.fn(),
+    resetSession: fake.resetSession,
     resumeSession: fake.resumeSession,
     loadOlderMessages: vi.fn(),
     sendPrompt: fake.sendPrompt,
@@ -328,6 +333,7 @@ vi.doMock("../../modules/agents/api/queries.js", async (importOriginal) => ({
     id: "a-1",
     name: "Code Guardian",
     state: fake.state,
+    disabled: fake.disabled,
     overBudget: false,
     features: { liveUpdates: true },
     access: { role: "owner", editors: [], permissions: [] },
@@ -545,6 +551,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   fake.busy = false;
   fake.loadingSession = false;
+  fake.disabled = false;
   fake.connectionState = "reconnecting";
   fake.greeting = { kind: "none" };
   fake.assistantChat = false;
@@ -741,6 +748,22 @@ it("offers Retry on a conversation that would not load", () => {
       b.textContent?.includes("Retry"),
     ),
   ).toBe(false);
+});
+
+// TEST_SCENARIO: a disabled agent has one screen: a session of it, opened from a list or left open when it was disabled, gives way to its empty chat, since a session reads from the stopped machine; an enabled agent keeps its session.
+it("closes a disabled agent's session for its disabled screen", () => {
+  fake.disabled = true;
+  fake.loadingSession = true;
+  const el = openChat("hibernated", false);
+  expect(fake.resetSession).toHaveBeenCalled();
+  expect(el.querySelector("textarea")).toBeNull();
+
+  act(() => root?.unmount());
+  root = null;
+  fake.resetSession.mockClear();
+  fake.disabled = false;
+  openChat("running", true);
+  expect(fake.resetSession).not.toHaveBeenCalled();
 });
 
 // TEST_SCENARIO: a chat opening on a conversation that is still loading, as when a sleeping agent wakes, says the message waits for it, the way a connecting chat does.

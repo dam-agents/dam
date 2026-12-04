@@ -59,6 +59,13 @@ export interface ConnectionsDriver {
     agentName: string,
     held: boolean,
   ): Promise<void>;
+  lookAtAgent(person: Person, agentName: string): Promise<void>;
+  takePlatform(person: Person, agentName: string): Promise<void>;
+  expectPlatformHeld(
+    person: Person,
+    agentName: string,
+    asItself: boolean,
+  ): Promise<void>;
 }
 
 export interface ChatDriver {

@@ -10,6 +10,7 @@ import {
   clientSurface,
   hasAgentBinding,
   hasScope,
+  actorOf,
   logWsAttach,
   upgradeSourceIp,
   type Authenticate,
@@ -29,6 +30,7 @@ const upgradeDenial: Record<RelayAdmissionDenialKind, string> = {
   "missing-token": "401 Unauthorized",
   unauthorized: "401 Unauthorized",
   forbidden: "403 Forbidden",
+  "agent-key": "403 Forbidden",
   "auth-unavailable": "503 Service Unavailable",
   "terms-stale": "412 Precondition Failed",
   "not-owner": "404 Not Found",
@@ -108,8 +110,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
     if (standing === null) {
       securityLog("warn", "ws.owner_mismatch", {
         category: "authz",
-        actor: user.sub,
-        actorKind: "user",
+        ...actorOf(user),
         surface: "ws",
         agentId,
         decision: "deny",
@@ -182,11 +183,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
           );
       },
       attached: () =>
-        logWsAttach(
-          user.sub,
-          site,
-          Math.round(performance.now() - connectedAt),
-        ),
+        logWsAttach(user, site, Math.round(performance.now() - connectedAt)),
       watchKey: (onDead) =>
         user.keyId === undefined
           ? () => {}

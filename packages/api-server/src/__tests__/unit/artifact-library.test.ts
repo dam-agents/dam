@@ -711,7 +711,9 @@ describe("library service — an agent sees only what it published (#6181)", () 
   async function serviceFor(
     rows: ArtifactRow[],
     folders: FolderRow[],
-    scope?: { kind: "agent"; agentId: string },
+    scope?:
+      | { kind: "agent"; agentId: string }
+      | { kind: "agents"; agentIds: readonly string[] },
   ) {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
@@ -732,6 +734,27 @@ describe("library service — an agent sees only what it published (#6181)", () 
     const service = await serviceFor(library(), [], agentA);
     expect((await service.list()).map((a) => a.id)).toEqual(["mine"]);
     await expect(service.list({ agentId: "agent-b" })).resolves.toEqual([]);
+  });
+
+  // TEST_SCENARIO: a caller bound to several Agents, such as an API key bound to two, reads their artifacts and no one else's: both agents' artifacts list, a filter naming another agent lists nothing, the owner's upload is out of reach, and folders, which hold one agent's or the owner's artifacts, are refused.
+  it("reads the artifacts of several agents it is scoped to, and no one else's", async () => {
+    const service = await serviceFor(library(), [], {
+      kind: "agents",
+      agentIds: ["agent-a", "agent-b"],
+    });
+    expect((await service.list()).map((a) => a.id).sort()).toEqual([
+      "mine",
+      "sibling",
+    ]);
+    expect(
+      (await service.list({ agentId: "agent-b" })).map((a) => a.id),
+    ).toEqual(["sibling"]);
+    await expect(service.list({ agentId: "agent-c" })).resolves.toEqual([]);
+    await expect(service.get("upload")).resolves.toBeNull();
+    await expect(service.resolveContentRef("upload")).resolves.toBeNull();
+    await expect(service.listFolders()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 
   it("cannot read a sibling agent's artifact or the owner's upload", async () => {

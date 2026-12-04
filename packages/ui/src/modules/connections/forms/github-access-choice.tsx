@@ -33,7 +33,7 @@ export function GithubAccessChoice<A extends FirstConnectionAccess>({
     <RadioGroup
       value={value}
       onValueChange={(next) => onChange(next as A)}
-      aria-label="What this connection reaches"
+      aria-label="What this agent reaches"
       className="gap-3"
     >
       <RadioGroupCard

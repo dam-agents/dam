@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import type { AgentConnections } from "api-server-api";
+import type { AgentConnections, ConnectionView } from "api-server-api";
 import type { AvatarCharacter } from "api-server-api/avatar/svg";
 
 import { getErrorMessage } from "@/lib/errors";
@@ -10,6 +10,10 @@ import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
 import { trpc } from "../../../trpc.js";
 import type { AgentView, EgressPreset, EnvVar } from "../../../types.js";
+import {
+  ACTS_AS_ITSELF_SCOPE,
+  isDamConnection,
+} from "../../connections/lib/dam-connection.js";
 import { egressRulesKeys } from "../../egress-rules/api/queries.js";
 import {
   type BundleEntry,
@@ -182,6 +186,16 @@ export function useWakeAgentMutation() {
   });
 }
 
+export function useSetAgentDisabled() {
+  return useMutation({
+    ...trpc.agents.setDisabled.mutationOptions(),
+    meta: {
+      ...invalidatesAgentsAndBudget,
+      errorToast: "Couldn't change whether the agent is disabled",
+    },
+  });
+}
+
 export function useRetryWorkspace() {
   return useMutation({
     ...trpc.agents.retryWorkspace.mutationOptions(),
@@ -248,7 +262,7 @@ export interface AgentConnectionsChange {
   revoke: string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a grant or revoke sends only its change, and the server applies it to the grants it holds, so a write never carries another write's change: one that fails takes nothing with it. The writes still run one at a time, so a grant and a revoke of the same Connection land in the order they were made. A failed write takes back only its own change from the shown list. */
+/* UNIT_BOUNDARY_DESCRIPTION: a grant or revoke sends only its change, and the server applies it to the grants it holds, so a write never carries another write's change: one that fails takes nothing with it. The writes still run one at a time, so a grant and a revoke of the same Connection land in the order they were made. A failed write takes back only its own change from the shown list. A grant shows at once, before the server answers, and a new grant of the platform Connection shows with the scope the server gives it, so its row never says for a moment that the Agent acts as its owner. */
 export function useChangeAgentConnections() {
   return useMutation({
     mutationKey: trpc.connections.updateAgentConnections.mutationKey(),
@@ -270,6 +284,15 @@ export function useChangeAgentConnections() {
       const added = [...new Set(change.grant)].filter(
         (id) => !held.has(id) && !revoked.has(id),
       );
+      const platform = new Set(
+        (
+          queryClient.getQueryData<ConnectionView[]>(
+            trpc.connections.list.queryKey(),
+          ) ?? []
+        )
+          .filter(isDamConnection)
+          .map((c) => c.id),
+      );
       queryClient.setQueryData<AgentConnections>(key, {
         ...shown,
         connections: [
@@ -278,6 +301,7 @@ export function useChangeAgentConnections() {
             connectionId,
             grantedAt: new Date().toISOString(),
             preferred: false,
+            ...(platform.has(connectionId) && { scope: ACTS_AS_ITSELF_SCOPE }),
           })),
         ],
       });

@@ -1,6 +1,6 @@
 # VM image cache
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 A machine can reach only its gateway, so it cannot fetch its own image.
 The **node image cache** fetches each image for it, unpacks it once into a tree, and every machine of that image on the node boots that tree read-only.
@@ -17,6 +17,7 @@ It answers with the tree and what the image says to run.
 A runner that could write the shared directory would let an escaped guest rewrite a tree another owner's machines boot.
 
 The service is in the boot path.
+It exits when it stops serving, so the kubelet restarts it, and its pod reads Ready once the socket exists.
 With it down, a runner boots only an image its own machines already hold, and refuses any other rather than booting it from the registry.
 A refusal because no service answers carries a reason of its own, distinct from an unavailable image.
 The api-server then holds an image update instead of blaming an image that starts fine elsewhere.

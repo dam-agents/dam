@@ -606,6 +606,10 @@ function makeApp(templates: Array<{ id: string; spec: object }>) {
           connections: [
             { connectionId: "conn-litellm" },
             { connectionId: "conn-ghe" },
+            {
+              connectionId: "conn-dam",
+              scope: { kind: "platform", reach: "own" },
+            },
           ],
         }),
       }) as never,
@@ -634,6 +638,29 @@ describe("the spawn endpoint", () => {
     },
     { id: "codex", spec: { harness: "codex", providers: ["openai"] } },
   ];
+
+  // TEST_SCENARIO: the driver holds the platform connection with a scope of its own. It may pass that grant on like any other, by "parent" or by name: the target is created with the driver's scope and a key of its own, so it never holds the connection's own key.
+  test("a grant the driver holds with a scope of its own is passed on like any other", async () => {
+    const { app, spawned } = makeApp(catalog);
+
+    const all = await app.request(
+      "/api/agents/driver-1/invocations",
+      post({ harness: "claude-code", connections: "parent" }),
+    );
+    expect(all.status).toBe(201);
+    expect(spawned[0]).toMatchObject({
+      driverGrantIds: ["conn-litellm", "conn-ghe", "conn-dam"],
+    });
+
+    await app.request(
+      "/api/agents/driver-1/invocations",
+      post({ harness: "claude-code", connections: ["conn-dam"] }),
+    );
+    expect(spawned[1]).toMatchObject({
+      connections: ["conn-dam"],
+      driverGrantIds: ["conn-litellm", "conn-ghe", "conn-dam"],
+    });
+  });
 
   test("a harness runs on its Template, with the providers it can run on", async () => {
     const { app, spawned } = makeApp(catalog);

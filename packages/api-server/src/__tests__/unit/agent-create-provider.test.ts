@@ -113,6 +113,7 @@ function setup(
     ),
     damKey: {
       mint: async () => ({ id: "key-1", plaintext: "pk_secret" }),
+      mintForAgent: async () => ({ id: "key-2", plaintext: "pk_agent" }),
       revoke: async () => {},
       active: async (ids: readonly string[]) => new Set(ids),
       ledger: {
@@ -216,6 +217,9 @@ function setup(
       }).resolveSpecGrants,
       defaultProviders,
       applyAfterCreate: applyGrants,
+      inherited: async () => ({ scopes: new Map(), asOwner: [] }),
+      platformConnection: async () => null,
+      accounts: async () => [],
       providerHarnesses,
     },
     newAgentDefault,
@@ -224,7 +228,6 @@ function setup(
     listChannelsByAgent: async () => [],
     deleteChannelByType: async () => {},
     deleteSlackChannelByAgent: async () => false,
-    deleteChannelsByAgentIds: async () => {},
     unitOfWork: unused(),
     channelsTxRepo: unused(),
     resolveSlackWorkspace: async () => ({ kind: "unknown" }),

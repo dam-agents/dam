@@ -1,4 +1,5 @@
-import type { Connection, GrantToolAccess } from "api-server-api";
+import type { GitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
+import type { Connection, GrantScope, GrantToolAccess } from "api-server-api";
 
 import type { ConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
@@ -63,6 +64,7 @@ export function fakeMcpToolLister(
 export interface StoredSecret {
   fields: Record<string, string>;
   annotations: Record<string, string>;
+  labels?: Record<string, string>;
   purpose: string;
 }
 
@@ -70,6 +72,7 @@ export interface ConnectionsStore {
   rows: Map<string, Connection>;
   grants: Set<string>;
   grantAccess: Map<string, GrantToolAccess | null>;
+  grantScopes: Map<string, { scope: GrantScope | null; derivedKey: string }>;
   secrets: Map<string, StoredSecret>;
 }
 
@@ -77,6 +80,7 @@ export const newConnectionsStore = (): ConnectionsStore => ({
   rows: new Map(),
   grants: new Set(),
   grantAccess: new Map(),
+  grantScopes: new Map(),
   secrets: new Map(),
 });
 
@@ -101,6 +105,7 @@ export function memorySecretStore(
       void secrets.set(ref.path, {
         fields,
         annotations: meta.extraAnnotations ?? {},
+        labels: meta.extraLabels ?? {},
         purpose: meta.purpose,
       }),
     get: async (ref) => {
@@ -125,6 +130,7 @@ export function serviceHarness(opts: {
   templates: ConnectionTemplateRegistry;
   ownerId?: string;
   mirroredChildren?: (agentId: string) => Promise<string[]>;
+  connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
   store?: ConnectionsStore;
   lock?: XactLock;
@@ -139,9 +145,10 @@ export function serviceHarness(opts: {
     previousKeyId: string | null;
   }) => Promise<void>;
   providerModelCatalog?: ProviderModelCatalog;
+  githubAppEngine?: Partial<GitHubAppEngine>;
 }) {
   const store = opts.store ?? newConnectionsStore();
-  const { rows, grants, grantAccess, secrets } = store;
+  const { rows, grants, grantAccess, grantScopes, secrets } = store;
   const secretReads: SecretReads = { get: 0, getField: 0 };
   const fannedOut: string[] = [];
   const grantKey = (connectionId: string, agentId: string) =>
@@ -169,6 +176,7 @@ export function serviceHarness(opts: {
         const row = rows.get(id);
         return row?.ownerId === ownerId ? row : null;
       },
+      getById: async (id) => rows.get(id) ?? null,
       listByOwner: async () => [...rows.values()],
       listChildren: async (parentId) =>
         [...rows.values()].filter((c) => c.parentId === parentId),
@@ -197,18 +205,26 @@ export function serviceHarness(opts: {
         rows.delete(id);
         for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
       },
-      grant: async (c, a, toolAccess) => {
+      grant: async (c, a, toolAccess, own) => {
         if (grants.has(grantKey(c, a))) return;
         grants.add(grantKey(c, a));
         grantAccess.set(grantKey(c, a), toolAccess);
+        if (own) grantScopes.set(grantKey(c, a), own);
       },
       revoke: async (c, a) => {
         grants.delete(grantKey(c, a));
         grantAccess.delete(grantKey(c, a));
+        grantScopes.delete(grantKey(c, a));
       },
       setGrantToolAccess: async (c, a, toolAccess) => {
         if (!grants.has(grantKey(c, a))) return false;
         grantAccess.set(grantKey(c, a), toolAccess);
+        return true;
+      },
+      setGrantScope: async (c, a, scope, derivedKey) => {
+        if (!grants.has(grantKey(c, a))) return false;
+        if (derivedKey === null) grantScopes.delete(grantKey(c, a));
+        else grantScopes.set(grantKey(c, a), { scope, derivedKey });
         return true;
       },
       clearGrantToolAccess: async (c) => {
@@ -232,7 +248,19 @@ export function serviceHarness(opts: {
             preferred: false,
             toolAccess:
               grantAccess.get(grantKey(connectionId, agentId)) ?? null,
+            scope:
+              grantScopes.get(grantKey(connectionId, agentId))?.scope ?? null,
+            derivedKey:
+              grantScopes.get(grantKey(connectionId, agentId))?.derivedKey ??
+              null,
           })),
+      listGrantKeys: async (c) => [
+        ...new Set(
+          [...grantScopes]
+            .filter(([k]) => k.startsWith(`${c}|`))
+            .map(([, v]) => v.derivedKey),
+        ),
+      ],
       listAgentsForConnection: async (id) =>
         rows.has(id) ? ["agent-1", ...agentsOf(id)] : [],
       listConnectionsForAgent: async (agentId) =>
@@ -244,7 +272,7 @@ export function serviceHarness(opts: {
     }),
     oauthFlow: unused(),
     oauthEngine: unused(),
-    githubAppEngine: unused(),
+    githubAppEngine: unused<GitHubAppEngine>(opts.githubAppEngine ?? {}),
     s3CredentialProbe: unused(),
     providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
@@ -258,6 +286,9 @@ export function serviceHarness(opts: {
     ...(opts.damKey ? { damKey: opts.damKey } : {}),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
+      : {}),
+    ...(opts.connectionChildren
+      ? { connectionChildren: opts.connectionChildren }
       : {}),
     mcpToolLister: opts.mcpToolLister ?? fakeMcpToolLister(),
   });

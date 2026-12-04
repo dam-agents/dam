@@ -927,7 +927,7 @@ export function createTelegramWorker(deps: {
             })
           : null;
       failureTemplateId = outage?.templateId ?? undefined;
-      const sleeping = isAgentStoppedError(err);
+      const sleeping = isAgentStoppedError(err) && !err.disabled;
       if (!ambientTurn && !sleeping)
         await thread
           .post(

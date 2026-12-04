@@ -122,9 +122,7 @@ test("Sessions are listed newest first, and a turn moves its Session to the top"
   await setMockAgentReply(api, agentId, reply);
 
   const newSession = async (prompt: string) => {
-    await sidebarAgentRow(page, name)
-      .getByRole("button", { name: "New session" })
-      .click();
+    await sidebarAgentRow(page, name).getByTestId("sidebar-agent-row").click();
     await expect(chatInput(page)).toBeVisible();
     await sendMessageToAgent(page, prompt);
     await expect(page.getByText(reply)).toBeVisible({ timeout: 60_000 });

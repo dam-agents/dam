@@ -2,7 +2,7 @@
 
 Read this when the user asks why one of their agents failed, stopped answering, got slower or costs so much, and when they ask you to report a problem that turned out to be the platform's.
 
-Any agent that holds this install's DAM connection can do this, not only the personal assistant.
+Any agent that acts as the user on this install can do this, not only the personal assistant; an agent that acts as itself cannot.
 The reads are the user's own, made through their `dam` CLI: you see and change only what they could.
 
 ## Rules
@@ -88,7 +88,7 @@ dam connection test <connection> --json
 
 - A pending approval is work the agent waits on; the app shows it in the approvals bell and in the session.
 - A connection whose check `failed` names the reason, often an expired sign-in.
-  A GitHub sign-in or App installation is renewed with `dam connection reauth <connection>`, which signs in again for every connection made from it; a token is replaced with `dam connection update <connection>`.
+  A GitHub sign-in is renewed with `dam connection reauth <sign-in>`, which signs in again and renews the token of every agent that holds it, and an App installation's key is replaced with `dam connection update <installation>`; a token is replaced with `dam connection update <connection>`.
   Both open the app page where the user signs in or types it.
   In the app: **Settings › Connections**, where the connection's check says the same thing.
 - A spend limit that stopped a run shows in `dam spend status <agent> --json`; in the app: **Home's API spend** and Settings › Usage.

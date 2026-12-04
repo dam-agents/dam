@@ -6,7 +6,8 @@ import {
   checkAgentBinding,
   manageAgentsProcedure,
   operateAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
 } from "../../auth-procedures.js";
 import { editorEmailOf } from "../agents/editor-email.js";
 import type { AgentTarget } from "../agents/permissions.js";
@@ -33,18 +34,18 @@ function artifactTarget(artifactId: string): AgentTarget {
 }
 
 export const artifactLibraryRouter = t.router({
-  touches: readAgentProcedure
+  touches: readBoundAgentProcedure
     .input(artifactTouchListInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.agentId);
       return ctx.artifactLibrary.listTouches(input);
     }),
-  list: readAgentProcedure
+  list: readBoundAgentProcedure
     .input(artifactListInputSchema.optional())
     .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
     .query(({ ctx, input }) => ctx.artifactLibrary.list(input)),
 
-  get: readAgentProcedure
+  get: readBoundAgentProcedure
     .input(artifactIdInputSchema)
     .use(agentPermission("view", (input) => artifactTarget(input.id)))
     .query(async ({ ctx, input }) => {
@@ -53,7 +54,7 @@ export const artifactLibraryRouter = t.router({
       return artifact;
     }),
 
-  getContent: readAgentProcedure
+  getContent: readBoundAgentProcedure
     .input(artifactContentInputSchema)
     .use(agentPermission("view", (input) => artifactTarget(input.id)))
     .query(async ({ ctx, input }) => {
@@ -65,14 +66,14 @@ export const artifactLibraryRouter = t.router({
       return content;
     }),
 
-  preview: readAgentProcedure
+  preview: readBoundAgentProcedure
     .input(artifactContentInputSchema)
     .use(agentPermission("view", (input) => artifactTarget(input.id)))
     .query(({ ctx, input }) =>
       ctx.artifactLibrary.getPreviewHtml(input.id, input.version),
     ),
 
-  listVersions: readAgentProcedure
+  listVersions: readBoundAgentProcedure
     .input(artifactIdInputSchema)
     .use(agentPermission("view", (input) => artifactTarget(input.id)))
     .query(({ ctx, input }) => ctx.artifactLibrary.listVersions(input.id)),
@@ -108,7 +109,7 @@ export const artifactLibraryRouter = t.router({
       ctx.artifactLibrary.createUploadUrl(input.fileName),
     ),
 
-  listFolders: readAgentProcedure.query(({ ctx }) =>
+  listFolders: readOwnerProcedure.query(({ ctx }) =>
     ctx.artifactLibrary.listFolders(),
   ),
 
@@ -126,7 +127,7 @@ export const artifactLibraryRouter = t.router({
     .input(folderIdInputSchema)
     .mutation(({ ctx, input }) => ctx.artifactLibrary.deleteFolder(input.id)),
 
-  folderShareUrl: readAgentProcedure
+  folderShareUrl: readOwnerProcedure
     .input(folderIdInputSchema)
     .query(({ ctx, input }) => ctx.artifactLibrary.folderShareUrl(input.id)),
 
@@ -145,7 +146,7 @@ export const artifactLibraryRouter = t.router({
       ctx.artifactLibrary.sendPrompt(input, { agentIds: ctx.user.agentIds }),
     ),
 
-  promptChoice: readAgentProcedure
+  promptChoice: readBoundAgentProcedure
     .input(artifactIdInputSchema)
     .query(({ ctx, input }) =>
       ctx.artifactLibrary.promptChoice(input.id, {
@@ -153,7 +154,7 @@ export const artifactLibraryRouter = t.router({
       }),
     ),
 
-  agentPromptChoices: readAgentProcedure
+  agentPromptChoices: readBoundAgentProcedure
     .input(artifactAgentInputSchema)
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.agentId);

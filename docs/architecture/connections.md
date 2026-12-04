@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
@@ -142,6 +142,7 @@ A custom MCP server with no auth has no Secret, so the gateway does not read its
 ## Related
 
 - [connection-presets](connection-presets.md): what each shipped template gives an agent.
+- [grant-scopes](grant-scopes.md): the scope of a grant.
 - [github-connections](github-connections.md): GitHub sign-ins, App installations and several accounts.
 - [credential-gateway](credential-gateway.md): how the gateway adds and signs credentials.
 - [runtime-delivery](runtime-delivery.md): how the runtime channel delivers Contributions.

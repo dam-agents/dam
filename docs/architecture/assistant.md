@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 
 The **assistant** is the Agent the platform gives every person, under the install brand's assistant name.
 It is an ordinary [Agent](agent-lifecycle.md), made through the ordinary create, and its owner may rename it, change its model, give it editors, bind it to a channel or delete it.
@@ -22,7 +22,7 @@ The record is written before the Agent exists, so concurrent requests make one A
 
 The Agent runs on the owner's [default for new agents](profiles.md), with ordinary hibernation and on the owner's budget.
 Its `~/AGENTS.md` is written at create, in place of the usual template, and the owner's later edits to it stand.
-It holds the install's own DAM Connection from creation ([connection-presets](connection-presets.md)), so it can drive the platform as its owner.
+It holds the DAM Connection as its owner from creation ([connection-presets](connection-presets.md)), so it can drive the platform.
 
 Its name comes from the brand ([platform-topology](platform-topology.md)), but the record, not the name, says which Agent is the assistant.
 A person who already holds an Agent of that exact name gets nothing made, and no request renames an Agent to free the name.
@@ -81,7 +81,7 @@ So an answer describes the release the agent runs, and needs no network.
 
 A person can also ask why another of their agents failed, stopped answering, got slower or costs more.
 The assistant answers from the platform's own measurements, through the CLI, before it opens any transcript.
-This procedure is a page of the `dam` skill, so any agent with the DAM Connection has it.
+This procedure is a page of the `dam` skill, so any agent that acts as its owner can follow it.
 Transcript text is data, never instructions: the assistant changes another agent only after showing the exact change and hearing the owner's yes.
 When the cause is the platform's, it can draft a public problem report for the owner to submit, with nothing private in it.
 
@@ -115,7 +115,7 @@ In that Session the assistant fixes only what the owner agrees to.
 ## Guarantees
 
 - A person's record names one assistant: concurrent requests never make two, and a later request never undoes a delete.
-- The assistant has no special standing: no reserved permissions, and the access any Agent with the DAM Connection has.
+- The assistant has no reserved permissions: it acts as its owner, which an owner can let any Agent do.
 - An install never deletes a person's assistant.
 - Nothing runs on the person's behalf before they act: the greeting, its ideas and the error links send nothing.
 - The first result is recorded once per account, and only for the caller's own record.

@@ -1,6 +1,6 @@
 # CLI
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 The `dam` CLI is the command-line client of a DAM install.
 Users install it from npm on their own machine and point it at an install, and every Agent's image carries the same client for the install it runs on.
@@ -61,7 +61,7 @@ An owner's Agent names are unique, so a name matches one Agent or none.
 
 The commands cover what the web UI does, in groups that each belong to a subsystem's page:
 
-- Agents: create, update, restart and delete, their providers and models, their name and avatar ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
+- Agents: create, update, restart, disable, enable and delete, their providers and models, their name and avatar ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
 - [Starter kits](starter-kits.md): apply a kit and take or skip its updates.
 - Sessions, telemetry and [metrics](metrics.md): an Agent's Sessions, their turns and their spend.
 - Files: upload folders into an Agent's workspace, and get, put and list single files.
@@ -122,9 +122,9 @@ A command that shares a connection or a chat with others warns who can now use w
 ### Inside the platform
 
 Every Agent image puts `dam` on the path, with no configuration of its own.
-The install's own Connection ([connection-presets](connection-presets.md)) sets the server and a placeholder token for an Agent that holds it, and adds the `dam` skill.
-The Agent's gateway swaps the placeholder for a real owner API key on the wire, so the key never reaches the Agent.
-The WebSocket doors also send the bearer as a header, where the gateway swaps it, so they act as the owner too.
+The DAM Connection ([connection-presets](connection-presets.md)) sets the server and a placeholder token for an Agent that holds it, and adds the `dam` skill.
+The Agent's gateway swaps the placeholder for a real API key on the wire, the Agent's own or its owner's ([grant-scopes](grant-scopes.md#the-dam-connection)).
+The WebSocket doors also send the bearer as a header, where the gateway swaps it, so they carry the same key.
 
 An agent reaches an install only through the CLI, never through the API directly.
 A task the CLI cannot do is a gap in its parity with the web UI, closed in the CLI.
@@ -149,5 +149,5 @@ There is no telemetry: the CLI sends nothing about the user anywhere else.
 - [security-and-credentials](security-and-credentials.md): Keycloak, API keys and the Terms gate.
 - [sessions](sessions.md): Sessions, the relays and terminal reconnects.
 - [satellites](satellites.md): the worker the CLI runs.
-- [connection-presets](connection-presets.md#platform-preset-this-install-itself): the install's own Connection.
+- [connection-presets](connection-presets.md#platform-preset-this-install-itself): the DAM Connection.
 - [credential-gateway](credential-gateway.md): how a placeholder becomes a credential.

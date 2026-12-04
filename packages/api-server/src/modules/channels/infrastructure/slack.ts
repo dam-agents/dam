@@ -5313,6 +5313,23 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       await turn.stop();
       for (const sid of turn.sessionIds)
         turnRecovery.dismiss(turn.instanceName, sid);
+      if (ownerRequestCards)
+        try {
+          const owner = await getInstanceOwner(turn.instanceName);
+          if (owner)
+            await ownerRequestCards.stopped({
+              agentId: turn.instanceName,
+              ownerSub: owner,
+              teamId,
+              channelId: channel,
+              threadTs,
+            });
+        } catch (err) {
+          getLogger().warn(
+            { agentId: turn.instanceName, error: formatError(err) },
+            "owner_request.stop_mark_failed",
+          );
+        }
     }
     await ephemeral(
       channel,

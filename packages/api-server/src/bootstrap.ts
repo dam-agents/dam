@@ -82,6 +82,7 @@ import {
 } from "./modules/agents/infrastructure/labels.js";
 import {
   childrenMirroringConnections,
+  childrenTakingConnections,
   connectionsParentOf,
   inheritanceCleanup,
   nearestOwnEgress,
@@ -445,6 +446,11 @@ import {
   createConnectionNames,
   createGrantedConnectionTemplates,
   createPricedConnections,
+  damKeyPortOf,
+  convertGitHubChildConnections,
+  listAgentIdsWithDerivedCredentials,
+  listConnectionsDerivedForAgent,
+  listGitHubParentsGrantedTo,
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolCallLabels,
@@ -453,10 +459,10 @@ import {
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
-import { damKeyPortFor } from "./modules/connections/domain/dam-connection.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
+import { grantPlatformDefaults } from "./modules/connections/sagas/platform-default-grants.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
 import { composeFeaturesForOwner } from "./modules/features/index.js";
 import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
@@ -484,10 +490,6 @@ import {
 import { createOutOfMemoryWatch } from "./modules/agents/infrastructure/out-of-memory-watch.js";
 import { createReadyWatch } from "./modules/agents/infrastructure/ready-watch.js";
 import { agentRemovalWatch } from "./modules/agents/infrastructure/agent-removal-watch.js";
-import {
-  clearLegacyDisabledMarks,
-  pauseEnabledRecurringSchedules,
-} from "./modules/agents/sagas/clear-legacy-disabled.js";
 import { createTurnAttendance } from "./core/turn-attendance.js";
 import { createSubPseudonymizer } from "./core/sub-pseudonymizer.js";
 import {
@@ -876,6 +878,7 @@ export async function bootstrap() {
     keycloakRealm: config.keycloakRealm,
     clientId: config.keycloakApiClientId,
     clientSecret: config.keycloakApiClientSecret,
+    requiredRole: config.keycloakRequiredRole,
   });
   const apiKeysModule = composeApiKeysModule({
     db,
@@ -1365,19 +1368,13 @@ export async function bootstrap() {
     },
   });
   const damKeyFor = (ownerId: string) =>
-    damKeyPortFor(
-      apiKeysModule.createService({ ownerSub: ownerId, surface: "platform" }),
-      {
-        activeKeyIds: apiKeysModule.activeKeyIds,
-        ledger: apiKeysModule.keyLedger(ownerId),
-      },
-      config.brand.name,
-    );
+    damKeyPortOf(apiKeysModule, ownerId, config.brand.name);
   const connectionsServiceFor = (ownerId: string) =>
     composeConnectionsForOwner({
       ownerId,
       db,
       mirroredChildren: childrenMirroringConnections(db),
+      connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       templates: connectionsBoot.templates,
       oauthEngine: connectionsBoot.oauthEngine,
@@ -1415,6 +1412,20 @@ export async function bootstrap() {
     .catch((err) => {
       getLogger().error(
         `periodic job api-key-revocation-sweep registration failed: ${formatError(err)}`,
+      );
+      process.exit(1);
+    });
+  await periodicJobs
+    .register("github-child-connection-conversion", 3_600_000, async () => {
+      await convertGitHubChildConnections({
+        db,
+        serviceFor: connectionsServiceFor,
+        log: (message) => getLogger().info(message),
+      });
+    })
+    .catch((err) => {
+      getLogger().error(
+        `periodic job github-child-connection-conversion registration failed: ${formatError(err)}`,
       );
       process.exit(1);
     });
@@ -2691,6 +2702,8 @@ export async function bootstrap() {
       );
     },
     spendHold,
+    agentDisabled: async (agentId) =>
+      (await agentsRepo.get(agentId))?.disabled === true,
   });
 
   const outageAlerts = composeOutageAlerts({
@@ -2699,7 +2712,9 @@ export async function bootstrap() {
     notify: (ownerSub, notice) => channelManager.notifyPerson(ownerSub, notice),
     describeAgent: async (agentId) => {
       const agent = await agentsRepo.get(agentId);
-      return agent?.owner ? { ownerSub: agent.owner, name: agent.name } : null;
+      return agent?.owner
+        ? { ownerSub: agent.owner, name: agent.name, disabled: agent.disabled }
+        : null;
     },
     sessionCategories: (agentIds, sessionIds) =>
       sessionDirectory.categorize(agentIds, sessionIds),
@@ -2711,7 +2726,10 @@ export async function bootstrap() {
   const spendAlertsSaga = startSpendAlerts({
     redis: sharedRedis,
     notify: (ownerSub, notice) => channelManager.notifyPerson(ownerSub, notice),
-    agentName: async (agentId) => (await agentsRepo.get(agentId))?.name ?? null,
+    agentName: async (agentId) => {
+      const agent = await agentsRepo.get(agentId);
+      return agent && !agent.disabled ? agent.name : null;
+    },
     connectionNames: (ownerSub) => spendAlertsConnectionNames.namesOf(ownerSub),
     sessionCategories: (agentIds, sessionIds) =>
       sessionDirectory.categorize(agentIds, sessionIds),
@@ -2843,7 +2861,27 @@ export async function bootstrap() {
     {
       name: "connection-grants",
       listAgentIds: () => listConnectionGrantAgentIds(db),
-      cleanup: createConnectionGrantsCleanupHook(db),
+      cleanup: async (agentId) => {
+        const parents = await listGitHubParentsGrantedTo(db)(agentId);
+        await createConnectionGrantsCleanupHook(db)(agentId);
+        const byOwner = new Map<string, string[]>();
+        for (const { owner, connectionId } of parents)
+          byOwner.set(owner, [...(byOwner.get(owner) ?? []), connectionId]);
+        for (const [owner, ids] of byOwner)
+          await connectionsServiceFor(owner).forgetAgentDerived(agentId, ids);
+      },
+    },
+    {
+      name: "connection-derived-credentials",
+      listAgentIds: listAgentIdsWithDerivedCredentials(db),
+      cleanup: async (agentId) => {
+        const held = await listConnectionsDerivedForAgent(db)(agentId);
+        const byOwner = new Map<string, string[]>();
+        for (const { owner, connectionId } of held)
+          byOwner.set(owner, [...(byOwner.get(owner) ?? []), connectionId]);
+        for (const [owner, ids] of byOwner)
+          await connectionsServiceFor(owner).forgetAgentDerived(agentId, ids);
+      },
     },
     {
       name: "satellite-grants",
@@ -3018,28 +3056,15 @@ export async function bootstrap() {
   );
   periodicJobs.start();
 
-  const clearLegacyDisabled = () =>
-    clearLegacyDisabledMarks(agentsRepo, (agentId, owner) =>
-      pauseEnabledRecurringSchedules(schedulesBoot, agentId, owner),
+  schedulesBoot.runner.restoreAll().catch((err) => {
+    process.stderr.write(
+      `[schedules] restoreAll failed: ${(err as Error).message}\n`,
     );
-  void clearLegacyDisabled()
-    .catch((err: unknown) =>
-      getLogger().warn(
-        { reason: formatError(err) },
-        "agent.legacy_disabled.cleanup_failed",
-      ),
-    )
-    .finally(() => {
-      schedulesBoot.runner.restoreAll().catch((err) => {
-        process.stderr.write(
-          `[schedules] restoreAll failed: ${(err as Error).message}\n`,
-        );
-      });
-    });
-  await periodicJobs.register(
-    "agent-legacy-disabled-cleanup",
-    10 * 60_000,
-    () => clearLegacyDisabled().then(() => undefined),
+  });
+  await periodicJobs.register("platform-default-grants", 60 * 60_000, () =>
+    grantPlatformDefaults(() => agentsRepo.list(), connectionsServiceFor).then(
+      () => undefined,
+    ),
   );
   await periodicJobs.register("schedules-reconcile", 5 * 60_000, () =>
     schedulesBoot.runner.restoreAll(),

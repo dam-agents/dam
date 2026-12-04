@@ -1,3 +1,4 @@
+import { earliestExpiry } from "../domain/github-user-token-scope.js";
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { TRPCError } from "@trpc/server";
@@ -37,6 +38,8 @@ import {
   type ConnectionProviderView,
   type ConnectionToolAccess,
   type ConnectionToolAccessRecord,
+  type DerivedCredential,
+  type GrantScope,
   type GrantToolAccess,
   type HarnessCatalog,
   type ProviderPresetType,
@@ -72,7 +75,6 @@ import {
   gitHubAppApiBase,
   normalizePrivateKeyPem,
 } from "../domain/build-connection.js";
-import { parseGitHubAppScope } from "../domain/github-app-scope.js";
 import {
   grantAccessOf,
   isMcpConnection,
@@ -91,23 +93,23 @@ import {
 import { createMcpToolList } from "./mcp-tool-list.js";
 import {
   DAM_KEY_INPUT,
+  PLATFORM_DEFAULTS_INPUT,
   isDamConnection,
   type DamKeyPort,
 } from "../domain/dam-connection.js";
 import {
-  childAuthOf,
-  childScopeOf,
-  hasAppScope,
+  isGitHubInstallation,
+  isGitHubParent,
+  isGitHubSignIn,
   isGrantable,
+  INSTALLATION_CONNECTED_WHOLE,
+  namesInstallationReach,
   splitsIntoParent,
-  withScope,
   withoutParentScope,
   withoutScope,
-  type ChildScope,
 } from "../domain/github-parent.js";
 import {
   gitHubUserTokenApiBase,
-  parseGitHubUserTokenScope,
   supportsGitHubUserTokenScope,
 } from "../domain/github-user-token-scope.js";
 import {
@@ -154,9 +156,12 @@ import type { ContributionFanOut } from "./contribution-fanout.js";
 import type { OAuthFlowService } from "./oauth-flow.js";
 import { mintClientCredentialsToken } from "./client-credentials.js";
 import {
+  appAuthForScope,
   checkGitHubApp,
   describeGitHubAppToken,
+  githubAppGrantKey,
   gitHubAppMintLockKey,
+  mintAppGrantTokens,
   mintGitHubAppToken,
 } from "./github-app.js";
 import type { XactLock } from "../../../core/xact-lock.js";
@@ -165,11 +170,10 @@ import {
   resolveOAuthClient,
   type OAuthAuth,
 } from "./oauth-token.js";
-import { scopeGitHubUserToken } from "./github-user-token.js";
 import {
-  childUserToken,
-  describedUserTokenScope,
-  writeChildToken,
+  githubGrantKey,
+  grantUserToken,
+  refusalMarked,
 } from "./github-children.js";
 import { connectionRefreshLockKey } from "./oauth-refresh.js";
 import {
@@ -197,6 +201,10 @@ import {
 import { emit, EventType } from "../../../events.js";
 import { getLogger } from "../../../core/logger.js";
 import { securityLog } from "../../../core/security-log.js";
+import {
+  type ChildGrant,
+  planChildConversion,
+} from "../domain/github-child-conversion.js";
 import { isUniqueViolation } from "../../../core/db-errors.js";
 
 const MAX_SHARED_KB_CONNECTIONS_PER_OWNER = 20;
@@ -279,8 +287,26 @@ export const REMOVED_PROVIDER_TEMPLATE_IDS: readonly string[] = [
   "platform-llm",
 ];
 
+export interface ChildConversionResult {
+  grants: number;
+  removed: number;
+  dropped: number;
+  unconvertible: number;
+}
+
 export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already, as its owner or as itself, is left as it is. Null when the install has no platform Connection or the owner's Agents were given it before. Server-side only. */
+  grantPlatformDefaults(
+    agentIds: readonly string[],
+  ): Promise<{ granted: number; failed: number } | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: removes every derived credential the owner's Connections hold for one Agent, its Secret and its key, for an Agent that is gone. Server-side only: an Agent's cleanup calls it after the Agent and its grants are deleted. */
+  forgetAgentDerived(
+    agentId: string,
+    connectionIds: readonly string[],
+  ): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: turns every connection made from one of the owner's GitHub sign-ins or installations into grants of the account itself, and removes those connections. It answers what it did. Server-side only, safe to run again: what is already converted is left alone. */
+  convertChildConnections(): Promise<ChildConversionResult>;
 }
 
 export function createConnectionsService(deps: {
@@ -323,6 +349,8 @@ export function createConnectionsService(deps: {
   } | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the children whose connections follow an Agent's (launched with connections from their parent), which take the Agent's whole set each time it changes. */
   mirroredChildren?: (agentId: string) => Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: every child that took connections from an Agent, kept in step or given a list; a change of the Agent's scope on a Connection reaches each one's grant of it. */
+  connectionChildren?: (agentId: string) => Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
 }): ConnectionsService & ManagedProviderConnections {
@@ -743,6 +771,7 @@ export function createConnectionsService(deps: {
     path: string,
     fields: Record<string, string>,
     contributions: Contribution[],
+    derivedKey?: string,
   ): Promise<void> {
     await deps.secretStore.put(
       { storeId: deps.secretStore.storeId, path, field: "" },
@@ -751,8 +780,12 @@ export function createConnectionsService(deps: {
         owner: deps.ownerId,
         purpose: `connection:${conn.templateId}`,
         extraLabels: {
-          "agent-platform.ai/secret-type": "connection",
+          "agent-platform.ai/secret-type":
+            derivedKey === undefined ? "connection" : "connection-derived",
           "agent-platform.ai/connection": conn.id,
+          ...(derivedKey === undefined
+            ? {}
+            : { "agent-platform.ai/derived-key": derivedKey }),
         },
         extraAnnotations: connectionSecretAnnotations(
           contributions,
@@ -1026,6 +1059,28 @@ export function createConnectionsService(deps: {
     await deps.repo.mergeInputs(conn.id, {
       [CREDENTIAL_CHECK_INPUT_KEY]: check,
     });
+    await mintUnderLock(
+      conn,
+      auth,
+      {
+        ...writerDeps(gitHubAppMintLockKey(conn.id)),
+        standDownOnKindChangeOnly: true,
+      },
+      async (fresh, freshAuth) => {
+        const { due, derived } = await mintAppGrantTokens(
+          deps,
+          fresh,
+          freshAuth,
+          privateKeyPem,
+          { actor: deps.ownerId, actorKind: "user" },
+        );
+        return {
+          ...freshAuth,
+          derived,
+          ...(due !== undefined ? { expiresAt: due } : {}),
+        };
+      },
+    );
     for (const child of await deps.repo.listChildren(conn.id)) {
       if (child.auth.kind !== "github-app") continue;
       try {
@@ -1065,134 +1120,6 @@ export function createConnectionsService(deps: {
         });
       }
     }
-  }
-
-  function refuseOnParent(conn: Connection): void {
-    if (!conn.isParent) return;
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `'${conn.name}' is a ${parentKindOf(conn)}, which reaches everything it can. Change a connection made from it, or make a new one.`,
-    });
-  }
-
-  async function lowerParentExpiry(
-    parent: Connection,
-    expiresAt: number | undefined,
-  ): Promise<void> {
-    if (parent.auth.kind !== "oauth" || expiresAt === undefined) return;
-    if (
-      parent.auth.expiresAt !== undefined &&
-      parent.auth.expiresAt <= expiresAt
-    ) {
-      return;
-    }
-    await deps.repo.updateAuth(parent.id, { ...parent.auth, expiresAt });
-  }
-
-  async function rescopeSignInConnection(
-    conn: Connection,
-    scope: ChildScope,
-  ): Promise<void> {
-    const parent = await parentOf(conn);
-    await deps.connectionLock(connectionRefreshLockKey(parent.id), async () => {
-      const [freshParent, fresh] = await Promise.all([
-        deps.repo.get(parent.id, deps.ownerId),
-        deps.repo.get(conn.id, deps.ownerId),
-      ]);
-      if (freshParent?.auth.kind !== "oauth" || fresh?.auth.kind !== "oauth") {
-        return;
-      }
-      const parentAuth = freshParent.auth;
-      const userToken = await readGitHubUserToken(parentAuth);
-      const next = withScope(withoutRefreshFailureMarker(fresh.auth), scope);
-      const minted = await rejectIfInvalid(async () =>
-        childUserToken(
-          deps,
-          fresh,
-          next,
-          { accessToken: userToken, expiresAt: parentAuth.expiresAt },
-          await resolveOAuthClient({
-            conn: freshParent,
-            auth: parentAuth,
-            templates: deps.templates,
-            secretStore: deps.secretStore,
-          }),
-        ),
-      );
-      await writeChildToken(deps.secretStore, fresh, next, minted.accessToken);
-      const narrowed = next.githubUserTokenScope;
-      const stored: OAuthAuth = {
-        ...next,
-        ...(narrowed
-          ? {
-              githubUserTokenScope: await describedUserTokenScope(
-                deps.githubAppEngine,
-                `connection:${conn.id}:${conn.templateId}`,
-                parentAuth,
-                narrowed,
-                userToken,
-                minted.accountLogin,
-              ),
-            }
-          : {}),
-      };
-      delete stored.expiresAt;
-      await deps.repo.updateAuth(conn.id, {
-        ...stored,
-        ...(minted.expiresAt !== undefined
-          ? { expiresAt: minted.expiresAt }
-          : {}),
-      });
-      await lowerParentExpiry(freshParent, minted.expiresAt);
-    });
-  }
-
-  async function rescopeLegacySignIn(
-    conn: Connection,
-    scope: GitHubUserTokenScope | undefined,
-  ): Promise<void> {
-    await deps.connectionLock(connectionRefreshLockKey(conn.id), async () => {
-      const fresh = await deps.repo.get(conn.id, deps.ownerId);
-      if (!fresh || fresh.auth.kind !== "oauth") return;
-      const auth = fresh.auth;
-      const accessToken = await readGitHubUserToken(auth);
-      const scoped = scope
-        ? await rejectIfInvalid(async () =>
-            scopeGitHubUserToken(deps.githubAppEngine, {
-              connectionRef: `connection:${conn.id}:${conn.templateId}`,
-              auth,
-              scope,
-              client: await resolveOAuthClient({
-                conn: fresh,
-                auth,
-                templates: deps.templates,
-                secretStore: deps.secretStore,
-              }),
-              accessToken,
-            }),
-          )
-        : undefined;
-
-      await deps.secretStore.putFields(
-        auth.accessTokenRef,
-        buildConnectionSdsFields(
-          fresh.contributions,
-          scoped?.accessToken ?? accessToken,
-        ),
-      );
-
-      const nextAuth: OAuthAuth = { ...withoutRefreshFailureMarker(auth) };
-      delete nextAuth.githubUserTokenScope;
-      if (scope) {
-        nextAuth.githubUserTokenScope = scoped?.accountLogin
-          ? { ...scope, targetLogin: scoped.accountLogin }
-          : scope;
-      }
-      if (scoped?.expiresAt !== undefined) {
-        nextAuth.expiresAt = scoped.expiresAt;
-      }
-      await deps.repo.updateAuth(conn.id, nextAuth);
-    });
   }
 
   async function retireSharedToken(conn: Connection): Promise<void> {
@@ -1239,6 +1166,7 @@ export function createConnectionsService(deps: {
         await deps.repo.updateAuth(conn.id, {
           ...withoutParentScope(fresh, withoutRefreshFailureMarker(fresh.auth)),
           expiresAt: next.expiresAt,
+          ...(next.derived ? { derived: next.derived } : {}),
         });
       });
     } catch (err) {
@@ -1670,9 +1598,14 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning and a parent that holds it as its owner pass that. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope. A grant the Agent already holds keeps what it has. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
+    opts: {
+      scopes?: ReadonlyMap<string, GrantScope>;
+      asOwner?: ReadonlySet<string>;
+    } = {},
   ): Promise<void> {
     if (!(await deps.isOwnedAgent(agentId))) {
       securityLog("warn", "authz.owner_mismatch", {
@@ -1689,9 +1622,24 @@ export function createConnectionsService(deps: {
     const owned = await deps.repo.listByOwner(deps.ownerId);
     const ownedById = new Map(owned.map((c) => [c.id, c]));
 
-    const before = new Set(
-      (await deps.repo.listAgentGrants(agentId)).map((g) => g.connectionId),
+    const beforeGrants = await deps.repo.listAgentGrants(agentId);
+    const before = new Set(beforeGrants.map((g) => g.connectionId));
+    const desired = new Set(desiredFrom([...before]));
+    const scopes = new Map(opts.scopes ?? []);
+    for (const id of desired) {
+      if (before.has(id) || scopes.has(id) || opts.asOwner?.has(id)) continue;
+      const conn = ownedById.get(id);
+      if (conn && isDamConnection(conn.templateId))
+        scopes.set(id, PLATFORM_OWN_SCOPE);
+    }
+    const issued = await issueScopedKeys(
+      agentId,
+      desired,
+      before,
+      ownedById,
+      scopes,
     );
+    const touched = new Set(issued.keys());
     const starting = await initialAccessFor(owned, agentId);
     const restamped = new Set<string>();
     for (const id of desiredFrom([...before])) {
@@ -1703,86 +1651,165 @@ export function createConnectionsService(deps: {
     let grantedNew: string[] = [];
 
     let applied: string[] = [];
-    await deps.connectionLock(`agent:connections:${agentId}`, async () => {
-      const current = await deps.repo.listAgentGrants(agentId);
-      const deduped = Array.from(
-        new Set(desiredFrom(current.map((c) => c.connectionId))),
-      );
-      applied = deduped;
-      for (const id of deduped) {
-        if (!ownedById.has(id)) {
-          securityLog("warn", "authz.owner_mismatch", {
-            category: "authz",
+    try {
+      await deps.connectionLock(`agent:connections:${agentId}`, async () => {
+        const current = await deps.repo.listAgentGrants(agentId);
+        const scopedGrants = new Set(
+          current
+            .filter((g) => g.derivedKey !== null)
+            .map((g) => g.connectionId),
+        );
+        const deduped = Array.from(
+          new Set(desiredFrom(current.map((c) => c.connectionId))),
+        );
+        applied = deduped;
+        for (const id of deduped) {
+          if (!ownedById.has(id)) {
+            securityLog("warn", "authz.owner_mismatch", {
+              category: "authz",
+              actor: deps.ownerId,
+              actorKind: "user",
+              agentId,
+              decision: "deny",
+              reason: "connection-not-owned",
+              target: id,
+              detail: { surface: "connection.grants_set" },
+            });
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "connection not owned by caller",
+            });
+          }
+        }
+        const currentIds = new Set(current.map((c) => c.connectionId));
+        const desiredIds = new Set(deduped);
+        const toGrant = deduped.filter((id) => !currentIds.has(id));
+        for (const id of toGrant) assertGrantable(ownedById.get(id)!);
+        const toRevoke = current
+          .map((c) => c.connectionId)
+          .filter((id) => !desiredIds.has(id));
+
+        const grantedConnections = deduped
+          .map((id) => ownedById.get(id))
+          .filter((c): c is Connection => c !== undefined);
+        assertNoUnaddressableRival(
+          grantedConnections.filter((c) => !currentIds.has(c.id)),
+          grantedConnections,
+        );
+
+        for (const id of toGrant) {
+          const scope = scopes.get(id);
+          const derivedKey = issued.get(id);
+          await deps.repo.grant(
+            id,
+            agentId,
+            starting.get(id) ?? null,
+            derivedKey ? { scope: scope ?? null, derivedKey } : undefined,
+          );
+        }
+        grantedNew = toGrant;
+        for (const held of current) {
+          const scope = opts.scopes?.get(held.connectionId);
+          const derivedKey = issued.get(held.connectionId);
+          if (!scope || !derivedKey || !desiredIds.has(held.connectionId))
+            continue;
+          if (sameScope(scope, held.scope)) continue;
+          await deps.repo.setGrantScope(
+            held.connectionId,
+            agentId,
+            scope,
+            derivedKey,
+          );
+        }
+        for (const id of toRevoke) {
+          if (scopedGrants.has(id)) touched.add(id);
+          await deps.repo.revoke(id, agentId);
+        }
+
+        if (toGrant.length > 0 || toRevoke.length > 0) {
+          securityLog("info", "connection.grants_set", {
+            category: "authz-list",
             actor: deps.ownerId,
             actorKind: "user",
             agentId,
-            decision: "deny",
-            reason: "connection-not-owned",
-            target: id,
-            detail: { surface: "connection.grants_set" },
-          });
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "connection not owned by caller",
+            result: "success",
+            detail: { granted: toGrant, revoked: toRevoke },
           });
         }
-      }
-      const currentIds = new Set(current.map((c) => c.connectionId));
-      const desiredIds = new Set(deduped);
-      const toGrant = deduped.filter((id) => !currentIds.has(id));
-      for (const id of toGrant) assertGrantable(ownedById.get(id)!);
-      const toRevoke = current
-        .map((c) => c.connectionId)
-        .filter((id) => !desiredIds.has(id));
 
-      const grantedConnections = deduped
-        .map((id) => ownedById.get(id))
-        .filter((c): c is Connection => c !== undefined);
-      assertNoUnaddressableRival(
-        grantedConnections.filter((c) => !currentIds.has(c.id)),
-        grantedConnections,
-      );
-
-      for (const id of toGrant)
-        await deps.repo.grant(id, agentId, starting.get(id) ?? null);
-      grantedNew = toGrant;
-      for (const id of toRevoke) await deps.repo.revoke(id, agentId);
-
-      if (toGrant.length > 0 || toRevoke.length > 0) {
-        securityLog("info", "connection.grants_set", {
-          category: "authz-list",
-          actor: deps.ownerId,
-          actorKind: "user",
+        await deps.fanOut.apply({
           agentId,
-          result: "success",
-          detail: { granted: toGrant, revoked: toRevoke },
+          ownerId: deps.ownerId,
+          grantedConnections,
+          allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
         });
-      }
-
-      await deps.fanOut.apply({
-        agentId,
-        ownerId: deps.ownerId,
-        grantedConnections,
-        allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
       });
-    });
+    } catch (err) {
+      await releaseUnnamed(agentId, touched);
+      throw err;
+    }
     for (const id of grantedNew) {
       const access = starting.get(id);
       if (!restamped.has(id) && access && limitsToolCalls(access))
         await restampBeforeLimiting(id);
     }
+    await releaseUnnamed(agentId, touched);
+    await reissueSharedTokens(agentId, issued, ownedById, opts.scopes);
     await mirrorToChildren(agentId, applied);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
+  /* UNIT_BOUNDARY_DESCRIPTION: after a set of grants is written, or fails, the derived credential of each Connection it touched goes unless a grant names it: the Agent's own key unless its grant of that Connection names one, and every token of a GitHub sign-in or installation that no grant names. It reads the grants as they are, so it holds whichever step the set reached. */
+  async function releaseUnnamed(
+    agentId: string,
+    connectionIds: ReadonlySet<string>,
+  ): Promise<void> {
+    if (connectionIds.size === 0) return;
+    const named = new Set(
+      (await deps.repo.listAgentGrants(agentId))
+        .filter((g) => g.derivedKey !== null)
+        .map((g) => g.connectionId),
+    );
+    for (const id of connectionIds) {
+      const conn = await deps.repo.get(id, deps.ownerId);
+      if (conn && isGitHubParent(conn)) await collectGitHubGrantTokens(id);
+      else if (!named.has(id)) await removeAgentDerived(id, agentId);
+    }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential each grant of a set will name, issued before the Agent's grants are written, so a grant is never written without the credential it needs: a scoped grant's, and every new grant of a GitHub sign-in's, which always names a token for its scope. Only a Connection the set holds and the owner owns gets one; an unowned one is refused with the rest of the set, under the lock. */
+  async function issueScopedKeys(
+    agentId: string,
+    desired: ReadonlySet<string>,
+    before: ReadonlySet<string>,
+    ownedById: ReadonlyMap<string, Connection>,
+    scopes: ReadonlyMap<string, GrantScope> | undefined,
+  ): Promise<Map<string, string>> {
+    const issued = new Map<string, string>();
+    for (const id of desired) {
+      const conn = ownedById.get(id);
+      if (!conn) continue;
+      const scope = scopes?.get(id) ?? null;
+      const needed =
+        scope !== null || (isGitHubParent(conn) && !before.has(id));
+      if (!needed) continue;
+      assertScopable(conn, scope);
+      issued.set(id, await ensureDerivedFor(conn, agentId, scope));
+    }
+    return issued;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent. The platform Connection a parent holds as its owner reaches the child the same way, as it did before; one the parent does not hold as its owner never does. A set never takes a scope away: a child with a scope keeps it when its parent has none, since giving an Agent its owner's access again is the owner's act on that Agent alone. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
   async function mirrorToChildren(
     agentId: string,
     set: readonly string[],
   ): Promise<void> {
     if (!deps.mirroredChildren) return;
+    const grants = await deps.repo.listAgentGrants(agentId);
+    const scopes = scopesOfGrants(grants);
+    const asOwner = unscopedOf(grants);
     for (const child of await deps.mirroredChildren(agentId)) {
       try {
-        await applyGrants(child, () => [...set]);
+        await applyGrants(child, () => [...set], { scopes, asOwner });
       } catch (err) {
         getLogger().warn(
           { err, agentId: child, parentAgentId: agentId },
@@ -1809,19 +1836,6 @@ export function createConnectionsService(deps: {
     }
   }
 
-  async function requireParent(id: string): Promise<Connection> {
-    const parent = await deps.repo.get(id, deps.ownerId);
-    if (!parent) throw new TRPCError({ code: "NOT_FOUND" });
-    if (!parent.isParent) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "Connections are made only from a GitHub sign-in or a GitHub App installation.",
-      });
-    }
-    return parent;
-  }
-
   async function parentOf(child: Connection): Promise<Connection> {
     const parent = child.parentId
       ? await deps.repo.get(child.parentId, deps.ownerId)
@@ -1835,61 +1849,15 @@ export function createConnectionsService(deps: {
     return parent;
   }
 
-  function childScopeOrReject(
-    input: Parameters<typeof childScopeOf>[0],
-  ): ChildScope {
-    try {
-      return childScopeOf(input);
-    } catch (err) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: err instanceof Error ? err.message : "Invalid scope.",
-      });
-    }
-  }
-
-  function firstAppChildScope(
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses a GitHub App installation created with a scope. An installation is connected whole and reaches no Agent by being connected; what an Agent reaches is chosen on that Agent's grant of it. */
+  function refuseScopeOnInstallation(
     input: Extract<ConnectionCreateInput, { authKind: "github-app" }>,
-  ): ChildScope | null {
-    let appScope: ReturnType<typeof parseGitHubAppScope>;
-    try {
-      appScope = parseGitHubAppScope(input);
-    } catch (err) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: err instanceof Error ? err.message : "Invalid scope.",
-      });
-    }
-    if (!input.fullAccess && !hasAppScope(appScope)) return null;
-    return childScopeOrReject({ fullAccess: input.fullAccess, appScope });
-  }
-
-  async function insertChild(
-    record: Connection,
-    secretPath: string,
-    token: string,
-  ): Promise<void> {
-    await putConnectionSecret(
-      record,
-      secretPath,
-      {
-        access_token: token,
-        ...buildConnectionSdsFields(record.contributions, token),
-      },
-      record.contributions,
-    );
-    try {
-      await deps.repo.insert(record);
-    } catch (err) {
-      await deps.secretStore.delete({ path: secretPath }).catch(() => {});
-      if (isUniqueViolation(err)) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: `A connection named "${record.name}" already exists. Names must be unique per user.`,
-        });
-      }
-      throw err;
-    }
+  ): void {
+    if (!namesInstallationReach(input)) return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: INSTALLATION_CONNECTED_WHOLE,
+    });
   }
 
   async function rehost(
@@ -1925,169 +1893,23 @@ export function createConnectionsService(deps: {
       },
       injected,
     );
+    for (const entry of auth.derived ?? [])
+      await putConnectionSecret(
+        conn,
+        entry.valueRef.path,
+        {
+          [entry.valueRef.field]: "",
+          ...buildConnectionSdsFields(
+            contributions,
+            CONNECTION_TOKEN_PLACEHOLDER,
+          ),
+        },
+        contributions,
+        entry.key,
+      );
     await deps.repo.updateContributions(conn.id, contributions);
     await deps.repo.mergeInputs(conn.id, { host: to });
     await deps.repo.updateAuth(conn.id, next);
-  }
-
-  /**
-   * UNIT_BOUNDARY_DESCRIPTION: a connection made from a GitHub sign-in or a
-   * GitHub App installation gets its own per-Connection Secret holding only
-   * its own token, so siblings never share an injected value. A sign-in's
-   * connection gets the token GitHub derives from the sign-in's user token for
-   * its scope, or the user token itself for full access; it is made under the
-   * sign-in's refresh lock, so a renewal that rotates the user token sees it.
-   * An installation's connection mints its own installation token with the
-   * installation's private key, which stays in the installation's Secret.
-   */
-  async function createChild(
-    parent: Connection,
-    name: string,
-    scope: ChildScope,
-  ): Promise<string> {
-    if (deriveStatus(parent) === "pending") {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message:
-          "This GitHub sign-in has not finished. Sign in first, then choose what a connection from it reaches.",
-      });
-    }
-    const id = `conn-${randomBytes(6).toString("hex")}`;
-    const ref = deps.secretStore.mintRef({
-      owner: deps.ownerId,
-      purpose: `connection:${parent.templateId}`,
-    });
-    const connectedAt = Math.floor(Date.now() / 1000);
-    let childAuth: ReturnType<typeof childAuthOf>;
-    try {
-      childAuth = childAuthOf(
-        parent.auth,
-        scope,
-        { ...ref, field: "access_token" },
-        connectedAt,
-      );
-    } catch (err) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: err instanceof Error ? err.message : "Invalid scope.",
-      });
-    }
-    const inputs: Record<string, unknown> = { ...parent.inputs, name };
-    delete inputs[CREDENTIAL_CHECK_INPUT_KEY];
-    const base = {
-      id,
-      ownerId: deps.ownerId,
-      templateId: parent.templateId,
-      name,
-      contributions: parent.contributions,
-      parentId: parent.id,
-    };
-    const connectionRef = `connection:${id}:${parent.templateId}`;
-
-    if (childAuth.kind === "oauth") {
-      const oauthChild = childAuth;
-      await deps.connectionLock(
-        connectionRefreshLockKey(parent.id),
-        async () => {
-          const fresh = await deps.repo.get(parent.id, deps.ownerId);
-          if (!fresh || fresh.auth.kind !== "oauth") {
-            throw new TRPCError({ code: "NOT_FOUND" });
-          }
-          const parentAuth = fresh.auth;
-          const userToken = await readGitHubUserToken(parentAuth);
-          const minted = await rejectIfInvalid(async () =>
-            childUserToken(
-              deps,
-              { id, templateId: parent.templateId },
-              oauthChild,
-              { accessToken: userToken, expiresAt: parentAuth.expiresAt },
-              await resolveOAuthClient({
-                conn: fresh,
-                auth: parentAuth,
-                templates: deps.templates,
-                secretStore: deps.secretStore,
-              }),
-            ),
-          );
-          const narrowed = oauthChild.githubUserTokenScope;
-          const auth: OAuthAuth = {
-            ...oauthChild,
-            ...(narrowed
-              ? {
-                  githubUserTokenScope: await describedUserTokenScope(
-                    deps.githubAppEngine,
-                    connectionRef,
-                    parentAuth,
-                    narrowed,
-                    userToken,
-                    minted.accountLogin,
-                  ),
-                }
-              : {}),
-            ...(minted.expiresAt !== undefined
-              ? { expiresAt: minted.expiresAt }
-              : {}),
-          };
-          await insertChild(
-            { ...base, inputs, auth },
-            ref.path,
-            minted.accessToken,
-          );
-          await lowerParentExpiry(fresh, minted.expiresAt);
-        },
-      );
-    } else {
-      const appChild = childAuth;
-      const privateKeyPem = await readPrivateKey(appChild);
-      const minted = await rejectIfInvalid(() =>
-        mintGitHubAppToken(deps.githubAppEngine, {
-          connectionRef,
-          auth: appChild,
-          privateKeyPem,
-        }),
-      );
-      const check = stampCheck(
-        parent.templateId,
-        id,
-        await describeGitHubAppToken(deps.githubAppEngine, {
-          connectionRef,
-          auth: appChild,
-          privateKeyPem,
-          accessToken: minted.accessToken,
-        }),
-      );
-      await insertChild(
-        {
-          ...base,
-          inputs: { ...inputs, [CREDENTIAL_CHECK_INPUT_KEY]: check },
-          auth: { ...appChild, expiresAt: minted.expiresAt },
-        },
-        ref.path,
-        minted.accessToken,
-      );
-    }
-
-    securityLog("info", "connection.create", {
-      category: "credential",
-      actor: deps.ownerId,
-      actorKind: "user",
-      target: id,
-      result: "success",
-      detail: {
-        templateId: parent.templateId,
-        authKind: childAuth.kind,
-        parentId: parent.id,
-        fullAccess: "fullAccess" in scope,
-      },
-    });
-    emit({
-      type: EventType.ConnectionCreated,
-      actorSub: deps.ownerId,
-      connectionKey: id,
-      templateId: parent.templateId,
-      kind: "oauth_app",
-    });
-    return id;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: removes a Connection and everything hanging off it — its Secret, its grants, its egress rules and its Agents' state. */
@@ -2108,7 +1930,11 @@ export function createConnectionsService(deps: {
       ? await deps.repo.get(conn.parentId, deps.ownerId)
       : null;
     const secretPaths = new Set(
-      removed.flatMap((c) => connectionSecretPath(c.auth) ?? []),
+      removed.flatMap((c) =>
+        [connectionSecretPath(c.auth), ...derivedSecretPathsOf(c.auth)].filter(
+          (path): path is string => path !== undefined && path !== null,
+        ),
+      ),
     );
     if (
       parent &&
@@ -2153,7 +1979,7 @@ export function createConnectionsService(deps: {
       },
     });
     for (const c of removed) {
-      if (c.isParent || deriveStatus(c) === "pending") continue;
+      if (c.parentId || deriveStatus(c) === "pending") continue;
       emit({
         type: EventType.ConnectionRemoved,
         actorSub: deps.ownerId,
@@ -2165,6 +1991,708 @@ export function createConnectionsService(deps: {
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: removes the Connection that drives this install, once every key it names and every key still queued under it is revoked — the delete and a rotation of one Connection take the same lock, so neither acts on a key the other replaced. A revocation that fails removes nothing, so no live key is left behind a row that is gone. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential of the platform Connection made for one Agent: an API key that belongs to the Agent, in a Secret of its own, recorded with the Connection. Made once and found again on the next call, under the lock the Connection's key rotation takes, so a rotation and an opt-in never write the record over each other. The key is queued in the ledger before anything else, so a failure between issuing it and recording it costs a key the sweep revokes, never a live key nobody names. */
+  async function ensureAgentDerived(
+    connectionId: string,
+    agentId: string,
+  ): Promise<string> {
+    const damKey = deps.damKey;
+    if (!damKey) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `This install cannot issue keys for ${deps.brandName}'s own connection.`,
+      });
+    }
+    const key = agentDerivedKey(agentId);
+    return deps.connectionLock(`dam-key:${connectionId}`, async () => {
+      const conn = await deps.repo.get(connectionId, deps.ownerId);
+      if (!conn || conn.auth.kind !== "header")
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "connection not found",
+        });
+      if ((conn.auth.derived ?? []).some((d) => d.key === key)) return key;
+      const issued = await damKey.mintForAgent(agentId);
+      if (issued === null)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "That agent is not one of yours, so it cannot have a key of its own.",
+        });
+      if (!(await queueDamKey(issued.id, conn.id)))
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: `The agent's key could not be recorded, so nothing was changed: try again in a moment.`,
+        });
+      const ref = deps.secretStore.mintRef({
+        owner: deps.ownerId,
+        purpose: `connection:${conn.templateId}`,
+      });
+      try {
+        await putConnectionSecret(
+          conn,
+          ref.path,
+          {
+            value: issued.plaintext,
+            ...buildConnectionSdsFields(conn.contributions, issued.plaintext),
+          },
+          conn.contributions,
+          key,
+        );
+        await deps.repo.updateAuth(conn.id, {
+          ...conn.auth,
+          derived: [
+            ...(conn.auth.derived ?? []),
+            {
+              key,
+              valueRef: { ...ref, field: "value" },
+              inputs: { apiKeyId: issued.id, agentId },
+            },
+          ],
+        });
+        await damKey.ledger.settle(issued.id).catch(() => {});
+      } catch (err) {
+        await deps.secretStore.delete({ path: ref.path }).catch(() => {});
+        await settleQueuedDamKey(issued.id);
+        throw withoutKeyMaterial(err, issued.plaintext);
+      }
+      securityLog("info", "connection.derived_issue", {
+        category: "credential",
+        actor: deps.ownerId,
+        actorKind: "user",
+        agentId,
+        target: conn.id,
+        result: "success",
+        detail: { key, apiKeyId: issued.id },
+      });
+      return key;
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: removes the derived credential of the platform Connection made for one Agent: the record first, so no grant can find it again, then its Secret and its key. A key that cannot be revoked now stays in the key ledger, and the sweep revokes it, since no Connection names it any more. */
+  async function removeAgentDerived(
+    connectionId: string,
+    agentId: string,
+  ): Promise<void> {
+    const key = agentDerivedKey(agentId);
+    await deps.connectionLock(`dam-key:${connectionId}`, async () => {
+      const conn = await deps.repo.get(connectionId, deps.ownerId);
+      if (!conn || conn.auth.kind !== "header") return;
+      const entry = (conn.auth.derived ?? []).find((d) => d.key === key);
+      if (!entry) return;
+      await deps.repo.updateAuth(conn.id, {
+        ...conn.auth,
+        derived: (conn.auth.derived ?? []).filter((d) => d.key !== key),
+      });
+      await removeDerivedMaterial(conn.id, agentId, entry);
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: revokes the key an Agent's derived credential held, recorded in the key ledger first: a revoke that fails leaves the entry, and the sweep revokes it once no Connection names it. A ledger that cannot take the entry means the key is revoked at once, and a failure of that too is logged as a key left live. */
+  async function retireAgentKey(
+    keyId: string,
+    connectionId: string,
+    agentId: string,
+  ): Promise<void> {
+    const damKey = deps.damKey;
+    if (!damKey) return;
+    const recorded = await damKey.ledger.queue(keyId, connectionId).then(
+      () => true,
+      () => false,
+    );
+    if (recorded) return settleQueuedDamKey(keyId);
+    await damKey.revoke(keyId).catch((err: unknown) => {
+      securityLog("warn", "connection.dam_key_orphaned", {
+        category: "credential",
+        actor: deps.ownerId,
+        actorKind: "user",
+        agentId,
+        target: keyId,
+        result: "failure",
+        reason: err instanceof Error ? err.message : "unknown",
+      });
+    });
+  }
+
+  async function removeDerivedMaterial(
+    connectionId: string,
+    agentId: string,
+    entry: {
+      key: string;
+      valueRef: { path: string };
+      inputs: Record<string, string>;
+    },
+  ): Promise<void> {
+    await deps.secretStore
+      .delete({ path: entry.valueRef.path })
+      .catch(() => {});
+    const apiKeyId = entry.inputs.apiKeyId;
+    if (apiKeyId) await retireAgentKey(apiKeyId, connectionId, agentId);
+    securityLog("info", "connection.derived_remove", {
+      category: "credential",
+      actor: deps.ownerId,
+      actorKind: "user",
+      agentId,
+      target: connectionId,
+      result: "success",
+      detail: { key: entry.key },
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a scope as its grant stores it. A GitHub sign-in's scope carries the account's login and the repositories' names for the owner to read, and those are what GitHub reports for the ids, read with the sign-in's token, never what the caller sent; a name GitHub does not report is left out. Every other scope is stored as it is. */
+  async function describedScope(
+    conn: Connection,
+    scope: GrantScope | null,
+  ): Promise<GrantScope | null> {
+    if (scope?.kind !== "github-sign-in" || conn.auth.kind !== "oauth")
+      return scope;
+    const { targetId, repositoryIds, permissions } = scope.scope;
+    const bare = {
+      targetId,
+      ...(repositoryIds ? { repositoryIds } : {}),
+      ...(permissions ? { permissions } : {}),
+    };
+    const auth = conn.auth;
+    const reported = await readGitHubUserToken(auth)
+      .then((accessToken) =>
+        deps.githubAppEngine.readUserInstallations({
+          id: `connection:${conn.id}:${conn.templateId}`,
+          apiBaseUrl: gitHubUserTokenApiBase(auth.host),
+          accessToken,
+        }),
+      )
+      .then((probe) => probe.installations.find((i) => i.targetId === targetId))
+      .catch(() => undefined);
+    const names = new Map(
+      (reported?.repositories ?? []).map((r) => [r.id, r.name] as const),
+    );
+    const repositoryNames = (repositoryIds ?? []).flatMap((id) => {
+      const name = names.get(id);
+      return name ? [name] : [];
+    });
+    return {
+      kind: "github-sign-in",
+      scope: {
+        ...bare,
+        ...(reported?.accountLogin
+          ? { targetLogin: reported.accountLogin }
+          : {}),
+        ...(repositoryIds && repositoryNames.length === repositoryIds.length
+          ? { repositoryNames }
+          : {}),
+      },
+    };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: sets one Agent's scope on its grant of a Connection. A scope issues the Agent's derived credential before the grant names it; clearing it clears the grant before the credential goes, so the gateway never names a credential that is gone. */
+  async function scopeGrant(
+    conn: Connection,
+    agentId: string,
+    scope: GrantScope | null,
+    owned: ReadonlySet<string>,
+  ): Promise<void> {
+    if (isGitHubParent(conn)) {
+      const key = await ensureDerivedFor(conn, agentId, scope);
+      await deps.repo.setGrantScope(conn.id, agentId, scope, key);
+      await ensureDerivedFor(conn, agentId, scope);
+      await fanOutToAgents(
+        conn.id,
+        [agentId],
+        owned,
+        "connection.grant_scope_fanout_failed",
+      );
+      await collectGitHubGrantTokens(conn.id);
+      return;
+    }
+    if (scope !== null) {
+      const key = await ensureAgentDerived(conn.id, agentId);
+      await deps.repo.setGrantScope(conn.id, agentId, scope, key);
+      await fanOutToAgents(
+        conn.id,
+        [agentId],
+        owned,
+        "connection.grant_scope_fanout_failed",
+      );
+      return;
+    }
+    await deps.repo.setGrantScope(conn.id, agentId, null, null);
+    await fanOutToAgents(
+      conn.id,
+      [agentId],
+      owned,
+      "connection.grant_scope_fanout_failed",
+    );
+    await removeAgentDerived(conn.id, agentId);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a child's grant of a Connection carries its parent's scope, so a change of the parent's scope reaches every child that took connections from it, kept in step or given a list, and through each its own children. Clearing the parent's scope reaches no child: a child keeps the scope it has until the owner clears it on that child. A child that does not hold the Connection is skipped. A child that cannot take the change makes the call fail, so the owner sees that a child still holds what the parent no longer does. */
+  async function scopeChildren(
+    conn: Connection,
+    agentId: string,
+    scope: GrantScope | null,
+    owned: ReadonlySet<string>,
+    seen: Set<string>,
+  ): Promise<void> {
+    if (!deps.connectionChildren || scope === null) return;
+    for (const child of await deps.connectionChildren(agentId)) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      const held = (await deps.repo.listAgentGrants(child)).find(
+        (g) => g.connectionId === conn.id,
+      );
+      if (!held) continue;
+      if (!sameScope(held.scope, scope))
+        await scopeGrant(conn, child, scope, owned);
+      await scopeChildren(conn, child, scope, owned, seen);
+    }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses a scope on a Connection that has none to give one Agent: the platform's own Connection, a GitHub sign-in and an App installation have one. */
+  function assertScopable(conn: Connection, scope?: GrantScope | null): void {
+    const kind =
+      isDamConnection(conn.templateId) && conn.parentId === undefined
+        ? "platform"
+        : isGitHubSignIn(conn)
+          ? "github-sign-in"
+          : isGitHubInstallation(conn)
+            ? "github-installation"
+            : null;
+    if (
+      scope?.kind === "github-installation" &&
+      !scope.scope.repositories?.length &&
+      !scope.scope.repositoryIds?.length &&
+      Object.keys(scope.scope.permissions ?? {}).length === 0
+    )
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "A scope names at least one repository or permission. To give the agent the whole installation, choose full access.",
+      });
+    if (kind !== null && (scope == null || scope.kind === kind)) return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        kind === null
+          ? `The connection "${conn.name}" has no scope to set for one agent: only ${deps.brandName}'s own connection, a GitHub sign-in and a GitHub App installation have one so far.`
+          : `That scope does not fit the connection "${conn.name}".`,
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential a grant of a Connection with this scope names, issued when it is missing: the Agent's own API key for the platform Connection, the token for the scope for a GitHub sign-in, which grants with the same scope share. */
+  async function ensureDerivedFor(
+    conn: Connection,
+    agentId: string,
+    scope: GrantScope | null,
+  ): Promise<string> {
+    if (isGitHubSignIn(conn))
+      return ensureGitHubGrantToken(
+        conn.id,
+        scope?.kind === "github-sign-in" ? scope.scope : null,
+      );
+    if (isGitHubInstallation(conn))
+      return ensureGitHubAppGrantToken(
+        conn.id,
+        scope?.kind === "github-installation" ? scope.scope : null,
+      );
+    return ensureAgentDerived(conn.id, agentId);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credential an Agent's grant of a Connection no longer needs goes: for the platform Connection the Agent's own key, for a GitHub sign-in every token no grant names any more. */
+  async function releaseDerivedFor(
+    connectionId: string,
+    agentId: string,
+  ): Promise<void> {
+    const conn = await deps.repo.get(connectionId, deps.ownerId);
+    if (conn && isGitHubParent(conn)) return collectGitHubGrantTokens(conn.id);
+    await removeAgentDerived(connectionId, agentId);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a grant token GitHub had refused to renew, given again when a grant asks for its scope: the new token goes into the Secret the record already names, and the record loses its mark. The caller holds the account's lock and has just been given the token, so a scope GitHub still refuses never gets here. */
+  async function renewRefused(
+    account: Connection,
+    auth: Extract<Connection["auth"], { kind: "oauth" | "github-app" }>,
+    recorded: DerivedCredential,
+    token: string,
+  ): Promise<void> {
+    await deps.secretStore.putFields(recorded.valueRef, {
+      [recorded.valueRef.field]: token,
+      ...buildConnectionSdsFields(account.contributions, token),
+    });
+    await deps.repo.updateAuth(account.id, {
+      ...auth,
+      derived: (auth.derived ?? []).map((d) =>
+        d.key === recorded.key ? refusalMarked(d, null) : d,
+      ),
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the token for one scope of a GitHub sign-in, issued once and shared by every grant with that scope. It is made from the sign-in's user token under the sign-in's refresh lock, written to a derived Secret with the sign-in's injection, and recorded with the sign-in; a failure before the record writes nothing that stays. A token GitHub had refused to renew is asked for again, so a grant of a refused scope either renews it or is refused itself. */
+  async function ensureGitHubGrantToken(
+    connectionId: string,
+    scope: GitHubUserTokenScope | null,
+  ): Promise<string> {
+    const key = githubGrantKey(scope);
+    return deps.connectionLock(
+      connectionRefreshLockKey(connectionId),
+      async () => {
+        const fresh = await deps.repo.get(connectionId, deps.ownerId);
+        if (!fresh || fresh.auth.kind !== "oauth")
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "connection not found",
+          });
+        const auth = fresh.auth;
+        const recorded = (auth.derived ?? []).find((d) => d.key === key);
+        if (recorded && recorded.inputs.refusedAt === undefined) return key;
+        if (deriveStatus(fresh) === "pending")
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "This GitHub sign-in has not finished. Sign in first, then give it to an agent.",
+          });
+        const userToken = await readGitHubUserToken(auth);
+        const minted = await rejectIfInvalid(async () =>
+          grantUserToken(
+            deps,
+            fresh,
+            auth,
+            scope,
+            { accessToken: userToken, expiresAt: auth.expiresAt },
+            await resolveOAuthClient({
+              conn: fresh,
+              auth,
+              templates: deps.templates,
+              secretStore: deps.secretStore,
+            }),
+          ),
+        );
+        if (recorded) {
+          await renewRefused(fresh, auth, recorded, minted.accessToken);
+          return key;
+        }
+        const ref = deps.secretStore.mintRef({
+          owner: deps.ownerId,
+          purpose: `connection:${fresh.templateId}`,
+        });
+        try {
+          await putConnectionSecret(
+            fresh,
+            ref.path,
+            {
+              value: minted.accessToken,
+              ...buildConnectionSdsFields(
+                fresh.contributions,
+                minted.accessToken,
+              ),
+            },
+            fresh.contributions,
+            key,
+          );
+          const expiresAt = earliestExpiry(auth.expiresAt, minted.expiresAt);
+          await deps.repo.updateAuth(fresh.id, {
+            ...auth,
+            ...(expiresAt !== undefined ? { expiresAt } : {}),
+            derived: [
+              ...(auth.derived ?? []),
+              {
+                key,
+                valueRef: { ...ref, field: "value" },
+                inputs: {
+                  scope: scope === null ? "full" : JSON.stringify(scope),
+                },
+              },
+            ],
+          });
+        } catch (err) {
+          await deps.secretStore.delete({ path: ref.path }).catch(() => {});
+          throw err;
+        }
+        securityLog("info", "connection.grant_token_issue", {
+          category: "credential",
+          actor: deps.ownerId,
+          actorKind: "user",
+          target: fresh.id,
+          result: "success",
+          detail: { key },
+        });
+        return key;
+      },
+    );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the installation token for one scope of a GitHub App installation, minted once with the App's key and shared by every grant with that scope. It is written to a derived Secret with the installation's injection and recorded with the installation, whose renewal date moves up to the token's expiry so the renewal keeps it fresh; a failure before the record writes nothing that stays. */
+  async function ensureGitHubAppGrantToken(
+    connectionId: string,
+    scope: {
+      repositories?: string[];
+      repositoryIds?: number[];
+      permissions?: Record<string, string>;
+    } | null,
+  ): Promise<string> {
+    const key = githubAppGrantKey(scope);
+    return deps.connectionLock(gitHubAppMintLockKey(connectionId), async () => {
+      const fresh = await deps.repo.get(connectionId, deps.ownerId);
+      if (!fresh || fresh.auth.kind !== "github-app")
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "connection not found",
+        });
+      const auth = fresh.auth;
+      const recorded = (auth.derived ?? []).find((d) => d.key === key);
+      if (recorded && recorded.inputs.refusedAt === undefined) return key;
+      const privateKeyPem = await deps.secretStore.getField(auth.privateKeyRef);
+      if (!privateKeyPem)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "This installation has no App key to mint a token with.",
+        });
+      const minted = await rejectIfInvalid(async () =>
+        mintGitHubAppToken(deps.githubAppEngine, {
+          connectionRef: `connection:${fresh.id}:${fresh.templateId}`,
+          auth: appAuthForScope(auth, scope),
+          privateKeyPem,
+        }),
+      );
+      if (recorded) {
+        await renewRefused(fresh, auth, recorded, minted.accessToken);
+        return key;
+      }
+      const ref = deps.secretStore.mintRef({
+        owner: deps.ownerId,
+        purpose: `connection:${fresh.templateId}`,
+      });
+      try {
+        await putConnectionSecret(
+          fresh,
+          ref.path,
+          {
+            value: minted.accessToken,
+            ...buildConnectionSdsFields(
+              fresh.contributions,
+              minted.accessToken,
+            ),
+          },
+          fresh.contributions,
+          key,
+        );
+        await deps.repo.updateAuth(fresh.id, {
+          ...auth,
+          expiresAt:
+            auth.expiresAt === undefined
+              ? minted.expiresAt
+              : Math.min(auth.expiresAt, minted.expiresAt),
+          derived: [
+            ...(auth.derived ?? []),
+            {
+              key,
+              valueRef: { ...ref, field: "value" },
+              inputs: {
+                scope: scope === null ? "full" : JSON.stringify(scope),
+              },
+            },
+          ],
+        });
+      } catch (err) {
+        await deps.secretStore.delete({ path: ref.path }).catch(() => {});
+        throw err;
+      }
+      securityLog("info", "connection.grant_token_issue", {
+        category: "credential",
+        actor: deps.ownerId,
+        actorKind: "user",
+        target: fresh.id,
+        result: "success",
+        detail: { key },
+      });
+      return key;
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a shared token a grant was just written with is issued again if another grant's removal collected it between its issue and the grant's write, since that removal could not see the new grant yet. Issuing a token that is there does nothing. */
+  async function reissueSharedTokens(
+    agentId: string,
+    issued: ReadonlyMap<string, string>,
+    ownedById: ReadonlyMap<string, Connection>,
+    scopes: ReadonlyMap<string, GrantScope> | undefined,
+  ): Promise<void> {
+    for (const id of issued.keys()) {
+      const conn = ownedById.get(id);
+      if (conn && isGitHubParent(conn))
+        await ensureDerivedFor(conn, agentId, scopes?.get(id) ?? null);
+    }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: removes every token of a GitHub sign-in that no grant names any more: the record first, so no grant finds it again, then its Secret. */
+  async function collectGitHubGrantTokens(connectionId: string): Promise<void> {
+    const conn = await deps.repo.get(connectionId, deps.ownerId);
+    if (!conn) return;
+    const lockKey =
+      conn.auth.kind === "github-app"
+        ? gitHubAppMintLockKey(connectionId)
+        : connectionRefreshLockKey(connectionId);
+    await deps.connectionLock(lockKey, async () => {
+      const fresh = await deps.repo.get(connectionId, deps.ownerId);
+      if (
+        !fresh ||
+        (fresh.auth.kind !== "oauth" && fresh.auth.kind !== "github-app")
+      )
+        return;
+      const named = new Set(await deps.repo.listGrantKeys(connectionId));
+      const all = fresh.auth.derived ?? [];
+      const unused = all.filter((d) => !named.has(d.key));
+      if (unused.length === 0) return;
+      const kept = all.filter((d) => named.has(d.key));
+      const next = { ...fresh.auth, derived: kept };
+      if (fresh.auth.kind === "github-app" && kept.length === 0)
+        delete (next as { expiresAt?: number }).expiresAt;
+      await deps.repo.updateAuth(fresh.id, next);
+      for (const entry of unused)
+        await deps.secretStore
+          .delete({ path: entry.valueRef.path })
+          .catch(() => {});
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: carries out the conversion of one GitHub account's connections, under the account's lock. It follows the plan and adds nothing to it: each Agent's grant of the account gets the scope the plan names and a token for exactly that scope, which is the token the kept connection already holds, copied into a derived Secret of the account, so nothing is asked of GitHub and no token is made for a scope no connection had. The grant is written with its scope and token in one row. Then the connections' grants are revoked, the connections are removed with their Secrets, and each Agent's gateway is told. A run that stops part way is finished by the next one. */
+  async function convertAccountChildren(
+    accountId: string,
+  ): Promise<ChildConversionResult> {
+    const nothing = { grants: 0, removed: 0, dropped: 0, unconvertible: 0 };
+    const account = await deps.repo.get(accountId, deps.ownerId);
+    if (!account || !isGitHubParent(account)) return nothing;
+    const auth = account.auth;
+    if (auth.kind !== "oauth" && auth.kind !== "github-app") return nothing;
+    const children = await deps.repo.listChildren(account.id);
+    if (children.length === 0) return nothing;
+    const childIds = new Set(children.map((c) => c.id));
+    const childById = new Map(children.map((c) => [c.id, c]));
+
+    const agents = new Set<string>();
+    for (const child of children)
+      for (const agentId of await deps.repo.listAgentsForConnection(child.id))
+        agents.add(agentId);
+    const childGrants: ChildGrant[] = [];
+    for (const agentId of agents)
+      for (const g of await deps.repo.listAgentGrants(agentId))
+        if (childIds.has(g.connectionId))
+          childGrants.push({
+            agentId,
+            connectionId: g.connectionId,
+            grantedAt: g.grantedAt,
+            preferred: g.preferred,
+          });
+    const plan = planChildConversion(
+      children,
+      childGrants,
+      new Set(await deps.repo.listAgentsForConnection(account.id)),
+    );
+
+    const keyOf = (scope: GrantScope | null): string =>
+      auth.kind === "github-app"
+        ? githubAppGrantKey(
+            scope?.kind === "github-installation" ? scope.scope : null,
+          )
+        : githubGrantKey(scope?.kind === "github-sign-in" ? scope.scope : null);
+    const derived = [...(auth.derived ?? [])];
+    let expiresAt = auth.expiresAt;
+    for (const grant of plan.grants) {
+      const key = keyOf(grant.scope);
+      if (derived.some((d) => d.key === key)) continue;
+      const child = childById.get(grant.keptChildId)!;
+      const childAuth = child.auth;
+      if (childAuth.kind !== "oauth" && childAuth.kind !== "github-app")
+        continue;
+      const token =
+        (await deps.secretStore.getField(childAuth.accessTokenRef)) ?? "";
+      const ref = deps.secretStore.mintRef({
+        owner: deps.ownerId,
+        purpose: `connection:${account.templateId}`,
+      });
+      await putConnectionSecret(
+        account,
+        ref.path,
+        {
+          value: token,
+          ...buildConnectionSdsFields(
+            account.contributions,
+            token === "" ? CONNECTION_TOKEN_PLACEHOLDER : token,
+          ),
+        },
+        account.contributions,
+        key,
+      );
+      const scoped =
+        grant.scope === null || grant.scope.kind === "platform"
+          ? "full"
+          : JSON.stringify(grant.scope.scope);
+      derived.push(
+        refusalMarked(
+          {
+            key,
+            valueRef: { ...ref, field: "value" },
+            inputs: { scope: scoped },
+          },
+          childAuth.refreshFailedAt ?? null,
+        ),
+      );
+      const due =
+        token === "" ? Math.floor(Date.now() / 1000) : childAuth.expiresAt;
+      expiresAt =
+        expiresAt === undefined
+          ? due
+          : due === undefined
+            ? expiresAt
+            : Math.min(expiresAt, due);
+    }
+    await deps.repo.updateAuth(account.id, {
+      ...auth,
+      derived,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+    });
+
+    for (const grant of plan.grants) {
+      await deps.repo.grant(account.id, grant.agentId, null, {
+        scope: grant.scope,
+        derivedKey: keyOf(grant.scope),
+      });
+      if (grant.preferred)
+        await deps.repo.setPreferred(grant.agentId, account.id, []);
+      securityLog("info", "connection.child_converted", {
+        category: "authz-list",
+        actor: "system:child-conversion",
+        actorKind: "system",
+        agentId: grant.agentId,
+        target: account.id,
+        result: "success",
+        detail: {
+          from: grant.keptChildId,
+          dropped: grant.droppedChildIds,
+          scope: grant.scope,
+        },
+      });
+    }
+    for (const childId of plan.removedChildIds)
+      for (const agentId of await deps.repo.listAgentsForConnection(childId))
+        await deps.repo.revoke(childId, agentId);
+    for (const childId of plan.removedChildIds)
+      await removeConnection(childById.get(childId)!);
+
+    const after = await deps.repo.listByOwner(deps.ownerId);
+    await fanOutToAgents(
+      account.id,
+      [...agents],
+      new Set([...after.map((c) => c.id), ...plan.removedChildIds]),
+      "connection.child_conversion.fanout_failed",
+    );
+    return {
+      grants: plan.grants.length,
+      removed: plan.removedChildIds.length,
+      dropped: plan.grants.reduce((n, g) => n + g.droppedChildIds.length, 0),
+      unconvertible: plan.unconvertibleChildIds.length,
+    };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: deletes the platform Connection and every key it holds. Its own key goes first, and a failure there stops the deletion with nothing changed. The Agents' keys come after, each through the key ledger, so one that cannot be revoked is left to the sweep instead of stopping a deletion that has already revoked the Connection's own key. */
   async function deleteDamConnection(id: string): Promise<void> {
     const conn = await deps.repo.get(id, deps.ownerId);
     if (!conn) return;
@@ -2195,6 +2723,9 @@ export function createConnectionsService(deps: {
         await damKey.ledger.settle(keyId).catch(() => {});
       }
     }
+    if (conn.auth.kind === "header")
+      for (const entry of conn.auth.derived ?? [])
+        await removeDerivedMaterial(conn.id, entry.inputs.agentId ?? "", entry);
     await removeConnection(conn);
   }
 
@@ -2581,28 +3112,44 @@ export function createConnectionsService(deps: {
             grantedAt: g.grantedAt.toISOString(),
             preferred: g.preferred,
             ...(toolAccess ? { toolAccess } : {}),
+            ...(g.scope ? { scope: g.scope } : {}),
+            ...(conn && tokenRefused(conn, g.derivedKey)
+              ? { tokenRefused: true as const }
+              : {}),
             ...(view ? { connection: view } : {}),
           };
         }),
       };
     },
 
-    async setAgentConnections(
-      agentId: string,
-      connectionIds: string[],
-    ): Promise<void> {
-      await applyGrants(agentId, () => connectionIds);
+    async setAgentConnections(agentId, connectionIds, opts): Promise<void> {
+      await applyGrants(agentId, () => connectionIds, opts ?? {});
     },
 
-    async updateAgentConnections(
-      agentId: string,
-      change: { grant: string[]; revoke: string[] },
-    ): Promise<void> {
+    async unscopedGrantsOf(agentId, connectionIds) {
+      const asked = new Set(connectionIds);
+      return [...unscopedOf(await deps.repo.listAgentGrants(agentId))].filter(
+        (id) => asked.has(id),
+      );
+    },
+
+    async grantScopesOf(agentId, connectionIds) {
+      const asked = new Set(connectionIds);
+      const scopes = scopesOfGrants(await deps.repo.listAgentGrants(agentId));
+      for (const id of scopes.keys()) if (!asked.has(id)) scopes.delete(id);
+      return scopes;
+    },
+
+    async updateAgentConnections(agentId, change, opts): Promise<void> {
       const revoked = new Set(change.revoke);
-      await applyGrants(agentId, (current) => [
-        ...current.filter((id) => !revoked.has(id)),
-        ...change.grant,
-      ]);
+      await applyGrants(
+        agentId,
+        (current) => [
+          ...current.filter((id) => !revoked.has(id)),
+          ...change.grant,
+        ],
+        opts ?? {},
+      );
     },
 
     async setPreferredConnection(
@@ -2728,10 +3275,8 @@ export function createConnectionsService(deps: {
       );
 
       const isParent = splitsIntoParent(template.id, built.auth.kind);
-      const firstChild =
-        isParent && effectiveInput.authKind === "github-app"
-          ? firstAppChildScope(effectiveInput)
-          : null;
+      if (isParent && effectiveInput.authKind === "github-app")
+        refuseScopeOnInstallation(effectiveInput);
 
       const id = input.id ?? `conn-${randomBytes(6).toString("hex")}`;
       const contributions = built.contributions.map((c): Contribution =>
@@ -2992,7 +3537,7 @@ export function createConnectionsService(deps: {
         result: "success",
         detail: { templateId: template.id, authKind: built.auth.kind },
       });
-      if (built.auth.kind !== "oauth" && !isParent) {
+      if (built.auth.kind !== "oauth") {
         emit({
           type: EventType.ConnectionCreated,
           actorSub: deps.ownerId,
@@ -3005,14 +3550,6 @@ export function createConnectionsService(deps: {
         await recordAccountLabel(record, headerValue, deps);
       }
       if (record.auth.kind !== "oauth") await readToolsAfterConnect(record);
-      if (firstChild) {
-        try {
-          return await createChild(record, connectionName, firstChild);
-        } catch (err) {
-          await service.deleteConnection(id).catch(() => {});
-          throw err;
-        }
-      }
       return id;
     },
 
@@ -3143,48 +3680,6 @@ export function createConnectionsService(deps: {
         result: "success",
         detail: { templateId: DAM_TEMPLATE_ID },
       });
-    },
-
-    async createFromParent(input): Promise<string> {
-      const parent = await requireParent(input.parentId);
-      let scope: ChildScope;
-      if (parent.auth.kind === "oauth") {
-        if (input.repositories) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "A GitHub sign-in narrows to repositories by id. Choose them with repositoryIds.",
-          });
-        }
-        let userTokenScope: ReturnType<typeof parseGitHubUserTokenScope>;
-        try {
-          userTokenScope = parseGitHubUserTokenScope(input);
-        } catch (err) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: err instanceof Error ? err.message : "Invalid scope.",
-          });
-        }
-        scope = childScopeOrReject({
-          fullAccess: input.fullAccess,
-          userTokenScope,
-        });
-      } else {
-        if (input.targetId !== undefined) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "A GitHub App installation reaches one account already; it takes no account to narrow to.",
-          });
-        }
-        scope = childScopeOrReject({
-          fullAccess: input.fullAccess,
-          appScope: await rejectIfInvalid(async () =>
-            parseGitHubAppScope(input),
-          ),
-        });
-      }
-      return createChild(parent, input.name, scope);
     },
 
     async discoverMcp(input): Promise<{ auth: "oauth" | "none" }> {
@@ -3338,70 +3833,6 @@ export function createConnectionsService(deps: {
       });
     },
 
-    async updateGitHubAppScope(input) {
-      const { conn, auth } = await requireGitHubAppConnection(input.id);
-      refuseOnParent(conn);
-      const privateKeyPem = await readPrivateKey(auth);
-
-      const parsed = await rejectIfInvalid(async () =>
-        parseGitHubAppScope(input),
-      );
-      const childScope = conn.parentId
-        ? childScopeOrReject({ fullAccess: input.fullAccess, appScope: parsed })
-        : null;
-      const scoped = (current: typeof auth): typeof auth =>
-        childScope
-          ? withScope(current, childScope)
-          : { ...withoutScope(current), ...parsed };
-      let checked: Parameters<typeof recordGitHubAppCheck>[1] | undefined;
-      await mintUnderLock(
-        conn,
-        auth,
-        {
-          ...writerDeps(gitHubAppMintLockKey(conn.id)),
-          standDownOnKindChangeOnly: true,
-        },
-        async (fresh, freshAuth) => {
-          const next = scoped(freshAuth);
-          const token = await rejectIfInvalid(() =>
-            mintGitHubAppToken(deps.githubAppEngine, {
-              connectionRef: `connection:${conn.id}:${conn.templateId}`,
-              auth: next,
-              privateKeyPem,
-            }),
-          );
-          await writeToken(
-            deps.secretStore,
-            fresh,
-            freshAuth,
-            token.accessToken,
-          );
-          checked = {
-            auth: next,
-            privateKeyPem,
-            accessToken: token.accessToken,
-          };
-          return renewedAuth(next, token.expiresAt);
-        },
-      );
-      if (checked) await recordGitHubAppCheck(conn, checked);
-
-      securityLog("info", "connection.scope_update", {
-        category: "credential",
-        actor: deps.ownerId,
-        actorKind: "user",
-        target: conn.id,
-        result: "success",
-        detail: {
-          templateId: conn.templateId,
-          fullAccess: childScope !== null && "fullAccess" in childScope,
-          repositories: parsed.repositories?.length ?? 0,
-          repositoryIds: parsed.repositoryIds?.length ?? 0,
-          permissions: Object.keys(parsed.permissions ?? {}).length,
-        },
-      });
-    },
-
     async probeGitHubUserTokenForConnection(input) {
       const opts = await userInstallationsReadOf(input.connectionId);
       return rejectIfInvalid(() =>
@@ -3494,6 +3925,69 @@ export function createConnectionsService(deps: {
       await mirrorAccessToChildren(input.agentId, conn.id, access);
     },
 
+    async setGrantScope(input) {
+      const conn = await deps.repo.get(input.connectionId, deps.ownerId);
+      if (!conn) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "connection not found",
+        });
+      }
+      assertScopable(conn, input.scope);
+      const scope = await describedScope(conn, input.scope);
+      const held = (await deps.repo.listAgentGrants(input.agentId)).find(
+        (g) => g.connectionId === conn.id,
+      );
+      if (!held) {
+        if (scope === null) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "connection is not granted to this agent",
+          });
+        }
+        await applyGrants(input.agentId, (current) => [...current, conn.id], {
+          scopes: new Map([[conn.id, scope]]),
+        });
+        await scopeChildren(
+          conn,
+          input.agentId,
+          scope,
+          new Set((await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id)),
+          new Set([input.agentId]),
+        );
+        securityLog("info", "connection.grant_scope_update", {
+          category: "authz-list",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          target: conn.id,
+          result: "success",
+          detail: { from: "not granted", to: scope },
+        });
+        return;
+      }
+      const owned = new Set(
+        (await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id),
+      );
+      await scopeGrant(conn, input.agentId, scope, owned);
+      await scopeChildren(
+        conn,
+        input.agentId,
+        scope,
+        owned,
+        new Set([input.agentId]),
+      );
+      securityLog("info", "connection.grant_scope_update", {
+        category: "authz-list",
+        actor: deps.ownerId,
+        actorKind: "user",
+        agentId: input.agentId,
+        target: conn.id,
+        result: "success",
+        detail: { from: held.scope, to: scope },
+      });
+    },
+
     async refreshTools(input) {
       const conn = await deps.repo.get(input.id, deps.ownerId);
       if (!conn) {
@@ -3516,46 +4010,6 @@ export function createConnectionsService(deps: {
         });
       }
       return view;
-    },
-
-    async updateGitHubUserTokenScope(input) {
-      const { conn } = await requireGitHubUserTokenConnection(input.id);
-      refuseOnParent(conn);
-      let scope: ReturnType<typeof parseGitHubUserTokenScope>;
-      try {
-        scope = parseGitHubUserTokenScope(input);
-      } catch (err) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: err instanceof Error ? err.message : "Invalid scope.",
-        });
-      }
-
-      if (conn.parentId) {
-        await rescopeSignInConnection(
-          conn,
-          childScopeOrReject({
-            fullAccess: input.fullAccess,
-            userTokenScope: scope,
-          }),
-        );
-      } else {
-        await rescopeLegacySignIn(conn, scope);
-      }
-
-      securityLog("info", "connection.scope_update", {
-        category: "credential",
-        actor: deps.ownerId,
-        actorKind: "user",
-        target: conn.id,
-        result: "success",
-        detail: {
-          templateId: conn.templateId,
-          narrowed: scope !== undefined,
-          repositoryIds: scope?.repositoryIds?.length ?? 0,
-          permissions: Object.keys(scope?.permissions ?? {}).length,
-        },
-      });
     },
   };
 
@@ -3734,7 +4188,101 @@ export function createConnectionsService(deps: {
       return service.update(id, credential, policy);
     },
     reconcileManagedConnections,
+    async grantPlatformDefaults(agentIds) {
+      const id = await service.ensureDamConnection();
+      const conn = id === null ? null : await deps.repo.get(id, deps.ownerId);
+      if (!conn || rememberedInput(conn, PLATFORM_DEFAULTS_INPUT) !== null)
+        return null;
+      let granted = 0;
+      let failed = 0;
+      for (const agentId of agentIds) {
+        try {
+          const held = await deps.repo.listAgentGrants(agentId);
+          if (held.some((g) => g.connectionId === conn.id)) continue;
+          await applyGrants(agentId, (current) => [...current, conn.id]);
+          granted += 1;
+        } catch (err) {
+          failed += 1;
+          getLogger().warn(
+            { err, agentId, connectionId: conn.id },
+            "connections: an agent did not get the platform connection as itself",
+          );
+        }
+      }
+      if (failed === 0)
+        await deps.repo.mergeInputs(conn.id, {
+          [PLATFORM_DEFAULTS_INPUT]: new Date().toISOString(),
+        });
+      return { granted, failed };
+    },
+
+    async convertChildConnections() {
+      const total: ChildConversionResult = {
+        grants: 0,
+        removed: 0,
+        dropped: 0,
+        unconvertible: 0,
+      };
+      for (const account of await deps.repo.listByOwner(deps.ownerId)) {
+        if (!isGitHubParent(account)) continue;
+        const lockKey =
+          account.auth.kind === "github-app"
+            ? gitHubAppMintLockKey(account.id)
+            : connectionRefreshLockKey(account.id);
+        const done = await deps.connectionLock(lockKey, () =>
+          convertAccountChildren(account.id),
+        );
+        total.grants += done.grants;
+        total.removed += done.removed;
+        total.dropped += done.dropped;
+        total.unconvertible += done.unconvertible;
+      }
+      return total;
+    },
+
+    async forgetAgentDerived(agentId, connectionIds) {
+      for (const id of connectionIds) await releaseDerivedFor(id, agentId);
+    },
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether GitHub refused to renew the derived credential a grant names, read from the mark on its record. */
+function tokenRefused(conn: Connection, derivedKey: string | null): boolean {
+  if (derivedKey === null || !("derived" in conn.auth)) return false;
+  return (conn.auth.derived ?? []).some(
+    (d) => d.key === derivedKey && d.inputs.refusedAt !== undefined,
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Secrets of the derived credentials recorded with a Connection, which go with it. */
+function derivedSecretPathsOf(auth: Connection["auth"]): string[] {
+  return "derived" in auth && auth.derived
+    ? auth.derived.map((d) => d.valueRef.path)
+    : [];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scopes a set of grants holds, by Connection; a grant with no scope of its own is absent. */
+function scopesOfGrants(
+  grants: readonly { connectionId: string; scope: GrantScope | null }[],
+): Map<string, GrantScope> {
+  return new Map(
+    grants.flatMap((g) =>
+      g.scope ? [[g.connectionId, g.scope] as const] : [],
+    ),
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Connections a set of grants holds with no scope of its own, so with the Connection's own credential. */
+function unscopedOf(
+  grants: readonly { connectionId: string; scope: GrantScope | null }[],
+): Set<string> {
+  return new Set(grants.filter((g) => !g.scope).map((g) => g.connectionId));
+}
+
+const PLATFORM_OWN_SCOPE: GrantScope = { kind: "platform", reach: "own" };
+
+function sameScope(a: GrantScope | null, b: GrantScope | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: an error a failed mint or create is reported with, with the plaintext key taken out of it. Nothing on these paths should carry it, and the one that did would otherwise print it into the log the caller reports. */
@@ -3942,4 +4490,11 @@ function s3ProbeFailureMessage(
     case "failed":
       return `The endpoint did not accept the check request (${detail}).`;
   }
+}
+
+const AGENT_DERIVED_PREFIX = "agent-";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the key of the derived credential the platform Connection holds for one Agent. One per Agent, because the API key in it names its Agent. */
+export function agentDerivedKey(agentId: string): string {
+  return `${AGENT_DERIVED_PREFIX}${agentId}`;
 }

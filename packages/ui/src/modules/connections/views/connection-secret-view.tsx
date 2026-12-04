@@ -25,7 +25,6 @@ import {
   grantFailedCopy,
   heldCheckCopy,
   readSecretRequestId,
-  savesParentOnly,
   secretRequestErrorCopy,
   type SecretRequestReach,
   secretRequestReach,
@@ -384,7 +383,6 @@ function Summary({ view }: { view: SecretRequestView }) {
     rows.push([
       "Agents see",
       <span key="env">
-        {savesParentOnly(view) && "Through the connections made from it: "}
         <span className="font-mono">{view.envNames.join(", ")}</span>, holding a
         placeholder, never the secret
       </span>,

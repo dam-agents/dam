@@ -54,8 +54,8 @@ export function ConnectionMoveHostDialog({
           {connection.host
             ? `This sign-in is on ${connection.host}. `
             : undefined}
-          It keeps its name, the connections made from it and the agents that
-          hold them. You authorize it again on the new host.
+          It keeps its name, the agents that hold it and what each of them
+          reaches. You authorize it again on the new host.
         </p>
         <p className="text-sm text-muted-foreground">
           The move happens before you authorize. If you stop before authorizing,

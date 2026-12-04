@@ -114,6 +114,7 @@ export function ClassicChatLayout({
   agentId,
   agentName,
   processesEnabled,
+  filesAvailable = true,
   onOpenFile,
   panel,
   dockHiddenOnPhone,
@@ -131,6 +132,8 @@ export function ClassicChatLayout({
   agentId: string | null;
   agentName: string | null;
   processesEnabled: boolean;
+  /** UNIT_BOUNDARY_DESCRIPTION: whether the Agent's file tree can be read; a disabled Agent's machine is stopped, so its Files section stays closed, open or not, until it is enabled. */
+  filesAvailable?: boolean;
   onOpenFile: (path: string, opts?: { edit?: boolean }) => void;
   panel: "dock" | null;
   dockHiddenOnPhone: boolean;
@@ -166,7 +169,7 @@ export function ClassicChatLayout({
   }, [columnsEl]);
   const panelRef = useRef<HTMLDivElement>(null);
   const sections: SidebarPanel[] = [
-    { id: "files", open: filesSection.open },
+    { id: "files", open: filesAvailable && filesSection.open },
     { id: "artifacts", open: artifactsSection.open },
   ];
   const phoneProcesses = !desktop && processesEnabled;

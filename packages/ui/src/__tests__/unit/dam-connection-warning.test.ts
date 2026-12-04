@@ -5,7 +5,9 @@
 // TEST_OVERVIEW: arrived or its read failed, because a warning that is wrong costs
 // TEST_OVERVIEW: a sentence and one that is missing costs an account; it says
 // TEST_OVERVIEW: nothing once the library is there and the Agent holds no such
-// TEST_OVERVIEW: Connection.
+// TEST_OVERVIEW: Connection. The notice on an Agent's Connections says the same
+// TEST_OVERVIEW: for a grant with no scope of its own, and nothing for one with
+// TEST_OVERVIEW: the Agent's own scope.
 import type { AgentConnections, ConnectionView } from "api-server-api";
 import { act, createElement, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -31,6 +33,8 @@ vi.mock("../../modules/features/api/queries.js", () => ({
   useFeatures: () => ({ data: {} }),
 }));
 
+const { grantActsAsOwner } =
+  await import("../../modules/connections/lib/dam-connection.js");
 const { useHoldsDamConnection } =
   await import("../../modules/agents/hooks/use-holds-dam-connection.js");
 const { useBindSharingConfirm } =
@@ -107,11 +111,17 @@ afterEach(() => {
   useStore.setState({ dialog: null });
 });
 
-function GrantProbe({ connection }: { connection: ConnectionView }) {
-  const { confirm } = useConfirmSharedConnection({
-    editors: [],
-    channels: [],
-  });
+function GrantProbe({
+  connection,
+  actsAsOwner,
+}: {
+  connection: ConnectionView;
+  actsAsOwner?: string;
+}) {
+  const { confirm } = useConfirmSharedConnection(
+    { editors: [], channels: [] },
+    actsAsOwner ?? null,
+  );
   useEffect(() => {
     void confirm({ name: connection.name, templateId: connection.templateId });
   }, [confirm, connection]);
@@ -174,6 +184,25 @@ describe("the warning in the channel-bind flow", () => {
     expect(host.textContent).not.toContain(`${getBrand().name} connection`);
   });
 
+  // TEST_SCENARIO: an Agent whose grant of the Connection has its own scope reaches the platform with a key of its own, not the owner's, so nobody who drives it acts as the owner and no warning says so.
+  it("does not count a grant with the Agent's own scope as holding it", () => {
+    library.data = [DAM];
+    held.data = {
+      agentId: "agent-1",
+      connections: [
+        {
+          connectionId: DAM.id,
+          grantedAt: "2026-01-01",
+          preferred: false,
+          connection: DAM,
+          scope: { kind: "platform", reach: "own" },
+        },
+      ],
+    } as unknown as AgentConnections;
+    render(createElement(HoldProbe, { agent: agentHolding(["conn-dam"]) }));
+    expect(host.textContent).toBe("not-held");
+  });
+
   // TEST_SCENARIO: the viewer's own library says nothing about the Agent an editor is looking at, so the hold is read from the Agent's grants: the same Agent reads the same both ways, and a grant whose detail has not arrived is not called safe.
   it("reads the Agent's own grants, not the viewer's library", () => {
     library.data = [];
@@ -193,11 +222,20 @@ describe("the warning in the channel-bind flow", () => {
 });
 
 describe("the confirmation before the grant", () => {
-  // TEST_SCENARIO: the warning carries no "don't show this again", because nothing would record that choice and the box would promise what the dialog cannot do. A question a storage key does guard keeps the box.
+  const ACTS_AS_OWNER =
+    "This agent holds the platform connection, so anyone who can drive it can act as you.";
+
+  // TEST_SCENARIO: an Agent the owner let act as them is given another Connection. The warning carries no "don't show this again", because nothing would record that choice and the box would promise what the dialog cannot do. A question a storage key does guard keeps the box.
   it("offers no dismiss box, and a dismissible question still does", () => {
-    render(createElement(GrantProbe, { connection: DAM }));
+    render(
+      createElement(GrantProbe, {
+        connection: GITHUB,
+        actsAsOwner: ACTS_AS_OWNER,
+      }),
+    );
     const undismissable = dialogText();
     expect(undismissable).not.toBeNull();
+    expect(undismissable!.body).toContain("act as you");
     expect(undismissable!.body).not.toContain(
       "dismissible-confirm-dont-show-again",
     );
@@ -210,20 +248,23 @@ describe("the confirmation before the grant", () => {
     act(() => useStore.getState().closeDialog(false));
   });
 
-  // TEST_SCENARIO: the Agent has no editors and no shared chat, so there is no audience to warn about — and the grant still asks, because the Connection itself is the thing being given away: the agent it is granted to acts as its owner.
-  it("asks before granting the Connection to an agent with no audience", () => {
+  // TEST_SCENARIO: the platform Connection is added to an Agent with no editors and no shared chat. The Agent gets it as itself, with a key of its own that the platform admits to nothing, so nothing of the owner's is given away and the grant asks nothing; another Connection asks nothing either, as before.
+  it("asks nothing before adding the platform Connection, or any other, with no audience", () => {
     render(createElement(GrantProbe, { connection: DAM }));
-    const dialog = dialogText();
-    expect(dialog).not.toBeNull();
-    expect(dialog!.title).toBe("Let this agent act as you?");
-    expect(dialog!.body).toContain(getBrand().name);
-    expect(dialog!.body).toContain("act as you");
-    act(() => useStore.getState().closeDialog(false));
-  });
+    expect(dialogText()).toBeNull();
 
-  // TEST_SCENARIO: a Connection that is not the install's own asks nothing of its own when there is no audience to warn, as before.
-  it("asks nothing for another Connection with no audience", () => {
     render(createElement(GrantProbe, { connection: GITHUB }));
     expect(dialogText()).toBeNull();
+  });
+});
+
+describe("the notice on an Agent's Connections", () => {
+  // TEST_SCENARIO: the notice that whoever drives the Agent acts as the owner shows for a grant of the Connection with no scope of its own, and not for one with the Agent's own scope or for another Connection.
+  it("says the Agent acts as the owner only for an unscoped grant", () => {
+    expect(grantActsAsOwner(DAM, undefined)).toBe(true);
+    expect(grantActsAsOwner(DAM, { kind: "platform", reach: "own" })).toBe(
+      false,
+    );
+    expect(grantActsAsOwner(GITHUB, undefined)).toBe(false);
   });
 });

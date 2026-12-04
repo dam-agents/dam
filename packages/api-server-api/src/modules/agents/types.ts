@@ -187,6 +187,10 @@ export interface Agent {
   effectiveHibernationTimeoutMin: number;
   error?: string;
   stopRequested: boolean;
+  disabled: boolean;
+  disabledAt?: string;
+  /** UNIT_BOUNDARY_DESCRIPTION: who disabled the Agent: "owner" when its owner did, otherwise the Agent Editor's email; absent when it is enabled, or was disabled before the platform recorded it. */
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;
@@ -252,6 +256,8 @@ export type AgentCreateInput = z.infer<typeof agentCreateInputSchema> & {
   inheritance?: ChildInheritance;
   /* UNIT_BOUNDARY_DESCRIPTION: the home instructions this Agent starts with, in place of the template every other Agent gets — the assistant's standing behaviour, which tells it what the platform greeted its owner with. Only the provisioning that names it writes it, and only once. */
   instructions?: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection this create names is held with its owner's access, not as the Agent itself. Only the platform's own provisioning of the assistant sets it; the create's schema does not carry it, so no API caller can. */
+  platformAsOwner?: boolean;
 };
 
 /** UNIT_BOUNDARY_DESCRIPTION: what a child Agent takes from the Agent that launched it, recorded once at create: its connections mirrored from the parent, copied as a subset, or none, and its egress decided by the parent's root, live. */
@@ -298,7 +304,13 @@ export type UpgradeAgentError =
 export type UpgradeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: UpgradeAgentError };
 
-export type WakeAgentError = { type: "AgentNotFound" };
+export type WakeAgentError =
+  { type: "AgentNotFound" } | { type: "AgentDisabled" };
+
+export type SetAgentDisabledError = { type: "AgentNotFound" };
+
+export type SetAgentDisabledResult =
+  { ok: true; value: Agent } | { ok: false; error: SetAgentDisabledError };
 
 export type WakeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: WakeAgentError };
@@ -417,6 +429,10 @@ export interface AgentsService {
     kind: WorkspaceMutationKind,
   ) => Promise<Agent | null>;
   sleep: (id: string) => Promise<Agent | null>;
+  setDisabled: (
+    id: string,
+    disabled: boolean,
+  ) => Promise<SetAgentDisabledResult>;
   upgrade: (
     id: string,
     expectedToImage?: string,

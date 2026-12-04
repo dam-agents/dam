@@ -1205,6 +1205,34 @@
       "when": 1796055008053,
       "tag": "0171_graduate_mcp_tool_approval",
       "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "7",
+      "when": 1796115435827,
+      "tag": "0172_grant_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1796115439319,
+      "tag": "0173_agent_connection_grants_derived_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1796115497065,
+      "tag": "0174_api_key_belongs_to_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1796367827506,
+      "tag": "0175_agent_disabled_by",
+      "breakpoints": true
     }
   ]
 }
