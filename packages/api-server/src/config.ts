@@ -289,10 +289,14 @@ const configSchema = z.object({
   extAuthzPort: z.coerce.number().default(4002),
   databaseUrl: z.string(),
   databaseCaCertPath: z.string().optional(),
+  /* UNIT_BOUNDARY_DESCRIPTION: the most connections the api-server's pool opens. Two at least, because a lock is a transaction of its own and the work inside it reads the pool: a pool of one would wait on itself. */
   databasePoolMax: z.coerce
     .number()
     .int()
-    .positive()
+    .min(
+      2,
+      "DATABASE_POOL_MAX must be 2 or more: a lock is a transaction, and the reads inside it need a connection of their own.",
+    )
     .default(DEFAULT_DB_POOL_MAX),
   runtimeDeliveryConcurrency: z.coerce
     .number()
