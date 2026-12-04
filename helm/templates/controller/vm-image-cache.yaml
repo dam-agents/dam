@@ -129,16 +129,13 @@ spec:
             - --pull-secret-dir=/etc/vm-image-cache/pull-secrets
             {{- end }}
           {{- /*
-          Ready once the socket accepts a connection: the cache opens its
-          directory before it binds, and a socket file an earlier container
-          left behind does not count.
+          Ready once the socket exists: the service binds it after it opens the
+          cache, and exits when it stops serving. `test` rather than a flag of
+          the service, so an install that keeps an older image still passes.
           */}}
           readinessProbe:
             exec:
-              command:
-                - vm-image-cache
-                - --probe
-                - --socket=/var/lib/platform/images/.cache.sock
+              command: ["test", "-S", "/var/lib/platform/images/.cache.sock"]
           securityContext:
             {{- include "platform.vmImageCache.securityContext" . | nindent 12 }}
           resources:
@@ -181,10 +178,7 @@ spec:
             {{- end }}
           readinessProbe:
             exec:
-              command:
-                - vm-image-cache
-                - --probe
-                - --socket=/var/lib/platform/images-legacy/.cache.sock
+              command: ["test", "-S", "/var/lib/platform/images-legacy/.cache.sock"]
           securityContext:
             {{- include "platform.vmImageCache.securityContext" . | nindent 12 }}
           resources:

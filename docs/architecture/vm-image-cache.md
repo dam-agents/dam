@@ -17,7 +17,7 @@ It answers with the tree and what the image says to run.
 A runner that could write the shared directory would let an escaped guest rewrite a tree another owner's machines boot.
 
 The service is in the boot path.
-It exits when it stops serving, so the kubelet restarts it, and its pod reads Ready only while the socket accepts a connection.
+It exits when it stops serving, so the kubelet restarts it, and its pod reads Ready once the socket exists.
 With it down, a runner boots only an image its own machines already hold, and refuses any other rather than booting it from the registry.
 A refusal because no service answers carries a reason of its own, distinct from an unavailable image.
 The api-server then holds an image update instead of blaming an image that starts fine elsewhere.

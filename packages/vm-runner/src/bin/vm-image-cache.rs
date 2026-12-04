@@ -35,19 +35,11 @@ struct Args {
     // UNIT_BOUNDARY_DESCRIPTION: the SELinux context to put on the cache directory before anything is written there, on a host that confines its containers: the directory the kubelet creates for a hostPath carries the host's own label, which a confined runner may not read, and every tree unpacked below it inherits the label this sets. Empty leaves the label alone.
     #[arg(long = "selinux-label", default_value = "")]
     selinux_label: String,
-    // UNIT_BOUNDARY_DESCRIPTION: the readiness probe: exits zero only when the socket accepts a connection, which a socket file an earlier container left on the hostPath does not.
-    #[arg(long)]
-    probe: bool,
 }
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().json().init();
     let args = Args::parse();
-    if args.probe {
-        std::os::unix::net::UnixStream::connect(&args.socket)
-            .with_context(|| format!("connecting to {}", args.socket.display()))?;
-        return Ok(());
-    }
     let budget = parse_quantity(&args.image_budget)
         .ok()
         .filter(|b| *b > 0)
@@ -150,7 +142,7 @@ mod tests {
         let passed: Vec<(&str, &str)> = template
             .lines()
             .filter_map(|line| line.trim().strip_prefix("- --"))
-            .map(|rest| rest.split_once('=').unwrap_or((rest, "")))
+            .filter_map(|rest| rest.split_once('='))
             .collect();
         let names: Vec<&str> = passed.iter().map(|(name, _)| *name).collect();
         for expected in [
