@@ -301,6 +301,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           response: tools.response,
         };
       let toolCallApproved = false;
+      let heldConnectionId: string | undefined;
       if (tools.kind === "hold") {
         if (hasDotSegment(path)) return dotSegmentDeny();
         const held = await toolCallHold.hold({
@@ -321,17 +322,17 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
               response,
             }))
             .exhaustive();
-        if (
-          !(await deps.toolAccess.stillHeld({
-            agentId,
-            identity,
-            connectionId:
-              connectionId ?? tools.toolCall.connection.connectionId,
-          }))
-        )
-          return unheldConnection();
+        heldConnectionId =
+          connectionId ?? tools.toolCall.connection.connectionId;
         toolCallApproved = true;
       }
+      const approvedHoldGone = async () =>
+        heldConnectionId !== undefined &&
+        !(await deps.toolAccess.stillHeld({
+          agentId,
+          identity,
+          connectionId: heldConnectionId,
+        }));
 
       if (deps.platformAllowedAuthorities.includes(`${host}:${port}`)) {
         securityLog("info", "egress.decision", {
@@ -366,6 +367,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         matched?.verdict !== "allow" &&
         (await deps.providerScopes.covers(agentId, { host, port, tls, path }))
       ) {
+        if (await approvedHoldGone()) return unheldConnection();
         const overridden = matched?.verdict === "deny";
         securityLog(overridden ? "warn" : "info", "egress.decision", {
           category: "egress",
@@ -381,6 +383,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         return "allow";
       }
       if (matched) {
+        if (matched.verdict === "allow" && (await approvedHoldGone()))
+          return unheldConnection();
         securityLog(
           matched.verdict === "deny" ? "warn" : "info",
           "egress.decision",
@@ -404,7 +408,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           : matched.verdict;
       }
 
-      if (toolCallApproved) return "allow";
+      if (toolCallApproved)
+        return (await approvedHoldGone()) ? unheldConnection() : "allow";
 
       if (identity.own?.mode === "open") {
         const waiting = (

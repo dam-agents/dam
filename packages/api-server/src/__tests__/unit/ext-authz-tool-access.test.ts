@@ -116,6 +116,7 @@ function world(
     identityOf?: (agentId: string) => string;
     environment?: string;
     rule?: { verdict: "allow" | "deny"; rule: MatchedEgressRule } | null;
+    onRuleMatch?: () => void;
   } = {},
 ) {
   const reads: string[] = [];
@@ -140,6 +141,7 @@ function world(
     ruleMatcher: {
       match: async (_agentId: string, host: string) => {
         ruleReads.push(host);
+        opts.onRuleMatch?.();
         return opts.rule === undefined
           ? {
               verdict: "allow" as const,
@@ -687,6 +689,25 @@ describe("a Connection that needs approval at the gate", () => {
     await flushMicrotasks();
     const row = w.repo.rows[0]!;
     w.granted.length = 0;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.status).toBe(503);
+    expect(response.body).toContain("does not hold a grant of");
+  });
+
+  // TEST_SCENARIO: the owner approves the call, and the grant is revoked while the egress rules are read. An allow rule on the host must not send the call: the check that the Connection is still held comes last, after the rule lookup.
+  it("does not send an approved call whose Connection was revoked during the rule lookup", async () => {
+    let revoke = () => {};
+    const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
+      onRuleMatch: () => revoke(),
+    });
+    revoke = () => {
+      w.granted.length = 0;
+    };
+    const inflight = w.send(bodyOf(toolCall("notes_write", 6)), named);
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
     w.repo.resolve(row.id, "allow_once");
     w.bus.fire(`approval:${row.id}`, "");
     const response = refusalOf(await inflight);
