@@ -1,9 +1,9 @@
 import { t } from "../../trpc.js";
 import {
+  acrossAgents,
   actsOnAgent,
   agentTarget,
-  operatorProcedure,
-  readBoundAgentProcedure,
+  onAccount,
 } from "../../auth-procedures.js";
 import {
   spendBreakdownInputSchema,
@@ -71,18 +71,21 @@ export const spendRouter = t.router({
     return ctx.spend.calls(input);
   }),
 
-  metering: readBoundAgentProcedure.query(({ ctx }) => ctx.spend.metering()),
+  metering: acrossAgents({ needs: "spend:read" }).query(({ ctx }) =>
+    ctx.spend.metering(),
+  ),
 
   status: actsOnAgent({
     needs: "spend:read",
-    everyAgent: true,
     input: spendStatusInputSchema,
     target: (input) => agentTarget(input?.agentId),
   }).query(({ ctx, input }) => {
     return ctx.spend.status(input);
   }),
 
-  stopped: readBoundAgentProcedure.query(({ ctx }) => ctx.spend.stopped()),
+  stopped: acrossAgents({ needs: "spend:read" }).query(({ ctx }) =>
+    ctx.spend.stopped(),
+  ),
 
   setLimit: actsOnAgent({
     needs: "spendLimits:manage",
@@ -91,9 +94,11 @@ export const spendRouter = t.router({
   }).mutation(({ ctx, input }) => ctx.spend.setLimit(input)),
 
   ceilings: t.router({
-    list: operatorProcedure.query(({ ctx }) => ctx.spendCeilings.list()),
+    list: onAccount({ needs: "install:manage" }).query(({ ctx }) =>
+      ctx.spendCeilings.list(),
+    ),
 
-    set: operatorProcedure
+    set: onAccount({ needs: "install:manage" })
       .input(spendCeilingSetInputSchema)
       .mutation(({ ctx, input }) => ctx.spendCeilings.set(input)),
   }),

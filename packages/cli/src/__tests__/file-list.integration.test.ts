@@ -5,12 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "api-server-api/router";
-import {
-  AGENT_UNREACHABLE,
-  ALL_SCOPES,
-  type Agent,
-  type ApiContext,
-} from "api-server-api";
+import { AGENT_UNREACHABLE, type Agent, type ApiContext } from "api-server-api";
 import { appRouter as runtimeRouter } from "agent-runtime-api/router";
 import type { AgentRuntimeContext, DirListResult } from "agent-runtime-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -61,7 +56,7 @@ describe("dam file list (integration)", () => {
       },
     };
     const apiContext = {
-      user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
+      user: { sub: "fixture-user", holder: { kind: "person" }, agentIds: "*" },
       actOnAgent: async () => ({ ok: true, ctx: apiContext }),
       acrossAgents: async () => apiContext,
       terms: { isAccepted: async () => true },

@@ -1,11 +1,13 @@
-import { operatorProcedure } from "../../auth-procedures.js";
+import { onAccount } from "../../auth-procedures.js";
 import { t } from "../../trpc.js";
 import { loginTestimonialsSaveInputSchema } from "./schemas.js";
 
 export const loginTestimonialsRouter = t.router({
-  list: operatorProcedure.query(({ ctx }) => ctx.loginTestimonials.list()),
+  list: onAccount({ needs: "install:manage" }).query(({ ctx }) =>
+    ctx.loginTestimonials.list(),
+  ),
 
-  save: operatorProcedure
+  save: onAccount({ needs: "install:manage" })
     .input(loginTestimonialsSaveInputSchema)
     .mutation(({ ctx, input }) => ctx.loginTestimonials.save(input)),
 });

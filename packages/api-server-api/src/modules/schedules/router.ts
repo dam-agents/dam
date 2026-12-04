@@ -1,9 +1,9 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
 import {
+  acrossAgents,
   actsOnAgent,
   agentTarget,
-  readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
   scheduleCreateCronInputSchema,
@@ -98,7 +98,7 @@ export const schedulesRouter = t.router({
     return schedules.map(toView);
   }),
 
-  listForOwner: readBoundAgentProcedure
+  listForOwner: acrossAgents({ needs: "schedules:read" })
     .input(scheduleListForOwnerInputSchema)
     .query(async ({ ctx, input }) => {
       const schedules = await ctx.schedules.listForOwner(input?.limit);

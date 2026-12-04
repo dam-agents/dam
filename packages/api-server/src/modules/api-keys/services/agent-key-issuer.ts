@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { err, ok, type Result } from "../../../core/result.js";
 import { emit, EventType } from "../../../events.js";
+import type { Scope } from "api-server-api";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
-export const AGENT_KEY_SCOPES = ["agents:read"] as const;
+/* UNIT_BOUNDARY_DESCRIPTION: what every Agent's own key holds when the platform issues it: on its Agent, reading it and managing its schedules; nothing on its sub-agents. */
+export const AGENT_OWN_KEY_SCOPES = {
+  itself: ["agent:read", "schedules:manage"],
+  subAgents: [],
+} as const satisfies { itself: readonly Scope[]; subAgents: readonly Scope[] };
 
 export type AgentKeyRefusal = "not-owned";
 
@@ -16,10 +21,9 @@ export interface IssuedAgentKey {
  * UNIT_BOUNDARY_DESCRIPTION: Issues and revokes the API keys that belong to an
  * Agent. Only the platform calls it, when a scoped grant of the platform
  * Connection needs its derived credential; nothing a person or a key can call
- * reaches it, so no key is ever made on an Agent's behalf by hand. A key is
- * bound to its Agent alone. What it may do is the two lists of actions every
- * Agent's key holds, and never the scope it carries: every procedure that
- * names no action refuses a key that belongs to an Agent.
+ * reaches it, so no key is ever made on an Agent's behalf by hand. It is an
+ * Agent key, the same kind as one a person makes for an Agent: it reaches its
+ * Agent and that Agent's sub-agents, by the two lists it holds.
  */
 export function createAgentKeyIssuer(deps: {
   insert: (row: NewApiKey) => Promise<ApiKeyRow>;
@@ -44,9 +48,9 @@ export function createAgentKeyIssuer(deps: {
         ownerSub,
         name,
         hash,
-        scopes: [...AGENT_KEY_SCOPES],
-        agentIds: [agentId],
+        scopes: [...AGENT_OWN_KEY_SCOPES.itself],
         agentId,
+        subAgentScopes: [...AGENT_OWN_KEY_SCOPES.subAgents],
         expiresAt: null,
       });
       emit({

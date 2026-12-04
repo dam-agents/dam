@@ -6,8 +6,8 @@ export interface ValidatedApiKey {
   id: string;
   ownerSub: string;
   scopes: readonly Scope[];
-  agentIds: readonly string[] | "*";
   agentId?: string;
+  subAgentScopes?: readonly Scope[];
 }
 
 export type ApiKeyValidationFailure = "unknown" | "expired" | "revoked";
@@ -40,8 +40,9 @@ export function createApiKeyValidator(
       id: row.id,
       ownerSub: row.ownerSub,
       scopes: row.scopes,
-      agentIds: row.agentIds === null ? "*" : row.agentIds,
-      ...(row.agentId === null ? {} : { agentId: row.agentId }),
+      ...(row.agentId === null
+        ? {}
+        : { agentId: row.agentId, subAgentScopes: row.subAgentScopes ?? [] }),
     });
   };
 }

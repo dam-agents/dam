@@ -7,7 +7,8 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { TRPCError } from "@trpc/server";
 import { appRouter } from "api-server-api/router";
 import {
-  ALL_SCOPES,
+  KEY_SCOPES,
+  type Scope,
   type Agent,
   type ApiContext,
   type ConnectionTemplateView,
@@ -127,7 +128,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
   let applied: StarterKitApplyInput[];
   let updates: KitUpdateStatus[];
   let started: string[];
-  let scopes: readonly string[];
+  let scopes: readonly Scope[];
   let inspected: Record<string, StarterKitView>;
   let defaultProvider: Agent["defaultProvider"];
   let owned: ConnectionView[];
@@ -138,7 +139,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
     applied = [];
     updates = [];
     started = [];
-    scopes = ALL_SCOPES;
+    scopes = KEY_SCOPES;
     inspected = {};
     defaultProvider = undefined;
     owned = CONNECTIONS;
@@ -146,10 +147,11 @@ describe("dam kit and dam agent create --kit (integration)", () => {
     const apiContext = {
       user: {
         sub: "fixture-user",
-        get scopes() {
-          return scopes;
+        get holder() {
+          return { kind: "ownerKey", scopes };
         },
         agentIds: "*",
+        keyId: "key-1",
       },
       actOnAgent: async () => ({ ok: true, ctx: apiContext }),
       acrossAgents: async () => apiContext,
@@ -620,7 +622,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
 
   /** TEST_SCENARIO: with no right to read connections the CLI cannot tell whether a granted id meets a need; saying "not done" would send the agent after a second secret. */
   it("leaves connection steps unchecked when connections cannot be read", async () => {
-    scopes = ALL_SCOPES.filter((s) => !s.startsWith("credentials:"));
+    scopes = KEY_SCOPES.filter((s) => !s.startsWith("credentials:"));
     const r = await dam(
       "agent",
       "create",

@@ -1,5 +1,5 @@
 import { t } from "../../trpc.js";
-import { agentTarget, actsOnAgent } from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget } from "../../auth-procedures.js";
 import {
   invocationAnswerInputSchema,
   invocationsQuestionsInputSchema,
@@ -13,7 +13,6 @@ import {
 export const invocationsRouter = t.router({
   tree: actsOnAgent({
     needs: "invocations:read",
-    everyAgent: true,
     input: invocationsTreeInputSchema,
     target: (input) => agentTarget(input.driverAgentId),
   }).query(({ ctx, input }) => {
@@ -35,7 +34,6 @@ export const invocationsRouter = t.router({
   }),
   transcript: actsOnAgent({
     needs: "invocations:read",
-    everyAgent: true,
     input: invocationTranscriptInputSchema,
     target: (input) => agentTarget(input.driverAgentId),
   }).query(({ ctx, input }) => {

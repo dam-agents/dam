@@ -1,10 +1,7 @@
 import type { AgentsService } from "./modules/agents/types.js";
-import type {
-  ActionOnAgent,
-  AgentKeyActions,
-} from "./modules/agents/actions-on-agent.js";
 import type { AgentTarget } from "./modules/agents/permissions.js";
-import type { ApiKeysService, Scope } from "./modules/api-keys/types.js";
+import type { ApiKeysService } from "./modules/api-keys/types.js";
+import { holds, type Scope } from "./scopes.js";
 import type { LoginTestimonialsService } from "./modules/login-testimonials/types.js";
 import type { ArtifactLibraryService } from "./modules/artifact-library/types.js";
 import type {
@@ -66,10 +63,32 @@ import type {
 import type { TermsService } from "./modules/terms/types.js";
 import type { UsageService } from "./modules/usage/types.js";
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What a caller holds, by the kind of caller. A
+ * person signed in holds every scope their role allows. An owner key holds its
+ * scopes on all of its owner's Agents and on the account. An Agent key holds
+ * two lists on one Agent: `itself` for that Agent, `subAgents` for the
+ * sub-agents that belong to it; it reaches no other Agent and never the
+ * account. The Agent's own key and one a person makes for an Agent are the
+ * same kind, checked by the same code.
+ */
+export type Holder =
+  | { kind: "person" }
+  | { kind: "ownerKey"; scopes: readonly Scope[] }
+  | {
+      kind: "agentKey";
+      agentId: string;
+      itself: readonly Scope[];
+      subAgents: readonly Scope[];
+    };
+
+export type AgentKeyHolder = Extract<Holder, { kind: "agentKey" }>;
+
 export interface UserIdentity {
   sub: string;
   preferredUsername: string;
-  scopes: readonly Scope[];
+  holder: Holder;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agents the request may touch, worked out by the server from the holder and narrowed to what the input names; never stored on a key. */
   agentIds: readonly string[] | "*";
   keyId?: string;
   isOperator?: boolean;
@@ -77,14 +96,30 @@ export interface UserIdentity {
   emailVerified?: boolean;
   actingEditor?: string;
   actingEditorEmail?: string;
-  actingAgent?: string;
-  agentActions?: AgentKeyActions;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: The answer to an act on one Agent: the context the procedure runs in, or what the caller lacks. An Agent Editor lacks the permission. A caller bound to some Agents lacks the Agent, and the answer names the Agent outside its binding. A key that belongs to an Agent lacks the Agent when the target is neither its own Agent nor a sub-agent of it, and the action when its list for that Agent does not hold it. */
+/* UNIT_BOUNDARY_DESCRIPTION: whether the caller holds a scope, for the routes outside the API's procedures, which an Agent key never reaches past the door: a person holds it, an owner key when its scopes give it. */
+export function holdsScope(
+  user: Pick<UserIdentity, "holder">,
+  scope: Scope,
+): boolean {
+  const { holder } = user;
+  if (holder.kind === "person") return true;
+  if (holder.kind === "ownerKey") return holds(holder.scopes, scope);
+  return holds(holder.itself, scope);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent a call is made as: the one Agent of an Agent key. A person and an owner key act as the owner. */
+export function actingAgentOf(
+  user: Pick<UserIdentity, "holder">,
+): string | undefined {
+  return user.holder.kind === "agentKey" ? user.holder.agentId : undefined;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: The answer to an act on one Agent: the context the procedure runs in, or what the caller lacks. An Agent Editor lacks the permission. An Agent key lacks the Agent when the target is neither its Agent nor a sub-agent of it, and the scope when its list for that Agent does not hold it. */
 export type AgentActing =
   | { ok: true; ctx: ApiContext }
-  | { ok: false; error: "Forbidden"; lacks: "permission" | "action" }
+  | { ok: false; error: "Forbidden"; lacks: "permission" | "scope" }
   | { ok: false; error: "Forbidden"; lacks: "agent"; agentId: string };
 
 export interface ApiContext {
@@ -143,9 +178,9 @@ export interface ApiContext {
   telemetryBackend: boolean;
   actOnAgent: (
     target: AgentTarget,
-    needs: ActionOnAgent,
+    needs: Scope,
     call: { path: string; mutation: boolean },
   ) => Promise<AgentActing>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the context a read across Agents runs in. A key that belongs to an Agent gets one bound to the Agents it holds the action on: its own Agent, its sub-agents, or both. Every other caller keeps its own. */
-  acrossAgents: (needs: ActionOnAgent) => Promise<ApiContext>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the context a read across Agents runs in. An Agent key gets one bound to the Agents it holds the scope on: its own Agent, its sub-agents, or both. Every other caller keeps its own. */
+  acrossAgents: (needs: Scope) => Promise<ApiContext>;
 }

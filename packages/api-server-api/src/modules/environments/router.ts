@@ -1,9 +1,5 @@
 import { t } from "../../trpc.js";
-import {
-  actsOnAgent,
-  agentTarget,
-  readOwnerProcedure,
-} from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget, onAccount } from "../../auth-procedures.js";
 import {
   environmentAgentLookupInputSchema,
   environmentAgentMembersInputSchema,
@@ -28,11 +24,12 @@ export const environmentsRouter = t.router({
     return ctx.environments.list(input.owningAgentId);
   }),
 
-  listAll: readOwnerProcedure.query(({ ctx }) => ctx.environments.listAll()),
+  listAll: onAccount({ needs: "environments:read" }).query(({ ctx }) =>
+    ctx.environments.listAll(),
+  ),
 
   agentMembers: actsOnAgent({
     needs: "environments:read",
-    everyAgent: true,
     input: environmentListInputSchema,
     target: (input) => agentTarget(input.owningAgentId),
   }).query(({ ctx, input }) => {
@@ -62,7 +59,7 @@ export const environmentsRouter = t.router({
   ),
 
   // UNIT_BOUNDARY_DESCRIPTION: names the Agent an id a person typed into a list stands for, before they save it. An id is unguessable, so its holder already knew it; the answer says no more than the Public Agent Page does for the same id.
-  lookupAgent: readOwnerProcedure
+  lookupAgent: onAccount({ needs: "environments:read" })
     .input(environmentAgentLookupInputSchema)
     .query(({ ctx, input }) => ctx.environments.lookupAgent(input.agentId)),
 

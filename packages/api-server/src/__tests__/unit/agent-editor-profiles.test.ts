@@ -2,7 +2,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentPermission, ApiContext, UserIdentity } from "api-server-api";
 import { appRouter } from "api-server-api/router";
-import { markTermsProven } from "api-server-api/trpc";
+import { AGENT_KEY_NOT_HERE, markTermsProven } from "api-server-api/trpc";
+import { AGENT_KEY_SCOPES } from "api-server-api/scopes";
 import {
   createAcrossAgents,
   createActOnAgent,
@@ -18,13 +19,27 @@ const EDITS: AgentPermission[] = ["view", "settings"];
 const person = (sub: string, email: string): UserIdentity => ({
   sub,
   preferredUsername: sub,
-  scopes: ["agents:manage", "agents:operate"],
+  holder: { kind: "person" },
   agentIds: "*",
   email,
   emailVerified: true,
 });
 
 const BOB = person("bob", EDITOR_EMAIL);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the owner's Agent key for one Agent, holding every scope an Agent key may hold on it. */
+const agentKeyOf = (agentId: string): UserIdentity => ({
+  sub: OWNER,
+  preferredUsername: OWNER,
+  holder: {
+    kind: "agentKey",
+    agentId,
+    itself: AGENT_KEY_SCOPES,
+    subAgents: [],
+  },
+  agentIds: [agentId],
+  keyId: `key-${agentId}`,
+});
 
 const resolveTarget = createAgentTargetResolver({
   schedules: { getById: async () => null },
@@ -184,15 +199,15 @@ describe("an Agent Editor and the profile set", () => {
 
   /** TEST_SCENARIO: The default for new agents spans every agent of its
    * owner, so a key bound to some agents neither reads nor sets it, and an
-   * unbound caller reads and sets their own, never another owner's. */
-  it("keeps the default for new agents to an unbound caller's own", async () => {
-    const bound = world({ ...BOB, agentIds: [AGENT] });
+   * person or an owner key reads and sets their own, never another owner's; an Agent key never does. */
+  it("keeps the default for new agents to a caller's own account", async () => {
+    const bound = world(agentKeyOf(AGENT));
     await expect(bound.caller.profiles.newAgentDefault()).rejects.toThrow(
-      /wildcard/,
+      AGENT_KEY_NOT_HERE,
     );
     await expect(
       bound.caller.profiles.setNewAgentDefault({ profileId: "profile-editor" }),
-    ).rejects.toThrow(/wildcard/);
+    ).rejects.toThrow(AGENT_KEY_NOT_HERE);
     expect(bound.ownProfiles.newAgentDefault).not.toHaveBeenCalled();
     const own = world(BOB);
     await own.caller.profiles.newAgentDefault();
@@ -262,16 +277,13 @@ describe("an Agent Editor and the profile set", () => {
     expect(w.madeFor).toEqual([]);
   });
 
-  /** TEST_SCENARIO: An owner's API key bound to another agent may not read
+  /** TEST_SCENARIO: An owner's Agent key for another agent may not read
    * this agent's profiles or a profile's usage through it, and no set is
    * asked. */
   it.each(["list", "usage"] as const)(
-    "refuses the %s to a key bound to another agent",
+    "refuses the %s to the key of another agent",
     async (procedure) => {
-      const w = world({
-        ...person(OWNER, "alice@example.com"),
-        agentIds: ["other-bot"],
-      });
+      const w = world(agentKeyOf("other-bot"));
       await expect(
         procedure === "list"
           ? w.caller.profiles.list({ agentId: AGENT })
@@ -284,7 +296,7 @@ describe("an Agent Editor and the profile set", () => {
 
   /** TEST_SCENARIO: an agent's picker may list its owner's providers the
    * agent is not connected to, but only for the owner signed in: an editor's
-   * and a bound key's catalog keep the agent's own grants. */
+   * and an Agent key's catalog keep the agent's own grants. */
   it("lists unattached providers to the owner alone", async () => {
     const asOwner = world(person(OWNER, "alice@example.com"));
     await asOwner.caller.connections.agentCatalog({
@@ -296,10 +308,7 @@ describe("an Agent Editor and the profile set", () => {
       agentId: AGENT,
       unattached: true,
     });
-    const asBoundKey = world({
-      ...person(OWNER, "alice@example.com"),
-      agentIds: [AGENT],
-    });
+    const asBoundKey = world(agentKeyOf(AGENT));
     await asBoundKey.caller.connections.agentCatalog({
       agentId: AGENT,
       unattached: true,

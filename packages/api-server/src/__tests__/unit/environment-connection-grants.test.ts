@@ -4,16 +4,12 @@ import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import { callerContext } from "../helpers/caller-context.js";
+import { ownerKey, person } from "../helpers/callers.js";
 
 type User = ApiContext["user"];
 
-const owner = (keyId?: string): User => ({
-  sub: "owner-1",
-  preferredUsername: "owner",
-  scopes: ["agents:manage", "agents:read"],
-  agentIds: "*",
-  ...(keyId ? { keyId } : {}),
-});
+const owner = (keyId?: string): User =>
+  keyId ? ownerKey(["connections:manage"]) : person();
 
 function setup(user: User) {
   const connections = {

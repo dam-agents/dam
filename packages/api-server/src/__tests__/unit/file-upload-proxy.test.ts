@@ -60,7 +60,7 @@ function proxyApp(
     c.set("user", {
       sub: "someone",
       preferredUsername: "someone",
-      scopes: ["agents:operate"],
+      holder: { kind: "ownerKey", scopes: ["sessions:manage"] },
       agentIds: "*",
     });
     await next();

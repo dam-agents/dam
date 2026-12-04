@@ -7,6 +7,7 @@ import type {
   ApiKeysService,
   ApiKeyView,
 } from "api-server-api";
+import { AGENT_KEY_SCOPES } from "api-server-api/scopes";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
 const MAX_ACTIVE_KEYS_PER_OWNER = 50;
@@ -17,6 +18,7 @@ interface ApiKeysServiceDeps {
   list: (ownerSub: string) => Promise<ApiKeyRow[]>;
   insert: (row: NewApiKey) => Promise<ApiKeyRow>;
   revoke: (id: string, ownerSub: string) => Promise<boolean>;
+  dismiss: (id: string, ownerSub: string) => Promise<boolean>;
   mintToken: () => { token: string; hash: string };
   isAgentOwnedBy: (agentId: string, ownerSub: string) => Promise<boolean>;
 }
@@ -26,8 +28,10 @@ function rowToView(r: ApiKeyRow): ApiKeyView {
     id: r.id,
     name: r.name,
     scopes: r.scopes,
-    agentIds: r.agentIds === null ? "*" : r.agentIds,
-    ...(r.agentId === null ? {} : { agentId: r.agentId }),
+    ...(r.agentId === null
+      ? {}
+      : { agentId: r.agentId, subAgentScopes: r.subAgentScopes ?? [] }),
+    ...(r.revokedReason === null ? {} : { revokedReason: r.revokedReason }),
     expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
@@ -42,7 +46,9 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
     },
 
     async create(input: ApiKeyCreateInput): Promise<ApiKeyCreateResult> {
-      const existing = await deps.list(deps.ownerSub);
+      const existing = (await deps.list(deps.ownerSub)).filter(
+        (k) => k.revokedAt === null,
+      );
       if (existing.length >= MAX_ACTIVE_KEYS_PER_OWNER) {
         throw new TRPCError({
           code: "TOO_MANY_REQUESTS",
@@ -50,35 +56,21 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
         });
       }
 
-      if (input.scopes.includes("agents:manage") && input.agentIds !== "*") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "agents:manage keys must be unrestricted — remove the agent binding or drop agents:manage.",
-        });
-      }
-
-      if (input.scopes.includes("satellites:serve") && input.agentIds !== "*") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "satellites:serve keys must be unrestricted — a satellite runs work queued by any agent granted to it, so a binding would not hold. Remove the agent binding or drop satellites:serve.",
-        });
-      }
-
-      const agentIds: readonly string[] | null =
-        input.agentIds === "*" ? null : input.agentIds;
-
-      if (agentIds !== null) {
-        for (const id of agentIds) {
-          const owned = await deps.isAgentOwnedBy(id, deps.ownerSub);
-          if (!owned) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: `Agent ${id} does not exist or is not owned by you.`,
-            });
-          }
-        }
+      const agentId = input.agentId ?? null;
+      if (agentId !== null) {
+        if (!(await deps.isAgentOwnedBy(agentId, deps.ownerSub)))
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Agent ${agentId} does not exist or is not owned by you.`,
+          });
+        const outside = [...input.scopes, ...(input.subAgentScopes ?? [])].find(
+          (s) => !AGENT_KEY_SCOPES.includes(s),
+        );
+        if (outside !== undefined)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `An agent's key cannot hold ${outside}: it applies on the account, not on an agent.`,
+          });
       }
 
       const expiresAt =
@@ -97,8 +89,8 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
         name: input.name,
         hash,
         scopes: input.scopes,
-        agentIds,
-        agentId: null,
+        agentId,
+        subAgentScopes: agentId === null ? null : (input.subAgentScopes ?? []),
         expiresAt,
       });
 
@@ -112,7 +104,9 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
     },
 
     async revoke(id: string) {
-      const ok = await deps.revoke(id, deps.ownerSub);
+      const ok =
+        (await deps.revoke(id, deps.ownerSub)) ||
+        (await deps.dismiss(id, deps.ownerSub));
       if (!ok) throw new TRPCError({ code: "NOT_FOUND" });
       emit({
         type: EventType.ApiKeyChanged,

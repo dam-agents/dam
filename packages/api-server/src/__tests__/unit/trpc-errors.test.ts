@@ -22,7 +22,9 @@ const router = t.router({
 });
 
 function caller() {
-  const ctx = { user: { sub: "person-1" } } as ApiContext;
+  const ctx = {
+    user: { sub: "person-1", holder: { kind: "person" }, agentIds: "*" },
+  } as ApiContext;
   markTermsProven(ctx);
   return { call: t.createCallerFactory(router)(ctx), ctx };
 }

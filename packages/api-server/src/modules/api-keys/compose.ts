@@ -4,6 +4,7 @@ import {
   activeApiKeyIds,
   deleteApiKeyRevocation,
   deleteApiKeyRevocationsForConnection,
+  dismissRevokedApiKey,
   findActiveApiKeyByHash,
   insertApiKey,
   insertApiKeyRevocation,
@@ -12,7 +13,6 @@ import {
   listApiKeyRevocationsForConnection,
   listApiKeysByOwner,
   listScopedAgentIds,
-  removeAgentIdFromScopes,
   revokeApiKey,
   revokeApiKeysOfAgent,
   touchApiKeyLastUsed,
@@ -22,7 +22,6 @@ import {
   type ApiKeyValidator,
 } from "./services/api-key-validator.js";
 import { createApiKeysService } from "./services/api-keys-service.js";
-import { createAgentKeysCleanup } from "./services/agent-keys-cleanup.js";
 import { createAgentKeyIssuer } from "./services/agent-key-issuer.js";
 
 export type AgentKeyIssuer = ReturnType<typeof createAgentKeyIssuer>;
@@ -112,6 +111,7 @@ export function composeApiKeysModule(deps: {
         list,
         insert,
         revoke,
+        dismiss: dismissRevokedApiKey(db),
         mintToken: codec.mint,
         isAgentOwnedBy,
       }),
@@ -121,10 +121,7 @@ export function composeApiKeysModule(deps: {
 export function createApiKeysCleanupHook(
   db: Db,
 ): (agentId: string) => Promise<void> {
-  return createAgentKeysCleanup({
-    revokeOwn: revokeApiKeysOfAgent(db),
-    unbind: removeAgentIdFromScopes(db),
-  });
+  return revokeApiKeysOfAgent(db);
 }
 
 export function listApiKeyAgentIds(db: Db): Promise<string[]> {

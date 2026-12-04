@@ -1,10 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
-import {
-  manageAgentsProcedure,
-  readBoundAgentProcedure,
-  readOwnerProcedure,
-} from "../../auth-procedures.js";
+import { acrossAgents, onAccount } from "../../auth-procedures.js";
 import { toAgentView } from "../agents/view.js";
 import {
   kitUpdateAgentInputSchema,
@@ -15,9 +11,11 @@ import {
 } from "./schemas.js";
 
 export const starterKitsRouter = t.router({
-  list: readBoundAgentProcedure.query(({ ctx }) => ctx.starterKits.list()),
+  list: acrossAgents({ needs: "platform:read" }).query(({ ctx }) =>
+    ctx.starterKits.list(),
+  ),
 
-  get: readBoundAgentProcedure
+  get: acrossAgents({ needs: "platform:read" })
     .input(starterKitGetInputSchema)
     .query(async ({ ctx, input }) => {
       const kit = await ctx.starterKits.get(input.catalog, input.id);
@@ -25,11 +23,11 @@ export const starterKitsRouter = t.router({
       return kit;
     }),
 
-  inspect: readOwnerProcedure
+  inspect: onAccount({ needs: "kits:read" })
     .input(starterKitInspectInputSchema)
     .query(({ ctx, input }) => ctx.starterKits.inspect(input.url)),
 
-  create: manageAgentsProcedure
+  create: onAccount({ needs: "kits:manage" })
     .input(starterKitApplyInputSchema)
     .mutation(async ({ ctx, input }) => {
       const result = await ctx.starterKits.apply(input);
@@ -45,24 +43,26 @@ export const starterKitsRouter = t.router({
       };
     }),
 
-  applyToAgent: manageAgentsProcedure
+  applyToAgent: onAccount({ needs: "kits:manage" })
     .input(starterKitApplyToAgentInputSchema)
     .mutation(async ({ ctx, input }) => {
       const result = await ctx.starterKits.applyToAgent(input);
       return { ...result, agent: toAgentView(result.agent) };
     }),
 
-  updates: readOwnerProcedure.query(({ ctx }) => ctx.starterKits.updates()),
+  updates: onAccount({ needs: "kits:read" }).query(({ ctx }) =>
+    ctx.starterKits.updates(),
+  ),
 
-  updateChanges: readOwnerProcedure
+  updateChanges: onAccount({ needs: "kits:read" })
     .input(kitUpdateAgentInputSchema)
     .query(({ ctx, input }) => ctx.starterKits.updateChanges(input.agentId)),
 
-  startUpdate: manageAgentsProcedure
+  startUpdate: onAccount({ needs: "kits:manage" })
     .input(kitUpdateAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.starterKits.startUpdate(input.agentId)),
 
-  skipUpdate: manageAgentsProcedure
+  skipUpdate: onAccount({ needs: "kits:manage" })
     .input(kitUpdateAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.starterKits.skipUpdate(input.agentId)),
 });

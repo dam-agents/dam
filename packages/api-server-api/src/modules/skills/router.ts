@@ -2,11 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { t } from "../../trpc.js";
 import type { ApiContext } from "../../context.js";
-import {
-  actsOnAgent,
-  agentTarget,
-  manageAgentsProcedure,
-} from "../../auth-procedures.js";
+import { actsOnAgent, agentTarget, onAccount } from "../../auth-procedures.js";
 import {
   localSkillSchema,
   skillApplyBatchInputSchema,
@@ -55,7 +51,6 @@ export const skillsRouter = t.router({
   sources: t.router({
     list: actsOnAgent({
       needs: "skills:read",
-      everyAgent: true,
       input: skillListSourcesInputSchema,
       target: (input) => agentTarget(input?.agentId),
     })
@@ -64,16 +59,16 @@ export const skillsRouter = t.router({
         return ctx.skills.listSources(input?.agentId);
       }),
 
-    create: manageAgentsProcedure
+    create: onAccount({ needs: "skills:manage" })
       .input(skillCreateSourceInputSchema)
       .output(skillSourceSchema)
       .mutation(({ ctx, input }) => ctx.skills.createSource(input)),
 
-    delete: manageAgentsProcedure
+    delete: onAccount({ needs: "skills:manage" })
       .input(skillDeleteSourceInputSchema)
       .mutation(({ ctx, input }) => ctx.skills.deleteSource(input.id)),
 
-    refresh: manageAgentsProcedure
+    refresh: onAccount({ needs: "skills:manage" })
       .input(skillRefreshSourceInputSchema)
       .mutation(({ ctx, input }) => ctx.skills.refreshSource(input.id)),
 
@@ -88,7 +83,6 @@ export const skillsRouter = t.router({
 
   list: actsOnAgent({
     needs: "skills:read",
-    everyAgent: true,
     input: skillListInputSchema,
     target: (input) => agentTarget(input.agentId),
   })
@@ -97,7 +91,6 @@ export const skillsRouter = t.router({
 
   listWithScan: actsOnAgent({
     needs: "skills:read",
-    everyAgent: true,
     input: skillListInputSchema,
     target: (input) => agentTarget(input.agentId),
   })
@@ -106,7 +99,6 @@ export const skillsRouter = t.router({
 
   getSkillContent: actsOnAgent({
     needs: "skills:read",
-    everyAgent: true,
     input: skillGetContentInputSchema,
     target: (input) => agentTarget(input.agentId),
   })
@@ -146,19 +138,18 @@ export const skillsRouter = t.router({
   sets: t.router({
     list: actsOnAgent({
       needs: "skills:read",
-      everyAgent: true,
       input: skillSetListInputSchema,
       target: (input) => agentTarget(input?.agentId),
     })
       .output(z.array(skillSetSchema))
       .query(({ ctx }) => ctx.skills.listSets()),
 
-    create: manageAgentsProcedure
+    create: onAccount({ needs: "skills:manage" })
       .input(skillSetCreateInputSchema)
       .output(skillSetSchema)
       .mutation(({ ctx, input }) => ctx.skills.createSet(input)),
 
-    delete: manageAgentsProcedure
+    delete: onAccount({ needs: "skills:manage" })
       .input(skillSetDeleteInputSchema)
       .mutation(({ ctx, input }) => ctx.skills.deleteSet(input)),
 

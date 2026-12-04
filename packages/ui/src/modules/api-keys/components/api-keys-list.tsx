@@ -19,6 +19,10 @@ export function ApiKeysList() {
   const [createOpen, setCreateOpen] = useState(false);
 
   async function revoke(id: string, name: string) {
+    if (keys?.find((k) => k.id === id)?.revokedReason) {
+      revokeApiKey.mutate({ id });
+      return;
+    }
     const ok = await showConfirm(
       revokeKeyBody(name, getBrand().name),
       `Revoke API key “${name}”?`,

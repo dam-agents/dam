@@ -33,7 +33,12 @@ function setup(signUps: SignUps, acceptedVersions: string[] = []) {
   const ctx = {
     terms,
     provisionAssistant,
-    user: { sub: "user-1", preferredUsername: "u", scopes: [], agentIds: "*" },
+    user: {
+      sub: "user-1",
+      preferredUsername: "u",
+      holder: { kind: "person" },
+      agentIds: "*",
+    },
   } as unknown as ApiContext;
   return { caller: appRouter.createCaller(ctx), terms, provisionAssistant };
 }

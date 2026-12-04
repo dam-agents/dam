@@ -86,7 +86,7 @@ test.describe("events.owner live stream", () => {
     }
   });
 
-  test("refuses an agent-bound API key", async () => {
+  test("refuses an agent key", async () => {
     agentId = (
       await api.agents.create.mutate({
         name: AGENT_NAME,
@@ -95,8 +95,8 @@ test.describe("events.owner live stream", () => {
     ).id;
     const { key, plaintext } = await api.apiKeys.create.mutate({
       name: "e2e-live-events-bound",
-      scopes: ["agents:read"],
-      agentIds: [agentId],
+      scopes: ["agent:read"],
+      agentId,
     });
     mintedKeyIds.push(key.id);
 

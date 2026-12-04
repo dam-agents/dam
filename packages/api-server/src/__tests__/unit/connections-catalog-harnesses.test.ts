@@ -26,7 +26,7 @@ function setup(hermes: boolean) {
   const user = {
     sub: "owner-1",
     preferredUsername: "test",
-    scopes: ["credentials:read", "agents:read"],
+    holder: { kind: "ownerKey", scopes: ["credentials:read"] },
     agentIds: "*",
     keyId: "key-1",
   } as unknown as ApiContext["user"];

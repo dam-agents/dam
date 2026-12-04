@@ -23,7 +23,12 @@ function caller(
   worker: Record<string, (...args: never[]) => Promise<unknown>>,
 ) {
   const ctx = {
-    user: { sub: "alice", scopes: ["satellites:serve"], agentIds: "*" },
+    user: {
+      sub: "alice",
+      holder: { kind: "ownerKey", scopes: ["satellites:serve"] },
+      agentIds: "*",
+      keyId: "key-1",
+    },
     satelliteWorker: worker,
   } as unknown as ApiContext;
   markTermsProven(ctx);

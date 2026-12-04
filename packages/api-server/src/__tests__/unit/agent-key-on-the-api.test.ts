@@ -1,11 +1,6 @@
-// TEST_OVERVIEW: A key that belongs to an Agent, on the API. What it may do is two lists of actions: on its own Agent and on the sub-agents that belong to it. A procedure that names an action answers the key by those lists and by which Agent the input names, and runs bound to that Agent. Every other procedure refuses the key, whatever scopes it carries. With what every Agent's key holds today, it reads its own Agent and nothing else.
+// TEST_OVERVIEW: An Agent key, on the API. What it may do is two lists of scopes: on its own Agent and on the sub-agents that belong to it. A procedure on one Agent or across Agents answers the key by those lists and by which Agent the input names, and runs bound to that Agent. Every procedure on the owner's account refuses the key. With what the platform gives every Agent's own key, it reads its own Agent and manages its schedules, and nothing else.
 import { describe, expect, it } from "vitest";
-import {
-  AGENT_KEY_ACTIONS,
-  type AgentKeyActions,
-  type ApiContext,
-  type UserIdentity,
-} from "api-server-api";
+import type { ApiContext, Scope, UserIdentity } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { AGENT_KEY_NOT_HERE, markTermsProven } from "api-server-api/trpc";
 import { TRPCError } from "@trpc/server";
@@ -15,16 +10,18 @@ import {
   createActOnAgent,
 } from "../../apps/api-server/trpc/act-on-agent.js";
 import { createAgentTargetResolver } from "../../apps/api-server/trpc/agent-target.js";
+import { AGENT_OWN_KEY_SCOPES } from "../../modules/api-keys/index.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: the caller the door makes of the key of agent-a, as `verifyApiKey` builds it, holding the given lists. */
-const keyOfAgentA = (agentActions: AgentKeyActions): UserIdentity => ({
+const keyOfAgentA = (lists: {
+  itself: readonly Scope[];
+  subAgents: readonly Scope[];
+}): UserIdentity => ({
   sub: "owner-1",
   preferredUsername: "owner-1",
-  scopes: ["agents:read"],
+  holder: { kind: "agentKey", agentId: "agent-a", ...lists },
   agentIds: ["agent-a"],
   keyId: "key-agent-a",
-  actingAgent: "agent-a",
-  agentActions,
 });
 
 const SCHEDULES: Record<string, string> = {
@@ -117,8 +114,8 @@ const CRON = {
   sessionMode: "fresh",
 };
 
-describe("the key every Agent holds today", () => {
-  const key = keyOfAgentA(AGENT_KEY_ACTIONS);
+describe("the key the platform gives every Agent", () => {
+  const key = keyOfAgentA(AGENT_OWN_KEY_SCOPES);
 
   // TEST_SCENARIO: the key reads its own Agent: the procedure runs, bound to that one Agent.
   it("reads its own Agent", async () => {
@@ -161,6 +158,13 @@ describe("the key every Agent holds today", () => {
     });
   });
 
+  // TEST_SCENARIO: the list of schedules across the owner's Agents runs bound to the key's own Agent, so it lists that Agent's schedules alone.
+  it("lists the schedules of its own Agent alone across Agents", async () => {
+    const { refused, boundTo } = await call(key, "schedules.listForOwner");
+    expect(refused).toBeNull();
+    expect(boundTo[0]).toEqual(["agent-a"]);
+  });
+
   // TEST_SCENARIO: a schedule for another Agent of the same owner is refused, whether the call names the Agent or only a schedule of it.
   it.each([
     ["schedules.createCron", { ...CRON, agentId: "agent-z" }],
@@ -173,24 +177,23 @@ describe("the key every Agent holds today", () => {
     });
   });
 
-  // TEST_SCENARIO: an action the key does not hold is refused on its own Agent too, before the input is read: its Egress Rules, a change and a delete.
+  // TEST_SCENARIO: a scope the key does not hold is refused on its own Agent too, before the input is read: its Egress Rules, a change and a delete.
   it.each([
     ["egressRules.listForAgent", { agentId: "agent-a" }, "egressRules:read"],
     ["agents.update", { id: "agent-a", description: "x" }, "settings:manage"],
     ["agents.delete", { id: "agent-a" }, "agent:delete"],
-  ])("is refused %s on its own Agent", async (path, input, action) => {
+  ])("is refused %s on its own Agent", async (path, input, scope) => {
     expect(await call(key, path, input)).toEqual({
-      refused: `This agent's key does not hold ${action}.`,
+      refused: `This agent's key does not hold ${scope}.`,
       boundTo: [],
     });
   });
 
-  // TEST_SCENARIO: a procedure that names no action refuses the key whatever scope it carries: making an Agent or a key, the owner's connections and schedules, the Terms of Use and the usage note.
+  // TEST_SCENARIO: a procedure on the owner's account, and one any credential may call, refuses the key whatever it holds: making an Agent or a key, the owner's connections, the Terms of Use and the usage note.
   it.each([
     ["agents.create", { name: "minion" }],
-    ["apiKeys.create", { name: "k", scopes: ["agents:read"] }],
+    ["apiKeys.create", { name: "k", scopes: ["agent:read"] }],
     ["connections.list", undefined],
-    ["schedules.listForOwner", undefined],
     ["terms.accept", { version: "v1" }],
     ["terms.current", undefined],
     ["usage.entryPointChosen", { choice: "chat" }],
@@ -202,7 +205,7 @@ describe("the key every Agent holds today", () => {
   });
 });
 
-describe("a key that holds actions on its Agent and on its sub-agents", () => {
+describe("a key that holds scopes on its Agent and on its sub-agents", () => {
   const key = keyOfAgentA({
     itself: ["agent:read", "schedules:manage"],
     subAgents: ["agent:read", "schedules:read"],
@@ -253,8 +256,8 @@ describe("a key that holds actions on its Agent and on its sub-agents", () => {
     });
   });
 
-  // TEST_SCENARIO: a read that may name an Agent and names none runs bound to the Agents the key holds the action on, as a list across Agents does. A key that holds the action on its own Agent and its sub-agents reads the logs of both, and one that holds it nowhere is refused.
-  it("reads across the Agents it holds the action on when the input names none", async () => {
+  // TEST_SCENARIO: a read that may name an Agent and names none runs bound to the Agents the key holds the scope on, as a list across Agents does. A key that holds the scope on its own Agent and its sub-agents reads the logs of both, and one that holds it nowhere is refused.
+  it("reads across the Agents it holds the scope on when the input names none", async () => {
     const reads = keyOfAgentA({
       itself: ["telemetry:read"],
       subAgents: ["telemetry:read"],
@@ -269,7 +272,7 @@ describe("a key that holds actions on its Agent and on its sub-agents", () => {
     });
   });
 
-  // TEST_SCENARIO: a read across Agents runs bound to the Agents the key holds the action on: its own and its sub-agents.
+  // TEST_SCENARIO: a read across Agents runs bound to the Agents the key holds the scope on: its own and its sub-agents.
   it("lists its own Agent and its sub-agents", async () => {
     const { refused, boundTo } = await call(key, "agents.list");
     expect(refused).toBeNull();

@@ -7,7 +7,6 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { TRPCError } from "@trpc/server";
 import { appRouter } from "api-server-api/router";
 import {
-  ALL_SCOPES,
   type Agent,
   type AgentCreateInput,
   type AgentUpdateInput,
@@ -60,7 +59,7 @@ describe("dam agent identity: name and avatar (integration)", () => {
     unlocked = ["lens", "compass"];
 
     const apiContext = {
-      user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
+      user: { sub: "fixture-user", holder: { kind: "person" }, agentIds: "*" },
       actOnAgent: async () => ({ ok: true, ctx: apiContext }),
       acrossAgents: async () => apiContext,
       terms: { isAccepted: async () => true },

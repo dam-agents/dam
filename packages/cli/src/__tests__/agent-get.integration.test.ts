@@ -7,17 +7,12 @@ import { runDam, spawnDam } from "./run-dam.js";
 import { ownedAgents } from "./owned-agents.js";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "api-server-api/router";
-import {
-  ALL_SCOPES,
-  type Agent,
-  type ApiContext,
-  type UserIdentity,
-} from "api-server-api";
+import { type Agent, type ApiContext, type UserIdentity } from "api-server-api";
 
 const FIXTURE_USER: UserIdentity = {
   sub: "fixture-user",
   preferredUsername: "fixture-user",
-  scopes: ALL_SCOPES,
+  holder: { kind: "person" },
   agentIds: "*",
 };
 

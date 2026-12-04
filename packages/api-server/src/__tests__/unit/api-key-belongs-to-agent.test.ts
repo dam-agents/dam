@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An API key can belong to an Agent. A call made with such a key is that Agent's call: the login names the Agent as the caller, and the security log names it. The key ends when the Agent is deleted. A key that belongs to nobody behaves as before. Only the platform issues such a key, bound to its Agent with the read scope alone; no person creates one.
+// TEST_OVERVIEW: An API key is an owner key or an Agent key. A call made with an Agent key is that Agent's call: the login makes a caller that holds the key's two lists on its one Agent, and the security log names the Agent. An owner key is its owner's call, holding its scopes on all of the owner's Agents. The platform issues every Agent's own key, an Agent key that reads its Agent and manages its schedules.
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("jose", () => ({
@@ -6,7 +6,7 @@ vi.mock("jose", () => ({
   jwtVerify: vi.fn(),
 }));
 
-import { AGENT_KEY_ACTIONS, type Scope } from "api-server-api";
+import type { Scope } from "api-server-api";
 import {
   createAuth,
   logWsAttach,
@@ -14,14 +14,13 @@ import {
 import { createRelayAdmission } from "../../apps/api-server/agent-proxies/upgrade.js";
 import { configureLogger } from "../../core/logger.js";
 import type { ApiKeyRow } from "../../modules/api-keys/domain/types.js";
-import { createAgentKeysCleanup } from "../../modules/api-keys/services/agent-keys-cleanup.js";
 import { createAgentKeyIssuer } from "../../modules/api-keys/services/agent-key-issuer.js";
 import type { NewApiKey } from "../../modules/api-keys/domain/types.js";
 import { createApiKeyValidator } from "../../modules/api-keys/services/api-key-validator.js";
 
 const OWNER = "owner-1";
 const AGENT = "agent-a";
-const READ: Scope[] = ["agents:read"];
+const OWN: Scope[] = ["agent:read", "schedules:manage"];
 
 function capture() {
   const lines: string[] = [];
@@ -48,37 +47,41 @@ const keyRow = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   ownerSub: OWNER,
   name: "helper",
   hash: "pk_token",
-  scopes: READ,
-  agentIds: [AGENT],
+  scopes: OWN,
   agentId: AGENT,
+  subAgentScopes: [],
   expiresAt: null,
   createdAt: new Date(0),
   lastUsedAt: null,
   revokedAt: null,
+  revokedReason: null,
   ...over,
 });
 
-describe("a call made with a key that belongs to an Agent", () => {
-  // TEST_SCENARIO: the login turns the key into a caller that is the Agent. It keeps the key's id, scopes and binding, so everything that limits a key still applies, names the Agent as the one acting, and carries the actions an Agent's key holds.
+describe("a call made with an Agent key", () => {
+  // TEST_SCENARIO: the login turns the key into a caller that is the Agent: it keeps the key's id, holds the key's two lists on its one Agent, and reaches that Agent alone until a check narrows it to the Agents an input names.
   it("makes the Agent the caller", async () => {
     const { user } = await login(keyRow()).verify("pk_token");
     expect(user).toEqual({
       sub: OWNER,
       preferredUsername: OWNER,
-      scopes: READ,
+      holder: {
+        kind: "agentKey",
+        agentId: AGENT,
+        itself: OWN,
+        subAgents: [],
+      },
       agentIds: [AGENT],
       keyId: "key-1",
-      actingAgent: AGENT,
-      agentActions: AGENT_KEY_ACTIONS,
     });
   });
 
-  // TEST_SCENARIO: a key that belongs to nobody is its owner's call, as before: the caller names no Agent.
-  it("leaves the caller of any other key as the owner", async () => {
+  // TEST_SCENARIO: an owner key is its owner's call: it holds its scopes on all of the owner's Agents, and names no Agent.
+  it("makes the owner the caller of an owner key", async () => {
     const { user } = await login(
-      keyRow({ agentId: null, agentIds: null }),
+      keyRow({ agentId: null, subAgentScopes: null, scopes: ["agent:read"] }),
     ).verify("pk_token");
-    expect(user).not.toHaveProperty("actingAgent");
+    expect(user.holder).toEqual({ kind: "ownerKey", scopes: ["agent:read"] });
     expect(user.agentIds).toBe("*");
   });
 
@@ -86,8 +89,14 @@ describe("a call made with a key that belongs to an Agent", () => {
   it("names the Agent in the attach record, and the person otherwise", () => {
     const cap = capture();
     const site = { edge: "ws" as const, relay: "trpc" };
-    logWsAttach({ sub: OWNER, actingAgent: AGENT }, site);
-    logWsAttach({ sub: OWNER }, site);
+    logWsAttach(
+      {
+        sub: OWNER,
+        holder: { kind: "agentKey", agentId: AGENT, itself: [], subAgents: [] },
+      },
+      site,
+    );
+    logWsAttach({ sub: OWNER, holder: { kind: "person" } }, site);
     const attaches = cap.records().filter((r) => r.msg === "relay.attach");
     expect(attaches.map((r) => [r.actor, r.actorKind])).toEqual([
       [AGENT, "agent"],
@@ -124,34 +133,7 @@ describe("a call made with a key that belongs to an Agent", () => {
   });
 });
 
-describe("the keys of a deleted Agent", () => {
-  // TEST_SCENARIO: an Agent is deleted while it has a key of its own and its owner has a key bound to it. The Agent's key is revoked, because it names an Agent that is gone. The owner's key stays live and only loses the binding.
-  it("revokes the Agent's own key and only unbinds the owner's", async () => {
-    const own = keyRow({ id: "key-own" });
-    const owners = keyRow({
-      id: "key-owner",
-      agentId: null,
-      agentIds: [AGENT, "agent-b"],
-    });
-    const rows = [own, owners];
-    const cleanup = createAgentKeysCleanup({
-      revokeOwn: async (agentId) => {
-        for (const row of rows)
-          if (row.agentId === agentId) row.revokedAt = new Date(1);
-      },
-      unbind: async (agentId) => {
-        for (const row of rows)
-          row.agentIds = row.agentIds?.filter((id) => id !== agentId) ?? null;
-      },
-    });
-    await cleanup(AGENT);
-    expect(own.revokedAt).not.toBeNull();
-    expect(owners.revokedAt).toBeNull();
-    expect(owners.agentIds).toEqual(["agent-b"]);
-  });
-});
-
-describe("issuing a key that belongs to an Agent", () => {
+describe("issuing an Agent's own key", () => {
   function issuer(owned: readonly string[] = [AGENT]) {
     const rows: ApiKeyRow[] = [];
     const revoked: string[] = [];
@@ -162,6 +144,7 @@ describe("issuing a key that belongs to an Agent", () => {
           createdAt: new Date(0),
           lastUsedAt: null,
           revokedAt: null,
+          revokedReason: null,
         };
         rows.push(stored);
         return stored;
@@ -180,8 +163,8 @@ describe("issuing a key that belongs to an Agent", () => {
     return { issue, rows, revoked };
   }
 
-  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent, is bound to it alone and reads it and nothing else, so an Agent that holds it can neither reach another Agent nor change anything.
-  it("issues a key bound to the Agent alone, with the read scope only", async () => {
+  // TEST_SCENARIO: the platform issues the key of an Agent. It is an Agent key of that Agent, which reads it and manages its schedules and holds nothing on its sub-agents.
+  it("issues an Agent key that reads its Agent and manages its schedules", async () => {
     const { issue, rows } = issuer();
     const issued = await issue.issue({
       ownerSub: OWNER,
@@ -195,8 +178,8 @@ describe("issuing a key that belongs to an Agent", () => {
     expect(rows[0]).toMatchObject({
       ownerSub: OWNER,
       agentId: AGENT,
-      agentIds: [AGENT],
-      scopes: ["agents:read"],
+      scopes: OWN,
+      subAgentScopes: [],
       expiresAt: null,
     });
   });

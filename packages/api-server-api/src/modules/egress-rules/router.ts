@@ -1,9 +1,9 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
 import {
+  acrossAgents,
   actsOnAgent,
   agentTarget,
-  readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
   egressRuleApplyPresetInputSchema,
@@ -114,7 +114,7 @@ export const egressRulesRouter = t.router({
     return ctx.egressRules.setChildEgress(input.agentId, input.on);
   }),
 
-  trustedHosts: readBoundAgentProcedure.query(({ ctx }) =>
+  trustedHosts: acrossAgents({ needs: "platform:read" }).query(({ ctx }) =>
     ctx.egressRules.trustedHosts(),
   ),
 });

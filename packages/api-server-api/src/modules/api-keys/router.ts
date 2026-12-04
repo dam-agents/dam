@@ -1,15 +1,17 @@
 import { t } from "../../trpc.js";
-import { browserOnlyProcedure } from "../../auth-procedures.js";
+import { onAccount } from "../../auth-procedures.js";
 import { apiKeyCreateInputSchema, apiKeyRevokeInputSchema } from "./schemas.js";
 
 export const apiKeysRouter = t.router({
-  list: browserOnlyProcedure.query(({ ctx }) => ctx.apiKeys.list()),
+  list: onAccount({ needs: "apiKeys:manage" }).query(({ ctx }) =>
+    ctx.apiKeys.list(),
+  ),
 
-  create: browserOnlyProcedure
+  create: onAccount({ needs: "apiKeys:manage" })
     .input(apiKeyCreateInputSchema)
     .mutation(({ ctx, input }) => ctx.apiKeys.create(input)),
 
-  revoke: browserOnlyProcedure
+  revoke: onAccount({ needs: "apiKeys:manage" })
     .input(apiKeyRevokeInputSchema)
     .mutation(({ ctx, input }) => ctx.apiKeys.revoke(input.id)),
 });

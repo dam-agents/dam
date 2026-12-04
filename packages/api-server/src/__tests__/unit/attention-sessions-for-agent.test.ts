@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
+import { agentKey, ownerKey } from "../helpers/callers.js";
 
 import type { AttentionRecordRow } from "../../modules/attention/domain/types.js";
 import type { AttentionRepository } from "../../modules/attention/infrastructure/attention-repository.js";
@@ -99,25 +100,19 @@ function caller(user: User) {
   return { caller: appRouter.createCaller(ctx), attention };
 }
 
-const key = (scopes: User["scopes"], agentIds: User["agentIds"]): User => ({
-  sub: "owner-1",
-  preferredUsername: "test",
-  scopes,
-  agentIds,
-  keyId: "key-1",
-});
-
 describe("attention.sessionsForAgent router", () => {
-  it("refuses a key bound to another agent", async () => {
-    const { caller: c, attention } = caller(key(["agents:read"], ["agent-b"]));
+  it("refuses the key of another agent", async () => {
+    const { caller: c, attention } = caller(
+      agentKey("agent-b", ["sessions:read"]),
+    );
     await expect(
       c.attention.sessionsForAgent({ agentId: "agent-a" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(attention.sessionsForAgent).not.toHaveBeenCalled();
   });
 
-  it("refuses a key without an agent read scope", async () => {
-    const { caller: c, attention } = caller(key(["credentials:read"], "*"));
+  it("refuses a key that does not read sessions", async () => {
+    const { caller: c, attention } = caller(ownerKey(["credentials:read"]));
     await expect(
       c.attention.sessionsForAgent({ agentId: "agent-a" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -125,7 +120,9 @@ describe("attention.sessionsForAgent router", () => {
   });
 
   it("serves the key's own agent", async () => {
-    const { caller: c, attention } = caller(key(["agents:read"], ["agent-a"]));
+    const { caller: c, attention } = caller(
+      agentKey("agent-a", ["sessions:read"]),
+    );
     await c.attention.sessionsForAgent({ agentId: "agent-a" });
     expect(attention.sessionsForAgent).toHaveBeenCalledWith("agent-a");
   });

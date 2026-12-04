@@ -1,6 +1,6 @@
 # Spend limits
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 DAM measures what each model call costs in the agent's own gateway, for every harness and provider.
 That number is **Metered Spend**: the agent cannot change it, because the meter runs only in parts the agent does not control.
@@ -77,8 +77,8 @@ The owner sets four kinds of daily limit, each counting the current UTC day:
 
 The dollar limits and the ceiling count only metered dollar spend on paid providers.
 So the Claude subscription and Bob are limited only by their Connection limits.
-Only the owner sets, removes or continues a limit, from an unrestricted login.
-An agent, and an API key bound to an agent, cannot.
+The owner, or an owner key holding `spendLimits:manage`, sets, removes or continues a limit.
+An Agent key never continues one.
 A sub-agent takes no limit of its own, because its calls count for its root driver.
 
 The **Spend Ceiling** is the operator's hard daily dollar maximum for one user, over all the user's agents.

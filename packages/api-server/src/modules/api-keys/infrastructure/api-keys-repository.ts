@@ -7,6 +7,8 @@ import {
   inArray,
   isNull,
   sql,
+  isNotNull,
+  or,
   type Db,
 } from "db";
 import type { Scope } from "api-server-api";
@@ -19,8 +21,9 @@ function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
     name: r.name,
     hash: r.hash,
     scopes: r.scopes as readonly Scope[],
-    agentIds: r.agentIds as readonly string[] | null,
     agentId: r.agentId,
+    subAgentScopes: r.subAgentScopes as readonly Scope[] | null,
+    revokedReason: r.revokedReason === "not-one-agent" ? "not-one-agent" : null,
     expiresAt: r.expiresAt,
     createdAt: r.createdAt,
     lastUsedAt: r.lastUsedAt,
@@ -33,7 +36,12 @@ export function listApiKeysByOwner(db: Db) {
     const rows = await db
       .select()
       .from(apiKeys)
-      .where(and(eq(apiKeys.ownerSub, ownerSub), isNull(apiKeys.revokedAt)))
+      .where(
+        and(
+          eq(apiKeys.ownerSub, ownerSub),
+          or(isNull(apiKeys.revokedAt), isNotNull(apiKeys.revokedReason)),
+        ),
+      )
       .orderBy(desc(apiKeys.createdAt));
     return rows.map(toRow);
   };
@@ -49,8 +57,8 @@ export function insertApiKey(db: Db) {
         name: row.name,
         hash: row.hash,
         scopes: row.scopes as string[],
-        agentIds: row.agentIds as string[] | null,
         agentId: row.agentId,
+        subAgentScopes: row.subAgentScopes as string[] | null,
         expiresAt: row.expiresAt,
       })
       .returning();
@@ -66,6 +74,24 @@ export function findActiveApiKeyByHash(db: Db) {
       .where(and(eq(apiKeys.hash, hash), isNull(apiKeys.revokedAt)))
       .limit(1);
     return rows[0] ? toRow(rows[0]) : null;
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: takes a key the platform revoked, with a reason its owner reads, off its owner's list: the owner has read it. */
+export function dismissRevokedApiKey(db: Db) {
+  return async (id: string, ownerSub: string): Promise<boolean> => {
+    const result = await db
+      .update(apiKeys)
+      .set({ revokedReason: null })
+      .where(
+        and(
+          eq(apiKeys.id, id),
+          eq(apiKeys.ownerSub, ownerSub),
+          isNotNull(apiKeys.revokedReason),
+        ),
+      )
+      .returning({ id: apiKeys.id });
+    return result.length > 0;
   };
 }
 
@@ -177,16 +203,7 @@ export function isApiKeyNamedByAConnection(db: Db) {
   };
 }
 
-export function removeAgentIdFromScopes(db: Db) {
-  return async (agentId: string): Promise<void> => {
-    await db
-      .update(apiKeys)
-      .set({ agentIds: sql`array_remove(${apiKeys.agentIds}, ${agentId})` })
-      .where(sql`${agentId} = ANY(${apiKeys.agentIds})`);
-  };
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: revokes every live key that belongs to an Agent. Such a key is the Agent's own identity at the platform API, so it ends with the Agent: dropping the Agent from the key's binding alone would leave a live key that names an Agent that is gone. */
+/* UNIT_BOUNDARY_DESCRIPTION: revokes every live Agent key of an Agent, the Agent's own and any a person made for it: an Agent key reaches that one Agent, so it ends with the Agent. */
 export function revokeApiKeysOfAgent(db: Db) {
   return async (agentId: string): Promise<void> => {
     await db
@@ -199,8 +216,9 @@ export function revokeApiKeysOfAgent(db: Db) {
 export function listScopedAgentIds(db: Db) {
   return async (): Promise<string[]> => {
     const rows = await db
-      .selectDistinct({ agentId: sql<string>`unnest(${apiKeys.agentIds})` })
-      .from(apiKeys);
-    return rows.map((r) => r.agentId);
+      .selectDistinct({ agentId: apiKeys.agentId })
+      .from(apiKeys)
+      .where(isNotNull(apiKeys.agentId));
+    return rows.map((r) => r.agentId!);
   };
 }

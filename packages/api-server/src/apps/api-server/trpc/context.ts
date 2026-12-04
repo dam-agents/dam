@@ -407,7 +407,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       boot: schedulesBoot,
       owner: user.sub,
       agentBinding: user.agentIds,
-      creator: user.actingAgent === undefined ? "user" : "agent",
+      creator: user.holder.kind === "agentKey" ? "agent" : "user",
       agentExists,
     });
     const invocationsQuery = composeInvocationsQueryForOwner({
@@ -456,11 +456,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       damConnection: () => connections.ensureDamConnection(),
     });
     const securityCheckOn = featureOn("security-check");
-    /* UNIT_BOUNDARY_DESCRIPTION: whether a person is asking for themselves. Only then does a switch give or take away a Schedule: an API key, a key bound to some agents and an editor acting on an owner's Agent may write the flag, and nothing follows from it. */
+    /* UNIT_BOUNDARY_DESCRIPTION: whether a person is asking for themselves. Only then does a switch give or take away a Schedule: an owner key, an Agent key and an editor acting on an owner's Agent may write the flag, and nothing follows from it. */
     const personRequest =
-      user.keyId === undefined &&
-      user.agentIds === "*" &&
-      user.actingEditor === undefined;
+      user.holder.kind === "person" && user.actingEditor === undefined;
     const securityChecks = composeSecurityChecksForOwner({
       db,
       owner: user.sub,
@@ -774,11 +772,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
 
     /* UNIT_BOUNDARY_DESCRIPTION: the assistant is on for everyone, so a person's first request gives them one — once, and never again after they delete theirs. It runs behind the replica's guard and is never awaited: a create takes as long as it takes, the person's page is answered without it, and the UI picks the Agent up from the agents live hint. It reads the person's record first, which is one indexed read for anyone who already has it. A request from an API key or from an Agent's own credentials is not a person arriving, so it gives nothing. */
     const provisionAssistant = (): void => {
-      if (
-        user.keyId !== undefined ||
-        user.agentIds !== "*" ||
-        user.actingEditor !== undefined
-      )
+      if (user.holder.kind !== "person" || user.actingEditor !== undefined)
         return;
       provisioning.start(user.sub, async () => {
         await ensureAssistant();

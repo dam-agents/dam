@@ -1297,14 +1297,15 @@ export const apiKeys = pgTable(
     name: text("name").notNull(),
     hash: text("hash").notNull(),
     scopes: text("scopes").array().notNull(),
-    agentIds: text("agent_ids").array(),
     agentId: text("agent_id"),
+    subAgentScopes: text("sub_agent_scopes").array(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedReason: text("revoked_reason"),
   },
   (table) => [
     uniqueIndex("api_keys_hash_idx").on(table.hash),

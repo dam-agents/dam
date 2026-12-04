@@ -20,7 +20,12 @@ async function admit(expiresInMs: number) {
     authenticate: async () => ({
       ok: true,
       principal: {
-        user: { sub: "u1", preferredUsername: "u1", scopes: [], agentIds: [] },
+        user: {
+          sub: "u1",
+          preferredUsername: "u1",
+          holder: { kind: "person" },
+          agentIds: [],
+        },
         azp: "ui",
         roles: [],
         expiresAt: new Date(Date.now() + expiresInMs),

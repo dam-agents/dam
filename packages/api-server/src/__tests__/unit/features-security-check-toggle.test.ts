@@ -19,7 +19,12 @@ function setup(opts: { enableFails?: boolean; disableFails?: boolean } = {}) {
     features: { flags: async () => ({ ...stored }), setFlag },
     securityChecks: { enable, disable },
     terms: { isAccepted: async () => true },
-    user: { sub: "user-1", preferredUsername: "u", scopes: [], agentIds: "*" },
+    user: {
+      sub: "user-1",
+      preferredUsername: "u",
+      holder: { kind: "person" },
+      agentIds: "*",
+    },
   } as unknown as ApiContext;
   return {
     caller: appRouter.createCaller(ctx),

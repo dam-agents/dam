@@ -1,12 +1,9 @@
 import { t } from "../../trpc.js";
 import {
+  acrossAgents,
   actsOnAgent,
   agentTarget,
-  operateAgentsProcedure,
-  operateOwnerProcedure,
-  readBoundAgentProcedure,
-  readOwnerProcedure,
-  serveSatellitesProcedure,
+  onAccount,
 } from "../../auth-procedures.js";
 import {
   claimFencedInputSchema,
@@ -26,9 +23,11 @@ import {
 } from "./schemas.js";
 
 export const satellitesRouter = t.router({
-  list: readOwnerProcedure.query(({ ctx }) => ctx.satellites.list()),
+  list: onAccount({ needs: "satellites:read" }).query(({ ctx }) =>
+    ctx.satellites.list(),
+  ),
 
-  jobs: readBoundAgentProcedure
+  jobs: acrossAgents({ needs: "satellites:read" })
     .input(satelliteNameSchema)
     .query(({ ctx, input }) => ctx.satellites.listJobs(input)),
 
@@ -48,41 +47,41 @@ export const satellitesRouter = t.router({
     return ctx.satellites.revoke(input.satellite, input.agentId);
   }),
 
-  remove: operateOwnerProcedure
+  remove: onAccount({ needs: "satellites:manage" })
     .input(satelliteNameSchema)
     .mutation(({ ctx, input }) => ctx.satellites.remove(input)),
 
-  cancelJob: operateAgentsProcedure
+  cancelJob: acrossAgents({ needs: "satellites:manage" })
     .input(jobRefSchema)
     .mutation(({ ctx, input }) =>
       ctx.satellites.cancelJob(input.satellite, input.job),
     ),
 
-  connect: serveSatellitesProcedure
+  connect: onAccount({ needs: "satellites:serve" })
     .input(satelliteConnectInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.connect(ctx.user.sub, input.manifest, input.host),
     ),
 
-  claim: serveSatellitesProcedure
+  claim: onAccount({ needs: "satellites:serve" })
     .input(claimInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.claim(ctx.user.sub, input),
     ),
 
-  heartbeat: serveSatellitesProcedure
+  heartbeat: onAccount({ needs: "satellites:serve" })
     .input(heartbeatInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.heartbeat(ctx.user.sub, input),
     ),
 
-  report: serveSatellitesProcedure
+  report: onAccount({ needs: "satellites:serve" })
     .input(reportInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.report(ctx.user.sub, input),
     ),
 
-  connectFenced: serveSatellitesProcedure
+  connectFenced: onAccount({ needs: "satellites:serve" })
     .input(connectFencedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.connect(
@@ -93,19 +92,19 @@ export const satellitesRouter = t.router({
       ),
     ),
 
-  claimFenced: serveSatellitesProcedure
+  claimFenced: onAccount({ needs: "satellites:serve" })
     .input(claimFencedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.claim(ctx.user.sub, input),
     ),
 
-  heartbeatFenced: serveSatellitesProcedure
+  heartbeatFenced: onAccount({ needs: "satellites:serve" })
     .input(heartbeatFencedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.heartbeat(ctx.user.sub, input),
     ),
 
-  drainFenced: serveSatellitesProcedure
+  drainFenced: onAccount({ needs: "satellites:serve" })
     .input(drainFencedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.drain(
@@ -115,19 +114,19 @@ export const satellitesRouter = t.router({
       ),
     ),
 
-  fileResult: serveSatellitesProcedure
+  fileResult: onAccount({ needs: "satellites:serve" })
     .input(fileResultInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.fileResult(ctx.user.sub, input),
     ),
 
-  reportFenced: serveSatellitesProcedure
+  reportFenced: onAccount({ needs: "satellites:serve" })
     .input(reportFencedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.report(ctx.user.sub, input),
     ),
 
-  drain: serveSatellitesProcedure
+  drain: onAccount({ needs: "satellites:serve" })
     .input(drainInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.drain(ctx.user.sub, input),
