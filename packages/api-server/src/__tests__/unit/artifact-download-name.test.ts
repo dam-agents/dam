@@ -82,7 +82,7 @@ function libraryApp(fileName: string) {
     c.set("user", {
       sub: "u1",
       preferredUsername: "u1",
-      scopes: [],
+      scopes: ["agents:read"],
       agentIds: "*",
     });
     c.set("surface", "ui");
