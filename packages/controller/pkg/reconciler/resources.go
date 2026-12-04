@@ -58,6 +58,12 @@ func (r *AgentReconciler) ownedSecretRef(ctx context.Context, agent *apiv1.Agent
 	return sec, nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's imagePullSecretRef names a Secret by name alone, in the namespace that also holds every other owner's credentials, and the runner fetches the image with what it holds. So it is used only when the Secret belongs to no owner — the install's own, which the chart renders for a harness template and an operator may name — or to this Agent's owner, which is where the api-server writes the one it makes for a private-registry credential. A Secret carrying another owner's label is that person's credential: it is left out with a warning, so the fetch falls back to the install's defaults or fails as a refused credential would, and a stop still reaches the machine.
+func pullSecretUsableBy(sec *corev1.Secret, owner string) bool {
+	labelled, hasLabel := sec.Labels[envoyOwnerLabel]
+	return !hasLabel || labelled == owner
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a secretRef the agent may not have, as against one that could not be read. A refusal is final for the Secret as it stands, so the agent is rendered without it — which also takes it off an agent that already had it — and the reconcile reports it; a read that failed is retried instead.
 type secretRefRefused string
 
