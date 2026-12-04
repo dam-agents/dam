@@ -1,6 +1,6 @@
 # VM storage
 
-Last verified: 2026-11-11
+Last verified: 2026-12-04
 
 A machine keeps one disk on its owner's [VM runner](vm-runner.md) rather than a volume per mounted path, and an owner's disks all sit on one claim.
 This page owns what that disk holds, what survives a stop, and how the runner keeps the claim from filling.
@@ -71,6 +71,11 @@ On a Mac host runner the loss is refused, not prevented.
 **The claim those disks sit on is the owner's pool.** One claim per owner holds every machine disk they have and their bookkeeping, and every disk may grow to the pool, so the claim is created at the pool; the image trees are on the node, not the claim.
 It grows in place when the pool rises and is never shrunk, so a lowered pool only stops its growth.
 A refused growth is reported and reconciliation continues: the runner still serves every agent at the size it has.
+
+A block a guest frees becomes a hole in its disk, which frees it in the claim's filesystem.
+The storage under the claim gets it back only through a trim of that filesystem.
+The runner has no right to trim it, and a trim the storage schedules reaches only a mounted claim.
+So the controller trims the claim right before it scales an idle runner to zero ([scale to zero](vm-runner-scale-to-zero.md)).
 
 **The runner guards the claim by its use.** The disks are sparse, so they can add up to more than the claim holds, and a guest sees its own disk as free while the claim under it fills; once the claim has no block left, a guest's write into its disk has nowhere to go.
 So the runner measures the claim itself, as the blocks its own directories hold — the machine disks and the bookkeeping — against those plus what the filesystem still gives an unprivileged writer; so a claim that is a directory of a shared disk, as k3s's local-path provisioner hands out, counts only the owner's files and not every other writer of that disk, and a mount inside the claim, such as a pod's image cache, counts nothing.
