@@ -882,6 +882,7 @@ export async function bootstrap() {
     keycloakRealm: config.keycloakRealm,
     clientId: config.keycloakApiClientId,
     clientSecret: config.keycloakApiClientSecret,
+    requiredRole: config.keycloakRequiredRole,
   });
   const apiKeysModule = composeApiKeysModule({
     db,
