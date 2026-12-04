@@ -168,6 +168,8 @@ export function composeAgentsModule(deps: {
       deleteChannelByType: deleteChannelByType(deps.db, owner),
       deleteSlackChannelByAgent: deleteSlackChannelByAgent(deps.db, owner),
       forgetSlackThreads: createSlackOwnedThreadsRepository(deps.db).forgetChat,
+      forgetAllSlackThreads: createSlackOwnedThreadsRepository(deps.db)
+        .forgetAgent,
       unitOfWork: createUnitOfWork(deps.db),
       channelsTxRepo: {
         upsertChannel: (tx, agentId, channel) =>

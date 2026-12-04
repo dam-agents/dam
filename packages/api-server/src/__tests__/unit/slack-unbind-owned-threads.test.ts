@@ -44,6 +44,21 @@ describe("unbinding a Slack channel", () => {
     expect(forgotten).toEqual([[AGENT, CHANNEL, TEAM]]);
   });
 
+  // TEST_SCENARIO: a disconnect that names no channel releases every Slack conversation of the Agent, and every thread it owned stays behind none of them: a DM thread it started in a conversation it never bound is forgotten with the rest.
+  it("forgets every owned thread of a full disconnect", async () => {
+    const forgotten: string[] = [];
+    const { agents } = stubAgentsService(undefined, {
+      deleteChannelByType: async () => {},
+      forgetAllSlackThreads: async (agentId) => {
+        forgotten.push(agentId);
+      },
+    });
+
+    await agents.disconnectSlack(AGENT);
+
+    expect(forgotten).toEqual([AGENT]);
+  });
+
   // TEST_SCENARIO: there was no binding to remove, so nothing is forgotten: a thread another owner's record holds stays where it is.
   it("forgets nothing when no binding was released", async () => {
     const forgotten: [string, string, string][] = [];

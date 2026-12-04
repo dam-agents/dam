@@ -844,11 +844,12 @@ export function createAgentsService(deps: {
     agentId: string,
     slackChannelId: string,
   ) => Promise<boolean>;
-  forgetSlackThreads?: (
+  forgetSlackThreads: (
     agentId: string,
     slackChannelId: string,
     teamId: string,
   ) => Promise<number>;
+  forgetAllSlackThreads: (agentId: string) => Promise<void>;
   unitOfWork: UnitOfWork;
   channelsTxRepo: {
     upsertChannel: (
@@ -2512,6 +2513,12 @@ export function createAgentsService(deps: {
 
       if (slackChannelId === undefined) {
         await deps.deleteChannelByType(id, ChannelType.Slack);
+        await deps.forgetAllSlackThreads(id).catch((err: unknown) => {
+          getLogger().warn(
+            { agentId: id, error: (err as Error).message },
+            "agents.slack_threads.forget_all_failed",
+          );
+        });
         emit({
           type: EventType.SlackDisconnected,
           agentId: id,
@@ -2527,7 +2534,7 @@ export function createAgentsService(deps: {
       if (released) {
         for (const { teamId } of bindings)
           await deps
-            .forgetSlackThreads?.(id, slackChannelId, teamId)
+            .forgetSlackThreads(id, slackChannelId, teamId)
             .catch((err: unknown) => {
               getLogger().warn(
                 { agentId: id, slackChannelId, error: (err as Error).message },

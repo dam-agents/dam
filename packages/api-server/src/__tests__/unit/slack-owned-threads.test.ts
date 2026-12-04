@@ -33,6 +33,7 @@ import { noArtifacts } from "../helpers/artifact-links.js";
 const OWNER = "kc|owner-1";
 const HOME = "C-HOME";
 const OTHER = "C-OTHER";
+const DM = "D-U0PERSON";
 const ASKER = "agent-asker";
 const PEER = "agent-peer";
 const WEB_SESSION = "web-1";
@@ -67,6 +68,8 @@ function harness(
     ambient?: boolean;
     connected?: () => boolean;
     bound?: () => string[];
+    dmBlocked?: () => boolean;
+    ensureReady?: () => Promise<void>;
     sessions?: string[];
     onPrompt?: (prompt: Prompt) => Promise<void> | void;
   } = {},
@@ -113,7 +116,7 @@ function harness(
 
   const names: Record<string, string> = { [ASKER]: "Asker", [PEER]: "Peer" };
   const agents = {
-    ensureReady: async () => {},
+    ensureReady: opts.ensureReady ?? (async () => {}),
     get: async (id: string) => (names[id] ? { id, name: names[id] } : null),
   } as unknown as AgentsService;
 
@@ -133,18 +136,32 @@ function harness(
     makeAcpClient: makeAcp,
     createGateway: () => gw,
     agents: () => agents,
-    identityLinks: { resolve: async () => null } as never,
+    identityLinks: {
+      resolve: async () => null,
+      externalUsersOf: async () => ["U0PERSON"],
+    } as never,
     oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
     pendingOAuthFlows: createMemoryTtlStore(600_000),
     getInstanceOwner: async () => OWNER,
     ownerDisplayName: async () => null,
     channelRegistry: {
-      resolveSlackBindings: async () => bindings,
+      resolveSlackBindings: async (slackChannelId: string) =>
+        slackChannelId === DM ? [] : bindings,
       resolveSlackChannelsByInstance: async () =>
         (
           opts.bound?.() ?? ((opts.connected?.() ?? true) ? [HOME, OTHER] : [])
         ).map((id) => ({ id, teamId: "" })),
     } as never,
+    ...(opts.dmBlocked
+      ? {
+          dmBridges: {
+            blocks: async () => opts.dmBlocked!(),
+            releaseInChat: async () => "none" as const,
+            closedFor: async () => [],
+            pendingInChat: async () => [],
+          },
+        }
+      : {}),
     unbindSlackChannel: async () => {},
     setSlackChannelAmbient: async () => {},
     setSlackChannelHistory: async () => {},
@@ -182,11 +199,12 @@ function harness(
     async startThread(
       text = "Which region do we deploy to?",
       sessionId = WEB_SESSION,
+      channel = OTHER,
     ) {
       await worker.start(ASKER);
       const started = await worker.startThread(ASKER, {
         sessionId,
-        conversationId: OTHER,
+        conversationId: channel,
         text,
       });
       if ("error" in started) throw new Error(started.error);
@@ -226,6 +244,30 @@ function harness(
         text,
         channelType: "channel",
         ...(sender ? { sender } : {}),
+      });
+    },
+    async ownThread(channel: string, threadTs: string) {
+      await worker.start(ASKER);
+      await ownedThreads.own({
+        channelId: channel,
+        threadTs,
+        teamId: "",
+        agentId: ASKER,
+        sessionId: WEB_SESSION,
+        firstLine: "Deploying now.",
+      });
+      return { conversationId: channel, threadTs };
+    },
+    async replyInDirectThread(threadTs: string, ts: string, text: string) {
+      history.push({ ts, text, threadTs, user: "U-PERSON" });
+      gw.setThreadedHistory([...history]);
+      await gw.fireDirectMessage({
+        user: "U-PERSON",
+        channel: DM,
+        ts,
+        threadTs,
+        text,
+        channelType: "direct_message",
       });
     },
     async mentionInThread(threadTs: string, ts: string, text: string) {
@@ -647,6 +689,92 @@ describe("a reply under a thread a session started", () => {
     for (let i = 0; i < 20; i++) await tick();
     expect(h.prompts).toHaveLength(1);
     expect(h.prompts[0]!.resumed).toBe(WEB_SESSION);
+  });
+
+  /**
+   * TEST_SCENARIO: a thread can be started in a direct message that was never
+   * bound, so the DM has no row among the Agent's channels. A reply there is
+   * still the owning Session's, as long as the DM Bridge has not closed the
+   * conversation.
+   */
+  it("takes a reply in an owned direct message that has no binding", async () => {
+    const h = harness({ dmBlocked: () => false });
+    const started = await h.ownThread(DM, "4000.000000");
+
+    await h.replyInDirectThread(
+      started.threadTs,
+      after(started.threadTs, 17),
+      "thank you",
+    );
+
+    expect(await settled(() => h.prompts.length === 1)).toBe(true);
+    const [turn] = h.prompts;
+    expect(turn).toMatchObject({ agent: ASKER, resumed: WEB_SESSION });
+    expect(turn!.text).toContain("thank you");
+    expect(turn!.text).toContain(`chatId="${DM}"`);
+  });
+
+  /**
+   * TEST_SCENARIO: a reply in an owned direct message waits while the Agent
+   * wakes, and the thread is forgotten meanwhile by the owner's disconnect.
+   * The batch's last check finds the thread gone, so the waiting text never
+   * reaches the Session.
+   */
+  it("drops a waiting reply whose direct-message thread was forgotten", async () => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const h = harness({
+      dmBlocked: () => false,
+      ensureReady: () => gate,
+    });
+    const started = await h.ownThread(DM, "4200.000000");
+    await h.replyInDirectThread(
+      started.threadTs,
+      after(started.threadTs, 19),
+      "still there?",
+    );
+    for (let i = 0; i < 20; i++) await tick();
+    await h.ownedThreads.forgetChat(ASKER, DM, "");
+    open();
+
+    for (let i = 0; i < 40; i++) await tick();
+    expect(h.prompts).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: the thread moves to another Session while a reply waits in
+   * this one's queue, so this Session delivers nothing. The reply still counts
+   * as unread for the Session that now owns the thread.
+   */
+  it("leaves the reply unread for the session that takes the thread", async () => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const h = harness({ dmBlocked: () => false, ensureReady: () => gate });
+    const started = await h.ownThread(DM, "4300.000000");
+    await h.replyInDirectThread(
+      started.threadTs,
+      after(started.threadTs, 20),
+      "still there?",
+    );
+    for (let i = 0; i < 20; i++) await tick();
+    await h.ownedThreads.own({
+      channelId: DM,
+      threadTs: started.threadTs,
+      teamId: "",
+      agentId: ASKER,
+      sessionId: "slack-2",
+      firstLine: "Elsewhere.",
+    });
+    open();
+
+    for (let i = 0; i < 40; i++) await tick();
+    expect(h.prompts).toEqual([]);
+    const owned = await h.ownedThreads.find(DM, started.threadTs);
+    expect(owned?.deliveredUpTo).toBe(started.threadTs);
   });
 
   // TEST_SCENARIO: read_thread reads a thread the session owns, though no history ever offered it.

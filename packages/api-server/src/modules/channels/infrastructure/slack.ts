@@ -396,6 +396,13 @@ function isDirectMessageId(channelId: string): boolean {
   return channelId.startsWith("D");
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a conversation a direct message is kept in: Slack
+ * names one by a `D` channel, and an agent can also be handed the person, whose
+ * `U` id the gateway resolves into that channel. */
+function isDirectConversation(channelId: string): boolean {
+  return isDirectMessageId(channelId) || /^[UW][A-Z0-9]+$/.test(channelId);
+}
+
 function isGroupDirectMessageName(channelName: string | undefined): boolean {
   return channelName?.startsWith("mpdm-") ?? false;
 }
@@ -1904,6 +1911,20 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       );
       return { error: BRIDGE_UNKNOWN_COPY };
     }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the conversation of an owned thread is
+   * one the Agent still holds: a channel through its binding, and a direct
+   * message whether or not it has a row of its own, because a thread can be
+   * started in a DM that was never bound. A post-only binding holds nobody, so
+   * it answers no. */
+  function ownedConversationHeld(
+    connected: SlackBoundConversation[],
+    channelId: string,
+  ): boolean {
+    const here = connected.find((c) => c.id === channelId);
+    if (here) return here.postOnly !== true;
+    return isDirectConversation(channelId);
   }
 
   async function linkedWorkspaces(
@@ -7867,6 +7888,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         let outcome: TurnOutcome = "failure";
         let failureReason: string | undefined;
         let gone = false;
+        let delivered: OwnedPending[] = [];
         try {
           await runWhileAgentStarts(async () => {
             await agents().ensureReady(instanceName);
@@ -7880,7 +7902,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
              * machinery woke or waited, so every message is judged again here
              * by its own destination — the unrelated threads of this batch
              * still run. */
-            const admitted = await admittedOwned(instanceName, batch);
+            const admitted = await admittedOwned(
+              instanceName,
+              sessionId,
+              batch,
+            );
+            delivered = admitted;
             for (const message of batch)
               if (!admitted.includes(message)) message.release();
             if (admitted.length === 0) return;
@@ -7905,7 +7932,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           for (const settle of settles) settle();
           await steersSettled();
           await markOwnedDelivered([
-            ...batch,
+            ...delivered,
             ...steeredRefs.map((ref) => ({
               channelId: ref.channel,
               threadTs: ref.threadTs,
@@ -7941,7 +7968,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       steer: async (target, batch, request) => {
         const gw = gateway;
         if (!gw) return "refused";
-        const admitted = await admittedOwned(instanceName, batch);
+        const admitted = await admittedOwned(instanceName, sessionId, batch);
         if (admitted.length === 0) return "refused";
         return steerChannelTurn(
           makeAcpClient(instanceName),
@@ -8000,13 +8027,15 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: keep only the owned messages whose own
-   * destination still admits the Agent. It is the last thing that happens
-   * before a prompt or a steer, so a batch admitted before a revoke cannot
-   * carry a released DM's content into a running or new turn, and its unrelated
-   * threads are kept rather than dropped with it.
+   * destination still admits the Agent, in the thread the Session still owns.
+   * It is the last thing that happens before a prompt or a steer, so a batch
+   * admitted before a revoke cannot carry a released DM's, or a forgotten
+   * thread's, content into a running or new turn, and its unrelated threads are
+   * kept rather than dropped with it.
    */
   async function admittedOwned(
     instanceName: string,
+    sessionId: string,
     messages: OwnedPending[],
   ): Promise<OwnedPending[]> {
     const connected = await channelRegistry
@@ -8014,11 +8043,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .catch(() => []);
     const kept: OwnedPending[] = [];
     for (const message of messages) {
-      const here = connected.find((c) => c.id === message.channelId);
+      const owned = await ownedThreads
+        .find(message.channelId, message.threadTs)
+        .catch(() => null);
       if (
-        !here ||
-        here.postOnly === true ||
-        (isDirectMessageId(message.channelId) &&
+        owned?.agentId !== instanceName ||
+        owned.sessionId !== sessionId ||
+        !ownedConversationHeld(connected, message.channelId) ||
+        (isDirectConversation(message.channelId) &&
           (await bridgeClosed(instanceName, message.teamId, message.channelId)))
       ) {
         message.droppedByRelease = true;
@@ -8061,9 +8093,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const connected = await channelRegistry
       .resolveSlackChannelsByInstance(owned.agentId)
       .catch(() => []);
-    const here = connected.find((c) => c.id === event.channel);
-    if (!here || here.postOnly === true) return { owner: null };
-    if (await bridgeClosed(owned.agentId, owned.teamId, event.channel))
+    if (!ownedConversationHeld(connected, event.channel))
+      return { owner: null };
+    if (
+      isDirectConversation(event.channel) &&
+      (await bridgeClosed(owned.agentId, owned.teamId, event.channel))
+    )
       return { owner: owned.agentId, dropped: true, rateChecked: false };
     const sender = event.sender;
     const { agentId, sessionId } = owned;
@@ -9640,9 +9675,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const connected = await channelRegistry
       .resolveSlackChannelsByInstance(owned.agentId)
       .catch(() => []);
-    const here = connected.find((c) => c.id === event.channel);
-    if (!here || here.postOnly === true) return;
-    if (await bridgeClosed(owned.agentId, owned.teamId, event.channel)) return;
+    if (!ownedConversationHeld(connected, event.channel)) return;
+    if (
+      isDirectConversation(event.channel) &&
+      (await bridgeClosed(owned.agentId, owned.teamId, event.channel))
+    )
+      return;
     const { agentId, sessionId } = owned;
     securityLog("info", "channel.authz", {
       category: "channel",
