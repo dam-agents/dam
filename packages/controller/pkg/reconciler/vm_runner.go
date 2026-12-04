@@ -904,6 +904,8 @@ func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 			slog.Warn("runner leftovers: reading the owner's runner failed, nothing of the owner's is removed", "owner", owner, "error", err)
 		case r.cachedOwnerAgents(ctx, owner) > 0:
 			slog.Info("runner leftovers: the owner has an Agent, so its runner's objects are kept for the runner built around them", "owner", owner)
+		case !r.runnerPodsAreGone(ctx, owner):
+			slog.Info("runner leftovers: a pod or a ReplicaSet of the runner is still there, so nothing of the owner's is removed", "owner", owner)
 		default:
 			agents, err := r.backend.List(ctx, labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner}))
 			if err != nil {
@@ -913,6 +915,9 @@ func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 			} else {
 				if left.claim != nil {
 					r.claimLeftBehindEvent(ctx, ns, *left.claim)
+				}
+				if left.usageSecret {
+					r.usageSecrets.Delete(owner)
 				}
 				for _, object := range left.objects {
 					if err := object.remove(); err != nil && !k8serrors.IsNotFound(err) {
@@ -926,17 +931,41 @@ func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what one owner's runner left: the claim, which is reported rather than removed and is nil when the owner has none, and the objects that go.
+// UNIT_BOUNDARY_DESCRIPTION: what one owner's runner left: the claim, which is reported rather than removed and is nil when the owner has none, the objects that go, and whether the usage Secret is one of them, since what the controller remembers of its contents must be forgotten with it.
 type ownerRunnerLeftovers struct {
-	claim   *corev1.ObjectReference
-	objects []runnerObject
+	claim       *corev1.ObjectReference
+	objects     []runnerObject
+	usageSecret bool
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a Deployment that is gone does not prove its pod is gone: a background delete leaves its ReplicaSet, and a pod that is still running or terminating behind it, and those Secrets and that NetworkPolicy are what the pod runs on. So the runner's ReplicaSets and pods are listed live, and a read that fails defers too, since a pass that cannot see them removes nothing.
+func (r *AgentReconciler) runnerPodsAreGone(ctx context.Context, owner string) bool {
+	selector := labels.SelectorFromSet(vmRunnerSelector(owner)).String()
+	sets, err := r.client.AppsV1().ReplicaSets(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		slog.Warn("runner leftovers: listing the runner's ReplicaSets failed", "owner", owner, "error", err)
+		return false
+	}
+	if len(sets.Items) > 0 {
+		return false
+	}
+	pods, err := r.runnerPods(ctx, owner, false)
+	if err != nil {
+		slog.Warn("runner leftovers: listing the runner's pods failed", "owner", owner, "error", err)
+		return false
+	}
+	return len(pods) == 0
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the reason of the Event written on a claim a runner left behind, with the claim's name and UID, so an operator finds the disks and decides about them.
 func (r *AgentReconciler) claimLeftBehindEvent(ctx context.Context, namespace string, claim corev1.ObjectReference) {
 	now := metav1.Now()
+	name := claim.Name + ".claim-left-behind"
+	if claim.UID != "" {
+		name = fmt.Sprintf("%s.%s.claim-left-behind", claim.Name, claim.UID)
+	}
 	event := &corev1.Event{
-		ObjectMeta:     metav1.ObjectMeta{Name: claim.Name + ".claim-left-behind", Namespace: namespace},
+		ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: namespace},
 		InvolvedObject: claim,
 		Reason:         reasonRunnerClaimLeftBehind,
 		Message:        "no VM runner is left for this claim and its owner has no Agent; this controller never deletes a claim, so an operator removes it when the disks on it are not needed",
@@ -982,6 +1011,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 		if left.claim != nil {
 			existing.claim = left.claim
 		}
+		existing.usageSecret = existing.usageSecret || left.usageSecret
 		existing.objects = append(existing.objects, left.objects...)
 		leftovers[owner] = existing
 	}
@@ -994,7 +1024,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 		for i := range claims.Items {
 			c := &claims.Items[i]
 			owner := c.Labels[envoyOwnerLabel]
-			if owner == "" || live[owner] || c.Name != r.runnerName(owner) {
+			if owner == "" || live[owner] || c.Name != r.runnerName(owner) || c.DeletionTimestamp != nil {
 				continue
 			}
 			leave(owner, ownerRunnerLeftovers{claim: &corev1.ObjectReference{
@@ -1076,9 +1106,12 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			if item.owner == "" || live[item.owner] || !owned(kind.kind, item.owner, item.name) {
 				continue
 			}
-			leave(item.owner, ownerRunnerLeftovers{objects: []runnerObject{{kind.apiVersion, kind.kind, item.name, reasonRunnerObjectLeftBehind, func() error {
-				return kind.remove(item)
-			}}}})
+			leave(item.owner, ownerRunnerLeftovers{
+				objects: []runnerObject{{kind.apiVersion, kind.kind, item.name, reasonRunnerObjectLeftBehind, func() error {
+					return kind.remove(item)
+				}}},
+				usageSecret: kind.kind == "Secret" && item.name == r.runnerUsageName(item.owner),
+			})
 		}
 	}
 	return leftovers
@@ -1148,36 +1181,54 @@ func (r *AgentReconciler) markRunnerClaimKept(ctx context.Context, owner string)
 	return err
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the UID an Event on a leftover names, read back from the object's own resource on the failure path alone: the removal deletes by name, and an operator matches an Event to an object by that object's UID. An object that cannot be read leaves the UID empty, which the Event still names by kind and name.
-func (r *AgentReconciler) leftoverUID(ctx context.Context, left runnerObject, namespace string) types.UID {
+// UNIT_BOUNDARY_DESCRIPTION: the UID an Event on a leftover names, read back from the object's own resource on the failure path alone: the removal deletes by name, and an operator matches an Event to an object by that object's UID. An object that has gone answers NotFound, and there is nothing left to report; one that cannot be read for another reason is not reported at all, so the next pass writes the Event this one could not name.
+func (r *AgentReconciler) leftoverUID(ctx context.Context, left runnerObject, namespace string) (types.UID, error) {
 	core := r.client.CoreV1()
 	switch left.kind {
 	case "PersistentVolumeClaim":
-		if claim, err := core.PersistentVolumeClaims(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
-			return claim.UID
+		claim, err := core.PersistentVolumeClaims(namespace).Get(ctx, left.name, metav1.GetOptions{})
+		if err != nil {
+			return "", err
 		}
+		return claim.UID, nil
 	case "Secret":
-		if secret, err := core.Secrets(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
-			return secret.UID
+		secret, err := core.Secrets(namespace).Get(ctx, left.name, metav1.GetOptions{})
+		if err != nil {
+			return "", err
 		}
+		return secret.UID, nil
 	case "Service":
-		if service, err := core.Services(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
-			return service.UID
+		service, err := core.Services(namespace).Get(ctx, left.name, metav1.GetOptions{})
+		if err != nil {
+			return "", err
 		}
+		return service.UID, nil
 	case "NetworkPolicy":
-		if policy, err := r.client.NetworkingV1().NetworkPolicies(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
-			return policy.UID
+		policy, err := r.client.NetworkingV1().NetworkPolicies(namespace).Get(ctx, left.name, metav1.GetOptions{})
+		if err != nil {
+			return "", err
 		}
+		return policy.UID, nil
 	case "Certificate":
-		if cert, err := r.dynamic.Resource(certificateGVR).Namespace(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
-			return cert.GetUID()
+		cert, err := r.dynamic.Resource(certificateGVR).Namespace(namespace).Get(ctx, left.name, metav1.GetOptions{})
+		if err != nil {
+			return "", err
 		}
+		return cert.GetUID(), nil
 	}
-	return ""
+	return "", nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an Event on an object a runner's removal left behind, since the runner's Deployment, which carries the controller's other runner Events, is already gone by then: the object itself is what an operator finds it by. An Event that cannot be written is logged and never fails the removal.
 func (r *AgentReconciler) leftoverEvent(ctx context.Context, left runnerObject, namespace, message string) {
+	uid, err := r.leftoverUID(ctx, left, namespace)
+	if k8serrors.IsNotFound(err) {
+		return
+	}
+	if err != nil {
+		slog.Warn("an event on an object a VM runner left behind is written on the next pass, its identity could not be read", "object", left.name, "reason", left.reason, "error", err)
+		return
+	}
 	now := metav1.Now()
 	event := &corev1.Event{
 		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-%s.%x", strings.ToLower(left.kind), left.name, now.UnixNano()), Namespace: namespace},
@@ -1186,7 +1237,7 @@ func (r *AgentReconciler) leftoverEvent(ctx context.Context, left runnerObject, 
 			Kind:       left.kind,
 			Name:       left.name,
 			Namespace:  namespace,
-			UID:        r.leftoverUID(ctx, left, namespace),
+			UID:        uid,
 		},
 		Reason:         left.reason,
 		Message:        message,
