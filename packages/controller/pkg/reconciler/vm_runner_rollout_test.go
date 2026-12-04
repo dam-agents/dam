@@ -488,36 +488,6 @@ func TestAMachineOfUnknownStateHoldsTheRoll(t *testing.T) {
 	assert.Empty(t, dep.Annotations[annRunnerRolledAt])
 }
 
-// TEST_SCENARIO: the metadata a waiting roll restores is a write like any other of the roll, so a conflict on it leaves the roll for the caller's retry rather than reading as success, which would leave the runner's owner unrestored for another pass.
-func TestAConflictRestoringAWaitingRunnersOwnerLeavesTheRollForItsRetry(t *testing.T) {
-	ctx := context.Background()
-	r, nodes := setupRolloutReconciler(t, "owner-a")
-	_, err := r.client.CoreV1().ServiceAccounts("test-agents").Create(ctx, &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: "platform-vm-runner", Namespace: "test-agents", UID: "runner-sa-uid"},
-	}, metav1.CreateOptions{})
-	require.NoError(t, err)
-	require.Empty(t, runnerDeploymentOf(t, r, "owner-a").OwnerReferences, "the runner was created before its account")
-	changeRunnerPod(r)
-	nodes["owner-a"].failMachineList(true)
-
-	cs := r.client.(*fake.Clientset)
-	refused := true
-	cs.PrependReactor("update", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		dep := action.(k8stesting.UpdateAction).GetObject().(*appsv1.Deployment)
-		if !refused || len(dep.OwnerReferences) == 0 {
-			return false, nil, nil
-		}
-		return true, nil, k8serrors.NewConflict(appsv1.Resource("deployments"), dep.Name, errors.New("the informer's copy is older"))
-	})
-
-	err = r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil)
-	assert.True(t, k8serrors.IsConflict(err), "the refused write reaches the caller's retry: %v", err)
-	refused = false
-	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
-	assert.NotEmpty(t, runnerDeploymentOf(t, r, "owner-a").OwnerReferences, "the retry restored the owner")
-	assert.NotEmpty(t, runnerDeploymentOf(t, r, "owner-a").Annotations[annRunnerBusy], "the roll still waits")
-}
-
 // TEST_SCENARIO: a roll that says it passes the idle wait says so once it wrote the Deployment. A write that fails leaves the roll for the next pass, and the next pass is the one that announces it.
 func TestTheWaitOverEventFollowsTheRoll(t *testing.T) {
 	ctx := context.Background()

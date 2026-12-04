@@ -170,7 +170,8 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	ready, unreadable := r.readyMachines(ctx, owner)
 	interrupted, waits, over := r.runnerRollWaitsForIdle(ctx, owner, existing, reboots, ready, unreadable && !forRelease)
 	if waits {
-		return false, r.repairWaitingRunnerMeta(ctx, owner, dep)
+		// UNIT_BOUNDARY_DESCRIPTION: a missing label or owner reference waits with the roll, since the roll's own write is what puts them back: a pass that waits restores nothing, and the runner keeps what it has until the roll starts. KNOWN CEILING: the owner reference of a Deployment written by a controller older than this is therefore restored only once that Deployment's roll lands, so an uninstall that removes the runner's service account while the roll waits leaves the runner behind for that window.
+		return false, nil
 	}
 	r.runnerRollMu.Lock()
 	defer r.runnerRollMu.Unlock()
@@ -295,22 +296,6 @@ func legacyRunnerTemplateHashes(desired, existing appsv1.DeploymentSpec) []strin
 		out = append(out, hash)
 	}
 	return out
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a roll that waits writes no pod, and the roll's own write is what puts a runner's labels and owner reference back on an older Deployment, so a pass that waits restores them as a metadata-only update instead: the Deployment is read live and its annotations left alone, so the hold the wait just recorded stands, and a runner whose service account is deleted during the wait is still collected. A refused write is returned rather than logged, so a conflict reaches the caller's retry as any other write of this roll does.
-func (r *AgentReconciler) repairWaitingRunnerMeta(ctx context.Context, owner string, desired *appsv1.Deployment) error {
-	live, err := r.runnerDeployment(ctx, desired.Name, false)
-	if err != nil {
-		return err
-	}
-	if !repairRunnerMeta(&live.ObjectMeta, desired.Labels, desired.OwnerReferences) {
-		return nil
-	}
-	if _, err := r.client.AppsV1().Deployments(live.Namespace).Update(ctx, live, metav1.UpdateOptions{}); err != nil {
-		return err
-	}
-	slog.Info("vm runner: restored the waiting runner's labels and owner", "owner", owner)
-	return nil
 }
 
 func (r *AgentReconciler) repairRunnerDeploymentMeta(ctx context.Context, owner string, existing, desired *appsv1.Deployment) error {
