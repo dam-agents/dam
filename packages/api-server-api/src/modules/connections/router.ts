@@ -130,7 +130,7 @@ export const connectionsRouter = t.router({
 
   finishOAuth: manageCredentialsProcedure
     .input(connectionFinishOAuthInputSchema)
-    .mutation(({ ctx, input }) => ctx.connections.finishOAuth(input.state)),
+    .mutation(({ ctx, input }) => ctx.connections.finishOAuth(input.ticket)),
 
   probeGitHubAppInstallation: manageCredentialsProcedure
     .input(connectionProbeGitHubAppInputSchema)

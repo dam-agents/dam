@@ -42,10 +42,10 @@ export interface OAuthFlowService {
   startOAuth(
     connectionId: string,
     opts?: { returnTo?: string; popup?: boolean },
-  ): Promise<{ authUrl: string; state: string }>;
-  completeOAuth(state: string, code: string): Promise<{ connectionId: string }>;
+  ): Promise<{ authUrl: string }>;
+  completeOAuth(state: string, code: string): Promise<{ ticket: string }>;
   finishOAuth(
-    state: string,
+    ticket: string,
   ): Promise<{ connectionId: string; ownerId: string }>;
 }
 
@@ -81,10 +81,7 @@ export function createOAuthFlowService(deps: {
     githubAppEngine: deps.githubAppEngine,
   });
   return {
-    async startOAuth(
-      connectionId,
-      opts,
-    ): Promise<{ authUrl: string; state: string }> {
+    async startOAuth(connectionId, opts): Promise<{ authUrl: string }> {
       const conn = await deps.repo.get(connectionId, deps.ownerId);
       if (!conn) throw new TRPCError({ code: "NOT_FOUND" });
       if (conn.auth.kind !== "oauth") {
@@ -116,7 +113,7 @@ export function createOAuthFlowService(deps: {
         template?.authKind === "oauth"
           ? template.localhostCallbackAlias
           : undefined;
-      const { authUrl, state } = await deps.engine.start<OAuthFlowPendingCtx>({
+      const { authUrl } = await deps.engine.start<OAuthFlowPendingCtx>({
         provider,
         redirectUri: applyCallbackAlias(deps.callbackUrl, alias),
         ctx: {
@@ -131,30 +128,29 @@ export function createOAuthFlowService(deps: {
           ...(opts?.popup ? { popup: true } : {}),
         },
       });
-      return { authUrl, state };
+      return { authUrl };
     },
 
     async completeOAuth(state, code) {
-      if (!(await deps.engine.park(state, code)))
-        throw new Error("invalid or expired OAuth state");
-      return { connectionId: "" };
+      const ticket = await deps.engine.park(state, code);
+      if (!ticket) throw new Error("invalid or expired OAuth state");
+      return { ticket };
     },
 
-    async finishOAuth(state) {
-      const parked = await deps.engine.peek<OAuthFlowPendingCtx>(state);
-      if (!parked) throw new Error("invalid or expired OAuth state");
-      if (parked.ctx.ownerId !== deps.ownerId)
-        throw new Error("this sign-in belongs to another person");
-      const code = parked.code;
-      if (code === undefined)
-        throw new Error("the provider has not answered yet");
-
+    async finishOAuth(ticket) {
+      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(ticket);
+      if (!pending?.code) throw new Error("invalid or expired sign-in");
+      if (pending.ctx.ownerId !== deps.ownerId)
+        throw new Error(
+          "this sign-in was started by another account, so nothing was written",
+        );
+      const code = pending.code;
       const conn = await deps.repo.get(
-        parked.ctx.connectionId,
-        parked.ctx.ownerId,
+        pending.ctx.connectionId,
+        pending.ctx.ownerId,
       );
       if (!conn) {
-        throw new Error(`connection ${parked.ctx.connectionId} not found`);
+        throw new Error(`connection ${pending.ctx.connectionId} not found`);
       }
       if (conn.auth.kind !== "oauth") {
         throw new Error(
@@ -162,16 +158,14 @@ export function createOAuthFlowService(deps: {
         );
       }
       if (
-        parked.ctx.host !== undefined &&
+        pending.ctx.host !== undefined &&
         conn.auth.host !== undefined &&
-        parked.ctx.host !== conn.auth.host
+        pending.ctx.host !== conn.auth.host
       ) {
         throw new Error(
           "this sign-in was started on another host of this connection",
         );
       }
-      const pending = await deps.engine.consume<OAuthFlowPendingCtx>(state);
-      if (!pending?.code) throw new Error("invalid or expired OAuth state");
       const clientSecret = await resolveOAuthClientSecret({
         ...deps,
         conn,

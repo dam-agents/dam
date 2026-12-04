@@ -92,54 +92,58 @@ describe("a Connection sign-in and the person who started it", () => {
   // TEST_SCENARIO: the provider answers the callback, and the person's own finish is what writes the tokens; the callback alone leaves the Connection as it was.
   it("writes nothing until the initiator finishes the sign-in", async () => {
     const h = harness(OWNER);
-    const { state } = await h.flow.startOAuth("conn-1");
-    await h.flow.completeOAuth(state, "code");
+    const { authUrl } = await h.flow.startOAuth("conn-1");
+    const state = new URL(authUrl).searchParams.get("state")!;
+    const { ticket } = await h.flow.completeOAuth(state, "code");
     expect(h.written).toEqual({});
     expect(h.authUpdates).toEqual([]);
 
-    await h.flow.finishOAuth(state);
+    await h.flow.finishOAuth(ticket);
     expect(h.written["conn-secret"]).toMatchObject({ access_token: "at-1" });
     expect(h.authUpdates).toHaveLength(1);
   });
 
-  // TEST_SCENARIO: someone else finishes the flow a forwarded link belongs to. Nothing is written, and the flow stays as it was for its initiator.
-  it("refuses to finish a sign-in that belongs to another person", async () => {
+  // TEST_SCENARIO: the provider's answer comes back in someone else's browser, as a forwarded link would. That browser's own credential is not the account that started the flow, so nothing is written and the flow cannot be used again.
+  it("refuses a sign-in finished by another account", async () => {
     const engine = engineOf();
     const mine = harness(OWNER, engine);
     const theirs = harness(OTHER, engine);
-    const { state } = await mine.flow.startOAuth("conn-1");
-    await mine.flow.completeOAuth(state, "code");
+    const { authUrl } = await mine.flow.startOAuth("conn-1");
+    const state = new URL(authUrl).searchParams.get("state")!;
+    const { ticket } = await mine.flow.completeOAuth(state, "code");
 
-    await expect(theirs.flow.finishOAuth(state)).rejects.toThrow(
-      "another person",
+    await expect(theirs.flow.finishOAuth(ticket)).rejects.toThrow(
+      "another account",
     );
     expect(theirs.written).toEqual({});
     expect(theirs.authUpdates).toEqual([]);
+    await expect(mine.flow.finishOAuth(ticket)).rejects.toThrow(
+      "invalid or expired",
+    );
+    expect(mine.written).toEqual({});
+  });
 
-    await mine.flow.finishOAuth(state);
-    expect(mine.written["conn-secret"]).toMatchObject({ access_token: "at-1" });
+  // TEST_SCENARIO: the person who started the flow knows only its state; the browser the provider answered holds the ticket. A finish that names the state is refused, so the state alone cannot write anything.
+  it("refuses a finish that names the flow's state instead of the ticket", async () => {
+    const h = harness(OWNER);
+    const { authUrl } = await h.flow.startOAuth("conn-1");
+    const state = new URL(authUrl).searchParams.get("state")!;
+    await h.flow.completeOAuth(state, "code");
+
+    await expect(h.flow.finishOAuth(state)).rejects.toThrow(
+      "invalid or expired",
+    );
+    expect(h.written).toEqual({});
   });
 
   // TEST_SCENARIO: the initiator finishes twice, as a second tab would. The second finish writes nothing more.
   it("finishes a flow once", async () => {
     const h = harness(OWNER);
-    const { state } = await h.flow.startOAuth("conn-1");
-    await h.flow.completeOAuth(state, "code");
-    await h.flow.finishOAuth(state);
-    await expect(h.flow.finishOAuth(state)).rejects.toThrow();
+    const { authUrl } = await h.flow.startOAuth("conn-1");
+    const state = new URL(authUrl).searchParams.get("state")!;
+    const { ticket } = await h.flow.completeOAuth(state, "code");
+    await h.flow.finishOAuth(ticket);
+    await expect(h.flow.finishOAuth(ticket)).rejects.toThrow();
     expect(h.authUpdates).toHaveLength(1);
-  });
-
-  // TEST_SCENARIO: the person finishes before the provider has answered, as the CLI's poll does every second. The flow survives that and finishes once the answer arrives.
-  it("keeps the flow while the provider has not answered", async () => {
-    const h = harness(OWNER);
-    const { state } = await h.flow.startOAuth("conn-1");
-
-    await expect(h.flow.finishOAuth(state)).rejects.toThrow("not answered");
-    expect(h.written).toEqual({});
-
-    await h.flow.completeOAuth(state, "code");
-    await h.flow.finishOAuth(state);
-    expect(h.written["conn-secret"]).toMatchObject({ access_token: "at-1" });
   });
 });

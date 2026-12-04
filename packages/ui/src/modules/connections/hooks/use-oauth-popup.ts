@@ -11,7 +11,7 @@ interface PopupMessage {
   source?: string;
   oauth?: string;
   connection?: string;
-  state?: string;
+  ticket?: string;
   message?: string;
 }
 
@@ -63,19 +63,19 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
      * finish is shared by both reports of the same flow. */
     const finishing = new Map<string, Promise<void>>();
     const finish = async (data: PopupMessage): Promise<OAuthPopupResult> => {
-      if (data.oauth !== "success" || !data.state) return resultOf(data);
-      let asked = finishing.get(data.state);
+      if (data.oauth !== "success" || !data.ticket) return resultOf(data);
+      let asked = finishing.get(data.ticket);
       if (!asked) {
         asked = api.connections.finishOAuth
-          .mutate({ state: data.state })
+          .mutate({ ticket: data.ticket })
           .then(() => undefined);
-        finishing.set(data.state, asked);
+        finishing.set(data.ticket, asked);
       }
       try {
         await asked;
         return resultOf(data);
       } catch (err) {
-        finishing.delete(data.state);
+        finishing.delete(data.ticket);
         return {
           ok: false,
           message:

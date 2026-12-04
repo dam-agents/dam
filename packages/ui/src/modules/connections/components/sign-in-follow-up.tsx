@@ -11,10 +11,7 @@ import { useAgentConnectionGrants } from "../../sandboxes/hooks/use-agent-connec
 import { useAppConnections } from "../api/queries.js";
 import { useGrantScopeAgent } from "../hooks/use-grant-scope-agent.js";
 import { parentAddedMessage } from "../lib/connection-hierarchy.js";
-import {
-  signedInConnectionId,
-  signedInFlowState,
-} from "../lib/oauth-return.js";
+import { signedInConnectionId, signedInTicket } from "../lib/oauth-return.js";
 import { signInFollowUpStep } from "../lib/sign-in-follow-up.js";
 import { GrantGithubScopeDialog } from "./grant-github-scope-dialog.js";
 
@@ -29,15 +26,16 @@ export function SignInFollowUp() {
    * finished here, with this person's credential; the callback stored nothing.
    * A finish that fails leaves the Connection as it was and says so. */
   useEffect(() => {
-    const state = signedInFlowState(window.location.search);
-    if (!state) return;
+    const ticket = signedInTicket(window.location.search);
+    if (!ticket) return;
     void api.connections.finishOAuth
-      .mutate({ state })
-      .then(() =>
-        queryClient.invalidateQueries({
+      .mutate({ ticket })
+      .then((finished) => {
+        void queryClient.invalidateQueries({
           queryKey: trpc.connections.list.queryKey(),
-        }),
-      )
+        });
+        setConnectionId((held) => held ?? finished.connectionId);
+      })
       .catch((err: unknown) =>
         emitToast({
           kind: "error",

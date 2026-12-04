@@ -2961,12 +2961,13 @@ export function createConnectionsService(deps: {
     startOAuth(
       connectionId: string,
       opts?: { returnTo?: string; popup?: boolean },
-    ): Promise<{ authUrl: string; state: string }> {
+    ): Promise<{ authUrl: string }> {
       return deps.oauthFlow.startOAuth(connectionId, opts);
     },
 
-    async finishOAuth(state: string): Promise<void> {
-      await deps.oauthFlow.finishOAuth(state);
+    async finishOAuth(ticket: string): Promise<{ connectionId: string }> {
+      const finished = await deps.oauthFlow.finishOAuth(ticket);
+      return { connectionId: finished.connectionId };
     },
 
     async update(

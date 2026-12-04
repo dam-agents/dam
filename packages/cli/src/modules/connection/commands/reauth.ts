@@ -106,7 +106,7 @@ export function buildReauthCommand(deps: {
 
         const started = await svc.startOAuth(target.id);
         exitOnServiceError(started, host);
-        const { authUrl, state } = started.value;
+        const { authUrl } = started.value;
 
         const noBrowser = opts.browser === false;
         if (noBrowser) {
@@ -121,20 +121,14 @@ export function buildReauthCommand(deps: {
         }
         process.stderr.write("Waiting for authorization…\n");
 
-        const landed = await pollUntil(
-          async () => {
-            await svc.finishOAuth(state);
-            return svc.getConnection(target.id);
-          },
-          {
-            timeoutSeconds,
-            intervalMs: POLL_INTERVAL_MS,
-            until: (res) =>
-              res.ok && res.value
-                ? res.value.connectedAt !== connectedAtBefore
-                : false,
-          },
-        );
+        const landed = await pollUntil(() => svc.getConnection(target.id), {
+          timeoutSeconds,
+          intervalMs: POLL_INTERVAL_MS,
+          until: (res) =>
+            res.ok && res.value
+              ? res.value.connectedAt !== connectedAtBefore
+              : false,
+        });
         if (!landed) {
           process.stderr.write(
             `error: couldn't confirm the re-authentication finished within ${timeoutSeconds}s; ` +

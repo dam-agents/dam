@@ -81,7 +81,7 @@ export const connectionUpdateInputSchema = z.union([
 export type ConnectionUpdateInput = z.infer<typeof connectionUpdateInputSchema>;
 
 export const connectionFinishOAuthInputSchema = z.object({
-  state: z.string().min(1),
+  ticket: z.string().min(1),
 });
 
 export const connectionStartOAuthInputSchema = z.object({

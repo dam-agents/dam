@@ -282,8 +282,8 @@ describe("custom MCP OAuth client", () => {
         vi.fn().mockRejectedValue(new Error("MCP unavailable")),
       );
       const startedState = started.searchParams.get("state")!;
-      await flow.completeOAuth(startedState, "code");
-      await flow.finishOAuth(startedState);
+      const { ticket } = await flow.completeOAuth(startedState, "code");
+      await flow.finishOAuth(ticket);
       expect(conn.auth).toMatchObject({
         scopes: ["openid", "service_account"],
       });

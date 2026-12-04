@@ -1102,7 +1102,7 @@ describe("GitHub sign-in — signing in again", () => {
       consume: async () => pending,
       park: async (_state: string, code: string) => {
         pending.code = code;
-        return true;
+        return "ticket";
       },
       exchange: async () => ({
         accessToken: "ghu_fresh",
@@ -1145,11 +1145,11 @@ describe("GitHub sign-in — signing in again", () => {
       delete auth.connectedAt;
       delete auth.expiresAt;
       const first = makeFlow([{ ...fresh, auth }]).flow;
-      await first.completeOAuth("s", "code");
-      await first.finishOAuth("s");
+      const firstTicket = (await first.completeOAuth("s", "code")).ticket;
+      await first.finishOAuth(firstTicket);
       const again = makeFlow([signIn()]).flow;
-      await again.completeOAuth("s", "code");
-      await again.finishOAuth("s");
+      const againTicket = (await again.completeOAuth("s", "code")).ticket;
+      await again.finishOAuth(againTicket);
       expect(
         seen.map(
           (e) => e.type === EventType.ConnectionCreated && e.connectionKey,
@@ -1182,8 +1182,8 @@ describe("GitHub sign-in — signing in again", () => {
     const { flow, rows, stored } = makeFlow([parent, full]);
     stored.set("secret-full", { access_token: "ghu_user" });
 
-    await flow.completeOAuth("s", "code");
-    await flow.finishOAuth("s");
+    const ticket = (await flow.completeOAuth("s", "code")).ticket;
+    await flow.finishOAuth(ticket);
 
     expect(stored.get(PARENT_SECRET)).toEqual({
       access_token: "ghu_fresh",
@@ -1211,8 +1211,8 @@ describe("GitHub sign-in — signing in again", () => {
       },
     ]);
 
-    await flow.completeOAuth("s", "code");
-    await flow.finishOAuth("s");
+    const ticket = (await flow.completeOAuth("s", "code")).ticket;
+    await flow.finishOAuth(ticket);
 
     expect(
       oauthAuthOf(rows.get(split.id)).githubUserTokenScope,

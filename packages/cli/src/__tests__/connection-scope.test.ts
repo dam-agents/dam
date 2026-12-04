@@ -342,9 +342,7 @@ describe("dam connection connect github", () => {
         list: async () => ok([]),
         listTemplates: async () => ok([githubTemplate]),
         createConnection: async () => ok({ id: "conn-signin" }),
-        startOAuth: async () =>
-          ok({ authUrl: "https://github.com/login", state: "st-1" }),
-        finishOAuth: async () => ok(undefined),
+        startOAuth: async () => ok({ authUrl: "https://github.com/login" }),
         probeGitHubUserToken: async () => ok(probe),
         getConnection: async () => ok(signIn),
         ...svc,
