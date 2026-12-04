@@ -59,10 +59,10 @@ const GATES: Record<string, (user: User) => boolean> = {
     any(u, "agents:operate") && everyAgent(u),
   "agents: manage, every agent": (u) =>
     any(u, "agents:manage") && everyAgent(u),
-  "credentials: read": (u) => any(u, "credentials:read", "credentials:manage"),
   "credentials: read, every agent": (u) =>
     any(u, "credentials:read", "credentials:manage") && everyAgent(u),
-  "credentials: manage": (u) => any(u, "credentials:manage"),
+  "credentials: manage, every agent": (u) =>
+    any(u, "credentials:manage") && everyAgent(u),
   "satellites: serve, every agent": (u) =>
     any(u, "satellites:serve") && everyAgent(u),
   "a signed-in person": person,
