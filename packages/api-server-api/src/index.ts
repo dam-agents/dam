@@ -260,6 +260,11 @@ export {
   type AgentTarget,
 } from "./modules/agents/permissions.js";
 export {
+  ACTIONS_ON_AGENT,
+  type ActionOnAgent,
+  type ActionOnAgentRule,
+} from "./modules/agents/actions-on-agent.js";
+export {
   budgetCpuSchema,
   budgetSizeSchema,
   storageFullSchema,

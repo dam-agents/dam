@@ -40,11 +40,14 @@ What a person may do to an Agent is a fixed list of named **Agent Permissions**,
 One policy maps a role to its permissions: the owner holds every one, an editor a fixed set.
 Every check, and every lock in the UI, asks for a permission rather than a role, so an owner could later choose the set.
 
-Each agent-scoped procedure in the api-server declares the permission it needs.
-An editor who holds it runs the procedure as if they were the Agent's owner, bound to that one Agent and named as the person acting.
+Each procedure in the api-server that acts on one Agent declares the one action it needs there, such as `schedules:manage` or `schedules:read`.
+One table names every action, the permission it asks of an editor and the scope it asks of an API key.
+The declaration also says which Agent the input names, and the checks are built from it and from nothing else.
+An editor who holds the permission runs the procedure as if they were the Agent's owner, bound to that one Agent and named as the person acting.
 The services then work as they do for the owner, on the owner's budget, connections and records.
 An editor without the permission is refused as forbidden, never as not found.
-The owner, an API key and a stranger keep their own context, so nothing changes for them.
+An API key bound to some Agents is refused an Agent outside its binding by the same check.
+The owner and a stranger keep their own context, so nothing changes for them.
 
 Reading the Agent's set-up needs `view`.
 Reading its connections gives an editor each granted connection's display fields, never a secret.

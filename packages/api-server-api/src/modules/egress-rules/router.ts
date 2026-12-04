@@ -1,10 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
 import {
-  agentPermission,
+  actsOnAgent,
   agentTarget,
-  checkAgentBinding,
-  manageAgentsProcedure,
   readBoundAgentProcedure,
 } from "../../auth-procedures.js";
 import {
@@ -26,91 +24,95 @@ function ruleTarget(ruleId: string): AgentTarget {
 }
 
 export const egressRulesRouter = t.router({
-  listForAgent: readBoundAgentProcedure
-    .input(egressRuleListForAgentInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.egressRules.listForAgent(input.agentId);
-    }),
+  listForAgent: actsOnAgent({
+    needs: "egressRules:read",
+    input: egressRuleListForAgentInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).query(({ ctx, input }) => {
+    return ctx.egressRules.listForAgent(input.agentId);
+  }),
 
-  get: readBoundAgentProcedure
-    .input(egressRuleGetInputSchema)
-    .use(agentPermission("view", (input) => ruleTarget(input.id)))
-    .query(async ({ ctx, input }) => {
-      const rule = await ctx.egressRules.get(input.id);
-      try {
-        checkAgentBinding(ctx, rule.agentId);
-      } catch {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "egress rule not found",
-        });
-      }
-      return rule;
-    }),
+  get: actsOnAgent({
+    needs: "egressRules:read",
+    input: egressRuleGetInputSchema,
+    target: (input) => ruleTarget(input.id),
+  }).query(async ({ ctx, input }) => {
+    const rule = await ctx.egressRules.get(input.id);
+    try {
+    } catch {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "egress rule not found",
+      });
+    }
+    return rule;
+  }),
 
-  currentPreset: readBoundAgentProcedure
-    .input(egressRuleCurrentPresetInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.egressRules.currentPreset(input.agentId);
-    }),
+  currentPreset: actsOnAgent({
+    needs: "egressRules:read",
+    input: egressRuleCurrentPresetInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).query(({ ctx, input }) => {
+    return ctx.egressRules.currentPreset(input.agentId);
+  }),
 
-  create: manageAgentsProcedure
-    .input(egressRuleCreateInputSchema)
-    .use(agentPermission("egressRules", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => ctx.egressRules.create(input)),
+  create: actsOnAgent({
+    needs: "egressRules:manage",
+    input: egressRuleCreateInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).mutation(({ ctx, input }) => ctx.egressRules.create(input)),
 
-  update: manageAgentsProcedure
-    .input(egressRuleUpdateInputSchema)
-    .use(agentPermission("egressRules", (input) => ruleTarget(input.id)))
-    .mutation(({ ctx, input }) => ctx.egressRules.update(input)),
+  update: actsOnAgent({
+    needs: "egressRules:manage",
+    input: egressRuleUpdateInputSchema,
+    target: (input) => ruleTarget(input.id),
+  }).mutation(({ ctx, input }) => ctx.egressRules.update(input)),
 
-  revoke: manageAgentsProcedure
-    .input(egressRuleRevokeInputSchema)
-    .use(agentPermission("egressRules", (input) => ruleTarget(input.id)))
-    .mutation(({ ctx, input }) => ctx.egressRules.revoke(input.id)),
+  revoke: actsOnAgent({
+    needs: "egressRules:manage",
+    input: egressRuleRevokeInputSchema,
+    target: (input) => ruleTarget(input.id),
+  }).mutation(({ ctx, input }) => ctx.egressRules.revoke(input.id)),
 
-  applyPreset: manageAgentsProcedure
-    .input(egressRuleApplyPresetInputSchema)
-    .use(agentPermission("egressRules", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) =>
-      ctx.egressRules.applyPreset(input.agentId, input.preset),
-    ),
+  applyPreset: actsOnAgent({
+    needs: "egressRules:manage",
+    input: egressRuleApplyPresetInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.egressRules.applyPreset(input.agentId, input.preset),
+  ),
 
-  platformRule: readBoundAgentProcedure
-    .input(egressPlatformRuleInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.egressRules.platformRule(input.agentId);
-    }),
+  platformRule: actsOnAgent({
+    needs: "egressRules:read",
+    input: egressPlatformRuleInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).query(({ ctx, input }) => {
+    return ctx.egressRules.platformRule(input.agentId);
+  }),
 
-  restorePlatformRule: manageAgentsProcedure
-    .input(egressPlatformRuleInputSchema)
-    .use(agentPermission("egressRules", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.egressRules.restorePlatformRule(input.agentId);
-    }),
+  restorePlatformRule: actsOnAgent({
+    needs: "egressRules:manage",
+    input: egressPlatformRuleInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).mutation(({ ctx, input }) => {
+    return ctx.egressRules.restorePlatformRule(input.agentId);
+  }),
 
-  childEgress: readBoundAgentProcedure
-    .input(egressChildEgressInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.egressRules.childEgress(input.agentId);
-    }),
+  childEgress: actsOnAgent({
+    needs: "egressRules:read",
+    input: egressChildEgressInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).query(({ ctx, input }) => {
+    return ctx.egressRules.childEgress(input.agentId);
+  }),
 
-  setChildEgress: manageAgentsProcedure
-    .input(egressSetChildEgressInputSchema)
-    .use(agentPermission("egressRules", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.egressRules.setChildEgress(input.agentId, input.on);
-    }),
+  setChildEgress: actsOnAgent({
+    needs: "egressRules:manage",
+    input: egressSetChildEgressInputSchema,
+    target: (input) => agentTarget(input.agentId),
+  }).mutation(({ ctx, input }) => {
+    return ctx.egressRules.setChildEgress(input.agentId, input.on);
+  }),
 
   trustedHosts: readBoundAgentProcedure.query(({ ctx }) =>
     ctx.egressRules.trustedHosts(),

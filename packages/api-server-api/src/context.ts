@@ -79,8 +79,11 @@ export interface UserIdentity {
   actingAgent?: string;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: The answer to an act on one Agent: the context the procedure runs in, or what the caller lacks. An Agent Editor lacks the permission. A caller bound to some Agents lacks the Agent, and the answer names the Agent outside its binding. */
 export type AgentActing =
-  { ok: true; ctx: ApiContext } | { ok: false; error: "Forbidden" };
+  | { ok: true; ctx: ApiContext }
+  | { ok: false; error: "Forbidden"; lacks: "permission" }
+  | { ok: false; error: "Forbidden"; lacks: "agent"; agentId: string };
 
 export interface ApiContext {
   templates: TemplatesService;
@@ -138,7 +141,7 @@ export interface ApiContext {
   telemetryBackend: boolean;
   actOnAgent: (
     target: AgentTarget,
-    permission: AgentPermission,
+    permission: AgentPermission | null,
     call: { path: string; mutation: boolean },
   ) => Promise<AgentActing>;
 }
