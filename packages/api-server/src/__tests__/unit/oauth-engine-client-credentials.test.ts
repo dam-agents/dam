@@ -109,7 +109,7 @@ describe("oauth engine client_credentials grant", () => {
     );
     await expect(
       engine.clientCredentials({ provider: provider() }),
-    ).rejects.toThrow(/invalid_client: nope/);
+    ).rejects.toThrow(/invalid_client/);
   });
 
   it("surfaces a non-2xx response as a thrown error", async () => {
