@@ -8,7 +8,7 @@ import { callerContext } from "../helpers/caller-context.js";
 const SIGNED_IN = {
   sub: "owner-1",
   preferredUsername: "owner",
-  scopes: ["agents:read", "agents:manage"],
+  holder: { kind: "person" },
   agentIds: "*",
 } as unknown as ApiContext["user"];
 
@@ -87,14 +87,24 @@ describe("the connections of an agent a person does not own", () => {
     }
   });
 
-  // TEST_SCENARIO: a key bound to another Agent is refused before either read, as a binding failure rather than a missing Agent.
-  it("refuses a key bound to another agent before anything is read", async () => {
+  // TEST_SCENARIO: the key of another Agent is refused before either read, as a key that does not reach the Agent rather than a missing Agent.
+  it("refuses the key of another agent before anything is read", async () => {
     const connections = { getAgentConnections: vi.fn() };
     const agents = { isOwned: vi.fn(async () => true) };
     const ctx = callerContext({
       connections,
       agents,
-      user: { ...SIGNED_IN, agentIds: ["agent-1"], keyId: "key-1" },
+      user: {
+        ...SIGNED_IN,
+        holder: {
+          kind: "agentKey",
+          agentId: "agent-1",
+          itself: ["connections:read"],
+          subAgents: [],
+        },
+        agentIds: ["agent-1"],
+        keyId: "key-1",
+      },
     });
     markTermsProven(ctx);
     await expect(
