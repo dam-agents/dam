@@ -8,6 +8,7 @@ import {
   buildStarterKitApplyInput,
   connectionRequirements,
   describeAccepts,
+  heldReview,
   isProviderRequirement,
   isStarterKitSetupComplete,
   kitScheduleCadence,
@@ -44,10 +45,12 @@ const kit: Pick<
   | "link"
   | "version"
   | "channels"
+  | "reviewedDigest"
 > = {
   id: "code-reviewer",
   catalog: "platform",
   version: "abc123",
+  reviewedDigest: "d".repeat(64),
   image: undefined,
   seed: undefined,
   install: undefined,
@@ -129,6 +132,31 @@ describe("isStarterKitSetupComplete", () => {
   });
 });
 
+describe("heldReview", () => {
+  const page = "platform/code-reviewer";
+  const first = kit as StarterKitView;
+  const moved = { ...first, version: "def456" } as StarterKitView;
+
+  test("keeps the first view of a page while a refresh brings another", () => {
+    const held = heldReview(null, page, first);
+    expect(heldReview(held, page, moved)).toEqual(held);
+  });
+
+  test("waits for the first view before it holds one", () => {
+    expect(heldReview(null, page, undefined)).toBeNull();
+    expect(heldReview(null, page, first)).toEqual({ page, kit: first });
+  });
+
+  test("holds nothing when the page names another kit", () => {
+    const held = heldReview(null, page, first);
+    expect(heldReview(held, "platform/another", undefined)).toBeNull();
+    expect(heldReview(held, "platform/another", moved)).toEqual({
+      page: "platform/another",
+      kit: moved,
+    });
+  });
+});
+
 describe("buildStarterKitApplyInput", () => {
   test("trims the name, dedupes the grants, passes Slack and skipped schedules", () => {
     expect(
@@ -150,6 +178,7 @@ describe("buildStarterKitApplyInput", () => {
       slackChannelIds: ["C123"],
       skipSchedules: ["benchmark"],
       scheduleOverrides: [],
+      reviewedDigest: "d".repeat(64),
     });
   });
 

@@ -143,6 +143,7 @@ export function buildApplyCommand(deps: Deps): Command {
         catalog: kit.catalog,
         kitId: kit.id,
         ...(kit.link && { link: { url: kit.link.url, commit: kit.version } }),
+        ...(kit.reviewedDigest && { reviewedDigest: kit.reviewedDigest }),
         agentId: target.id,
         connectionIds,
         slackChannelIds: opts.slackChannel,

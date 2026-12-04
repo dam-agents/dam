@@ -78,10 +78,26 @@ export function isStarterKitSetupComplete(
   );
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the kit an open setup applies: the view its page first loaded, that view's digest included, until the page names another kit. A refresh behind the open form then cannot move the resolution the person is looking at, and the create that names it is refused instead when the kit changed. */
+export function heldReview(
+  held: { page: string; kit: StarterKitView } | null,
+  page: string,
+  loaded: StarterKitView | undefined,
+): { page: string; kit: StarterKitView } | null {
+  if (held?.page === page) return held;
+  return loaded === undefined ? null : { page, kit: loaded };
+}
+
 export function buildStarterKitApplyInput(
   kit: Pick<
     StarterKitView,
-    "id" | "catalog" | "connections" | "link" | "version" | "channels"
+    | "id"
+    | "catalog"
+    | "connections"
+    | "link"
+    | "version"
+    | "channels"
+    | "reviewedDigest"
   >,
   draft: StarterKitSetupDraft,
   owned: readonly GrantedConnection[],
@@ -103,6 +119,7 @@ export function buildStarterKitApplyInput(
     scheduleOverrides: draft.scheduleOverrides.filter(
       (o) => !draft.skippedSchedules.includes(o.name),
     ),
+    ...(kit.reviewedDigest ? { reviewedDigest: kit.reviewedDigest } : {}),
   };
 }
 

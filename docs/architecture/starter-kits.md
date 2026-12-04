@@ -1,6 +1,6 @@
 # Starter Kits
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 A **Starter Kit** is a proven way of working applied to a new Agent.
 It brings the connections, channels and schedules a job needs, optionally its own agent image, and an onboarding step that asks only for what the user alone can supply.
@@ -133,6 +133,8 @@ The platform reminds the agent once if the update session's turn ends with the u
 - An unreachable catalog keeps its last good kits.
 - The install's enterprise credential reads only what an operator chose to list.
 - A Linked Kit is applied from the commit the user reviewed.
+- A kit is applied as the resolution its page showed, its seed's commit included.
+  An apply that names that resolution is refused when the version or the seed commit moved since.
 - An Agent whose onboarding is pending runs no recurring schedule.
 - A Kit Update never commits or pushes the user's own changes.
 

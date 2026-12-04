@@ -60,6 +60,7 @@ import {
   buildStarterKitApplyInput,
   connectionRequirements,
   describeAccepts,
+  heldReview,
   isStarterKitSetupComplete,
   preselectedGrants,
   shortKitVersion,
@@ -178,6 +179,9 @@ export function StarterKitDetailView() {
   const catalog = useStore((s) => s.starterKitCatalog);
   const kitId = useStore((s) => s.starterKitId);
   const kit = useStarterKit(catalog, kitId);
+  const held = useRef<{ page: string; kit: StarterKitView } | null>(null);
+  held.current = heldReview(held.current, `${catalog}/${kitId}`, kit.data);
+  const reviewed = held.current?.kit;
   const setView = useStore((s) => s.setView);
   const setKitBrowserOpen = useStore((s) => s.setKitBrowserOpen);
   const close = () => setView("home");
@@ -186,7 +190,7 @@ export function StarterKitDetailView() {
     setKitBrowserOpen(true);
   };
 
-  if (!kit.isPending && (kit.isError || kit.data === undefined)) {
+  if (!kit.isPending && (kit.isError || reviewed === undefined)) {
     return (
       <KitLoadErrorModal
         linkReason={
@@ -201,11 +205,11 @@ export function StarterKitDetailView() {
 
   return (
     <Modal size="lg" heightClass={KIT_MODAL_HEIGHT} onClose={close}>
-      {kit.data === undefined || kitId === null ? (
+      {reviewed === undefined || kitId === null ? (
         <KitDetailSkeleton onClose={close} onBack={back} />
       ) : (
         <KitDetail
-          kit={kit.data}
+          kit={reviewed}
           routeKit={kitId}
           onClose={close}
           onBack={back}
