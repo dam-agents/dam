@@ -808,7 +808,7 @@ postgres:
   # build it pulled first until the reference changes. `mise run
   # image:bump-bases` re-pins it, and the nightly "Base image pins are behind"
   # issue says when it is due.
-  image: registry.access.redhat.com/hi/postgresql:18@sha256:f93df9878a4930d8ae599d33c553e7e5ff9955e6b46284c842d85be10db67001
+  image: registry.access.redhat.com/hi/postgresql:18@sha256:82aa15b3d6a770eac08bdb9ce9fd786527ddef4b3340b7758339136d95a7766e
 
   # -- Four Postgres login roles: one per service, the controller's, plus a
   # dedicated SUPERUSER for DBA work. The app roles are NOSUPERUSER and own only
@@ -938,7 +938,7 @@ redis:
   annotations: {}
   podAnnotations: {}
   # Tag and digest, like postgres.image.
-  image: registry.access.redhat.com/hi/valkey:9.0@sha256:93dd6f2fa0a795107c857c66d5c4c165a2b418d97d2a47a2012b39393a56b71a
+  image: registry.access.redhat.com/hi/valkey:9.0@sha256:8ec03397aef24a08ed708b9f116f96d5a32a98d960f9d757a45ac76b820fac4c
   port: 6379
   storage: 1Gi
   storageClass: ""
