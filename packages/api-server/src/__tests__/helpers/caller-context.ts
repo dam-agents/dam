@@ -8,6 +8,7 @@ const noRecords = createAgentTargetResolver({
   egressRules: { getById: async () => null },
   environments: { get: async () => null },
   approvals: { getPending: async () => null },
+  artifacts: { getById: async () => null },
 });
 
 /**

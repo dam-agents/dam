@@ -15,6 +15,7 @@ export const EDITOR_PERMISSION_FOR: Partial<Record<Scope, AgentPermission>> = {
   "egressRules:manage": "egressRules",
   "egressRules:read": "view",
   "envVars:manage": "envVars",
+  "environmentMembers:manage": "environments",
   "environments:manage": "environments",
   "environments:read": "view",
   "lifecycle:manage": "lifecycle",

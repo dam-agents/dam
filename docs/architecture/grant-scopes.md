@@ -55,11 +55,13 @@ An owner can make a key of the same kind for one Agent, and picks its two lists.
 
 An Agent holds its key, and whatever makes the Agent act can use it.
 So a call made with an Agent key never lets any Agent reach more than it could.
-One table lists every key scope, and each row says what an Agent key may do with it.
+One table lists every key scope, and each row gives an Agent key one word for its own Agent and one for its sub-agents: never, reads or changes.
 A row says never until every procedure behind the scope was read, and such a scope refuses an Agent key whatever its lists name.
 A key scope that only reads the Agent a call names is answered by a read alone.
-One that makes an Agent work on a schedule, or deletes it, changes what the Agent does, not what it can reach.
-Connections, hosts, approvals, secrets, Satellites, spend limits, settings, channels, Environments, and starting or disabling an Agent stay with the owner.
+On its own Agent a key may also manage schedules, artifacts, skills and Environments, which the Agent's own platform tools already change.
+On a sub-agent it may manage schedules and delete the sub-agent, and it never deletes its own Agent.
+Its artifact changes are judged as a key's, never as the app's Share dialog.
+Connections, hosts, approvals, secrets, Satellites, spend limits, settings, channels, who may open an Environment, creating sub-agents, and starting or disabling an Agent stay with the owner.
 The service that writes a grant also refuses, by itself, a Connection that the key's own Agent does not hold.
 
 Every Agent with a harness holds the DAM Connection as itself from its create.
@@ -99,7 +101,8 @@ Widening never does.
 - A key never sets or clears a scope.
 - An Agent key does only what its two lists hold, on its own Agent and its sub-agents, and reaches no other address.
 - A procedure on the owner's account refuses an Agent key.
-- A key scope whose row says never refuses an Agent key, whatever the key's lists name.
+- A key scope whose row says never for a list refuses that list, whatever it names.
+- An Agent key never deletes its own Agent.
 - No call made with an Agent key gives an Agent a Connection.
 - A child never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
 - Narrowing reaches children, and widening never does.

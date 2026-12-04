@@ -140,7 +140,10 @@ export interface ApiServerDeps {
   platformAccess: AgentAccess;
   trustedHosts: readonly string[];
   agentCleanupHooks: readonly AgentCleanupHook[];
-  environmentsFor: (owner: string) => EnvironmentsServiceImpl;
+  environmentsFor: (
+    owner: string,
+    actingAgent?: string,
+  ) => EnvironmentsServiceImpl;
   secretStore: SecretStore;
   runtimeMutator: RuntimeMutator;
   outboxRepo: OutboxRepo;

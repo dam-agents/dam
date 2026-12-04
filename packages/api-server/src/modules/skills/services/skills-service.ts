@@ -111,6 +111,8 @@ export interface SkillsServiceDeps {
   unitOfWork: UnitOfWork;
   owner: string;
   surface: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose key makes the call, or nothing for a person or an owner key: the security log names an Agent as acting for the owner when it is set. */
+  actingAgent?: string;
   scanSource: (
     scope: ScanScope,
     gitUrl: string,
@@ -512,6 +514,7 @@ async function planFetchOrThrow(
 }
 
 export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
+  const actorKind = deps.actingAgent ? "agent" : "user";
   const applyBatchWith = async (
     input: SkillApplyBatchInput,
     knownSources?: SkillSource[],
@@ -587,7 +590,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       securityLog("info", "skill.install", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: "user",
+        actorKind,
         agentId,
         target: entry.source,
         result: "success",
@@ -608,7 +611,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       securityLog("info", "skill.uninstall", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: "user",
+        actorKind,
         agentId,
         target: entry.source,
         result: "success",
@@ -841,7 +844,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
           securityLog("warn", "skill.preview.unscoped_scan", {
             category: "privileged",
             actor: deps.owner,
-            actorKind: "user",
+            actorKind,
             target: src.gitUrl,
             result: "failure",
             detail: { name },
@@ -924,7 +927,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       securityLog("info", "skill.install", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: "user",
+        actorKind,
         agentId: input.agentId,
         target: input.source,
         result: "success",
@@ -964,7 +967,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       securityLog("info", "skill.uninstall", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: "user",
+        actorKind,
         agentId: input.agentId,
         target: input.source,
         result: "success",
@@ -1027,7 +1030,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       securityLog("info", "skill.set.create", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: "user",
+        actorKind,
         target: set.id,
         result: "success",
         detail: {
@@ -1056,7 +1059,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       securityLog("info", "skill.set.delete", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: "user",
+        actorKind,
         target: id,
         result: "success",
         detail: { name: existing.name },
@@ -1111,7 +1114,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       securityLog("info", "skill.create_local", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: "user",
+        actorKind,
         agentId: input.agentId,
         target: "local",
         result: "success",
@@ -1148,7 +1151,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       securityLog("info", "skill.delete_local", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: "user",
+        actorKind,
         agentId: input.agentId,
         target: "local",
         result: "success",

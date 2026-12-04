@@ -76,10 +76,17 @@ export function buildTokenCreateCommand(deps: TokenCreateCommandDeps): Command {
           );
           process.exit(EXIT_INVALID_INPUT);
         }
-        const allowed = opts.agent ? AGENT_KEY_SCOPES : KEY_SCOPES;
-        const scopes = parseScopes("--scope", opts.scope ?? [], allowed);
+        const scopes = parseScopes(
+          "--scope",
+          opts.scope ?? [],
+          opts.agent ? AGENT_KEY_SCOPES.itself : KEY_SCOPES,
+        );
         const subAgentScopes = opts.subAgentScope
-          ? parseScopes("--sub-agent-scope", opts.subAgentScope, allowed)
+          ? parseScopes(
+              "--sub-agent-scope",
+              opts.subAgentScope,
+              AGENT_KEY_SCOPES.subAgents,
+            )
           : undefined;
         if (scopes.length === 0 && (subAgentScopes?.length ?? 0) === 0) {
           process.stderr.write(

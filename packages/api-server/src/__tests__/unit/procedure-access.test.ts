@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: who may call each procedure of the API. Every procedure is called with no input, and with one that names an Agent, as every kind of caller: a person signed in, an operator signed in, an owner key holding no scope or one scope of the table, and an Agent key holding one scope on its own Agent. The one scope that lets an owner key through, and whether an Agent key holding it is let through too, is what a committed file names for each procedure, so a change to who may call what shows as a changed line. The same calls hold the table to what the procedures ask: every scope is asked for somewhere, a scope kept for a person or an operator is asked only by procedures no key passes, and the scopes an Agent key may hold are exactly those of the procedures it passes. For an Agent key they also hold that the table's row decides and not the key's lists, that a scope which only reads changes nothing, and that every change such a key can make is one this file names.
+// TEST_OVERVIEW: who may call each procedure of the API. Every procedure is called with no input, and with one that names an Agent, as every kind of caller: a person signed in, an operator signed in, an owner key holding no scope or one scope of the table, and an Agent key holding one scope on its own Agent or on its sub-agents. The one scope that lets an owner key through, and whether an Agent key holding it is let through too, and on which of its lists, is what a committed file names for each procedure, so a change to who may call what shows as a changed line. The same calls hold the table to what the procedures ask: every scope is asked for somewhere, a scope kept for a person or an operator is asked only by procedures no key passes, and the scopes an Agent key may hold are exactly those of the procedures it passes. For an Agent key they also hold that the table's row decides and not the key's lists, that a scope which only reads changes nothing, and that every change such a key can make is one this file names.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -6,6 +6,7 @@ import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import {
   AGENT_KEY_SCOPES,
+  agentKeyWord,
   KEY_SCOPES,
   SCOPE_NAMES,
   SCOPES,
@@ -109,7 +110,7 @@ const WHERE = {
   account: "on the account",
 } as const;
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a procedure lets through, in words: a credential of any kind; one scope, held by an owner key, and where it applies, and whether an Agent key holding that scope passes too; or a person or an operator signed in, when no key passes at all. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a procedure lets through, in words: a credential of any kind; one scope, held by an owner key, and where it applies, and whether an Agent key holding that scope passes too, on its own Agent, on its sub-agents or on both; or a person or an operator signed in, when no key passes at all. */
 async function ruleOf(path: string): Promise<string> {
   if (await admits(path, ownerKey([]))) return "any credential";
   const passing: Scope[] = [];
@@ -124,9 +125,12 @@ async function ruleOf(path: string): Promise<string> {
   }
   const scope = passing.find((s) => s.endsWith(":read")) ?? passing[0]!;
   const rule = `${scope}, ${WHERE[meta?.on ?? "account"]}`;
-  return (await admits(path, agentKey([scope])))
-    ? `${rule}, an agent key too`
-    : rule;
+  const onItself = await admits(path, agentKey([scope]));
+  const onSubAgents = await admits(path, agentKey([], [scope]));
+  if (onItself && onSubAgents) return `${rule}, an agent key too`;
+  if (onItself) return `${rule}, an agent key on its own agent`;
+  if (onSubAgents) return `${rule}, an agent key on its sub-agents`;
+  return rule;
 }
 
 async function letThrough(user: User): Promise<string[]> {
@@ -176,7 +180,10 @@ describe("the one table of scopes", () => {
   // TEST_SCENARIO: a procedure that asks for a scope kept for the signed-in owner, or for an operator, lets no key through, whatever the key holds.
   it("keeps to a person and to an operator what only they may do", async () => {
     const everything = ownerKey(KEY_SCOPES);
-    const agentEverything = agentKey(AGENT_KEY_SCOPES, AGENT_KEY_SCOPES);
+    const agentEverything = agentKey(
+      AGENT_KEY_SCOPES.itself,
+      AGENT_KEY_SCOPES.subAgents,
+    );
     for (const path of PATHS) {
       const needs = PROCEDURES[path]!._def.meta?.needs;
       if (needs === undefined || SCOPES[needs].heldBy === "anyone") continue;
@@ -187,23 +194,41 @@ describe("the one table of scopes", () => {
 });
 
 describe("an agent key", () => {
-  const onAgents = PATHS.filter((path) => {
-    const meta = PROCEDURES[path]!._def.meta;
-    return (
-      (meta?.on === "agent" || meta?.on === "across") &&
-      SCOPES[meta.needs!].agentKey !== "never"
-    );
+  /* UNIT_BOUNDARY_DESCRIPTION: the procedures that apply on one Agent or across Agents and ask for a scope whose row opens it to the given list of an Agent key. */
+  const openTo = (list: "itself" | "subAgents") =>
+    PATHS.filter((path) => {
+      const meta = PROCEDURES[path]!._def.meta;
+      return (
+        (meta?.on === "agent" || meta?.on === "across") &&
+        agentKeyWord(meta.needs!, list) !== "never"
+      );
+    });
+  const onAgents = [
+    ...new Set([...openTo("itself"), ...openTo("subAgents")]),
+  ].sort();
+
+  // TEST_SCENARIO: holding every scope an Agent key may hold on its own Agent, it is let through by exactly the procedures that apply on one Agent or across Agents and ask for a scope whose row opens it on the key's own Agent; holding every scope it may hold on sub-agents, by exactly those whose row opens it on sub-agents. Neither passes a procedure on the account. Every scope a list may hold is asked for by one of its procedures.
+  it("is let through, for each of its lists, by the procedures the table opens to that list, and by no other", async () => {
+    expect(onAgents.length).toBeGreaterThan(80);
+    for (const [list, user] of [
+      ["itself", agentKey(AGENT_KEY_SCOPES.itself)],
+      ["subAgents", agentKey([], AGENT_KEY_SCOPES.subAgents)],
+    ] as const) {
+      const open = openTo(list);
+      expect(await letThrough(user), list).toEqual(open);
+      const asked = new Set(open.map((p) => PROCEDURES[p]!._def.meta!.needs!));
+      expect([...AGENT_KEY_SCOPES[list]].sort(), list).toEqual(
+        [...asked].sort(),
+      );
+    }
   });
 
-  // TEST_SCENARIO: holding every scope an Agent key may hold, on itself or on its sub-agents, it is let through by exactly the procedures that apply on one Agent or across Agents and ask for a scope whose row in the table does not say never, and by none on the account. Every scope an Agent key may hold is asked for by one of those procedures.
-  it("is let through by the procedures on an agent that the table opens, and by no other", async () => {
-    expect(onAgents.length).toBeGreaterThan(80);
-    expect(await letThrough(agentKey(AGENT_KEY_SCOPES))).toEqual(onAgents);
-    expect(await letThrough(agentKey([], AGENT_KEY_SCOPES))).toEqual(onAgents);
-    const asked = new Set(
-      onAgents.map((p) => PROCEDURES[p]!._def.meta!.needs!),
+  // TEST_SCENARIO: an Agent key never deletes its own Agent, whatever its list for its own Agent names; it may delete a sub-agent of its Agent when its list for sub-agents holds the scope.
+  it("deletes a sub-agent and never its own agent", async () => {
+    expect(await admits("agents.delete", agentKey(SCOPE_NAMES))).toBe(false);
+    expect(await admits("agents.delete", agentKey([], ["agent:delete"]))).toBe(
+      true,
     );
-    expect([...AGENT_KEY_SCOPES].sort()).toEqual([...asked].sort());
   });
 
   // TEST_SCENARIO: a key whose stored lists name every scope a key can hold, as a key stored before the rule or a changed row would, is let through by the same procedures and no more: the table's row answers, not what the key's lists say.
@@ -220,8 +245,11 @@ describe("an agent key", () => {
   it("only reads with a scope that only reads", async () => {
     for (const path of onAgents) {
       const { type, meta } = PROCEDURES[path]!._def;
-      if (SCOPES[meta!.needs!].agentKey === "reads")
-        expect(type, path).toBe("query");
+      const words = [
+        agentKeyWord(meta!.needs!, "itself"),
+        agentKeyWord(meta!.needs!, "subAgents"),
+      ];
+      if (!words.includes("changes")) expect(type, path).toBe("query");
     }
     const changing = t.router({
       change: actsOnAgent({
@@ -263,13 +291,20 @@ describe("an agent key", () => {
     }
   });
 
-  // TEST_SCENARIO: these are all the changes a call made with an Agent key can make, whatever the key holds. Each deletes an Agent or makes it work on a schedule: none gives any Agent something to reach. A new procedure that changes something and lets an Agent key through fails here until it is named.
+  // TEST_SCENARIO: these are all the changes a call made with an Agent key can make, whatever the key holds. Each deletes a sub-agent, makes an Agent work on a schedule, makes, changes, shares or deletes its own Agent's artifacts, installs and removes its own Agent's skills, or keeps its own Agent's Environments awake, changes when they expire and deletes them, as the Agent's own artifact, skill and Environment tools do: none gives any Agent something to reach. A new procedure that changes something and lets an Agent key through fails here until it is named.
   it("changes only what this list names", async () => {
     const all = await letThrough(agentKey(SCOPE_NAMES, SCOPE_NAMES));
     expect(
       all.filter((path) => PROCEDURES[path]!._def.type !== "query"),
     ).toEqual([
       "agents.delete",
+      "artifactLibrary.create",
+      "artifactLibrary.delete",
+      "artifactLibrary.setSharing",
+      "artifactLibrary.update",
+      "environments.delete",
+      "environments.extend",
+      "environments.setAwake",
       "schedules.clearSessionChoices",
       "schedules.createCron",
       "schedules.createOnce",
@@ -281,6 +316,13 @@ describe("an agent key", () => {
       "schedules.updateCron",
       "schedules.updateOnce",
       "schedules.updateRRule",
+      "skills.applyBatch",
+      "skills.createLocal",
+      "skills.deleteLocal",
+      "skills.install",
+      "skills.sets.applyToAgent",
+      "skills.sources.setHidden",
+      "skills.uninstall",
     ]);
   });
 

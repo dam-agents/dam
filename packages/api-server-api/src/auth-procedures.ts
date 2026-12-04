@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { AGENT_KEY_NOT_HERE, procedureAnAgentKeyMayCall, t } from "./trpc.js";
 import type { ApiContext } from "./context.js";
 import type { AgentTarget } from "./modules/agents/permissions.js";
-import { holds, SCOPES, type Scope } from "./scopes.js";
+import { agentKeyHolds, holds, SCOPES, type Scope } from "./scopes.js";
 
 const SIGNED_IN_ONLY = "This needs a person signed in, not an API key.";
 const OPERATOR_ONLY = "This needs the platform operator role.";
@@ -20,11 +20,12 @@ export type ScopeOn = "agent" | "across" | "account";
  * never a key's, and one kept for an operator is a signed-in operator's
  * alone. A person holds every other scope. An owner key holds its scopes.
  *
- * An Agent key is answered by the scope's own row in the table, whatever the
- * key's lists name: never on the account, never for a scope whose row says
- * `never`, and for a scope that only reads, by a query alone. Past those, it
- * holds the scope when one of its two lists does. Which Agent the call is for
- * is checked after this.
+ * An Agent key is asked here whether it could ever make the call: never on
+ * the account, and on an Agent only when one of its two lists answers through
+ * `agentKeyHolds`, where the table's word for that list comes first. Which
+ * Agent the call names, and so which one list answers, is asked once the
+ * input is read (`createActOnAgent`, `createAcrossAgents`), through the same
+ * function. Asking here first refuses a caller before its input is read.
  */
 function lacks(
   user: Caller,
@@ -32,7 +33,7 @@ function lacks(
   on: ScopeOn,
   call: "query" | "mutation" | "subscription",
 ): string | null {
-  const { heldBy, agentKey } = SCOPES[needs];
+  const { heldBy } = SCOPES[needs];
   const holder = user.holder;
   if (holder.kind === "person")
     return heldBy === "operator" && user.isOperator !== true
@@ -45,11 +46,13 @@ function lacks(
       ? null
       : `This key does not hold ${needs}.`;
   if (on === "account") return AGENT_KEY_NOT_HERE;
-  if (agentKey === "never") return `An agent's key never holds ${needs}.`;
-  if (agentKey === "reads" && call !== "query")
-    return `An agent's key only reads with ${needs}.`;
-  return holds(holder.itself, needs) || holds(holder.subAgents, needs)
-    ? null
+  if (
+    agentKeyHolds(holder.itself, "itself", needs, call) ||
+    agentKeyHolds(holder.subAgents, "subAgents", needs, call)
+  )
+    return null;
+  return SCOPES[needs].agentKey === "never"
+    ? `An agent's key never holds ${needs}.`
     : `This agent's key does not hold ${needs}.`;
 }
 
@@ -109,7 +112,7 @@ export function actsOnAgent<TSchema extends z.ZodType>(rule: {
             code: "FORBIDDEN",
             message: AGENT_KEY_NOT_HERE,
           });
-        const narrowed = await ctx.acrossAgents(rule.needs);
+        const narrowed = await ctx.acrossAgents(rule.needs, type);
         return narrowed === ctx ? next() : next({ ctx: narrowed });
       }
       const acting = await ctx.actOnAgent(target, rule.needs, {
@@ -135,8 +138,8 @@ export function acrossAgents(rule: { needs: Scope }) {
   return procedureAnAgentKeyMayCall
     .use(mayAsk(rule.needs, "across"))
     .meta({ needs: rule.needs, on: "across" })
-    .use(async ({ ctx, next }) => {
-      const narrowed = await ctx.acrossAgents(rule.needs);
+    .use(async ({ ctx, type, next }) => {
+      const narrowed = await ctx.acrossAgents(rule.needs, type);
       return narrowed === ctx ? next() : next({ ctx: narrowed });
     });
 }

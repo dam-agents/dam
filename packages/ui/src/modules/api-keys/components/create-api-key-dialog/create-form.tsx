@@ -38,10 +38,14 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
   const subAgents = useToggleSet<Scope>();
   const createApiKey = useCreateApiKey();
 
-  const allowed = reach === "agent" ? AGENT_KEY_SCOPES : KEY_SCOPES;
-  const scopes = held(itself.selected, allowed);
+  const scopes = held(
+    itself.selected,
+    reach === "agent" ? AGENT_KEY_SCOPES.itself : KEY_SCOPES,
+  );
   const subAgentScopes =
-    reach === "agent" ? held(subAgents.selected, allowed) : [];
+    reach === "agent"
+      ? held(subAgents.selected, AGENT_KEY_SCOPES.subAgents)
+      : [];
   const holdsSomething = scopes.length + subAgentScopes.length > 0;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -143,19 +147,20 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
           </p>
           <Callout>
             <ScopeGrid
-              scopes={allowed}
               columns={
                 reach === "agent"
                   ? [
                       {
                         key: "itself",
                         label: "This agent",
+                        scopes: AGENT_KEY_SCOPES.itself,
                         held: itself.selected,
                         onToggle: itself.toggle,
                       },
                       {
                         key: "sub-agents",
                         label: "Its sub-agents",
+                        scopes: AGENT_KEY_SCOPES.subAgents,
                         held: subAgents.selected,
                         onToggle: subAgents.toggle,
                       },
@@ -164,6 +169,7 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
                       {
                         key: "owner",
                         label: "Holds",
+                        scopes: KEY_SCOPES,
                         held: itself.selected,
                         onToggle: itself.toggle,
                       },

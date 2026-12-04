@@ -63,13 +63,20 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
             code: "BAD_REQUEST",
             message: `Agent ${agentId} does not exist or is not owned by you.`,
           });
-        const outside = [...input.scopes, ...(input.subAgentScopes ?? [])].find(
-          (s) => !AGENT_KEY_SCOPES.includes(s),
-        );
+        const outside = (
+          [
+            ["itself", input.scopes, "on its agent"],
+            ["subAgents", input.subAgentScopes ?? [], "on sub-agents"],
+          ] as const
+        ).flatMap(([list, scopes, where]) =>
+          scopes
+            .filter((s) => !AGENT_KEY_SCOPES[list].includes(s))
+            .map((s) => `${s} ${where}`),
+        )[0];
         if (outside !== undefined)
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: `An agent's key cannot hold ${outside}: it applies on the account, not on an agent.`,
+            message: `An agent's key cannot hold ${outside}.`,
           });
       }
 

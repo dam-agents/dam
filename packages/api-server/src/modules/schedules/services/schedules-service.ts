@@ -207,8 +207,8 @@ export function createSchedulesService(deps: {
   runner: SchedulerRunner;
   owner: string;
   agentBinding: readonly string[] | "*";
-  /* UNIT_BOUNDARY_DESCRIPTION: who makes a schedule when the caller names no one: an Agent when the caller is one, as a call with an Agent's own key is, so its one-time tasks count against the limits on what an Agent schedules for itself. The security log names the same kind of actor for every change the caller makes to a schedule. */
-  creator?: ScheduleCreator;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose key makes the call, or nothing for a person or an owner key. A schedule it makes is one an Agent made, so its one-time tasks count against the limits on what an Agent schedules for itself, and the security log names an Agent for every change the call makes to a schedule. */
+  actingAgent?: string;
   agentExists?: (agentId: string) => Promise<boolean>;
   agentOnceLimits?: AgentOnceLimits;
   validateSessionChoices?: (
@@ -365,7 +365,7 @@ export function createSchedulesService(deps: {
 
     async createCron(
       input: ScheduleCreateCronInput,
-      createdBy: ScheduleCreator = deps.creator ?? "user",
+      createdBy: ScheduleCreator = deps.actingAgent ? "agent" : "user",
     ) {
       ensureReached(input.agentId);
       asBadRequest(() => validateCron(input.cron));
@@ -420,7 +420,7 @@ export function createSchedulesService(deps: {
 
     async createRRule(
       input: ScheduleCreateRRuleInput,
-      createdBy: ScheduleCreator = deps.creator ?? "user",
+      createdBy: ScheduleCreator = deps.actingAgent ? "agent" : "user",
     ) {
       ensureReached(input.agentId);
       asBadRequest(() => validateTimezone(input.timezone));
@@ -481,7 +481,7 @@ export function createSchedulesService(deps: {
 
     async createOnce(
       input: ScheduleCreateOnceInput,
-      createdBy: ScheduleCreator = deps.creator ?? "user",
+      createdBy: ScheduleCreator = deps.actingAgent ? "agent" : "user",
       origin?: ScheduleOnceOrigin,
     ) {
       ensureReached(input.agentId);
@@ -709,7 +709,7 @@ export function createSchedulesService(deps: {
       securityLog("info", "schedule.delete", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: deps.creator === "agent" ? "agent" : "user",
+        actorKind: deps.actingAgent ? "agent" : "user",
         agentId: current.agentId,
         target: id,
         result: "success",
@@ -740,7 +740,7 @@ export function createSchedulesService(deps: {
       securityLog("info", "schedule.toggle", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: deps.creator === "agent" ? "agent" : "user",
+        actorKind: deps.actingAgent ? "agent" : "user",
         agentId: next.agentId,
         target: id,
         result: "success",
@@ -778,7 +778,7 @@ export function createSchedulesService(deps: {
       securityLog("info", "schedule.clear_session_choices", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: deps.creator === "agent" ? "agent" : "user",
+        actorKind: deps.actingAgent ? "agent" : "user",
         agentId: next.agentId,
         target: id,
         result: "success",
@@ -813,7 +813,7 @@ export function createSchedulesService(deps: {
       securityLog("info", "schedule.run-now", {
         category: "privileged",
         actor: deps.owner,
-        actorKind: deps.creator === "agent" ? "agent" : "user",
+        actorKind: deps.actingAgent ? "agent" : "user",
         agentId: sched.agentId,
         target: id,
         result: "success",

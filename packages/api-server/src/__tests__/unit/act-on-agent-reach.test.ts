@@ -31,6 +31,7 @@ const resolveTarget = createAgentTargetResolver({
       id === "env-other" ? { owningAgentId: "agent-z" } : null,
   },
   approvals: { getPending: async () => null },
+  artifacts: { getById: async () => null },
 });
 
 const agentKey: UserIdentity = {
@@ -39,7 +40,7 @@ const agentKey: UserIdentity = {
   holder: {
     kind: "agentKey",
     agentId: "agent-a",
-    itself: AGENT_KEY_SCOPES,
+    itself: AGENT_KEY_SCOPES.itself,
     subAgents: [],
   },
   agentIds: ["agent-a"],
@@ -49,7 +50,7 @@ const agentKey: UserIdentity = {
 const ownerKey: UserIdentity = {
   sub: "owner-1",
   preferredUsername: "owner-1",
-  holder: { kind: "ownerKey", scopes: AGENT_KEY_SCOPES },
+  holder: { kind: "ownerKey", scopes: AGENT_KEY_SCOPES.itself },
   agentIds: "*",
   keyId: "key-2",
 };
@@ -113,7 +114,10 @@ describe("an agent key, on a procedure that acts on one agent", () => {
     ["agents.get", { id: "agent-z" }],
     ["egressRules.listForAgent", { agentId: "agent-z" }],
     ["schedules.list", { agentId: "agent-z" }],
-    ["agents.delete", { id: "agent-z" }],
+    [
+      "artifactLibrary.create",
+      { title: "t", content: "c", agentId: "agent-z" },
+    ],
     ["kbShares.status", { agentId: "agent-z" }],
     ["metrics.overview", { agentId: "agent-z" }],
     ["skills.state", { agentId: "agent-z" }],

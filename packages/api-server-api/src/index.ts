@@ -238,6 +238,8 @@ export {
 export { EDITOR_PERMISSION_FOR } from "./modules/agents/editor-permission-for.js";
 export {
   AGENT_KEY_SCOPES,
+  agentKeyHolds,
+  agentKeyWord,
   holds,
   isScope,
   KEY_SCOPES,
