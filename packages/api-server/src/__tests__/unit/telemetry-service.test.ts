@@ -895,7 +895,7 @@ describe("turns a harness did not record", () => {
     });
     const service = createTelemetryService({
       reader,
-      listOwnedAgents: async () => owned,
+      ...scopeOf(owned),
     });
 
     const result = await service.turns(TURNS_QUERY);
@@ -948,7 +948,7 @@ describe("turns a harness did not record", () => {
     });
     const service = createTelemetryService({
       reader,
-      listOwnedAgents: async () => owned,
+      ...scopeOf(owned),
     });
 
     const result = await service.turns(TURNS_QUERY);
@@ -986,7 +986,7 @@ describe("turns a harness did not record", () => {
     });
     const service = createTelemetryService({
       reader,
-      listOwnedAgents: async () => owned,
+      ...scopeOf(owned),
     });
 
     const result = await service.turns(TURNS_QUERY);
@@ -1029,7 +1029,7 @@ describe("turns a harness did not record", () => {
     });
     const service = createTelemetryService({
       reader,
-      listOwnedAgents: async () => owned,
+      ...scopeOf(owned),
     });
 
     const result = await service.turns(TURNS_QUERY);
