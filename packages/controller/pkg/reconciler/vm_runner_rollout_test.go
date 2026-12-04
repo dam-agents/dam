@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -427,6 +428,92 @@ func TestARunnerThatCannotBeAskedKeepsTheIdleWait(t *testing.T) {
 	events := eventsOn(t, r, r.runnerName("owner-a"))
 	require.Len(t, events, 1, "the wait is what holds it, and it says so once")
 	assert.Equal(t, reasonRollHeldForIdle, events[0].Reason)
+}
+
+// TEST_SCENARIO: a runner that cannot list its machines is not a runner with no machine. The roll waits the way it waits for a busy agent, recording the wait on the Deployment, and past `rollout.idleWait` it rolls with the machines it could not see.
+func TestARollWhoseMachinesCannotBeListedWaitsForTheIdleWait(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	changeRunnerPod(r)
+	nodes["owner-a"].failMachineList(true)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "nothing is known about the machines, so the pod did not roll")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy], "the roll waits as it does for a busy agent")
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt], "the roll did not start")
+	events := eventsOn(t, r, r.runnerName("owner-a"))
+	require.Len(t, events, 1)
+	assert.Equal(t, reasonRollHeldForIdle, events[0].Reason)
+
+	backdateRunnerAnnotation(t, r, "owner-a", annRunnerBusy, defaultRunnerIdleWait+time.Minute)
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV2, runnerImageOf(t, r, "owner-a"), "past the idle wait the roll proceeds")
+	assert.NotContains(t, runnerAnnotations(t, r, "owner-a"), annRunnerBusy)
+}
+
+// TEST_SCENARIO: a runner whose list answered but whose read of one machine failed listed what it holds. The machines it did read are probed, and the roll waits for the ones it could not read as it waits for a busy agent.
+func TestAPartialInventoryProbesWhatItReadAndWaitsForTheRest(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	for _, id := range []string{"read", "unread"} {
+		nodes["owner-a"].specs[id] = vmrunner.MachineSpec{Running: true}
+		nodes["owner-a"].set(id, vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
+	}
+	var mu sync.Mutex
+	probed := map[string]bool{}
+	r.busyProbe = func(_ context.Context, id string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		probed[id] = true
+		return false
+	}
+	changeRunnerPod(r)
+	nodes["owner-a"].failStatusOf("unread", true)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	mu.Lock()
+	assert.True(t, probed["read"], "the machine it read was probed")
+	assert.False(t, probed["unread"])
+	mu.Unlock()
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "a machine it could not read may be busy, so the roll waits")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy])
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt])
+	events := eventsOn(t, r, r.runnerName("owner-a"))
+	require.Len(t, events, 1)
+	assert.Contains(t, events[0].Message, "can be read")
+}
+
+// TEST_SCENARIO: a status read the runner answered headers for and never finished is not a machine that is not ready. The roll waits as it does for a busy agent rather than rebooting on a zero status.
+func TestATruncatedStatusAnswerHoldsTheRoll(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
+	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
+	changeRunnerPod(r)
+	nodes["owner-a"].truncateStatusReads(true)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "an answer that never finished is not a machine that is not ready")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy], "the roll waits as it does for a busy agent")
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt])
+}
+
+// TEST_SCENARIO: the runner answers a live machine's state as unknown when it cannot read it, with ready false. That machine may be busy, so the roll waits as it does for a machine it could not read rather than rolling at once.
+func TestAMachineOfUnknownStateHoldsTheRoll(t *testing.T) {
+	ctx := context.Background()
+	r, nodes := setupRolloutReconciler(t, "owner-a")
+	nodes["owner-a"].specs["live"] = vmrunner.MachineSpec{Running: true}
+	nodes["owner-a"].set("live", vmrunner.MachineStatus{State: vmrunner.StateUnknown})
+	changeRunnerPod(r)
+
+	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
+	assert.Equal(t, runnerV1, runnerImageOf(t, r, "owner-a"), "a machine whose state the runner cannot read may be busy")
+	dep := runnerDeploymentOf(t, r, "owner-a")
+	assert.NotEmpty(t, dep.Annotations[annRunnerBusy], "the roll waits as it does for a machine it could not read")
+	assert.Empty(t, dep.Annotations[annRunnerRolledAt])
 }
 
 // TEST_SCENARIO: a roll that says it passes the idle wait says so once it wrote the Deployment. A write that fails leaves the roll for the next pass, and the next pass is the one that announces it.
