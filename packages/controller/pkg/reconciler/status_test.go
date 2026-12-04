@@ -87,7 +87,7 @@ func TestSetBackoffExceeded_StampsTerminalCondition(t *testing.T) {
 	dyn := newFakeDynamic(u)
 	r := NewAgentReconciler(nil, dyn, &config.Config{Namespace: "test-agents"})
 
-	r.SetBackoffExceeded(context.Background(), "my-agent", 16,
+	r.SetBackoffExceeded(context.Background(), "my-agent",
 		fmt.Errorf("gateway Service ClusterIP not yet assigned"))
 
 	got, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
@@ -98,7 +98,15 @@ func TestSetBackoffExceeded_StampsTerminalCondition(t *testing.T) {
 	assert.Equal(t, apiv1.ConditionReconciled, c["type"])
 	assert.Equal(t, string(metav1.ConditionFalse), c["status"])
 	assert.Equal(t, "BackoffLimitExceeded", c["reason"])
-	assert.Contains(t, c["message"], "failed 16 times")
+	assert.Contains(t, c["message"], "gateway Service ClusterIP not yet assigned")
+
+	r.SetBackoffExceeded(context.Background(), "my-agent",
+		fmt.Errorf("gateway Service ClusterIP not yet assigned"))
+	again, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
+	require.NoError(t, err)
+	conds, _, _ = unstructured.NestedSlice(again.Object, "status", "conditions")
+	require.Len(t, conds, 1)
+	assert.Equal(t, c["message"], conds[0].(map[string]interface{})["message"], "a retry that fails the same way must not change the status, or its watch event requeues the Agent around the backoff")
 }
 
 func TestSetError_DoesNotDowngradeBackoffExceeded(t *testing.T) {
@@ -109,7 +117,7 @@ func TestSetError_DoesNotDowngradeBackoffExceeded(t *testing.T) {
 	dyn := newFakeDynamic(u)
 	r := NewAgentReconciler(nil, dyn, &config.Config{Namespace: "test-agents"})
 
-	r.SetBackoffExceeded(context.Background(), "my-agent", 16, fmt.Errorf("boom"))
+	r.SetBackoffExceeded(context.Background(), "my-agent", fmt.Errorf("boom"))
 	_ = r.setError(context.Background(), "my-agent", "still failing")
 
 	got, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
