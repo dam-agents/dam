@@ -7,6 +7,8 @@ import type {
   TokenSpendByModel,
   TokenSpendByProvider,
 } from "api-server-api";
+
+import { clampToDateTime64 } from "../../../core/clickhouse-time-bound.js";
 import type {
   MetricsReader,
   MetricsWindow,
@@ -67,10 +69,10 @@ const timeBounds = (w: MetricsWindow): string[] => [
     : ["Timestamp >= now() - toIntervalHour({hours:UInt32})"]),
   ...(w.fromIso === undefined
     ? []
-    : ["Timestamp >= parseDateTimeBestEffort({fromIso:String})"]),
+    : ["Timestamp >= parseDateTime64BestEffort({fromIso:String}, 9)"]),
   ...(w.toIso === undefined
     ? []
-    : ["Timestamp < parseDateTimeBestEffort({toIso:String})"]),
+    : ["Timestamp < parseDateTime64BestEffort({toIso:String}, 9)"]),
 ];
 
 const ownedCallRows = (w: MetricsWindow, gate: string): string =>
@@ -131,8 +133,8 @@ export const ownedAgentSpans = (w: MetricsWindow): string => {
 const windowParams = (agentIds: readonly string[], w: MetricsWindow) => ({
   agentIds,
   ...(w.hours === undefined ? {} : { hours: w.hours }),
-  ...(w.fromIso === undefined ? {} : { fromIso: w.fromIso }),
-  ...(w.toIso === undefined ? {} : { toIso: w.toIso }),
+  ...(w.fromIso === undefined ? {} : { fromIso: clampToDateTime64(w.fromIso) }),
+  ...(w.toIso === undefined ? {} : { toIso: clampToDateTime64(w.toIso) }),
   ...(w.sessionId === undefined ? {} : { sessionId: w.sessionId }),
 });
 

@@ -1,11 +1,10 @@
 # Persistence
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
-DAM keeps its state in three durable places: Postgres, an object store, and each Agent's Machine Disk.
-The platform owns Postgres and the object store, and the agent holds no credential for either.
-The agent's only durable surface is its Machine Disk.
-A Redis beside them holds coordination state that the platform can afford to lose.
+DAM keeps its state in three durable places: Postgres, an object store, and each Agent's Machine Disk, the agent's only durable surface.
+The platform owns Postgres and the object store; the agent holds no credential for either.
+A Redis beside them holds coordination state the platform can afford to lose.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/persistence-substrates.dark.svg">
@@ -41,8 +40,7 @@ What Postgres holds, by the page that owns it:
 - delegation records, child inheritance and child egress grants: [invocations](invocations.md);
 - the spend ledger, limits, Spend Ceilings and model prices: [spend-limits](spend-limits.md).
 
-A Slack bot token is not stored in Postgres.
-It lives in a platform-owned Kubernetes Secret that only the api-server reads.
+A Slack bot token lives in a platform-owned Kubernetes Secret only the api-server reads, not in Postgres.
 
 ### The Agent Store
 
@@ -53,8 +51,7 @@ The **Agent Store** is the `control` schema: the platform's record of the fleet,
 - **Observation** tables hold what the controller sees: conditions, machine restarts and out-of-memory kills.
 - A **UserBudget** row per owner overrides the install's default pool ([budgets](budgets.md)).
 
-The split between writers is per table and column.
-The api-server writes definitions, signals and budgets.
+The split between writers is per table and column: the api-server writes definitions, signals and budgets.
 The controller writes its observation tables and a few bookkeeping columns, such as the reclaim mark, and nothing else.
 A change feed tells both components of every write that matters, and they keep their view of the fleet from it.
 A component that has not heard from the feed lately makes no hibernation, reclaim or collection decision.
@@ -78,9 +75,8 @@ For the same reason, schedules live in Postgres and templates are read-only Conf
 
 ### The object store
 
-The object store holds bulk binary data whose size, not queryability, is the point.
-It holds artifact-library content ([artifact-library](artifact-library.md)), published knowledge-base snapshots ([knowledge-bases](knowledge-bases.md)) and a script sub-agent's output ([invocations](invocations.md)).
-Postgres holds the reference to each blob, and the store holds no queryable state.
+The object store holds bulk binary data whose size, not queryability, is the point: artifact-library content ([artifact-library](artifact-library.md)), published knowledge-base snapshots ([knowledge-bases](knowledge-bases.md)) and a script sub-agent's output ([invocations](invocations.md)).
+Postgres holds each blob's reference, and the store holds no queryable state.
 
 The store is any S3-compatible endpoint.
 The chart bundles a single-node SeaweedFS so a dev cluster needs no external account, and a production install points at its own store.
@@ -90,15 +86,16 @@ An agent uses that link through its gateway, and a browser downloads with it dir
 The link is the authorization, so the gateway forwards a store request without asking a person.
 
 The api-server creates its bucket in the background, so it starts while the store is down.
-Until the store answers, only the features that store files fail, and they recover with no restart.
+Only the features that store files fail until it answers; they recover with no restart.
 
 ### Redis
 
 The api-server does not start without Redis: a bundled single replica, or an external one.
 Redis holds coordination and short-lived state: job queues, presence, sign-in hand-offs, pending connection secret requests, and the sign-ins and render grants of [restricted artifacts](artifact-library.md).
-It also caches the spend day totals.
+It also caches spend day totals.
 Losing it signs restricted viewers out and interrupts pending sign-ins.
 No durable record is lost, and the periodic jobs register themselves again.
+An occurrence is skipped while the previous run holds its Redis lock, which can be lost before the run ends.
 
 ### The Machine Disk
 

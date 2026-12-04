@@ -83,8 +83,8 @@ The panel uses two connections, as the picture shows.
    The api-server relays it to agent-runtime, which hands it to Selkies on the machine's loopback.
 
 Both halves refuse an Agent that does not require named connections.
-The user may open any web address, so with ambient injection they would be browsing as the Agent's accounts.
-With named connections only, browser traffic that names no connection carries none of the Agent's credentials ([connections](connections.md#addressing-a-connection)).
+The user may open any web address, so the panel is offered only where the Agent's guest names its Connections ([connections](connections.md#addressing-a-connection)).
+Browser traffic that names no connection carries none of the Agent's credentials, on every Agent.
 
 ### The Agent opens a page
 

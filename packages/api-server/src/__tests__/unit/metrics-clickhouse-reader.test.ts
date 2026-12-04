@@ -5,15 +5,24 @@ import { createClickhouseReader } from "../../modules/metrics/infrastructure/cli
 function fakeClient(returnRows: Record<string, unknown>[]): {
   client: ClickHouseClient;
   queries: string[];
+  params: Record<string, unknown>[];
 } {
   const queries: string[] = [];
+  const params: Record<string, unknown>[] = [];
   const client = {
-    query: async ({ query }: { query: string }) => {
+    query: async ({
+      query,
+      query_params,
+    }: {
+      query: string;
+      query_params: Record<string, unknown>;
+    }) => {
       queries.push(query);
+      params.push(query_params);
       return { json: async () => returnRows };
     },
   } as unknown as ClickHouseClient;
-  return { client, queries };
+  return { client, queries, params };
 }
 
 describe("runtimeBySession folds sessions under their trace root", () => {
@@ -52,6 +61,19 @@ describe("runtimeBySession folds sessions under their trace root", () => {
     const sql = queries[0];
     const [traceRootCte] = sql.split("session_root AS");
     expect(traceRootCte).not.toContain("{sessionId:String}");
+  });
+});
+
+describe("a bound the store's column cannot hold", () => {
+  // TEST_SCENARIO: the API accepts any ISO datetime, and a year-9999 bound is past the column's end, where the store's parse refuses the query instead of answering it. The bound is bound to the query inside the column's range, and as an upper bound that admits every record.
+  it("binds a year-9999 upper bound inside the column's range", async () => {
+    const { client, params } = fakeClient([]);
+    await createClickhouseReader(client).runtimeBySession(["a-1"], {
+      fromIso: "2026-01-01T00:00:00Z",
+      toIso: "9999-12-31T00:00:00Z",
+    });
+    expect(params[0].fromIso).toBe("2026-01-01T00:00:00Z");
+    expect(params[0].toIso).toBe("2262-04-10T00:00:00.000Z");
   });
 });
 

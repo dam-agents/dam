@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { AGENT_SCOPES } from "api-server-api";
 
 import { securityLog } from "../../core/security-log.js";
 import type { ArtifactService } from "../artifacts/services/artifact-service.js";
@@ -34,6 +35,19 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
 
   routes.post("/upload", async (c) => {
     const user = c.get("user");
+    if (!user.scopes.includes("agents:manage"))
+      return c.json(
+        { error: "forbidden", message: "Requires agents:manage" },
+        403,
+      );
+    if (user.agentIds !== "*")
+      return c.json(
+        {
+          error: "forbidden",
+          message: "Requires a key that is not bound to specific agents",
+        },
+        403,
+      );
     const fileName = c.req.query("filename");
     if (!fileName) return c.json({ error: "filename query is required" }, 400);
 
@@ -65,6 +79,14 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
 
   routes.get("/:id/download", async (c) => {
     const user = c.get("user");
+    if (!AGENT_SCOPES.some((scope) => user.scopes.includes(scope)))
+      return c.json(
+        {
+          error: "forbidden",
+          message: `Requires one of: ${AGENT_SCOPES.join(", ")}`,
+        },
+        403,
+      );
     const id = c.req.param("id");
 
     const audit = (

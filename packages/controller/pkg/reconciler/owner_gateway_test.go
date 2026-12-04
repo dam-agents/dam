@@ -911,6 +911,55 @@ func TestOwnerGateway_ACrashLoopingPodIsEachAgentsGatewayFailure(t *testing.T) {
 	assert.NotEmpty(t, reason)
 }
 
+// TEST_SCENARIO: the owner gateway keeps no old ReplicaSets. A template change is the only thing that makes one, so the default history would hold ten of every template an owner's gateway ever had, and nothing reads them back.
+func TestOwnerGateway_KeepsNoOldReplicaSets(t *testing.T) {
+	dep := buildOwnerGatewayDeployment(testOwner, testConfig, nil)
+	require.NotNil(t, dep.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *dep.Spec.RevisionHistoryLimit)
+}
+
+// TEST_SCENARIO: an owner gateway written before the controller rendered the limit keeps the API server's default of ten, and the pass that reaches it may be the one that ends a roll. It takes the field and clears the settled roll in the same write: the pod template and the hash the roll compares stay as they were, so no pod restarts and no owner waits for a place.
+func TestOwnerGateway_AnOlderGatewayTakesTheRevisionHistoryLimitWithoutARoll(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupReconciler(t, agentCR())
+	r.config.VM = config.VMConfig{Gateway: config.VMGateway{PerOwner: true}}
+	name := ownerGatewayName("platform", "owner-a")
+	deps := r.client.AppsV1().Deployments(r.config.Namespace)
+
+	// TEST_SCENARIO: the stored gateway is the one an older release wrote: the API server's default history, the hash of its own template and strategy, and the marker of a roll that has just finished.
+	old := buildOwnerGatewayDeployment("owner-a", r.config, nil)
+	ten := int32(10)
+	old.Spec.RevisionHistoryLimit = &ten
+	old.Annotations = map[string]string{
+		annStatefulSetTemplate: templateHash(old.Spec.Template, old.Spec.Strategy),
+		annRunnerRolledAt:      time.Now().UTC().Format(time.RFC3339),
+	}
+	stored, err := deps.Create(ctx, old, metav1.CreateOptions{})
+	require.NoError(t, err)
+	stored.Status = appsv1.DeploymentStatus{ObservedGeneration: stored.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1}
+	stored, err = deps.UpdateStatus(ctx, stored, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	cs := r.client.(*fake.Clientset)
+	cs.ClearActions()
+
+	require.NoError(t, r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment("owner-a", r.config, nil)))
+
+	after, err := deps.Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, after.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *after.Spec.RevisionHistoryLimit)
+	assert.Equal(t, stored.Spec.Template, after.Spec.Template)
+	assert.Equal(t, stored.Annotations[annStatefulSetTemplate], after.Annotations[annStatefulSetTemplate])
+	assert.NotContains(t, after.Annotations, annRunnerRolledAt, "the settled roll is cleared")
+	writes := 0
+	for _, a := range cs.Actions() {
+		if a.GetVerb() == "update" && a.GetResource().Resource == "deployments" {
+			writes++
+		}
+	}
+	assert.Equal(t, 1, writes, "the limit and the settled roll land in one write")
+}
+
 // TEST_SCENARIO: Envoy exits at once on SIGTERM, so a roll would cut every stream the old pod holds. The old pod sleeps before it is signalled, inside its grace, so streams shorter than the sleep finish on it while the new pod takes new connections.
 func TestOwnerGateway_OldPodServesItsStreamsBeforeItStops(t *testing.T) {
 	dep := buildOwnerGatewayDeployment(testOwner, testConfig, nil)

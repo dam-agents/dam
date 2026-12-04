@@ -455,6 +455,7 @@ export {
   starterKitApplyToAgentInputSchema,
   starterKitCatalogEntrySchema,
   starterKitCatalogSchema,
+  starterKitEgressRuleSchema,
   starterKitScheduleOverrideSchema,
   starterKitSchema,
   seedStampSchema,
@@ -1057,6 +1058,7 @@ export {
   PLATFORM_ENVIRONMENTS_SOURCE,
   CHILD_DRIVER_SOURCE,
   isWildcardEgressRule,
+  wildcardHostNarrowingError,
   wildcardHostReach,
   CHILD_INHERITED_SOURCE,
 } from "./modules/egress-rules/types.js";

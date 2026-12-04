@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
   PLATFORM_ENVIRONMENTS_SOURCE,
+  wildcardHostNarrowingError,
   type PlatformRuleState,
   type ChildEgressState,
   type EgressPreset,
@@ -205,6 +206,13 @@ export function createEgressRulesService(
       const method = input.method ?? rule.method;
       const pathPattern = input.pathPattern ?? rule.pathPattern;
       const verdict = input.verdict ?? rule.verdict;
+      const narrowing = wildcardHostNarrowingError({
+        host: rule.host,
+        method,
+        pathPattern,
+      });
+      if (narrowing)
+        throw new TRPCError({ code: "BAD_REQUEST", message: narrowing });
       const updated = await deps.repo.updateTakeOwnership({
         id: input.id,
         method,

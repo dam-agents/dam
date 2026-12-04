@@ -6,6 +6,7 @@ import type {
 } from "../domain/credential-check.js";
 import { displayLabel, stripControlChars } from "./github-identity.js";
 import { probeKubernetesToken } from "./kubernetes-token-probe.js";
+import { refusedTargetReason } from "./refused-target.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -100,13 +101,18 @@ async function probeGitHubToken(
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: Checks a token with the check its Connection Template names, before it is saved and when the owner asks again. A GitHub token is sent to the user endpoint of its host — api.github.com, `/api/v3` on a GitHub Enterprise Server, `api.` on a GHE.com tenancy: a 200 passes and names the login, the token's expiry and, for a classic token, its scopes; a 401 fails with GitHub's own message, and a 403 that asks for SSO authorization fails with that; any other answer, a timeout or a network error says nothing about the token and leaves it unchecked, with a fixed reason: an error's own text can carry the request, and the reason is stored and shown. A Kubernetes service-account token is checked on its cluster's API server by the Kubernetes token probe.
+// UNIT_BOUNDARY_DESCRIPTION: Checks a token with the check its Connection Template names, before it is saved and when the owner asks again, and only at an address Connection setup may reach, since the token would otherwise go wherever the host names. A GitHub token is sent to the user endpoint of its host — api.github.com, `/api/v3` on a GitHub Enterprise Server, `api.` on a GHE.com tenancy: a 200 passes and names the login, the token's expiry and, for a classic token, its scopes; a 401 fails with GitHub's own message, and a 403 that asks for SSO authorization fails with that; any other answer, a timeout or a network error says nothing about the token and leaves it unchecked, with a fixed reason: an error's own text can carry the request, and the reason is stored and shown. A Kubernetes service-account token is checked on its cluster's API server by the Kubernetes token probe.
 export function createCredentialProbe(
   opts: { timeoutMs?: number } = {},
 ): CredentialProbe {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return {
-    probe(kind, target, value) {
+    async probe(kind, target, value) {
+      const refused = await refusedTargetReason(
+        target.host,
+        AbortSignal.timeout(timeoutMs),
+      );
+      if (refused !== null) return { status: "unchecked", reason: refused };
       return kind === "kubernetes-token"
         ? probeKubernetesToken(target, value, timeoutMs)
         : probeGitHubToken(target.host, value, timeoutMs);
