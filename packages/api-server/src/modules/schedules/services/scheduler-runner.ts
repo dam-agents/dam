@@ -20,6 +20,7 @@ import type { AgentActivityStamp } from "../../agents/index.js";
 import type {
   EventLifecycleTransition,
   RuntimeMutator,
+  TriggerEventState,
 } from "../../runtime-delivery/index.js";
 import type { TtlStore } from "../../../core/ttl-store.js";
 import type { SpendHoldGate, SpendHoldReason } from "../../spend/index.js";
@@ -94,6 +95,11 @@ export interface SchedulerRunnerDeps {
   spendHold?: SpendHoldGate;
   log?: (msg: string) => void;
   now?: () => Date;
+  /* UNIT_BOUNDARY_DESCRIPTION: what became of a one-time fire's committed trigger event, read from runtime delivery, so a result written after the dispatch receipt and lost with the pod is applied by the reconcile pass instead of leaving the fire delivering for good. */
+  triggerEventState?: (
+    agentId: string,
+    scheduleId: string,
+  ) => Promise<TriggerEventState>;
 }
 
 const SPEND_HOLD = {
@@ -159,6 +165,8 @@ export function createSchedulerRunner(
     sched: Schedule,
     spec: ScheduleSpecOnce,
   ): Promise<void> {
+    if (sched.status?.lastResult === OnceResult.Delivering)
+      return settleStalledOnce(sched);
     if (sched.status?.lastRun) return;
     const at = onceFireAt(spec, sched.status, now());
     if (at) {
@@ -180,6 +188,52 @@ export function createSchedulerRunner(
     lastFiredResult: OnceResult.Missed,
     nextRun: null,
   });
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a one-time fire's result is a second write, after the event's dispatch receipt, so a pod that stops between the two leaves the row delivering for good: it is armed again by nothing, pruned by nothing, and counts as an open task against its Agent. The event decides, and the fire is never delivered again. */
+  async function settleStalledOnce(sched: Schedule): Promise<void> {
+    if (!deps.triggerEventState) return;
+    const state = await deps
+      .triggerEventState(sched.agentId, sched.id)
+      .catch((err: Error) => {
+        log(
+          `restore: schedule ${sched.id} trigger state failed: ${err.message}`,
+        );
+        return "pending" as const;
+      });
+    if (state === "pending") return;
+    log(
+      `restore: one-time schedule ${sched.id} was left delivering; its event ${state}`,
+    );
+    await recordDelivery(sched.id, state === "settled" ? "settled" : "expired");
+  }
+
+  async function recordDelivery(
+    scheduleId: string,
+    transition: EventLifecycleTransition,
+  ): Promise<void> {
+    const sched = await deps.repo.getById(scheduleId);
+    if (sched?.spec.type !== "once") return;
+    const outcome = match(transition)
+      .with("settled", () => OnceResult.Success)
+      .with("expired", () => OnceResult.Missed)
+      .exhaustive();
+    const changed = await deps.repo.replaceResult(
+      scheduleId,
+      OnceResult.Delivering,
+      outcome,
+    );
+    if (!changed) {
+      log(
+        `delivery: one-time schedule ${scheduleId} is at ${sched.status?.lastResult ?? "no result"}, not ${OnceResult.Delivering}; ${outcome} dropped`,
+      );
+      return;
+    }
+    await emitChanged(sched.agentId, scheduleId);
+    await emitFired(
+      sched,
+      outcome === OnceResult.Success ? "success" : "failure",
+    );
+  }
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: which harness a fire ran on, keyed by schedule
@@ -746,30 +800,7 @@ export function createSchedulerRunner(
       }
     },
 
-    async recordDelivery(scheduleId, transition): Promise<void> {
-      const sched = await deps.repo.getById(scheduleId);
-      if (sched?.spec.type !== "once") return;
-      const outcome = match(transition)
-        .with("settled", () => OnceResult.Success)
-        .with("expired", () => OnceResult.Missed)
-        .exhaustive();
-      const changed = await deps.repo.replaceResult(
-        scheduleId,
-        OnceResult.Delivering,
-        outcome,
-      );
-      if (!changed) {
-        log(
-          `delivery: one-time schedule ${scheduleId} is at ${sched.status?.lastResult ?? "no result"}, not ${OnceResult.Delivering}; ${outcome} dropped`,
-        );
-        return;
-      }
-      await emitChanged(sched.agentId, scheduleId);
-      await emitFired(
-        sched,
-        outcome === OnceResult.Success ? "success" : "failure",
-      );
-    },
+    recordDelivery,
 
     async recordOnceFailure(scheduleId, reason): Promise<void> {
       const sched = await deps.repo.getById(scheduleId);

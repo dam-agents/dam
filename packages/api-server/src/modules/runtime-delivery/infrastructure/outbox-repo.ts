@@ -65,6 +65,8 @@ export interface EventGiveUp {
   kind: RuntimeEventKind;
 }
 
+export type TriggerEventState = "pending" | "settled" | "expired";
+
 export interface ApplyTransitions {
   newlyFailed: DriverFailure[];
   recovered: string[];
@@ -126,6 +128,10 @@ export interface OutboxRepo {
     tx?: Db | DbTx,
   ): Promise<void>;
   deleteExpiredEvents(): Promise<PendingEventRow[]>;
+  triggerEventState(
+    agentId: string,
+    scheduleId: string,
+  ): Promise<TriggerEventState>;
   deleteForAgent(agentId: string): Promise<void>;
   listAgentIds(): Promise<string[]>;
   insertEvent(
@@ -578,6 +584,29 @@ export function createOutboxRepo(db: Db): OutboxRepo {
           .from(runtimeEvents),
       ]);
       return [...new Set([...outbox, ...events].map((r) => r.agentId))];
+    },
+
+    /* UNIT_BOUNDARY_DESCRIPTION: the trigger a one-time fire committed for a Schedule, which outlives the write of its result: a settled or expired event is what a fire whose result was lost is settled from, so its payload is the only way back to the Schedule it belongs to. */
+    async triggerEventState(agentId, scheduleId): Promise<TriggerEventState> {
+      const rows = (await db
+        .select({
+          dispatched: sql<boolean>`${runtimeEvents.dispatchedAt} is not null`,
+          live: sql<boolean>`${runtimeEvents.expiresAt} > now()`,
+        })
+        .from(runtimeEvents)
+        .where(
+          and(
+            eq(runtimeEvents.agentId, agentId),
+            eq(runtimeEvents.kind, "trigger"),
+            sql`${runtimeEvents.payload}->>'scheduleId' = ${scheduleId}`,
+          ),
+        )
+        .orderBy(desc(runtimeEvents.version))
+        .limit(1)) as { dispatched: boolean; live: boolean }[];
+      const row = rows[0];
+      if (row?.dispatched) return "settled";
+      if (row?.live) return "pending";
+      return "expired";
     },
 
     async deleteExpiredEvents(): Promise<PendingEventRow[]> {

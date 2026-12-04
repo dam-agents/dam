@@ -11,7 +11,10 @@ import type { Schedule } from "api-server-api";
 import { createSchedulerRunner } from "../../modules/schedules/services/scheduler-runner.js";
 import type { SchedulesRepository } from "../../modules/schedules/infrastructure/schedules-repository.js";
 import type { ScheduleQueue } from "../../modules/schedules/infrastructure/schedule-queue.js";
-import type { RuntimeMutator } from "../../modules/runtime-delivery/index.js";
+import type {
+  RuntimeMutator,
+  TriggerEventState,
+} from "../../modules/runtime-delivery/index.js";
 import type {
   FirePair,
   RunBoundary,
@@ -95,6 +98,8 @@ function makeDeps(opts?: {
   onboardingPending?: boolean;
   once?: boolean;
   onceResult?: string;
+  /** UNIT_BOUNDARY_DESCRIPTION: what runtime delivery reports about a delivering one-time fire's event, and the reconcile pass then reads. */
+  triggerEventState?: TriggerEventState;
   enabled?: boolean;
   /** UNIT_BOUNDARY_DESCRIPTION: a schedule as the repository hands it back, for a shape the parameters cannot express. */
   schedule?: Schedule;
@@ -123,6 +128,7 @@ function makeDeps(opts?: {
   const patches: ScheduleStatusPatch[] = [];
   const restored: { previous: string | null; written: string }[] = [];
   const replaced: { expected: string; next: string }[] = [];
+  const asked: string[] = [];
   const wrote: {
     lastFiredAt?: Date;
     lastFiredResult?: string | null;
@@ -197,6 +203,13 @@ function makeDeps(opts?: {
       return true;
     },
     async listAllEnabled() {
+      if (opts?.triggerEventState)
+        return [
+          {
+            ...ONCE_SCHEDULE,
+            status: { lastRun: WAKE_STAMP, lastResult: "delivering" },
+          },
+        ];
       return [makeSchedule(opts?.storedNextRun, opts?.cron)];
     },
   } as unknown as SchedulesRepository;
@@ -253,6 +266,14 @@ function makeDeps(opts?: {
       restored.push(stamp);
     },
     activityStamps: stamps,
+    ...(opts?.triggerEventState
+      ? {
+          triggerEventState: async (agentId: string, scheduleId: string) => {
+            asked.push(`${agentId}/${scheduleId}`);
+            return opts.triggerEventState!;
+          },
+        }
+      : {}),
     ...(opts?.onboardingPending !== undefined
       ? { onboardingPending: async () => opts.onboardingPending === true }
       : {}),
@@ -276,6 +297,7 @@ function makeDeps(opts?: {
     patches,
     restored,
     replaced,
+    asked,
     wrote,
   };
 }
@@ -982,6 +1004,49 @@ describe("scheduler-runner fire", () => {
       { expected: "delivering", next: "success" },
       { expected: "delivering", next: "missed" },
     ]);
+  });
+
+  // TEST_SCENARIO: a one-time fire's result is written after its event's dispatch receipt, in a second write, so a pod that stops between the two leaves the row delivering for good. The reconcile pass reads the event and settles the row it left, and the fire is never delivered again.
+  it("settles a fire left delivering from an event that already settled", async () => {
+    const { runner, replaced, asked, events, enqueued, ensured } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerEventState: "settled",
+    });
+
+    await runner.restoreAll();
+
+    expect(asked).toEqual([`${AGENT_ID}/${SCHEDULE_ID}`]);
+    expect(replaced).toEqual([{ expected: "delivering", next: "success" }]);
+    expect(events).toEqual([]);
+    expect(enqueued).toEqual([]);
+    expect(ensured).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the same lost write, on a fire whose event expired and was swept: the row is missed, not success, and still settles.
+  it("settles a fire left delivering from an event that expired", async () => {
+    const { runner, replaced } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerEventState: "expired",
+    });
+
+    await runner.restoreAll();
+
+    expect(replaced).toEqual([{ expected: "delivering", next: "missed" }]);
+  });
+
+  // TEST_SCENARIO: an Agent asleep through its fire still has the event waiting, so the reconcile pass must leave the row delivering — settling it there would report a task that never ran as done.
+  it("leaves a fire delivering while its event is still waiting", async () => {
+    const { runner, replaced } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerEventState: "pending",
+    });
+
+    await runner.restoreAll();
+
+    expect(replaced).toEqual([]);
   });
 
   // TEST_SCENARIO: a one-time fire settles as success, and its turn then dies — the machine went down mid-run. The failure report arrives after the settle, so it must still replace that success with the reason; and it must leave the fire's own moment alone, since the task fired when it fired, not when its failure was reported.
