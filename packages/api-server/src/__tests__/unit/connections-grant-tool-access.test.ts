@@ -296,11 +296,15 @@ describe("revoking a grant", () => {
   it("keeps the grants while the gateway's reach is not projected", async () => {
     let failProjection = false;
     const published: { agentId: string; stillHeld: boolean }[] = [];
-    const projected: string[][] = [];
+    const projected: { ids: string[]; added: boolean }[] = [];
     let notesId = "";
+    let slackId = "";
     const h = harness({
       fanOutProject: async (_agentId, connectionIds) =>
-        void projected.push(connectionIds),
+        void projected.push({
+          ids: connectionIds,
+          added: h.grants.has(`${slackId}|agent-1`),
+        }),
       fanOutApply: async () => {
         if (failProjection) throw new Error("projection failed");
       },
@@ -314,6 +318,7 @@ describe("revoking a grant", () => {
     const notes = await connectNotes(h);
     const slack = await connectSlack(h);
     notesId = notes.id;
+    slackId = slack.id;
     await h.svc.setAgentConnections("agent-1", [notes.id]);
     await h.svc.setGrantToolAccess({
       agentId: "agent-1",
@@ -330,7 +335,7 @@ describe("revoking a grant", () => {
     expect(h.grants.has(`${notes.id}|agent-1`)).toBe(true);
     expect(h.grantAccess.get(`${notes.id}|agent-1`)).toEqual(ALLOW_ALL);
     expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
-    expect(projected.at(-1)).toEqual([notes.id]);
+    expect(projected.at(-1)).toEqual({ ids: [notes.id], added: true });
 
     failProjection = false;
     await h.svc.setAgentConnections("agent-1", [slack.id]);

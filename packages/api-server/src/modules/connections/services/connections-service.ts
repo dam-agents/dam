@@ -1708,6 +1708,7 @@ export function createConnectionsService(deps: {
           );
         }
         grantedNew = toGrant;
+        const rescoped: typeof current = [];
         for (const held of current) {
           const scope = opts.scopes?.get(held.connectionId);
           const derivedKey = issued.get(held.connectionId);
@@ -1720,6 +1721,7 @@ export function createConnectionsService(deps: {
             scope,
             derivedKey,
           );
+          rescoped.push(held);
         }
         const fanOutInput = {
           agentId,
@@ -1730,16 +1732,24 @@ export function createConnectionsService(deps: {
         try {
           await deps.fanOut.project(fanOutInput);
         } catch (err) {
-          for (const id of toGrant) await deps.repo.revoke(id, agentId);
+          const held = await deps.repo.listByOwner(deps.ownerId);
           await deps.fanOut
             .project({
               ...fanOutInput,
               grantedConnections: current.flatMap((grant) => {
-                const conn = ownedById.get(grant.connectionId);
+                const conn = held.find((c) => c.id === grant.connectionId);
                 return conn ? [conn] : [];
               }),
             })
             .catch(() => {});
+          for (const id of toGrant) await deps.repo.revoke(id, agentId);
+          for (const grant of rescoped)
+            await deps.repo.setGrantScope(
+              grant.connectionId,
+              agentId,
+              grant.scope,
+              grant.derivedKey,
+            );
           throw err;
         }
 
