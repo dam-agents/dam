@@ -185,7 +185,7 @@ Then(
   async ({ world }, agent: string, status: number) => {
     const held = world.held.get(agent);
     expect(held, `${agent} holds no request`).toBeDefined();
-    expect(await held!.results[0]).toBe(status);
+    expect((await held!.results[0])?.status).toBe(status);
   },
 );
 
@@ -194,7 +194,22 @@ Then(
   async ({ world }, agent: string, status: number) => {
     const held = world.held.get(agent);
     expect(held, `${agent} holds no request`).toBeDefined();
-    expect(await Promise.all(held!.results)).toEqual([status, status]);
+    const results = await Promise.all(held!.results);
+    expect(results.map((r) => r.status)).toEqual([status, status]);
+  },
+);
+
+Then(
+  "one request of {string} gets status {int} and the other is refused with status {int} saying its answer was already used",
+  async ({ world }, agent: string, status: number, refused: number) => {
+    const held = world.held.get(agent);
+    expect(held, `${agent} holds no request`).toBeDefined();
+    const results = await Promise.all(held!.results);
+    expect(results.map((r) => r.status).sort()).toEqual(
+      [status, refused].sort(),
+    );
+    const refusal = results.find((r) => r.status === refused)!;
+    expect(refusal.body).toContain("was already made with that answer");
   },
 );
 

@@ -698,7 +698,7 @@ export const test = base.extend<
         for (const a of await waitingApprovals(owner, record.id))
           await owner.api.approvals.dismiss.mutate({ id: a.id });
         const request = requestOf(`GET ${url}`);
-        const results: Promise<number>[] = [];
+        const results: Promise<{ status: number; body: string }>[] = [];
         for (let i = 0; i < times; i++) {
           results.push(
             owner.api.e2e.performFetch
@@ -708,8 +708,8 @@ export const test = base.extend<
                 timeoutMs: E2E_PERFORM_FETCH_MAX_TIMEOUT_MS,
               })
               .then(
-                (r) => r.status,
-                () => 0,
+                (r) => ({ status: r.status, body: r.body }),
+                () => ({ status: 0, body: "" }),
               ),
           );
           let approvalId = "";
