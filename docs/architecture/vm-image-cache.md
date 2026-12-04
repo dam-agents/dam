@@ -13,6 +13,7 @@ The node configuration in [`etc/openshift-node-config/`](../../etc/openshift-nod
 
 **The cache has exactly one writer**, a per-node **image cache service**: runners mount the directory read-only and ask the service, over a socket inside it, for each image a machine boots.
 The service resolves the reference, fetches and unpacks it on a miss with the pull secrets the runner forwards for that machine ([security-and-credentials](security-and-credentials.md#image-pull-credentials)), and answers with the tree and what the image says to run.
+The pull Secret an Agent names is used at the Agent's place only when it carries the Agent's owner label, or none, which marks the install's own.
 A runner that could write a shared directory would let a guest that escapes into it rewrite a tree another owner's machines boot; one writer also means a fetch and an eviction never have to agree across processes, so what the writer knows about the cache is kept in its memory — all but where each tree came from, which is written beside the tree because a later caller's access is checked against it.
 The service is therefore in the boot path: with it down, a runner boots only an image one of its own machines already holds, and refuses any other rather than booting it straight from the registry ([vm-runner-upgrades](vm-runner-upgrades.md)).
 It exits when it stops serving, so the kubelet restarts it, and its pod reads Ready once the socket exists.
