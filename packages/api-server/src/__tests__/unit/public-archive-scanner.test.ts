@@ -3,14 +3,19 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as tar from "tar";
 import { hashSkillDir, parseFrontmatter } from "agent-runtime-api/skill-tree";
 import {
-  MAX_TARBALL_ENTRIES,
   PublicArchiveNotFoundError,
   PublicArchiveTooLargeError,
   readPublicGithubSkillFile,
   scanPublicGithubArchive,
 } from "../../modules/skills/infrastructure/public-archive-scanner.js";
+
+vi.mock("tar", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("tar")>();
+  return { ...actual, x: vi.fn(actual.x) };
+});
 
 describe("parseFrontmatter", () => {
   it("reads plain scalars", () => {
@@ -313,8 +318,25 @@ describe("scanPublicGithubArchive", () => {
     ).rejects.toThrow(/more than 5 entries/);
   });
 
-  it("caps entries at 20,000 by default", () => {
-    expect(MAX_TARBALL_ENTRIES).toBe(20_000);
+  // TEST_SCENARIO: with no cap passed, the entry filter admits the 20,000th entry and refuses the 20,001st, so the production default is 20,000 (the unpack is stubbed to keep the test fast).
+  it("caps entries at 20,000 by default", async () => {
+    let admitted = 0;
+    vi.mocked(tar.x).mockImplementationOnce((async (opts: {
+      filter: (path: string, entry: { size: number }) => boolean;
+    }) => {
+      for (let i = 0; i < 20_001; i++)
+        if (opts.filter(`f${i}`, { size: 0 })) admitted += 1;
+    }) as never);
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        await gunzipTar([tarEntry("f0", 0)]),
+        "https://codeload.github.com/acme/many/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+    await expect(
+      scanPublicGithubArchive("https://github.com/acme/many"),
+    ).rejects.toThrow(/more than 20000 entries/);
+    expect(admitted).toBe(20_000);
   });
 
   // TEST_SCENARIO: an archive whose entries add up to more than the unpacked cap is refused from their declared sizes, before the bytes are written.
