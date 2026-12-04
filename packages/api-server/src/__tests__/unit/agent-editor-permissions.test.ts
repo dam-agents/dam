@@ -71,6 +71,9 @@ const resolveTarget = createAgentTargetResolver({
   approvals: { getPending: async (id) => APPROVALS[id] ?? null },
 });
 
+const editorTarget = async (target: Parameters<typeof resolveTarget>[0]) =>
+  (await resolveTarget(target)).one;
+
 const editorOf: Record<string, string[]> = {
   "alice-bot": [EDITOR_EMAIL],
   "alice-other": [],
@@ -145,6 +148,7 @@ function world(user: UserIdentity) {
       self: () => ctx,
       agentOfTarget: resolveTarget,
       editorStanding: standing,
+      subAgentParent: async () => null,
       contextFor: (identity) => {
         madeFor.push(identity);
         return { ...ownerCtx, user: identity };
@@ -309,25 +313,25 @@ describe("an editor answering the shared agent's approvals", () => {
   // TEST_SCENARIO: Approvals denied together act on one agent only, and need every permission their kinds need. A list that spans agents or holds a spend limit question names no agent.
   it("resolves approvals handed over together", async () => {
     expect(
-      await resolveTarget({
+      await editorTarget({
         kind: "approvals",
         approvalIds: ["tool-call", "proposed-rule", "network-access"],
       }),
     ).toEqual({ agentId: "alice-bot", needs: ["sessions", "egressRules"] });
     expect(
-      await resolveTarget({
+      await editorTarget({
         kind: "approvals",
         approvalIds: ["tool-call", "other-agent"],
       }),
     ).toBeNull();
     expect(
-      await resolveTarget({
+      await editorTarget({
         kind: "approvals",
         approvalIds: ["tool-call", "spend-limit"],
       }),
     ).toBeNull();
     expect(
-      await resolveTarget({ kind: "approvals", approvalIds: ["gone"] }),
+      await editorTarget({ kind: "approvals", approvalIds: ["gone"] }),
     ).toBeNull();
   });
 });
@@ -356,25 +360,25 @@ describe("everyone who is not an editor", () => {
   // TEST_SCENARIO: Schedules handed over together that belong to different agents, or a schedule that is gone, name no single agent. The call runs as the caller, whose owner-scoped service refuses what is not theirs.
   it("runs as the caller when the schedules span agents", async () => {
     expect(
-      await resolveTarget({
+      await editorTarget({
         kind: "schedules",
         scheduleIds: ["sched-1", "sched-other"],
       }),
     ).toBeNull();
     expect(
-      await resolveTarget({
+      await editorTarget({
         kind: "schedules",
         scheduleIds: ["sched-1", "sched-gone"],
       }),
     ).toBeNull();
     expect(
-      await resolveTarget({
+      await editorTarget({
         kind: "schedules",
         scheduleIds: ["sched-1", "sched-2"],
       }),
     ).toEqual({ agentId: "alice-bot", needs: [] });
     expect(
-      await resolveTarget({ kind: "environment", environmentId: "env-1" }),
+      await editorTarget({ kind: "environment", environmentId: "env-1" }),
     ).toEqual({ agentId: "alice-bot", needs: [] });
   });
 });

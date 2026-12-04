@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-03
+Last verified: 2026-12-04
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -40,7 +40,16 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an API key that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
-The platform refuses every call made with such a key, at the one place that admits a request.
+The one place that admits a request lets such a key reach only the procedures of the API.
+
+What the key may do there is two lists of **actions**: on its own Agent, and on the sub-agents that belong to it.
+An action is a thing of an Agent and what is done with it, such as `agent:read` or `schedules:manage`; managing a thing includes reading it.
+A procedure that acts on one Agent names the action it needs ([agent-editors](agent-editors.md#agent-permissions)).
+It lets the key through when the Agent the call names is the key's own Agent, or a sub-agent of it, and the list for that Agent holds the action.
+The procedure then runs bound to that one Agent.
+Every procedure that names no action refuses the key, whatever scopes it carries.
+Every Agent's key holds the same two lists today: it reads its own Agent and manages that Agent's schedules, and holds nothing on sub-agents.
+The lists are one rule in the code and are stored nowhere, until an owner can choose them for one Agent.
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.
@@ -75,7 +84,8 @@ Widening never does: a child keeps the scope it has until the owner changes it.
 - A scope exists only where the issuer of the credential enforces it.
 - Only the platform issues an Agent's key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
-- The platform refuses every call made with an Agent's own key.
+- An Agent's own key does only what its two lists of actions hold, on its own Agent and its sub-agents, and reaches no other address.
+- A procedure that names no action refuses an Agent's own key.
 - A child never gets more than its parent's scope, and never the parent's credential.
 - Narrowing reaches children, and widening never does.
 

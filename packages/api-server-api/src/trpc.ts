@@ -1,4 +1,5 @@
 import { initTRPC, TRPCError } from "@trpc/server";
+import type { ActionOnAgent } from "./modules/agents/actions-on-agent.js";
 import type { ApiContext } from "./context.js";
 import { hasOversizedArray, OVERSIZED_ARRAY_MESSAGE } from "./input-bounds.js";
 import { storageFullSchema } from "./modules/budgets/schemas.js";
@@ -67,25 +68,35 @@ const REDACTED_MESSAGES: Partial<Record<TRPCError["code"], string>> = {
   UNSUPPORTED_MEDIA_TYPE: "unsupported content-type",
 };
 
-const tBase = initTRPC.context<ApiContext>().create({
-  errorFormatter: ({ shape, error }) => {
-    const scanFailure = extractScanFailure(error.cause);
-    const storageFull = extractStorageFull(error.cause);
-    return {
-      ...shape,
-      message: REDACTED_MESSAGES[error.code] ?? shape.message,
-      data: {
-        ...shape.data,
-        stack: undefined,
-        ...(scanFailure ? { scanFailure } : {}),
-        ...(storageFull ? { storageFull } : {}),
-        ...(isTermsStaleCause(error.cause)
-          ? { termsStale: true as const }
-          : {}),
-      },
-    };
-  },
-});
+/* UNIT_BOUNDARY_DESCRIPTION: What a procedure says about itself for a reader: the action it needs on the one Agent it acts on. It is a label only. The check is the middleware that the same declaration builds, and nothing reads this to decide a request. */
+export interface ProcedureMeta {
+  needs?: ActionOnAgent;
+  everyAgent?: true;
+  across?: true;
+}
+
+const tBase = initTRPC
+  .context<ApiContext>()
+  .meta<ProcedureMeta>()
+  .create({
+    errorFormatter: ({ shape, error }) => {
+      const scanFailure = extractScanFailure(error.cause);
+      const storageFull = extractStorageFull(error.cause);
+      return {
+        ...shape,
+        message: REDACTED_MESSAGES[error.code] ?? shape.message,
+        data: {
+          ...shape.data,
+          stack: undefined,
+          ...(scanFailure ? { scanFailure } : {}),
+          ...(storageFull ? { storageFull } : {}),
+          ...(isTermsStaleCause(error.cause)
+            ? { termsStale: true as const }
+            : {}),
+        },
+      };
+    },
+  });
 
 const termsProven = new WeakSet<ApiContext>();
 
@@ -130,11 +141,26 @@ const requireTermsAccepted = tBase.middleware(async ({ ctx, path, next }) => {
   return next();
 });
 
+const guarded = tBase.procedure
+  .use(({ path, type, next }) => withTrpcTelemetry(path, type, next))
+  .use(rejectOversizedArrays)
+  .use(mapPgErrors)
+  .use(requireTermsAccepted);
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent and the procedure is not one an Agent's key may call. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
+export const AGENT_KEY_NOT_HERE =
+  "This key belongs to an agent, and an agent's own key may not make this call.";
+
+const refuseAgentKey = tBase.middleware(({ ctx, next }) => {
+  if (ctx.user.actingAgent !== undefined)
+    throw new TRPCError({ code: "FORBIDDEN", message: AGENT_KEY_NOT_HERE });
+  return next();
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: the start of a procedure that a key belonging to an Agent may call. Only the declarations that check such a key by the actions it holds start here: `actsOnAgent` and `acrossAgents`. Every other procedure starts from `t.procedure`, which refuses such a key, so a new procedure is closed to an Agent's key until it is declared with one of those two. */
+export const procedureAnAgentKeyMayCall = guarded;
+
 export const t = {
   ...tBase,
-  procedure: tBase.procedure
-    .use(({ path, type, next }) => withTrpcTelemetry(path, type, next))
-    .use(rejectOversizedArrays)
-    .use(mapPgErrors)
-    .use(requireTermsAccepted),
+  procedure: guarded.use(refuseAgentKey),
 };

@@ -3,7 +3,8 @@ import { createBdd } from "playwright-bdd";
 
 import { mockTemplateId } from "../config.js";
 import { test } from "../fixtures.js";
-import type { Persona } from "../people.js";
+import type { Person, Persona } from "../people.js";
+import type { World } from "../world.js";
 
 const { Given, When, Then } = createBdd(test);
 
@@ -36,6 +37,34 @@ Given(
       shell: onThePlatform(
         `agent create ${world.unique(made)} --template ${mockTemplateId}`,
       ),
+    }),
+);
+
+/** UNIT_BOUNDARY_DESCRIPTION: the CLI command that makes a daily schedule on an agent, named by its id; inside the agent's machine its own id is `PLATFORM_AGENT_ID`. */
+const scheduleOn = (agentRef: string, schedule: string) =>
+  onThePlatform(
+    `schedule create ${agentRef} --name ${schedule} --task "Say hi" --daily 03:00`,
+  );
+
+Given(
+  "{word} has a running agent called {string} that makes a schedule called {string} for itself on the platform when it answers",
+  async ({ setup, world }, persona: Persona, name: string, schedule: string) =>
+    setup.runningAgent(persona, name, {
+      shell: scheduleOn('"$PLATFORM_AGENT_ID"', world.unique(schedule)),
+    }),
+);
+
+Given(
+  "{word} has a running agent called {string} that makes a schedule called {string} for {string} on the platform when it answers",
+  async (
+    { setup, world },
+    persona: Persona,
+    name: string,
+    schedule: string,
+    other: string,
+  ) =>
+    setup.runningAgent(persona, name, {
+      shell: scheduleOn(world.agent(other).id, world.unique(schedule)),
     }),
 );
 
@@ -79,6 +108,75 @@ Then(
       agent,
       `${exited} 1`,
     ),
+);
+
+Then(
+  "the platform answers {string}",
+  async ({ driver, person, world }, agent: string) =>
+    driver.chat.expectAnswer(
+      await person(world.agent(agent).owner),
+      agent,
+      `${exited} 0`,
+    ),
+);
+
+Then(
+  "{word} sees {string} answer with the name of {string}",
+  async (
+    { driver, person, world },
+    persona: Persona,
+    agent: string,
+    named: string,
+  ) =>
+    driver.chat.expectAnswer(await person(persona), agent, world.nameOf(named)),
+);
+
+Then(
+  "{word} sees {string} answer without the name of {string}",
+  async (
+    { driver, person, world },
+    persona: Persona,
+    agent: string,
+    named: string,
+  ) =>
+    driver.chat.expectAnswerWithout(
+      await person(persona),
+      agent,
+      world.nameOf(named),
+    ),
+);
+
+/** UNIT_BOUNDARY_DESCRIPTION: the schedules called so on an agent, as its owner lists them; each one found is deleted when the example ends. */
+async function schedulesCalled(
+  owner: Person,
+  world: World,
+  agent: string,
+  schedule: string,
+) {
+  const found = (
+    await owner.api.schedules.list.query({ agentId: world.agent(agent).id })
+  ).filter((s) => s.name === world.unique(schedule));
+  for (const s of found)
+    world.undo.push(() => owner.api.schedules.delete.mutate({ id: s.id }));
+  return found;
+}
+
+Then(
+  "{string} has a schedule called {string}",
+  async ({ person, world }, agent: string, schedule: string) => {
+    const owner = await person(world.agent(agent).owner);
+    expect(await schedulesCalled(owner, world, agent, schedule)).toHaveLength(
+      1,
+    );
+  },
+);
+
+Then(
+  "{string} has no schedule called {string}",
+  async ({ person, world }, agent: string, schedule: string) => {
+    const owner = await person(world.agent(agent).owner);
+    expect(await schedulesCalled(owner, world, agent, schedule)).toEqual([]);
+  },
 );
 
 Then(

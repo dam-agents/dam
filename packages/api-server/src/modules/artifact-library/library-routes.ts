@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { AGENT_SCOPES } from "api-server-api";
 
 import { securityLog } from "../../core/security-log.js";
 import type { ArtifactService } from "../artifacts/services/artifact-service.js";
@@ -32,8 +33,18 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
     Variables: ApiVariables;
   }>();
 
+  /* UNIT_BOUNDARY_DESCRIPTION: an upload stages content for a new artifact or a new version, so it asks what creating one asks: a caller who manages Agents, of every Agent. A download asks what reading an artifact asks: any scope on Agents; a key bound to some Agents then finds only their artifacts. */
   routes.post("/upload", async (c) => {
     const user = c.get("user");
+    if (!user.scopes.includes("agents:manage") || user.agentIds !== "*") {
+      return c.json(
+        {
+          error: "forbidden",
+          message: "Requires agents:manage, on every agent",
+        },
+        403,
+      );
+    }
     const fileName = c.req.query("filename");
     if (!fileName) return c.json({ error: "filename query is required" }, 400);
 
@@ -65,6 +76,15 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
 
   routes.get("/:id/download", async (c) => {
     const user = c.get("user");
+    if (!AGENT_SCOPES.some((scope) => user.scopes.includes(scope))) {
+      return c.json(
+        {
+          error: "forbidden",
+          message: `Requires one of: ${AGENT_SCOPES.join(", ")}`,
+        },
+        403,
+      );
+    }
     const id = c.req.param("id");
 
     const audit = (

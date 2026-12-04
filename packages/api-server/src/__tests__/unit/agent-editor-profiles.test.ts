@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentPermission, ApiContext, UserIdentity } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
-import { createActOnAgent } from "../../apps/api-server/trpc/act-on-agent.js";
+import {
+  createAcrossAgents,
+  createActOnAgent,
+} from "../../apps/api-server/trpc/act-on-agent.js";
 import { createAgentTargetResolver } from "../../apps/api-server/trpc/agent-target.js";
 
 const OWNER = "alice";
@@ -106,10 +109,20 @@ function world(user: UserIdentity) {
       self: () => ctx,
       agentOfTarget: resolveTarget,
       editorStanding: standing,
+      subAgentParent: async () => null,
       contextFor: (identity) => {
         madeFor.push(identity);
         return { ...ownerCtx, user: identity };
       },
+    }),
+    acrossAgents: createAcrossAgents({
+      user,
+      self: () => ctx,
+      contextFor: (identity) => {
+        madeFor.push(identity);
+        return { ...ownerCtx, user: identity };
+      },
+      subAgentsOf: async () => [],
     }),
   } as unknown as ApiContext;
   markTermsProven(ctx);

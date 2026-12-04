@@ -52,7 +52,9 @@ When you are a DAM agent yourself, and `DAM_SERVER` and `DAM_TOKEN` are set in y
 `DAM_TOKEN` is a placeholder that your machine's network gateway swaps for a real credential on the way out: it works, and it is not a secret you can see.
 Never run `dam auth login` there.
 
-By default that credential is a key of your own, and the platform refuses every command made with it: as yourself you can do nothing on DAM with the CLI.
+By default that credential is a key of your own: as yourself you see your own agent on DAM, with `dam agent list` and `dam agent get`.
+You also manage your own schedules with `dam schedule`, naming yourself by your agent's id, which is `$PLATFORM_AGENT_ID`.
+Every other command is refused.
 When a command is refused, tell the user what you could not do; never look for another credential.
 When the user who owns you has let you act as them, every command acts as that user, yourself included: `dam run`, `dam session show --follow` and `dam ssh connect` work from inside an agent as they do from the user's machine.
 To prompt yourself or another of the user's agents, use `dam run <agent> -p "<prompt>" --json`; a sleeping agent wakes for it.

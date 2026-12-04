@@ -142,7 +142,7 @@ export function buildScopeCommand(deps: {
     )
     .option(
       "--as-itself",
-      "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own, which the platform lets do nothing",
+      "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own, which reads that agent and manages its schedules on the platform, and changes nothing else",
     )
     .option(
       "--as-owner",
@@ -208,8 +208,9 @@ export function buildScopeCommand(deps: {
         "\nOn the platform's own connection, --agent shows whether that agent calls the\n" +
         "platform as you or as itself. Every agent holds it as itself unless you chose\n" +
         "otherwise, and `dam connection grant` gives it the same way. --as-itself\n" +
-        "gives an agent a key of its own, which the platform lets do nothing: every\n" +
-        "call made with it is refused, and the security log names the agent.\n" +
+        "gives an agent a key of its own, which reads that agent and manages its\n" +
+        "schedules on the platform: every other call made with it is refused, and\n" +
+        "the security log names the agent.\n" +
         "--as-owner gives it your access and revokes its key. Only you can set this,\n" +
         "signed in with `dam auth login`: an API key, and so an agent, is refused.\n",
     )

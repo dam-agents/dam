@@ -63,6 +63,7 @@ describe("dam file list (integration)", () => {
     const apiContext = {
       user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
       actOnAgent: async () => ({ ok: true, ctx: apiContext }),
+      acrossAgents: async () => apiContext,
       terms: { isAccepted: async () => true },
       invocationsQuery: { listTargets: async () => [] },
       agents: ownedAgents({
