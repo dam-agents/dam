@@ -36,7 +36,7 @@ Whatever chain forwards it, the gateway pod's egress NetworkPolicy bounds where 
 The catch-all sees only a server name.
 So a host that an egress rule narrows by path, method or a port other than 443 must move onto a chain that ends TLS.
 The api-server projects each Agent's list of such hosts from its rules after every rule change, and a periodic reconcile repairs a failed write.
-A change to the list restarts only that agent's gateway.
+A changed bootstrap or list restarts only that agent's gateway.
 Each host must be a DNS name, so a rule cannot inject configuration into the gateway.
 
 ### What a chain can do
@@ -68,7 +68,6 @@ Envoy watches its mounted files and swaps the new value in.
 When the api-server rewrites a credential Secret, the controller stamps the gateway pod so the kubelet syncs it at once.
 The new value is in use within seconds.
 The stamp restarts nothing.
-A changed bootstrap restarts the pod.
 
 ## The Agent Key chain
 
