@@ -8,6 +8,7 @@ import {
 } from "../../agents/api/mutations.js";
 import { useConfirmDeleteAgent } from "../../agents/hooks/use-confirm-delete-agent.js";
 import { useRestartAgent } from "../../agents/hooks/use-restart-agent.js";
+import { isOwnAgent } from "../../agents/lib/agent-editors.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the management tasks of an Agent, each behind
@@ -36,16 +37,31 @@ export function useAgentManagement() {
         !(await showConfirm(
           <>
             It stops replying and running schedules until you enable it. Its
-            sessions, files and settings are kept, and it moves to{" "}
-            <strong className="font-semibold text-foreground">Disabled</strong>{" "}
-            on Home.
+            sessions, files and settings are kept, and it{" "}
+            {isOwnAgent(agent) ? (
+              <>
+                moves to{" "}
+                <strong className="font-semibold text-foreground">
+                  Disabled
+                </strong>{" "}
+                on Home.
+              </>
+            ) : (
+              <>
+                stays under{" "}
+                <strong className="font-semibold text-foreground">
+                  Shared with me
+                </strong>{" "}
+                in the sidebar.
+              </>
+            )}
           </>,
           `Disable “${agent.name}”?`,
           { confirmLabel: "Disable" },
         ))
       )
         return;
-      /* UNIT_BOUNDARY_DESCRIPTION: the toast follows the awaited write rather than a per-call callback, because the menu that asked is often gone by then: the row leaves the sidebar, or moves under Disabled on Home. A failed write already shows its own error toast. */
+      /* UNIT_BOUNDARY_DESCRIPTION: the toast follows the awaited write rather than a per-call callback, because the menu that asked is often gone by then: the row leaves the sidebar, or moves under Disabled on Home. The dialog and the toast say where it goes: an owner's Agent moves to Disabled on Home, and a shared one stays under Shared with me, since Home lists only the person's own Agents. A failed write already shows its own error toast. */
       const done = await setAgentDisabled
         .mutateAsync({ id: agent.id, disabled: true })
         .then(
@@ -55,7 +71,9 @@ export function useAgentManagement() {
       if (!done) return;
       emitToast({
         kind: "info",
-        message: `${agent.name} is disabled. Find it under Disabled on Home.`,
+        message: isOwnAgent(agent)
+          ? `${agent.name} is disabled. Find it under Disabled on Home.`
+          : `${agent.name} is disabled. It stays under Shared with me in the sidebar.`,
         ttl: 10_000,
         action: {
           label: "Undo",

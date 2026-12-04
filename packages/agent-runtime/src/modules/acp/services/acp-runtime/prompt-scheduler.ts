@@ -112,6 +112,7 @@ export interface PromptScheduler {
   isRunTurn(sessionId: string): boolean;
   hasWork(sessionId: string): boolean;
   anyWork(): boolean;
+  waitingWork(): { queuedPrompts: number; steers: number; settings: number };
   activeTurnCount(): number;
   activeTurnSince(): number | null;
   onEngaged(sessionId: string): void;
@@ -852,6 +853,16 @@ export function createPromptScheduler(
         pendingSettings.size > 0 ||
         settingsInFlight.size > 0
       );
+    },
+
+    waitingWork() {
+      let queuedPrompts = 0;
+      for (const queue of queues.values()) queuedPrompts += queue.length;
+      let settings = 0;
+      for (const queued of pendingSettings.values()) settings += queued.length;
+      for (const inFlight of settingsInFlight.values())
+        settings += inFlight.size;
+      return { queuedPrompts, steers: steering.size, settings };
     },
 
     activeTurnCount() {
