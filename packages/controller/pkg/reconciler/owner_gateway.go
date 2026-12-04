@@ -615,11 +615,12 @@ func (r *AgentReconciler) applyOwnerGatewayDeployment(ctx context.Context, desir
 			return err
 		}
 		if existing.Annotations[annStatefulSetTemplate] == hash {
+			adopted := adoptRevisionHistoryLimit(existing, desired.Spec.RevisionHistoryLimit)
 			settled := existing.Annotations[annRunnerRolledAt] != "" && runnerPodRolledOut(existing)
 			if settled {
 				delete(existing.Annotations, annRunnerRolledAt)
 			}
-			if !settled && !adoptRevisionHistoryLimit(existing, desired.Spec.RevisionHistoryLimit) {
+			if !settled && !adopted {
 				return nil
 			}
 			_, err = cli.Update(ctx, existing, metav1.UpdateOptions{})
