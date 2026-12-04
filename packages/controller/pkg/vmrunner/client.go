@@ -144,7 +144,7 @@ func (c *Client) Delete(ctx context.Context, id string) error {
 	return err
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a status call whose answer carries no body is a truncated answer rather than a machine that is not ready, so it is an error: only a DELETE has nothing to say back. A body the runner stopped sending halfway is that same failure, and `call` reports it as unreachable, so a roll waits instead of reading a zero status.
+// UNIT_BOUNDARY_DESCRIPTION: a status call whose answer carries no body is a truncated answer rather than a machine that is not ready, so it is unreachable: only a DELETE has nothing to say back. A body the runner stopped sending halfway is that same failure and reads the same way, whether it was close-delimited and ended before any status or declared a length it did not send, so a roll waits and a hand-off is not read as a refused ensure.
 func (c *Client) machine(ctx context.Context, hc *http.Client, method, id, query string, body any) (MachineStatus, error) {
 	var payload []byte
 	if body != nil {
@@ -162,7 +162,7 @@ func (c *Client) machine(ctx context.Context, hc *http.Client, method, id, query
 		if method == http.MethodDelete {
 			return st, nil
 		}
-		return MachineStatus{}, fmt.Errorf("VM runner: %s %s: the runner answered with no status", method, id)
+		return MachineStatus{}, fmt.Errorf("VM runner: %s %s: %w", method, id, &UnreachableError{cause: io.ErrUnexpectedEOF})
 	}
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return MachineStatus{}, fmt.Errorf("VM runner: decoding status: %w", err)

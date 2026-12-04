@@ -23,6 +23,7 @@ import (
 
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 	"github.com/dam-agents/dam/packages/controller/pkg/telemetry"
+	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
 const (
@@ -169,8 +170,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	ready, unreadable := r.readyMachines(ctx, owner)
 	interrupted, waits, over := r.runnerRollWaitsForIdle(ctx, owner, existing, reboots, ready, unreadable && !forRelease)
 	if waits {
-		r.repairWaitingRunnerMeta(ctx, owner, dep)
-		return false, nil
+		return false, r.repairWaitingRunnerMeta(ctx, owner, dep)
 	}
 	r.runnerRollMu.Lock()
 	defer r.runnerRollMu.Unlock()
@@ -297,21 +297,20 @@ func legacyRunnerTemplateHashes(desired, existing appsv1.DeploymentSpec) []strin
 	return out
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a roll that waits writes no pod, and the roll's own write is what puts a runner's labels and owner reference back on an older Deployment, so a pass that waits restores them as a metadata-only update instead: the Deployment is read live and its annotations left alone, so the hold the wait just recorded stands, and a runner whose service account is deleted during the wait is still collected.
-func (r *AgentReconciler) repairWaitingRunnerMeta(ctx context.Context, owner string, desired *appsv1.Deployment) {
+// UNIT_BOUNDARY_DESCRIPTION: a roll that waits writes no pod, and the roll's own write is what puts a runner's labels and owner reference back on an older Deployment, so a pass that waits restores them as a metadata-only update instead: the Deployment is read live and its annotations left alone, so the hold the wait just recorded stands, and a runner whose service account is deleted during the wait is still collected. A refused write is returned rather than logged, so a conflict reaches the caller's retry as any other write of this roll does.
+func (r *AgentReconciler) repairWaitingRunnerMeta(ctx context.Context, owner string, desired *appsv1.Deployment) error {
 	live, err := r.runnerDeployment(ctx, desired.Name, false)
 	if err != nil {
-		slog.Warn("vm runner: reading the waiting runner to restore its labels and owner", "owner", owner, "error", err)
-		return
+		return err
 	}
 	if !repairRunnerMeta(&live.ObjectMeta, desired.Labels, desired.OwnerReferences) {
-		return
+		return nil
 	}
 	if _, err := r.client.AppsV1().Deployments(live.Namespace).Update(ctx, live, metav1.UpdateOptions{}); err != nil {
-		slog.Warn("vm runner: restoring the waiting runner's labels and owner", "owner", owner, "error", err)
-		return
+		return err
 	}
 	slog.Info("vm runner: restored the waiting runner's labels and owner", "owner", owner)
+	return nil
 }
 
 func (r *AgentReconciler) repairRunnerDeploymentMeta(ctx context.Context, owner string, existing, desired *appsv1.Deployment) error {
@@ -515,7 +514,7 @@ func runnerImageCacheSource(dep *appsv1.Deployment) string {
 	return ""
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the machines of an owner's runner that are ready right now, which are the ones a roll reboots and waits for, and whether any of them could not be read: a runner that cannot be dialled or listed, and a machine whose status read failed, leaves machines the roll cannot see, and an empty list of them is not a runner with no machine.
+// UNIT_BOUNDARY_DESCRIPTION: the machines of an owner's runner that are ready right now, which are the ones a roll reboots and waits for, and whether any of them could not be read: a runner that cannot be dialled or listed, a machine whose status read failed, and a machine the runner answers as unknown, which is one whose state it cannot read. Each leaves machines the roll cannot see, and an empty list of them is not a runner with no machine.
 func (r *AgentReconciler) readyMachines(ctx context.Context, owner string) (ready []string, unreadable bool) {
 	client, err := r.runnerFor(ctx, owner)
 	if err != nil {
@@ -531,6 +530,11 @@ func (r *AgentReconciler) readyMachines(ctx context.Context, owner string) (read
 		st, err := client.Status(ctx, id)
 		if err != nil {
 			slog.Warn("vm runner: cannot read a machine to wait for after the roll", "owner", owner, "machine", id, "error", err)
+			unreadable = true
+			continue
+		}
+		if st.State == vmrunner.StateUnknown {
+			slog.Warn("vm runner: the runner cannot read a machine's state, so the roll cannot tell whether it is busy", "owner", owner, "machine", id)
 			unreadable = true
 			continue
 		}

@@ -30,7 +30,8 @@ A runner [scaled to zero](vm-runner-scale-to-zero.md) is not rolled either: its 
 A roll ends the turn an agent is in, so a changed runner first waits for its owner's agents to be idle.
 The controller asks each ready machine whether it is idle, and a machine that does not answer counts as idle.
 A roll of a changed pod template waits the same way when the machines cannot all be read, and past `idleWait` it rolls with the machines it could not see.
-A release-driven roll is unchanged: it waits for no machine, since the release's fix reaches a machine only by rebooting it.
+A release-driven roll ignores an unreadable inventory and rolls.
+Only a roll onto a release whose machines must reboot bypasses the busy-agent wait; a runtime release that rolls still waits for the busy machines it can see.
 A runner with a busy agent holds no place, and other owners roll meanwhile.
 `idleWait`, a day by default, bounds that wait, so an owner who is never idle still gets the release.
 A runner that has been unable to reach its node's [image cache](vm-image-cache.md) for a minute skips that wait, since it refuses every new image meanwhile.
