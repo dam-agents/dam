@@ -48,36 +48,53 @@ function ndjson(rows: readonly unknown[]): string {
 
 const encoder = new TextEncoder();
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: the export body, written one row at a time as the
- * store hands them over, so the api-server holds one record however large the
- * export is. The stream pulls a row only when the response can take it, which
- * is what keeps a slow reader from filling memory, and its cancel is the
- * client hanging up: it stops the query rather than draining what nobody reads.
- */
 function ndjsonStream(
   rows: AsyncIterable<unknown>,
   stop: AbortController,
 ): ReadableStream<Uint8Array> {
   const row = rows[Symbol.asyncIterator]();
   let wrote = false;
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      const next = await row.next();
-      if (next.done) {
-        if (!wrote) controller.enqueue(encoder.encode("\n"));
-        controller.close();
-        return;
-      }
-      wrote = true;
-      controller.enqueue(encoder.encode(JSON.stringify(next.value) + "\n"));
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const next = await row.next();
+        if (next.done) {
+          if (!wrote) controller.enqueue(encoder.encode("\n"));
+          controller.close();
+          return;
+        }
+        wrote = true;
+        controller.enqueue(encoder.encode(JSON.stringify(next.value) + "\n"));
+      },
+      cancel() {
+        stop.abort();
+      },
     },
-    cancel() {
-      stop.abort();
-    },
-  });
+    { highWaterMark: 0 },
+  );
 }
 
+async function* withFirst(
+  first: IteratorResult<unknown>,
+  rest: AsyncIterable<unknown>,
+): AsyncGenerator<unknown> {
+  if (first.done) return;
+  yield first.value;
+  yield* rest;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the export route answers with the rows the store
+ * holds as they arrive, so the api-server never assembles the whole export in
+ * memory: the body stream pulls one record at a time, and only into a read the
+ * client is waiting on, so a store that fails halfway breaks the download rather
+ * than ending the file quietly. A client that hangs up cancels the query
+ * instead of draining it. The first record is read before the response starts,
+ * which is how a store that cannot answer becomes a JSON error rather than a
+ * body that fails halfway, and how a capped export says so in a header. A HEAD
+ * asks only for those headers, so the query it opened is closed with the rest
+ * of its rows unread.
+ */
 export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
   const routes = new Hono<AppEnv>();
 
@@ -124,6 +141,7 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
     const stop = new AbortController();
     const abort = AbortSignal.any([c.req.raw.signal, stop.signal]);
     let exported: TelemetryExport<unknown>;
+    let first: IteratorResult<unknown>;
     try {
       exported =
         query.signal === "logs"
@@ -139,12 +157,17 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
               TELEMETRY_EXPORT_MAX_ROWS,
               abort,
             );
+      first = await exported.rows[Symbol.asyncIterator]().next();
     } catch (err) {
       return c.json({ error: storeFailureMessage(err) }, 502);
     }
 
     withHeaders(exported.truncated);
-    return c.body(ndjsonStream(exported.rows, stop));
+    if (c.req.method === "HEAD") {
+      await exported.rows[Symbol.asyncIterator]().return?.(undefined);
+      return c.body(null);
+    }
+    return c.body(ndjsonStream(withFirst(first, exported.rows), stop));
   });
 
   return routes;

@@ -1,8 +1,10 @@
 import type { ClickHouseClient, Row } from "@clickhouse/client";
+import type { ClickHouseSettings } from "@clickhouse/client";
 import type { TelemetrySpan } from "api-server-api";
 
 import type { UnattachedLog } from "../domain/attach-logs.js";
 import type {
+  TelemetryExport,
   TelemetryLogFilter,
   TelemetryReader,
   TelemetryWindow,
@@ -18,6 +20,12 @@ const readGuards = {
   max_execution_time: MAX_EXECUTION_SECONDS,
   max_rows_to_read: String(MAX_ROWS_TO_READ),
   read_overflow_mode: "throw",
+} as const;
+
+const exportGuards = {
+  ...readGuards,
+  readonly: "2",
+  cancel_http_readonly_queries_on_client_close: 1,
 } as const;
 
 function windowClauses(w: TelemetryWindow): string[] {
@@ -181,133 +189,132 @@ const logSelect = (filter: TelemetryLogFilter): string => `SELECT
          FROM otel_logs
          WHERE ${ownedLogs(filter)}`;
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: the cap keeps the newest rows of its window, and
- * every read hands them out oldest first. Both are the store's work: the inner
- * read takes the newest rows under the limit, the outer sort restores the
- * order. Sorted above instead, the store would have to hold the whole result to
- * reverse it, and that result is what the cap exists to bound.
- */
 const cappedAscending = (
   select: string,
   timestampAlias: string,
 ): string => `SELECT * FROM (
+  SELECT *, row_number() OVER (ORDER BY ${timestampAlias} DESC) AS ord
+  FROM (
 ${select}
          ORDER BY Timestamp DESC
          LIMIT {limit:UInt32}
+  )
 )
-ORDER BY ${timestampAlias} ASC`;
+ORDER BY ord DESC`;
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: whether a read will stop at its cap, which the
- * export has to say before its first row goes out. The probe counts rows under
- * the same predicate with its own limit, so it stops reading at the cap instead
- * of counting the window; an export at the cap therefore reads its window
- * twice. The count cannot ride in the stream itself: an HTTP header is fixed by
- * the time the first row leaves.
+ * UNIT_BOUNDARY_DESCRIPTION: the read path over the store. Every read takes the
+ * newest rows of its window under the cap and hands them out oldest first, with
+ * the order and the cap both in the query: the rows are ranked in the order the
+ * store returned them and emitted by that rank, which reverses the ranking
+ * exactly and never holds a result to reverse it. The ranking is the store's
+ * work over at most the cap, so the store holds the capped set while the
+ * api-server holds one record. The first row of that ranking carries the number
+ * of rows the cap returned, so an export learns whether the cap bound without a
+ * second query. An export reads the rows as the store produces them and closes
+ * the store's result set when the caller stops reading, whether it stopped on
+ * its own or because its request was cancelled.
  */
-const overCap = async (
-  client: ClickHouseClient,
-  table: string,
-  where: string,
-  query_params: Record<string, unknown>,
-  limit: number,
-): Promise<boolean> => {
-  const rs = await client.query({
-    query: `SELECT count() AS n FROM (
-               SELECT 1 FROM ${table} WHERE ${where} LIMIT {limit:UInt32})`,
-    query_params: { ...query_params, limit },
-    format: "JSONEachRow",
-    clickhouse_settings: readGuards,
-  });
-  const [row] = await rs.json<RawRow>();
-  return n(row?.n) >= limit;
-};
-
 export function createClickhouseTelemetryReader(
   client: ClickHouseClient,
 ): TelemetryReader {
-  const stream = async function* <T>(
+  const raw = async function* (
     query: string,
     query_params: Record<string, unknown>,
-    parse: (row: RawRow) => T,
+    settings: ClickHouseSettings,
     abort?: AbortSignal,
-  ): AsyncGenerator<T> {
+  ): AsyncGenerator<RawRow> {
+    abort?.throwIfAborted();
     const rs = await client.query({
       query,
       query_params,
       abort_signal: abort,
       format: "JSONEachRow",
-      clickhouse_settings: readGuards,
+      clickhouse_settings: settings,
     });
-    for await (const chunk of rs.stream() as AsyncIterable<Row[]>) {
-      for (const row of chunk) yield parse(row.json<RawRow>());
+    const close = () => rs.close();
+    abort?.addEventListener("abort", close, { once: true });
+    try {
+      for await (const chunk of rs.stream() as AsyncIterable<Row[]>) {
+        for (const row of chunk) yield row.json<RawRow>();
+      }
+    } finally {
+      abort?.removeEventListener("abort", close);
+      rs.close();
     }
   };
 
-  const collected = async <T>(stream: AsyncIterable<T>): Promise<T[]> => {
+  const read = async <T>(
+    query: string,
+    query_params: Record<string, unknown>,
+    parse: (row: RawRow) => T,
+  ): Promise<T[]> => {
     const out: T[] = [];
-    for await (const row of stream) out.push(row);
+    for await (const row of raw(query, query_params, readGuards)) {
+      out.push(parse(row));
+    }
     return out;
+  };
+
+  const exported = async <T>(
+    query: string,
+    query_params: Record<string, unknown>,
+    limit: number,
+    parse: (row: RawRow) => T,
+    abort: AbortSignal,
+  ): Promise<TelemetryExport<T>> => {
+    const source = raw(query, query_params, exportGuards, abort);
+    const first = await source.next();
+    const rows = (async function* () {
+      try {
+        if (first.done) return;
+        yield parse(first.value);
+        for await (const row of source) yield parse(row);
+      } finally {
+        await source.return?.(undefined);
+      }
+    })();
+    return {
+      truncated: !first.done && n(first.value.ord) >= limit,
+      rows,
+    };
   };
 
   return {
     async sessionSpans(agentIds, window, limit) {
-      return collected(
-        stream(
-          cappedAscending(spanSelect(window), "startedAt"),
-          { ...windowParams(agentIds, window), limit },
-          spanFrom,
-        ),
+      return read(
+        cappedAscending(spanSelect(window), "startedAt"),
+        { ...windowParams(agentIds, window), limit },
+        spanFrom,
       );
     },
 
     async logRecords(agentIds, filter, limit) {
-      return collected(
-        stream(
-          cappedAscending(logSelect(filter), "at"),
-          { ...logParams(agentIds, filter), limit },
-          logFrom,
-        ),
+      return read(
+        cappedAscending(logSelect(filter), "at"),
+        { ...logParams(agentIds, filter), limit },
+        logFrom,
       );
     },
 
     async exportSpans(agentIds, window, limit, abort) {
-      const params = windowParams(agentIds, window);
-      return {
-        truncated: await overCap(
-          client,
-          "otel_traces",
-          ownedSpans(window),
-          params,
-          limit,
-        ),
-        rows: stream(
-          cappedAscending(spanSelect(window), "startedAt"),
-          { ...params, limit },
-          spanFrom,
-          abort,
-        ),
-      };
+      return exported(
+        cappedAscending(spanSelect(window), "startedAt"),
+        { ...windowParams(agentIds, window), limit },
+        limit,
+        spanFrom,
+        abort,
+      );
     },
 
     async exportLogs(agentIds, filter, limit, abort) {
-      const params = logParams(agentIds, filter);
-      return {
-        truncated: await overCap(
-          client,
-          "otel_logs",
-          ownedLogs(filter),
-          params,
-          limit,
-        ),
-        rows: stream(
-          cappedAscending(logSelect(filter), "at"),
-          { ...params, limit },
-          logFrom,
-          abort,
-        ),
-      };
+      return exported(
+        cappedAscending(logSelect(filter), "at"),
+        { ...logParams(agentIds, filter), limit },
+        limit,
+        logFrom,
+        abort,
+      );
     },
   };
 }

@@ -1,5 +1,7 @@
 import type { ClickHouseClient } from "@clickhouse/client";
+import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 
 import type { ApiVariables } from "../../core/http-context.js";
@@ -11,9 +13,10 @@ import {
 /**
  * TEST_OVERVIEW: the export answers with a stream of newline-delimited
  * records, not a file assembled in memory: the first record goes out while the
- * store is still reading, a client that hangs up stops the query, and the bytes
- * are the ones the assembled form wrote — oldest row first, every attribute a
- * string.
+ * store is still reading, a client that hangs up stops the query, a HEAD answers
+ * the headers and leaves the rows unread, a store that fails halfway breaks the
+ * download, and the bytes are the ones the assembled form wrote — oldest row
+ * first, every attribute a string.
  */
 
 type RawRow = Record<string, unknown>;
@@ -24,11 +27,15 @@ interface Store {
   client: ClickHouseClient;
   queries: string[];
   handedOver: number;
+  closed: number;
   querySignal?: AbortSignal;
   release: () => void;
 }
 
-function fakeStore(newestFirst: readonly RawRow[]): Store {
+function fakeStore(
+  newestFirst: readonly RawRow[],
+  { failSecond = false }: { failSecond?: boolean } = {},
+): Store {
   const queries: string[] = [];
   let opened = false;
   let unblock: (() => void) | undefined;
@@ -37,6 +44,7 @@ function fakeStore(newestFirst: readonly RawRow[]): Store {
     client: undefined as unknown as ClickHouseClient,
     queries,
     handedOver: 0,
+    closed: 0,
     release: () => {
       opened = true;
       unblock?.();
@@ -65,17 +73,21 @@ function fakeStore(newestFirst: readonly RawRow[]): Store {
     }) => {
       queries.push(query);
       store.querySignal = abort_signal;
-      if (query.includes("count()")) {
-        return { json: async () => [{ n: newestFirst.length }] };
-      }
-      const ordered = /ORDER BY \w+ ASC$/.test(query)
-        ? [...newestFirst].reverse()
-        : newestFirst;
+      const ranked = newestFirst.map((record, index) => ({
+        ...record,
+        ord: String(newestFirst.length - index),
+      }));
+      const ordered = /ORDER BY ord DESC$/.test(query)
+        ? [...ranked].reverse()
+        : ranked;
       return {
-        json: async () => ordered,
+        close: () => {
+          store.closed += 1;
+        },
         stream: () =>
           (async function* () {
             for (const [i, record] of ordered.entries()) {
+              if (failSecond && i > 0) throw new Error("the store went away");
               if (i > 0) await hold(abort_signal);
               store.handedOver += 1;
               yield [{ json: () => record }];
@@ -244,12 +256,12 @@ const ndjson = (lines: readonly unknown[]) =>
   lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
 describe("telemetry export stream", () => {
+  /**
+   * TEST_SCENARIO: the store holds everything after the first record. The
+   * response must already carry that record, which it only can if the route
+   * writes rows as they arrive instead of building the file first.
+   */
   it("writes the first record before the store has finished reading", async () => {
-    /**
-     * TEST_SCENARIO: the store holds everything after the first record. The
-     * response must already carry that record, which it only can if the route
-     * writes rows as they arrive instead of building the file first.
-     */
     const store = fakeStore(LOGS);
     const res = await appFor(store).request(exportUrl("logs"));
     const reader = res.body?.getReader();
@@ -264,12 +276,12 @@ describe("telemetry export stream", () => {
     expect(`${text(first.value)}${await rest(reader)}`).toBe(ndjson(LOG_LINES));
   });
 
-  it("cancels the query and stops reading when the client hangs up", async () => {
-    /**
-     * TEST_SCENARIO: the reader takes one record and disconnects. The store
-     * query must be cancelled rather than read to its end for nobody, and no
-     * further chunk may be pulled from it.
-     */
+  /**
+   * TEST_SCENARIO: the client takes one record and disconnects. The query must
+   * be cancelled rather than read to its end for nobody, and the store's result
+   * set closed, so the store stops working on rows no one will read.
+   */
+  it("cancels the query and closes its result when the client hangs up", async () => {
     const store = fakeStore(LOGS);
     const res = await appFor(store).request(exportUrl("logs"));
     const reader = res.body?.getReader();
@@ -280,15 +292,70 @@ describe("telemetry export stream", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     expect(store.querySignal?.aborted).toBe(true);
+    expect(store.closed).toBeGreaterThan(0);
     expect(store.handedOver).toBe(1);
   });
 
+  /**
+   * TEST_SCENARIO: a HEAD asks for the export's headers alone. It must answer
+   * them and close the query it opened, leaving the rows it would have written
+   * unread.
+   */
+  it("answers a HEAD with the export's headers and no body", async () => {
+    const store = fakeStore(LOGS);
+    const res = await appFor(store).request(exportUrl("logs"), {
+      method: "HEAD",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe(
+      "application/x-ndjson; charset=utf-8",
+    );
+    expect(res.headers.get("content-disposition")).toContain(
+      'filename="telemetry-a1-logs-',
+    );
+    expect(await res.text()).toBe("");
+    expect(store.handedOver).toBe(1);
+    expect(store.closed).toBe(1);
+  });
+
+  /**
+   * TEST_SCENARIO: the store fails after the first record, which is large
+   * enough to have left the api-server before the failure. The client must see
+   * the download break, not a file that ends as if it were complete.
+   */
+  it("breaks a download whose store fails after the first record", async () => {
+    const big = {
+      ...LOGS[0],
+      attributes: { "gen_ai.prompt": "x".repeat(256 * 1024) },
+    };
+    const store = fakeStore([big, LOGS[1]], { failSecond: true });
+    const server = serve({ fetch: appFor(store).fetch, port: 0 });
+    const { port } = server.address() as AddressInfo;
+    let failure: unknown;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}${exportUrl("logs")}`);
+      expect(res.status).toBe(200);
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error("the export answered without a body");
+      try {
+        while (!(await reader.read()).done);
+      } catch (err) {
+        failure = err;
+      }
+    } finally {
+      server.close();
+    }
+
+    expect(failure).toBeInstanceOf(Error);
+  });
+
+  /**
+   * TEST_SCENARIO: the file a user downloads must stay the newline-delimited
+   * JSON the export always wrote: oldest row first, keys in the record's own
+   * order, attributes as strings.
+   */
   it("writes the same bytes for log records as the joined form", async () => {
-    /**
-     * TEST_SCENARIO: the file a user downloads must stay the newline-delimited
-     * JSON the export always wrote: oldest row first, keys in the record's own
-     * order, attributes as strings.
-     */
     const store = fakeStore(LOGS);
     store.release();
     const res = await appFor(store).request(exportUrl("logs"));

@@ -66,7 +66,7 @@ The contract offers four owner-scoped reads:
 - **Log records**: a flat read across traces, filtered by Session, event or text.
 
 A separate route exports the same owner-scoped spans or log records as newline-delimited JSON, so a user can take an agent's telemetry elsewhere.
-It writes each record as the store hands it over, so the api-server holds one record however much the export carries, and a client that disconnects stops the query.
+It writes each record as the store hands it over, so the api-server never assembles the full export in memory, and a client that disconnects stops the query.
 
 ### Inside the conversation
 
