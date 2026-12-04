@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createWebSearchGate } from "../../modules/approvals/services/web-search-gate.js";
 import type { ModelCallBody } from "../../modules/approvals/services/web-search-gate.js";
+import * as securityLogModule from "../../core/security-log.js";
 import { modelCallBodyOf } from "../../apps/ext-authz/grpc.js";
 import {
   makeFakeApprovalsBus,
@@ -368,8 +369,9 @@ describe("web search control at the gate", () => {
     expect(w.repo.inserts).toBe(2);
   });
 
-  // TEST_SCENARIO: two identical searches wait on one approval, and the owner allows one. The answer sends the search that used it up, and the other is refused as a failed search whose text says why, so one press runs one search.
+  // TEST_SCENARIO: two identical searches wait on one approval, and the owner allows one. The answer sends the search that used it up, and the other is refused as a failed search whose text says why, so one press runs one search. The security log names the refusal, not an allow, and carries no query.
   it("sends only the search that an allow once released", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
     const w = world();
     const first = w.call(searchBody("dam agents"));
     await flushMicrotasks();
@@ -388,8 +390,17 @@ describe("web search control at the gate", () => {
     const refused = decisions.find((decision) => decision !== "allow");
     expect(refused).toMatchObject({ verdict: "refuse", basis: "web-search" });
     expect(refusedText(refused)).toContain(
-      "Another search that waited on the same approval ran with the owner's answer",
+      "this search did not get that answer",
     );
+    expect(
+      log.mock.calls.map(([, event, fields]) => [
+        event,
+        fields.decision,
+        fields.reason,
+      ]),
+    ).toContainEqual(["web_search.decision", "deny", "allow-once-taken"]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("dam agents");
+    log.mockRestore();
   });
 
   // TEST_SCENARIO: two long searches whose first thousand characters match are two searches: each files its own approval, and each approval shows the shortened query.

@@ -81,7 +81,7 @@ function refuse(reason: WebSearchRefusalReason): WebSearchHoldOutcome {
   return { kind: "refuse", reason };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the decision about one web search of an agent with web search control on, shared by the gateway's check of a Messages call and by the platform's own search tool. The agent's web search rule answers first; a child in open mode with no rule is refused; an approve once given earlier for the same search is used up; otherwise the shared hold decision refuses the search at once (a channel turn nobody attends, a released Slack turn, a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a search with the same key joins. The wait ends with the owner's verdict or the approval's expiry. A platform search (`platform`) cannot wait that long, because its tool call must end before the request times out: its wait stops after `waitMs` with "waiting", the approval stays open for the rest of its hold window, and an approve once given in that time is used by the next call with the same query, for every owner. A deny once given in that time is read by the next call in the same way, so the owner is not asked again for a search they just denied. One approve once lets one search run: of two calls that waited on the same approval, the second is answered "waiting" when it is a platform search and its next call asks again, and it is refused as a failed search that says the answer was used when it is a Messages search. A call that joins an approval sends no second in-session prompt. "waiting" is also the answer when the client that sent the search went away.
+// UNIT_BOUNDARY_DESCRIPTION: the decision about one web search of an agent with web search control on, shared by the gateway's check of a Messages call and by the platform's own search tool. The agent's web search rule answers first; a child in open mode with no rule is refused; an approve once given earlier for the same search is used up; otherwise the shared hold decision refuses the search at once (a channel turn nobody attends, a released Slack turn, a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a search with the same key joins. The wait ends with the owner's verdict or the approval's expiry. A platform search (`platform`) cannot wait that long, because its tool call must end before the request times out: its wait stops after `waitMs` with "waiting", the approval stays open for the rest of its hold window, and an approve once given in that time is used by the next call with the same query, for every owner. A deny once given in that time is read by the next call in the same way, so the owner is not asked again for a search they just denied. One approve once lets one search run: of two calls that waited on the same approval, the second is answered "waiting" when it is a platform search and its next call asks again, and it is refused as a failed search that says the answer was used when it is a Messages search. A platform search that joins an approval sends no second in-session prompt, while a Messages search does send its prompt again. "waiting" is also the answer when the client that sent the search went away.
 export async function holdWebSearch(
   deps: WebSearchHoldDeps,
   input: WebSearchHoldInput,
@@ -294,14 +294,18 @@ export async function holdWebSearch(
     return { kind: "waiting" };
   }
   const expired = settled.reason === "hold-expired";
-  const lost =
-    settled.verdict === "allow" &&
-    settled.singleUse &&
-    (await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => null)) ===
-      null;
+  const singleUse = settled.verdict === "allow" && settled.singleUse;
+  const spent = singleUse
+    ? await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => undefined)
+    : undefined;
+  const lost = singleUse && spent == null;
   log(settled.verdict === "deny" || lost ? "warn" : "info", {
     decision: expired ? "expired" : lost ? "deny" : settled.verdict,
-    reason: lost ? "allow-once-taken" : settled.reason,
+    reason: !lost
+      ? settled.reason
+      : spent === undefined
+        ? "allow-once-unreadable"
+        : "allow-once-taken",
     correlationId: pendingId,
     detail: { basis: "hold", queryKnown, ...routeDetail },
   });

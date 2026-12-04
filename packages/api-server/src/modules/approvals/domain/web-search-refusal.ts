@@ -38,7 +38,7 @@ function whyRefused(reason: WebSearchRefusalReason): string {
     released:
       "The person who asked chose in Slack not to wait for the owner's answer. The search was not denied: it still waits for the agent's owner, and the person who asked can ask again once the owner allows it.",
     "used-up":
-      "Another search that waited on the same approval ran with the owner's answer, so this search did not run. The search is not turned off: a later search is asked about again.",
+      "The owner allowed one search, and this search did not get that answer, so it did not run. Web search is not turned off: a later search is asked about again.",
   }[reason];
 }
 
