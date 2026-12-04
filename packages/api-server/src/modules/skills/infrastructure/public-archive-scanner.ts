@@ -40,7 +40,7 @@ export class SkillSourcePathError extends Error {
 
 const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 4 * MAX_TARBALL_BYTES;
-const MAX_TARBALL_ENTRIES = 20_000;
+export const MAX_TARBALL_ENTRIES = 20_000;
 const MAX_DECOMPRESSION_RATIO = 100;
 const MAX_ARCHIVE_READ_BYTES = 1024 * 1024;
 const MAX_SKILL_MD_BYTES = 1024 * 1024;
@@ -75,6 +75,7 @@ export async function scanPublicGithubArchive(
   gitUrl: string,
   subPath?: string,
   ref = "HEAD",
+  maxEntries = MAX_TARBALL_ENTRIES,
 ): Promise<Skill[]> {
   const host = parseGithubRepo(gitUrl);
   if (!host)
@@ -139,9 +140,9 @@ export async function scanPublicGithubArchive(
           if (overLimit !== null) return false;
           entries += 1;
           unpacked += entry.size;
-          if (entries > MAX_TARBALL_ENTRIES)
+          if (entries > maxEntries)
             overLimit = new PublicArchiveTooLargeError(
-              `tarball has more than ${MAX_TARBALL_ENTRIES} entries`,
+              `tarball has more than ${maxEntries} entries`,
             );
           else if (unpacked > MAX_UNPACKED_BYTES)
             overLimit = new PublicArchiveTooLargeError(

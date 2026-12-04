@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { hashSkillDir, parseFrontmatter } from "agent-runtime-api/skill-tree";
 import {
+  MAX_TARBALL_ENTRIES,
   PublicArchiveNotFoundError,
   PublicArchiveTooLargeError,
   readPublicGithubSkillFile,
@@ -291,8 +292,9 @@ describe("scanPublicGithubArchive", () => {
 
   // TEST_SCENARIO: an archive with more entries than the cap is refused before it unpacks them, so one small tarball cannot fill the disk with files.
   it("refuses an archive with more entries than the cap", async () => {
+    const cap = 5;
     const tarball = await gunzipTar(
-      Array.from({ length: 20_001 }, (_, i) => tarEntry(`f${i}`, 0)),
+      Array.from({ length: cap + 1 }, (_, i) => tarEntry(`f${i}`, 0)),
     );
     fetchMock.mockResolvedValueOnce(
       makeResponse(
@@ -302,8 +304,17 @@ describe("scanPublicGithubArchive", () => {
     );
 
     await expect(
-      scanPublicGithubArchive("https://github.com/acme/many"),
-    ).rejects.toThrow(/more than 20000 entries/);
+      scanPublicGithubArchive(
+        "https://github.com/acme/many",
+        undefined,
+        "HEAD",
+        cap,
+      ),
+    ).rejects.toThrow(/more than 5 entries/);
+  });
+
+  it("caps entries at 20,000 by default", () => {
+    expect(MAX_TARBALL_ENTRIES).toBe(20_000);
   });
 
   // TEST_SCENARIO: an archive whose entries add up to more than the unpacked cap is refused from their declared sizes, before the bytes are written.
