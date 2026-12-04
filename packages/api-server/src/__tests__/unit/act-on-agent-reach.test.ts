@@ -112,7 +112,7 @@ describe("an agent key, on a procedure that acts on one agent", () => {
   it.each([
     ["agents.get", { id: "agent-z" }],
     ["egressRules.listForAgent", { agentId: "agent-z" }],
-    ["invocations.kept", { driverAgentId: "agent-z" }],
+    ["schedules.list", { agentId: "agent-z" }],
     ["agents.delete", { id: "agent-z" }],
     ["kbShares.status", { agentId: "agent-z" }],
     ["metrics.overview", { agentId: "agent-z" }],

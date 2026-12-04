@@ -23,21 +23,19 @@
  * `agentKey` says what an Agent key may do with the scope, and every row must
  * say it. An Agent holds its key itself, and whatever can make the Agent act
  * can use it, so a call made with an Agent key must never let any Agent reach
- * more than it could: the one exception is passing on what the key's own
- * Agent already holds.
+ * more than it could.
  * - `never`: no Agent key is answered for it, whatever its lists name. This
  *   is what a row says until someone has read every procedure that asks for
- *   the scope. What those procedures write could give an Agent something new
- *   to reach, such as a host, a secret, a machine, money, a person who can
- *   make it act or a looser rule; or they undo a block the owner set, or
- *   speak as the owner.
- * - `reads`: the scope reads and changes nothing. Only a `read` scope may say
+ *   the scope, and everything those procedures set off. What they write could
+ *   give an Agent something new to reach, such as a host, a secret, a
+ *   Connection, a machine, money, a person who can make it act or a looser
+ *   rule; or they undo a block the owner set, or speak as the owner, or read
+ *   more than the Agent the call names.
+ * - `reads`: the scope reads, gives nothing to reach, and reads nothing of
+ *   an Agent other than the one the call names. Only a `read` scope may say
  *   it, and an Agent key is answered for it by a query alone.
  * - `works`: the scope makes an Agent work, or deletes it. What the Agent
  *   does changes, and what it can reach does not.
- * - `gives what its agent holds`: the scope gives an Agent something to
- *   reach. An Agent key gives only what its own Agent holds, no wider than it
- *   holds it, and the service that writes the gift refuses anything else.
  */
 type ScopeRow<Name extends string> = { about: string } & (
   | { heldBy: "person" | "operator"; agentKey: "never" }
@@ -45,7 +43,7 @@ type ScopeRow<Name extends string> = { about: string } & (
       heldBy: "anyone";
       agentKey: Name extends `${string}:read`
         ? "never" | "reads"
-        : "never" | "works" | "gives what its agent holds";
+        : "never" | "works";
     }
 );
 
@@ -139,7 +137,7 @@ export const SCOPES = scopeTable({
   },
   "connections:manage": {
     heldBy: "anyone",
-    agentKey: "gives what its agent holds",
+    agentKey: "never",
     about: "which of the owner's Connections an Agent holds",
   },
   "connections:read": {
@@ -239,7 +237,7 @@ export const SCOPES = scopeTable({
   },
   "invocations:read": {
     heldBy: "anyone",
-    agentKey: "reads",
+    agentKey: "never",
     about: "the sub-agents an Agent invokes",
   },
   "kbShares:manage": {
