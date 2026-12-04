@@ -665,7 +665,7 @@ func (r *AgentReconciler) runnerRollSettled(ctx context.Context, dep *appsv1.Dep
 	return podReady && dep.Annotations[annRunnerAwaiting] == "", false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: settles the owner's own roll once its new pod is ready and every machine that was ready before the roll is ready again, or its Agent no longer asks it to run (agentLeftTheRoll), and gives the wait up at `rollout.settleTimeout` whatever the pod is doing. It runs on the owner's turn, under the owner's lock and outside the roll lock, so the runner it calls holds up only this owner. The timeout is checked here and not only where a place in the roll is asked for: a runner already on its configured pod asks for no place, so a wait it never finishes would otherwise outlive the timeout that bounds it — and that wait is what pins its machines awake. A pod that never became ready keeps its place, since its release goes no further, and is marked stalled; the mark is also what stops the pin, so a broken release cannot hold the owner's machines up for good.
+// UNIT_BOUNDARY_DESCRIPTION: settles the owner's own roll once its new pod is ready and every machine that was ready before the roll is ready again, or its Agent no longer asks it to run (agentLeftTheRoll), and gives the wait up at `rollout.settleTimeout` whatever the pod is doing. It runs on the owner's turn, under the owner's lock and outside the roll lock, so the runner it calls holds up only this owner. The timeout is checked here and not only where a place in the roll is asked for: a runner already on its configured pod asks for no place, so a wait it never finishes would otherwise outlive the timeout that bounds it — and that wait is what pins its machines awake. A pod that never became ready keeps its place, since its release goes no further, and is marked stalled; the mark is also what stops the pin, so a broken release cannot hold the owner's machines up for good. A roll of a runner with no ready machines waits on nothing, so its own turn ends it as soon as the new pod is ready: the mark that records the roll keeps the idle checker from scaling that runner to zero, and the last such runner of an upgrade has no other owner's roll left to clear it.
 func (r *AgentReconciler) settleRunnerRoll(ctx context.Context, owner string, dep *appsv1.Deployment) *appsv1.Deployment {
 	awaiting := dep.Annotations[annRunnerAwaiting]
 	rolledAt, err := time.Parse(time.RFC3339, dep.Annotations[annRunnerRolledAt])
@@ -701,11 +701,14 @@ func (r *AgentReconciler) settleRunnerRoll(ctx context.Context, owner string, de
 		}
 		return dep
 	}
+	if awaiting == "" {
+		if updated := r.releaseRunnerRoll(ctx, dep, ""); updated != nil {
+			return updated
+		}
+		return dep
+	}
 	if dep.Annotations[annRunnerStalled] != "" {
 		dep = r.clearRunnerStallMark(ctx, dep)
-	}
-	if awaiting == "" {
-		return dep
 	}
 	if timedOut {
 		slog.Warn("vm runner: the roll's machines did not all come back in time, the next runner may roll", "owner", owner, "awaiting", awaiting, "timeout", timeout)

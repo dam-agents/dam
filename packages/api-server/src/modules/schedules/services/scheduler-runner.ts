@@ -44,6 +44,7 @@ export type ActivityStamp = AgentActivityStamp;
 export type RunNowResult =
   | "started"
   | "onboarding-pending"
+  | "agent-disabled"
   | "spend-limit"
   | "spend-ceiling"
   | "no-default-model"
@@ -94,6 +95,7 @@ export interface SchedulerRunnerDeps {
   activityStamps?: TtlStore<ActivityStamp>;
   onboardingPending?: (agentId: string) => Promise<boolean>;
   spendHold?: SpendHoldGate;
+  agentDisabled: (agentId: string) => Promise<boolean>;
   log?: (msg: string) => void;
   now?: () => Date;
   triggerDelivery: TriggerDeliveryReader;
@@ -496,6 +498,13 @@ export function createSchedulerRunner(
       await emitChanged(sched.agentId, sched.id);
       return;
     }
+    if (action.kind !== "poke" && (await deps.agentDisabled(sched.agentId))) {
+      log(`fire: one-time schedule ${sched.id}'s agent is disabled; missed`);
+      noteFire("missed");
+      await deps.repo.writeStatus(sched.id, missedStatus());
+      await emitChanged(sched.agentId, sched.id);
+      return;
+    }
     if (action.kind === "poke") {
       log(`fire: one-time schedule ${sched.id} is committed; poking again`);
     } else {
@@ -591,6 +600,12 @@ export function createSchedulerRunner(
       log(`fire: agent ${sched.agentId} has not finished onboarding; holding`);
       noteFire("held", { holdReason: "onboarding" });
       await hold("held: onboarding not complete");
+      return;
+    }
+    if (await deps.agentDisabled(sched.agentId)) {
+      log(`fire: agent ${sched.agentId} is disabled; skipping this run`);
+      noteFire("held", { holdReason: "agent_disabled" });
+      await hold("skipped: agent disabled");
       return;
     }
 
@@ -692,6 +707,10 @@ export function createSchedulerRunner(
           `run-now: agent ${sched.agentId} has not finished onboarding; refusing`,
         );
         return "onboarding-pending";
+      }
+      if (await deps.agentDisabled(sched.agentId)) {
+        log(`run-now: agent ${sched.agentId} is disabled; refusing`);
+        return "agent-disabled";
       }
       const firedAt = now();
       const eventId = `run:${scheduleId}:${firedAt.getTime()}`;

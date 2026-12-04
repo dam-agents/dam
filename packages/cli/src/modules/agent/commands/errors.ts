@@ -16,7 +16,7 @@ import {
   AgentUnavailableAtTransportError,
   NonJsonAnswerAtTransportError,
 } from "../../shared/trpc/trpc-client.js";
-import { startFailure } from "./wait-or-exit.js";
+import { disabledAgentReason, startFailure } from "./wait-or-exit.js";
 
 export function describeResolveError(
   error: ResolveError,
@@ -85,9 +85,11 @@ export async function exitOnAgentCallError(
     return process.exit(EXIT_RUNTIME_FAILURE);
   }
   const why =
+    (await disabledAgentReason(agentService, agent.id)) ??
     (unavailable instanceof AgentUnavailableAtTransportError
       ? unavailable.reason
-      : undefined) ?? (await startFailure(agentService, agent.id));
+      : undefined) ??
+    (await startFailure(agentService, agent.id));
   process.stderr.write(
     why
       ? `error: agent "${agent.name}" could not start: ${why}\n`

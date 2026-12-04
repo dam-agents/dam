@@ -14,7 +14,7 @@ import { statusTone } from "../lib/status-tone.js";
 import { agentKindBadge, starterKitBadge } from "../utils/agent-kind.js";
 import type { AgentDisplay } from "../utils/agent-resolver.js";
 import type { AgentUsage } from "../utils/sandbox-subtitle.js";
-import { AgentAvatar } from "./avatar/agent-avatar.js";
+import { AgentAvatar, avatarMood } from "./avatar/agent-avatar.js";
 import {
   agentFailures,
   ContributionFailuresBadge,
@@ -61,6 +61,7 @@ export function AgentSummary({
         name={agent.name}
         avatar={agent.avatar}
         size={64}
+        mood={avatarMood(display.state, agent)}
         className="mr-1 self-start"
       />
       <Box className="block min-w-0 flex-1">

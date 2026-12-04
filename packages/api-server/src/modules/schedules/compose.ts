@@ -73,6 +73,7 @@ export interface ComposeSchedulesAtBootOpts {
   onboardingPending?: (agentId: string) => Promise<boolean>;
   spendHold?: SpendHoldGate;
   triggerDelivery: TriggerDeliveryReader;
+  agentDisabled: (agentId: string) => Promise<boolean>;
 }
 
 export function composeSchedulesAtBoot(
@@ -104,6 +105,7 @@ export function composeSchedulesAtBoot(
       : {}),
     ...(opts.spendHold ? { spendHold: opts.spendHold } : {}),
     triggerDelivery: opts.triggerDelivery,
+    agentDisabled: opts.agentDisabled,
     log,
   });
   const worker = startScheduleWorker({

@@ -23,6 +23,7 @@ import {
   ANN_STARTER_KIT_ONBOARDED,
   ANN_STARTER_KIT_SEED,
   ANN_SWEEPABLE,
+  DISABLED_BY_KEY,
   DISABLED_KEY,
   INVOCATIONS_ACTIVE_KEY,
   LABEL_OWNER,
@@ -45,6 +46,7 @@ export interface SignalRecord {
   stopRequestToken: string | null;
   stopRequestedAt: Date | null;
   disabledAt: Date | null;
+  disabledBy: string | null;
   rollRev: string;
   reclaimedAt: Date | null;
   reclaimedActivityToken: string | null;
@@ -147,6 +149,7 @@ const KNOWN_ANNOTATIONS = new Set([
   ANN_STARTER_KIT_ONBOARDED,
   ANN_STARTER_KIT_SEED,
   ANN_SWEEPABLE,
+  DISABLED_BY_KEY,
   DISABLED_KEY,
   INVOCATIONS_ACTIVE_KEY,
   LAST_ACTIVITY_KEY,
@@ -569,6 +572,7 @@ export function rowsFromResource(
         stopRequestToken: null,
         stopRequestedAt: flaggedAt(annotations[STOP_REQUESTED_KEY]),
         disabledAt: flaggedAt(annotations[DISABLED_KEY]),
+        disabledBy: annotations[DISABLED_BY_KEY] || null,
         rollRev: annotations[ANN_ROLL_REV] ?? "",
         reclaimedAt: null,
         reclaimedActivityToken: null,
@@ -639,6 +643,7 @@ export function resourceFromRows(
   if (signals.invocationPinned) put(INVOCATIONS_ACTIVE_KEY, "true");
   put(STOP_REQUESTED_KEY, TIME_OF(signals.stopRequestedAt));
   put(DISABLED_KEY, TIME_OF(signals.disabledAt));
+  put(DISABLED_BY_KEY, signals.disabledBy ?? undefined);
   const reclaimedApplies =
     signals.reclaimedActivityToken !== null &&
     signals.reclaimedActivityToken === signals.lastActivityToken;

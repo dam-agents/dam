@@ -1,38 +1,35 @@
 {{/*
-API Server RBAC — ServiceAccount, Roles, RoleBindings (release ns + agent ns)
+API Server RBAC — the ServiceAccount in the release namespace, its Role and
+RoleBinding in the agent namespace
 */}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ include "platform.apiserver.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: apiserver
 ---
-# Read-only Role in release namespace
+# Empty, and kept: an install applied with `helm template | kubectl apply`
+# (docs/configuration.md) is not pruned the way `helm upgrade` prunes, so a
+# Role this release stopped rendering would keep the Secret grants it carried
+# on such an install. Applying these rules leaves it granting nothing.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ include "platform.apiserver.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: apiserver
-rules:
-  # No configmaps/pods here: the release namespace holds neither anything the
-  # api-server reads — templates are file-mounted, and reachability is the
-  # Agent's Ready condition. (The one ConfigMap it reads lives in the agent
-  # namespace: the Agent store's marker.)
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "list", "watch"]
+rules: []
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ include "platform.apiserver.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: apiserver
@@ -43,14 +40,14 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ include "platform.apiserver.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Release.Namespace | quote }}
 ---
 # Read/write Role in agent namespace
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ include "platform.apiserver.serviceAccountName" . }}
-  namespace: {{ .Values.agentNamespace }}
+  namespace: {{ .Values.agentNamespace | quote }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: apiserver
@@ -87,11 +84,17 @@ rules:
     resources: ["selfsubjectaccessreviews"]
     verbs: ["create"]
   {{- end }}
-  # Secrets for credentials. The chart-shipped agent templates are mounted as
-  # files, loaded at boot, not read through the K8s API.
+  # Secrets for credentials: the ones it mints per agent and owner, the
+  # owner-supplied refs it reads, the Slack app token and each workspace
+  # install's bot and refresh tokens, and the runner usage Secrets the
+  # controller writes. It learns most names at runtime, lists others by label —
+  # a selector RBAC cannot express — and cannot pin `create` to a name, so the
+  # grant is this namespace's Secrets. No code path watches or patches one, and
+  # this namespace is the only one it reaches: the release namespace holds the
+  # stores' passwords and grants it nothing.
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    verbs: ["get", "list", "create", "update", "delete"]
   # One ConfigMap: the marker the switch leaves when Agents and budgets become
   # authoritative in Postgres. Reading it is how a build that still reconciles
   # the custom resources learns to refuse to start rather than serve a store
@@ -129,7 +132,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ include "platform.apiserver.serviceAccountName" . }}
-  namespace: {{ .Values.agentNamespace }}
+  namespace: {{ .Values.agentNamespace | quote }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: apiserver
@@ -140,4 +143,4 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ include "platform.apiserver.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Release.Namespace | quote }}

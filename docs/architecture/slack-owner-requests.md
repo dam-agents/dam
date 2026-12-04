@@ -19,7 +19,8 @@ Without the feature, an owner gets no card and no hold on a Slack turn.
 
 An **addressed Slack turn** is one a person started and that shows the working status: a mention, a DM, a whisper, or the nudge after one of those.
 There a person waits in the thread and can end the wait.
-Ambient rounds, owned threads, and turns a bot or an app started are not addressed: nobody there can end a wait, so their requests are refused ([channel-turns](channel-turns.md)).
+A mention is addressed also on an ambient binding.
+Ambient rounds, owned threads, and bot or app turns are not addressed, so their requests are refused ([channel-turns](channel-turns.md)).
 
 ### The shared decision
 
