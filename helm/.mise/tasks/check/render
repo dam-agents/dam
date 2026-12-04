@@ -1057,6 +1057,53 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# The bundled Redis authenticates its server from a file and its probes from an
+# environment variable, so no argument of either process carries the password.
+# The password is generated per render, so the assertions read it from the
+# Secret in the same command that reads the manifest.
+redis_render=$(helm template platform . "${COMMON[@]}" | yq -o=json '.' | jq -s -c .)
+jq -e '
+  . as $all
+  | ([ $all[] | select(.kind == "Secret" and .metadata.name == "platform-redis-auth") ]) as $auth
+  | ($auth[0].data.password | @base64d) as $pw
+  | ($auth[0].data["valkey.conf"] | @base64d) as $conf
+  | ([ $all[] | select(.kind == "StatefulSet" and .metadata.name == "platform-redis") ][0]
+      .spec.template.spec) as $pod
+  | ($auth | length) == 1
+    and ($pw | length) > 0
+    and ([ $all[] | select(.metadata.name != "platform-redis-auth" or .kind != "Secret") ]
+      | tostring
+      | (contains($pw) | not)
+        and (contains($pw | @base64) | not)
+        and (contains($auth[0].data["valkey.conf"]) | not))
+    and $conf == ("appendonly yes\nappendfsync everysec\nrequirepass " + ($pw | @json) + "\n")
+    and ($pod.containers | length) == 1
+    and ($pod.containers[0].command == ["valkey-server"])
+    and ($pod.containers[0].args == ["/etc/valkey/valkey.conf"])
+    and ([ $pod.containers[0].env[]? | select(.name == "REDISCLI_AUTH")
+      | .valueFrom.secretKeyRef ] == [{"name": "platform-redis-auth", "key": "password"}])
+    and ([ $pod.containers[0].volumeMounts[]? | select(.name == "config")
+      | {mountPath: .mountPath, readOnly: .readOnly} ] == [{"mountPath": "/etc/valkey", "readOnly": true}])
+    and ([ $pod.volumes[]? | select(.name == "config") | .secret
+      | {secretName: .secretName, defaultMode: .defaultMode, items: .items} ]
+      == [{"secretName": "platform-redis-auth", "defaultMode": 292,
+           "items": [{"key": "valkey.conf", "path": "valkey.conf"}]}])
+    and [ $pod.containers[0].readinessProbe.exec.command, $pod.containers[0].livenessProbe.exec.command ]
+      == [["valkey-cli", "-e", "ping"], ["valkey-cli", "-e", "ping"]]' <<<"$redis_render" >/dev/null ||
+  { echo "the bundled Redis carries its password outside its Secret, in a process argument, or without the probes' check of it" >&2; exit 1; }
+# No probe means no credential for one: a render with probes off carries none,
+# and still renders the one Redis container the assertions above are about.
+redis_no_probes=$(helm template platform . "${COMMON[@]}" --set probes.enabled=false | yq -o=json '.' | jq -s -c .) ||
+  { echo "a render with probes off failed" >&2; exit 1; }
+jq -e '
+  [ .[] | select(.kind == "StatefulSet" and .metadata.name == "platform-redis") ] as $sets
+  | ($sets | length) == 1
+  and ($sets[0].spec.template.spec.containers | length) == 1
+  and ($sets[0].spec.template.spec.containers[0] as $c
+    | ([ $c.env[]? | select(.name == "REDISCLI_AUTH") ] | length) == 0
+      and ($c.readinessProbe == null) and ($c.livenessProbe == null))' \
+  <<<"$redis_no_probes" >/dev/null ||
+  { echo "a render without probes still hands Redis a credential nothing reads" >&2; exit 1; }
 # The stores' policy selects the pods the operators create, which they label
 # after the custom resources the subchart names, and admits ambient's kubelet
 # probe address; the ClickHouseCluster reads its `default` user's password from
