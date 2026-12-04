@@ -8,7 +8,10 @@ import type {
   Schedule,
   ScheduleSpecOnce,
 } from "api-server-api";
-import type { SchedulesRepository } from "../infrastructure/schedules-repository.js";
+import type {
+  SchedulesRepository,
+  ScheduleStatusWrite,
+} from "../infrastructure/schedules-repository.js";
 import type { ScheduleQueue } from "../infrastructure/schedule-queue.js";
 import { nextFireAt, triggerExpiry } from "../domain/recurrences.js";
 import { onceFireAction, onceFireAt } from "../domain/once.js";
@@ -520,12 +523,24 @@ export function createSchedulerRunner(
     }
     const spec = sched.spec;
     if (spec.type === "once") return fireOnce(sched, spec, fireAt, lastAttempt);
+    const replaceNext = async (
+      patch: ScheduleStatusWrite,
+      overtaken?: ScheduleStatusWrite,
+    ): Promise<boolean> => {
+      if (await deps.repo.replaceNextRun(scheduleId, fireAt, patch, overtaken))
+        return true;
+      log(
+        `fire: schedule ${scheduleId} changed while its fire was in flight; its edit keeps the next run and the job`,
+      );
+      return false;
+    };
     const hold = async (result: string) => {
       const after = nextFireAt(spec, now());
-      await deps.repo
-        .writeStatus(scheduleId, { lastFiredResult: result, nextRun: after })
-        .catch(() => {});
-      if (after) await deps.queue.enqueue(scheduleId, after, now());
+      const won = await replaceNext({
+        lastFiredResult: result,
+        nextRun: after,
+      });
+      if (won && after) await deps.queue.enqueue(scheduleId, after, now());
     };
     if (await deps.onboardingPending?.(sched.agentId)) {
       log(`fire: agent ${sched.agentId} has not finished onboarding; holding`);
@@ -567,20 +582,17 @@ export function createSchedulerRunner(
       noteFire("failure", { stage });
       const final = lastAttempt || noModelForGood(err);
       const after = final ? nextFireAt(spec, now()) : fireAt;
-      if (stage === "commit")
-        await deps.repo
-          .writeStatus(scheduleId, { lastFiredResult: result, nextRun: after })
-          .catch(() => {});
-      else
-        await deps.repo
-          .writeStatus(scheduleId, {
-            lastFiredAt: now(),
-            lastFiredResult: result,
-            nextRun: after,
-          })
-          .catch(() => {});
+      const run = { lastFiredAt: now(), lastFiredResult: result };
+      const won = await replaceNext(
+        {
+          ...(stage === "poke" && { lastFiredAt: run.lastFiredAt }),
+          lastFiredResult: result,
+          nextRun: after,
+        },
+        stage === "poke" ? run : { lastFiredResult: result },
+      );
       if (final) {
-        if (after) await deps.queue.enqueue(scheduleId, after, now());
+        if (won && after) await deps.queue.enqueue(scheduleId, after, now());
         await emitFired(sched, "failure");
       }
       if (final && !lastAttempt) return;
@@ -588,19 +600,13 @@ export function createSchedulerRunner(
     }
 
     const next = nextFireAt(spec, now());
-    if (!spec.precheck)
-      await deps.repo.writeStatus(scheduleId, {
-        lastFiredAt: now(),
-        lastFiredResult: "success",
-        nextRun: next,
-      });
-    else if (isFailureResult(sched.status?.lastResult))
-      await deps.repo.writeStatus(scheduleId, {
-        lastFiredResult: null,
-        nextRun: next,
-      });
-    else await deps.repo.writeStatus(scheduleId, { nextRun: next });
-    if (next) await deps.queue.enqueue(scheduleId, next, now());
+    const run = { lastFiredAt: now(), lastFiredResult: "success" as const };
+    const won = !spec.precheck
+      ? await replaceNext({ ...run, nextRun: next }, run)
+      : isFailureResult(sched.status?.lastResult)
+        ? await replaceNext({ lastFiredResult: null, nextRun: next })
+        : await replaceNext({ nextRun: next });
+    if (won && next) await deps.queue.enqueue(scheduleId, next, now());
     noteFire("success");
     await emitFired(sched, "success");
   }

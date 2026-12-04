@@ -1,6 +1,6 @@
 # Schedules
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 A **Schedule** is a task attached to an Agent that fires on its own: a recurrence or a single moment, and a task prompt.
 A recurring Schedule may carry a **Precheck**, a shell command that decides each occurrence before any model wakes.
@@ -136,6 +136,7 @@ It is refused, with the reason, for a one-time schedule, on an Agent still onboa
 
 - A fire is durable once its trigger commits, and the Agent wakes to receive it.
 - A redelivered fire never runs twice, and an expired one never replays.
+- A fire re-arms only while the schedule still runs there.
 - Quiet hours drop occurrences; they never defer them.
 - A broken Precheck allows the run.
 - A declined fire does not keep its Agent awake.

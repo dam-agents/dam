@@ -109,9 +109,16 @@ function makeDeps(opts?: {
     settings?: Record<string, string>;
   };
   validateSessionChoices?: SessionChoicesValidator;
+  /** UNIT_BOUNDARY_DESCRIPTION: an owner's edit that lands as the fire writes, which the write must lose to. */
+  editDuringWrite?: () => void;
+  writeError?: Error;
+  now?: Date;
 }) {
   const calls: string[] = [];
-  const fires: { result: string; nextRun: Date | null }[] = [];
+  const fires: { result: string; nextRun?: Date | null }[] = [];
+  let clock = opts?.now ?? new Date("2026-06-12T10:30:00Z");
+  let armed: string | undefined = opts?.storedNextRun ?? WAKE_STAMP;
+  let pendingEdit = opts?.editDuringWrite;
   let storedLastRun = opts?.lastRun;
   const stampedResults: { result: string | null; nextRun?: Date | null }[] = [];
   const nextRuns: (Date | null)[] = [];
@@ -144,7 +151,7 @@ function makeDeps(opts?: {
           : { ...ONCE_SCHEDULE };
       return id === SCHEDULE_ID
         ? makeSchedule(
-            opts?.storedNextRun,
+            armed,
             opts?.cron,
             opts?.precheck,
             storedLastRun,
@@ -166,10 +173,15 @@ function makeDeps(opts?: {
       },
       tx?: unknown,
     ) {
+      const edit = pendingEdit;
+      pendingEdit = undefined;
+      edit?.();
       wrote.push(patch);
+      if (patch.nextRun !== undefined)
+        armed = patch.nextRun ? patch.nextRun.toISOString() : undefined;
       if (tx) calls.push(`record:${patch.lastFiredResult}`);
       if (patch.lastFiredAt !== undefined) {
-        storedLastRun = WAKE_STAMP;
+        storedLastRun = patch.lastFiredAt.toISOString();
         if (patch.nextRun === undefined)
           stampedFires.push(patch.lastFiredResult as string);
         else
@@ -190,6 +202,34 @@ function makeDeps(opts?: {
       calls.push("commit");
       return out;
     },
+    async replaceNextRun(
+      _id: string,
+      expected: Date,
+      patch: {
+        lastFiredAt?: Date;
+        lastFiredResult?: string | null;
+        nextRun?: Date | null;
+      },
+      overtaken?: {
+        lastFiredAt?: Date;
+        lastFiredResult?: string | null;
+      },
+    ) {
+      if (opts?.writeError) throw opts.writeError;
+      const edit = pendingEdit;
+      pendingEdit = undefined;
+      edit?.();
+      if ((armed ? Date.parse(armed) : null) === expected.getTime()) {
+        await repo.writeStatus(_id, patch);
+        return true;
+      }
+      if (
+        overtaken &&
+        !(storedLastRun && Date.parse(storedLastRun) >= expected.getTime())
+      )
+        await repo.writeStatus(_id, overtaken);
+      return false;
+    },
     async applyStatusPatch(_id: string, patch: ScheduleStatusPatch) {
       patches.push(patch);
     },
@@ -198,7 +238,7 @@ function makeDeps(opts?: {
       return true;
     },
     async listAllEnabled() {
-      return [makeSchedule(opts?.storedNextRun, opts?.cron)];
+      return [makeSchedule(armed, opts?.cron)];
     },
   } as unknown as SchedulesRepository;
 
@@ -259,11 +299,18 @@ function makeDeps(opts?: {
       : {}),
     agentDisabled: async () => opts?.agentDisabled === true,
     log: () => {},
-    now: () => new Date("2026-06-12T10:30:00Z"),
+    now: () => clock,
   });
 
   return {
     runner,
+    setNow: (at: Date) => {
+      clock = at;
+    },
+    setNextRun: (at: string | undefined) => {
+      armed = at;
+    },
+    nextRun: () => armed,
     calls,
     fires,
     stampedResults,
@@ -1137,6 +1184,7 @@ describe("scheduler-runner fire", () => {
   // TEST_SCENARIO: once BullMQ's attempts are spent, the schedule must move on. Leaving nextRun on the dead occurrence makes the reconcile sweep revive the same failed job forever, so an hourly schedule whose agent was deleted never reaches 11:00 and looks enabled while being silently dead.
   it("advances to the next occurrence when the last attempt fails", async () => {
     const { runner, fires, enqueued } = makeDeps({
+      storedNextRun: "2026-06-12T10:00:00.000Z",
       wakeError: new Error("agent is gone"),
     });
 
@@ -1173,6 +1221,74 @@ describe("scheduler-runner fire", () => {
     } finally {
       sub.unsubscribe();
     }
+  });
+
+  /** TEST_SCENARIO: an owner's edit can land while a fire waits on the wake,
+   * even at the moment the fire writes, and the edit arms its own next run.
+   * The occurrence the fire derived from the older schedule must not replace
+   * that time nor its job, and the run the fire completed is still recorded. */
+  it("keeps the edited next run and records the fire it overtook", async () => {
+    const edited = "2026-06-12T12:00:00.000Z";
+    const deps = makeDeps({
+      editDuringWrite: () => {
+        deps.setNextRun(edited);
+      },
+    });
+
+    await deps.runner.buildFireHandler()(
+      SCHEDULE_ID,
+      new Date("2026-06-12T10:30:00Z"),
+    );
+
+    expect(deps.nextRun()).toBe(edited);
+    expect(deps.stampedFires).toEqual(["success"]);
+    expect(deps.fires).toEqual([]);
+    expect(deps.nextRuns).toEqual([]);
+    expect(deps.enqueued).toEqual([]);
+    expect(deps.events).toHaveLength(1);
+  });
+
+  /** TEST_SCENARIO: a fire whose wake is slow can finish after a later
+   * occurrence already ran. Its own occurrence is history then, so it changes
+   * neither the next run nor the record of the run that came after it. */
+  it("does not record an occurrence a later one overtook", async () => {
+    const deps = makeDeps({
+      now: new Date("2026-06-12T10:00:00Z"),
+      storedNextRun: "2026-06-12T10:00:00.000Z",
+    });
+    const fire = deps.runner.buildFireHandler();
+    await fire(SCHEDULE_ID, new Date("2026-06-12T10:00:00Z"));
+
+    deps.setNow(new Date("2026-06-12T11:00:05Z"));
+    await fire(SCHEDULE_ID, new Date("2026-06-12T11:00:00Z"));
+
+    deps.setNow(new Date("2026-06-12T11:05:00Z"));
+    await fire(SCHEDULE_ID, new Date("2026-06-12T10:00:00Z"));
+
+    expect(deps.lastRun()).toBe("2026-06-12T11:00:05.000Z");
+    expect(deps.stampedFires).toEqual([]);
+    expect(deps.fires).toEqual([
+      { result: "success", nextRun: new Date("2026-06-12T11:00:00Z") },
+      { result: "success", nextRun: new Date("2026-06-12T12:00:00Z") },
+    ]);
+    expect(deps.nextRun()).toBe("2026-06-12T12:00:00.000Z");
+  });
+
+  /** TEST_SCENARIO: a held occurrence arms the time after it, so a fire that
+   * finished while that write failed would leave the row on an occurrence
+   * nothing is queued for. The failure reaches BullMQ, which retries it. */
+  it("fails the fire rather than arming a hold it could not record", async () => {
+    const { runner, enqueued, stampedResults } = makeDeps({
+      onboardingPending: true,
+      writeError: new Error("postgres unreachable"),
+    });
+
+    await expect(
+      runner.buildFireHandler()(SCHEDULE_ID, new Date("2026-06-12T10:30:00Z")),
+    ).rejects.toThrow("postgres unreachable");
+
+    expect(enqueued).toEqual([]);
+    expect(stampedResults).toEqual([]);
   });
 
   // TEST_SCENARIO: a successful fire re-arms the next occurrence exactly once.
