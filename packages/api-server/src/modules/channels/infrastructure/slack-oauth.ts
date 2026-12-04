@@ -136,7 +136,19 @@ export function createSlackOAuthRoutes(deps: {
     const decision = typeof body.decision === "string" ? body.decision : "";
     const held = getCookie(c, SLACK_LINK_COOKIE);
     const parked = token ? await deps.confirms.peek(token) : null;
-    const inThisBrowser = Boolean(held) && parked?.browser === held;
+    /* UNIT_BOUNDARY_DESCRIPTION: an expired confirmation and a page opened in
+     * another browser fail for different reasons, so each says its own: the
+     * record is gone, or it names another browser. */
+    if (!parked) {
+      return c.html(
+        renderNotice(
+          deps.brandName,
+          "That confirmation has expired, so nothing was linked. Run the command again in Slack.",
+        ),
+        400,
+      );
+    }
+    const inThisBrowser = Boolean(held) && parked.browser === held;
     if (inThisBrowser)
       deleteCookie(c, SLACK_LINK_COOKIE, { path: "/api/slack" });
 

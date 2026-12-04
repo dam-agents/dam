@@ -118,11 +118,10 @@ export function useOAuthPopup(onResult: (result: OAuthPopupResult) => void) {
     if (channel)
       channel.onmessage = (e: MessageEvent) => {
         if (!isResult(e.data)) return;
-        const ownsTicket = Boolean(e.data.ticket);
-        if (
-          !ownsTicket &&
-          (!expectedRef.current || e.data.connection !== expectedRef.current)
-        )
+        /* UNIT_BOUNDARY_DESCRIPTION: every window hears the broadcast, so only
+         * the flow this window started may take it: the message names the
+         * connection the popup was opened for. */
+        if (!expectedRef.current || e.data.connection !== expectedRef.current)
           return;
         popupRef.current?.close();
         void finish(e.data).then(settle);

@@ -43,7 +43,10 @@ export interface OAuthFlowService {
     connectionId: string,
     opts?: { returnTo?: string; popup?: boolean },
   ): Promise<{ authUrl: string }>;
-  completeOAuth(state: string, code: string): Promise<{ ticket: string }>;
+  completeOAuth(
+    state: string,
+    code: string,
+  ): Promise<{ ticket: string; connectionId: string }>;
   finishOAuth(
     ticket: string,
   ): Promise<{ connectionId: string; ownerId: string }>;
@@ -132,41 +135,57 @@ export function createOAuthFlowService(deps: {
     },
 
     async completeOAuth(state, code) {
+      const parked = await deps.engine.peek<OAuthFlowPendingCtx>(state);
       const ticket = await deps.engine.park(state, code);
-      if (!ticket) throw new Error("invalid or expired OAuth state");
-      return { ticket };
+      if (!ticket || !parked) throw new Error("invalid or expired OAuth state");
+      return { ticket, connectionId: parked.ctx.connectionId };
     },
 
     async finishOAuth(ticket) {
       const parked = await deps.engine.peek<OAuthFlowPendingCtx>(ticket);
-      if (!parked?.code) throw new Error("invalid or expired sign-in");
+      if (!parked?.code)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This sign-in has expired or was already finished.",
+        });
       if (parked.ctx.ownerId !== deps.ownerId)
-        throw new Error(
-          "this sign-in was started by another account, so nothing was written",
-        );
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This sign-in was started by another account.",
+        });
       const pending = await deps.engine.consume<OAuthFlowPendingCtx>(ticket);
-      if (!pending?.code) throw new Error("invalid or expired sign-in");
+      if (!pending?.code)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This sign-in has expired or was already finished.",
+        });
       const code = pending.code;
       const conn = await deps.repo.get(
         pending.ctx.connectionId,
         pending.ctx.ownerId,
       );
       if (!conn) {
-        throw new Error(`connection ${pending.ctx.connectionId} not found`);
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "That connection no longer exists.",
+        });
       }
       if (conn.auth.kind !== "oauth") {
-        throw new Error(
-          `connection ${conn.id} auth kind is ${conn.auth.kind}; not OAuth`,
-        );
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "That connection is not an OAuth sign-in.",
+        });
       }
       if (
         pending.ctx.host !== undefined &&
         conn.auth.host !== undefined &&
         pending.ctx.host !== conn.auth.host
       ) {
-        throw new Error(
-          "this sign-in was started on another host of this connection",
-        );
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This sign-in was started on another host of this connection.",
+        });
       }
       const clientSecret = await resolveOAuthClientSecret({
         ...deps,
@@ -193,9 +212,10 @@ export function createOAuthFlowService(deps: {
       await deps.connectionLock(connectionRefreshLockKey(conn.id), async () => {
         const fresh = await deps.repo.get(conn.id, pending.ctx.ownerId);
         if (!fresh || fresh.auth.kind !== "oauth")
-          throw new Error(
-            `connection ${conn.id} changed while the sign-in finished`,
-          );
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "That connection changed while the sign-in finished.",
+          });
 
         const fields: Record<string, string> = {
           access_token: tokens.accessToken,

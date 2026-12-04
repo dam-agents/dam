@@ -2,16 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 
 import { emitToast } from "@/lib/toast";
 
-import { api } from "../../../api.js";
-import { queryClient } from "../../../query-client.js";
-import { trpc } from "../../../trpc.js";
 import { useAgents } from "../../agents/api/queries.js";
 import { parseRoute } from "../../platform/lib/routes.js";
 import { useAgentConnectionGrants } from "../../sandboxes/hooks/use-agent-connection-grants.js";
 import { useAppConnections } from "../api/queries.js";
 import { useGrantScopeAgent } from "../hooks/use-grant-scope-agent.js";
 import { parentAddedMessage } from "../lib/connection-hierarchy.js";
-import { signedInConnectionId, signedInTicket } from "../lib/oauth-return.js";
+import { finishReturnedSignIn } from "../lib/finish-returned-sign-in.js";
+import { signedInConnectionId } from "../lib/oauth-return.js";
 import { signInFollowUpStep } from "../lib/sign-in-follow-up.js";
 import { GrantGithubScopeDialog } from "./grant-github-scope-dialog.js";
 
@@ -22,33 +20,12 @@ export function SignInFollowUp() {
       ? null
       : signedInConnectionId(window.location.search),
   );
-  /* UNIT_BOUNDARY_DESCRIPTION: a sign-in that came back in this window is
-   * finished here, with this person's credential; the callback stored nothing.
-   * A finish that fails leaves the Connection as it was and says so. */
   useEffect(() => {
-    const ticket = signedInTicket(window.location.search);
-    if (!ticket) return;
-    void api.connections.finishOAuth
-      .mutate({ ticket })
-      .then((finished) => {
-        void queryClient.invalidateQueries({
-          queryKey: trpc.connections.list.queryKey(),
-        });
-        setConnectionId((held) => held ?? finished.connectionId);
-        window.history.replaceState(
-          {},
-          "",
-          `${window.location.pathname}?oauth=success&connection=${encodeURIComponent(finished.connectionId)}`,
-        );
-        emitToast({ kind: "success", message: "Connection authorized." });
-      })
-      .catch((err: unknown) =>
-        emitToast({
-          kind: "error",
-          message:
-            err instanceof Error ? err.message : "The sign-in did not finish.",
-        }),
-      );
+    void finishReturnedSignIn().then((finished) => {
+      if (finished === null) return;
+      if (parseRoute(window.location.pathname).view === "starter-kit") return;
+      setConnectionId((held) => held ?? finished);
+    });
   }, []);
   const clear = useCallback(() => setConnectionId(null), []);
   if (connectionId === null) return null;

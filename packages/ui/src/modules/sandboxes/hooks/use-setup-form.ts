@@ -7,6 +7,7 @@ import { z } from "zod";
 import { emitToast } from "../../../lib/toast.js";
 import { usePrefilledSandboxName } from "../../agents/hooks/use-default-sandbox-name.js";
 import { fetchConnection } from "../../connections/api/queries.js";
+import { finishReturnedSignIn } from "../../connections/lib/finish-returned-sign-in.js";
 
 export type SetupFlow = "coding-agent" | "starter-kit";
 
@@ -132,34 +133,41 @@ export function useSetupForm(
 
   useEffect(() => {
     if (!returnPath) return;
-    const params = new URLSearchParams(window.location.search);
-    const result = params.get("oauth");
-    if (!result) return;
-    window.history.replaceState({}, "", returnPath);
-    const connectionId = params.get("connection");
-    if (result === "success" && connectionId) {
-      void returnedConnectionKind(connectionId).then((kind) =>
-        match(kind)
-          .with("sign-in", () => setSignedInParentId(connectionId))
-          .with("connection", () => toggleConnection(connectionId, true))
-          .with("unreadable", () =>
-            emitToast({
-              kind: "error",
-              message:
-                "Connection authorized, but it couldn't be read, so it wasn't added. Add it from the connection list.",
-            }),
-          )
-          .exhaustive(),
-      );
-      return;
+    /* UNIT_BOUNDARY_DESCRIPTION: a sign-in that came back with a ticket is
+     * finished before this reads the link, so what it reads is the finished
+     * Connection or the reason the sign-in did not finish. */
+    void finishReturnedSignIn().then(readReturnedConnection);
+
+    function readReturnedConnection(): void {
+      const params = new URLSearchParams(window.location.search);
+      const result = params.get("oauth");
+      if (!result) return;
+      window.history.replaceState({}, "", returnPath);
+      const connectionId = params.get("connection");
+      if (result === "success" && connectionId) {
+        void returnedConnectionKind(connectionId).then((kind) =>
+          match(kind)
+            .with("sign-in", () => setSignedInParentId(connectionId))
+            .with("connection", () => toggleConnection(connectionId, true))
+            .with("unreadable", () =>
+              emitToast({
+                kind: "error",
+                message:
+                  "Connection authorized, but it couldn't be read, so it wasn't added. Add it from the connection list.",
+              }),
+            )
+            .exhaustive(),
+        );
+        return;
+      }
+      emitToast({
+        kind: "error",
+        message:
+          result === "success"
+            ? "Connection authorized, but no connection was returned."
+            : `Connection authorization failed: ${params.get("message") ?? "unknown error"}`,
+      });
     }
-    emitToast({
-      kind: "error",
-      message:
-        result === "success"
-          ? "Connection authorized, but no connection was returned."
-          : `Connection authorization failed: ${params.get("message") ?? "unknown error"}`,
-    });
   }, [key, returnPath, toggleConnection]);
 
   return {

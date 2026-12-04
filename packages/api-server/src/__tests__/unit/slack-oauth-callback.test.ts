@@ -253,6 +253,9 @@ describe("slack oauth callback — the confirm page", () => {
     const expired = await confirm(h.routes, token, { cookie });
 
     expect(expired.status).toBe(400);
+    const notice = await expired.text();
+    expect(notice).toContain("expired");
+    expect(notice).not.toContain("not valid in this browser");
     expect(h.link).not.toHaveBeenCalled();
   });
 

@@ -58,17 +58,19 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
     const returnTo = sanitizeReturnTo(peeked?.ctx.returnTo);
     const popup = Boolean(peeked?.ctx.popup);
 
-    const respondSuccess = (ticket: string) => {
+    const respondSuccess = (ticket: string, connection: string) => {
       if (popup)
         return c.html(
           renderPopupResult(targetOrigin, deps.brandName, {
             oauth: "success",
             ticket,
+            connection,
           }),
         );
       const params = new URLSearchParams();
       params.set("oauth", "success");
       params.set("ticket", ticket);
+      params.set("connection", connection);
       return c.redirect(`${deps.uiBaseUrl}${returnTo}?${params.toString()}`);
     };
 
@@ -106,7 +108,7 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
 
     try {
       const result = await flow.completeOAuth(state, code);
-      return respondSuccess(result.ticket);
+      return respondSuccess(result.ticket, result.connectionId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown error";
       return respondError(msg);
@@ -118,6 +120,7 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
 
 interface PopupResult {
   oauth: "success" | "error";
+  connection?: string;
   ticket?: string;
   message?: string;
 }

@@ -112,9 +112,9 @@ describe("a Connection sign-in and the person who started it", () => {
     const state = new URL(authUrl).searchParams.get("state")!;
     const { ticket } = await mine.flow.completeOAuth(state, "code");
 
-    await expect(theirs.flow.finishOAuth(ticket)).rejects.toThrow(
-      "another account",
-    );
+    await expect(theirs.flow.finishOAuth(ticket)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
     expect(theirs.written).toEqual({});
     expect(theirs.authUpdates).toEqual([]);
 
@@ -128,13 +128,13 @@ describe("a Connection sign-in and the person who started it", () => {
     const { authUrl } = await h.flow.startOAuth("conn-1");
     const state = new URL(authUrl).searchParams.get("state")!;
 
-    await expect(h.flow.finishOAuth(state)).rejects.toThrow(
-      "invalid or expired",
-    );
+    await expect(h.flow.finishOAuth(state)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
     const { ticket } = await h.flow.completeOAuth(state, "code");
-    await expect(h.flow.finishOAuth(state)).rejects.toThrow(
-      "invalid or expired",
-    );
+    await expect(h.flow.finishOAuth(state)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
     expect(h.written).toEqual({});
 
     await h.flow.finishOAuth(ticket);
