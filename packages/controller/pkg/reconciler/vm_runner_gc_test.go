@@ -172,8 +172,8 @@ func TestTheSweepRemovesAnUnusedRunner(t *testing.T) {
 	assert.False(t, runnerClaimExists(t, r, testOwner))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a runner whose Deployment is gone and whose own objects are still there: what a removal that failed after the Deployment leaves, made by taking only the Deployment where the removal would have taken the lot. The setup's runner Secrets carry no labels, where the ones a reconcile writes do, and that label is what the leftover pass finds them by.
-func leaveRunnerObjectsWithoutTheirDeployment(t *testing.T, r *AgentReconciler, owner string) {
+// UNIT_BOUNDARY_DESCRIPTION: a runner's own objects as a removal leaves them: its claim marked for deletion, and its Secrets carrying the labels a reconcile writes, where the setup's carry none.
+func markRunnerObjectsForRemoval(t *testing.T, r *AgentReconciler, owner string) {
 	t.Helper()
 	ctx := context.Background()
 	for _, name := range []string{r.runnerName(owner), r.runnerTLSName(owner)} {
@@ -183,7 +183,14 @@ func leaveRunnerObjectsWithoutTheirDeployment(t *testing.T, r *AgentReconciler, 
 		_, err = r.client.CoreV1().Secrets("test-agents").Update(ctx, sec, metav1.UpdateOptions{})
 		require.NoError(t, err)
 	}
-	require.NoError(t, r.client.AppsV1().Deployments("test-agents").Delete(ctx, r.runnerName(owner), metav1.DeleteOptions{}))
+	require.NoError(t, r.markRunnerClaim(ctx, owner, false))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a runner whose Deployment is gone and whose own objects are still there: what a removal that failed after the Deployment leaves, made by taking only the Deployment where the removal would have taken the lot.
+func leaveRunnerObjectsWithoutTheirDeployment(t *testing.T, r *AgentReconciler, owner string) {
+	t.Helper()
+	markRunnerObjectsForRemoval(t, r, owner)
+	require.NoError(t, r.client.AppsV1().Deployments("test-agents").Delete(context.Background(), r.runnerName(owner), metav1.DeleteOptions{}))
 }
 
 // TEST_SCENARIO: a removal took the runner's Deployment and then failed, so the owner's claim, credentials, Service, NetworkPolicy and Certificate are left with nothing to be found by. The owner has no Agent: the sweep's leftover pass removes them all.
@@ -207,6 +214,77 @@ func TestWhatADeletedRunnerLeftBehindIsCollected(t *testing.T) {
 	_, err = r.client.NetworkingV1().NetworkPolicies("test-agents").Get(ctx, r.runnerName(testOwner)+"-ingress", metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
 	_, err = r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err))
+}
+
+// TEST_SCENARIO: a claim with no Deployment, no Agent and no mark of removal is what a restore leaves when the claims are written before the Agents, and what a switch from a pod runner to the host runner leaves on purpose. Nothing proves a delete was ever meant, and the claim holds every machine disk of that owner, so the leftover pass leaves it.
+func TestAClaimNobodyMarkedForRemovalStays(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	require.NoError(t, r.client.AppsV1().Deployments("test-agents").Delete(ctx, r.runnerName(testOwner), metav1.DeleteOptions{}))
+
+	r.ReconcileOrphanMachines(ctx)
+
+	assert.True(t, runnerClaimExists(t, r, testOwner), "an unmarked claim is nobody's to delete")
+}
+
+// TEST_SCENARIO: a claim whose owner has no Agent and whose runner is gone, and which a removal marked for deletion. The mark is the one proof that a delete was meant, and no Deployment is left to finish it, so the leftover pass does.
+func TestAClaimMarkedForRemovalIsCollected(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+
+	r.ReconcileOrphanMachines(ctx)
+
+	assert.False(t, runnerClaimExists(t, r, testOwner))
+}
+
+// TEST_SCENARIO: the sweep listed no runner before the inventory, because a reconcile was about to create one, or because the list was behind. The inventory reads the Deployment again by name under the owner's lock, finds it, and removes nothing of the owner's.
+func TestLeftoversOfARunnerTheSweepCouldNotListAreKept(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	leaveRunnerUnused(t, r, node)
+	markRunnerObjectsForRemoval(t, r, testOwner)
+
+	r.client.(*fake.Clientset).PrependReactor("list", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &appsv1.DeploymentList{}, nil
+	})
+
+	r.ReconcileOrphanMachines(ctx)
+
+	assert.True(t, runnerDeploymentExists(t, r, testOwner), "the runner was never deleted from")
+	assert.True(t, runnerClaimExists(t, r, testOwner), "and nothing it owns goes with it")
+	_, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	assert.NoError(t, err)
+}
+
+// TEST_SCENARIO: one kind cannot be listed at all — a timeout, a denial, or a cluster without that CRD. That kind is skipped, and the kinds that could be read are still collected: the list must never be read as an empty one, nor be used after it failed.
+func TestAListThatFailsSkipsOnlyItsKind(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+
+	r.dynamic.(interface {
+		PrependReactor(verb, resource string, reaction k8stesting.ReactionFunc)
+	}).PrependReactor("list", "certificates", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewTimeoutError("the certificates cannot be listed", 0)
+	})
+
+	r.ReconcileOrphanMachines(ctx)
+
+	assert.False(t, runnerClaimExists(t, r, testOwner), "the kinds that could be read are still collected")
+	_, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
 }
 
@@ -235,13 +313,28 @@ func TestALeftoverClaimMarkedKeptStays(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
 	leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
-	require.NoError(t, r.markRunnerClaimKept(ctx, testOwner))
+	require.NoError(t, r.markRunnerClaim(ctx, testOwner, true))
 
 	r.ReconcileOrphanMachines(ctx)
 
 	require.True(t, runnerClaimExists(t, r, testOwner), "a claim marked kept is never removed")
 	_, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the rest of the runner is not kept with it")
+}
+
+// TEST_SCENARIO: a claim a removal marked but did not get to delete is the claim the next Agent's runner is built on. The mark goes with that reuse, or a later leftover pass would take the disks of a runner that is there.
+func TestARunnerRebuiltOnAClaimClearsTheMarkOfItsRemoval(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.markRunnerClaim(ctx, testOwner, false))
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+
+	claim, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.NotContains(t, claim.Annotations, annRunnerClaimRemovalPending)
 }
 
 // TEST_SCENARIO: a runner whose Deployment is there is a runner, not a leftover: the leftover pass leaves it and everything it owns alone.
@@ -278,11 +371,14 @@ func TestAFailedStepAfterTheRunnerIsGoneLeavesAnEvent(t *testing.T) {
 	r.ReconcileOrphanMachines(ctx)
 
 	assert.False(t, runnerDeploymentExists(t, r, testOwner), "the runner goes first, as it always has")
+	secret, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
 	events := eventsOn(t, r, r.runnerName(testOwner))
 	require.Len(t, events, 1)
 	assert.Equal(t, corev1.EventTypeWarning, events[0].Type)
 	assert.Equal(t, reasonRunnerObjectLeftBehind, events[0].Reason)
 	assert.Equal(t, "Secret", events[0].InvolvedObject.Kind)
+	assert.Equal(t, secret.UID, events[0].InvolvedObject.UID, "the Event names the object that survived by its UID")
 }
 
 // TEST_SCENARIO: the sweep has just removed the runner and its claim is still terminating — its pod holds it until it exits. A reconcile of a new vm agent of that owner must not build a runner on that claim, whose disks go with it; it reports that it is waiting, ensures no machine, and asks to be looked at again soon.

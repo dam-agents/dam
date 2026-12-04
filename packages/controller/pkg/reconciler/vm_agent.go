@@ -593,11 +593,6 @@ func (r *AgentReconciler) collectUnreachableRunner(ctx context.Context, owner st
 		return
 	}
 	slog.Warn("orphan machine GC: removing a VM runner that cannot be reached and whose owner has no agents; its claim is kept, with every disk on it", "owner", owner, "claim", r.runnerName(owner), "for", since.Round(time.Second), "error", cause)
-	// UNIT_BOUNDARY_DESCRIPTION: the mark is written before the removal starts, and the removal writes it again as it goes: the mark is the one thing that tells the leftover pass this claim is an operator's, and that pass cannot tell an unmarked one from a claim whose runner is gone for good. A claim that cannot be marked keeps its runner, and the mark is tried again on the next sweep, since a removal that goes on would leave the disks behind in no state anyone could find them by.
-	if err := r.markRunnerClaimKept(ctx, owner); err != nil && !k8serrors.IsNotFound(err) {
-		slog.Warn("orphan machine GC: the claim kept for an unreachable runner could not be marked, so the runner stays until it can be", "owner", owner, "error", err)
-		return
-	}
 	r.deleteRunner(ctx, owner, true)
 }
 

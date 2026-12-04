@@ -44,10 +44,11 @@ const (
 	vmRunnerPort         = 4600
 	vmRunnerUsageLabel   = "agent-platform.ai/vm-runner-usage"
 	annRunnerClaimKept   = "agent-platform.ai/vm-runner-claim-kept"
+	// UNIT_BOUNDARY_DESCRIPTION: the mark a removal writes on the claim it is about to delete, before it deletes the runner's Deployment. A claim is the one copy of an owner's machine disks, so an unmarked claim is never proof of a failed delete: it may be a claim a restore wrote before its Agents, or one a pod runner left at a switch to the host runner. Only a claim carrying this mark is removed by the leftover pass.
+	annRunnerClaimRemovalPending = "agent-platform.ai/vm-runner-claim-removal-pending"
 
-	// UNIT_BOUNDARY_DESCRIPTION: the reasons of the Events written on a runner object the removal could not delete: the runner's Deployment is gone by then and is where the controller's other runner Events go, so the object that survived carries its own account of why.
+	// UNIT_BOUNDARY_DESCRIPTION: the reason of the Events written on a runner object the removal could not delete: the runner's Deployment is gone by then and is where the controller's other runner Events go, so the object that survived carries its own account of why.
 	reasonRunnerObjectLeftBehind = "RunnerObjectLeftBehind"
-	reasonRunnerClaimUnmarked    = "RunnerClaimUnmarked"
 
 	// UNIT_BOUNDARY_DESCRIPTION: where a runner pod's loader finds the runner releases. The node's staged releases are read-only, and the loader's own emptyDir holds the release the controller named over the machine API, its copies of the release it runs, and the status the runner serves.
 	vmRunnerReleasesPath = vmRunnerStatePath + "/releases"
@@ -486,7 +487,9 @@ func (r *AgentReconciler) applyRunnerPVC(ctx context.Context, owner string) erro
 		existing.OwnerReferences = kept
 		_, reclaimed := existing.Annotations[annRunnerClaimKept]
 		delete(existing.Annotations, annRunnerClaimKept)
-		if repairRunnerMeta(&existing.ObjectMeta, vmRunnerLabels(owner, r.config.ReleaseName), nil) || disowned || reclaimed {
+		_, pending := existing.Annotations[annRunnerClaimRemovalPending]
+		delete(existing.Annotations, annRunnerClaimRemovalPending)
+		if repairRunnerMeta(&existing.ObjectMeta, vmRunnerLabels(owner, r.config.ReleaseName), nil) || disowned || reclaimed || pending {
 			updated, err := r.client.CoreV1().PersistentVolumeClaims(ns).Update(ctx, existing, metav1.UpdateOptions{})
 			if err != nil {
 				return fmt.Errorf("restoring the runner claim's labels and removing its owner: %w", err)
@@ -876,8 +879,9 @@ func (r *AgentReconciler) knownRunners(ctx context.Context) ([]runnerRef, error)
 	return out, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a runner's objects are removed after its own Deployment, so a delete that failed leaves something the sweep finds nothing by: the Deployment is how it lists runners. This lists what carries the runner component label, skips every owner that still has a Deployment, and for each of those reads the owner's Agents live under the owner's lock. An owner who still has an Agent keeps every leftover, because the next reconcile builds the runner around them and a claim taken away would take that owner's machine disks. An owner with no Agent left loses the rest, except a claim marked annRunnerClaimKept, which is an operator's to remove.
-// UNIT_BOUNDARY_DESCRIPTION: each list is label-selected and nothing outside the runner label is read, so a cluster's other objects cost one selector each. The delete names the UID that was listed, so an object that was replaced meanwhile is left alone.
+// UNIT_BOUNDARY_DESCRIPTION: a runner's objects are removed after its own Deployment, so a delete that failed leaves something the sweep finds nothing by: the Deployment is how it lists runners. This lists what carries the runner component label, and for each owner whose runner is not there it asks, under the owner's lock, whether one is coming back: the Deployment is read again by name, an Agent in the cache keeps everything, and so does a live read that finds one. Only when neither answers is anything removed, and then only the objects this controller gives that owner's runner, never another object that happens to carry the label.
+// UNIT_BOUNDARY_DESCRIPTION: a claim is the one copy of an owner's machine disks, so it is never removed on the strength of what is absent: it goes only when the removal marked it for deletion before it deleted the runner. A claim without that mark is what an install restored before its Agents, or what a runner pod left at a switch to the host runner, and it stays for the runner built on it.
+// UNIT_BOUNDARY_DESCRIPTION: every list is label-selected, only the runner's own names survive it, and a list that fails ends its kind rather than being read as an empty one. A delete names the object that was listed, and a claim its resourceVersion too, so an object replaced meanwhile is left alone.
 func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 	ns := r.config.Namespace
 	list := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + vmRunnerComponent}
@@ -895,108 +899,150 @@ func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 	for owner, objects := range r.runnerLeftovers(ctx, list, live) {
 		lock := r.ownerLock(owner)
 		lock.Lock()
-		agents, err := r.backend.List(ctx, labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner}))
+		_, err := r.client.AppsV1().Deployments(ns).Get(ctx, r.runnerName(owner), metav1.GetOptions{})
 		switch {
-		case err != nil:
-			slog.Warn("runner leftovers: reading the owner's agents failed, nothing of the owner's is removed", "owner", owner, "error", err)
-		case len(agents) > 0:
-			slog.Info("runner leftovers: the owner has an Agent, so its runner's objects are kept for the runner built around them", "owner", owner, "agents", len(agents))
+		case err == nil:
+			slog.Info("runner leftovers: the owner's runner is there after all, so nothing of the owner's is removed", "owner", owner)
+		case err != nil && !k8serrors.IsNotFound(err):
+			slog.Warn("runner leftovers: reading the owner's runner failed, nothing of the owner's is removed", "owner", owner, "error", err)
+		case r.cachedOwnerAgents(ctx, owner) > 0:
+			slog.Info("runner leftovers: the owner has an Agent, so its runner's objects are kept for the runner built around them", "owner", owner)
 		default:
-			for _, object := range objects {
-				if err := object.remove(); err != nil && !k8serrors.IsNotFound(err) {
-					slog.Warn("runner leftovers: an object was not removed", "owner", owner, "kind", object.kind, "name", object.name, "error", err)
+			agents, err := r.backend.List(ctx, labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner}))
+			if err != nil {
+				slog.Warn("runner leftovers: reading the owner's agents failed, nothing of the owner's is removed", "owner", owner, "error", err)
+			} else if len(agents) > 0 {
+				slog.Info("runner leftovers: the owner has an Agent, so its runner's objects are kept for the runner built around them", "owner", owner, "agents", len(agents))
+			} else {
+				for _, object := range objects {
+					if err := object.remove(); err != nil && !k8serrors.IsNotFound(err) {
+						slog.Warn("runner leftovers: an object was not removed", "owner", owner, "kind", object.kind, "name", object.name, "error", err)
+					}
 				}
+				slog.Info("runner leftovers: removed what a deleted runner left of an owner with no agents", "owner", owner, "objects", len(objects))
 			}
-			slog.Info("runner leftovers: removed what a deleted runner left of an owner with no agents", "owner", owner, "objects", len(objects))
 		}
 		lock.Unlock()
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the runner component label finds, by owner. A Secret list carries its payloads, which is what the sweep's other Secret list already costs, and every other list is small.
+// UNIT_BOUNDARY_DESCRIPTION: what the runner component label finds of one release, by owner: the objects this controller gives an owner's runner and nothing else that carries the label, such as a Secret someone copied out of one of them. A Secret list carries its payloads, which is what the sweep's other Secret list already costs, and every other list is small.
 func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListOptions, live map[string]bool) map[string][]runnerObject {
 	ns := r.config.Namespace
 	type listed struct {
-		owner string
-		name  string
-		uid   types.UID
+		owner           string
+		name            string
+		uid             types.UID
+		resourceVersion string
 	}
-	byUID := func(uid types.UID) metav1.DeleteOptions {
+	owned := func(kind, owner, name string) bool {
+		switch kind {
+		case "PersistentVolumeClaim", "Service":
+			return name == r.runnerName(owner)
+		case "Certificate":
+			return name == r.runnerTLSName(owner)
+		case "Secret":
+			return name == r.runnerName(owner) || name == r.runnerTLSName(owner) || name == r.runnerUsageName(owner)
+		case "NetworkPolicy":
+			return name == r.runnerName(owner)+"-ingress"
+		}
+		return false
+	}
+	byUID := func(item listed) metav1.DeleteOptions {
+		uid := item.uid
 		return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
 	}
 	kinds := []struct {
 		apiVersion string
 		kind       string
 		list       func() ([]listed, error)
-		remove     func(name string, uid types.UID) error
+		remove     func(listed) error
 	}{
 		{"v1", "PersistentVolumeClaim", func() ([]listed, error) {
 			claims, err := r.client.CoreV1().PersistentVolumeClaims(ns).List(ctx, list)
+			if err != nil {
+				return nil, err
+			}
 			var out []listed
 			for i := range claims.Items {
 				claim := &claims.Items[i]
-				if _, kept := claim.Annotations[annRunnerClaimKept]; kept {
+				_, pending := claim.Annotations[annRunnerClaimRemovalPending]
+				if _, kept := claim.Annotations[annRunnerClaimKept]; !pending || kept {
 					continue
 				}
-				out = append(out, listed{claim.Labels[envoyOwnerLabel], claim.Name, claim.UID})
+				out = append(out, listed{claim.Labels[envoyOwnerLabel], claim.Name, claim.UID, claim.ResourceVersion})
 			}
-			return out, err
-		}, func(name string, uid types.UID) error {
-			return r.client.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, name, byUID(uid))
+			return out, nil
+		}, func(item listed) error {
+			uid, rv := item.uid, item.resourceVersion
+			return r.client.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, item.name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
 		}},
 		{"cert-manager.io/v1", "Certificate", func() ([]listed, error) {
 			certs, err := r.dynamic.Resource(certificateGVR).Namespace(ns).List(ctx, list)
+			if err != nil {
+				return nil, err
+			}
 			var out []listed
 			for i := range certs.Items {
-				out = append(out, listed{certs.Items[i].GetLabels()[envoyOwnerLabel], certs.Items[i].GetName(), certs.Items[i].GetUID()})
+				out = append(out, listed{certs.Items[i].GetLabels()[envoyOwnerLabel], certs.Items[i].GetName(), certs.Items[i].GetUID(), certs.Items[i].GetResourceVersion()})
 			}
-			return out, err
-		}, func(name string, uid types.UID) error {
-			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, name, byUID(uid))
+			return out, nil
+		}, func(item listed) error {
+			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, item.name, byUID(item))
 		}},
 		{"v1", "Secret", func() ([]listed, error) {
 			secrets, err := r.client.CoreV1().Secrets(ns).List(ctx, list)
+			if err != nil {
+				return nil, err
+			}
 			var out []listed
 			for i := range secrets.Items {
-				out = append(out, listed{secrets.Items[i].Labels[envoyOwnerLabel], secrets.Items[i].Name, secrets.Items[i].UID})
+				out = append(out, listed{secrets.Items[i].Labels[envoyOwnerLabel], secrets.Items[i].Name, secrets.Items[i].UID, secrets.Items[i].ResourceVersion})
 			}
-			return out, err
-		}, func(name string, uid types.UID) error {
-			return r.client.CoreV1().Secrets(ns).Delete(ctx, name, byUID(uid))
+			return out, nil
+		}, func(item listed) error {
+			return r.client.CoreV1().Secrets(ns).Delete(ctx, item.name, byUID(item))
 		}},
 		{"v1", "Service", func() ([]listed, error) {
 			services, err := r.client.CoreV1().Services(ns).List(ctx, list)
+			if err != nil {
+				return nil, err
+			}
 			var out []listed
 			for i := range services.Items {
-				out = append(out, listed{services.Items[i].Labels[envoyOwnerLabel], services.Items[i].Name, services.Items[i].UID})
+				out = append(out, listed{services.Items[i].Labels[envoyOwnerLabel], services.Items[i].Name, services.Items[i].UID, services.Items[i].ResourceVersion})
 			}
-			return out, err
-		}, func(name string, uid types.UID) error {
-			return r.client.CoreV1().Services(ns).Delete(ctx, name, byUID(uid))
+			return out, nil
+		}, func(item listed) error {
+			return r.client.CoreV1().Services(ns).Delete(ctx, item.name, byUID(item))
 		}},
 		{"networking.k8s.io/v1", "NetworkPolicy", func() ([]listed, error) {
 			policies, err := r.client.NetworkingV1().NetworkPolicies(ns).List(ctx, list)
+			if err != nil {
+				return nil, err
+			}
 			var out []listed
 			for i := range policies.Items {
-				out = append(out, listed{policies.Items[i].Labels[envoyOwnerLabel], policies.Items[i].Name, policies.Items[i].UID})
+				out = append(out, listed{policies.Items[i].Labels[envoyOwnerLabel], policies.Items[i].Name, policies.Items[i].UID, policies.Items[i].ResourceVersion})
 			}
-			return out, err
-		}, func(name string, uid types.UID) error {
-			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name, byUID(uid))
+			return out, nil
+		}, func(item listed) error {
+			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, item.name, byUID(item))
 		}},
 	}
 	leftovers := map[string][]runnerObject{}
 	for _, kind := range kinds {
 		items, err := kind.list()
 		if err != nil {
-			slog.Warn("runner leftovers: listing failed", "kind", kind.kind, "error", err)
+			slog.Warn("runner leftovers: listing failed, so none of that kind is removed", "kind", kind.kind, "error", err)
+			continue
 		}
 		for _, item := range items {
-			if item.owner == "" || live[item.owner] {
+			if item.owner == "" || live[item.owner] || !owned(kind.kind, item.owner, item.name) {
 				continue
 			}
 			leftovers[item.owner] = append(leftovers[item.owner], runnerObject{kind.apiVersion, kind.kind, item.name, reasonRunnerObjectLeftBehind, func() error {
-				return kind.remove(item.name, item.uid)
+				return kind.remove(item)
 			}})
 		}
 	}
@@ -1009,9 +1055,10 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 	r.unwatchRunnerPressure(owner)
 	name, ns := r.runnerName(owner), r.config.Namespace
 	opts := metav1.DeleteOptions{}
-	claimReason := reasonRunnerObjectLeftBehind
-	if keepClaim {
-		claimReason = reasonRunnerClaimUnmarked
+	// UNIT_BOUNDARY_DESCRIPTION: the claim is marked before the Deployment goes, and only then is anything deleted. A claim that has to go carries the mark the leftover pass finishes the delete by, and one that is kept carries the mark an operator finds it by; a mark that cannot be written keeps the runner, so the next sweep writes it again, since a claim nobody can find is a claim nobody removes.
+	if err := r.markRunnerClaim(ctx, owner, keepClaim); err != nil && !k8serrors.IsNotFound(err) {
+		slog.Warn("removing a VM runner: its claim could not be marked, so the runner is kept", "owner", owner, "error", err)
+		return false
 	}
 	deps := r.client.AppsV1().Deployments(ns)
 	dep, err := deps.Get(ctx, name, metav1.GetOptions{})
@@ -1042,20 +1089,19 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 		{"networking.k8s.io/v1", "NetworkPolicy", name + "-ingress", reasonRunnerObjectLeftBehind, func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-ingress", opts)
 		}},
-		{"v1", "PersistentVolumeClaim", name, claimReason, func() error {
-			if keepClaim {
-				return r.markRunnerClaimKept(ctx, owner)
-			}
-			return r.client.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, name, opts)
-		}},
 	} {
 		if err := left.remove(); err != nil && !k8serrors.IsNotFound(err) {
 			slog.Warn("removing a VM runner left an object behind", "owner", owner, "kind", left.kind, "name", left.name, "error", err)
-			if left.reason == reasonRunnerClaimUnmarked {
-				r.leftoverEvent(ctx, left, ns, "the claim kept for an unreachable runner could not be marked, so an operator finds it by its app.kubernetes.io/component=vm-runner label")
-				continue
-			}
 			r.leftoverEvent(ctx, left, ns, "the owner's VM runner was deleted, so this object was left behind; the runner sweep removes it once the owner has no Agent left")
+		}
+	}
+	if !keepClaim {
+		left := runnerObject{"v1", "PersistentVolumeClaim", name, reasonRunnerObjectLeftBehind, func() error {
+			return r.client.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, name, opts)
+		}}
+		if err := left.remove(); err != nil && !k8serrors.IsNotFound(err) {
+			slog.Warn("removing a VM runner left its claim behind", "owner", owner, "error", err)
+			r.leftoverEvent(ctx, left, ns, "the owner's VM runner was deleted, so this claim was left behind; the runner sweep removes it once the owner has no Agent left")
 		}
 	}
 	r.runnerMu.Lock()
@@ -1068,11 +1114,43 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 	return true
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the mark that keeps a claim out of every automatic removal, written with a merge patch so it is written again harmlessly: it is what an operator finds an owner's disks by, and what tells the leftover pass a claim is nobody's to delete.
-func (r *AgentReconciler) markRunnerClaimKept(ctx context.Context, owner string) error {
-	patch := fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`, annRunnerClaimKept, time.Now().UTC().Format(time.RFC3339))
+// UNIT_BOUNDARY_DESCRIPTION: the mark a removal writes on the claim before it starts, written with a merge patch so it is written again harmlessly: a claim that is kept carries the one an operator finds it by, and a claim that is about to be deleted carries the one that lets the leftover pass finish a delete this pass could not.
+func (r *AgentReconciler) markRunnerClaim(ctx context.Context, owner string, keepClaim bool) error {
+	mark := annRunnerClaimRemovalPending
+	if keepClaim {
+		mark = annRunnerClaimKept
+	}
+	patch := fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`, mark, time.Now().UTC().Format(time.RFC3339))
 	_, err := r.client.CoreV1().PersistentVolumeClaims(r.config.Namespace).Patch(ctx, r.runnerName(owner), types.MergePatchType, []byte(patch), metav1.PatchOptions{})
 	return err
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the UID an Event on a leftover names, read back from the object's own resource on the failure path alone: the removal deletes by name, and an operator matches an Event to an object by that object's UID. An object that cannot be read leaves the UID empty, which the Event still names by kind and name.
+func (r *AgentReconciler) leftoverUID(ctx context.Context, left runnerObject, namespace string) types.UID {
+	core := r.client.CoreV1()
+	switch left.kind {
+	case "PersistentVolumeClaim":
+		if claim, err := core.PersistentVolumeClaims(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
+			return claim.UID
+		}
+	case "Secret":
+		if secret, err := core.Secrets(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
+			return secret.UID
+		}
+	case "Service":
+		if service, err := core.Services(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
+			return service.UID
+		}
+	case "NetworkPolicy":
+		if policy, err := r.client.NetworkingV1().NetworkPolicies(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
+			return policy.UID
+		}
+	case "Certificate":
+		if cert, err := r.dynamic.Resource(certificateGVR).Namespace(namespace).Get(ctx, left.name, metav1.GetOptions{}); err == nil {
+			return cert.GetUID()
+		}
+	}
+	return ""
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an Event on an object a runner's removal left behind, since the runner's Deployment, which carries the controller's other runner Events, is already gone by then: the object itself is what an operator finds it by. An Event that cannot be written is logged and never fails the removal.
@@ -1085,6 +1163,7 @@ func (r *AgentReconciler) leftoverEvent(ctx context.Context, left runnerObject, 
 			Kind:       left.kind,
 			Name:       left.name,
 			Namespace:  namespace,
+			UID:        r.leftoverUID(ctx, left, namespace),
 		},
 		Reason:         left.reason,
 		Message:        message,
