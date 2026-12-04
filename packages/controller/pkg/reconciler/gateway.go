@@ -135,7 +135,7 @@ func BuildGatewayService(agentName string, cfg *config.Config, ownerRef metav1.O
 func gatewayCredentialsRev(secrets []corev1.Secret) string {
 	h := sha256.New()
 	for _, s := range secrets {
-		if s.Labels[envoySecretTypeLabel] != envoySecretTypeAllowOnly {
+		if gatewayMountsSecret(s) {
 			fmt.Fprintf(h, "%s@%s\n", s.Name, s.ResourceVersion)
 		}
 	}
