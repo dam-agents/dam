@@ -26,7 +26,7 @@ import { configureLogger } from "../../core/logger.js";
 
 configureLogger({ level: "error", write: () => {} });
 
-/* Stands in for everything the server is built from. Any property is another stand-in, so the server builds; once it is built, calling one throws, so a request that gets past the checks is seen and nothing real runs. A stand-in that is handed the app would be mounting routes this test does not know of, and says so. */
+/* UNIT_BOUNDARY_DESCRIPTION: stands in for everything the server is built from. Any property is another stand-in, so the server builds; once it is built, calling one throws, so a request that gets past the checks is seen and nothing real runs. A stand-in that is handed the app would be mounting routes this test does not know of, and says so. */
 class Reached extends Error {}
 const built = { done: false };
 
@@ -216,7 +216,7 @@ const WAYS_IN: WayIn[] = [
   ...Object.keys(server.sockets).map(socketWayIn),
 ];
 
-/* Every route and socket that answers a caller with no credential, and why it may. A name that ends in `/**` names every route below that address. */
+/* UNIT_BOUNDARY_DESCRIPTION: every route and socket that answers a caller with no credential, and why it may. A name that ends in `/**` names every route below that address. */
 const NO_CREDENTIAL: Record<string, string> = {
   "ALL /*":
     "the gates and security headers in front of every route; they answer nothing of their own on this address",
@@ -273,7 +273,7 @@ const NO_CREDENTIAL: Record<string, string> = {
     "the socket opens for anyone and answers nothing until its first message carries a credential, which the same door checks",
 };
 
-/* Every route and socket that asks for a credential and then answers a caller who holds nothing: no scope, no Agent, no role. */
+/* UNIT_BOUNDARY_DESCRIPTION: every route and socket that asks for a credential and then answers a caller who holds nothing: no scope, no Agent, no role. */
 const HOLDING_NOTHING: Record<string, string> = {
   "GET /api/usage/inspect/status":
     "says only whether the caller holds the inspector role, so the web app hides what would be refused",
@@ -281,7 +281,7 @@ const HOLDING_NOTHING: Record<string, string> = {
     "says only whether the caller may install the Slack app",
 };
 
-/* Every procedure that any credential of a person may call, whatever its scopes. `e2e.*` names the test hooks. */
+/* UNIT_BOUNDARY_DESCRIPTION: every procedure that any credential of a person may call, whatever its scopes. `e2e.*` names the test hooks. */
 const ANY_CREDENTIAL: Record<string, string> = {
   "e2e.*":
     "test hooks, which answer as if they did not exist unless the install runs end-to-end tests",
