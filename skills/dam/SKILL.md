@@ -15,7 +15,7 @@ DAM runs the user's AI agents in isolated sandboxes on a server.
 The `dam` CLI on this machine is how you drive it: everything the DAM web app does has a `dam` command.
 You act as the user, with the user's own rights, so treat every command as if the user typed it.
 
-This page describes `dam` CLI 0.3.6.
+This page describes `dam` CLI 0.3.7.
 Before you rely on it, compare that with the CLI you have: see [Match this skill to the CLI](#match-this-skill-to-the-cli).
 
 ## Hard rules
@@ -406,8 +406,12 @@ Use the `set_artifact_sharing` tool instead, which changes viewers under the sam
 
 ```sh
 dam agent restart my-agent --wait
+dam agent disable my-agent
+dam agent enable my-agent
 dam agent delete my-agent --yes
 ```
+
+`dam agent disable` stops the agent and keeps everything from starting it — chat, channels, schedules — until `dam agent enable`; nothing is deleted, so it is the quick way to take an agent out of service.
 
 `dam agent delete` deletes the agent with everything in it, so say what will be lost and ask whether to go ahead; pass `--yes` only after the user says yes (hard rule 3).
 

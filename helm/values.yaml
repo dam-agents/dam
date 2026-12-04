@@ -773,10 +773,18 @@ virtualization:
       limits:
         memory: 1Gi
 
-# -- Target namespace for agent workloads (agents, templates, runs)
+# -- Target namespace for agent workloads (agents, templates, runs). It must
+# differ from the release namespace: the api-server reaches Secrets across it,
+# and the release namespace holds the bundled stores' passwords. A render that
+# sets them the same fails.
 agentNamespace: platform-agents
 
-# -- Whether to create the agent namespace (disable if it already exists or is managed externally)
+# -- Whether to create the agent namespace (disable if it already exists or is managed externally).
+# The chart keeps the namespace on uninstall, and when this turns off, because it holds every
+# owner's runner claims (their Machine Disks). Each Agent's gateway keeps running in it too:
+# after an uninstall, `kubectl -n <agentNamespace> delete statefulsets,deployments --all` stops
+# them, and deleting the namespace removes the disks as well. Turn this off only on a release
+# that already carries the keep policy, or that upgrade still deletes the namespace.
 createAgentNamespace: true
 
 # -- OpenShift-specific knobs. No-op on vanilla Kubernetes.
@@ -989,8 +997,8 @@ monitoring:
     critical: 0.9
     # Share of scheduler periods the runner's CPU limit throttled.
     throttled: 0.2
-    # The users' pools against what the nodes (memory) or the storage driver
-    # (storage) hold.
+    # The users' runner memory limits against the memory the nodes that can
+    # run a runner hold.
     overcommit: 1.5
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
@@ -1495,12 +1503,6 @@ apiServer:
   # t.me connect links and for mention detection; when empty the api-server
   # discovers it at startup via the Bot API.
   telegramBotName: ""
-  # -- ImgBB API key (https://api.imgbb.com). Slack fetches a message's icon
-  # from the public internet, so agent avatars are uploaded to ImgBB for Slack
-  # replies to show them. The images are public to anyone with the URL and
-  # named by a hash, never by the agent name. Leave empty and Slack replies
-  # still carry the agent's name, with the app's own icon.
-  imgbbApiKey: ""
   webSearch:
     # -- Search key of the install (Tavily, https://tavily.com). With a key,
     # an agent with Web search control on searches through the platform's own

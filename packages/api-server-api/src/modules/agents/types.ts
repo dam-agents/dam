@@ -187,6 +187,10 @@ export interface Agent {
   effectiveHibernationTimeoutMin: number;
   error?: string;
   stopRequested: boolean;
+  disabled: boolean;
+  disabledAt?: string;
+  /** UNIT_BOUNDARY_DESCRIPTION: who disabled the Agent: "owner" when its owner did, otherwise the Agent Editor's email; absent when it is enabled, or was disabled before the platform recorded it. */
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;
@@ -300,7 +304,13 @@ export type UpgradeAgentError =
 export type UpgradeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: UpgradeAgentError };
 
-export type WakeAgentError = { type: "AgentNotFound" };
+export type WakeAgentError =
+  { type: "AgentNotFound" } | { type: "AgentDisabled" };
+
+export type SetAgentDisabledError = { type: "AgentNotFound" };
+
+export type SetAgentDisabledResult =
+  { ok: true; value: Agent } | { ok: false; error: SetAgentDisabledError };
 
 export type WakeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: WakeAgentError };
@@ -419,6 +429,10 @@ export interface AgentsService {
     kind: WorkspaceMutationKind,
   ) => Promise<Agent | null>;
   sleep: (id: string) => Promise<Agent | null>;
+  setDisabled: (
+    id: string,
+    disabled: boolean,
+  ) => Promise<SetAgentDisabledResult>;
   upgrade: (
     id: string,
     expectedToImage?: string,

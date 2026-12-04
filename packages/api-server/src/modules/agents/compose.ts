@@ -50,7 +50,6 @@ import {
   listChannelsByAgent,
   deleteChannelByType,
   deleteSlackChannelByAgent,
-  deleteChannelsByAgentIds,
   findSlackBindingsByChannelId,
   claimSlackDefaultIfVacantTx,
   handSlackDefaultToFirstReachableTx,
@@ -167,7 +166,6 @@ export function composeAgentsModule(deps: {
         listChannelsByAgent(deps.db, agentOwner)(agentId),
       deleteChannelByType: deleteChannelByType(deps.db, owner),
       deleteSlackChannelByAgent: deleteSlackChannelByAgent(deps.db, owner),
-      deleteChannelsByAgentIds: deleteChannelsByAgentIds(deps.db, owner),
       unitOfWork: createUnitOfWork(deps.db),
       channelsTxRepo: {
         upsertChannel: (tx, agentId, channel) =>

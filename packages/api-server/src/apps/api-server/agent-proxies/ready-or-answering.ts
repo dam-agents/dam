@@ -14,6 +14,7 @@ export type HoldEnd = "ready" | "answered";
 async function answers(healthUrl: string): Promise<boolean> {
   try {
     const res = await fetch(healthUrl, {
+      redirect: "error",
       signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
     });
     await res.body?.cancel();

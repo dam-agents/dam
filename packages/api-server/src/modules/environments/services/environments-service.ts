@@ -544,6 +544,11 @@ export function createEnvironmentsService(
       async wake(name) {
         const woke = await deps.agents.wake((await byName(name)).agentId);
         if (woke.ok) return;
+        if (woke.error.type === "AgentDisabled")
+          refuse(
+            `${name} is disabled; it does not wake until it is enabled again`,
+            "PRECONDITION_FAILED",
+          );
         refuse(`no Environment named ${name}`, "NOT_FOUND");
       },
 

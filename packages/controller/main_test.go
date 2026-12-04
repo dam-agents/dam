@@ -186,7 +186,7 @@ func (h hungRunnerReconcile) Reconcile(_ context.Context, agent *apiv1.Agent) er
 	return nil
 }
 
-func (hungRunnerReconcile) SetBackoffExceeded(context.Context, string, int, error) {}
+func (hungRunnerReconcile) SetBackoffExceeded(context.Context, string, error) {}
 
 func ownedAgents(t *testing.T, owners map[string]string) cache.GenericNamespaceLister {
 	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})

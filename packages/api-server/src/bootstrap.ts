@@ -141,11 +141,9 @@ import {
   type SlackDmBridgePort,
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
-import { createImgbbAgentIcons } from "./modules/channels/infrastructure/agent-avatar-icons.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
 import { createBoltSlackGateway } from "./modules/channels/infrastructure/bolt-slack-gateway.js";
-import { createPublicImageUrlsRepository } from "./modules/channels/infrastructure/public-image-urls-repository.js";
 import { createSlackIgnoredAppsRepository } from "./modules/channels/infrastructure/slack-ignored-apps-repository.js";
 import { createSlackUntaggedReplyNotesRepository } from "./modules/channels/infrastructure/slack-untagged-reply-notes-repository.js";
 import { createSlackOwnedThreadsRepository } from "./modules/channels/infrastructure/slack-owned-threads-repository.js";
@@ -490,10 +488,6 @@ import {
 import { createOutOfMemoryWatch } from "./modules/agents/infrastructure/out-of-memory-watch.js";
 import { createReadyWatch } from "./modules/agents/infrastructure/ready-watch.js";
 import { agentRemovalWatch } from "./modules/agents/infrastructure/agent-removal-watch.js";
-import {
-  clearLegacyDisabledMarks,
-  pauseEnabledRecurringSchedules,
-} from "./modules/agents/sagas/clear-legacy-disabled.js";
 import { createTurnAttendance } from "./core/turn-attendance.js";
 import { createSubPseudonymizer } from "./core/sub-pseudonymizer.js";
 import {
@@ -882,6 +876,7 @@ export async function bootstrap() {
     keycloakRealm: config.keycloakRealm,
     clientId: config.keycloakApiClientId,
     clientSecret: config.keycloakApiClientSecret,
+    requiredRole: config.keycloakRequiredRole,
   });
   const apiKeysModule = composeApiKeysModule({
     db,
@@ -2145,14 +2140,6 @@ export async function bootstrap() {
     })),
   );
 
-  const agentIcons =
-    slackGatewayFactory && config.imgbbApiKey
-      ? createImgbbAgentIcons({
-          apiKey: config.imgbbApiKey,
-          store: createPublicImageUrlsRepository(db),
-        })
-      : null;
-  void agentIcons?.warm();
   const webSearchProvider = composeWebSearchProvider(config.webSearchApiKey);
 
   const artifactLibraryFor: ArtifactLibraryFor = (owner, surface, opts) =>
@@ -2356,7 +2343,6 @@ export async function bootstrap() {
           createAgentWorkspaceFiles(agentId, config.namespace),
         listWorkspaces: listActiveSlackWorkspaces,
         settleMs: DEFAULT_SETTLE_MS,
-        agentIcon: agentIcons?.iconUrl ?? null,
         readPodRestarts: async (agentId) => {
           const agent = await agentsRepo.get(agentId);
           return agent
@@ -2705,6 +2691,8 @@ export async function bootstrap() {
       );
     },
     spendHold,
+    agentDisabled: async (agentId) =>
+      (await agentsRepo.get(agentId))?.disabled === true,
   });
 
   const outageAlerts = composeOutageAlerts({
@@ -2713,7 +2701,9 @@ export async function bootstrap() {
     notify: (ownerSub, notice) => channelManager.notifyPerson(ownerSub, notice),
     describeAgent: async (agentId) => {
       const agent = await agentsRepo.get(agentId);
-      return agent?.owner ? { ownerSub: agent.owner, name: agent.name } : null;
+      return agent?.owner
+        ? { ownerSub: agent.owner, name: agent.name, disabled: agent.disabled }
+        : null;
     },
     sessionCategories: (agentIds, sessionIds) =>
       sessionDirectory.categorize(agentIds, sessionIds),
@@ -2725,7 +2715,10 @@ export async function bootstrap() {
   const spendAlertsSaga = startSpendAlerts({
     redis: sharedRedis,
     notify: (ownerSub, notice) => channelManager.notifyPerson(ownerSub, notice),
-    agentName: async (agentId) => (await agentsRepo.get(agentId))?.name ?? null,
+    agentName: async (agentId) => {
+      const agent = await agentsRepo.get(agentId);
+      return agent && !agent.disabled ? agent.name : null;
+    },
     connectionNames: (ownerSub) => spendAlertsConnectionNames.namesOf(ownerSub),
     sessionCategories: (agentIds, sessionIds) =>
       sessionDirectory.categorize(agentIds, sessionIds),
@@ -3052,33 +3045,15 @@ export async function bootstrap() {
   );
   periodicJobs.start();
 
-  const clearLegacyDisabled = () =>
-    clearLegacyDisabledMarks(agentsRepo, (agentId, owner) =>
-      pauseEnabledRecurringSchedules(schedulesBoot, agentId, owner),
+  schedulesBoot.runner.restoreAll().catch((err) => {
+    process.stderr.write(
+      `[schedules] restoreAll failed: ${(err as Error).message}\n`,
     );
-  void clearLegacyDisabled()
-    .catch((err: unknown) =>
-      getLogger().warn(
-        { reason: formatError(err) },
-        "agent.legacy_disabled.cleanup_failed",
-      ),
-    )
-    .finally(() => {
-      schedulesBoot.runner.restoreAll().catch((err) => {
-        process.stderr.write(
-          `[schedules] restoreAll failed: ${(err as Error).message}\n`,
-        );
-      });
-    });
+  });
   await periodicJobs.register("platform-default-grants", 60 * 60_000, () =>
     grantPlatformDefaults(() => agentsRepo.list(), connectionsServiceFor).then(
       () => undefined,
     ),
-  );
-  await periodicJobs.register(
-    "agent-legacy-disabled-cleanup",
-    10 * 60_000,
-    () => clearLegacyDisabled().then(() => undefined),
   );
   await periodicJobs.register("schedules-reconcile", 5 * 60_000, () =>
     schedulesBoot.runner.restoreAll(),

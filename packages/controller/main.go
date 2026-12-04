@@ -541,7 +541,7 @@ const maxReconcileRetries = 15
 
 type agentReconcile interface {
 	Reconcile(ctx context.Context, agent *apiv1.Agent) error
-	SetBackoffExceeded(ctx context.Context, name string, attempts int, cause error)
+	SetBackoffExceeded(ctx context.Context, name string, cause error)
 }
 
 func runAgentWorker(ctx context.Context, r agentReconcile, agents cache.GenericNamespaceLister, queue agentQueue) {
@@ -573,7 +573,7 @@ func runAgentWorker(ctx context.Context, r agentReconcile, agents cache.GenericN
 				requeues := queue.NumRequeues(name)
 				telemetry.SetRequeues(rctx, requeues)
 				if requeues >= maxReconcileRetries {
-					r.SetBackoffExceeded(rctx, name, requeues, err)
+					r.SetBackoffExceeded(rctx, name, err)
 					slog.ErrorContext(rctx, "reconcile agent: backoff limit exceeded",
 						"name", name, "requeues", requeues, "error", err)
 					finish(telemetry.OutcomeBackoffExceeded, err)

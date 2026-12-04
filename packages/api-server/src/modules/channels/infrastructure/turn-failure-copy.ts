@@ -75,7 +75,10 @@ export function classifyTurnFailure(err: unknown): TurnFailure {
     return {
       kind: "plain",
       reason: "agent-stopped",
-      copy: () => "This agent is stopped right now — try again in a moment.",
+      copy: () =>
+        err.disabled
+          ? "This agent is disabled, so it can't reply right now. Its owner can enable it again."
+          : "This agent is stopped right now — try again in a moment.",
     };
   /* UNIT_BOUNDARY_DESCRIPTION: the runtime refuses a turn for lack of a model only when no provider the agent holds serves it, so its refusal reads as the api-server's own no-provider failure. */
   if (isNoDefaultModelError(err) || refusedForNoModel(err)) {

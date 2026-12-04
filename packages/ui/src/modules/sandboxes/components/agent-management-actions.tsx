@@ -1,4 +1,4 @@
-import { Cloud, Restart, TrashCan } from "@carbon/icons-react";
+import { Cloud, Power, Restart, TrashCan } from "@carbon/icons-react";
 
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
@@ -32,13 +32,32 @@ export function AgentManagementActions({
       description:
         display.powerAction === "restart"
           ? "Interrupt in-flight work and start the agent fresh."
-          : display.powerAction === "start"
-            ? "The agent is not running. It starts fresh the next time it is used."
-            : "The agent is starting. You can restart it once it runs.",
+          : agent.disabled
+            ? "The agent is disabled. Enable it to restart it."
+            : display.powerAction === "start"
+              ? "The agent is not running. It starts fresh the next time it is used."
+              : "The agent is starting. You can restart it once it runs.",
       button: {
         label: "Restart",
         disabled: display.powerAction !== "restart",
         onClick: () => void management.restart(agent),
+      },
+    },
+    {
+      kind: "button",
+      icon: <Power />,
+      title: agent.disabled ? "Enable agent" : "Disable agent",
+      description: agent.disabled
+        ? "The agent is disabled: it doesn't reply or run schedules. Enable it to bring it back as it was."
+        : "Stop the agent from replying and running schedules until you enable it. Nothing is deleted.",
+      button: {
+        label: agent.disabled ? "Enable" : "Disable",
+        disabled: management.togglingDisabled,
+        onClick: () =>
+          agent.disabled
+            ? management.enable(agent)
+            : void management.disable(agent),
+        testId: "agent-toggle-disabled",
       },
     },
   ];

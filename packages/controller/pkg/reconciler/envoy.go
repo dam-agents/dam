@@ -1081,13 +1081,18 @@ func envoyVolumes(instanceName string, cfg *config.Config, secrets []corev1.Secr
 		},
 	}}
 	for _, s := range secrets {
-		if s.Labels[envoySecretTypeLabel] == envoySecretTypeAllowOnly {
+		if !gatewayMountsSecret(s) {
 			continue
+		}
+		keys := gatewayDataKeys(s)
+		items := make([]corev1.KeyToPath, 0, len(keys))
+		for _, k := range keys {
+			items = append(items, corev1.KeyToPath{Key: k, Path: k})
 		}
 		volumes = append(volumes, corev1.Volume{
 			Name: "cred-" + s.Name,
 			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: s.Name},
+				Secret: &corev1.SecretVolumeSource{SecretName: s.Name, Items: items},
 			},
 		})
 	}
@@ -1105,7 +1110,7 @@ func envoyVolumes(instanceName string, cfg *config.Config, secrets []corev1.Secr
 	return volumes
 }
 
-const envoyBootstrapTemplateRev = "v29-gateway-unaddressed"
+const envoyBootstrapTemplateRev = "v31-signer-refuses-copies"
 
 func envoySecretsRev(secrets []corev1.Secret, l7Hosts []string) string {
 	parts := []string{"tmpl=" + envoyBootstrapTemplateRev}
@@ -1159,21 +1164,33 @@ func envoyGatewayRev(cfg *config.Config, secrets []corev1.Secret, l7Hosts []stri
 	return hex.EncodeToString(sum[:8])
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the files of a Connection Secret that a gateway's chains read: the delivered credential or signed key, and an upstream CA. An entry names its own SDS file when it carries one, and the other spellings cover the default and the Agent Key's. Nothing else in the Secret reaches the pod, so what it holds at rest, such as the client secret or the refresh token an OAuth Connection renews with, stays out of it.
 func gatewayDataKeys(s corev1.Secret) []string {
-	signingKeys := map[string]bool{}
+	read := map[string]bool{}
 	for _, e := range parseConnectionHosts(s) {
 		if e.Signing != nil {
-			signingKeys[e.Signing.CredentialsKey] = true
+			read[e.Signing.CredentialsKey] = true
+		}
+		if e.SDSKey != "" {
+			read[e.SDSKey] = true
+		}
+		if e.CAKey != "" && !unsafeDataKey(e.CAKey) {
+			read[e.CAKey] = true
 		}
 	}
 	var keys []string
-	for k := range s.Data {
-		if k == envoyCredentialKeySDS || strings.HasSuffix(k, ".sds.yaml") || signingKeys[k] {
+	for k, v := range s.Data {
+		if k == envoyCredentialKeySDS || strings.HasSuffix(k, ".sds.yaml") || (len(v) > 0 && read[k]) {
 			keys = append(keys, k)
 		}
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the gateway mounts a Secret at all. An allow-only Secret carries no credential, and one whose files the chains do not name has nothing to mount. Such a Secret keeps its volume out of the pod rather than mounting it whole, since a volume with no item list projects every key.
+func gatewayMountsSecret(s corev1.Secret) bool {
+	return s.Labels[envoySecretTypeLabel] != envoySecretTypeAllowOnly && len(gatewayDataKeys(s)) > 0
 }
 
 func envoyContainer(instanceName string, cfg *config.Config, secrets []corev1.Secret, l7Hosts []string) corev1.Container {
@@ -1183,7 +1200,7 @@ func envoyContainer(instanceName string, cfg *config.Config, secrets []corev1.Se
 		ReadOnly:  true,
 	}}
 	for _, s := range secrets {
-		if s.Labels[envoySecretTypeLabel] == envoySecretTypeAllowOnly {
+		if !gatewayMountsSecret(s) {
 			continue
 		}
 		mounts = append(mounts, corev1.VolumeMount{

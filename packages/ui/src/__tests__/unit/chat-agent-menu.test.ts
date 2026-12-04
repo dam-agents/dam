@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The chat's agent menu, as the design's chat refresh draws it: the Agent's avatar and name, with a down chevron, are one button that opens Rename, Artifacts and File tree (checked while open), Git Changes, Add editors and Agent settings; Browser and Processes join the same menu, checked the same way, for an Agent that has them, since the design has no other way to open them. Rename opens the Rename agent dialog, Add editors the settings' People, Agent settings their General. The running count shows the Agent's processes through the chat's toggle, and docking them asks first to discard an unsaved draft the dock holds.
+// TEST_OVERVIEW: The chat's agent menu is the sidebar's menu with the chat's own group in the middle: the Agent's avatar and name, with a down chevron, are one button that opens Rename, Add editors and Add to Slack channel; then Artifacts and File tree (checked while open), with Browser, Processes and Git Changes for an Agent that has them; then Agent settings, Disable (Enable on a disabled Agent) and Delete for a viewer who may use them. Rename opens the Rename agent dialog, Add editors the settings' People, Agent settings their General. The running count shows the Agent's processes through the chat's toggle, and docking them asks first to discard an unsaved draft the dock holds.
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,13 @@ import type { AgentView } from "../../types.js";
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
 const renames = vi.hoisted(() => [] as unknown[]);
+const management = vi.hoisted(() => ({
+  deleting: false,
+  togglingDisabled: false,
+  disable: vi.fn(),
+  enable: vi.fn(),
+  remove: vi.fn(),
+}));
 vi.mock("../../modules/agents/components/avatar/agent-avatar.js", () => ({
   AgentAvatar: (props: { size: number }) =>
     createElement("span", {
@@ -16,6 +23,7 @@ vi.mock("../../modules/agents/components/avatar/agent-avatar.js", () => ({
       "data-size": String(props.size),
     }),
   resolveCharacter: () => "char",
+  avatarMood: () => "awake",
 }));
 vi.mock("../../modules/agents/api/mutations.js", () => ({
   useUpdateAgent: () => ({
@@ -24,6 +32,16 @@ vi.mock("../../modules/agents/api/mutations.js", () => ({
       renames.push(v);
     },
   }),
+}));
+const channels = vi.hoisted(() => ({
+  value: {} as { slack?: boolean; telegram?: boolean },
+}));
+vi.mock("../../modules/agents/api/queries.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useAgents: () => ({ data: { availableChannels: channels.value } }),
+}));
+vi.mock("../../modules/sandboxes/hooks/use-agent-management.js", () => ({
+  useAgentManagement: () => management,
 }));
 vi.mock("../../modules/processes/hooks/use-running-processes.js", () => ({
   useRunningProcesses: () => ({
@@ -64,14 +82,23 @@ function render(node: ReactNode) {
   act(() => root.render(createElement(TooltipProvider, null, node)));
 }
 
-function menu(opts: { extras?: boolean; filesOpen?: boolean } = {}) {
+function menu(
+  opts: {
+    extras?: boolean;
+    filesOpen?: boolean;
+    agent?: AgentView;
+    noFiles?: boolean;
+  } = {},
+) {
   const extras = opts.extras ?? true;
   render(
     createElement(ClassicChatIdentity, {
-      agent: ALPHA,
+      agent: opts.agent ?? ALPHA,
       name: ALPHA.name,
       artifacts: { open: false, onToggle: toggles.artifacts },
-      files: { open: opts.filesOpen ?? false, onToggle: toggles.files },
+      files: opts.noFiles
+        ? null
+        : { open: opts.filesOpen ?? false, onToggle: toggles.files },
       browser: extras ? { open: true, onToggle: toggles.browser } : null,
       processes: extras ? { open: false, onToggle: toggles.processes } : null,
       changes: extras ? toggles.changes : null,
@@ -131,20 +158,42 @@ describe("the agent menu's button", () => {
 });
 
 describe("the agent menu", () => {
-  // TEST_SCENARIO: the menu lists the design's items in its order, with Browser and Processes after File tree for an Agent that has them.
+  // TEST_SCENARIO: the menu lists the design's groups in order — quick settings, the chat's own items with Browser, Processes and Git Changes for an Agent that has them, then settings.
   it("lists the design's items", async () => {
     menu();
     await openMenu();
     expect(labels()).toEqual([
       "Rename",
+      "Add editors",
       "Artifacts",
       "File tree",
       "Browser",
       "Processes",
       "Git Changes",
-      "Add editors",
       "Agent settings",
     ]);
+  });
+
+  // TEST_SCENARIO: a viewer who manages the Agent's channels, on an installation with Slack, finds Add to Slack channel among the quick settings, as in the sidebar's menu.
+  it("offers Add to Slack channel with the quick settings", async () => {
+    channels.value = { slack: true };
+    const owner = {
+      ...ALPHA,
+      access: {
+        role: "owner",
+        editors: [],
+        permissions: ["settings", "editors", "channels"],
+      },
+    } as unknown as AgentView;
+    menu({ extras: false, agent: owner });
+    await openMenu();
+    expect(labels()?.slice(0, 4)).toEqual([
+      "Rename",
+      "Add editors",
+      "Add to Slack channel",
+      "Artifacts",
+    ]);
+    channels.value = {};
   });
 
   // TEST_SCENARIO: an Agent with no browser, no processes and no repository gets the design's items alone.
@@ -153,9 +202,50 @@ describe("the agent menu", () => {
     await openMenu();
     expect(labels()).toEqual([
       "Rename",
+      "Add editors",
       "Artifacts",
       "File tree",
+      "Agent settings",
+    ]);
+  });
+
+  // TEST_SCENARIO: an owner who may stop and delete the Agent finds Disable and Delete last, as the design draws them; Disable asks the shared confirmation, and on a disabled Agent the same item reads Enable.
+  it("ends with Disable and Delete for a viewer who may use them", async () => {
+    const owner = {
+      ...ALPHA,
+      access: {
+        role: "owner",
+        editors: [],
+        permissions: ["settings", "editors", "lifecycle", "delete"],
+      },
+    } as unknown as AgentView;
+    menu({ extras: false, agent: owner });
+    await openMenu();
+    expect(labels()?.slice(-3)).toEqual([
+      "Agent settings",
+      "Disable",
+      "Delete",
+    ]);
+    act(() => item("Disable").click());
+    expect(management.disable).toHaveBeenCalledWith(owner);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    const disabled = { ...owner, disabled: true } as AgentView;
+    menu({ extras: false, agent: disabled });
+    await openMenu();
+    act(() => item("Enable").click());
+    expect(management.enable).toHaveBeenCalledWith(disabled);
+  });
+
+  // TEST_SCENARIO: a disabled Agent's chat hands the menu no file tree and none of the extras, since each reads the stopped machine; Artifacts, which the platform holds, stays.
+  it("leaves out what a stopped machine cannot serve", async () => {
+    menu({ extras: false, noFiles: true });
+    await openMenu();
+    expect(labels()).toEqual([
+      "Rename",
       "Add editors",
+      "Artifacts",
       "Agent settings",
     ]);
   });

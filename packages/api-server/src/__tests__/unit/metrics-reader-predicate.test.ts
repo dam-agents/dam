@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { ClickHouseClient } from "@clickhouse/client";
 import {
+  createClickhouseReader,
   ownedAgentLogs,
   ownedAgentSpans,
   ownedApiRequests,
@@ -7,6 +9,9 @@ import {
 
 const AGENT_GATE =
   "ResourceAttributes['platform.agent.id'] IN {agentIds:Array(String)}";
+
+const OWNER_ONLY_GATE =
+  /ResourceAttributes\['platform\.agent\.id'\] IN \{agentIds:Array\(String\)\}(?! OR ResourceAttributes\['platform\.invocation\.id'\])/;
 
 describe("ownedApiRequests", () => {
   it("matches the exact session by id", () => {
@@ -207,5 +212,36 @@ describe("agent-scoped record predicates", () => {
     const sql = ownedAgentSpans({ hours: 24 });
     expect(sql).not.toContain("TraceId");
     expect(sql).toContain(AGENT_GATE);
+  });
+
+  /**
+   * TEST_SCENARIO: An Invocation target's records carry its root Driver's id
+   * as the owner and the target's own id in the second trusted attribute, so
+   * a predicate that tests the owner id alone answers for a sub-agent with
+   * none of its own records: no logs, no spans, and a named Session that
+   * never resolves. The records, spans and session resolve take the caller's
+   * own predicate, the one the per-call read uses — its owner id or its
+   * invocation id, and nothing else — so a sub-agent reads what it emitted
+   * and neither its root's own records nor its siblings', while a root
+   * Driver's view keeps what it had.
+   */
+  it("gates the record, span and session reads on the caller's own id", async () => {
+    for (const window of [{ hours: 24 }, { hours: 24, sessionId: "s-1" }]) {
+      expect(ownedAgentLogs(window)).not.toMatch(OWNER_ONLY_GATE);
+      expect(ownedAgentSpans(window)).not.toMatch(OWNER_ONLY_GATE);
+    }
+    const queries: string[] = [];
+    const client = {
+      query: async ({ query }: { query: string }) => {
+        queries.push(query);
+        return { json: async () => [] };
+      },
+    } as unknown as ClickHouseClient;
+    await createClickhouseReader(client).sessionResolves(["child"], {
+      hours: 24,
+    });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain(AGENT_GATE);
+    expect(queries[0]).not.toMatch(OWNER_ONLY_GATE);
   });
 });
