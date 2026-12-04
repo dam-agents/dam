@@ -177,9 +177,9 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
             return false;
           const again = await deps.standingOf(agentId, user);
           if (again === null) return false;
-          return (
-            again.role === "owner" || again.permissions.includes(permission)
-          );
+          return editor
+            ? again.role === "editor" && again.permissions.includes(permission)
+            : again.role === "owner";
         } catch {
           return true;
         }
@@ -310,7 +310,9 @@ export function relayRoute(
     if (!admitted.ok) return deny(admitted.kind);
     if (agentAllows && !(await agentAllows(agentId)))
       return deny("not-permitted");
+    if (socket.destroyed) return;
     const standing = setInterval(() => {
+      if (socket.destroyed) return;
       void admitted.stillAllowed().then((allowed) => {
         if (!allowed) socket.destroy();
       });

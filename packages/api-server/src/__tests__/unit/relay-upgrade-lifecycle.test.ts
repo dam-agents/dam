@@ -123,6 +123,23 @@ describe("the lifetime of a relay socket", () => {
     expect(socket.destroyed).toBe(true);
   });
 
+  // TEST_SCENARIO: the owner stops owning the Agent and stands on it as an editor instead. The socket was admitted as the owner, and everything behind it treats the caller as the owner, so it closes rather than carrying owner-level calls under editor standing.
+  it("closes a socket admitted as the owner when the caller is only an editor now", async () => {
+    vi.useFakeTimers();
+    let standing: RelayStanding | null = { role: "owner" };
+    const socket = new PassThrough();
+    await open(realAdmission({ standing: async () => standing }), socket);
+    standing = {
+      role: "editor",
+      email: "ed@example.com",
+      ownerSub: "owner",
+      permissions: ["sessions"],
+    };
+    vi.advanceTimersByTime(RECHECK_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.destroyed).toBe(true);
+  });
+
   // TEST_SCENARIO: an Agent Editor loses the permission the relay needs, or the owner takes them off the list. The recheck asks for both again and closes the socket.
   it("closes the socket when the caller no longer stands where the relay needs", async () => {
     vi.useFakeTimers();
@@ -162,23 +179,80 @@ describe("the lifetime of a relay socket", () => {
     expect(socket.destroyed).toBe(true);
   });
 
-  // TEST_SCENARIO: the standing read fails, as a store blip or an identity provider that cannot answer does. A live shell is not closed for a failed read, and the next recheck asks again.
-  it("keeps the socket open when the recheck cannot read the standing", async () => {
+  // TEST_SCENARIO: the standing read fails, as a store blip or an identity provider that cannot answer does. A live shell is not closed for a failed read, the next recheck asks again, and the no it then answers closes the socket.
+  it("retries a recheck that cannot read the standing, and closes on the no after it", async () => {
     vi.useFakeTimers();
     const socket = new PassThrough();
     let reads = 0;
     await open(
       realAdmission({
         standing: async () => {
-          if (reads++ === 0) return { role: "owner" };
-          throw new Error("store down");
+          reads += 1;
+          if (reads === 1) return { role: "owner" };
+          if (reads === 2) throw new Error("store down");
+          return null;
         },
       }),
       socket,
     );
+    vi.advanceTimersByTime(RECHECK_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(2);
+    expect(socket.destroyed).toBe(false);
+    vi.advanceTimersByTime(RECHECK_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(3);
+    expect(socket.destroyed).toBe(true);
+  });
+
+  // TEST_SCENARIO: the socket is gone before admission finishes. No recheck is armed for it, so a closed relay starts no standing read.
+  it("arms no recheck for a socket that closed before admission finished", async () => {
+    vi.useFakeTimers();
+    const socket = new PassThrough();
+    let release = () => {};
+    const admitted = new Promise<void>((r) => {
+      release = r;
+    });
+    let reads = 0;
+    const route = relayRoute(
+      async () => {
+        await admitted;
+        return {
+          ok: true as const,
+          user: {
+            sub: "alice",
+            preferredUsername: "alice",
+            scopes: ["agents:operate" as const],
+            agentIds: "*",
+          },
+          surface: "ui",
+          editor: null,
+          attached: () => {},
+          opened: () => {},
+          watchKey: () => () => {},
+          stillAllowed: async () => {
+            reads += 1;
+            return true;
+          },
+        };
+      },
+      relayTarget(),
+      RELAY.kind,
+      RELAY.permission,
+    );
+    const handled = route(
+      request({}, "/api/agents/bot/acp"),
+      socket,
+      Buffer.alloc(0),
+      acp,
+      { id: "bot" },
+    );
+    socket.destroy();
+    release();
+    await handled;
     vi.advanceTimersByTime(3 * RECHECK_MS);
     await vi.advanceTimersByTimeAsync(0);
-    expect(socket.destroyed).toBe(false);
+    expect(reads).toBe(0);
   });
 
   // TEST_SCENARIO: a Host header that is not a host name cannot build the request URL. The upgrade closes its socket, resolves, and never reaches a route, so the server handles no rejection that nothing awaits.
