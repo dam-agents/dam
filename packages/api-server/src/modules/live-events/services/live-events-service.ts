@@ -23,8 +23,14 @@ export function createLiveEventsService(deps: {
   return {
     async *ownerStream({ sub, editorEmail }, signal) {
       const pending: LiveEvent[] = [];
+      const held: LiveEvent[] = [];
+      let attached = false;
       let wake: (() => void) | undefined;
       const listener = (event: LiveEvent) => {
+        if (!attached && event.topic !== "sync") {
+          held.push(event);
+          return;
+        }
         if (pending.length >= MAX_PENDING) {
           pending.length = 0;
           pending.push({ topic: "sync" });
@@ -32,6 +38,10 @@ export function createLiveEventsService(deps: {
           return;
         } else {
           pending.push(event);
+        }
+        if (!attached) {
+          attached = true;
+          pending.push(...held.splice(0));
         }
         wake?.();
       };

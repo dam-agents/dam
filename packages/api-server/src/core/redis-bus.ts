@@ -31,6 +31,8 @@ export function createRedisBus(
   const listeners = new Map<string, Set<BusListener>>();
   const attachCallbacks = new Map<string, Set<() => void>>();
   const attached = new Set<string>();
+  const attemptByChannel = new Map<string, number>();
+  let attemptSeq = 0;
   const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const SUBSCRIBE_RETRY_MS = 3_000;
 
@@ -55,8 +57,12 @@ export function createRedisBus(
   });
 
   function ensureSubscribed(channel: string): void {
+    const attempt = ++attemptSeq;
+    attemptByChannel.set(channel, attempt);
+    const latest = () => attemptByChannel.get(channel) === attempt;
     void subscriber.subscribe(channel).then(
       () => {
+        if (!latest()) return;
         attached.add(channel);
         for (const fn of attachCallbacks.get(channel) ?? []) {
           try {
@@ -65,12 +71,13 @@ export function createRedisBus(
         }
       },
       (err: unknown) => {
+        if (!latest()) return;
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(
           "[redis-bus] subscribe-failed",
           JSON.stringify({ channel, error: msg }),
         );
-        if (!listeners.has(channel) || retryTimers.has(channel)) return;
+        if (retryTimers.has(channel)) return;
         const timer = setTimeout(() => {
           retryTimers.delete(channel);
           if (listeners.has(channel)) ensureSubscribed(channel);
@@ -122,6 +129,7 @@ export function createRedisBus(
         if (s.size === 0) {
           listeners.delete(channel);
           attached.delete(channel);
+          attemptByChannel.delete(channel);
           const timer = retryTimers.get(channel);
           if (timer) {
             clearTimeout(timer);
