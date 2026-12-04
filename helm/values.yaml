@@ -979,9 +979,10 @@ seaweedfs:
       cpu: 500m
       memory: 1Gi
 
-# Alert rules for operators on the users' VM pools and on what the cluster
-# holds for them. Needs clickstack.enabled: the platform collector exports the
-# pool series in Prometheus form on port 9464, and a ServiceMonitor and a
+# Alert rules for operators on the users' VM pools, on what the cluster holds
+# for them, and on the telemetry store and its collector. Needs
+# clickstack.enabled: the platform collector exports the pool series and its
+# own delivery counts in Prometheus form on port 9464, and a ServiceMonitor and a
 # PrometheusRule render when the cluster serves monitoring.coreos.com/v1
 # (prometheus-operator, OpenShift user-workload monitoring); without that API
 # nothing renders. No series names a user; the alerts point at the Warning
