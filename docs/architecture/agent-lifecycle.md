@@ -1,6 +1,6 @@
 # Agent lifecycle
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 An **Agent** is the durable, owned, runnable resource.
 The api-server owns its definition and the controller writes what it observes, both in the Agent Store ([persistence](persistence.md)).
@@ -60,7 +60,7 @@ The upgrade keeps the Agent's harness and re-seeds no configuration.
 Every caller that sends work to an Agent goes through one reachability step in the api-server.
 The controller's `Ready` condition is the one answer to "can I call this Agent?".
 That step bumps the Agent's activity in the Agent Store (steps 1 and 2).
-The controller sees the change and starts any Agent with recent activity, its gateway first because the gateway is slower to start (steps 3 to 6).
+The controller sees the change and starts any Agent with recent activity, its gateway first because it starts slower (steps 3 to 6).
 The gateway keeps starting while the machine waits for the node's memory.
 Gateway pods prefer the node with the fewest gateways, so a node that cannot start pods holds up fewer wakes.
 Waits on one Agent share one wake, and every successful call bumps the activity again, so any caller keeps the Agent warm.
@@ -87,7 +87,7 @@ The idle checker hibernates an Agent only when two independent checks agree it i
 
 1. **The activity signals** in the Agent Store, read by the same rule that starts the Agent, so starting and stopping never disagree.
    A missing or unreadable signal keeps the Agent running.
-2. **agent-runtime's idle flag.** The checker asks the machine, and the runtime answers for its own work with one yes or no.
+2. **agent-runtime's idle flag.** The checker asks the machine, which answers for its own work with one yes or no.
    A probe that gets no answer never permits hibernation on its own while the runner reports the machine running.
 
 The checker also leaves alone a machine a [runner roll](vm-runner-upgrades.md) waits on, and an [Invocation](invocations.md) target still parked for room.
@@ -128,7 +128,7 @@ A reclaimed Agent stays down until a newer activity arrives.
 
 ## Delete
 
-The api-server deletes the Agent's definition and its rows.
+The api-server deletes the Agent's definition and its rows; the Agent Sweep skips a pinned or waking Agent, but not a stopped one.
 The controller removes the owned parts and asks the runner to delete the machine and its disk, retrying until it can.
 Sessions are files on that disk and go with it.
 The api-server never touches the machine's disk.

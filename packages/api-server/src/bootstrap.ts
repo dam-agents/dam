@@ -3248,7 +3248,9 @@ export async function bootstrap() {
 
   const agentSweep = createAgentSweep({
     listAgents: () => liveAgentsRepo.list(),
+    getAgent: (id) => liveAgentsRepo.getLive(id, undefined),
     agentsFor: harnessAgentsServiceFor,
+    idleTimeoutMs: config.agentIdleTimeoutMs,
   });
   await periodicJobs.register("agent-sweep", 60_000, () => agentSweep.tick());
   await periodicJobs.register("environment-expiry", 5 * 60_000, () =>
