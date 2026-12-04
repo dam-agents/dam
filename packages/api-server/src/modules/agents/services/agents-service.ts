@@ -717,7 +717,6 @@ export function createAgentsService(deps: {
     agentId: string,
     slackChannelId: string,
   ) => Promise<boolean>;
-  deleteChannelsByAgentIds: (agentIds: string[]) => Promise<void>;
   unitOfWork: UnitOfWork;
   channelsTxRepo: {
     upsertChannel: (
@@ -1262,19 +1261,6 @@ export function createAgentsService(deps: {
     ]);
 
     const infraIds = new Set(infraAgents.map((a) => a.id));
-    const orphans = [...channelMap.keys()].filter((id) => !infraIds.has(id));
-    if (orphans.length > 0) {
-      securityLog("warn", "agent.channels.orphan_purge", {
-        category: "authz-list",
-        actor: deps.actor ?? null,
-        actorKind: "user",
-        detail: { agentIds: orphans },
-      });
-      await deps.deleteChannelsByAgentIds(orphans);
-      for (const id of orphans) {
-        channelMap.delete(id);
-      }
-    }
 
     const [failuresMap, envMap, channelLabels, checklistMap] =
       await Promise.all([
@@ -1282,7 +1268,7 @@ export function createAgentsService(deps: {
           .statusMany([...infraIds])
           .catch(() => new Map<string, ContributionsStatus>()),
         deps.agentEnvRepo.listMany([...infraIds]),
-        slackChannelNotes([...channelMap.values()]),
+        slackChannelNotes(infraAgents.map((a) => channelMap.get(a.id) ?? [])),
         deps.onboardingChecklists.readMany([...infraIds]),
       ]);
 
