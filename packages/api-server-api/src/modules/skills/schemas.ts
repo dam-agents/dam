@@ -49,6 +49,7 @@ const scanFailureCodes = [
   "agent_unreachable",
   "source_path_not_found",
   "source_path_empty",
+  "source_too_large",
   "other",
 ] as const;
 

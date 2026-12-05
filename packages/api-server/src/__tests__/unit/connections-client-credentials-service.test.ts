@@ -129,6 +129,9 @@ function makeService(
     completeOAuth: async () => {
       throw new Error("completeOAuth must not be called");
     },
+    finishOAuth: async () => {
+      throw new Error("finishOAuth must not be called");
+    },
   };
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,

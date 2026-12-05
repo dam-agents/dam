@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-04
+Last verified: 2026-12-05
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -85,9 +85,9 @@ Full access must be chosen by name, and the installation itself is never granted
 A Secret's host list also drives the egress allowlist, so there is no second source of truth.
 A rotated client secret, App key or S3 key pair is proven against its service before it is stored.
 
-**Image-pull credentials** are a separate class, scoped to one Agent.
+**Image-pull credentials** are a separate class.
+An Agent's own Secret is scoped to that Agent alone; the install's default pull secrets serve every owner's pull.
 The runner hands them to the node [image cache](vm-image-cache.md) for one fetch, so they never reach Envoy or the agent.
-The platform's own database logins are on [persistence](persistence.md).
 
 ## The egress gate
 
@@ -125,7 +125,6 @@ Every turn runs under the Agent's credentials and the owner's egress rules, whoe
 With owner gateways on, an owner's agents share one gateway pod and its mesh identity ([credential-gateway](credential-gateway.md#owner-gateway)).
 Each agent keeps its own Service and listener, which stamps the agent's name for the harness policy.
 The boundary between one owner's agents then rests on the gateway's configuration.
-An escaped guest already reaches every gateway of its owner, so one process holding all their credentials does not widen the blast radius.
 
 ## Guarantees
 

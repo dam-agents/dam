@@ -961,7 +961,7 @@ seaweedfs:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: mirror.gcr.io/chrislusf/seaweedfs:4.55
+  image: mirror.gcr.io/chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
   # -- S3 identity of the api-server. Secret key auto-generated on first
   # install if null, persisted across upgrades in a Secret.
   accessKeyId: platform
@@ -1018,7 +1018,7 @@ clickstack:
     podAnnotations: {}
     # Mirror of otel/opentelemetry-collector-contrib. Registered in
     # .mise/tasks/image/mirror, which CI runs on every main push.
-    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.165.0
+    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
     # Retention for the otel_* tables, matching the ClickStack bundled collector's
     # default. Only applied when the exporter creates the tables — changing it later
     # requires ALTER TABLE ... MODIFY TTL by hand.
@@ -1056,9 +1056,12 @@ clickstack:
     deployment:
       image:
         repository: quay.io/dam-agents/hyperdx
+        # A plain tag: the subchart reads this field as the app's version, not
+        # only as an image reference, and its check-alerts CronJob refuses a
+        # digest with it.
         tag: "2.47.0"
       waitForMongodb:
-        image: "quay.io/dam-agents/busybox:1.38.0"
+        image: "quay.io/dam-agents/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e"
 
   mongodb:
     spec:
@@ -1089,13 +1092,13 @@ clickstack:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-keeper
-            tag: "26.8.37.168-alpine"
+            tag: "26.8.37.168-alpine@sha256:21d7d5fb6e3e6b8307f5b6af6331884faf2d867b2a66251f9eb2bea03beddc68"
     cluster:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-server
-            tag: "26.8.37.168-alpine"
+            tag: "26.8.37.168-alpine@sha256:1ce2d087a317a6e17369d2e358d496c04ba34cdf9f60593a85031218e98b60ff"
         dataVolumeClaimSpec:
           resources:
             requests:
@@ -2117,8 +2120,12 @@ controller:
   agent:
     base:
       # Install-wide default pull secrets, listed after an Agent's own
-      # `imagePullSecretRef`. The runner fetches with them instead of the
-      # kubelet (see `virtualization.imageCache`).
+      # `imagePullSecretRef`. The runner hands them to the node image cache
+      # instead of the kubelet fetching with them (see
+      # `virtualization.imageCache`), and the cache offers them to every
+      # owner's pull. An image they authorize therefore boots for any owner:
+      # hold only credentials for images every owner may use, and give an
+      # owner's own image its own `imagePullSecretRef`.
       imagePullSecrets: [] # must exist in agentNamespace
 
       # Lifecycle. A machine starts fast, so every agent takes this unless

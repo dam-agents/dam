@@ -13,28 +13,25 @@ export function createRedisLiveEventsBus(
       void bus.publish(channelOf(audience), JSON.stringify(event));
     },
     subscribe(audience, listener) {
-      const unsubscribe = bus.subscribe(channelOf(audience), (payload) => {
-        let raw: unknown;
-        try {
-          raw = JSON.parse(payload);
-        } catch {
-          log(`dropped non-JSON frame on ${channelOf(audience)}`);
-          return;
-        }
-        const parsed = liveEventSchema.safeParse(raw);
-        if (!parsed.success) {
-          log(`dropped unknown live event on ${channelOf(audience)}`);
-          return;
-        }
-        listener(parsed.data);
-      });
-      const unsubscribeReconnect = bus.onReconnect?.(() =>
-        listener({ topic: "sync" }),
+      return bus.subscribe(
+        channelOf(audience),
+        (payload) => {
+          let raw: unknown;
+          try {
+            raw = JSON.parse(payload);
+          } catch {
+            log(`dropped non-JSON frame on ${channelOf(audience)}`);
+            return;
+          }
+          const parsed = liveEventSchema.safeParse(raw);
+          if (!parsed.success) {
+            log(`dropped unknown live event on ${channelOf(audience)}`);
+            return;
+          }
+          listener(parsed.data);
+        },
+        () => listener({ topic: "sync" }),
       );
-      return () => {
-        unsubscribe();
-        unsubscribeReconnect?.();
-      };
     },
   };
 }
