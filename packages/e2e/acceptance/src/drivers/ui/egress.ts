@@ -20,14 +20,16 @@ async function fillChecked(
   value: string,
 ): Promise<void> {
   const field = dialog.getByLabel(label);
-  await field.fill(value);
-  if ((await field.inputValue()) !== value) {
-    await field.clear();
-    await field.fill(value);
+  const limit = { timeout: 5_000 };
+  await field.fill(value, limit);
+  if ((await field.inputValue(limit)) !== value) {
+    await field.clear(limit);
+    await field.fill(value, limit);
   }
-  await expect(field, `the ${label} field holds ${value}`).toHaveValue(value, {
-    timeout: 5_000,
-  });
+  await expect(field, `${label} should hold ${value}`).toHaveValue(
+    value,
+    limit,
+  );
 }
 
 async function approvalCards(page: Page) {
@@ -63,11 +65,12 @@ export function uiEgress(world: World, pages: Pages): EgressDriver {
       await dialog.getByLabel("Method").selectOption(method);
       await fillChecked(dialog, "Path", pathPattern);
       await dialog.getByLabel("Verdict").selectOption("allow");
-      await expect(dialog.getByLabel("Host")).toHaveValue(host, {
-        timeout: 5_000,
-      });
+      await expect(
+        dialog.getByLabel("Host"),
+        `Host should hold ${host}`,
+      ).toHaveValue(host, { timeout: 5_000 });
       const create = dialog.getByRole("button", { name: "Create rule" });
-      await expect(create, "the New rule form is complete").toBeEnabled({
+      await expect(create, "Create rule should be enabled").toBeEnabled({
         timeout: 5_000,
       });
       await create.click({ timeout: 5_000 });
