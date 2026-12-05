@@ -763,56 +763,63 @@ describe("ext-authz gate", () => {
     expect(body).toContain("another request was already made with that answer");
   });
 
-  // TEST_SCENARIO: two identical requests with a query wait on one allow once, and the audit lines of the one that is sent and the one that is refused keep the path and the parameter names, never a value.
-  it("logs the requests of an allow once without their query values", async () => {
-    const log = vi.spyOn(securityLogModule, "securityLog");
-    const repo = makeFakeRepo();
-    const bus = makeFakeBus();
-    const gate = createExtAuthzGate({
-      toolAccess: noToolAccessLimit,
-      toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
-      repo: repo.repo,
-      bus: bus.bus,
-      cardReach: unlinkedReach,
-      attendance: withTurnKinds(attended),
-      identityResolver,
-      ruleMatcher: noMatchRules,
-      providerScopes: noProviderScopes,
-      holdSeconds: 30,
-      spend: noSpend,
-      questions: noQuestions,
-      platformAllowedAuthorities: [],
-    });
-    const request = {
-      agentId: "inst-1",
-      host: "h",
-      port: 443,
-      tls: true,
-      method: "GET",
-      path: "/p?sig=s3cr3t",
-    };
-    const first = gate.gateRequest(request);
-    await flushMicrotasks();
-    const second = gate.gateRequest(request);
-    await flushMicrotasks();
-    const id = repo.rows[0].id;
-    repo.resolve(id, "allow_once");
-    bus.fire(`approval:${id}`, "");
-    await Promise.all([first, second]);
+  // TEST_SCENARIO: two identical requests with a query wait on one allow once, and the audit lines of a request that is sent, one refused for losing the answer and one refused for an answer that cannot be spent keep the path and the parameter names, never a value.
+  it.each(["taken", "unreadable"])(
+    "logs the requests of an allow once without their query values (%s)",
+    async (outcome) => {
+      const log = vi.spyOn(securityLogModule, "securityLog");
+      const repo = makeFakeRepo();
+      const bus = makeFakeBus();
+      const gate = createExtAuthzGate({
+        toolAccess: noToolAccessLimit,
+        toolCallLabels: noToolCallLabels,
+        waitingRuleSpeaksFor: ruleSpeaksFor,
+        repo: repo.repo,
+        bus: bus.bus,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(attended),
+        identityResolver,
+        ruleMatcher: noMatchRules,
+        providerScopes: noProviderScopes,
+        holdSeconds: 30,
+        spend: noSpend,
+        questions: noQuestions,
+        platformAllowedAuthorities: [],
+      });
+      const request = {
+        agentId: "inst-1",
+        host: "h",
+        port: 443,
+        tls: true,
+        method: "GET",
+        path: "/p?sig=s3cr3t",
+      };
+      const first = gate.gateRequest(request);
+      await flushMicrotasks();
+      const second = gate.gateRequest(request);
+      await flushMicrotasks();
+      if (outcome === "unreadable")
+        repo.repo.consumeAllowOnce = async () => {
+          throw new Error("write failed");
+        };
+      const id = repo.rows[0].id;
+      repo.resolve(id, "allow_once");
+      bus.fire(`approval:${id}`, "");
+      await Promise.all([first, second]);
 
-    expect(JSON.stringify(log.mock.calls)).not.toContain("s3cr3t");
-    const decided = log.mock.calls
-      .filter(([, event, fields]) => {
-        const f = fields as { correlationId?: string };
-        return event === "egress.decision" && f.correlationId === id;
-      })
-      .map(([, , fields]) => fields.detail);
-    expect(decided).toHaveLength(2);
-    for (const detail of decided)
-      expect(detail).toMatchObject({ path: "/p", queryParameters: ["sig"] });
-    log.mockRestore();
-  });
+      expect(JSON.stringify(log.mock.calls)).not.toContain("s3cr3t");
+      const decided = log.mock.calls
+        .filter(([, event, fields]) => {
+          const f = fields as { correlationId?: string };
+          return event === "egress.decision" && f.correlationId === id;
+        })
+        .map(([, , fields]) => fields.detail);
+      expect(decided).toHaveLength(2);
+      for (const detail of decided)
+        expect(detail).toMatchObject({ path: "/p", queryParameters: ["sig"] });
+      log.mockRestore();
+    },
+  );
 
   it("raises the prompt of a hold opened before the current session attached (#4327)", async () => {
     const repo = makeFakeRepo();
