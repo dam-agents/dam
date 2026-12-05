@@ -1197,6 +1197,27 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# The bundled stores run with the runtime's syscall filter and no way to gain a
+# privilege. The three whose images already run as their own user drop every
+# capability; SeaweedFS keeps the two its entrypoint needs to become that user.
+bundled_sc=$(helm template platform . "${COMMON[@]}" | yq -o=json '.' | jq -s -c .)
+jq -e '
+  def containers: (.spec.template.spec.containers + (.spec.template.spec.initContainers // []));
+  def filtered: .spec.template.spec.securityContext.seccompProfile.type == "RuntimeDefault"
+    and all(containers[]; .securityContext.allowPrivilegeEscalation == false
+      and ((.securityContext.seccompProfile // {}) | .type // "RuntimeDefault") == "RuntimeDefault");
+  [ .[] | select(.kind == "StatefulSet" or .kind == "Deployment") ] as $all
+  | [ $all[] | select(.metadata.name == "platform-postgres" or .metadata.name == "platform-redis"
+      or .metadata.name == "platform-keycloak") ] as $dropped
+  | [ $all[] | select(.metadata.name == "platform-seaweedfs") ] as $kept
+  | ($dropped | length) == 3
+    and ($kept | length) == 1
+    and all($dropped[]; filtered
+      and all(containers[]; .securityContext.capabilities == {"drop": ["ALL"]}))
+    and all($kept[]; filtered
+      and all(containers[]; (.securityContext.capabilities // null) == null))' <<<"$bundled_sc" >/dev/null ||
+  { echo "a bundled store runs without the runtime's syscall filter, or may gain a capability" >&2; exit 1; }
+
 # An image whose tag can move is pinned by digest: the third-party mirror
 # (SeaweedFS) and the ClickStack subchart's store images, which this project
 # re-pushes under mutable tags. A tag alone could name another build tomorrow,
