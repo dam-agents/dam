@@ -380,6 +380,25 @@ describe("starter kits: apply to an existing agent", () => {
     expect(result.kept).toEqual([]);
   });
 
+  /* TEST_SCENARIO: an apply to an existing Agent names the resolution its person
+  reviewed by digest, and is refused before it grants anything when the kit
+  resolves differently now. */
+  it("refuses a kit that changed since it was reviewed", async () => {
+    const row = loaded();
+    const { service, calls } = makeHarness(row);
+    const shown = await service.get("platform", "code-reviewer");
+    row.kit = {
+      ...row.kit,
+      seed: { ...row.kit.seed!, commit: NEWER_COMMIT },
+    };
+
+    await expect(
+      service.applyToAgent(input({ reviewedDigest: shown!.reviewedDigest! })),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls.granted).toEqual([]);
+    expect(calls.stamps).toEqual([]);
+  });
+
   /* TEST_SCENARIO: the issue's done-when: once a kit is applied, a Kit Update
   sees the Agent, because the apply wrote the same stamp a create writes. */
   it("leaves the agent where a kit update offers the next version", async () => {

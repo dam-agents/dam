@@ -64,6 +64,7 @@ import type { RuntimeMutator } from "../../runtime-delivery/index.js";
 import type { UnitOfWork } from "../../../core/unit-of-work.js";
 import {
   PublicArchiveNotFoundError,
+  PublicArchiveTooLargeError,
   SkillSourcePathError,
 } from "../infrastructure/public-archive-scanner.js";
 import type { ScanScope } from "../infrastructure/scan-cache.js";
@@ -436,6 +437,8 @@ async function runScanForSource(
       );
       return { skills, scannedAt, viaPod: false, visibility: "public" };
     } catch (err) {
+      if (err instanceof PublicArchiveTooLargeError)
+        throw scanFailureError("source_too_large");
       if (!(err instanceof PublicArchiveNotFoundError)) throw err;
     }
   }
