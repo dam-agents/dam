@@ -3,11 +3,19 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as tar from "tar";
 import { hashSkillDir, parseFrontmatter } from "agent-runtime-api/skill-tree";
 import {
   PublicArchiveNotFoundError,
+  PublicArchiveTooLargeError,
+  readPublicGithubSkillFile,
   scanPublicGithubArchive,
 } from "../../modules/skills/infrastructure/public-archive-scanner.js";
+
+vi.mock("tar", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("tar")>();
+  return { ...actual, x: vi.fn(actual.x) };
+});
 
 describe("parseFrontmatter", () => {
   it("reads plain scalars", () => {
@@ -251,4 +259,163 @@ describe("scanPublicGithubArchive", () => {
       scanPublicGithubArchive("https://github.com/acme/mono", "../../etc"),
     ).rejects.toThrow(/path rejected/);
   });
+
+  // TEST_SCENARIO: the archive download is read as it arrives and refused past the cap, so a body of any size costs the cap and no more; the read stops instead of buffering the whole answer.
+  it("stops an archive download that passes the size cap", async () => {
+    const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
+    const chunk = new Uint8Array(1024 * 1024);
+    let produced = 0;
+    for (const declared of [5 * MAX_TARBALL_BYTES, undefined]) {
+      produced = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          produced += chunk.byteLength;
+          if (produced > 4 * MAX_TARBALL_BYTES) controller.close();
+          else controller.enqueue(chunk);
+        },
+      });
+      const res = new Response(body, {
+        headers:
+          declared === undefined ? {} : { "content-length": String(declared) },
+      });
+      Object.defineProperty(res, "url", {
+        value:
+          "https://codeload.github.com/acme/big/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      });
+      fetchMock.mockResolvedValueOnce(res);
+
+      const err = await scanPublicGithubArchive(
+        "https://github.com/acme/big",
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(PublicArchiveTooLargeError);
+      expect((err as Error).message).toMatch(
+        /tarball too large: more than 52428800 bytes/,
+      );
+      expect(produced).toBeLessThan(4 * MAX_TARBALL_BYTES);
+    }
+  });
+
+  // TEST_SCENARIO: an archive with more entries than the cap is refused before it unpacks them, so one small tarball cannot fill the disk with files.
+  it("refuses an archive with more entries than the cap", async () => {
+    const cap = 5;
+    const tarball = await gunzipTar(
+      Array.from({ length: cap + 1 }, (_, i) => tarEntry(`f${i}`, 0)),
+    );
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        tarball,
+        "https://codeload.github.com/acme/many/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+
+    await expect(
+      scanPublicGithubArchive(
+        "https://github.com/acme/many",
+        undefined,
+        "HEAD",
+        cap,
+      ),
+    ).rejects.toThrow(/more than 5 entries/);
+  });
+
+  // TEST_SCENARIO: with no cap passed, the entry filter admits the 20,000th entry and refuses the 20,001st, so the production default is 20,000 (the unpack is stubbed to keep the test fast).
+  it("caps entries at 20,000 by default", async () => {
+    let admitted = 0;
+    vi.mocked(tar.x).mockImplementationOnce((async (opts: {
+      filter: (path: string, entry: { size: number }) => boolean;
+    }) => {
+      for (let i = 0; i < 20_001; i++)
+        if (opts.filter(`f${i}`, { size: 0 })) admitted += 1;
+    }) as never);
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        await gunzipTar([tarEntry("f0", 0)]),
+        "https://codeload.github.com/acme/many/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+    await expect(
+      scanPublicGithubArchive("https://github.com/acme/many"),
+    ).rejects.toThrow(/more than 20000 entries/);
+    expect(admitted).toBe(20_000);
+  });
+
+  // TEST_SCENARIO: an archive whose entries add up to more than the unpacked cap is refused from their declared sizes, before the bytes are written.
+  it("refuses an archive that unpacks past the size cap", async () => {
+    const rootName = "acme-blob-e94e714";
+    const root = path.join(fixtureRoot, rootName);
+    await fs.mkdir(root, { recursive: true });
+    const big = path.join(root, "big.bin");
+    await fs.writeFile(big, "");
+    await fs.truncate(big, 4 * 50 * 1024 * 1024 + 1);
+    const tgz = path.join(fixtureRoot, `${rootName}.tgz`);
+    const tarred = spawnSync("tar", ["-czf", tgz, "-C", fixtureRoot, rootName]);
+    if (tarred.status !== 0) throw new Error(tarred.stderr?.toString());
+
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        await fs.readFile(tgz),
+        "https://codeload.github.com/acme/blob/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+
+    await expect(
+      scanPublicGithubArchive("https://github.com/acme/blob"),
+    ).rejects.toThrow(/expands to more than 209715200 bytes/);
+  });
 });
+
+describe("readPublicGithubSkillFile", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // TEST_SCENARIO: a file read is capped as it arrives, so a large SKILL.md cannot be buffered whole before it is refused.
+  it("stops a SKILL.md that passes the size cap", async () => {
+    const chunk = new Uint8Array(512 * 1024);
+    let produced = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        produced += chunk.byteLength;
+        if (produced > 4 * 1024 * 1024) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    fetchMock.mockResolvedValueOnce(new Response(body));
+
+    await expect(
+      readPublicGithubSkillFile(
+        "https://github.com/acme/tools",
+        "e94e714a8c27b0196448e018935dabbb38c3bdf8",
+        "skills/pdf",
+      ),
+    ).rejects.toThrow(/SKILL.md too large: more than 1048576 bytes/);
+    expect(produced).toBeLessThan(4 * 1024 * 1024);
+  });
+});
+
+function tarEntry(name: string, size: number): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, 100, "utf8");
+  header.write("0000644\0", 100, "ascii");
+  header.write("0000000\0", 108, "ascii");
+  header.write("0000000\0", 116, "ascii");
+  header.write(`${size.toString(8).padStart(11, "0")} `, 124, "ascii");
+  header.write(`00000000000 `, 136, "ascii");
+  header.write(" ".repeat(8), 148, "ascii");
+  header.write("0", 156, "ascii");
+  header.write("ustar\0", 257, "ascii");
+  header.write("00", 263, "ascii");
+  let sum = 0;
+  for (const byte of header) sum += byte;
+  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "ascii");
+  return header;
+}
+
+async function gunzipTar(entries: Buffer[]): Promise<Buffer> {
+  const { gzipSync } = await import("node:zlib");
+  return gzipSync(Buffer.concat([...entries, Buffer.alloc(1024)]));
+}
