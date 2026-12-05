@@ -110,7 +110,7 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	r.runnerRollMu.Unlock()
 	slog.Info("vm runner: handing the machines to a new release", "owner", owner, "release", release, "machines", dep.Annotations[annRunnerHandoffAwaiting])
 	if client, err := r.runnerFor(ctx, owner); err == nil {
-		if err := client.NameRelease(ctx, release); err != nil {
+		if err := client.NameRelease(ctx, release, r.config.VM.Runner.ReleaseDigest); err != nil {
 			slog.Warn("vm runner: naming the release to the runner failed; the next turn names it again", "owner", owner, "error", err)
 		}
 	}
@@ -300,7 +300,7 @@ func (r *AgentReconciler) runnerHandoffSettled(ctx context.Context, owner string
 	case release.Target == want && release.Held == vmrunner.HeldUnstaged:
 		return false, true, "", release.Message
 	case release.Running != want && release.Target != want:
-		if err := client.NameRelease(ctx, want); err != nil {
+		if err := client.NameRelease(ctx, want, r.config.VM.Runner.ReleaseDigest); err != nil {
 			slog.Warn("vm runner: naming the release to the runner again failed", "owner", owner, "error", err)
 		}
 		return false, false, "", ""
@@ -404,7 +404,7 @@ func (r *AgentReconciler) runnerNeedsPodForRelease(ctx context.Context, owner st
 	}
 	if release.Target != want {
 		if existing.Annotations[annRunnerRelease] == want {
-			if err := client.NameRelease(ctx, want); err != nil {
+			if err := client.NameRelease(ctx, want, r.config.VM.Runner.ReleaseDigest); err != nil {
 				slog.Warn("vm runner: naming the release to the runner again failed", "owner", owner, "error", err)
 			}
 		}

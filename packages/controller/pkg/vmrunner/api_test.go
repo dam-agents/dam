@@ -97,7 +97,10 @@ func TestTheWireTypesWriteAndReadWhatTheContractSays(t *testing.T) {
 		Held:    HeldRuntime,
 		Message: "built against another runtime",
 	})
-	matchesTheContract(t, "runner-release-name", RunnerReleaseName{Release: "quay.io/x/vm-runner@sha256:2"})
+	matchesTheContract(t, "runner-release-name", RunnerReleaseName{Release: "quay.io/x/vm-runner@sha256:2", Digests: []string{
+		"sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+		"sha256:d1d2d3d4d5d6d7d8d9da0bba1b2b3b4b5b6b7b8b9b0bbb1b2b3b4b5b6b7bab1b",
+	}})
 	matchesTheContract(t, "runner-pressure", RunnerPressure{
 		Version:       7,
 		Pressured:     true,

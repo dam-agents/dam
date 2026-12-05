@@ -127,9 +127,9 @@ func (c *Client) Release(ctx context.Context) (RunnerRelease, error) {
 	return release, json.Unmarshal(raw, &release)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: names the release the pod's loader should hand the machines to. The runner answers once it has written the name where the loader reads it; the hand-off itself follows within seconds, and Release reports it.
-func (c *Client) NameRelease(ctx context.Context, release string) error {
-	body, err := json.Marshal(RunnerReleaseName{Release: release})
+// UNIT_BOUNDARY_DESCRIPTION: names the release the pod's loader should hand the machines to, with the digests its release manifest is published under. The runner answers once it has written the name where the loader reads it; the hand-off itself follows within seconds, and Release reports it.
+func (c *Client) NameRelease(ctx context.Context, release string, digests []string) error {
+	body, err := json.Marshal(RunnerReleaseName{Release: release, Digests: digests})
 	if err != nil {
 		return err
 	}
