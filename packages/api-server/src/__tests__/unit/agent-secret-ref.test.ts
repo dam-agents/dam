@@ -29,6 +29,19 @@ const secrets: Record<string, Record<string, string> | undefined> = {
     "agent-platform.ai/owner": "owner-1",
     "app.kubernetes.io/component": "vm-runner",
   },
+  ownerGateway: {
+    "agent-platform.ai/owner": "owner-1",
+    "app.kubernetes.io/component": "owner-gateway",
+    "agent-platform.ai/role": "gateway",
+  },
+  emptyManagedBy: {
+    "agent-platform.ai/owner": "owner-1",
+    "agent-platform.ai/managed-by": "",
+  },
+  componentOnly: {
+    "agent-platform.ai/owner": "owner-1",
+    "app.kubernetes.io/component": "owner-gateway",
+  },
 };
 
 function k8sWithSecrets(): K8sClient {
@@ -110,19 +123,33 @@ describe("an agent's secretRef", () => {
   });
 
   // TEST_SCENARIO: another owner's Secret, one with no owner at all, one that does not exist, and the platform's own credential and runner Secrets are all refused alike before the agent is written — the same message each time, so the refusal says nothing about which Secrets exist.
-  it.each(["theirs", "unlabelled", "missing", "credential", "runnerToken"])(
-    "is refused on create for %s",
-    async (name) => {
-      const { agents, persist } = setup();
-      await expect(
-        agents.create({ ...create, secretRef: name }),
-      ).rejects.toMatchObject({
-        code: "BAD_REQUEST",
-        message: `secretRef "${name}" does not name a Secret you own`,
-      });
-      expect(persist).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    "theirs",
+    "unlabelled",
+    "missing",
+    "credential",
+    "runnerToken",
+    "ownerGateway",
+    "emptyManagedBy",
+  ])("is refused on create for %s", async (name) => {
+    const { agents, persist } = setup();
+    await expect(
+      agents.create({ ...create, secretRef: name }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: `secretRef "${name}" does not name a Secret you own`,
+    });
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: a component label is a plain label any application may use, so one alone never marks a Secret as the platform's: only the owner gateway's own pair of labels does.
+  it("is accepted for a Secret carrying only the gateway component label", async () => {
+    const { agents, persist } = setup();
+    await agents.create({ ...create, secretRef: "componentOnly" });
+    expect(persist.mock.calls[0]![0]).toMatchObject({
+      secretRef: "componentOnly",
+    });
+  });
 
   // TEST_SCENARIO: an update checks against the owner of the agent being changed, and a refused secretRef leaves the agent's spec untouched. Clearing the field needs no Secret at all.
   it("is checked on update against the agent's owner", async () => {

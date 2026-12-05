@@ -1,6 +1,6 @@
 # Platform topology
 
-Last verified: 2026-12-04
+Last verified: 2026-12-05
 
 DAM runs as a few long-lived parts on Kubernetes.
 The `controller` turns the fleet's record into running parts.
@@ -41,8 +41,8 @@ The `api-server` is a TypeScript server with two listeners:
   Agents call it for their MCP tools, the runtime channel's `hello` and trigger hand-off.
 
 The router enforces Terms of Use on every procedure except the terms procedures themselves.
-Two public reads need no sign-in: the version, for the CLI's compatibility check, and `/api/public/*` for the [public agent page](public-agent-page.md).
-An error the caller did not cause leaves as an internal error, its message and stack logged on the server only.
+Two public reads need no sign-in: the version, for the CLI, and `/api/public/*` for the [public agent page](public-agent-page.md).
+An error the caller did not cause leaves as an internal error whose message and stack stay on the server.
 
 Every relay and proxy to an agent checks first a Keycloak token or an API key, the caller's ownership of the Agent, the operate scope, and key bindings.
 It also wakes a hibernated agent before forwarding a session's first message.
@@ -50,9 +50,9 @@ It also wakes a hibernated agent before forwarding a session's first message.
 Several replicas share state through Redis and Postgres.
 **Probes.** A replica that cannot reach its siblings while siblings on two other nodes report well leaves its Services in two minutes, and restarts after eleven.
 Fewer than three replicas, a mesh-wide fault or an inbound-only fault trigger nothing.
-Recurring sweeps, such as the [schedules](schedules.md) loop, run once per period across all replicas.
+Recurring sweeps run once per period across all replicas ([schedules](schedules.md)).
 The MCP endpoint is stateless, so any replica serves any harness call.
-The channel workers need one holder per install, elected on a Kubernetes Lease ([channels](channels.md)).
+The channel workers need one holder per install, on a Kubernetes Lease ([channels](channels.md)).
 
 **Live updates.** A service emits a domain event in its own process after its write commits.
 Sagas consume them, such as the audit trail, and one turns them into thin per-owner hints carried across replicas over Redis.
@@ -71,15 +71,13 @@ It:
 - answers the health check that makes the Agent Ready;
 - under memory pressure, kills the largest tool process so the agent survives ([agent-lifecycle](agent-lifecycle.md)).
 
-The machine holds no credential.
-Its only route is its gateway: the machine's egress allowlist names that gateway's address and nothing else ([vm-runner](vm-runner.md)).
+Its egress allowlist names its gateway's address and nothing else ([vm-runner](vm-runner.md)).
 
 ### VM runner
 
 Every agent runs on a **VM runner**: one pod per owner, which the controller creates and removes.
 Each Agent is a persistent machine on it, published through the agent's own Service.
 The runner is the trust boundary between agents, per owner and not per Agent.
-A change to the runner pod reboots that owner's machines, so the controller rolls runners a few owners at a time.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
 
 ### gateway
@@ -95,7 +93,7 @@ With `virtualization.gateway.perOwner` on, one gateway pod serves all of an owne
 The web app is a React single-page app, built into the api-server's image and served from the API's origin.
 It uses tRPC over one authenticated WebSocket, and live hints replace list polling.
 Chat, permission prompts and streaming output flow over relayed ACP WebSockets.
-The URL names the session on screen, and following it is owner-scoped: another owner's Agent is not there.
+The URL names the session on screen, and following it stays owner-scoped.
 
 ## Protocols
 
@@ -124,7 +122,7 @@ The record splits by writer:
 
 - **Definition and signals** are the user's intent and the changes that need no definition, such as activity, a stop request or a restart.
   The api-server writes them, except the reclaim mark, which is the controller's ([budgets](budgets.md)).
-- **Observations** are what the controller saw: the conditions `Ready`, `AgentPodReady`, `GatewayPodReady` and `Reconciled`, and the machine's restart count with its cause.
+- **Observations** are what the controller saw: the conditions `Ready`, `AgentPodReady`, `GatewayPodReady` and `Reconciled`, and the machine's restart count and its cause.
 
 The api-server routes on `Ready` and cannot read pods: anything a reader needs to know about a machine or a gateway is the controller's to observe and publish.
 The one shortcut is a relay waiting out a wake, which also opens once the agent answers its health check ([agent-lifecycle](agent-lifecycle.md#wake)).
@@ -133,6 +131,12 @@ The restart count exists because a revived guest looks healthy again, so only th
 For each Agent the controller renders a machine and a gateway, both stopped while it hibernates.
 It renders their Services, the gateway's ServiceAccount, the Istio policies and NetworkPolicies, and the gateway's configuration and certificate.
 An install whose fleet is not yet in Postgres keeps Agents and budgets as custom resources instead ([persistence](persistence.md)).
+
+## Tenancy
+
+An install assumes its cluster has no other tenant.
+The chart renders its CAs as cluster-scoped issuers.
+One signs the leaves a machine accepts for the hosts its gateway intercepts; the other signs a runner's serving certificate, which the controller accepts.
 
 ## Guarantees
 
