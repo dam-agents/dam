@@ -24,6 +24,9 @@ const (
 	liteLLMCallIDHeader      = "x-litellm-call-id"
 )
 
+// UNIT_BOUNDARY_DESCRIPTION: the dialect a metered request carries when its path is not one the meter knows. It is not a guess at the API: the record says the path was unrecognized, so a new provider endpoint or a batch submission is metered rather than passed as free.
+const spendDialectUnrecognized = "unrecognized"
+
 func spendMeterHTTPFilter(p bootstrapParams, c envoyHostChain) ev {
 	return ev{
 		"name": spendMeterFilterName,
@@ -122,6 +125,7 @@ func luaSpendMeterParams(p bootstrapParams, c envoyHostChain) string {
 		"local LITELLM_CALL_HEADER = " + strconv.Quote(liteLLMCallIDHeader) + "\n" +
 		"local LITELLM_PROVIDERS = " + luaStringSet(liteLLMProviderTemplates) + "\n" +
 		"local ADDRESSED_PATH = " + strconv.Quote(luaAddressedPathPattern()) + "\n" +
+		"local UNRECOGNIZED = " + strconv.Quote(spendDialectUnrecognized) + "\n" +
 		"local PAYER = " + strconv.Quote(p.PayerID()) + "\n" +
 		"local CONNECTIONS = " + luaStringMap(templates) + "\n" +
 		"local DEFAULT_CONN = " + strconv.Quote(defaultConn) + "\n" +
@@ -216,6 +220,16 @@ end
 
 local function ends_with(s, suffix)
   return string.sub(s, -#suffix) == suffix
+end
+
+-- UNIT_BOUNDARY_DESCRIPTION: the requests on a metered chain that cannot be billed: a read or a delete asks the provider for nothing it charges for, a token count is free on the providers' APIs alike, and a cancellation stops work instead of buying it — a limit that refused a cancel would keep spending on what the owner is trying to stop.
+local FREE_TAILS = {"/count_tokens", "/input_tokens", "/count-tokens", "/cancel"}
+local function costless(method, path)
+  if method == "GET" or method == "HEAD" or method == "OPTIONS" or method == "DELETE" then return true end
+  for _, tail in ipairs(FREE_TAILS) do
+    if ends_with(path, tail) then return true end
+  end
+  return false
 end
 
 local function dialect_of(path)
@@ -503,21 +517,29 @@ function envoy_on_request(rh)
   path = string.match(path, ADDRESSED_PATH) or path
   local conn = h:get(ADDRESS_HEADER)
   local providers = CHAIN_PROVIDERS
-  if conn ~= nil and CONNECTIONS[conn] ~= nil then
-    providers = CONNECTIONS[conn]
+  local not_a_model_call = false
+  if conn ~= nil then
+    if CONNECTIONS[conn] ~= nil then
+      providers = CONNECTIONS[conn]
+    else
+      -- UNIT_BOUNDARY_DESCRIPTION: a request addressed to another Connection on this host went out with that Connection's credential, so it is no model spend of this one and no limit here may refuse it.
+      not_a_model_call = true
+    end
   elseif DEFAULT_CONN ~= "" then
     conn, providers = DEFAULT_CONN, CONNECTIONS[DEFAULT_CONN]
-  else
-    conn = nil
   end
-  local dialect = dialect_of(path)
+  local method = string.upper(h:get(":method") or "GET")
   local md = rh:streamInfo():dynamicMetadata()
   local call_id = next_call_id(rh)
   md:set(NS, "call_id", call_id)
   md:set(NS, "payer", PAYER)
   md:set(NS, "path", path)
-  md:set(NS, "billable", dialect ~= nil)
-  if dialect == nil then return end
+  if costless(method, path) or not_a_model_call then
+    md:set(NS, "billable", false)
+    return
+  end
+  local dialect = dialect_of(path) or UNRECOGNIZED
+  md:set(NS, "billable", true)
   md:set(NS, "dialect", dialect)
   md:set(NS, "providers", providers)
   send_call_id(rh, h, providers, call_id)
