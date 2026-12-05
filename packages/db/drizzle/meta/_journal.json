@@ -1240,6 +1240,20 @@
       "when": 1796388546482,
       "tag": "0176_drop_public_image_urls",
       "breakpoints": true
+    },
+    {
+      "idx": 177,
+      "version": "7",
+      "when": 1796399419098,
+      "tag": "0177_ui_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1796399421182,
+      "tag": "0178_ui_events_views",
+      "breakpoints": true
     }
   ]
 }

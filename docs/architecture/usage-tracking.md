@@ -9,7 +9,7 @@ Every user id is pseudonymized before it is stored.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/usage-tracking-flow.dark.svg">
-  <img src="../diagrams/usage-tracking-flow.light.svg" alt="Other api-server modules raise events; the usage sagas write them to Postgres with every user id hashed; the usage routes serve the views to an inspector, and an analytics consumer reads the passthrough views">
+  <img src="../diagrams/usage-tracking-flow.light.svg" alt="Other api-server modules raise events; the usage sagas write them to Postgres with every user id hashed; the usage routes serve the views to an inspector, and an analytics consumer reads the passthrough views; the web UI reports its own events to a separate log">
 </picture>
 
 ## How it works
@@ -101,11 +101,26 @@ A weekly job deletes Activity Events past a fixed age, in one replica per period
 It runs only while activity tracking is enabled.
 A user's first sign-in lives on the actor roles, which are never pruned, so retention cannot make an old user look new.
 
+### UI telemetry
+
+**UI telemetry** records how people move through the web UI, so a QA agent can turn friction into reproducible UI bugs.
+An install turns it on with `apiServer.activityTracking.uiTelemetry.enabled`, which needs activity tracking.
+While it is off, the browser records nothing and the `api-server` ignores what arrives.
+
+The browser records page views, clicks on elements with a test id, steps of the key journeys, and friction it detects, such as rage clicks, dead clicks and errors shown.
+It records a route as a pattern and cuts an identifier out of a test id.
+It records no input value, message text or error text.
+The events go to a log of their own, pseudonymized like every actor id, and a daily job deletes them after a month.
+
+The UI signals endpoint serves friction, journeys and the trails that led to each signal.
+It leaves out the core team, and every row that fewer than three people stand behind.
+
 ## Guarantees
 
 - Every user id is pseudonymized at the repository boundary, before it reaches Postgres.
 - Readers see views, never the raw tables, and no endpoint takes ad-hoc SQL.
 - Only a user with the inspector role reads the usage endpoints.
+- An API key reads only the UI signals endpoint, and only while its owner holds the inspector role.
 - The analytics group role reads only the passthrough views, and only an operator adds a member.
 - The one write the subsystem owns, a user's choice of how to start, names its actor from the session, never from the input.
 - Machine-sent prompts and ambient turns never count as a person using an Agent.

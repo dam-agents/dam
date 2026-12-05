@@ -320,8 +320,8 @@ const configSchema = z.object({
   slackClientSecret: z.string().nullable().default(null),
   // UNIT_BOUNDARY_DESCRIPTION: the install's switch for the addresses inside its own network, which Connection setup reaches only when it is on. Off by default: an install that runs the service a Connection names sets it, and any other install keeps setup on the internet.
   connectionsOutboundAllowPrivateTargets: z.stringbool().default(false),
-  slackTokenRotation: z.coerce.boolean().default(false),
-  slackAppTokenRotation: z.coerce.boolean().default(false),
+  slackTokenRotation: z.stringbool().default(false),
+  slackAppTokenRotation: z.stringbool().default(false),
   telegramBotToken: z.string().nullable().default(null),
   webSearchApiKey: z
     .string()
@@ -329,14 +329,15 @@ const configSchema = z.object({
     .default(null)
     .transform((v) => (v == null || v === "" ? null : v)),
   telegramBotUsername: z.string().nullable().default(null),
-  e2eEnabled: z.coerce.boolean().default(false),
+  e2eEnabled: z.stringbool().default(false),
   // UNIT_BOUNDARY_DESCRIPTION: the pool each owner's VM runner is created at, as the chart sizes it, read before any runner exists to ask. The storage is the claim every machine disk shares; a memory the install does not set leaves the runner sized by the owner's UserBudget alone, whose own absence refuses nothing. The vCPUs every machine gets are 0 when the chart does not say.
   vmPoolStorage: z.string().default("100Gi"),
   vmPoolMemory: z.string().default(""),
   vmMachineCpus: z.coerce.number().int().nonnegative().default(0),
   featureModes: featureModesSchema,
   curveBenderDeployment: curveBenderDeploymentSchema,
-  activityTrackingEnabled: z.coerce.boolean().default(false),
+  activityTrackingEnabled: z.stringbool().default(false),
+  uiTelemetryEnabled: z.stringbool().default(false),
   activityHmacKey: z.string().min(1, "ACTIVITY_HMAC_KEY must be set"),
   apiKeyHmacKey: z.string().min(1, "API_KEY_HMAC_KEY must be set"),
   uiBaseUrl: z.url().default("http://localhost:4444"),
@@ -577,6 +578,7 @@ export function loadConfig(): Config {
       apiKey: process.env.CURVE_BENDER_DEPLOYMENT_API_KEY,
     },
     activityTrackingEnabled: process.env.ACTIVITY_TRACKING_ENABLED,
+    uiTelemetryEnabled: process.env.UI_TELEMETRY_ENABLED,
     activityHmacKey: process.env.ACTIVITY_HMAC_KEY,
     apiKeyHmacKey: process.env.API_KEY_HMAC_KEY,
     uiBaseUrl: process.env.UI_BASE_URL,
