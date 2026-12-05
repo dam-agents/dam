@@ -473,6 +473,10 @@ import {
 import { createPeriodicJobs } from "./core/periodic-jobs.js";
 import { createRedisTtlStore } from "./core/ttl-store.js";
 import {
+  createMeshSelfcheck,
+  registerMeshSelfcheckMetrics,
+} from "./core/mesh-selfcheck.js";
+import {
   createAddressSets,
   keycloakRealmUrl,
   type AddressSet,
@@ -751,6 +755,20 @@ export async function bootstrap() {
   const turnAttendance = createTurnAttendance(sharedRedis);
   const ownerActivity = createOwnerActivity(sharedRedis);
   connectScanCacheBus(redisBus);
+
+  const meshSelfcheck = createMeshSelfcheck({
+    redis: sharedRedis,
+    releaseName: config.releaseName,
+    name: config.podName,
+    ip: config.podIp,
+    node: config.nodeName,
+    port: config.port,
+    now: () => Date.now(),
+  });
+  registerMeshSelfcheckMetrics(
+    metrics.getMeter("platform-apiserver"),
+    meshSelfcheck.snapshot,
+  );
 
   const periodicJobs = createPeriodicJobs({
     connection: bullConnection,
@@ -3327,6 +3345,7 @@ export async function bootstrap() {
   const apiServerDeps: ApiServerDeps = {
     agentStateCache,
     config,
+    meshSelfcheck,
     api,
     db,
     assistantFirstResultLock: createXactTxLock(db),

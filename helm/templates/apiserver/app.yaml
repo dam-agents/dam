@@ -245,6 +245,22 @@ spec:
               value: {{ include "platform.fullname" . | quote }}
             - name: PORT
               value: {{ .Values.apiServer.port | quote }}
+            # This replica's own address, name and node: the mesh self-check
+            # publishes its verdict under the name, dials its siblings at their
+            # addresses, and needs witnesses from two nodes other than its own,
+            # since two pods on an impaired node can vouch for each other.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
             - name: LOG_LEVEL
               value: {{ .Values.apiServer.logLevel | quote }}
             - name: MCP_PORT
@@ -767,11 +783,19 @@ spec:
               port: http
             periodSeconds: 5
             failureThreshold: 120
-          # Readiness gates on the Keycloak JWKS warm-up (503 until the key
-          # set has been fetched once), so a rolling update keeps the old pod
-          # serving until this pod can verify tokens. Liveness stays on the
-          # static health route — an unreachable Keycloak must degrade, not
-          # restart the pod.
+          # Readiness gates on two signals. The Keycloak JWKS warm-up holds it
+          # at 503 until the key set has been fetched once, so a rolling update
+          # keeps the old pod serving until this pod can verify tokens. The mesh
+          # self-check (see POD_IP/POD_NAME/NODE_NAME above) holds it at 503
+          # once this replica has failed four rounds of fresh connections to its
+          # siblings while replicas on two other nodes reported themselves well
+          # — a fault this pod's own event loop and its kubelet probes cannot
+          # see, because probes bypass the mesh. Two nodes, not two pods: one
+          # pod that cannot reach a single sibling may be the healthy end of
+          # that pair, and two pods on one impaired node vouch for each other.
+          # Under three replicas, or one node, no round counts. A mesh-wide
+          # outage, or a fault in the check itself, never reaches that verdict,
+          # so it cannot pull every replica out.
           # Both probes set an explicit timeout: Kubernetes defaults
           # `timeoutSeconds` to 1, which under CPU pressure the event loop
           # cannot meet even on a static route. A missed readiness check pulls
@@ -789,14 +813,28 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3
+          # Liveness reads the same self-check, on its own thresholds: a mesh
+          # streak of 10 minutes, or six consecutive 10 s windows (a minute)
+          # whose event loop delay p99 exceeds 2 s. Both are far slower than
+          # readiness, so a fault that self-heals never restarts the pod, which
+          # is what keeps a transient mesh fault from becoming a restart storm.
+          # The loop signal has no sibling guard, so a sustained stall of the
+          # whole fleet's event loops still restarts replicas together: a
+          # restarted process is the only cure the platform has for one. A
+          # failing verdict restarts the pod after six failed probes (60 s
+          # more), and a loop blocked outright fails them by the 5 s timeout,
+          # after about 60 s.
+          # The query is additive: an older image ignores it and answers the
+          # static health route, so a chart and image that disagree cannot
+          # restart-loop the pods.
           livenessProbe:
             httpGet:
-              path: /api/health
+              path: /api/health?probe=live
               port: http
             initialDelaySeconds: 10
-            periodSeconds: 30
+            periodSeconds: 10
             timeoutSeconds: 5
-            failureThreshold: 3
+            failureThreshold: 6
           {{- end }}
           resources:
             {{- toYaml .Values.apiServer.resources | nindent 12 }}

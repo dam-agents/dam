@@ -282,6 +282,10 @@ const configSchema = z.object({
     .transform((value) => value === "true"),
   logLevel: z.enum(["error", "warn", "info", "debug"]).default("info"),
   port: z.coerce.number().default(4000),
+  // UNIT_BOUNDARY_DESCRIPTION: this replica's own pod address, name and node, from the downward API. The mesh self-check publishes them, dials its siblings at their addresses, and needs witnesses from two nodes other than its own; without the address and the name (a dev run, a unit test) the check is off, and without the node no sibling can witness for it.
+  podIp: z.string().optional(),
+  podName: z.string().optional(),
+  nodeName: z.string().optional(),
   harnessServerPort: z.coerce.number().default(4001),
   harnessServerUrl: z.string().url(),
   /* UNIT_BOUNDARY_DESCRIPTION: the api-server's own public Service, as a gateway pod reaches it inside the cluster. The Connection that lets an Agent drive this install names that address over HTTPS, and its gateway chain takes the request there; absent means the install offers no such Connection. */
@@ -535,6 +539,9 @@ export function loadConfig(): Config {
     agentStoreContractNow: process.env.AGENT_STORE_CONTRACT_NOW || undefined,
     logLevel: process.env.LOG_LEVEL,
     port: process.env.PORT,
+    podIp: process.env.POD_IP,
+    podName: process.env.POD_NAME,
+    nodeName: process.env.NODE_NAME,
     harnessServerPort: process.env.MCP_PORT,
     harnessServerUrl: process.env.PLATFORM_HARNESS_SERVER_URL,
     apiserverUrl: process.env.PLATFORM_APISERVER_URL,
