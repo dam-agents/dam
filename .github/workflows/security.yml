@@ -236,18 +236,31 @@ jobs:
           install_args: jq
 
       - name: Detect vulnerabilities
+        id: scan
         run: |
           set -euo pipefail
 
           # --no-deps: the scan reads the sources, not the pnpm workspace.
-          # The CLI prints its errors (a refused login exits 2) to stdout, so a
-          # failure shows the captured output instead of dropping it.
+          # The CLI prints its errors to stdout, so a failure shows the captured
+          # output instead of dropping it.
           rc=0
           results=$(mise x --no-deps http:mend -- mend dep --dir . \
             --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//${MEND_PROJECTNAME}" \
             --update --format json --non-interactive) || rc=$?
           if [ "$rc" -ne 0 ]; then
-            echo "::error::Mend CLI exited $rc, so this is not a scan result: $(printf '%s' "$results" | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' ' ')"
+            message=$(printf '%s' "$results" | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' ' ')
+            # The tenant refuses the scan user's login since 2026-11-14 (#6654),
+            # and says so. Tolerated for that message alone, and only while
+            # #6654 stands: the step warns and leaves no findings.json, so the
+            # artifact below is missing and the summary issue stays as it is.
+            # Every other failure, of any exit code, fails the job as before.
+            # Remove this branch with #6654.
+            if [[ "$message" == *"the specified Mend credentials are invalid"* ]]; then
+              echo "::warning::Mend refused the scan user's login (#6654), so this run has no Mend findings; the summary issue is left as it is"
+              echo "login_refused=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Mend CLI exited $rc, so this is not a scan result: $message"
             exit "$rc"
           fi
 
@@ -261,7 +274,10 @@ jobs:
           ')
           printf '%s\n' "${out:-[]}" > findings.json
           echo "::notice::Mend SCA: $(jq length findings.json) finding(s)"
-      - if: always()
+      # Skipped when the login was refused: there is no findings.json to upload,
+      # and the missing artifact is what leaves the summary issue as it is
+      # (#6654). The upload fails on a scan step that left no file any other way.
+      - if: ${{ !cancelled() && steps.scan.outputs.login_refused != 'true' }}
         uses: ./.github/actions/report-findings # zizmor: ignore[self-repository]
         with:
           name: findings-mend-sca
@@ -486,6 +502,22 @@ jobs:
           skipped=$(jq -r '[to_entries[] | select(.value.result == "skipped") | .key] | join(", ")' <<<"$SCANNERS")
           if [ -n "$skipped" ]; then
             echo "::notice::scanner(s) skipped: $skipped; only a run where every scanner finished (the nightly run or a dispatch, which scan the images) updates the summary issue"
+            exit 0
+          fi
+
+          # An artifact is what says a scanner ran: a job reports success while
+          # the scan behind it never happened, as mend-sca does while the login
+          # is refused (#6654), so the result alone cannot tell a clean scan from
+          # a missing one. The artifact is the job's name, except container-scan's.
+          missing=()
+          while read -r artifact; do
+            [ -f "findings/$artifact/findings.json" ] || missing+=("$artifact")
+          done < <(jq -r 'to_entries[]
+            | select(.value.result == "success")
+            | .key
+            | if . == "container-scan" then "findings-trivy" else "findings-" + . end' <<<"$SCANNERS")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::warning::scanner(s) left no findings artifact: ${missing[*]}; the summary issue is left as it is"
             exit 0
           fi
 
