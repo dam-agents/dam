@@ -570,6 +570,21 @@ runner_unavailable=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" 
   jq -e '.for == "15m" and .labels.severity == "critical" and (.annotations.description | test("reason=RunnerUnavailable"))' <<<"$runner_unavailable" >/dev/null &&
     jq -r '.expr' <<<"$runner_unavailable" | grep -Fq 'sum by (namespace) (max_over_time(platform_vm_runner_unavailable{namespace="platform-a"}[5m])) > 0'
 } || { echo "VMRunnerUnavailable does not outlast a roll, count one installation, stay critical, or name the Event that finds the owner: $runner_unavailable" >&2; exit 1; }
+# The telemetry alerts read the collector's own counters, which its self-scrape
+# feeds to the Prometheus export alone: in the store-bound pipeline they would
+# be stored as telemetry. Every telemetry rule reads one installation only.
+collector=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" \
+  --show-only templates/clickstack/collector-config.yaml | yq '.data["config.yaml"]' | yq -o=json '.service')
+jq -e '(.pipelines["metrics/vm-pool"].receivers | index("prometheus/self") != null)
+  and ([.pipelines | to_entries[] | select(.key != "metrics/vm-pool") | .value.receivers[]] | index("prometheus/self") == null)
+  and .telemetry.resource["service.name"] == "platform-collector"' <<<"$collector" >/dev/null ||
+  { echo "the collector's own counters do not reach the Prometheus export alone, under the name its filter admits: $collector" >&2; exit 1; }
+telemetry_exprs=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" --namespace platform-a \
+  --api-versions monitoring.coreos.com/v1/PrometheusRule \
+  --show-only templates/monitoring/prometheusrule.yaml |
+  yq -o=json '[.spec.groups[] | select(.name == "platform-telemetry") | .rules[].expr]')
+jq -e 'length == 4 and all(test("namespace=\"platform-a\""))' <<<"$telemetry_exprs" >/dev/null ||
+  { echo "a telemetry alert does not read the installation's own namespace alone: $telemetry_exprs" >&2; exit 1; }
 # The controller watches nodes for readiness, so its read-only node role must
 # let it watch as well as list: with list alone the watch fails, and the cache
 # is then refreshed only when the reflector relists after a failed watch.
@@ -1204,6 +1219,40 @@ jq -e '
     and all($kept[]; filtered
       and all(containers[]; (.securityContext.capabilities // null) == null))' <<<"$bundled_sc" >/dev/null ||
   { echo "a bundled store runs without the runtime's syscall filter, or may gain a capability" >&2; exit 1; }
+
+# An image whose tag can move is pinned by digest: the third-party mirror
+# (SeaweedFS) and the ClickStack subchart's store images, which this project
+# re-pushes under mutable tags. A tag alone could name another build tomorrow,
+# on a node that pulls it for the first time. The images this project builds are
+# named by a content tag instead (see `@ci-pin` and `image:pin-tags`), and the
+# app's image keeps a plain tag because the subchart reads that field as the
+# app's version.
+# The alert task is on for this render, so a version-shaped value that a digest
+# would break is caught here too.
+pinned_images=$(helm template rel . "${COMMON[@]}" --set clickstack.enabled=true \
+  --set clickstack.clickstack.tasks.enabled=true | yq -o=json '.' | jq -s -c '
+  [ .[] | select(.kind == "StatefulSet" and .metadata.name == "rel-platform-seaweedfs")
+      | {name: .metadata.name,
+         images: [ .spec.template.spec.containers[] | select(.name == "seaweedfs") | .image ]} ]
+  + [ .[] | select(.kind == "Deployment" and .metadata.name == "rel-platform-clickstack-collector")
+      | {name: .metadata.name,
+         images: [ (.spec.template.spec.containers[] | select(.name == "collector") | .image),
+                   (.spec.template.spec.initContainers[] | select(.name == "wait-for-clickhouse") | .image) ]} ]
+  + [ .[] | select(.kind == "Deployment" and .metadata.name == "rel-clickstack-app")
+      | {name: .metadata.name,
+         images: [ .spec.template.spec.initContainers[] | select(.name == "wait-for-mongodb") | .image ]} ]
+  + [ .[] | select(.kind == "ClickHouseCluster")
+      | {name: .metadata.name,
+         images: [ .spec.containerTemplate.image.repository + ":" + (.spec.containerTemplate.image.tag // "") ]} ]
+  + [ .[] | select(.kind == "KeeperCluster")
+      | {name: .metadata.name,
+         images: [ .spec.containerTemplate.image.repository + ":" + (.spec.containerTemplate.image.tag // "") ]} ]')
+jq -e '
+  ([ .[].name ] | sort) == ["rel-clickstack-app", "rel-clickstack-clickhouse",
+    "rel-clickstack-keeper", "rel-platform-clickstack-collector", "rel-platform-seaweedfs"]
+  and all(.[]; all(.images[]; test("@sha256:[0-9a-f]{64}$")))' \
+  <<<"$pinned_images" >/dev/null ||
+  { echo "an image whose tag can move is named by tag alone: $pinned_images" >&2; exit 1; }
 
 # The bundled Redis authenticates its server from a file and its probes from an
 # environment variable, so no argument of either process carries the password.

@@ -156,6 +156,9 @@ function makeService(
     completeOAuth: async () => {
       throw new Error("not used");
     },
+    finishOAuth: async () => {
+      throw new Error("not used");
+    },
   };
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,

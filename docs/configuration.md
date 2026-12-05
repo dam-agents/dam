@@ -1,7 +1,14 @@
 # Configuration
 
-How to configure [Platform](../README.md) after installation: secrets for the credential gateway, Slack integration, and the development-mode toggle.
+How to configure [Platform](../README.md) after installation: the cluster it assumes, secrets for the credential gateway, Slack integration, and the development-mode toggle.
 For *what* Platform is and how it's built, see the [architecture docs](architecture.md).
+
+## Cluster tenancy
+
+An install assumes it is the only tenant of its cluster ([platform-topology](architecture/platform-topology.md#tenancy)).
+Its CAs are cluster-scoped issuers, so any subject in the cluster that may create a Certificate can obtain one the platform trusts.
+On a shared cluster, an operator must restrict who may obtain a certificate from the platform's issuers.
+An admission policy can admit `Certificate` and `CertificateRequest` objects naming those issuers only from the platform's own identities, and leave the chart's own bootstrap certificate and every other issuer alone.
 
 ## Secrets
 
@@ -29,19 +36,17 @@ A connection that carries its upstream's own CA still validates against that CA 
 
 ### Agents that inject only addressed requests
 
-A new agent requires **named connections**: its gateway injects a Connection's credential only when the request names the Connection, by its token placeholder or by its `/__platform_conn/<connection id>/` path prefix.
+A gateway injects a Connection's credential only when the request names the Connection, by its token placeholder or by its `/__platform_conn/<connection id>/` path prefix.
 Every other request keeps its own credential, so tools that call the same services with their own credentials or none — Docker containers, nested agents, the browser panel — are left alone.
-Only such an agent offers the browser panel.
+This holds for every Agent, whether it carries the setting below or not.
 
-With it off, a gateway injects a Connection's credential into every request to its host, replacing whatever credential the request carries, unless two Connections compete for the same header.
-Agents created before named connections became the default keep their setting.
-
-It is always on for a new Agent and no user-facing setting changes it: the interface shows no switch, though an Agent created before that still carries the value it was given.
+An Agent may also **require named connections**, which is on for a new Agent and no user-facing setting changes it: the interface shows no switch, though an Agent created before that still carries the value it was given.
+It tells the Agent's guest to offer the browser panel, and only such an Agent offers it.
 
 - **Starter kit:** `requireConnectionAddress: true` or `false` in `kit.yaml`; a kit that names neither gets the default, on.
 
 Values the platform hands an agent already carry an address.
-A Custom Header Connection that sets no environment variable must be reached through its path prefix on such an agent.
+A Custom Header Connection that sets no environment variable must be reached through its path prefix.
 
 ## Skills
 

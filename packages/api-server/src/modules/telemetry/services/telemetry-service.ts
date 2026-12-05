@@ -48,7 +48,7 @@ const shiftIso = (iso: string, deltaMs: number): string => {
 };
 
 const END_TRUNCATION_MS = 1;
-const TELEMETRY_INVOCATION_ROWS = 20_000;
+export const TELEMETRY_INVOCATION_ROWS = 20_000;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the window one turn is read through. The listing
@@ -73,6 +73,17 @@ export function turnWindow(query: TelemetryTurnQuery): TelemetryWindow {
   };
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what an export will contain, split from the rows
+ * themselves so the caller can say how the export ends before any of it goes
+ * out: `truncated` says the store held at least `limit` rows, and `rows` hands
+ * them over one at a time, oldest first.
+ */
+export interface TelemetryExport<T> {
+  truncated: boolean;
+  rows: AsyncIterable<T>;
+}
+
 export interface TelemetryReader {
   sessionSpans(
     agentIds: readonly string[],
@@ -84,6 +95,18 @@ export interface TelemetryReader {
     filter: TelemetryLogFilter,
     limit: number,
   ): Promise<UnattachedLog[]>;
+  exportSpans(
+    agentIds: readonly string[],
+    window: TelemetryWindow,
+    limit: number,
+    abort: AbortSignal,
+  ): Promise<TelemetryExport<TelemetrySpan>>;
+  exportLogs(
+    agentIds: readonly string[],
+    filter: TelemetryLogFilter,
+    limit: number,
+    abort: AbortSignal,
+  ): Promise<TelemetryExport<UnattachedLog>>;
 }
 
 /**
@@ -124,6 +147,20 @@ export function newestTurns(
   limit: number,
 ): TurnSummary[] {
   return turns.slice(Math.max(0, turns.length - limit));
+}
+
+function groupByInvocation<T extends { invocationId: string | null }>(
+  rows: readonly T[],
+): Map<string, T[]> {
+  const byId = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = row.invocationId;
+    if (id === null) continue;
+    const bucket = byId.get(id);
+    if (bucket === undefined) byId.set(id, [row]);
+    else bucket.push(row);
+  }
+  return byId;
 }
 
 export function createTelemetryService(deps: {
@@ -221,7 +258,9 @@ export function createTelemetryService(deps: {
       query: TelemetryInvocationTurnsQuery,
     ): Promise<TelemetryInvocationTurnsResult> {
       const ids = await readableIds(undefined);
-      if (ids.length === 0) return { available: true, turns: {} };
+      if (ids.length === 0) {
+        return { available: true, turns: {}, truncatedIds: [] };
+      }
 
       const window: TelemetryWindow = {
         hours: TELEMETRY_MAX_SINCE_HOURS,
@@ -232,16 +271,25 @@ export function createTelemetryService(deps: {
         deps.reader.sessionSpans(ids, window, TELEMETRY_INVOCATION_ROWS),
       ]);
 
+      const logsById = groupByInvocation(logs);
+      const spansById = groupByInvocation(spans);
       const turns: Record<string, TurnSummary> = {};
       for (const id of query.ids) {
         const run = summariseRun(
           id,
-          logs.filter((l) => l.invocationId === id),
-          spans.filter((sp) => sp.invocationId === id),
+          logsById.get(id) ?? [],
+          spansById.get(id) ?? [],
         );
         if (run) turns[id] = run;
       }
-      return { available: true, turns };
+      const capped =
+        logs.length >= TELEMETRY_INVOCATION_ROWS ||
+        spans.length >= TELEMETRY_INVOCATION_ROWS;
+      return {
+        available: true,
+        turns,
+        truncatedIds: capped ? [...new Set(query.ids)] : [],
+      };
     },
 
     async logs(query: TelemetryLogsQuery): Promise<TelemetryLogsResult> {

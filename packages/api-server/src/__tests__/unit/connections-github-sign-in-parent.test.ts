@@ -313,6 +313,9 @@ const unusedOAuthFlow: OAuthFlowService = {
   completeOAuth: async () => {
     throw new Error("completeOAuth must not be called");
   },
+  finishOAuth: async () => {
+    throw new Error("finishOAuth must not be called");
+  },
 };
 
 function makeService(initial: Connection[] = [signIn()]) {
@@ -1085,6 +1088,7 @@ describe("GitHub sign-in — signing in again", () => {
       ctx: {
         connectionId: "conn-signin",
         ownerId: OWNER,
+        host: undefined,
         accessTokenRef: ref(PARENT_SECRET, "access_token"),
         refreshTokenRef: ref(PARENT_SECRET, "refresh_token"),
       },
@@ -1094,7 +1098,12 @@ describe("GitHub sign-in — signing in again", () => {
       createdAt: NOW_MS,
     };
     const engine = {
+      peek: async () => pending,
       consume: async () => pending,
+      park: async (_state: string, code: string) => {
+        pending.code = code;
+        return "ticket";
+      },
       exchange: async () => ({
         accessToken: "ghu_fresh",
         refreshToken: "ghr_fresh",
@@ -1135,8 +1144,12 @@ describe("GitHub sign-in — signing in again", () => {
       const auth = { ...(fresh.auth as OAuthAuth) };
       delete auth.connectedAt;
       delete auth.expiresAt;
-      await makeFlow([{ ...fresh, auth }]).flow.completeOAuth("s", "code");
-      await makeFlow([signIn()]).flow.completeOAuth("s", "code");
+      const first = makeFlow([{ ...fresh, auth }]).flow;
+      const firstTicket = (await first.completeOAuth("s", "code")).ticket;
+      await first.finishOAuth(firstTicket);
+      const again = makeFlow([signIn()]).flow;
+      const againTicket = (await again.completeOAuth("s", "code")).ticket;
+      await again.finishOAuth(againTicket);
       expect(
         seen.map(
           (e) => e.type === EventType.ConnectionCreated && e.connectionKey,
@@ -1169,7 +1182,8 @@ describe("GitHub sign-in — signing in again", () => {
     const { flow, rows, stored } = makeFlow([parent, full]);
     stored.set("secret-full", { access_token: "ghu_user" });
 
-    await flow.completeOAuth("s", "code");
+    const ticket = (await flow.completeOAuth("s", "code")).ticket;
+    await flow.finishOAuth(ticket);
 
     expect(stored.get(PARENT_SECRET)).toEqual({
       access_token: "ghu_fresh",
@@ -1197,7 +1211,8 @@ describe("GitHub sign-in — signing in again", () => {
       },
     ]);
 
-    await flow.completeOAuth("s", "code");
+    const ticket = (await flow.completeOAuth("s", "code")).ticket;
+    await flow.finishOAuth(ticket);
 
     expect(
       oauthAuthOf(rows.get(split.id)).githubUserTokenScope,

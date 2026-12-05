@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { wildcardHostNarrowingError } from "./types.js";
 
 export const ruleVerdictSchema = z.enum(["allow", "deny"]);
 
@@ -20,14 +21,31 @@ export const egressRuleCurrentPresetInputSchema = z.object({
   agentId: z.string().min(1),
 });
 
-export const egressRuleCreateInputSchema = z.object({
-  agentId: z.string().min(1),
+const egressRuleFields = {
   host: egressHostSchema,
   port: z.number().int().min(1).max(65535).optional(),
   method: z.string().min(1).default("*"),
   pathPattern: z.string().min(1).default("*"),
   verdict: ruleVerdictSchema,
-});
+};
+
+export const egressRuleFieldsSchema = z.object(egressRuleFields);
+
+export const refuseNarrowedWildcardHost = (
+  rule: { host: string; method?: string; pathPattern?: string },
+  ctx: z.RefinementCtx,
+): void => {
+  const message = wildcardHostNarrowingError({
+    host: rule.host,
+    method: rule.method ?? "*",
+    pathPattern: rule.pathPattern ?? "*",
+  });
+  if (message) ctx.addIssue({ code: "custom", message, path: ["host"] });
+};
+
+export const egressRuleCreateInputSchema = z
+  .object({ agentId: z.string().min(1), ...egressRuleFields })
+  .superRefine(refuseNarrowedWildcardHost);
 
 export const egressRuleUpdateInputSchema = z.object({
   id: z.string().min(1),

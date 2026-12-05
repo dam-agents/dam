@@ -141,6 +141,7 @@ import {
   type SlackDmBridgePort,
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
+import type { SlackLinkConfirm } from "./modules/channels/infrastructure/slack-oauth.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
 import { createBoltSlackGateway } from "./modules/channels/infrastructure/bolt-slack-gateway.js";
@@ -457,6 +458,7 @@ import {
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
+import { configureOutboundTargets } from "./modules/connections/infrastructure/refused-target.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
@@ -505,6 +507,9 @@ export async function bootstrap() {
   configureLogger({
     level: config.logLevel,
     base: { appVersion: config.appVersion },
+  });
+  configureOutboundTargets({
+    allowPrivateTargets: config.connectionsOutboundAllowPrivateTargets,
   });
   getLogger().info("api-server starting");
 
@@ -1799,6 +1804,11 @@ export async function bootstrap() {
   const pendingSlackOAuthFlows = createRedisTtlStore<SlackOAuthPending>(
     sharedRedis,
     "oauth:slack",
+    OAUTH_FLOW_TTL_MS,
+  );
+  const pendingSlackLinkConfirms = createRedisTtlStore<SlackLinkConfirm>(
+    sharedRedis,
+    "oauth:slack-link-confirm",
     OAUTH_FLOW_TTL_MS,
   );
   const pendingTelegramOAuthFlows = createRedisTtlStore<TelegramOAuthPending>(
@@ -3325,6 +3335,7 @@ export async function bootstrap() {
     identityLinkService,
     slackDm,
     pendingSlackOAuthFlows,
+    pendingSlackLinkConfirms,
     pendingTelegramOAuthFlows,
     pendingSlackInstalls,
     slackInstalls,
