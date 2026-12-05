@@ -117,6 +117,8 @@ function backfillWorld(
     secretStore: memorySecretStore(store.secrets),
     connectionLock: lock,
     fanOut: {
+      project: async () => {},
+      publish: async () => {},
       apply: async (input) =>
         void delivered.push({
           agentId: input.agentId,

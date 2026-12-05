@@ -164,7 +164,11 @@ function makeService(
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo,
     secretStore,
-    fanOut: { apply: async () => {} },
+    fanOut: {
+      project: async () => {},
+      publish: async () => {},
+      apply: async () => {},
+    },
     oauthFlow,
     oauthEngine: createOAuthEngine({
       pendingStore: createMemoryTtlStore(600_000),
