@@ -14,67 +14,78 @@ export interface FanOutPort {
   }): Promise<void>;
 }
 
+export interface ContributionFanOutInput {
+  agentId: string;
+  ownerId: string;
+  grantedConnections: Connection[];
+  allOwnerConnectionIds: ReadonlySet<string>;
+}
+
 export interface ContributionFanOut {
-  apply(input: {
-    agentId: string;
-    ownerId: string;
-    grantedConnections: Connection[];
-    allOwnerConnectionIds: ReadonlySet<string>;
-  }): Promise<void>;
+  apply(input: ContributionFanOutInput): Promise<void>;
+  project(input: ContributionFanOutInput): Promise<void>;
+  publish(agentId: string): Promise<void>;
 }
 
 export function createContributionFanOut(deps: {
   port: FanOutPort;
   runtimeMutator: RuntimeMutator;
 }): ContributionFanOut {
-  return {
-    async apply({
+  async function project({
+    agentId,
+    ownerId,
+    grantedConnections,
+    allOwnerConnectionIds,
+  }: ContributionFanOutInput): Promise<void> {
+    await deps.port.setConnectionGrants(
       agentId,
-      ownerId,
-      grantedConnections,
-      allOwnerConnectionIds,
-    }) {
-      await deps.port.setConnectionGrants(
-        agentId,
-        grantedConnections.map((c) => c.id),
-      );
-
-      const egressGrants = new Map<
-        string,
-        { hosts: { host: string; port?: number; pathPattern?: string }[] }
-      >();
-      for (const conn of grantedConnections) {
-        const hosts = conn.contributions
-          .filter(
-            (
-              c,
-            ): c is Extract<
-              Contribution,
-              { kind: "egress-allow" | "egress-inject" | "egress-sign" }
-            > =>
-              c.kind === "egress-allow" ||
-              c.kind === "egress-inject" ||
-              c.kind === "egress-sign",
-          )
-          .map((c) => ({
-            host: c.host,
-            ...(c.port ? { port: c.port } : {}),
-            ...(c.pathPattern ? { pathPattern: c.pathPattern } : {}),
-          }));
-        if (hosts.length > 0) {
-          egressGrants.set(conn.id, { hosts });
-        }
+      grantedConnections.map((c) => c.id),
+    );
+    const egressGrants = new Map<
+      string,
+      { hosts: { host: string; port?: number; pathPattern?: string }[] }
+    >();
+    for (const conn of grantedConnections) {
+      const hosts = conn.contributions
+        .filter(
+          (
+            c,
+          ): c is Extract<
+            Contribution,
+            { kind: "egress-allow" | "egress-inject" | "egress-sign" }
+          > =>
+            c.kind === "egress-allow" ||
+            c.kind === "egress-inject" ||
+            c.kind === "egress-sign",
+        )
+        .map((c) => ({
+          host: c.host,
+          ...(c.port ? { port: c.port } : {}),
+          ...(c.pathPattern ? { pathPattern: c.pathPattern } : {}),
+        }));
+      if (hosts.length > 0) {
+        egressGrants.set(conn.id, { hosts });
       }
-      await deps.port.syncEgressHosts({
-        agentId,
-        decidedBy: ownerId,
-        grants: egressGrants,
-        ownedSourceIds: allOwnerConnectionIds,
-      });
+    }
+    await deps.port.syncEgressHosts({
+      agentId,
+      decidedBy: ownerId,
+      grants: egressGrants,
+      ownedSourceIds: allOwnerConnectionIds,
+    });
+  }
 
-      await deps.runtimeMutator.bump(agentId, []);
+  async function publish(agentId: string): Promise<void> {
+    await deps.runtimeMutator.bump(agentId, []);
+    await deps.runtimeMutator.enqueueAfterCommit(agentId);
+  }
 
-      await deps.runtimeMutator.enqueueAfterCommit(agentId);
+  return {
+    project,
+    publish,
+    async apply(input) {
+      await project(input);
+      await publish(input.agentId);
     },
   };
 }

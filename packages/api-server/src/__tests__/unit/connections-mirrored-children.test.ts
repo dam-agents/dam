@@ -74,7 +74,11 @@ function setup(mirrors: Record<string, string[]>) {
     }),
     templates: unused(),
     secretStore: unused(),
-    fanOut: { apply: vi.fn(async () => {}) },
+    fanOut: {
+      project: vi.fn(async () => {}),
+      publish: vi.fn(async () => {}),
+      apply: vi.fn(async () => {}),
+    },
     oauthFlow: unused(),
     oauthEngine: unused(),
     githubAppEngine: unused(),

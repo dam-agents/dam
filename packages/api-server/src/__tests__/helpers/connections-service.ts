@@ -3,6 +3,11 @@ import type { Connection, GrantScope, GrantToolAccess } from "api-server-api";
 
 import type { ConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
+import {
+  createContributionFanOut,
+  type FanOutPort,
+} from "../../modules/connections/services/contribution-fanout.js";
+import type { RuntimeMutator } from "../../modules/runtime-delivery/index.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import type { XactLock } from "../../core/xact-lock.js";
@@ -139,6 +144,9 @@ export function serviceHarness(opts: {
   damKey?: DamKeyPort;
   mcpToolLister?: McpToolLister;
   insert?: (row: Connection) => Promise<void>;
+  fanOutApply?: (agentId: string) => Promise<void>;
+  fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
+  fanOutPublish?: (agentId: string) => Promise<void>;
   adoptDamKey?: (input: {
     id: string;
     keyId: string;
@@ -267,8 +275,24 @@ export function serviceHarness(opts: {
         [...rows.values()].filter((c) => grants.has(grantKey(c.id, agentId))),
     }),
     secretStore: memorySecretStore(secrets, secretReads),
-    fanOut: unused({
-      apply: async (input) => void fannedOut.push(input.agentId),
+    fanOut: createContributionFanOut({
+      port: unused<FanOutPort>({
+        setConnectionGrants: async (agentId, connectionIds) => {
+          fannedOut.push(agentId);
+          if (opts.fanOutProject)
+            await opts.fanOutProject(agentId, connectionIds);
+        },
+        syncEgressHosts: async (input) => {
+          if (opts.fanOutApply) await opts.fanOutApply(input.agentId);
+        },
+      }),
+      runtimeMutator: unused<RuntimeMutator>({
+        bump: async (agentId) => {
+          if (opts.fanOutPublish) await opts.fanOutPublish(agentId);
+          return 0;
+        },
+        enqueueAfterCommit: async () => {},
+      }),
     }),
     oauthFlow: unused(),
     oauthEngine: unused(),

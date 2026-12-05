@@ -1,33 +1,49 @@
 // TEST_OVERVIEW: Integration setup talks to the addresses a person and a provider name. By default the api-server refuses a loopback, link-local, no-host, private or cluster address before it opens a connection, and a name it could not read in time, and it answers a redirect with an error instead of a second request, so the setup reaches the address it names and no other. The install's switch allows the private and cluster half for an install whose service sits in its own network.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AddressInfo } from "node:net";
+import { createServer } from "node:http";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { probeClusterCa } from "../../modules/connections/infrastructure/cluster-ca-probe.js";
 import {
   discoverMcpAuth,
   registerOAuthClient,
 } from "../../modules/connections/infrastructure/mcp-discovery.js";
-import { outboundFetch } from "../../modules/connections/infrastructure/outbound-fetch.js";
-import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
+import {
+  configureOutboundTransport,
+  outboundFetch,
+} from "../../modules/connections/infrastructure/outbound-fetch.js";
+import {
+  configureOutboundTargets,
+  connectLookup,
+  RefusedTarget,
+} from "../../modules/connections/infrastructure/refused-target.js";
 import { createCredentialProbe } from "../../modules/connections/infrastructure/credential-probe.js";
 import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 
+const outsideTransport = vi.fn(() => {
+  throw new Error("the setup fetched outside its transport");
+});
+
+beforeEach(() => {
+  outsideTransport.mockClear();
+  vi.stubGlobal("fetch", outsideTransport);
+});
+
 afterEach(() => {
+  expect(outsideTransport).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
+  configureOutboundTransport();
   configureOutboundTargets({ allowPrivateTargets: false });
 });
 
 function stubFetch(answer: (url: string, init?: RequestInit) => Response) {
   const asked: string[] = [];
   const inits: (RequestInit | undefined)[] = [];
-  vi.stubGlobal(
-    "fetch",
-    async (url: string | URL | Request, init?: RequestInit) => {
-      const target = String(url);
-      asked.push(target);
-      inits.push(init);
-      return answer(target, init);
-    },
-  );
+  configureOutboundTransport(async (target, init) => {
+    asked.push(String(target));
+    inits.push(init);
+    return answer(String(target), init);
+  });
   return { asked, inits };
 }
 
@@ -311,5 +327,145 @@ describe("an address integration setup may reach", () => {
 
     expect(res.status).toBe(200);
     expect(asked).toEqual(["https://203.0.113.9/mcp"]);
+  });
+});
+
+describe("the address the connection opens to", () => {
+  // TEST_SCENARIO: a name answers with a public address for the check and a loopback address when the socket opens, so the connection is refused there, nothing is sent, and the person reads the policy's reason rather than a failed fetch.
+  it("is judged again when the socket opens, not only before it", async () => {
+    const served: string[] = [];
+    const server = createServer((req, res) => {
+      served.push(req.url ?? "");
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    let reads = 0;
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [
+        reads++ === 0
+          ? { address: "203.0.113.9", family: 4 }
+          : { address: "127.0.0.1", family: 4 },
+      ],
+    });
+
+    try {
+      await expect(
+        outboundFetch(`http://setup.example:${port}/mcp`),
+      ).rejects.toThrow(/loopback/);
+      expect(served).toEqual([]);
+      expect(reads).toBe(2);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("the lookup a socket opens with", () => {
+  // TEST_SCENARIO: the socket is handed the address the policy read, so it does not resolve the name a third time and cannot land on an address the policy never saw.
+  it("hands back the address the policy read", async () => {
+    let reads = 0;
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => {
+        reads += 1;
+        return [{ address: "203.0.113.9", family: 4 }];
+      },
+    });
+
+    const answer = await new Promise<{
+      err: Error | null;
+      address?: string;
+      family?: number;
+    }>((resolve) =>
+      (
+        connectLookup as unknown as (
+          host: string,
+          options: { all: boolean },
+          callback: (
+            err: Error | null,
+            address?: string,
+            family?: number,
+          ) => void,
+        ) => void
+      )("setup.example", { all: false }, (err, address, family) =>
+        resolve({ err, address, family }),
+      ),
+    );
+
+    expect(answer).toEqual({ err: null, address: "203.0.113.9", family: 4 });
+    expect(reads).toBe(1);
+  });
+
+  // TEST_SCENARIO: an answer the policy refuses is refused at the socket with the policy's reason, so the caller reads it as a refusal and not as a network fault.
+  it("refuses an answer the policy refuses", async () => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "10.0.0.5", family: 4 }],
+    });
+
+    const failure = await new Promise<Error | null>((resolve) =>
+      (
+        connectLookup as unknown as (
+          host: string,
+          options: { all: boolean },
+          callback: (err: Error | null) => void,
+        ) => void
+      )("setup.example", { all: false }, (err) => resolve(err)),
+    );
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect(failure?.message).toContain("private network");
+  });
+});
+
+describe("a refusal the setup states itself", () => {
+  // TEST_SCENARIO: an address the policy refuses before the connection is a refusal the caller can tell from a network failure, and it carries the policy's reason.
+  it("is a refusal of the policy, with its reason", async () => {
+    const failure = await outboundFetch("http://127.0.0.1:3000/mcp").catch(
+      (err: unknown) => err,
+    );
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect((failure as Error).message).toContain("loopback");
+  });
+
+  // TEST_SCENARIO: an address that carries a credential is refused the same way, and the refusal does not repeat the credential.
+  it("is the same type for an address that carries a credential", async () => {
+    const failure = await outboundFetch(
+      "https://user:secret-pw@203.0.113.9/mcp",
+    ).catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect((failure as Error).message).toContain("credential");
+    expect((failure as Error).message).not.toContain("secret-pw");
+  });
+
+  // TEST_SCENARIO: an answer that would move the request to another address is refused the same way, so a caller reports one kind of refusal for every address the platform does not go on to.
+  it("is the same type for a redirect", async () => {
+    stubFetch(() => redirect("http://203.0.113.9/mcp"));
+
+    const failure = await outboundFetch("http://203.0.113.9/mcp").catch(
+      (err: unknown) => err,
+    );
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect((failure as Error).message).toContain("redirect");
+  });
+
+  // TEST_SCENARIO: an answer that ends the request without naming another address is reported as its status, not as a redirect it is not.
+  it("names the status when the answer names no address", async () => {
+    stubFetch(() => new Response(null, { status: 304 }));
+
+    const failure = await outboundFetch("http://203.0.113.9/mcp").catch(
+      (err: unknown) => err,
+    );
+
+    expect(failure).toBeInstanceOf(RefusedTarget);
+    expect((failure as Error).message).toContain("304");
+    expect((failure as Error).message).not.toContain("redirect");
   });
 });

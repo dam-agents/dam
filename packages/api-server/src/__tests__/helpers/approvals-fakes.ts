@@ -216,6 +216,7 @@ export function makeFakeApprovalsBus(): FakeBus {
 
 export const noToolAccessLimit: ToolAccessGate = {
   check: async () => ({ kind: "pass" }),
+  stillHeld: async () => true,
 };
 
 export const noToolCallLabels: ToolCallLabels = {

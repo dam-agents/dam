@@ -4,7 +4,7 @@ import {
   isIpLiteral,
   parseClusterEndpoint,
 } from "../domain/kubernetes-contributions.js";
-import { refusedTargetReason } from "./refused-target.js";
+import { connectLookup, refusedTargetReason } from "./refused-target.js";
 
 const PROBE_TIMEOUT_MS = 5000;
 
@@ -37,6 +37,7 @@ export async function probeClusterCa(
         host: hostname,
         port,
         servername: isIpLiteral(hostname) ? undefined : hostname,
+        lookup: connectLookup,
         timeout: PROBE_TIMEOUT_MS,
       },
       () => done({ reachable: true, trusted: true }),

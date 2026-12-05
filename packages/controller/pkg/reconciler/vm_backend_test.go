@@ -51,10 +51,11 @@ type fakeNode struct {
 	// UNIT_BOUNDARY_DESCRIPTION: a short status read answers 200 headers with a body it never finishes sending, as a runner whose connection dropped mid-answer does.
 	statusTruncated bool
 	release         vmrunner.RunnerRelease
-	// UNIT_BOUNDARY_DESCRIPTION: every release the controller named over the machine API, in order. A named release becomes the reported target, as the loader reports it once it reads the name.
-	named  []string
-	onName func()
-	usage  vmrunner.RunnerUsage
+	// UNIT_BOUNDARY_DESCRIPTION: every release the controller named over the machine API, in order, with the digests of its manifest that it named with it. A named release becomes the reported target, as the loader reports it once it reads the name.
+	named   []string
+	digests [][]string
+	onName  func()
+	usage   vmrunner.RunnerUsage
 	// UNIT_BOUNDARY_DESCRIPTION: what the fake runner answers to a read of its image cache: reachable unless a test says otherwise, and the refusal it reports when it is not.
 	imageCache vmrunner.RunnerImageCache
 	// UNIT_BOUNDARY_DESCRIPTION: the image-cache read answers a 500, as a runner that cannot be asked about its cache does, which is not the same as a runner that says its cache is unreachable.
@@ -112,6 +113,7 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			var named vmrunner.RunnerReleaseName
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&named))
 			n.named = append(n.named, named.Release)
+			n.digests = append(n.digests, named.Digests)
 			if n.release.Target != named.Release && n.release.Running != named.Release {
 				n.release.Target = named.Release
 			}
