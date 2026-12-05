@@ -352,7 +352,7 @@ describe("createSessionWatcher", () => {
     await flush();
     expect(h.upserted).toEqual(["s1"]);
 
-    await vi.advanceTimersByTimeAsync(REHOLD_BASE_MS);
+    await vi.advanceTimersByTimeAsync(REHOLD_BASE_MS + RECONCILE_COALESCE_MS);
     await flush();
     expect(h.watches).toBe(2);
     expect(h.upserted).toEqual(["s1", "s2"]);
@@ -712,6 +712,53 @@ describe("createSessionWatcher", () => {
 
     watcher.stop();
   });
+
+  /*
+   * TEST_SCENARIO: an outage ends the live watch of many Agents at once, so
+   * their re-holds come due together. Each re-hold re-lists the whole fleet,
+   * so they must share one re-list like a burst of change notices, and every
+   * Agent must still be held again.
+   */
+  it("re-lists once for re-holds that come due together", async () => {
+    const agents = ["a1", "a2", "a3"].map((id) => agent(id, "owner-1"));
+    let lists = 0;
+    const ends = new Map<string, () => void>();
+    const opened: string[] = [];
+    const watcher = createSessionWatcher({
+      listAgents: async () => {
+        lists += 1;
+        return agents;
+      },
+      onTurnEnded: () => {},
+      runtimeFeaturesFor: async (ids) =>
+        new Map(ids.map((id) => [id, { liveUpdates: true } as never])),
+      sessions: {
+        watchAgent: (agentId, _notice, end) => {
+          opened.push(agentId);
+          ends.set(agentId, end);
+          return {
+            close: () => {},
+            listSessions: async () => ({ sessions: [], incomplete: false }),
+          };
+        },
+        listSessions: async () => ({ sessions: [], incomplete: false }),
+      },
+      repo: { listForAgent: async () => [] } as unknown as AttentionRepository,
+      log: () => {},
+    });
+
+    watcher.start();
+    await flush();
+    const before = lists;
+    for (const end of [...ends.values()]) end();
+    await vi.advanceTimersByTimeAsync(REHOLD_BASE_MS + RECONCILE_COALESCE_MS);
+    await flush();
+
+    expect(lists - before).toBe(1);
+    expect(opened).toEqual(["a1", "a2", "a3", "a1", "a2", "a3"]);
+
+    watcher.stop();
+  });
 });
 
 describe("createSessionWatchClient", () => {
@@ -869,6 +916,70 @@ describe("createSessionWatchClient", () => {
     stopped.close();
     reconnecting.close();
   });
+
+  /*
+   * TEST_SCENARIO: an open socket fails with an error rather than a plain
+   * close. tRPC reports it like a failed dial, so the watch ends and the
+   * watcher holds the Agent again with a fresh read; only a close without an
+   * error keeps the subscription on a reconnected socket.
+   */
+  it("reports a watch whose open socket errors", async () => {
+    const ended: string[] = [];
+    const sessions = createSessionWatchClient(
+      "no-such-namespace.invalid",
+      () => {},
+      ScriptedSocket as unknown as typeof WebSocket,
+    );
+    const watch = sessions.watchAgent(
+      "agent-d",
+      () => {},
+      () => ended.push("d"),
+    );
+
+    try {
+      await vi.waitFor(() =>
+        expect(dialledFor("agent-d")[0]?.sent).toHaveLength(1),
+      );
+      const socket = dialledFor("agent-d")[0]!;
+      socket.dispatchEvent(new Event("error"));
+      socket.drop();
+      await vi.waitFor(() => expect(ended.length).toBeGreaterThan(0));
+    } finally {
+      watch.close();
+    }
+  });
+
+  /*
+   * TEST_SCENARIO: a live watch targets a runtime whose socket never opens.
+   * tRPC would retry it forever and keep every failed attempt in memory, so
+   * the failure must reach the caller as an end, and closing the watch must
+   * stop the retries. The socket is a fake that fails every dial, so the test
+   * opens no network connection and does not depend on a proxy.
+   */
+  it("reports a watch whose socket cannot open, and stops dialling once closed", async () => {
+    const ended: string[] = [];
+    const sessions = createSessionWatchClient(
+      "no-such-namespace.invalid",
+      () => {},
+      UnreachableRuntimeSocket as unknown as typeof WebSocket,
+    );
+
+    const watch = sessions.watchAgent(
+      "agent-gone",
+      () => {},
+      () => ended.push("gone"),
+    );
+    try {
+      await vi.waitFor(() => expect(ended.length).toBeGreaterThan(0));
+    } finally {
+      watch.close();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const seenDials = dials.length;
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(dials.length).toBe(seenDials);
+  }, 10_000);
 
   /*
    * TEST_SCENARIO: a one-off read targets an Agent whose runtime cannot be
