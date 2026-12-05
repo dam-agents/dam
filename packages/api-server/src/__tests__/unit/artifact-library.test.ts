@@ -13,6 +13,7 @@ import {
   stagingKey,
   versionKey,
 } from "../../modules/artifact-library/domain/storage-key.js";
+import { artifactScopeFor } from "../../apps/api-server/trpc/editor-artifact-scope.js";
 import { createShareViewerService } from "../../modules/artifact-library/services/share-viewer-service.js";
 import type {
   ArtifactLibraryRepository,
@@ -213,6 +214,8 @@ function fakeRepo(
       ),
     getArtifactBySlug: (slug) =>
       Promise.resolve(artifacts.find((a) => a.slug === slug) ?? null),
+    getAgentOf: (id) =>
+      Promise.resolve(artifacts.find((a) => a.id === id) ?? null),
     listArtifacts: (query) =>
       Promise.resolve(
         artifacts.filter(
@@ -838,6 +841,68 @@ describe("library service — an agent sees only what it published (#6181)", () 
       (await service.listFolders()).map((f) => [f.id, f.artifactCount]),
     );
     expect(counts).toEqual({ "f-mine": 1, "f-mixed": 2 });
+  });
+});
+
+describe("library service — an Agent Editor reaches only the shared agent's artifacts (#7115)", () => {
+  const editor = { actingEditor: "bob", agentIds: ["agent-a"] } as const;
+
+  async function libraryFor(user: Parameters<typeof artifactScopeFor>[0]) {
+    const { createArtifactLibraryService } =
+      await import("../../modules/artifact-library/services/artifact-library-service.js");
+    return createArtifactLibraryService({
+      ...idleAgentApiDeps(),
+      surface: "ui",
+      repo: fakeRepo([
+        artifactRow({ id: "mine", agentId: "agent-a" }),
+        artifactRow({ id: "sibling", slug: "slug-s", agentId: "agent-b" }),
+        artifactRow({ id: "upload", slug: "slug-u", agentId: null }),
+      ]),
+      owner: "o1",
+      scope: artifactScopeFor(user),
+      shareBaseUrl: "http://share.localhost",
+      artifacts: stubArtifacts(),
+    });
+  }
+
+  // TEST_SCENARIO: An editor's request runs in the owner's context, bound to the shared agent. Its library lists only what that agent published, whatever filter the editor sends, and an id of the owner's other agent's artifact or of an upload finds nothing.
+  it("holds only what the shared agent published", async () => {
+    const service = await libraryFor(editor);
+    expect((await service.list()).map((a) => a.id)).toEqual(["mine"]);
+    expect(
+      (await service.list({ agentId: "agent-a" })).map((a) => a.id),
+    ).toEqual(["mine"]);
+    await expect(service.list({ agentId: "agent-b" })).resolves.toEqual([]);
+    await expect(service.get("mine")).resolves.toMatchObject({ id: "mine" });
+    for (const id of ["sibling", "upload"]) {
+      await expect(service.get(id)).resolves.toBeNull();
+      await expect(service.getContent(id)).resolves.toBeNull();
+    }
+  });
+
+  // TEST_SCENARIO: The owner's own request, and an API key's, keep the whole library, as before.
+  it("leaves everyone else's library whole", async () => {
+    for (const agentIds of ["*", ["agent-a"]] as const) {
+      const service = await libraryFor({ agentIds });
+      expect((await service.list()).map((a) => a.id)).toEqual([
+        "mine",
+        "sibling",
+        "upload",
+      ]);
+    }
+  });
+
+  // TEST_SCENARIO: An editor's context is always bound to one agent. One that is not would reach the owner's whole library, so it is refused.
+  it("refuses an editor context not bound to one agent", () => {
+    expect(() =>
+      artifactScopeFor({ actingEditor: "bob", agentIds: "*" }),
+    ).toThrow(/exactly one Agent/);
+    expect(() =>
+      artifactScopeFor({
+        actingEditor: "bob",
+        agentIds: ["agent-a", "agent-b"],
+      }),
+    ).toThrow(/exactly one Agent/);
   });
 });
 
