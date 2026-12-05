@@ -9,6 +9,7 @@ import { createArtifactLibraryRoutes } from "../../modules/artifact-library/libr
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/services/artifact-library-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { createTelemetryRoutes } from "../../modules/telemetry/routes.js";
+import type { UnattachedLog } from "../../modules/telemetry/domain/attach-logs.js";
 import type { TelemetryReader } from "../../modules/telemetry/services/telemetry-service.js";
 
 function user(scopes: UserIdentity["scopes"], agentIds: string[] | "*") {
@@ -56,10 +57,26 @@ const upload = (app: Hono<{ Variables: ApiVariables }>) =>
     body: "hi",
   });
 
+const LOG_ROW = {
+  at: "2026-09-16T12:00:01Z",
+  spanId: "s1",
+  traceId: "t1",
+  event: "claude_code.tool_result",
+  severity: "INFO",
+  service: "claude-code",
+  agentId: "a1",
+  invocationId: "inv-1",
+  attributes: {},
+} satisfies UnattachedLog;
+
 function telemetryWorld(as: UserIdentity) {
   const reader = {
-    logRecords: vi.fn(async () => [{ body: "one" }]),
-    sessionSpans: vi.fn(async () => []),
+    exportLogs: vi.fn(async () => ({
+      truncated: false,
+      rows: (async function* () {
+        yield LOG_ROW;
+      })(),
+    })),
   } as unknown as TelemetryReader;
   const app = mount(
     createTelemetryRoutes({
@@ -125,7 +142,7 @@ describe("the telemetry export route asks the scope of its procedure", () => {
     const { app, reader } = telemetryWorld(user(["satellites:serve"], "*"));
     const res = await app.request("/api/telemetry/export?signal=logs");
     expect(res.status).toBe(403);
-    expect(reader.logRecords).not.toHaveBeenCalled();
+    expect(reader.exportLogs).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: the logs procedure refuses an Agent the key is not bound to; the export must refuse it too rather than answer an empty file, so a caller cannot read a refusal as "no telemetry".
@@ -139,14 +156,14 @@ describe("the telemetry export route asks the scope of its procedure", () => {
       error: "forbidden",
       message: "API key is not bound to agent a2",
     });
-    expect(reader.logRecords).not.toHaveBeenCalled();
+    expect(reader.exportLogs).not.toHaveBeenCalled();
   });
 
   it("exports for a key with an agent scope", async () => {
     const { app, reader } = telemetryWorld(user(["agents:read"], "*"));
     const res = await app.request("/api/telemetry/export?signal=logs");
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe('{"body":"one"}\n');
-    expect(reader.logRecords).toHaveBeenCalledOnce();
+    expect(await res.text()).toBe(`${JSON.stringify(LOG_ROW)}\n`);
+    expect(reader.exportLogs).toHaveBeenCalledOnce();
   });
 });

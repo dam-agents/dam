@@ -15,10 +15,11 @@ function fakeRedisBus() {
   const bus: RedisBus = {
     publish,
     publishNow: publish,
-    subscribe(channel, listener) {
+    subscribe(channel, listener, onAttached) {
       const set = listeners.get(channel) ?? new Set();
       set.add(listener);
       listeners.set(channel, set);
+      onAttached?.();
       return () => {
         set.delete(listener);
         if (set.size === 0) listeners.delete(channel);

@@ -1199,6 +1199,40 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# An image whose tag can move is pinned by digest: the third-party mirror
+# (SeaweedFS) and the ClickStack subchart's store images, which this project
+# re-pushes under mutable tags. A tag alone could name another build tomorrow,
+# on a node that pulls it for the first time. The images this project builds are
+# named by a content tag instead (see `@ci-pin` and `image:pin-tags`), and the
+# app's image keeps a plain tag because the subchart reads that field as the
+# app's version.
+# The alert task is on for this render, so a version-shaped value that a digest
+# would break is caught here too.
+pinned_images=$(helm template rel . "${COMMON[@]}" --set clickstack.enabled=true \
+  --set clickstack.clickstack.tasks.enabled=true | yq -o=json '.' | jq -s -c '
+  [ .[] | select(.kind == "StatefulSet" and .metadata.name == "rel-platform-seaweedfs")
+      | {name: .metadata.name,
+         images: [ .spec.template.spec.containers[] | select(.name == "seaweedfs") | .image ]} ]
+  + [ .[] | select(.kind == "Deployment" and .metadata.name == "rel-platform-clickstack-collector")
+      | {name: .metadata.name,
+         images: [ (.spec.template.spec.containers[] | select(.name == "collector") | .image),
+                   (.spec.template.spec.initContainers[] | select(.name == "wait-for-clickhouse") | .image) ]} ]
+  + [ .[] | select(.kind == "Deployment" and .metadata.name == "rel-clickstack-app")
+      | {name: .metadata.name,
+         images: [ .spec.template.spec.initContainers[] | select(.name == "wait-for-mongodb") | .image ]} ]
+  + [ .[] | select(.kind == "ClickHouseCluster")
+      | {name: .metadata.name,
+         images: [ .spec.containerTemplate.image.repository + ":" + (.spec.containerTemplate.image.tag // "") ]} ]
+  + [ .[] | select(.kind == "KeeperCluster")
+      | {name: .metadata.name,
+         images: [ .spec.containerTemplate.image.repository + ":" + (.spec.containerTemplate.image.tag // "") ]} ]')
+jq -e '
+  ([ .[].name ] | sort) == ["rel-clickstack-app", "rel-clickstack-clickhouse",
+    "rel-clickstack-keeper", "rel-platform-clickstack-collector", "rel-platform-seaweedfs"]
+  and all(.[]; all(.images[]; test("@sha256:[0-9a-f]{64}$")))' \
+  <<<"$pinned_images" >/dev/null ||
+  { echo "an image whose tag can move is named by tag alone: $pinned_images" >&2; exit 1; }
+
 # The bundled Redis authenticates its server from a file and its probes from an
 # environment variable, so no argument of either process carries the password.
 # The password is generated per render, so the assertions read it from the
