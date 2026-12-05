@@ -6,6 +6,7 @@ import type {
 } from "../domain/credential-check.js";
 import { isIpLiteral } from "../domain/kubernetes-contributions.js";
 import { displayLabel } from "./github-identity.js";
+import { RefusedTarget, connectLookup } from "./refused-target.js";
 
 const SELF_SUBJECT_REVIEW_PATH =
   "/apis/authentication.k8s.io/v1/selfsubjectreviews";
@@ -77,6 +78,7 @@ function postReview(
         agent: false,
         method: "POST",
         ...(isIpLiteral(target.host) ? {} : { servername: target.host }),
+        lookup: connectLookup,
         ...(target.caPem ? { ca: target.caPem } : {}),
         headers: {
           Authorization: `Bearer ${token}`,
@@ -121,6 +123,8 @@ function unreachable(
       reason: "the cluster's API server did not answer in time",
     };
   }
+  if (err instanceof RefusedTarget)
+    return { status: "unchecked", reason: err.message };
   const hasCa = !!target.caPem;
   const code = (err as { code?: unknown } | null)?.code;
   if (code === "ERR_TLS_CERT_ALTNAME_INVALID") {
