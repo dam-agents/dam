@@ -698,7 +698,7 @@ export const test = base.extend<
         for (const a of await waitingApprovals(owner, record.id))
           await owner.api.approvals.dismiss.mutate({ id: a.id });
         const request = requestOf(`GET ${url}`);
-        const results: Promise<number>[] = [];
+        const results: Promise<{ status: number; body: string }>[] = [];
         for (let i = 0; i < times; i++) {
           results.push(
             owner.api.e2e.performFetch
@@ -708,8 +708,8 @@ export const test = base.extend<
                 timeoutMs: E2E_PERFORM_FETCH_MAX_TIMEOUT_MS,
               })
               .then(
-                (r) => r.status,
-                () => 0,
+                (r) => ({ status: r.status, body: r.body }),
+                () => ({ status: 0, body: "" }),
               ),
           );
           let approvalId = "";
@@ -732,7 +732,7 @@ export const test = base.extend<
             .toBe(1);
           world.held.set(agent, { approvalId, url, results });
         }
-        // UNIT_BOUNDARY_DESCRIPTION: a request that joins a waiting approval files nothing of its own, so the time it takes to reach the gateway is waited out rather than seen.
+        // UNIT_BOUNDARY_DESCRIPTION: a request that joins a waiting approval files nothing of its own, so the time it takes to reach the gateway is waited out rather than seen. Ceiling: a second request that takes longer than this to arrive would find the rule an allow always wrote, so that example could pass with one waiter; the upgrade is a waiter count on the approval that the spec can read.
         if (times > 1)
           await new Promise((resolve) => setTimeout(resolve, 5_000));
         world.undo.push(async () => {

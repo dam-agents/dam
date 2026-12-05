@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createWebSearchGate } from "../../modules/approvals/services/web-search-gate.js";
 import type { ModelCallBody } from "../../modules/approvals/services/web-search-gate.js";
+import * as securityLogModule from "../../core/security-log.js";
 import { modelCallBodyOf } from "../../apps/ext-authz/grpc.js";
 import {
   makeFakeApprovalsBus,
@@ -366,6 +367,66 @@ describe("web search control at the gate", () => {
     void w.call(searchBody("second"));
     await flushMicrotasks();
     expect(w.repo.inserts).toBe(2);
+  });
+
+  // TEST_SCENARIO: two identical searches wait on one approval, and the owner allows one. The answer sends the search that used it up, and the other is refused as a failed search whose text says why, so one press runs one search. The security log names the refusal, not an allow, and carries no query.
+  it("sends only the search that an allow once released", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const w = world();
+    const first = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    const second = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    expect(w.repo.inserts).toBe(1);
+
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    const decisions = await Promise.all([first, second]);
+    expect(decisions.filter((decision) => decision === "allow")).toHaveLength(
+      1,
+    );
+    const refused = decisions.find((decision) => decision !== "allow");
+    expect(refused).toMatchObject({ verdict: "refuse", basis: "web-search" });
+    expect(refusedText(refused)).toContain(
+      "this search did not get that answer",
+    );
+    expect(
+      log.mock.calls.map(([, event, fields]) => [
+        event,
+        fields.decision,
+        fields.reason,
+      ]),
+    ).toContainEqual(["web_search.decision", "deny", "allow-once-taken"]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("dam agents");
+    log.mockRestore();
+  });
+
+  // TEST_SCENARIO: the answer cannot be spent, because the write fails. The search does not run on an answer another search may already have: it is refused as a failed search, and the security log says the answer could not be read.
+  it("refuses a search whose single answer cannot be spent", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const w = world();
+    const inflight = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    w.repo.repo.consumeAllowOnce = async () => {
+      throw new Error("connection reset");
+    };
+
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    const decision = await inflight;
+    expect(decision).toMatchObject({ verdict: "refuse", basis: "web-search" });
+    expect(
+      log.mock.calls.map(([, event, fields]) => [
+        event,
+        fields.decision,
+        fields.reason,
+      ]),
+    ).toContainEqual(["web_search.decision", "deny", "allow-once-unreadable"]);
+    log.mockRestore();
   });
 
   // TEST_SCENARIO: two long searches whose first thousand characters match are two searches: each files its own approval, and each approval shows the shortened query.

@@ -1,7 +1,8 @@
 import { egressProposalInputSchema } from "api-server-api";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { configureLogger } from "../../core/logger.js";
+import * as securityLogModule from "../../core/security-log.js";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
 import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
@@ -104,6 +105,21 @@ describe("egress proposals", () => {
       },
     ]);
     expect(await w.proposals.status(id)).toEqual({ id, status: "allowed" });
+  });
+
+  // TEST_SCENARIO: a proposed path may carry a query, and the audit line of the proposal keeps the path and the names of its parameters, never a value.
+  it("logs the path of a proposal without its query values", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    await world().proposals.propose({
+      ...issues,
+      path: "/repos/acme/sandbox/issues?sig=s3cr3t",
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("s3cr3t");
+    expect(log.mock.calls[0]?.[2].detail).toMatchObject({
+      path: "/repos/acme/sandbox/issues",
+      queryParameters: ["sig"],
+    });
+    log.mockRestore();
   });
 
   // TEST_SCENARIO: a declined proposal writes no rule, and a rule that already lets the request through files no proposal at all.

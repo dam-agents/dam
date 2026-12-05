@@ -130,6 +130,17 @@ export function heldToolCallRefusal(
   return jsonRpcErrors(message, call.id === undefined ? [] : [call.id], false);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a request that names a Connection this Agent holds no grant of, which is what the requests of a gateway that has not reloaded a removed grant's credential look like. No grant holds the call, so it is not sent.
+export function unheldConnectionRefusal(input: {
+  host: string;
+}): ToolAccessRefusal {
+  return plain(
+    503,
+    `Refused by the platform's egress gateway, not by ${input.host}: this request names a Connection this agent does not hold a grant of, so the gateway did not send it. If the Connection was just removed, retry in a few seconds.`,
+    { "retry-after": "5" },
+  );
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a request of a limited Connection whose body the gateway did not send with the check. That happens only while the gateway restarts onto a Secret that asks for the body, so the answer asks for a retry.
 export function bodyNotCheckedRefusal(
   limit: ToolAccessLimit,

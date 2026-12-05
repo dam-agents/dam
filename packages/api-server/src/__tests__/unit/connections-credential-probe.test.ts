@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { createCredentialProbe } from "../../modules/connections/infrastructure/credential-probe.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
 
 /**
  * TEST_OVERVIEW: a GitHub personal access token is checked against the user
@@ -12,10 +13,14 @@ import { createCredentialProbe } from "../../modules/connections/infrastructure/
  * the token, so the check comes back unchecked.
  */
 
+/* UNIT_BOUNDARY_DESCRIPTION: the transport the token check sends with, so a spec names what its host answers without a socket. */
 function stubFetch(res: () => Response | Promise<Response>) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    calls.push({ url, headers: init?.headers as Record<string, string> });
+  configureOutboundTransport(async (target, init) => {
+    calls.push({
+      url: String(target),
+      headers: init?.headers as Record<string, string>,
+    });
     return res();
   });
   return calls;
@@ -26,7 +31,7 @@ const probe = (host = "github.com", value = "ghp_token") =>
 
 describe("GitHub token check", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
   });
 
   // TEST_SCENARIO: a classic token GitHub accepts passes, and the check names the login, the expiry and the scopes so the user sees that they pasted the right token.

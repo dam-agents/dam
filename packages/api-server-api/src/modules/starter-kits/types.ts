@@ -57,6 +57,12 @@ export interface StarterKitView extends ResolvedStarterKit {
   skillsInKit: ResolvedSkill[];
   publisher?: StarterKitPublisher;
   link?: { url: string };
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: the digest of the kit this view shows, seed
+   * commit included, so an apply can name the resolution a person looked at
+   * instead of whatever the catalog or the repository holds at apply time.
+   */
+  reviewedDigest?: string;
 }
 
 export interface StarterKitApplyResult {

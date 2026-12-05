@@ -333,6 +333,14 @@ virtualization:
       tag: ""
       digest: "" # @ci-pin vm-runner-image-digest
       pullPolicy: IfNotPresent
+    # The digests of the release manifest the pod's loader checks a staged
+    # release against before it runs any of it, one per architecture the image
+    # is published for: a manifest names that architecture's bytes, so the
+    # loader takes the one its node's stager staged. A published chart pins
+    # them from the same image as `image.digest`; a chart rendered from git
+    # pins neither, and a release the controller names no digest for runs
+    # unverified, as it did before the manifest existed.
+    releaseDigest: [] # @ci-pin vm-runner-release-digest
     # KVM arrives as a device-plugin resource, which is the only way the
     # runner gets it — it is never a privileged pod. Empty = KubeVirt's
     # (`devices.kubevirt.io/kvm`, present on every node virt-handler runs on).

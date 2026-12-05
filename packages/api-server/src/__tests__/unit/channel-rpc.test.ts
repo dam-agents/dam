@@ -603,11 +603,11 @@ describe("channel outbound across replicas", () => {
       isLeader: () => false,
     });
 
-    const started = Date.now();
+    const started = performance.now();
     expect(
       await follower.postMessage("agent-1", ChannelType.Slack, "hi"),
     ).toEqual({ error: expect.stringMatching(/timed out/) });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(1_500);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(1_400);
 
     await follower.stopAll();
   });

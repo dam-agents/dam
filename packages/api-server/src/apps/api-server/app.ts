@@ -168,6 +168,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
       process.stderr.write(
         `api-server listening on http://localhost:${config.port}\n`,
       );
+      deps.meshSelfcheck.start();
     },
   );
 

@@ -436,6 +436,8 @@ func (r *AgentReconciler) ReconcileOrphanMachines(ctx context.Context) {
 		})
 	}
 	wg.Wait()
+	// UNIT_BOUNDARY_DESCRIPTION: a removal takes the runner's Deployment first, so what a failed step left behind has nothing left to be found by. This pass looks for those objects last, after the runners a failure in this same pass may have left them for. It runs where runners are Deployments: a host-runner install keeps the claims its runner pods left on purpose at the switch, and its own credentials carry no owner to judge them by.
+	r.ReconcileOrphanRunnerLeftovers(ctx)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how many owners the sweep works on at once. A turn asks one owner's runner about its machines, and the runner client bounds each of those calls at twenty seconds, so a sweep that walked its owners one at a time paid that wait for every unreachable runner before it reached the rest. A turn has no deadline of its own: it ends when the calls it makes have returned, and the slot it holds is one the owners behind it wait for.

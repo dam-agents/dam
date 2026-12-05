@@ -54,6 +54,7 @@ import {
   type KitStamp,
 } from "./kit-apply-existing.js";
 import { seedStampAtApply } from "../domain/seed-stamp.js";
+import { reviewedDigest } from "../domain/reviewed-digest.js";
 import type { KitUpstream } from "../infrastructure/kit-upstream.js";
 import type { LinkedKit, LinkedKits } from "../infrastructure/linked-kits.js";
 
@@ -163,6 +164,7 @@ function toView(loaded: LoadedKit | LinkedKit): StarterKitView {
     ...("link" in loaded
       ? { link: loaded.link }
       : { publisher: loaded.publisher }),
+    reviewedDigest: reviewedDigest(loaded),
   };
 }
 
@@ -170,9 +172,13 @@ export function createStarterKitsService(
   deps: StarterKitsServiceDeps,
 ): StarterKitsService {
   async function requireKit(
-    input: Pick<StarterKitApplyInput, "catalog" | "kitId" | "link">,
+    input: Pick<
+      StarterKitApplyInput,
+      "catalog" | "kitId" | "link" | "reviewedDigest"
+    >,
   ): Promise<KitToApply> {
-    const { catalog, kitId, link } = input;
+    const { catalog, kitId, link, reviewedDigest: reviewed } = input;
+    let loaded: KitToApply;
     if (link) {
       const linked = await deps.linkedKits.read(link.url, link.commit);
       if (linked.kit.id !== kitId)
@@ -180,13 +186,27 @@ export function createStarterKitsService(
           code: "BAD_REQUEST",
           message: `the kit at ${link.url} is ${linked.kit.id}, not ${kitId}`,
         });
-      return linked;
+      loaded = linked;
+    } else {
+      const row = await deps.repo.get(catalog, kitId);
+      if (!row)
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `starter kit not found: ${catalog}/${kitId}`,
+        });
+      loaded = row;
     }
-    const loaded = await deps.repo.get(catalog, kitId);
-    if (!loaded)
+    if (reviewed === undefined) {
+      getLogger().warn(
+        { catalog, kitId, link },
+        "starter kits: apply named no reviewed digest; applying what the kit resolves to now",
+      );
+      return loaded;
+    }
+    if (reviewed !== reviewedDigest(loaded))
       throw new TRPCError({
-        code: "NOT_FOUND",
-        message: `starter kit not found: ${catalog}/${kitId}`,
+        code: "CONFLICT",
+        message: `the starter kit ${catalog}/${kitId} changed since it was reviewed: look at it again and apply what it sets up now`,
       });
     return loaded;
   }
