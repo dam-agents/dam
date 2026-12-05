@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: A token request goes to the endpoint the Connection names and nowhere else: a redirect is refused, not followed, so a token endpoint cannot send the client secret, the code or the refresh token to another origin. An endpoint's refusal reaches the log as its status and its OAuth error code, never as the endpoint's own text, which can echo a token.
+// TEST_OVERVIEW: A token request goes to the endpoint the Connection names and nowhere else: a redirect is refused, not followed, so a token endpoint cannot send the client secret, the code or the refresh token to another origin. An endpoint's refusal reaches the log as its status and its OAuth error code, never as the endpoint's own text, which can echo a token. The endpoints here are on loopback, which the setup fetch refuses, so the engine is handed the platform fetch: its own behaviour is what these tests hold.
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -31,6 +31,7 @@ async function listen(
 
 function engineFor(tokenEndpoint: string) {
   const made = createOAuthEngine({
+    fetchImpl: fetch,
     pendingStore: createMemoryTtlStore(600_000),
   });
   return {
@@ -54,7 +55,9 @@ describe("a token request", () => {
       asked.push(req.url ?? "");
       res.end("{}");
     });
-    const port = await listen((_req, res) => {
+    const posted: string[] = [];
+    const port = await listen((req, res) => {
+      posted.push(`${req.method} ${req.url}`);
       res.writeHead(307, { location: `http://127.0.0.1:${elsewhere}/token` });
       res.end();
     });
@@ -63,6 +66,7 @@ describe("a token request", () => {
     await expect(
       made.clientCredentials({ provider, audience: "a" }),
     ).rejects.toThrow();
+    expect(posted).toEqual(["POST /token"]);
     expect(asked).toEqual([]);
   });
 
