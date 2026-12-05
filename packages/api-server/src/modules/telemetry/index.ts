@@ -5,6 +5,7 @@ export {
   createDisabledTelemetryService,
   createTelemetryService,
   scopeOwnedAgentIds,
+  TELEMETRY_INVOCATION_ROWS,
   type TelemetryReader,
 } from "./services/telemetry-service.js";
 export {

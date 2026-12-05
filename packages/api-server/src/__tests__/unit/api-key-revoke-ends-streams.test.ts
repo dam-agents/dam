@@ -61,6 +61,7 @@ function liveEventsWithListeners() {
       publish: () => {},
       subscribe: (_sub, listener) => {
         listeners.add(listener);
+        listener({ topic: "sync" });
         return () => listeners.delete(listener);
       },
     },

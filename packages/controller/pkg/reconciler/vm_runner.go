@@ -270,7 +270,13 @@ func (r *AgentReconciler) writeRunnerUsageSecret(ctx context.Context, name, ns s
 	if err != nil {
 		return err
 	}
-	if maps.EqualFunc(existing.Data, data, bytes.Equal) && !repairRunnerMeta(&existing.ObjectMeta, labels, refs) {
+	/* UNIT_BOUNDARY_DESCRIPTION: a Secret already at this name that does not carry the runner's own marker belongs to someone else, and writing would overwrite its data: the controller leaves it alone and reports the name it could not take. */
+	if existing.Labels[vmRunnerUsageLabel] != "true" {
+		return fmt.Errorf("secret %s already exists and is not a runner usage Secret", name)
+	}
+	unchanged := maps.EqualFunc(existing.Data, data, bytes.Equal)
+	repaired := repairRunnerMeta(&existing.ObjectMeta, labels, refs)
+	if unchanged && !repaired {
 		return nil
 	}
 	existing.Data = data
