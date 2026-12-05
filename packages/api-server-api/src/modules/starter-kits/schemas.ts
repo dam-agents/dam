@@ -250,6 +250,11 @@ const kitApplyFields = {
   catalog: starterKitCatalogNameSchema,
   kitId: starterKitIdSchema,
   link: starterKitLinkSchema.optional(),
+  // UNIT_BOUNDARY_DESCRIPTION: the `reviewedDigest` of the view the person looked at, so an apply that would set up a different resolution is refused; a client that sends none is applied as the resolution the server reads now.
+  reviewedDigest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   connectionIds: z.array(z.string().min(1)).default([]),
   slackChannelIds: z.array(z.string().min(1)).optional(),
   skipSchedules: z.array(z.string().min(1)).default([]),
