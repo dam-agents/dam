@@ -70,6 +70,7 @@ The contract offers four owner-scoped reads:
 - **Turns**: the list of Turns in one Session over a window, with their duration, models, calls and tokens.
 - **Turn**: one Turn in full, by its prompt id or its time range, with its spans, records and their attachments.
 - **Invocation turns**: one Turn per Invocation target the caller drove, covering the target's whole run, so a driver's delegation card shows the same numbers as its replies.
+  When the row cap binds, the answer names the invocations whose rows it may have cut.
 - **Log records**: a flat read across traces, filtered by Session, event or text.
 
 A separate route exports the same owner-scoped spans or log records as newline-delimited JSON, so a user can take an agent's telemetry elsewhere.
