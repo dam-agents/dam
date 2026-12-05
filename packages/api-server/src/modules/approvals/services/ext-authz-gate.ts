@@ -653,7 +653,13 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             decision: "deny",
             correlationId: pendingId,
             reason: "allow-once-unreadable",
-            detail: { method, path, basis: "hold", via, ...routeDetail },
+            detail: {
+              method,
+              ...auditPath(path),
+              basis: "hold",
+              via,
+              ...routeDetail,
+            },
           });
           return "deny";
         }
@@ -668,7 +674,13 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             decision: "deny",
             correlationId: pendingId,
             reason: "allow-once-taken",
-            detail: { method, path, basis: "hold", via, ...routeDetail },
+            detail: {
+              method,
+              ...auditPath(path),
+              basis: "hold",
+              via,
+              ...routeDetail,
+            },
           });
           return {
             verdict: "refuse",
