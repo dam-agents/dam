@@ -1,6 +1,6 @@
 # Home feed
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 Home answers one question: what has happened since you last looked, and what still needs you.
 It is the first surface a user sees, and the only one that spans every Agent they own, including the ones that are asleep.
@@ -51,6 +51,10 @@ A notice from an Agent carries no state: it means "this Agent's session list cha
 The watcher pulls the list, compares it with what it last wrote, and writes only the rows that differ.
 The comparison runs both ways, so a Session the Agent no longer lists has its row removed.
 A backstop reconcile bounds the loss when a notice is missed.
+A watch that ends is held again after a growing delay, so an Agent that stopped sending notices is watched again.
+A socket error also ends a watch and closes its connection: the client library keeps every failed reconnect in memory until one succeeds.
+Re-holds due together share one re-list.
+A capture that loses its watch writes nothing more, so a released watcher cannot overwrite the one that replaced it.
 When it writes, it sends the owner's open tabs an invalidation hint, and they re-read.
 
 ### The sidebar

@@ -191,6 +191,10 @@ function MainApp() {
     const params = new URLSearchParams(window.location.search);
     const oauthResult = params.get("oauth");
     if (!oauthResult) return;
+    /* UNIT_BOUNDARY_DESCRIPTION: a sign-in that came back with a ticket is not
+     * finished yet, so it says nothing and leaves the link for the finish that
+     * follows; that finish rewrites the link once it has an answer. */
+    if (params.get("ticket")) return;
     window.history.replaceState({}, "", window.location.pathname);
     if (oauthResult === "error") {
       emitToast({

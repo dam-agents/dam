@@ -235,4 +235,37 @@ describe("acp-runtime: env changes", () => {
       reason: "agent recycled for env change",
     });
   });
+
+  /**
+   * TEST_SCENARIO: A value-only env change is never forced, so it waits for
+   * as long as anything keeps the runtime busy. Its log line is then the
+   * only record of why the harness still runs on the old env, and it names
+   * every kind of work that holds the recycle back, queued prompts and
+   * session settings among them, not only the running turns.
+   */
+  it("should name queued prompts and waiting settings when it defers a recycle", () => {
+    const logs: string[] = [];
+    const world = createWorld({ log: (msg) => logs.push(msg) });
+    const client = world.connect();
+    client.send(frames.newSession(1));
+    world.harness().replyTo("session/new", { sessionId: SESSION });
+    client.send(frames.prompt(2, SESSION, "first"));
+    client.send(frames.prompt(3, SESSION, "second"));
+    client.send({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "session/set_mode",
+      params: { sessionId: SESSION, modeId: "plan" },
+    });
+
+    world.runtime.refreshEnv({ force: false });
+
+    const deferred = logs.filter((line) =>
+      line.startsWith("env recycle deferred"),
+    );
+    expect(deferred).toHaveLength(1);
+    expect(deferred[0]).toContain("1 queued prompt(s)");
+    expect(deferred[0]).toContain("0 steer(s) in flight");
+    expect(deferred[0]).toContain("1 session setting(s) not yet applied");
+  });
 });

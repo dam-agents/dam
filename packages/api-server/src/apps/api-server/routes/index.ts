@@ -120,10 +120,13 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
       "/api/slack",
       createSlackOAuthRoutes({
         pendingFlows: boot.pendingSlackOAuthFlows,
+        confirms: boot.pendingSlackLinkConfirms,
         bindFlows: boot.slackBindFlows,
         identityLinks: boot.identityLinkService,
         brandShort: config.brand.short,
+        brandName: config.brand.name,
         uiBaseUrl: config.uiBaseUrl,
+        cookieSecure: config.uiBaseUrl.startsWith("https:"),
         oauthConfig: {
           keycloakExternalUrl: config.keycloakExternalUrl,
           keycloakUrl: config.keycloakUrl,

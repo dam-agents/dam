@@ -36,14 +36,14 @@ Whatever chain forwards it, the gateway pod's egress NetworkPolicy bounds where 
 The catch-all sees only a server name.
 So a host that an egress rule narrows by path, method or a port other than 443 must move onto a chain that ends TLS.
 The api-server projects each Agent's list of such hosts from its rules after every rule change, and a periodic reconcile repairs a failed write.
-A change to the list restarts only that agent's gateway.
+A changed bootstrap or list restarts only that agent's gateway.
 Each host must be a DNS name, so a rule cannot inject configuration into the gateway.
 
 ### What a chain can do
 
 - **Several credentials on one host**, in headers or in the URL.
 - **Two Connections on one header.** When two Connections claim one header on overlapping paths, the request's [Connection address](connections.md#addressing-a-connection) picks one.
-  A request that names none on such a path is refused, never served from whichever credential sorted first.
+  A request that names none on such a path carries neither, and the upstream answers without it.
 - **Path scopes.** A credential scoped to a path matches whole path segments.
   Its chain resolves dot segments and doubled slashes before routing and refuses an escaped slash, so a request cannot step out of its scope.
 - **Other upstreams.** A chain can dial another port, use HTTP/2 for gRPC, or tunnel upgrades, as `kubectl exec` needs.
@@ -134,7 +134,7 @@ Only a template change, such as a new image, restarts the owner gateway, paced a
 - A credential is added only on a chain pinned to its host; the agent's `Host` header never moves it.
 - The machine holds only the platform CA's public certificate, never a private key.
 - A bad Secret degrades one host, never the whole gateway.
-- A request that names no Connection where two claim it is refused.
+- A request that names no Connection where two claim it carries neither.
 - The Agent Key reaches only the Environment gate, and the install's own key only the api-server's API paths.
 - A real S3 key pair never reaches the machine.
 - An owner gateway holds only credentials granted to that owner's Agents.

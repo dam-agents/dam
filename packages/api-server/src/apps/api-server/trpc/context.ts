@@ -97,6 +97,7 @@ import { composeCostReviewsForOwner } from "../../../modules/cost-reviews/index.
 import { composeSecurityChecksForOwner } from "../../../modules/assistant-schedules/index.js";
 import { createApprovalsRepository } from "../../../modules/approvals/infrastructure/approvals-repository.js";
 import { composeUsageForOwner } from "../../../modules/usage/compose.js";
+import { ownsRegisteredAgent } from "../../../modules/usage/infrastructure/agents-postgres-repository.js";
 import {
   composeEgressRulesModule,
   createConnectionRulesSyncAdapter,
@@ -217,6 +218,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     memory: config.agentDefaultMemoryLimit,
   };
   const readChatFormPreferences = createChatFormPreferencesReader(db);
+  const isRegisteredAgentId = ownsRegisteredAgent(db, subPseudonymizer);
 
   const editorStanding = composeEditorStanding({ db, repo: agentsRepo });
   const agentOfTarget = createAgentTargetResolver({
@@ -730,7 +732,25 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         })
       : createDisabledMetricsService();
     const telemetry = telemetryReader
-      ? createTelemetryService({ reader: telemetryReader, listOwnedAgents })
+      ? createTelemetryService({
+          reader: telemetryReader,
+          ownedAgentIds: async () => {
+            const [live, registered] = await Promise.all([
+              agentsRepo.list(user.sub),
+              listRegisteredAgentIds(user.sub),
+            ]);
+            return scopeOwnedAgentIds({
+              liveIds: live.map((agent) => agent.id),
+              registeredIds: registered,
+              granted: user.agentIds,
+            });
+          },
+          isLiveOwnedAgent: async (agentId) =>
+            (await agentsRepo.get(agentId, user.sub)) !== null,
+          isRegisteredAgent: (agentId) =>
+            isRegisteredAgentId(agentId, user.sub),
+          granted: user.agentIds,
+        })
       : createDisabledTelemetryService();
 
     /* UNIT_BOUNDARY_DESCRIPTION: a release can change the procedure of the security check, and a Schedule made before it still holds the old task, so a person's first request to a replica puts the current text over it. It rides on the assistant's provisioning, which nothing waits for; a failure is written here because that guard reports none, and the next request tries again. */

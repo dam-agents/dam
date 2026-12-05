@@ -125,7 +125,12 @@ export interface OutboxRepo {
     kind: RuntimeEventKind,
     tx?: Db | DbTx,
   ): Promise<void>;
-  deleteExpiredEvents(): Promise<PendingEventRow[]>;
+  expiredEvents(
+    tx: Db | DbTx,
+    input: { after: string | null; limit: number },
+  ): Promise<PendingEventRow[]>;
+  deleteEvents(tx: Db | DbTx, ids: string[]): Promise<number>;
+  triggerDispatched(eventId: string): Promise<boolean>;
   deleteForAgent(agentId: string): Promise<void>;
   listAgentIds(): Promise<string[]>;
   insertEvent(
@@ -467,9 +472,10 @@ export function createOutboxRepo(db: Db): OutboxRepo {
       const out = new Map<string, WorkspaceFailure[]>();
       if (agentIds.length === 0) return out;
       const rows = (await db
-        .select({
+        .selectDistinctOn([runtimeEvents.agentId, runtimeEvents.kind], {
           agentId: runtimeEvents.agentId,
           kind: runtimeEvents.kind,
+          version: runtimeEvents.version,
           error: runtimeEvents.error,
           dispatchedAt: runtimeEvents.dispatchedAt,
           attempts: runtimeEvents.attempts,
@@ -481,18 +487,22 @@ export function createOutboxRepo(db: Db): OutboxRepo {
             inArray(runtimeEvents.kind, [...workspaceMutationEventKinds]),
           ),
         )
-        .orderBy(desc(runtimeEvents.version))) as {
+        .orderBy(
+          runtimeEvents.agentId,
+          runtimeEvents.kind,
+          desc(runtimeEvents.version),
+        )) as {
         agentId: string;
         kind: WorkspaceMutationKind;
+        version: number;
         error: string | null;
         dispatchedAt: Date | null;
         attempts: number;
       }[];
-      const seen = new Set<string>();
+      /* UNIT_BOUNDARY_DESCRIPTION: DISTINCT ON orders the result by the Agent and
+       * the kind it picked, and a notice lists an Agent's failures newest first. */
+      rows.sort((a, b) => b.version - a.version);
       for (const r of rows) {
-        const key = `${r.agentId}/${r.kind}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
         if (r.error === null) continue;
         const list = out.get(r.agentId) ?? [];
         list.push({
@@ -580,17 +590,40 @@ export function createOutboxRepo(db: Db): OutboxRepo {
       return [...new Set([...outbox, ...events].map((r) => r.agentId))];
     },
 
-    async deleteExpiredEvents(): Promise<PendingEventRow[]> {
-      const result = (await db
-        .delete(runtimeEvents)
+    async triggerDispatched(eventId): Promise<boolean> {
+      const rows = await db
+        .select({ dispatchedAt: runtimeEvents.dispatchedAt })
+        .from(runtimeEvents)
+        .where(eq(runtimeEvents.id, eventId))
+        .limit(1);
+      return rows[0]?.dispatchedAt != null;
+    },
+
+    async expiredEvents(tx, input): Promise<PendingEventRow[]> {
+      return (await tx
+        .select(pendingEventColumns)
+        .from(runtimeEvents)
         .where(
           and(
             isNull(runtimeEvents.dispatchedAt),
             lt(runtimeEvents.expiresAt, sql`now()` as unknown as Date),
+            input.after === null
+              ? undefined
+              : sql`${runtimeEvents.id} > ${input.after}`,
           ),
         )
-        .returning(pendingEventColumns)) as PendingEventRow[];
-      return result;
+        .orderBy(runtimeEvents.id)
+        .limit(input.limit)
+        .for("update", { skipLocked: true })) as PendingEventRow[];
+    },
+
+    async deleteEvents(tx, ids): Promise<number> {
+      if (ids.length === 0) return 0;
+      const result = (await tx
+        .delete(runtimeEvents)
+        .where(inArray(runtimeEvents.id, ids))
+        .returning({ id: runtimeEvents.id })) as { id: string }[];
+      return result.length;
     },
 
     async insertEvent(input, tx = db): Promise<void> {

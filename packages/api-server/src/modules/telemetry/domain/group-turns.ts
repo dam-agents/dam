@@ -15,6 +15,7 @@ const CALL_EVENTS = new Set([
   "pi.api_request",
   "codex.response_completed",
 ]);
+const ROUTER_CALL_EVENT = "platform.model_call";
 const ERROR_EVENT = "claude_code.api_error";
 
 export interface TurnGroup {
@@ -78,10 +79,26 @@ interface Identity {
   groupedBy: TurnGrouping;
 }
 
-function summarise(items: readonly Item[], identity: Identity): TurnGroup {
+const callKey = (log: UnattachedLog): string =>
+  `${log.agentId}|${log.invocationId ?? ""}`;
+
+const keysWithNativeCalls = (
+  logs: readonly UnattachedLog[],
+): ReadonlySet<string> =>
+  new Set(logs.filter((l) => CALL_EVENTS.has(l.event)).map((l) => callKey(l)));
+
+function summarise(
+  items: readonly Item[],
+  identity: Identity,
+  nativeKeys: ReadonlySet<string>,
+): TurnGroup {
   const spans = items.flatMap((i) => (i.span ? [i.span] : []));
   const logs = items.flatMap((i) => (i.log ? [i.log] : []));
-  const calls = logs.filter((l) => CALL_EVENTS.has(l.event));
+  const calls = logs.filter(
+    (l) =>
+      CALL_EVENTS.has(l.event) ||
+      (l.event === ROUTER_CALL_EVENT && !nativeKeys.has(callKey(l))),
+  );
 
   const startedMs = Math.min(...items.map((i) => i.ms));
   const endedMs = Math.max(...items.map((i) => i.endMs));
@@ -273,12 +290,17 @@ export function groupIntoTurns(
 ): TurnGroup[] {
   const { keyed, loose } = keyedTurnsOf(logs);
   const looseSpans = attachSpans(keyed, spans);
+  const nativeKeys = keysWithNativeCalls(logs);
   const groups = [
     ...keyed.map((k) =>
-      summarise(k.items, { promptId: k.promptId, groupedBy: "prompt-id" }),
+      summarise(
+        k.items,
+        { promptId: k.promptId, groupedBy: "prompt-id" },
+        nativeKeys,
+      ),
     ),
     ...groupByTime(loose, looseSpans).map((items) =>
-      summarise(items, { promptId: null, groupedBy: "time" }),
+      summarise(items, { promptId: null, groupedBy: "time" }, nativeKeys),
     ),
   ];
   return groups.sort((a, b) => at(a.startedAt) - at(b.startedAt));
@@ -297,7 +319,11 @@ export function summariseRun(
   const items = [...logs.map(logItem), ...spans.map(spanItem)];
   if (items.length === 0) return null;
   return {
-    ...summarise(items, { promptId: null, groupedBy: "time" }),
+    ...summarise(
+      items,
+      { promptId: null, groupedBy: "time" },
+      keysWithNativeCalls(logs),
+    ),
     turnId,
   };
 }
