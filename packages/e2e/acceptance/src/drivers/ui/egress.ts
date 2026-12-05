@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { baseUrl } from "../../config.js";
 import type { World } from "../../world.js";
@@ -12,6 +12,22 @@ async function openNetwork(page: Page, agentId: string): Promise<void> {
     `${baseUrl}/sandboxes/${encodeURIComponent(agentId)}/network`,
   );
   await expect(page.getByTestId("egress-rule-new")).toBeVisible();
+}
+
+async function fillChecked(
+  dialog: Locator,
+  label: string,
+  value: string,
+): Promise<void> {
+  const field = dialog.getByLabel(label);
+  await field.fill(value);
+  if ((await field.inputValue()) !== value) {
+    await field.clear();
+    await field.fill(value);
+  }
+  await expect(field, `the ${label} field holds ${value}`).toHaveValue(value, {
+    timeout: 5_000,
+  });
 }
 
 async function approvalCards(page: Page) {
@@ -43,11 +59,18 @@ export function uiEgress(world: World, pages: Pages): EgressDriver {
       await openNetwork(page, agentId);
       await page.getByTestId("egress-rule-new").click();
       const dialog = page.getByRole("dialog", { name: "New rule" });
-      await dialog.getByLabel("Host").fill(host);
+      await fillChecked(dialog, "Host", host);
       await dialog.getByLabel("Method").selectOption(method);
-      await dialog.getByLabel("Path").fill(pathPattern);
+      await fillChecked(dialog, "Path", pathPattern);
       await dialog.getByLabel("Verdict").selectOption("allow");
-      await dialog.getByRole("button", { name: "Create rule" }).click();
+      await expect(dialog.getByLabel("Host")).toHaveValue(host, {
+        timeout: 5_000,
+      });
+      const create = dialog.getByRole("button", { name: "Create rule" });
+      await expect(create, "the New rule form is complete").toBeEnabled({
+        timeout: 5_000,
+      });
+      await create.click({ timeout: 5_000 });
       await page.getByRole("button", { name: "Add and restart" }).click();
       let ruleId = "";
       await expect
