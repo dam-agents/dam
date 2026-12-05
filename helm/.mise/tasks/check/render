@@ -599,9 +599,8 @@ jq -e 'index("list") != null and index("watch") != null' <<<"$nodes_verbs" >/dev
 # The controller works in two namespaces: the agent namespace, where the fleet
 # lives, and the release namespace, where each Agent's ext-authz Service and its
 # AuthorizationPolicy sit. Each gets a Role and RoleBinding. A ClusterRole keeps
-# only what no namespace boundary can give: the node read, the storage
-# capacities the driver keeps in a namespace the chart does not know, and either
-# two CRD schemas or the SelfSubjectAccessReview. A ClusterRoleBinding to a role
+# only what no namespace boundary can give: the node read, and either two CRD
+# schemas or the SelfSubjectAccessReview. A ClusterRoleBinding to a role
 # naming a namespaced resource would give it in every namespace, which is what
 # this check exists to catch.
 controller_sa=$(helm template platform . "${COMMON[@]}" --show-only templates/controller/rbac.yaml |
@@ -632,7 +631,6 @@ controller_binds() {
        grants: [ .[] | . as $b | $b.rules[] | . + {scope: $b.ref.scope} ]}'
 }
 nodes_rule='{"apiGroups":[""],"resources":["nodes"],"verbs":["list","watch"],"resourceNames":[]}'
-csi_rule='{"apiGroups":["storage.k8s.io"],"resources":["csistoragecapacities"],"verbs":["list"],"resourceNames":[]}'
 crd_rule='{"apiGroups":["apiextensions.k8s.io"],"resources":["customresourcedefinitions"],"verbs":["get"],"resourceNames":["agents.agent-platform.ai","userbudgets.agent-platform.ai"]}'
 ssar_rule='{"apiGroups":["authorization.k8s.io"],"resources":["selfsubjectaccessreviews"],"verbs":["create"],"resourceNames":[]}'
 PG=(--set agentStore.authority=postgres --set agentStore.cutover.acknowledged=true)
@@ -660,7 +658,7 @@ controller_mode_ok() {
     { echo "$label: a binding of the controller's ServiceAccount names a role the render does not hold: $(jq -c '.unresolved' <<<"$binds")" >&2; exit 1; }
   grants=$(jq -c '.grants' <<<"$binds")
   local want
-  want=$(jq -nc --argjson a "$nodes_rule" --argjson c "$csi_rule" --argjson b "$([ "$crd" = 1 ] && echo "$crd_rule" || echo "$ssar_rule")" '[$a, $c, $b] | sort_by(tostring)')
+  want=$(jq -nc --argjson a "$nodes_rule" --argjson b "$([ "$crd" = 1 ] && echo "$crd_rule" || echo "$ssar_rule")" '[$a, $b] | sort_by(tostring)')
   [ "$(jq -c '[ .[] | select(.scope == "*") ] | map({apiGroups, resources, verbs, resourceNames}) | sort_by(tostring)' <<<"$grants")" = "$want" ] ||
     { echo "$label: the controller's cluster-wide grants are not the reads no namespace boundary gives: $(jq -c '[ .[] | select(.scope == "*") ]' <<<"$grants")" >&2; exit 1; }
   [ "$(jq -c '[ .[] | .scope | select(. != "*" and . != "default" and . != "platform-agents") ] | unique' <<<"$grants")" = "[]" ] ||
@@ -687,7 +685,7 @@ controller_mode_ok() {
     and any(.[]; .apiGroups == ["apps"] and .resources == ["deployments"] and (.verbs | index("delete")))
     and any(.[]; .apiGroups == [""] and .resources == ["configmaps"] and (.verbs | index("get")))
     and ([ .[] | select(.resources | any(. == "customresourcedefinitions" or . == "nodes"
-        or . == "csistoragecapacities" or . == "selfsubjectaccessreviews")) ] | length) == 0' <<<"$fleet" >/dev/null ||
+        or . == "selfsubjectaccessreviews")) ] | length) == 0' <<<"$fleet" >/dev/null ||
     { echo "$label: the controller's agent-namespace role is not the fleet, or it carries a cluster-wide resource: $fleet" >&2; exit 1; }
   # The CRD schema role is rendered in every mode, so an apply-only upgrade
   # replaces its old rule instead of keeping it.
