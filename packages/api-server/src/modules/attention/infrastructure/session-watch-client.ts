@@ -20,7 +20,11 @@ export interface SessionSubscription {
 }
 
 export interface SessionWatchClient {
-  watchAgent(agentId: string, onNotice: () => void): SessionSubscription;
+  watchAgent(
+    agentId: string,
+    onNotice: () => void,
+    onEnd: () => void,
+  ): SessionSubscription;
   listSessions(
     agentId: string,
     signal: AbortSignal,
@@ -34,6 +38,15 @@ export interface SessionWatchClient {
  * the read and its retries outlive the Agent until the process restarts. A live
  * watch's read is bounded too: a runtime that stops answering must not leave a
  * capture waiting until the watch is released.
+ *
+ * A socket error on a live watch is an end, like a procedure error or a stop.
+ * tRPC reports an error the same way whether the socket failed to open or
+ * failed after it opened. The tRPC client keeps every failed reconnect
+ * attempt, about 50 KB each, in memory until a connect succeeds or the client
+ * is closed. A runtime that stays unreachable for hours made the lease holder
+ * grow by gigabytes. Ending the watch closes the client, and the watcher holds
+ * the Agent again after its backoff, with a fresh read. A socket that closes
+ * without an error is still not an end: tRPC sends the subscription again.
  */
 const READ_TIMEOUT_MS = 10_000;
 
@@ -42,15 +55,18 @@ export function createSessionWatchClient(
   log: (message: string) => void,
   webSocket?: typeof WebSocket,
 ): SessionWatchClient {
-  const connect = (agentId: string) =>
+  const connect = (agentId: string, onError?: () => void) =>
     agentServiceWsClient(agentId, namespace, {
       webSocket,
-      onError: () => log(`session watch errored for ${agentId}`),
+      onError: () => {
+        log(`session watch errored for ${agentId}`);
+        onError?.();
+      },
     });
 
   return {
-    watchAgent(agentId, onNotice) {
-      const { wsClient, client } = connect(agentId);
+    watchAgent(agentId, onNotice, onEnd) {
+      const { wsClient, client } = connect(agentId, onEnd);
       const subscription = client.sessions.watch.subscribe(undefined, {
         onData: (raw) => {
           if (!sessionNoticeSchema.safeParse(raw).success) {
@@ -59,7 +75,14 @@ export function createSessionWatchClient(
           }
           onNotice();
         },
-        onError: () => log(`session watch dropped for ${agentId}`),
+        onError: () => {
+          log(`session watch dropped for ${agentId}`);
+          onEnd();
+        },
+        onStopped: () => {
+          log(`session watch stopped for ${agentId}`);
+          onEnd();
+        },
       });
 
       return {
