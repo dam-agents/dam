@@ -4,6 +4,7 @@ import { E2E_PERFORM_FETCH_MAX_TIMEOUT_MS } from "api-server-api";
 import { openAgentChat, waitForAgentRunning } from "../../lib/agents.js";
 import { type ApiClient, createApiClient } from "../../lib/api-client.js";
 import { getAccessToken } from "../../lib/auth.js";
+import { kubectlLarge, RELEASE, RELEASE_NS } from "../../lib/cluster.js";
 import { agentName } from "../../lib/fixtures.js";
 
 const host = "postman-echo.com";
@@ -14,6 +15,42 @@ const chatAnsweredPath = "/ip";
 
 // UNIT_BOUNDARY_DESCRIPTION: how long a request held for an approval that the test answers in the chat waits for its answer: the longest a performFetch may wait. The hold spans opening the conversation and the click, which take tens of seconds on a loaded cluster; the mock's own 15 s bound would end the request first and read as no answer. Every wait of the test while the request is held shares this one deadline, so no wait outlives the request.
 const HELD_FETCH_MS = E2E_PERFORM_FETCH_MAX_TIMEOUT_MS;
+
+// UNIT_BOUNDARY_DESCRIPTION: whether an api-server pod logged that a request joined the held approval `approvalId`: the gateway's `egress.hold` line with `joined: true`. The release API shows no count of the requests that wait on one approval, so this line is what says a retry waits on the same hold rather than one of its own. A read that fails answers false, so the caller keeps polling.
+function holdJoined(approvalId: string): boolean {
+  let out: string;
+  try {
+    out = kubectlLarge(
+      "-n",
+      RELEASE_NS,
+      "logs",
+      "-l",
+      `app.kubernetes.io/instance=${RELEASE},app.kubernetes.io/component=apiserver`,
+      "-c",
+      "apiserver",
+      "--since=10m",
+      "--tail=-1",
+    );
+  } catch {
+    return false;
+  }
+  return out.split("\n").some((line) => {
+    try {
+      const entry = JSON.parse(line) as {
+        msg?: string;
+        correlationId?: string;
+        detail?: { joined?: boolean };
+      };
+      return (
+        entry.msg === "egress.hold" &&
+        entry.correlationId === approvalId &&
+        entry.detail?.joined === true
+      );
+    } catch {
+      return false;
+    }
+  });
+}
 
 async function fetchStatus(
   api: ApiClient,
@@ -177,23 +214,56 @@ test("a waiting network approval shows in the open conversation, retries include
         a.payload.path === path,
     );
 
+  const earlierIds = new Set<string>();
   for (const earlier of await api.approvals.listForInstance.query({
     agentId,
+    limit: 500,
   })) {
+    earlierIds.add(earlier.id);
     if (earlier.status === "pending")
       await api.approvals.dismiss.mutate({ id: earlier.id });
   }
+  const approvalsOfThisTest = async () =>
+    (await api.approvals.listForInstance.query({ agentId, limit: 500 }))
+      .filter(
+        (a) =>
+          !earlierIds.has(a.id) &&
+          a.payload.kind === "ext_authz" &&
+          a.payload.path === chatAnsweredPath,
+      )
+      .map((a) => a.id);
 
   const heldUntil = Date.now() + HELD_FETCH_MS;
   const heldLeft = () => Math.max(1, heldUntil - Date.now());
-  const first = fetchStatus(api, agentId, url, HELD_FETCH_MS);
+  const fetchHeld = () =>
+    api.e2e.performFetch
+      .mutate({ agentId, url, timeoutMs: HELD_FETCH_MS })
+      .catch(() => ({ status: 0, body: "" }));
+  const first = fetchHeld();
   await expect
     .poll(async () => (await waitingFor(chatAnsweredPath)).length, {
       timeout: heldLeft(),
       message: "the request was not held for approval",
     })
     .toBe(1);
-  const retry = fetchStatus(api, agentId, url, HELD_FETCH_MS);
+  const [heldId] = await approvalsOfThisTest();
+  let retryAnswered = false;
+  const retry = fetchHeld().finally(() => {
+    retryAnswered = true;
+  });
+
+  // TEST_SCENARIO: the retry must wait on the first request's approval before the owner answers, or an allow once would answer one request and the test would prove nothing. The api-server logs the join as `egress.hold` with `joined: true` for that approval, so the step waits for that line, and the approval is still the only one of its path.
+  await test.step("the retry waits on the same approval", async () => {
+    await expect
+      .poll(() => holdJoined(heldId!), {
+        timeout: heldLeft(),
+        intervals: [1_000],
+        message: "the retry did not join the held approval",
+      })
+      .toBe(true);
+    expect(retryAnswered, "the retry was answered without waiting").toBe(false);
+    expect(await approvalsOfThisTest()).toEqual([heldId]);
+  });
 
   await test.step("a conversation opened after the hold shows the prompt", async () => {
     await openAgentChat(page, agentName, agentId, {
@@ -211,9 +281,13 @@ test("a waiting network approval shows in the open conversation, retries include
     await expect(prompt).toBeHidden({ timeout: heldLeft() });
   });
 
-  await test.step("answering in the chat releases the waiting requests", async () => {
-    expect(await first).toBe(200);
-    expect(await retry).toBe(200);
+  await test.step("an allow once in the chat sends one of the waiting requests", async () => {
+    const results = [await first, await retry];
+    expect(results.map((r) => r.status).sort()).toEqual([200, 403]);
+    expect(results.find((r) => r.status === 403)!.body).toContain(
+      "was already made with that answer",
+    );
+    expect(await approvalsOfThisTest()).toEqual([heldId]);
     expect(await waitingFor(chatAnsweredPath)).toHaveLength(0);
   });
 });

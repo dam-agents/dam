@@ -65,7 +65,11 @@ describe("a held wait whose approval read fails", () => {
 
     repo.resolve("hold-1", "allow");
     bus.fire("approval:hold-1", "");
-    expect(await wait).toEqual({ verdict: "allow", reason: "hold-resolved" });
+    expect(await wait).toEqual({
+      verdict: "allow",
+      reason: "hold-resolved",
+      singleUse: false,
+    });
 
     vi.useRealTimers();
     await new Promise((resolve) => setImmediate(resolve));
@@ -99,7 +103,34 @@ describe("a held wait whose approval read fails", () => {
     repo.resolve("hold-2", "allow");
     await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(await wait).toEqual({ verdict: "allow", reason: "hold-resolved" });
+    expect(await wait).toEqual({
+      verdict: "allow",
+      reason: "hold-resolved",
+      singleUse: false,
+    });
     expect(readsFail).toBe(true);
+  });
+
+  // TEST_SCENARIO: an allow once arrives while the request waits and its notification is missed. The deadline settles from the row it read, and that verdict still says it was one use, so only one waiter may send its request.
+  it("keeps an allow once single-use when the deadline settles it", async () => {
+    const repo = makeFakeApprovalsRepo();
+    const bus = makeFakeApprovalsBus();
+    const expiresAt = new Date(Date.now() + 20_000);
+    repo.setInitial(pendingRow("hold-3", expiresAt));
+    const wait = waitForVerdict(
+      { repo: repo.repo, bus: bus.bus, holdSeconds: HOLD_SECONDS },
+      "hold-3",
+      { expiresAt },
+    );
+
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    repo.resolve("hold-3", "allow_once");
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(await wait).toEqual({
+      verdict: "allow",
+      reason: "hold-resolved",
+      singleUse: true,
+    });
   });
 });
