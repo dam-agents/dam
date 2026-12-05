@@ -48,6 +48,9 @@ function harness(
     lock?: XactLock;
     children?: Record<string, string[]>;
     subsetChildren?: Record<string, string[]>;
+    fanOutApply?: (agentId: string) => Promise<void>;
+    fanOutPublish?: (agentId: string) => Promise<void>;
+    fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
   } = {},
 ) {
   const parentOf = async (agentId: string) =>
@@ -63,6 +66,9 @@ function harness(
     ...(opts.ownerId ? { ownerId: opts.ownerId } : {}),
     ...(opts.store ? { store: opts.store } : {}),
     ...(opts.lock ? { lock: opts.lock } : {}),
+    ...(opts.fanOutApply ? { fanOutApply: opts.fanOutApply } : {}),
+    ...(opts.fanOutPublish ? { fanOutPublish: opts.fanOutPublish } : {}),
+    ...(opts.fanOutProject ? { fanOutProject: opts.fanOutProject } : {}),
     ...(opts.children
       ? {
           mirroredChildren: async (agentId: string) =>
@@ -282,6 +288,75 @@ describe("setting the tool access of one grant", () => {
       access: { ...ALLOW_ALL, overrides: { notes_write: "block" } },
     });
     expect(asksForBodies(h, notes)).toBe(true);
+  });
+});
+
+describe("revoking a grant", () => {
+  // TEST_SCENARIO: the rollback cannot project the prior set either, so nothing confirms that the gateway stops carrying the added Connection. The added grant stays with its tool rules until a later write of the set converges, since a grant whose credential may still be carried has to keep holding its calls.
+  it("keeps an added grant when the prior set cannot be projected back", async () => {
+    const h = harness({
+      fanOutApply: async () => {
+        throw new Error("projection failed");
+      },
+    });
+    const notes = await connectNotes(h);
+    await expect(
+      h.svc.setAgentConnections("agent-1", [notes.id]),
+    ).rejects.toThrow(/projection failed/);
+    expect(h.grants.has(`${notes.id}|agent-1`)).toBe(true);
+  });
+
+  // TEST_SCENARIO: the gateway carries a Connection's credential until the controller projects the grant set without it and reloads. The grant's tool access must therefore hold until that projection succeeds, and the runtime is told only once the revoked row is gone: a set that adds one Connection and revokes another leaves every grant as it was when the projection fails, and the next call converges.
+  it("keeps the grants while the gateway's reach is not projected", async () => {
+    let failProjection = 0;
+    const published: { agentId: string; stillHeld: boolean }[] = [];
+    const projected: { ids: string[]; added: boolean }[] = [];
+    let notesId = "";
+    let slackId = "";
+    const h = harness({
+      fanOutProject: async (_agentId, connectionIds) =>
+        void projected.push({
+          ids: connectionIds,
+          added: h.grants.has(`${slackId}|agent-1`),
+        }),
+      fanOutApply: async () => {
+        if (failProjection === 0) return;
+        failProjection--;
+        throw new Error("projection failed");
+      },
+      fanOutPublish: async (agentId) => {
+        published.push({
+          agentId,
+          stillHeld: h.grants.has(`${notesId}|${agentId}`),
+        });
+      },
+    });
+    const notes = await connectNotes(h);
+    const slack = await connectSlack(h);
+    notesId = notes.id;
+    slackId = slack.id;
+    await h.svc.setAgentConnections("agent-1", [notes.id]);
+    await h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: notes.id,
+      access: ALLOW_ALL,
+    });
+
+    published.length = 0;
+    projected.length = 0;
+    failProjection = 1;
+    await expect(
+      h.svc.setAgentConnections("agent-1", [slack.id]),
+    ).rejects.toThrow(/projection failed/);
+    expect(h.grants.has(`${notes.id}|agent-1`)).toBe(true);
+    expect(h.grantAccess.get(`${notes.id}|agent-1`)).toEqual(ALLOW_ALL);
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
+    expect(projected.at(-1)).toEqual({ ids: [notes.id], added: true });
+
+    await h.svc.setAgentConnections("agent-1", [slack.id]);
+    expect(h.grants.has(`${notes.id}|agent-1`)).toBe(false);
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(true);
+    expect(published).toEqual([{ agentId: "agent-1", stillHeld: false }]);
   });
 });
 
