@@ -65,7 +65,11 @@ describe("a held wait whose approval read fails", () => {
 
     repo.resolve("hold-1", "allow");
     bus.fire("approval:hold-1", "");
-    expect(await wait).toEqual({ verdict: "allow", reason: "hold-resolved" });
+    expect(await wait).toEqual({
+      verdict: "allow",
+      reason: "hold-resolved",
+      singleUse: false,
+    });
 
     vi.useRealTimers();
     await new Promise((resolve) => setImmediate(resolve));
@@ -99,7 +103,11 @@ describe("a held wait whose approval read fails", () => {
     repo.resolve("hold-2", "allow");
     await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(await wait).toEqual({ verdict: "allow", reason: "hold-resolved" });
+    expect(await wait).toEqual({
+      verdict: "allow",
+      reason: "hold-resolved",
+      singleUse: false,
+    });
     expect(readsFail).toBe(true);
   });
 });

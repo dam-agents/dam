@@ -58,13 +58,23 @@ Feature: An agent's egress rules
       Then Ada sees "helper" allowed "GET" requests to "postman-echo.com/get"
       And Ada sees no rule of "helper" for all of "postman-echo.com"
 
-  Rule: Identical requests join one waiting approval, and one verdict answers them all
+  Rule: Identical requests join one waiting approval, and an allow once sends one of them
 
-    Example: one verdict lets both of helper's identical requests through
+    Example: allowing once sends one of helper's identical requests and refuses the other
       Given Ada has a running agent called "helper"
       And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "helper"
       And "helper" has requested "https://postman-echo.com/ip" twice, waiting for Ada's verdict
       When Ada allows that request once
+      Then one request of "helper" gets status 200 and the other is refused with status 403 saying its answer was already used
+      And Ada sees no waiting network approval of "helper"
+
+  Rule: Identical requests join one waiting approval, and an allow always sends all of them
+
+    Example: always allowing lets both of helper's identical requests through
+      Given Ada has a running agent called "helper"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "helper"
+      And "helper" has requested "https://postman-echo.com/ip" twice, waiting for Ada's verdict
+      When Ada always allows that request
       Then both requests of "helper" get status 200
       And Ada sees no waiting network approval of "helper"
 
