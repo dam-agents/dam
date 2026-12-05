@@ -304,6 +304,9 @@ importers:
       ts-pattern:
         specifier: ^5.9.2
         version: 5.9.2
+      undici:
+        specifier: ^7.30.2
+        version: 7.30.2
       ws:
         specifier: ^8.23.0
         version: 8.23.0
