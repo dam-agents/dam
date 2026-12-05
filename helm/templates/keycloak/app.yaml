@@ -59,8 +59,17 @@ spec:
     spec:
       enableServiceLinks: false
       {{- include "platform.imagePullSecrets" . | nindent 6 }}
+      # Nothing here needs a privilege the kubelet grants by default: the
+      # runtime's filter, no capability, no escalation.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         - name: wait-for-postgres
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           image: {{ .Values.postgres.image }}
           command: ["sh", "-c"]
           args:
@@ -71,6 +80,10 @@ spec:
               done
       containers:
         - name: keycloak
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           image: "{{ .Values.keycloak.image.repository }}:{{ .Values.keycloak.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.keycloak.image.pullPolicy | default "IfNotPresent" }}
           # The image is pre-built with the base features and the KC_DB and

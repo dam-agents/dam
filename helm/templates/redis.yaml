@@ -85,8 +85,17 @@ spec:
     spec:
       enableServiceLinks: false
       {{- include "platform.imagePullSecrets" . | nindent 6 }}
+      # Nothing here needs a privilege the kubelet grants by default: the
+      # runtime's filter, no capability, no escalation.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redis
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           image: {{ .Values.redis.image }}
           # AOF appendfsync everysec — relaxed durability matches the platform
           # rule that Redis is allowed to lose recent ephemeral data on restart.
