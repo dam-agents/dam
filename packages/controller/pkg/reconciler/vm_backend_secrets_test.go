@@ -30,6 +30,8 @@ func TestAVMAgentTakesOnlyItsOwnersSecret(t *testing.T) {
 		"unlabeled": nil,
 		"managed":   {envoyOwnerLabel: testOwner, envoyManagedByLabel: "api-server"},
 		"runner":    {envoyOwnerLabel: testOwner, "app.kubernetes.io/component": vmRunnerComponent},
+		"gateway":   {envoyOwnerLabel: testOwner, "app.kubernetes.io/component": ownerGatewayComponent, LabelRole: RoleGateway},
+		"emptyBy":   {envoyOwnerLabel: testOwner, envoyManagedByLabel: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agent := vmAgentCR()
