@@ -36,10 +36,31 @@ while IFS=$'\t' read -r var ref; do
   [[ "$ref" =~ $ref_re ]] || continue
   check "$values" "$var" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 done <<< "$refs"
+# A chart image whose repository and tag are separate values — the ClickStack
+# subchart's, which renders `repository:tag` itself — keeps its digest in the
+# tag, so it is one reference for the rewrite below.
+pair_paths=(
+  clickstack.clickstack.deployment.image
+  clickstack.clickhouse.cluster.spec.containerTemplate.image
+  clickstack.clickhouse.keeper.spec.containerTemplate.image
+)
+for path in ${pair_paths[@]+"${pair_paths[@]}"}; do
+  repo="$(yq -r ".$path.repository // \"\"" "$values")"
+  tagfield="$(yq -r ".$path.tag // \"\"" "$values")"
+  [[ "$tagfield" == *@sha256:* ]] || continue
+  tag="${tagfield%@*}"
+  current="$(crane digest "$repo:$tag")"
+  [ "$current" = "${tagfield#*@}" ] || stale+=("path:$path $tag ${tagfield#*@} $current $values")
+done
 for s in ${stale[@]+"${stale[@]}"}; do
   read -r var tag pinned current file <<< "$s"
   if [ "${usage_check:-false}" = true ]; then
     echo "$var $tag $pinned $current"
+  elif [[ "$var" == path:* ]]; then
+    # A split pin is one value of many with the same tag, so it is written at
+    # its own path rather than by text.
+    yq -i ".${var#path:}.tag = \"$tag@$current\"" "$file"
+    echo "${var#path:}: $tag -> $current"
   else
     sed -i.bak "s|$tag@$pinned|$tag@$current|" "$file" && rm -f "$file.bak"
     echo "$var: $tag -> $current"

@@ -1,7 +1,14 @@
 # Configuration
 
-How to configure [Platform](../README.md) after installation: secrets for the credential gateway, Slack integration, and the development-mode toggle.
+How to configure [Platform](../README.md) after installation: the cluster it assumes, secrets for the credential gateway, Slack integration, and the development-mode toggle.
 For *what* Platform is and how it's built, see the [architecture docs](architecture.md).
+
+## Cluster tenancy
+
+An install assumes it is the only tenant of its cluster ([platform-topology](architecture/platform-topology.md#tenancy)).
+Its CAs are cluster-scoped issuers, so any subject in the cluster that may create a Certificate can obtain one the platform trusts.
+On a shared cluster, an operator must restrict who may obtain a certificate from the platform's issuers.
+An admission policy can admit `Certificate` and `CertificateRequest` objects naming those issuers only from the platform's own identities, and leave the chart's own bootstrap certificate and every other issuer alone.
 
 ## Secrets
 

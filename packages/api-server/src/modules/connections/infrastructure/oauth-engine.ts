@@ -66,6 +66,7 @@ export interface PendingFlow<Ctx = unknown> {
   redirectUri: string;
   state: string;
   createdAt: number;
+  code?: string;
 }
 
 export interface TokenSet {
@@ -83,6 +84,7 @@ export interface OAuthEngine {
   }): Promise<{ authUrl: string; state: string }>;
   peek<Ctx = unknown>(state: string): Promise<PendingFlow<Ctx> | null>;
   consume<Ctx = unknown>(state: string): Promise<PendingFlow<Ctx> | null>;
+  park(state: string, code: string): Promise<string | null>;
   exchange(pending: PendingFlow, code: string): Promise<TokenSet>;
   refresh(opts: {
     provider: OAuthProvider;
@@ -245,6 +247,14 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
       state: string,
     ): Promise<PendingFlow<Ctx> | null> {
       return (await pendingFlows.consume(state)) as PendingFlow<Ctx> | null;
+    },
+
+    async park(state, code) {
+      const pending = await pendingFlows.consume(state);
+      if (!pending) return null;
+      const ticket = crypto.randomBytes(16).toString("hex");
+      await pendingFlows.set(ticket, { ...pending, state: ticket, code });
+      return ticket;
     },
 
     async exchange(pending, code) {

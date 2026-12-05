@@ -8,6 +8,7 @@ import { useAgentConnectionGrants } from "../../sandboxes/hooks/use-agent-connec
 import { useAppConnections } from "../api/queries.js";
 import { useGrantScopeAgent } from "../hooks/use-grant-scope-agent.js";
 import { parentAddedMessage } from "../lib/connection-hierarchy.js";
+import { finishReturnedSignIn } from "../lib/finish-returned-sign-in.js";
 import { signedInConnectionId } from "../lib/oauth-return.js";
 import { signInFollowUpStep } from "../lib/sign-in-follow-up.js";
 import { GrantGithubScopeDialog } from "./grant-github-scope-dialog.js";
@@ -19,6 +20,13 @@ export function SignInFollowUp() {
       ? null
       : signedInConnectionId(window.location.search),
   );
+  useEffect(() => {
+    void finishReturnedSignIn().then((finished) => {
+      if (finished === null) return;
+      if (parseRoute(window.location.pathname).view === "starter-kit") return;
+      setConnectionId((held) => held ?? finished);
+    });
+  }, []);
   const clear = useCallback(() => setConnectionId(null), []);
   if (connectionId === null) return null;
   const route = parseRoute(window.location.pathname);

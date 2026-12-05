@@ -238,7 +238,7 @@ export function createSessionWatcher(deps: {
     const timer = setTimeout(() => {
       const reconnect = reconnects.get(agent.id);
       if (reconnect) reconnect.timer = null;
-      void reconcile();
+      reconcileSoon();
     }, delay);
     timer.unref?.();
     reconnects.set(agent.id, { attempts, timer });
@@ -328,6 +328,15 @@ export function createSessionWatcher(deps: {
     }
   }
 
+  function reconcileSoon(): void {
+    if (!running || due) return;
+    due = setTimeout(() => {
+      due = null;
+      void reconcile();
+    }, RECONCILE_COALESCE_MS);
+    due.unref?.();
+  }
+
   return {
     start() {
       if (running) return;
@@ -346,13 +355,6 @@ export function createSessionWatcher(deps: {
       for (const agentId of [...reconnects.keys()]) clearReconnect(agentId);
       for (const agentId of [...held.keys()]) release(agentId);
     },
-    agentsChanged() {
-      if (!running || due) return;
-      due = setTimeout(() => {
-        due = null;
-        void reconcile();
-      }, RECONCILE_COALESCE_MS);
-      due.unref?.();
-    },
+    agentsChanged: reconcileSoon,
   };
 }
