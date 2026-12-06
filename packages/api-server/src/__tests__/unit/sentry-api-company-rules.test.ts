@@ -38,7 +38,10 @@ function world() {
   const rules = createCompanyRulesWriter({ repo, changed });
   const app = createSentryApi({
     token: TOKEN,
-    toolRules: { targets: async () => null },
+    toolRules: {
+      targets: async () => null,
+      write: () => Promise.reject(new Error("not in this test")),
+    },
     companyPolicy: {
       read: () => companyPolicyOf({ repo, agentNames }),
       write: (version, written) => rules.write(version, written),

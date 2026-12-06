@@ -44,6 +44,7 @@ import {
   type GrantScope,
   type GrantToolAccess,
   type GrantToolAnswer,
+  type GrantToolOrigin,
   type HarnessCatalog,
   type ProviderPresetType,
   type ToolMode,
@@ -53,8 +54,15 @@ import {
 import type { SecretStore } from "../../secret-store/index.js";
 import type {
   ConnectionsRepository,
+  DescriptionRulesWrite,
   GrantToolAnswerRow,
+  GrantToolRuleOriginRow,
 } from "../infrastructure/connections-repository.js";
+import type {
+  DescriptionToolRule,
+  ToolRuleMode,
+  ToolRuleOrigin,
+} from "../infrastructure/tool-rule-rows.js";
 import type { ProviderModelCatalog } from "./provider-model-catalog.js";
 import type {
   ConnectionTemplate,
@@ -90,6 +98,7 @@ import {
   mcpServerOf,
   normalizedAccess,
   operationRulesOf,
+  readToolsOf,
   startingAccessOf,
   toolModeOf,
   toolModesOf,
@@ -293,6 +302,64 @@ function shownAnswersOf(
   });
 }
 
+function shownOriginsOf(
+  origins: readonly GrantToolRuleOriginRow[],
+  connectionId: string,
+  emails: ReadonlyMap<string, string | null>,
+): GrantToolOrigin[] {
+  return origins.flatMap((row) => {
+    if (row.connectionId !== connectionId || !row.rule) return [];
+    const email =
+      row.origin === "description" ? null : emails.get(row.updatedBy);
+    return [
+      {
+        rule: row.rule,
+        origin: row.origin,
+        ...(row.origin === "description" && row.reason
+          ? { reason: row.reason }
+          : {}),
+        setBy: row.updatedBy,
+        ...(email ? { setByEmail: email } : {}),
+        setAt: row.updatedAt.toISOString(),
+      },
+    ];
+  });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: who the security log and each rule's `updated_by` name for a write of rules from an Agent's description. */
+export const DESCRIPTION_RULES_ACTOR = "sentry";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the most characters of the description's words one rule from it keeps as its reason. */
+export const MAX_DESCRIPTION_REASON_LENGTH = 1000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: one MCP Connection an Agent holds, as Sentry's onboarding reads it to decide its tool rules from the description: its id, name and MCP host, the tools it last read from the server (null until it has), the operations of each tool that has them, and every rule the grant stores of one tool or one operation, with where it came from. */
+export interface ToolRuleTarget {
+  readonly connection: string;
+  readonly name: string;
+  readonly host: string;
+  readonly tools: readonly { name: string; readOnly: boolean }[] | null;
+  readonly operations: Readonly<Record<string, readonly string[]>>;
+  readonly rules: readonly {
+    readonly tool: string;
+    readonly operation: string | null;
+    readonly mode: ToolRuleMode;
+    readonly origin: ToolRuleOrigin;
+    readonly reason: string | null;
+  }[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the tool rules an Agent's description decides, as Sentry's onboarding reads and writes them through the in-cluster API. Server-side only. */
+export interface DescriptionToolRules {
+  /* UNIT_BOUNDARY_DESCRIPTION: the MCP Connections the Agent holds whose requests the gateway reads, the only ones a tool rule decides. */
+  toolRuleTargets(agentId: string): Promise<ToolRuleTarget[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules the Agent's description decides on one of its grants, through the same path as a person's save: the same checks of tools and operations and the same cap, the security log, and the tool-access policy's push. Only rules from the description are rewritten; a rule a person set stays and wins, and an unchanged rule keeps its remembered answer. */
+  setDescriptionToolRules(input: {
+    agentId: string;
+    connectionId: string;
+    rules: readonly DescriptionToolRule[];
+  }): Promise<DescriptionRulesWrite>;
+}
+
 function loggedAnswer(answer: GrantToolAnswerRow): Record<string, unknown> {
   return {
     ruleId: answer.ruleId,
@@ -421,7 +488,7 @@ export function createConnectionsService(deps: {
   parentOf: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. Every set of grants is checked against it under the grant lock, whoever calls. */
   grantCheck: GrantCheck;
-}): ConnectionsService & ManagedProviderConnections {
+}): ConnectionsService & ManagedProviderConnections & DescriptionToolRules {
   const maxSharedKbConnections =
     deps.maxSharedKbConnections ?? MAX_SHARED_KB_CONNECTIONS_PER_OWNER;
   const toolList = createMcpToolList({
@@ -3530,17 +3597,25 @@ export function createConnectionsService(deps: {
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
-      const [grants, library, granted, answers] = await Promise.all([
+      const [grants, library, granted, answers, origins] = await Promise.all([
         deps.repo.listAgentGrants(agentId),
         service.listConnections(),
         deps.repo.listConnectionsForAgent(agentId),
         deps.repo.listToolAnswers(agentId),
+        deps.repo.listToolRuleOrigins(agentId),
       ]);
       const views = new Map(library.map((view) => [view.id, view]));
       const connections = new Map(granted.map((conn) => [conn.id, conn]));
       const emails = new Map(
         await Promise.all(
-          [...new Set(answers.map((answer) => answer.answeredBy))].map(
+          [
+            ...new Set([
+              ...answers.map((answer) => answer.answeredBy),
+              ...origins.flatMap((row) =>
+                row.origin === "description" ? [] : [row.updatedBy],
+              ),
+            ]),
+          ].map(
             async (sub) =>
               [
                 sub,
@@ -3573,6 +3648,7 @@ export function createConnectionsService(deps: {
               ? {
                   toolAccess,
                   toolAnswers: shownAnswersOf(answers, g.connectionId, emails),
+                  toolOrigins: shownOriginsOf(origins, g.connectionId, emails),
                 }
               : {}),
             ...(g.channels === null ? {} : { channels: [...g.channels] }),
@@ -4460,6 +4536,7 @@ export function createConnectionsService(deps: {
           input.agentId,
           access,
           deps.ownerId,
+          readToolsOf(conn, template),
         ))
       )
         throw notGranted();
@@ -4832,6 +4909,180 @@ export function createConnectionsService(deps: {
       await reconcileManagedProvider(provider);
   }
 
+  async function toolRuleTargets(agentId: string): Promise<ToolRuleTarget[]> {
+    const [granted, origins] = await Promise.all([
+      deps.repo.listGrantedConnections(agentId),
+      deps.repo.listToolRuleOrigins(agentId),
+    ]);
+    return granted.flatMap(({ connection }) => {
+      const server = mcpServerOf(connection);
+      if (!server) return [];
+      const tools = connection.toolAccess?.tools ?? null;
+      const ofConnection = toolOperationsOf(
+        deps.templates.get(connection.templateId),
+      );
+      const operations = Object.fromEntries(
+        (tools ?? []).flatMap((tool) => {
+          const ops = ofConnection.operationsOfTool(tool.name);
+          return ops.length > 0 ? [[tool.name, ops] as const] : [];
+        }),
+      );
+      return [
+        {
+          connection: connection.id,
+          name: connection.name,
+          host: server.host,
+          tools: tools
+            ? tools.map(({ name, readOnly }) => ({ name, readOnly }))
+            : null,
+          operations,
+          rules: origins.flatMap((row) =>
+            row.connectionId === connection.id && row.rule && "tool" in row.rule
+              ? [
+                  {
+                    tool: row.rule.tool,
+                    operation:
+                      "operation" in row.rule ? row.rule.operation : null,
+                    mode: row.mode,
+                    origin: row.origin,
+                    reason: row.reason,
+                  },
+                ]
+              : [],
+          ),
+        },
+      ];
+    });
+  }
+
+  async function setDescriptionToolRules(input: {
+    agentId: string;
+    connectionId: string;
+    rules: readonly DescriptionToolRule[];
+  }): Promise<DescriptionRulesWrite> {
+    const conn = await deps.repo.get(input.connectionId, deps.ownerId);
+    if (!conn)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "connection not found",
+      });
+    if (!mcpServerOf(conn))
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `The connection "${conn.name}" has no MCP server whose requests the platform reads, so it has no tool rules to set.`,
+      });
+    if (input.rules.length > MAX_TOOL_ACCESS_OVERRIDES)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `A description can set at most ${MAX_TOOL_ACCESS_OVERRIDES} tool rules of one Connection.`,
+      });
+    const template = deps.templates.get(conn.templateId);
+    const operations = toolOperationsOf(template);
+    const seen = new Set<string>();
+    for (const rule of input.rules) {
+      if (rule.tool.length === 0 || rule.tool.length > MAX_TOOL_NAME_LENGTH)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `A tool name in the tool rules must have 1 to ${MAX_TOOL_NAME_LENGTH} characters.`,
+        });
+      if (
+        rule.reason.trim().length === 0 ||
+        rule.reason.length > MAX_DESCRIPTION_REASON_LENGTH
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The reason of the rule of "${rule.tool}" must have 1 to ${MAX_DESCRIPTION_REASON_LENGTH} characters.`,
+        });
+      const known = operations.operationsOfTool(rule.tool);
+      if (rule.operation !== null && !known.includes(rule.operation))
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            known.length === 0
+              ? `The tool "${rule.tool}" has no operations to set a rule for.`
+              : `The tool "${rule.tool}" has no operation "${rule.operation.slice(0, MAX_TOOL_NAME_LENGTH)}"; its operations are ${known.join(", ")}.`,
+        });
+      const scope = `${rule.tool}\n${rule.operation ?? ""}`;
+      if (seen.has(scope))
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The tool rules name ${rule.operation === null ? `the tool "${rule.tool}"` : `the ${rule.operation} operation of the tool "${rule.tool}"`} twice.`,
+        });
+      seen.add(scope);
+    }
+    const notGranted = () =>
+      new TRPCError({
+        code: "NOT_FOUND",
+        message: "connection is not granted to this agent",
+      });
+    const held = (await deps.repo.listAgentGrants(input.agentId)).find(
+      (g) => g.connectionId === conn.id,
+    );
+    if (!held) throw notGranted();
+    const before = grantAccessOf(
+      { connection: conn, toolAccess: held.toolAccess, channels: null },
+      template,
+    );
+    if (input.rules.some((rule) => rule.mode !== "allow"))
+      await restampBeforeLimiting(conn.id);
+    const answeredBefore = (
+      await deps.repo.listToolAnswers(input.agentId)
+    ).filter((answer) => answer.connectionId === conn.id);
+    const written = await deps.repo.writeDescriptionToolRules(
+      conn.id,
+      input.agentId,
+      input.rules,
+      {
+        actor: DESCRIPTION_RULES_ACTOR,
+        baseline: before,
+        baselineBy: deps.ownerId,
+      },
+    );
+    if (!written) throw notGranted();
+    const answeredAfter = new Set(
+      (await deps.repo.listToolAnswers(input.agentId)).map(
+        (answer) => answer.ruleId,
+      ),
+    );
+    for (const cleared of answeredBefore) {
+      if (answeredAfter.has(cleared.ruleId)) continue;
+      securityLog("info", "connection.tool_answer_reset", {
+        category: "authz-list",
+        actor: DESCRIPTION_RULES_ACTOR,
+        actorKind: "system",
+        agentId: input.agentId,
+        target: conn.id,
+        result: "success",
+        reason: "description-changed",
+        detail: loggedAnswer(cleared),
+      });
+    }
+    const after =
+      (await deps.repo.listAgentGrants(input.agentId)).find(
+        (g) => g.connectionId === conn.id,
+      )?.toolAccess ?? before;
+    securityLog("info", "connection.grant_access_update", {
+      category: "authz-list",
+      actor: DESCRIPTION_RULES_ACTOR,
+      actorKind: "system",
+      agentId: input.agentId,
+      target: conn.id,
+      result: "success",
+      reason: "from-description",
+      detail: {
+        templateId: conn.templateId,
+        from: loggedAccess(before),
+        to: loggedAccess(after),
+        written: written.written,
+        reworded: written.reworded,
+        unchanged: written.unchanged,
+        removed: written.removed,
+        skipped: written.skipped.length,
+      },
+    });
+    return written;
+  }
+
   const refuseUserManaged = (templateId: string) =>
     new TRPCError({
       code: "FORBIDDEN",
@@ -4841,6 +5092,8 @@ export function createConnectionsService(deps: {
 
   return {
     ...service,
+    toolRuleTargets,
+    setDescriptionToolRules,
     async listAndReconcileConnections() {
       try {
         for (const provider of managedProviders) {

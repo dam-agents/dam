@@ -21,17 +21,19 @@ interface Props {
   onChange: (operation: string, rule: ToolRule) => void;
   onReset: (operation: string) => void;
   answerOf?: (operation: string) => ReactNode;
+  originOf?: (operation: string) => ReactNode;
   companyOf?: (operation: string) => readonly ShownCompanyRule[];
   toolOwnRule?: boolean;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the operations of one tool that does several things through its arguments, under that tool's row in the tool access dialog, such as close, reopen, assign, label, edit and create for `issue_write`. Each has the same mode control as a tool; an operation without its own rule follows its tool's rule, and one with its own rule is an exception with a reset, and, for an Ask once rule, its remembered answer with Ask again. An operation a policy rule covers, where the rule matters (see `rulesThatMatter`; an operation without its own rule follows its tool's, which is the tool's own rule where it has one), captions its own control "Your rule", named "Your rule for <tool> <operation>", and shows under it the company rule, read-only, and what is in effect, the two taken together. The list also opens at once where a company rule covers an operation. The list opens at once where an operation already has its own rule, so no exception is hidden.
+// UNIT_BOUNDARY_DESCRIPTION: the operations of one tool that does several things through its arguments, under that tool's row in the tool access dialog, such as close, reopen, assign, label, edit and create for `issue_write`. Each has the same mode control as a tool; an operation without its own rule follows its tool's rule, and one with its own rule is an exception with a reset, and, for an Ask once rule, its remembered answer with Ask again. An operation whose rule the grant stores says where it came from. An operation a policy rule covers, where the rule matters (see `rulesThatMatter`; an operation without its own rule follows its tool's, which is the tool's own rule where it has one), captions its own control "Your rule", named "Your rule for <tool> <operation>", and shows under it the company rule, read-only, and what is in effect, the two taken together. The list also opens at once where a company rule covers an operation. The list opens at once where an operation already has its own rule, so no exception is hidden.
 export function ToolOperationRows({
   tool,
   operations,
   onChange,
   onReset,
   answerOf = () => null,
+  originOf = () => null,
   companyOf = () => [],
   toolOwnRule = false,
 }: Props) {
@@ -115,6 +117,9 @@ export function ToolOperationRows({
                       testId={`tool-operation-${tool}-${name}`}
                     />
                   </div>
+                )}
+                {originOf(name) && (
+                  <div className="basis-full">{originOf(name)}</div>
                 )}
                 {exception && answerOf(name) && (
                   <div className="basis-full">{answerOf(name)}</div>

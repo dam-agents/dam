@@ -63,6 +63,7 @@ function world() {
     token: TOKEN,
     toolRules: {
       targets: () => Promise.reject(new Error("not in this test")),
+      write: () => Promise.reject(new Error("not in this test")),
     },
     companyPolicy: {
       read: () => Promise.reject(new Error("not in this test")),

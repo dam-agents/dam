@@ -161,6 +161,17 @@ export const grantToolAnswer = z.object({
 });
 export type GrantToolAnswer = z.infer<typeof grantToolAnswer>;
 
+// UNIT_BOUNDARY_DESCRIPTION: where one rule of a grant's tool access came from: `description`, filled in from the Agent's description, with the description's own words as `reason`; `user`, set by a person (their subject, and their email where the directory has one), or `migrated`, copied from the tool access of the release before. A rule someone changes becomes theirs; the description never overrides it.
+export const grantToolOrigin = z.object({
+  rule: toolAnswerRule,
+  origin: z.enum(["description", "user", "migrated"]),
+  reason: z.string().optional(),
+  setBy: z.string(),
+  setByEmail: z.string().optional(),
+  setAt: z.string(),
+});
+export type GrantToolOrigin = z.infer<typeof grantToolOrigin>;
+
 // UNIT_BOUNDARY_DESCRIPTION: the tool access of one Agent on one MCP Connection, kept on the grant. `read` is the rule of the read tools and `write` the rule of every other tool, a tool the stored list does not name included. `overrides` names the tools with a rule of their own, also one equal to their group's. `operations` names, for a tool that does several things through its arguments, the operations with a rule of their own, also one equal to their tool's; an operation it leaves out follows its tool's rule. Absent is no rule for any operation.
 export const grantToolAccess = z.object({
   read: toolRule,
@@ -415,6 +426,8 @@ export const agentConnections = z.object({
       channels: z.array(z.string()).optional(),
       /* UNIT_BOUNDARY_DESCRIPTION: the remembered answers of the grant's Ask once rules. Absent where the grant has no tool access. */
       toolAnswers: z.array(grantToolAnswer).optional(),
+      /* UNIT_BOUNDARY_DESCRIPTION: where each rule the grant stores came from. Absent where the grant has no tool access. */
+      toolOrigins: z.array(grantToolOrigin).optional(),
       scope: grantScope.optional(),
       /* UNIT_BOUNDARY_DESCRIPTION: GitHub refused to renew the token this grant names for its scope, so the Agent's access through it has run out or soon will; the owner changes the scope or repairs the account. Absent while the token renews. */
       tokenRefused: z.literal(true).optional(),

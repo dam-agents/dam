@@ -3,6 +3,7 @@ import type {
   AgentConnections,
   GrantToolAccess,
   GrantToolAnswer,
+  GrantToolOrigin,
 } from "api-server-api";
 import { useCallback, useMemo } from "react";
 
@@ -14,6 +15,7 @@ export interface ConnectionHolder {
   name: string;
   toolAccess?: GrantToolAccess;
   toolAnswers?: GrantToolAnswer[];
+  toolOrigins?: GrantToolOrigin[];
 }
 
 export type ConnectionHolders = ReadonlyMap<
@@ -37,8 +39,12 @@ export function useConnectionHolders(): ConnectionHolders | null {
       if (!agents || !grants.every((grant) => grant.isSuccess)) return null;
       const holders = new Map<string, ConnectionHolder[]>();
       agents.forEach((agent, i) => {
-        for (const { connectionId, toolAccess, toolAnswers } of grants[i]?.data
-          ?.connections ?? []) {
+        for (const {
+          connectionId,
+          toolAccess,
+          toolAnswers,
+          toolOrigins,
+        } of grants[i]?.data?.connections ?? []) {
           holders.set(connectionId, [
             ...(holders.get(connectionId) ?? []),
             {
@@ -46,6 +52,7 @@ export function useConnectionHolders(): ConnectionHolders | null {
               name: agent.name,
               ...(toolAccess && { toolAccess }),
               ...(toolAnswers && { toolAnswers }),
+              ...(toolOrigins && { toolOrigins }),
             },
           ]);
         }

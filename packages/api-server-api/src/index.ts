@@ -786,6 +786,7 @@ export type {
   ToolRule,
   GrantToolAccess,
   GrantToolAnswer,
+  GrantToolOrigin,
   ToolAnswerRule,
   GrantScope,
   DerivedCredential,

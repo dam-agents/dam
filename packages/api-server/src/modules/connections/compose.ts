@@ -1,4 +1,5 @@
 import type { GrantCheck } from "./domain/grant-escalation.js";
+import { TRPCError } from "@trpc/server";
 import type { Db } from "db";
 import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
@@ -54,9 +55,7 @@ import {
 } from "./domain/connection-template.js";
 import {
   heldToolAccess,
-  mcpServerOf,
   toolAccessFor,
-  toolOperationsOf,
   type LimitingConnection,
   type McpToolLister,
   type ToolAccessLimit,
@@ -70,8 +69,12 @@ import { Subject } from "rxjs";
 import {
   createConnectionsService,
   REMOVED_PROVIDER_TEMPLATE_IDS,
+  type DescriptionToolRules,
   type ManagedProviderConnections,
+  type ToolRuleTarget,
 } from "./services/connections-service.js";
+import type { DescriptionRulesWrite } from "./infrastructure/connections-repository.js";
+import type { DescriptionToolRule } from "./infrastructure/tool-rule-rows.js";
 import {
   createProviderModelCatalog,
   type ProviderModelCatalog,
@@ -349,41 +352,6 @@ export function createProviderEgressScopes(db: Db): {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: one MCP Connection an Agent holds, as Sentry reads it to check the rules it splits from a policy: its MCP host, and the operations of each of its tools that has them. */
-export interface ToolRuleTarget {
-  readonly host: string;
-  readonly operations: Readonly<Record<string, readonly string[]>>;
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: the MCP Connections an Agent holds whose requests the gateway reads, the only ones a tool rule decides, as the Sentry API reads them; null for an Agent the install does not hold. */
-export function sentryToolTargetsOf(deps: {
-  db: Db;
-  templates: Pick<ConnectionTemplateRegistry, "get">;
-  agentExists(agentId: string): Promise<boolean>;
-}): { targets(agentId: string): Promise<ToolRuleTarget[] | null> } {
-  const repo = createConnectionsRepository(deps.db);
-  return {
-    async targets(agentId) {
-      if (!(await deps.agentExists(agentId))) return null;
-      const granted = await repo.listGrantedConnections(agentId);
-      return granted.flatMap(({ connection }) => {
-        const server = mcpServerOf(connection);
-        if (!server) return [];
-        const ofConnection = toolOperationsOf(
-          deps.templates.get(connection.templateId),
-        );
-        const operations = Object.fromEntries(
-          (connection.toolAccess?.tools ?? []).flatMap((tool) => {
-            const ops = ofConnection.operationsOfTool(tool.name);
-            return ops.length > 0 ? [[tool.name, ops] as const] : [];
-          }),
-        );
-        return [{ host: server.host, operations }];
-      });
-    },
-  };
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. For an Agent with Sentry on every grant limits, since the company security policy's rules may decide any of its calls. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say. `sentry` says the Agent has Sentry on, so the gate checks a request on every host it names.
 export function createToolAccessConnections(
   db: Db,
@@ -450,6 +418,7 @@ function notifyingToolAccessChanges(
     ...repo,
     setToolMode: after(repo.setToolMode),
     setGrantToolAccess: after(repo.setGrantToolAccess),
+    writeDescriptionToolRules: after(repo.writeDescriptionToolRules),
     resetToolAnswer: after(repo.resetToolAnswer),
     grant: after(repo.grant),
     grantSet: after(repo.grantSet),
@@ -512,6 +481,51 @@ export function createConnectionNames(db: Db): {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the tool rules Sentry's onboarding reads and writes for an Agent with Sentry on, each through the connections service of the owner who may set them: the Agent's owner reads, and a grant's rules are written as the Connection's owner, the one who sets them in the app. An Agent the install does not hold reads as null; a write for an Agent with Sentry off, or one the install does not hold, is refused, so no owner gets rules from the description without turning Sentry on. */
+export function sentryToolRulesOf(deps: {
+  agentOf(agentId: string): Promise<{ owner: string; sentry: boolean } | null>;
+  connectionOwnerOf(connectionId: string): Promise<string | null>;
+  serviceFor(ownerId: string): DescriptionToolRules;
+}): {
+  targets(agentId: string): Promise<ToolRuleTarget[] | null>;
+  write(
+    agentId: string,
+    connectionId: string,
+    rules: readonly DescriptionToolRule[],
+  ): Promise<DescriptionRulesWrite>;
+} {
+  return {
+    async targets(agentId) {
+      const agent = await deps.agentOf(agentId);
+      if (!agent) return null;
+      return deps.serviceFor(agent.owner).toolRuleTargets(agentId);
+    },
+    async write(agentId, connectionId, rules) {
+      const agent = await deps.agentOf(agentId);
+      if (!agent)
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "no such agent on this install",
+        });
+      if (!agent.sentry)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "Sentry is off for this agent, so its tool rules are not filled in from its description",
+        });
+      const owner = await deps.connectionOwnerOf(connectionId);
+      if (owner === null)
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "connection not found",
+        });
+      return deps
+        .serviceFor(owner)
+        .setDescriptionToolRules({ agentId, connectionId, rules });
+    },
+  };
+}
+
 export function composeConnectionsForOwner(opts: {
   ownerId: string;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they give any Agent a Slack Connection, so no key gives the Slack Account again without the channel limit its owner set. */
@@ -544,7 +558,7 @@ export function composeConnectionsForOwner(opts: {
   sentryOn?: (agentId: string) => Promise<boolean>;
   toolAccessChanged: () => void;
   resolveUserEmail?: (sub: string) => Promise<string | null>;
-}): ConnectionsService & ManagedProviderConnections {
+}): ConnectionsService & ManagedProviderConnections & DescriptionToolRules {
   const repo = notifyingToolAccessChanges(
     createConnectionsRepository(opts.db),
     opts.toolAccessChanged,

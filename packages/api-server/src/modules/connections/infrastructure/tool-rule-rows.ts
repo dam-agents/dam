@@ -4,10 +4,25 @@ import type {
   ToolMode,
   ToolRule,
 } from "api-server-api";
-import { accessOfMode, operationRulesOf } from "../domain/tool-access.js";
-import type { ToolRuleMode } from "../domain/tool-access-data.js";
+import {
+  accessOfMode,
+  operationRulesOf,
+  ruleOfTool,
+} from "../domain/tool-access.js";
+import type {
+  ToolRuleMode,
+  ToolRuleOrigin,
+} from "../domain/tool-access-data.js";
 
-export type { ToolRuleMode };
+export type { ToolRuleMode, ToolRuleOrigin };
+
+/* UNIT_BOUNDARY_DESCRIPTION: one rule of a grant that the Agent's description decides: one tool, or one operation of a tool, its mode, and the description's own words that decide it. */
+export interface DescriptionToolRule {
+  readonly tool: string;
+  readonly operation: string | null;
+  readonly mode: ToolRuleMode;
+  readonly reason: string;
+}
 
 /* UNIT_BOUNDARY_DESCRIPTION: one row of `tool_rules` as the repository reads and writes it: the group of tools it names (`read`, or `other` for every other tool), or the one tool, and later one operation of that tool. */
 export interface ToolRuleRow {
@@ -128,10 +143,11 @@ function sameScope(a: ToolRuleRow, b: ToolRuleRow): boolean {
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows become the rows of a new tool access: a stored row whose scope and mode the new access keeps stays as it is, with its remembered answer; every other stored row is deleted, which drops its answer, and every wanted row no stored row keeps is inserted. So a save changes only the rules it changes, and a rule whose mode changes is never decided by an answer given under the old mode. */
+/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows become the rows of a new tool access: a stored row whose scope and mode the new access keeps stays as it is, with its remembered answer and its origin; so does a stored row the new access leaves out that `stays` keeps, one that still decides the same. Every other stored row is deleted, which drops its answer, and every wanted row no stored row keeps is inserted. So a save changes only the rules it changes, and a rule whose mode changes is never decided by an answer given under the old mode. */
 export function rewriteOfRows<R extends ToolRuleRow & { readonly id: string }>(
   stored: readonly R[],
   wanted: readonly ToolRuleRow[],
+  stays: (row: R) => boolean = () => false,
 ): {
   readonly deleted: readonly R[];
   readonly inserted: readonly ToolRuleRow[];
@@ -144,9 +160,95 @@ export function rewriteOfRows<R extends ToolRuleRow & { readonly id: string }>(
       return old ? [old.id] : [];
     }),
   );
+  const named = (old: R) => wanted.some((row) => sameScope(old, row));
   return {
-    deleted: stored.filter((old) => !keptIds.has(old.id)),
+    deleted: stored.filter(
+      (old) => !keptIds.has(old.id) && (named(old) || !stays(old)),
+    ),
     inserted: wanted.filter((row) => !kept(row)),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the mode a tool access gives the scope of one row of one tool or one operation, read from the access as the policy reads it: an operation follows its own rule, else its tool's; a tool its own rule, else its group's. Null for a group row, which an access always names. */
+export function effectiveModeOf(
+  access: GrantToolAccess,
+  readTools: readonly string[],
+  row: ToolRuleRow,
+): ToolRuleMode | null {
+  if (row.tool === null) return null;
+  const own =
+    row.operation !== null && access.operations
+      ? access.operations[row.tool]?.[row.operation]
+      : undefined;
+  return MODE_OF_RULE[own ?? ruleOfTool(access, readTools, row.tool)];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
+export function descriptionRewriteOf<
+  R extends ToolRuleRow & {
+    readonly id: string;
+    readonly origin: ToolRuleOrigin;
+    readonly reason: string | null;
+  },
+>(
+  stored: readonly R[],
+  rules: readonly DescriptionToolRule[],
+): {
+  readonly deleted: readonly R[];
+  readonly reworded: readonly { readonly row: R; readonly reason: string }[];
+  readonly unchanged: number;
+  readonly inserted: readonly (ToolRuleRow & { readonly reason: string })[];
+  readonly skipped: readonly {
+    readonly tool: string;
+    readonly operation: string | null;
+    readonly origin: ToolRuleOrigin;
+  }[];
+} {
+  const scoped = rules.map(
+    (rule): ToolRuleRow & { readonly reason: string } => ({
+      toolGroup: null,
+      tool: rule.tool,
+      operation: rule.operation,
+      mode: rule.mode,
+      reason: rule.reason,
+    }),
+  );
+  const skipped: {
+    tool: string;
+    operation: string | null;
+    origin: ToolRuleOrigin;
+  }[] = [];
+  const wanted = scoped.filter((row) => {
+    const owned = stored.find(
+      (old) => old.origin !== "description" && sameScope(old, row),
+    );
+    if (owned)
+      skipped.push({
+        tool: row.tool!,
+        operation: row.operation,
+        origin: owned.origin,
+      });
+    return !owned;
+  });
+  const described = stored.filter((old) => old.origin === "description");
+  const kept = (row: ToolRuleRow) =>
+    described.find((old) => sameScope(old, row) && old.mode === row.mode);
+  const reworded: { row: R; reason: string }[] = [];
+  let unchanged = 0;
+  const keptIds = new Set<string>();
+  for (const row of wanted) {
+    const old = kept(row);
+    if (!old) continue;
+    keptIds.add(old.id);
+    if (old.reason === row.reason) unchanged += 1;
+    else reworded.push({ row: old, reason: row.reason });
+  }
+  return {
+    deleted: described.filter((old) => !keptIds.has(old.id)),
+    reworded,
+    unchanged,
+    inserted: wanted.filter((row) => !kept(row)),
+    skipped,
   };
 }
 

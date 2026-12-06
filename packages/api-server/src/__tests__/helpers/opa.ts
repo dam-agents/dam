@@ -114,9 +114,18 @@ export interface TestToolAnswer {
   readonly answeredAt?: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a grant as the tests hold it, with the remembered answers of its Ask once rules. */
+/* UNIT_BOUNDARY_DESCRIPTION: where one rule of a grant came from, as the tests hold it: a rule no origin names is set by `user-1`. */
+export interface TestToolOrigin {
+  readonly rule: ToolAnswerRule;
+  readonly origin: "description" | "user" | "migrated";
+  readonly reason?: string;
+  readonly updatedBy?: string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a grant as the tests hold it, with the remembered answers of its Ask once rules and where its rules came from. */
 export interface AnsweredGrant extends GrantedConnection {
   readonly answers?: readonly TestToolAnswer[];
+  readonly origins?: readonly TestToolOrigin[];
 }
 
 const TEST_ANSWERED_AT = "2026-12-06T10:00:00.000Z";
@@ -167,17 +176,24 @@ export function toolAccessDataOfGrants(
     agentId: string,
     access: GrantToolAccess | null,
     answers: readonly TestToolAnswer[],
+    origins: readonly TestToolOrigin[],
   ): ScopedToolRule[] =>
     (access ? rowsOfAccess(access) : []).map((row) => {
       const rule = answerRuleOf(row);
       const answer = rule
         ? answers.find((a) => sameAnswerRule(a.rule, rule))
         : undefined;
+      const origin = rule
+        ? origins.find((o) => sameAnswerRule(o.rule, rule))
+        : undefined;
       return {
         ...row,
         id: rowIdOf(agentId, connectionId, row),
         connectionId,
         agentId,
+        origin: origin?.origin ?? "user",
+        reason: origin?.reason ?? null,
+        updatedBy: origin?.updatedBy ?? "user-1",
         answer: answer
           ? {
               verdict: answer.verdict,
@@ -196,6 +212,9 @@ export function toolAccessDataOfGrants(
             id: rowIdOf(null, connection.id, row),
             connectionId: connection.id,
             agentId: null,
+            origin: "user" as const,
+            reason: null,
+            updatedBy: connection.ownerId,
             answer: null,
           }))
         : [];
@@ -207,6 +226,7 @@ export function toolAccessDataOfGrants(
           agentId,
           grant.toolAccess,
           grant.answers ?? [],
+          grant.origins ?? [],
         ),
       ),
     ),

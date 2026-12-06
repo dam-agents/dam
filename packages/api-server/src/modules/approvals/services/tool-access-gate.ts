@@ -100,7 +100,14 @@ export interface CompanyRuleRefusal {
   readonly roles: readonly string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the policy's answer to one tool call. Decided: the verdict, its reason, the Connections whose rules gave it (the deciding one first), the operation of the call that decided it, when a rule of one operation did, the Ask once rules without an answer that it read (by id), whose answer is remembered when the call asks, the remembered answer the deciding rule followed, if any, the restrict of the company security policy or of the Agent's own policy that refused it, if one did, and the data version it was made from. Undecided: the policy could not be reached, answered something that is not a decision, or decided from data older than the last change, so the call is refused. */
+/* UNIT_BOUNDARY_DESCRIPTION: where the rule that decided a tool call came from: the Agent's description, with its words, or a person's setting (also one copied from the release before), with who set it. */
+export interface ToolRuleSource {
+  readonly origin: "description" | "user" | "migrated";
+  readonly reason: string | null;
+  readonly by: string | null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the policy's answer to one tool call. Decided: the verdict, its reason, the Connections whose rules gave it (the deciding one first), the operation of the call that decided it, when a rule of one operation did, the Ask once rules without an answer that it read (by id), whose answer is remembered when the call asks, the remembered answer the deciding rule followed, if any, where the deciding rule of a grant came from, the restrict of the company security policy or of the Agent's own policy that refused it, if one did, and the data version it was made from. Undecided: the policy could not be reached, answered something that is not a decision, or decided from data older than the last change, so the call is refused. */
 export type ToolAccessDecision =
   | {
       readonly kind: "decided";
@@ -110,6 +117,7 @@ export type ToolAccessDecision =
       readonly operation?: string;
       readonly remember: readonly string[];
       readonly answer?: RememberedToolAnswer;
+      readonly setFrom?: ToolRuleSource;
       readonly company?: CompanyRuleRefusal;
       readonly agentPolicy?: CompanyRuleRefusal;
       readonly version: number;
@@ -220,6 +228,7 @@ interface DecidedRule {
   readonly operation?: string;
   readonly remember: readonly string[];
   readonly answer?: RememberedToolAnswer;
+  readonly setFrom?: ToolRuleSource;
   readonly company?: CompanyRuleRefusal;
   readonly agentPolicy?: CompanyRuleRefusal;
 }
@@ -258,6 +267,7 @@ function ruleOfDecision(
     ...(decision.answer ? { answer: decision.answer } : {}),
     ...(decision.company ? { company: decision.company } : {}),
     ...(decision.agentPolicy ? { agentPolicy: decision.agentPolicy } : {}),
+    ...(decision.setFrom ? { setFrom: decision.setFrom } : {}),
   };
 }
 
@@ -701,6 +711,7 @@ export function createToolAccessGate(deps: {
             ...(tools.length === 1 && firstBlocked.answer
               ? { deniedBefore: firstBlocked.answer }
               : {}),
+            ...(firstBlocked.setFrom ? { setFrom: firstBlocked.setFrom } : {}),
             ...(firstBlocked.company ? { company: firstBlocked.company } : {}),
             ...(firstBlocked.agentPolicy
               ? { agentPolicy: firstBlocked.agentPolicy }

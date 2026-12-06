@@ -1190,3 +1190,38 @@ test_a_rule_with_no_kind_restricts if {
 	d.verdict == "deny"
 	d.rules[0].source == "company"
 }
+
+# A rule from the Agent's description names it as the rule's source, with the
+# description's own words; a rule a person set names who set it. A person's
+# rule of the same scope is never stored beside a description's, so the
+# policy decides from the one row there is.
+described_row(tool, operation, mode, reason) := object.union(row(null, tool, operation, mode), {
+	"origin": "description",
+	"reason": reason,
+	"updated_by": "sentry",
+})
+
+test_a_rule_from_the_description_quotes_it if {
+	rules := array.concat(grant_rows("allow", "allow"), [described_row("w_tool", "close", "block", "Never closes issues.")])
+	d := decided(one_connection(null, [], rules), ops_call("w_tool", ["close"]))
+	d.verdict == "deny"
+	d.rules[0].set_from == {"origin": "description", "reason": "Never closes issues.", "by": "sentry"}
+	d.reason == "the operation \"close\" of the tool \"w_tool\" is blocked by the Agent's rule for this operation, from the Agent's description: \"Never closes issues.\""
+}
+
+test_a_rule_a_person_set_names_who_set_it if {
+	rules := array.concat(grant_rows("allow", "allow"), [object.union(row(null, "w_tool", null, "block"), {"origin": "user", "reason": null, "updated_by": "ann"})])
+	d := decided(one_connection(null, [], rules), call("w_tool"))
+	d.verdict == "deny"
+	d.rules[0].set_from == {"origin": "user", "reason": null, "by": "ann"}
+	d.reason == "the tool \"w_tool\" is blocked by the Agent's rule for this tool"
+}
+
+test_the_source_is_the_row_that_gave_the_verdict if {
+	rules := array.concat(grant_rows("allow", "allow"), [
+		described_row("w_tool", "label", "allow", "Labels issues."),
+		described_row("w_tool", "close", "block", "Never closes issues."),
+	])
+	d := decided(one_connection(null, [], rules), ops_call("w_tool", ["label", "close"]))
+	d.rules[0].set_from.reason == "Never closes issues."
+}

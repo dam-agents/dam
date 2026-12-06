@@ -1,0 +1,381 @@
+// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access; a grant that followed its Connection's mode first keeps that mode for every other tool. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Connection, GrantToolAccess } from "api-server-api";
+import * as securityLogModule from "../../core/security-log.js";
+import { createSentryApi } from "../../apps/sentry-api/app.js";
+import { sentryToolRulesOf } from "../../modules/connections/compose.js";
+import { buildCatalog } from "../../modules/connections/domain/catalog.js";
+import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
+import {
+  fakeMcpToolLister,
+  serviceHarness,
+} from "../helpers/connections-service.js";
+
+const templates = createConnectionTemplateRegistry(buildCatalog({}));
+
+const TOKEN = "sentry-service-token-of-the-install";
+
+const TOOLS = [
+  { name: "issue_read", readOnly: true },
+  { name: "issue_write", readOnly: false },
+  { name: "add_issue_comment", readOnly: false },
+];
+
+const ANSWERED_AT = new Date("2026-12-06T10:00:00Z");
+
+const DESCRIBED = [
+  {
+    tool: "issue_read",
+    operation: null,
+    mode: "allow",
+    reason: "Reads and triages the issues of the repository.",
+  },
+  {
+    tool: "add_issue_comment",
+    operation: null,
+    mode: "block",
+    reason: "Never comments on issues.",
+  },
+  {
+    tool: "issue_write",
+    operation: "label",
+    mode: "allow",
+    reason: "Labels issues by their area.",
+  },
+  {
+    tool: "issue_write",
+    operation: "close",
+    mode: "block",
+    reason: "Never closes issues.",
+  },
+] as const;
+
+async function world(opts: { sentry?: boolean } = {}) {
+  const h = serviceHarness({
+    templates,
+    brandName: "Platform",
+    mcpToolLister: fakeMcpToolLister({ ok: true, tools: TOOLS }),
+  });
+  const id = await h.svc.createFromTemplate({
+    templateId: "custom-mcp-none",
+    authKind: "none",
+    name: "github",
+    url: "https://mcp.example.com/mcp",
+    headerName: "X-Api-Key",
+    value: "github-key",
+  });
+  await h.svc.setAgentConnections("agent-1", [id]);
+  const connection: Connection = h.rows.get(id)!;
+  const app = createSentryApi({
+    token: TOKEN,
+    toolRules: sentryToolRulesOf({
+      agentOf: async (agentId) =>
+        agentId === "agent-1"
+          ? { owner: "owner", sentry: opts.sentry ?? true }
+          : null,
+      connectionOwnerOf: async (connectionId) =>
+        h.rows.get(connectionId)?.ownerId ?? null,
+      serviceFor: () => h.svc,
+    }),
+    companyPolicy: {
+      read: () => Promise.reject(new Error("not in this test")),
+      write: () => Promise.reject(new Error("not in this test")),
+    },
+    agentPolicy: {
+      read: () => Promise.reject(new Error("not in this test")),
+      write: () => Promise.reject(new Error("not in this test")),
+    },
+  });
+  const path = `/internal/sentry/agents/agent-1/connections/${id}/tool-rules`;
+  const put = (body: unknown, token: string | null = TOKEN) =>
+    app.request(path, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        ...(token !== null ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  const get = (token: string | null = TOKEN) =>
+    app.request("/internal/sentry/agents/agent-1/tool-rules", {
+      headers: token !== null ? { authorization: `Bearer ${token}` } : {},
+    });
+  const grant = async () => {
+    const listed = await h.svc.getAgentConnections("agent-1");
+    return listed.connections.find((c) => c.connectionId === id)!;
+  };
+  const remember = (rule: { tool: string; operation?: string }) =>
+    h.grantAnswers.set(`${id}|agent-1`, [
+      ...(h.grantAnswers.get(`${id}|agent-1`) ?? []),
+      {
+        ruleId: `answer-${rule.tool}-${rule.operation ?? ""}`,
+        connectionId: id,
+        agentId: "agent-1",
+        rule,
+        verdict: "allow",
+        answeredBy: "editor-1",
+        answeredAt: ANSWERED_AT,
+      },
+    ]);
+  return { h, id, connection, app, put, get, grant, remember };
+}
+
+describe("the Sentry API's tool rules", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // TEST_SCENARIO: a request with no bearer, or with another token, is refused with 401 before anything is read or written, for both the read and the write.
+  it("refuses a request without the service token", async () => {
+    const w = await world();
+    for (const token of [null, "someone-elses-token-of-16"]) {
+      expect((await w.put({ rules: DESCRIBED }, token)).status).toBe(401);
+      expect((await w.get(token)).status).toBe(401);
+    }
+    expect(
+      (await w.grant()).toolOrigins?.some((o) => o.origin === "description"),
+    ).toBe(false);
+  });
+
+  // TEST_SCENARIO: the onboarding writes four rules on a grant that followed its Connection's mode. They land as rules from the description, with its words, beside the tool access; the grant keeps the mode's rule for every other tool, set by the owner; the API's read shows the rules with their origin; and the security log names the write.
+  it("writes rules from the description", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const w = await world();
+    const before = (await w.grant()).toolAccess!;
+    const res = await w.put({ rules: DESCRIBED });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      written: 4,
+      unchanged: 0,
+      removed: 0,
+      skipped: [],
+    });
+
+    const grant = await w.grant();
+    expect(grant.toolAccess).toMatchObject({
+      read: before.read,
+      write: before.write,
+      overrides: { issue_read: "allow", add_issue_comment: "block" },
+      operations: { issue_write: { label: "allow", close: "block" } },
+    });
+    expect(grant.toolOrigins).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: { tool: "issue_write", operation: "close" },
+          origin: "description",
+          reason: "Never closes issues.",
+        }),
+        expect.objectContaining({
+          rule: { group: "write" },
+          origin: "user",
+          setBy: "owner",
+        }),
+      ]),
+    );
+
+    const read = await (await w.get()).json();
+    expect(read.connections).toEqual([
+      expect.objectContaining({
+        connection: w.id,
+        name: "github",
+        host: "mcp.example.com",
+        operations: {
+          issue_write: ["close", "reopen", "assign", "label", "edit", "create"],
+        },
+        rules: expect.arrayContaining([
+          {
+            tool: "add_issue_comment",
+            operation: null,
+            mode: "block",
+            origin: "description",
+            reason: "Never comments on issues.",
+          },
+        ]),
+      }),
+    ]);
+    expect(log).toHaveBeenCalledWith(
+      "info",
+      "connection.grant_access_update",
+      expect.objectContaining({
+        actorKind: "system",
+        agentId: "agent-1",
+        target: w.id,
+        reason: "from-description",
+      }),
+    );
+  });
+
+  // TEST_SCENARIO: the owner set add_issue_comment to Ask once, and someone answered it. The description's block of the same tool is skipped: the rule stays the owner's, with its answer, and the API says which rule it skipped.
+  it("leaves a rule a person set, and its answer, alone", async () => {
+    const w = await world();
+    const owners: GrantToolAccess = {
+      read: "allow",
+      write: "ask",
+      overrides: { add_issue_comment: "ask_once" },
+    };
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: owners,
+    });
+    w.remember({ tool: "add_issue_comment" });
+
+    const res = await w.put({ rules: DESCRIBED });
+    expect(await res.json()).toMatchObject({
+      written: 3,
+      skipped: [{ tool: "add_issue_comment", operation: null, origin: "user" }],
+    });
+    const grant = await w.grant();
+    expect(grant.toolAccess?.overrides.add_issue_comment).toBe("ask_once");
+    expect(grant.toolAnswers).toEqual([
+      expect.objectContaining({ rule: { tool: "add_issue_comment" } }),
+    ]);
+    expect(
+      grant.toolOrigins?.find(
+        (o) => "tool" in o.rule && o.rule.tool === "add_issue_comment",
+      ),
+    ).toMatchObject({ origin: "user", setBy: "owner" });
+  });
+
+  // TEST_SCENARIO: a description rule of the close operation is Ask once and remembers an answer. Writing the same rules again, and then the same rule with other words, keeps the answer; the description dropping the label rule deletes it; a new mode of the close rule drops its answer.
+  it("rewrites only its own rules, keeping the answer of an unchanged one", async () => {
+    const w = await world();
+    const asking = DESCRIBED.map((rule) =>
+      rule.operation === "close" ? { ...rule, mode: "ask_once" } : rule,
+    );
+    await w.put({ rules: asking });
+    w.remember({ tool: "issue_write", operation: "close" });
+
+    expect(await (await w.put({ rules: asking })).json()).toMatchObject({
+      written: 0,
+      unchanged: 4,
+      removed: 0,
+    });
+    const reworded = asking.map((rule) =>
+      rule.operation === "close"
+        ? { ...rule, reason: "Leaves closing issues to people." }
+        : rule,
+    );
+    expect(await (await w.put({ rules: reworded })).json()).toMatchObject({
+      written: 0,
+      reworded: 1,
+      unchanged: 3,
+    });
+    expect((await w.grant()).toolAnswers).toHaveLength(1);
+    expect(
+      (await w.grant()).toolOrigins?.find(
+        (o) => "operation" in o.rule && o.rule.operation === "close",
+      )?.reason,
+    ).toBe("Leaves closing issues to people.");
+
+    const withoutLabel = DESCRIBED.filter((rule) => rule.operation !== "label");
+    expect(await (await w.put({ rules: withoutLabel })).json()).toMatchObject({
+      written: 1,
+      removed: 2,
+    });
+    const grant = await w.grant();
+    expect(grant.toolAnswers).toEqual([]);
+    expect(grant.toolAccess?.operations).toEqual({
+      issue_write: { close: "block" },
+    });
+  });
+
+  // TEST_SCENARIO: after the description's rules are in, the owner changes the close operation to Ask once in the tool access dialog, which sends the whole access back, normalized. That rule becomes the owner's; the others stay the description's, issue_read too, though its allow equals the read tools' rule and the save leaves it out.
+  it("keeps its rules through a person's save of another rule", async () => {
+    const w = await world();
+    await w.put({ rules: DESCRIBED });
+    const access = (await w.grant()).toolAccess!;
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: {
+        ...access,
+        operations: { issue_write: { label: "allow", close: "ask_once" } },
+      },
+    });
+    const origins = (await w.grant()).toolOrigins ?? [];
+    const originOf = (tool: string, operation?: string) =>
+      origins.find(
+        (o) =>
+          "tool" in o.rule &&
+          o.rule.tool === tool &&
+          ("operation" in o.rule ? o.rule.operation : undefined) === operation,
+      )?.origin;
+    expect(originOf("issue_write", "close")).toBe("user");
+    expect(originOf("issue_read")).toBe("description");
+    expect(originOf("add_issue_comment")).toBe("description");
+    expect(originOf("issue_write", "label")).toBe("description");
+  });
+
+  // TEST_SCENARIO: an Agent whose owner has not turned Sentry on gets no rules from its description: the write is refused with 409 and changes nothing.
+  it("refuses a write for an Agent with Sentry off", async () => {
+    const w = await world({ sentry: false });
+    const res = await w.put({ rules: DESCRIBED });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("sentry-off");
+    expect(
+      (await w.grant()).toolOrigins?.some((o) => o.origin === "description"),
+    ).toBe(false);
+  });
+
+  // TEST_SCENARIO: rules the tool access cannot take are refused with 400 and a reason, and nothing is written: an operation the tool does not have, a tool named twice, a mode no rule has, more than 500 rules, and an empty reason. A Connection the Agent does not hold is 404.
+  it("refuses rules the tool access cannot take", async () => {
+    const w = await world();
+    const cases: unknown[] = [
+      {
+        rules: [
+          {
+            tool: "issue_write",
+            operation: "merge",
+            mode: "block",
+            reason: "x",
+          },
+        ],
+      },
+      {
+        rules: [
+          { tool: "issue_read", operation: null, mode: "allow", reason: "x" },
+          { tool: "issue_read", operation: null, mode: "block", reason: "y" },
+        ],
+      },
+      {
+        rules: [
+          { tool: "issue_read", operation: null, mode: "ask", reason: "x" },
+        ],
+      },
+      {
+        rules: Array.from({ length: 501 }, (_, i) => ({
+          tool: `tool_${i}`,
+          operation: null,
+          mode: "block",
+          reason: "x",
+        })),
+      },
+      {
+        rules: [
+          { tool: "issue_read", operation: null, mode: "allow", reason: " " },
+        ],
+      },
+    ];
+    for (const body of cases) {
+      const res = await w.put(body);
+      expect(res.status).toBe(400);
+      expect((await res.json()).message).toEqual(expect.any(String));
+    }
+    expect(
+      (await w.grant()).toolOrigins?.some((o) => o.origin === "description"),
+    ).toBe(false);
+    const elsewhere = await w.app.request(
+      "/internal/sentry/agents/agent-1/connections/no-such/tool-rules",
+      {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${TOKEN}`,
+        },
+        body: JSON.stringify({ rules: [] }),
+      },
+    );
+    expect(elsewhere.status).toBe(404);
+  });
+});

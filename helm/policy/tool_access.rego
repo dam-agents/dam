@@ -11,8 +11,10 @@
 #                Agent in the order the api-server read them, with the
 #                tool_rules rows of the grant
 #
-# A row is {id, tool_group, tool, operation, mode, answer}, as tool_rules
-# stores it, where answer is the remembered answer of an ask_once row,
+# A row is {id, tool_group, tool, operation, mode, origin, reason,
+# updated_by, answer}, as tool_rules stores it, where origin is description,
+# user or migrated, reason the description's own words for a row from the
+# description, and answer is the remembered answer of an ask_once row,
 # {verdict, answered_by, answered_at}, or null. The input is {agent,
 # connection, host, tool, operations, people}; people are read by the company
 # security policy's rules, below.
@@ -24,10 +26,11 @@
 # (operation). A grant's rule also carries remember, the ids of the ask_once
 # rows without an answer that the call read, whose answer the gate writes when
 # the call asks, and answer, the remembered answer the verdict follows, when
-# it follows one. A rule that a grant of a policy opened carries granted,
-# {policy, rule, text, roles}, where policy is company or agent; a refusal by
-# a restrict of a policy carries company or agent_policy, {rule, text, person,
-# roles}, below.
+# it follows one. A grant's rule also carries set_from, where the row that
+# gave its verdict came from: {origin, reason, by}. A rule that a grant of a
+# policy opened carries granted, {policy, rule, text, roles}, where policy is
+# company or agent; a refusal by a restrict of a policy carries company or
+# agent_policy, {rule, text, person, roles}, below.
 #
 # people are the people the Agent acts for, [{username, roles}], each a
 # Keycloak username with the realm roles of their sign-in, from the ACP
@@ -244,7 +247,7 @@ grant_base(rows, c) := {"verdict": row_verdict(r), "scope": "tool", "mode": r.mo
 # A grant's rule as the decision gives it: without the rows it read, with
 # remember (the unanswered ask_once rows the call read, each once) and, when
 # its verdict follows a remembered answer of a row it read, that answer.
-finished(rule, read) := with_answer(object.union(object.remove(rule, ["rows"]), {"remember": remember}), rule.rows) if {
+finished(rule, read) := with_set_from(with_answer(object.union(object.remove(rule, ["rows"]), {"remember": remember}), rule.rows), rule) if {
 	remember := [id |
 		some i, r in read
 		unanswered(r)
@@ -252,6 +255,26 @@ finished(rule, read) := with_answer(object.union(object.remove(rule, ["rows"]), 
 		not r.id in {x.id | some j, x in read; j < i}
 	]
 }
+
+# Where the first row that gave a grant's rule its verdict came from. A row
+# with no origin is a person's setting.
+set_from_of(rule) := {
+	"origin": object.get(r, "origin", "user"),
+	"reason": object.get(r, "reason", null),
+	"by": object.get(r, "updated_by", null),
+} if {
+	r := [x | some x in rule.rows; row_verdict(x) == rule.verdict][0]
+}
+
+with_set_from(finished_rule, rule) := object.union(finished_rule, {"set_from": s}) if {
+	s := set_from_of(rule)
+} else := finished_rule
+
+# The description's own words, for a rule that came from it.
+from_description(rule) := sprintf(", from the Agent's description: %q", [rule.set_from.reason]) if {
+	rule.set_from.origin == "description"
+	is_string(rule.set_from.reason)
+} else := ""
 
 with_answer(rule, read) := object.union(rule, {"answer": answers[0]}) if {
 	answers := [answer_of(r) |
@@ -332,7 +355,7 @@ reason_of(rule) := sprintf("%s is allowed by %s, which says: %q", [
 	rule.answer
 }
 
-else := sprintf("%s is %s by %s", [subject_of(rule), said[rule.verdict], whose[rule.source][rule.scope]]) if {
+else := sprintf("%s is %s by %s%s", [subject_of(rule), said[rule.verdict], whose[rule.source][rule.scope], from_description(rule)]) if {
 	said := {"allow": "allowed", "ask": "asked for", "deny": "blocked"}
 	whose := {
 		"grant": grant_whose,

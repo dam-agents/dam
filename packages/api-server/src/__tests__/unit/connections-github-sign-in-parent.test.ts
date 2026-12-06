@@ -309,6 +309,7 @@ function makeRepo(
           : [];
       }),
     listToolAnswers: async () => [],
+    listToolRuleOrigins: async () => [],
     listConnectionsForAgent: async (agentId) =>
       [...rows.values()].filter((c) => grants.has(`${c.id}|${agentId}`)),
     setGrantScope: async (c, a, scope, derivedKey) => {

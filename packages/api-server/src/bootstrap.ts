@@ -406,6 +406,7 @@ import {
 import {
   composeConnectionsAtBoot,
   composeConnectionsForOwner,
+  sentryToolRulesOf,
   createConnectionGrantsCleanupHook,
   createConnectionNames,
   createGrantedConnectionTemplates,
@@ -418,7 +419,6 @@ import {
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolAccessData,
-  sentryToolTargetsOf,
   createToolAnswerWriter,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -3426,11 +3426,17 @@ export async function bootstrap() {
     artifactLibraryFor,
     spendCalls: spend.agentSpend,
   };
-  const sentryToolRules = sentryToolTargetsOf({
-    db,
-    templates: connectionsBoot.templates,
-    agentExists: async (agentId) =>
-      Boolean((await agentsRepo.get(agentId).catch(() => null))?.owner),
+  const sentryToolRules = sentryToolRulesOf({
+    agentOf: async (agentId) => {
+      const agent = await agentsRepo.get(agentId).catch(() => null);
+      return agent?.owner
+        ? { owner: agent.owner, sentry: await agentHasSentry(agentId) }
+        : null;
+    },
+    connectionOwnerOf: async (connectionId) =>
+      (await createConnectionsRepository(db).getById(connectionId))?.ownerId ??
+      null,
+    serviceFor: connectionsServiceFor,
   });
   const sentryDeps =
     config.sentryServiceToken === undefined
