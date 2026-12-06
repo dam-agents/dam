@@ -311,18 +311,18 @@ so it fails here instead of at the first runner.
 {{- end -}}
 
 {{/*
-On OpenShift no SCC the chart renders admits a hostPath volume, so without a
-built-in SCC bound as well, admission refuses the runner. The chart renders no
-SCC.
+On OpenShift no SCC the chart renders admits a hostPath volume, so without an
+SCC bound as well, admission refuses the runner. The chart renders no SCC;
+helm/extra/openshift-vm-runner-scc.yaml is one a cluster admin applies.
 */}}
 {{- define "platform.validate.openShiftSccForPrivilegedVMPieces" -}}
 {{- if .Values.openshift.enabled -}}
 {{- $v := .Values.virtualization -}}
 {{- if and $v.runner.releaseHostPath (not $v.runner.hostAddress) (not $v.runner.scc) -}}
-{{- fail "on OpenShift, virtualization.runner.releaseHostPath needs virtualization.runner.scc — no SCC the chart renders admits a hostPath, so the volume the runners and the release stager mount is refused, and the stager labels the directory as spc_t. Set an SCC that admits a hostPath and leaves the SELinux type to the pod (seLinuxContext RunAsAny)." -}}
+{{- fail "on OpenShift, virtualization.runner.releaseHostPath needs virtualization.runner.scc — no SCC the chart renders admits a hostPath, so the volume the runners and the release stager mount is refused, and the stager labels the directory as spc_t. Set an SCC that admits a hostPath and leaves the SELinux type to the pod (seLinuxContext RunAsAny), such as platform-vm-runner from helm/extra/openshift-vm-runner-scc.yaml." -}}
 {{- end -}}
 {{- if and (not $v.runner.hostAddress) (not $v.runner.scc) -}}
-{{- fail "on OpenShift, virtualization.runner.scc is required — no SCC the chart renders admits a hostPath, so the hostPath volume of the node image cache (virtualization.imageCache.hostPath), which every runner and the image cache service mount, is refused. Set an SCC that admits a hostPath and leaves the SELinux type to the pod (seLinuxContext RunAsAny), such as hostmount-anyuid." -}}
+{{- fail "on OpenShift, virtualization.runner.scc is required — no SCC the chart renders admits a hostPath, so the hostPath volume of the node image cache (virtualization.imageCache.hostPath), which every runner and the image cache service mount, is refused. Set an SCC that admits a hostPath and leaves the SELinux type to the pod (seLinuxContext RunAsAny), such as platform-vm-runner from helm/extra/openshift-vm-runner-scc.yaml." -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

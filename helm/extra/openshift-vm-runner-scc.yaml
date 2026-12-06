@@ -1,0 +1,81 @@
+# The SCC that admits the VM runners, the release stager and the node image
+# cache on OpenShift. Name it in `virtualization.runner.scc`; the chart then
+# binds each of their ServiceAccounts to it. The chart renders no SCC of its own, and no built-in
+# SCC but `privileged` admits these pods: `hostmount-anyuid` sets SELinux to
+# MustRunAs, and `hostmount-anyuid-v2` lets no pod add a capability.
+#
+# What the pods ask for, and so what this SCC allows:
+# - a hostPath: the node image cache and the release directory, which every
+#   runner mounts read-only and the cache and the stager write;
+# - uid 0, with all capabilities dropped and only CHOWN, FOWNER, FSETID and
+#   DAC_OVERRIDE added back (the cache unpacks image trees with their owners
+#   and modes; the runner adds DAC_OVERRIDE alone, the stager adds none);
+# - its own SELinux options: the cache and the stager run as spc_t at level s0
+#   to label the directory they write, so seLinuxContext is RunAsAny;
+# - a user namespace for the runner (`hostUsers: false`).
+# Nothing here admits a privileged container, the host network, PID or IPC
+# namespaces, or a host port.
+#
+# The chart grants `use` of an SCC through the ClusterRole
+# `system:openshift:scc:<scc>`, which OpenShift generates for its built-in SCCs
+# only, so this file carries that ClusterRole too.
+#
+# Cluster-scoped and shared by every install on the cluster, so a cluster
+# admin applies it once: `oc apply -f helm/extra/openshift-vm-runner-scc.yaml`.
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: platform-vm-runner
+  annotations:
+    kubernetes.io/description: >-
+      Admits the platform's VM runners, release stager and node image cache:
+      hostPath volumes, uid 0, SELinux options set by the pod, a user namespace,
+      and CHOWN, FOWNER, FSETID and DAC_OVERRIDE. Never a privileged container.
+allowPrivilegedContainer: false
+allowPrivilegeEscalation: true
+allowHostDirVolumePlugin: true
+allowHostNetwork: false
+allowHostPID: false
+allowHostIPC: false
+allowHostPorts: false
+readOnlyRootFilesystem: false
+allowedCapabilities:
+  - CHOWN
+  - FOWNER
+  - FSETID
+  - DAC_OVERRIDE
+defaultAddCapabilities: null
+requiredDropCapabilities:
+  - MKNOD
+runAsUser:
+  type: RunAsAny
+seLinuxContext:
+  type: RunAsAny
+fsGroup:
+  type: RunAsAny
+supplementalGroups:
+  type: RunAsAny
+seccompProfiles:
+  - runtime/default
+userNamespaceLevel: AllowHostLevel
+volumes:
+  - configMap
+  - downwardAPI
+  - emptyDir
+  - hostPath
+  - persistentVolumeClaim
+  - projected
+  - secret
+users: []
+groups: []
+priority: null
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: system:openshift:scc:platform-vm-runner
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames: ["platform-vm-runner"]
+    verbs: ["use"]
