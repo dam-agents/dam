@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset that a closed group names. One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule.
+// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset that a closed group names. One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule. A tool that does several things through its arguments expands into its operations, each with the same control and its own rule as an exception.
 import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -257,5 +257,96 @@ describe("the Tool access dialog", () => {
         access: READ_ONLY,
       },
     ]);
+  });
+
+  // TEST_SCENARIO: GitHub's issue_write does several things through its arguments, so its row expands into close, reopen, assign, label, edit and create, each with the same Allow / Ask / Block control as a tool. An operation follows its tool until it gets its own rule, which makes it an exception that the closed group names; Save sends the rule of that operation alone, and the dialog opened on it shows the operations at once.
+  it("expands a tool into its operations, each with its own mode", async () => {
+    const github = {
+      ...SLACK,
+      id: "conn-github",
+      name: "github",
+      toolAccess: {
+        ...SLACK.toolAccess!,
+        tools: [
+          { name: "issue_read", readOnly: true },
+          { name: "issue_write", readOnly: false },
+        ],
+      },
+    } as ConnectionView;
+    const asking: GrantToolAccess = {
+      read: "allow",
+      write: "ask",
+      overrides: {},
+    };
+    open(asking, github);
+    expect(byTestId("tool-rule-issue_write-operations")).toBeNull();
+    expect(byTestId("tool-rule-issue_read-operations-toggle")).toBeNull();
+    act(() => byTestId("tool-rule-issue_write-operations-toggle")!.click());
+    const operations = byTestId("tool-rule-issue_write-operations")!;
+    expect(
+      [...operations.querySelectorAll("li")].map((li) =>
+        li.dataset.testid?.replace("tool-operation-issue_write-", ""),
+      ),
+    ).toEqual(["close", "reopen", "assign", "label", "edit", "create"]);
+    for (const operation of ["close", "label"])
+      expect(
+        byTestId(
+          `tool-operation-issue_write-${operation}-rule-ask`,
+        )!.getAttribute("aria-checked"),
+      ).toBe("true");
+
+    pick("tool-operation-issue_write-close-rule", "block");
+    pick("tool-operation-issue_write-label-rule", "allow");
+    expect(
+      byTestId("tool-operation-issue_write-close")!.dataset.exception,
+    ).toBe("true");
+    expect(byTestId("tool-operation-issue_write-edit")!.dataset.exception).toBe(
+      undefined,
+    );
+    pick("tool-rule-issue_write-rule", "block");
+    expect(
+      byTestId("tool-operation-issue_write-close")!.dataset.exception,
+    ).toBe(undefined);
+    expect(
+      byTestId("tool-operation-issue_write-label")!.dataset.exception,
+    ).toBe("true");
+    pick("tool-rule-issue_write-rule", "ask");
+    pick("tool-operation-issue_write-close-rule", "block");
+    pick("tool-operation-issue_write-edit-rule", "block");
+    act(() => byTestId("tool-operation-issue_write-edit-reset")!.click());
+    expect(byTestId("tool-operation-issue_write-edit")!.dataset.exception).toBe(
+      undefined,
+    );
+    act(() => byTestId("tool-group-write-toggle")!.click());
+    expect(byTestId("tool-group-write-exceptions")!.textContent).toBe(
+      "2 exceptions: issue_write close blocked, issue_write label allowed",
+    );
+    await save();
+    const saved = {
+      read: "allow",
+      write: "ask",
+      overrides: {},
+      operations: { issue_write: { close: "block", label: "allow" } },
+    } satisfies GrantToolAccess;
+    expect(server.saved).toEqual([
+      { agentId: "agent-standup", connectionId: "conn-github", access: saved },
+    ]);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    open(saved, github);
+    expect(
+      byTestId("tool-operation-issue_write-close-rule-block")!.getAttribute(
+        "aria-checked",
+      ),
+    ).toBe("true");
+    expect(
+      byTestId("tool-operation-issue_write-reopen-rule-ask")!.getAttribute(
+        "aria-checked",
+      ),
+    ).toBe("true");
+    expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
+      true,
+    );
   });
 });
