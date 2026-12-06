@@ -7,6 +7,17 @@ import type {
 
 const PREVIEW_MAX = 80;
 
+// UNIT_BOUNDARY_DESCRIPTION: the tool a held tool call uses, as the person who answers reads it: the tool's name, or the operation whose rule held it ("the close operation of issue_write"), or "an unknown operation of issue_write" for a shape of its arguments the platform does not know.
+export function toolCallObject(call: {
+  tool: string;
+  operation?: string | undefined;
+}): string {
+  if (call.operation === undefined) return call.tool;
+  if (call.operation === "unknown")
+    return `an unknown operation of ${call.tool}`;
+  return `the ${call.operation} operation of ${call.tool}`;
+}
+
 function preview(text: string): string {
   const chars = [...text.replace(/\s+/g, " ").trim()];
   return chars.length > PREVIEW_MAX
@@ -42,7 +53,7 @@ export function describeApprovalPayload(payload: ApprovalPayload): {
   }
   if (payload.kind === "mcp_tool_call") {
     return {
-      title: `${payload.tool} on ${payload.connectionName}`,
+      title: `${toolCallObject(payload)} on ${payload.connectionName}`,
       subtitle: payload.viaEnvironment
         ? `from App ${payload.viaEnvironment}`
         : payload.viaAgentId

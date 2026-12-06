@@ -1,4 +1,4 @@
-import { PLATFORM_REFUSAL_HEADER } from "api-server-api";
+import { PLATFORM_REFUSAL_HEADER, UNKNOWN_OPERATION } from "api-server-api";
 import type { JsonRpcId } from "./mcp-tool-calls.js";
 
 export interface ToolAccessRefusal {
@@ -65,24 +65,46 @@ function jsonRpcErrors(
   };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: one tool a refusal names, with the operation of it that decided the refusal, when a rule of one operation did.
+export interface RefusedTool {
+  readonly tool: string;
+  readonly operation?: string;
+}
+
 function toolList(refused: readonly string[]): string {
   return refused.map((name) => `"${shown(name)}"`).join(", ");
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where.
+// UNIT_BOUNDARY_DESCRIPTION: a tool call as a refusal names it: the tool, or the operation of the tool that decided it ("the close operation of the tool "issue_write""), or "an unknown operation of the tool" for a shape of its arguments the platform does not know.
+export function namedCall(call: RefusedTool): string {
+  const tool = `the tool "${shown(call.tool)}"`;
+  if (call.operation === undefined) return tool;
+  if (call.operation === UNKNOWN_OPERATION)
+    return `an unknown operation of ${tool}`;
+  return `the ${shown(call.operation)} operation of ${tool}`;
+}
+
+function refusedList(refused: readonly RefusedTool[]): string {
+  if (refused.length === 1) return `${namedCall(refused[0]!)} is`;
+  const named = refused.map((call) =>
+    call.operation === undefined
+      ? `"${shown(call.tool)}"`
+      : `"${shown(call.tool)}" (${namedCall(call).replace(/ of the tool .*$/, "")})`,
+  );
+  return `the tools ${named.join(", ")} are`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where. A tool refused by a rule of one of its operations is named by that operation ("the close operation of the tool "issue_write"").
 export function refusedToolCalls(
   limit: ToolAccessLimit,
   input: {
-    refused: readonly string[];
+    refused: readonly RefusedTool[];
     ids: readonly JsonRpcId[];
     batch: boolean;
   },
 ): ToolAccessRefusal {
   const unsent = input.batch ? " No request of this batch was sent." : "";
-  const tools =
-    input.refused.length === 1
-      ? `the tool ${toolList(input.refused)} is`
-      : `the tools ${toolList(input.refused)} are`;
+  const tools = refusedList(input.refused);
   const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${tools} blocked for this agent on the Connection "${limit.connectionName}", so the call was not made.${unsent} ${wayOut()}`;
   return jsonRpcErrors(message, input.ids, input.batch);
 }
@@ -110,13 +132,33 @@ export function channelLimitRefusal(
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call whose tool access the gateway could not decide: the policy that decides it could not be reached, gave no decision, or decided from rules older than the last change. Nothing is sent, so the gate fails closed, and since the policy is filled again within seconds the text asks for a retry. It answers every request of the body, in the same shape as a refusal of a blocked tool.
+function operationsOf(call: {
+  tool: string;
+  operations: readonly string[];
+}): string {
+  if (call.operations.length === 1)
+    return namedCall({ tool: call.tool, operation: call.operations[0]! });
+  const words = call.operations.map((operation) =>
+    operation === UNKNOWN_OPERATION ? "an unknown one" : shown(operation),
+  );
+  return `the ${words.slice(0, -1).join(", ")} and ${words.at(-1)!} operations of the tool "${shown(call.tool)}"`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call whose tool access the gateway could not decide: the policy that decides it could not be reached, gave no decision, or decided from rules older than the last change. Nothing is sent, so the gate fails closed, and since the policy is filled again within seconds the text asks for a retry. A call of one or more operations of a tool names them. It answers every request of the body, in the same shape as a refusal of a blocked tool.
 export function undecidedToolCalls(
   limit: ToolAccessLimit,
-  input: { ids: readonly JsonRpcId[]; batch: boolean },
+  input: {
+    ids: readonly JsonRpcId[];
+    batch: boolean;
+    call?: { tool: string; operations: readonly string[] };
+  },
 ): ToolAccessRefusal {
   const unsent = input.batch ? " No request of this batch was sent." : "";
-  const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${limits(limit)}, and the gateway could not decide this call's tool access just now, so the call was not made.${unsent} Retry in a few seconds.`;
+  const what =
+    input.call && input.call.operations.length > 0
+      ? `the tool access of ${operationsOf(input.call)}`
+      : "this call's tool access";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${limits(limit)}, and the gateway could not decide ${what} just now, so the call was not made.${unsent} Retry in a few seconds.`;
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
@@ -147,14 +189,17 @@ function holdWindow(seconds: number): string {
   return minutes === 1 ? "1 minute" : `${minutes} minutes`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a held tool call that will not be made: nobody attends the run to approve it now, the owner denied it, nobody answered within the hold window, the owner approved it once and the same call, sent again, used that approval first, or the person who asked in Slack chose not to wait. It is a JSON-RPC error for the call's id on a successful HTTP reply, so the agent reads why and its session goes on.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a held tool call that will not be made: nobody attends the run to approve it now, the owner denied it, nobody answered within the hold window, the owner approved it once and the same call, sent again, used that approval first, or the person who asked in Slack chose not to wait. A call held for a rule of one operation names the operation beside the tool. It is a JSON-RPC error for the call's id on a successful HTTP reply, so the agent reads why and its session goes on.
 export function heldToolCallRefusal(
   limit: ToolAccessLimit,
-  call: { tool: string; id: JsonRpcId | undefined },
+  call: { tool: string; operation?: string; id: JsonRpcId | undefined },
   end: HeldToolCallEnd,
   holdSeconds: number,
 ): ToolAccessRefusal {
-  const tool = `"${shown(call.tool)}"`;
+  const tool =
+    call.operation === undefined
+      ? `"${shown(call.tool)}"`
+      : `"${shown(call.tool)}" (${namedCall({ tool: call.tool, operation: call.operation }).replace(/ of the tool .*$/, "")})`;
   const gateway = `Refused by the platform's egress gateway, not by ${limit.host}:`;
   const message = {
     unattended: `${gateway} a call of ${tool} on the Connection "${limit.connectionName}" needs approval for this agent, and nobody is in the app to approve the call now, so it was not made. The owner was asked to approve it in the app.`,

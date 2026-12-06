@@ -48,6 +48,8 @@ A grant limited to some Slack channels is checked first, in the api-server, befo
 The policy's data holds a Connection only on its own MCP server's host.
 A limited grant that the channel limit places on another host keeps its own tool rule there, read from its rows in the api-server.
 A blocked tool is refused with an error the agent can read.
+When a rule of one operation decided the call, the error, the approval card in the app and in Slack, and the refusal of a held call name that operation ("the close operation of the tool "issue_write""), the strictest when the call does several; a call decided as the whole tool is named by its tool alone.
+The texts cite the rule, never how the decision is made.
 A call of a tool that asks becomes a **tool-call approval**, shown where network approvals show and also in Slack ([slack-owner-requests](slack-owner-requests.md)).
 The owner answers approve once or deny once; nothing is remembered.
 No answer within the hold window refuses the call.

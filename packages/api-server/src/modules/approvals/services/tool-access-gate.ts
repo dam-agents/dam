@@ -60,13 +60,14 @@ export interface ToolAccessQuery {
   readonly people: null;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the policy's answer to one tool call. Decided: the verdict, its reason, the Connections whose rules gave it (the deciding one first), and the data version it was made from. Undecided: the policy could not be reached, answered something that is not a decision, or decided from data older than the last change, so the call is refused. */
+/* UNIT_BOUNDARY_DESCRIPTION: the policy's answer to one tool call. Decided: the verdict, its reason, the Connections whose rules gave it (the deciding one first), the operation of the call that decided it, when a rule of one operation did, and the data version it was made from. Undecided: the policy could not be reached, answered something that is not a decision, or decided from data older than the last change, so the call is refused. */
 export type ToolAccessDecision =
   | {
       readonly kind: "decided";
       readonly verdict: "allow" | "ask" | "deny";
       readonly reason: string;
       readonly connections: readonly string[];
+      readonly operation?: string;
       readonly version: number;
     }
   | { readonly kind: "undecided"; readonly reason: string };
@@ -110,13 +111,14 @@ export interface ToolAccessGateInput {
   body: GatewayBody | undefined;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a tool whose rule for this Agent is ask, which the gate holds as a tool-call approval. `connection` is the Connection whose grant gave the rule. `host` is the host the refusals name, `id` the call's JSON-RPC id, and `arguments` the call's arguments as sent.
+// UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a tool whose rule for this Agent is ask, which the gate holds as a tool-call approval. `connection` is the Connection whose grant gave the rule. `host` is the host the refusals name, `id` the call's JSON-RPC id, and `arguments` the call's arguments as sent. `operation` is the operation of the call whose rule asked, when a rule of one operation did.
 export interface HeldToolCall {
   readonly connection: ToolAccessConnection;
   readonly host: string;
   readonly tool: string;
   readonly arguments: unknown;
   readonly id: JsonRpcId | undefined;
+  readonly operation?: string;
 }
 
 export type ToolAccessGateOutcome =
@@ -167,6 +169,7 @@ interface DecidedRule {
   readonly connection: ToolAccessConnection;
   readonly reason: string;
   readonly rank?: number;
+  readonly operation?: string;
 }
 
 function ruleOfDecision(
@@ -190,6 +193,9 @@ function ruleOfDecision(
     connection: limit.attributed(rule, connection),
     reason: decision.reason,
     rank: limit.rank(connection.connectionId),
+    ...(decision.operation !== undefined
+      ? { operation: decision.operation }
+      : {}),
   };
 }
 
@@ -491,7 +497,11 @@ export function createToolAccessGate(deps: {
         input,
         limit,
         "tool-access-undecided",
-        undecidedToolCalls(shown, { ids, batch: request.batch }),
+        undecidedToolCalls(shown, {
+          ids,
+          batch: request.batch,
+          call: { tool: undecided.name, operations: undecided.operations },
+        }),
         { ...logged, why: undecided.reason },
       );
       return { ...refused, undecided: true };
@@ -501,13 +511,17 @@ export function createToolAccessGate(deps: {
     const [firstBlocked] = blocked;
     if (firstBlocked) {
       const tools = blocked.map((call) => call.name);
+      const refused = blocked.map((call) => ({
+        tool: call.name,
+        ...(call.operation !== undefined ? { operation: call.operation } : {}),
+      }));
       return refuse(
         input,
         firstBlocked.connection,
         "tool-access-blocked",
         refusedToolCalls(
           { ...firstBlocked.connection, host: found.host },
-          { refused: tools, ids, batch: request.batch },
+          { refused, ids, batch: request.batch },
         ),
         {
           tools: tools.map((name) => name.slice(0, MAX_LOGGED_NAME)),
@@ -553,6 +567,9 @@ export function createToolAccessGate(deps: {
         tool: asked.name,
         arguments: asked.arguments,
         id: asked.id,
+        ...(asked.operation !== undefined
+          ? { operation: asked.operation }
+          : {}),
       },
     };
   }
