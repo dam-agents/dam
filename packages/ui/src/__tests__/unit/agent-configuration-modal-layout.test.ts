@@ -1,11 +1,28 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: In the Agent's settings modal, as the design draws it, the section list fills the left column, two lines a row, and scrolls up and down on its own when it does not fit, never sideways; the open section scrolls beside it with room for its bar. The Agent's editable name and avatar are no longer above the list: they head the General section. The scrolling column holds its own side padding and keeps room for its bar, so the bar never sits on the content. On the configuration page the nav keeps its sticky place in the page's own scroll.
+// TEST_OVERVIEW: In the Agent's settings modal, as the design draws it, the section list fills the left column, two lines a row, and scrolls up and down on its own when it does not fit, never sideways; the open section scrolls beside it with room for its bar. The Agent's editable name and avatar are no longer above the list: they head the General section. The scrolling column holds its own side padding and keeps room for its bar, so the bar never sits on the content. On the configuration page the nav keeps its sticky place in the page's own scroll. Every owner sees Interactive chat in navigation and opens its settings, and General shows lifecycle actions without a per-agent idle-sleep setting or Always on label.
+import { AGENT_PERMISSIONS } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import type * as AgentConfigSections from "../../modules/sandboxes/components/agent-config-sections.js";
 import type { AgentView } from "../../types.js";
 
+vi.mock("../../store.js", () => ({
+  useStore: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ openAgentSettings: vi.fn() }),
+}));
+vi.mock("../../modules/agents/api/mutations.js", () => ({
+  useUpdateAgent: () => ({
+    mutate: vi.fn(),
+    reset: vi.fn(),
+    isPending: false,
+    error: null,
+  }),
+}));
+vi.mock("../../modules/a2ui/components/chat-form-settings.js", () => ({
+  ChatFormSettings: () => createElement("p", null, "CHAT-FORMS-SETTINGS"),
+}));
 vi.mock("../../modules/environments/api/queries.js", () => ({
   useEnvironmentsEnabled: () => false,
   useEnvironments: () => ({ data: undefined, isLoading: false }),
@@ -23,19 +40,26 @@ vi.mock("../../modules/sandboxes/components/sandbox-home-header.js", () => ({
   SandboxHomeHeader: () => createElement("h1", null, "SECTION-HEADER"),
   SandboxIdentity: () => createElement("h2", null, "AGENT-NAME"),
 }));
-vi.mock("../../modules/sandboxes/components/agent-config-sections.js", () => ({
-  AgentDescriptionSection: () => createElement("p", null, "GENERAL-BODY"),
-  AgentModelSettingsSection: () => null,
-}));
+vi.mock(
+  "../../modules/sandboxes/components/agent-config-sections.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<typeof AgentConfigSections>()),
+    AgentModelSettingsSection: () => null,
+  }),
+);
 vi.mock("../../modules/sandboxes/components/agent-usage-actions.js", () => ({
   AgentUsageActions: () => null,
 }));
-vi.mock(
-  "../../modules/sandboxes/components/agent-management-actions.js",
-  () => ({
-    AgentManagementActions: () => null,
+vi.mock("../../modules/sandboxes/hooks/use-agent-management.js", () => ({
+  useAgentManagement: () => ({
+    restart: vi.fn(),
+    disable: vi.fn(),
+    enable: vi.fn(),
+    remove: vi.fn(),
+    togglingDisabled: false,
+    deleting: false,
   }),
-);
+}));
 vi.mock(
   "../../modules/security-checks/components/security-check-level-setting.js",
   () => ({
@@ -62,13 +86,16 @@ const agent = {
   access: { role: "owner", editors: [], permissions: ["sessions"] },
 } as unknown as AgentView;
 
-function render(section: "setup" | "providers") {
-  const html = renderToStaticMarkup(
+function renderHtml(
+  section: "setup" | "providers" | "chat-forms",
+  subject: AgentView = agent,
+) {
+  return renderToStaticMarkup(
     createElement(
       TooltipProvider,
       null,
       createElement(AgentConfiguration, {
-        agent,
+        agent: subject,
         display: { state: "running", powerAction: "restart" } as never,
         section,
         onNavigate: () => {},
@@ -77,8 +104,16 @@ function render(section: "setup" | "providers") {
       }),
     ),
   );
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  return doc;
+}
+
+function render(
+  section: "setup" | "providers" | "chat-forms",
+  subject: AgentView = agent,
+) {
+  return new DOMParser().parseFromString(
+    renderHtml(section, subject),
+    "text/html",
+  );
 }
 
 describe("the settings modal's layout", () => {
@@ -165,5 +200,44 @@ describe("the settings modal's layout", () => {
     expect(open.hasAttribute("data-dialog-noautofocus")).toBe(false);
     for (const row of rows.filter((r) => r !== open))
       expect(row.hasAttribute("data-dialog-noautofocus")).toBe(true);
+  });
+
+  // TEST_SCENARIO: an owner who never touched Experimental features finds the Interactive chat section in the navigation, and selecting chat-forms renders ChatFormSettings.
+  it("lists Interactive chat for every owner and renders its settings", () => {
+    const ownerAgent = {
+      ...agent,
+      access: {
+        role: "owner",
+        editors: [],
+        permissions: [...AGENT_PERMISSIONS],
+      },
+    } as unknown as AgentView;
+    const nav = render("setup", ownerAgent).querySelector(
+      '[data-testid="configure-agent-modal-nav"]',
+    )!;
+    expect(nav.textContent).toContain("Interactive chat");
+    expect(renderHtml("chat-forms", ownerAgent)).toContain(
+      "CHAT-FORMS-SETTINGS",
+    );
+  });
+
+  // TEST_SCENARIO: the General section renders its lifecycle actions, Restart agent and Disable agent among them, without offering a per-agent idle timeout or an Always on label, regardless of the agent's hibernationTimeoutMin value.
+  it("shows Restart agent and Disable agent on General without an idle-sleep setting or Always on label", () => {
+    for (const minutes of [5, 0, 15, 42]) {
+      const html = renderHtml("setup", {
+        ...agent,
+        hibernationTimeoutMin: minutes,
+        access: {
+          role: "owner",
+          editors: [],
+          permissions: [...AGENT_PERMISSIONS],
+        },
+      } as unknown as AgentView);
+      expect(html).toContain("Restart agent");
+      expect(html).toContain("Disable agent");
+      expect(html).not.toMatch(/sleep after|idle for/i);
+      expect(html).not.toContain("sleep-after-idle");
+      expect(html).not.toContain("Always on");
+    }
   });
 });
