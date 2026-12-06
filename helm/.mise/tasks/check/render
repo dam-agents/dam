@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="The chart renders, telemetry backend included"
-#MISE sources=["**/*.{yaml,yml,tpl}", "controller-config-keys.json", "charts/*.tgz"]
+#MISE sources=["**/*.{yaml,yml,tpl}", "policy/*.rego", "controller-config-keys.json", "charts/*.tgz"]
 #MISE outputs=[]
 #MISE cache.enabled=true
 # Render with the telemetry backend enabled so its manifests are schema-checked too. The

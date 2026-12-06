@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="The tool-access policy is formatted, compiles strictly, and passes its table tests"
+#MISE sources=["policy/*.rego"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+# The api-server's OPA sidecar loads policy/tool_access.rego; its table tests
+# beside it run in OPA itself.
+set -euo pipefail
+opa fmt --list --fail policy
+opa check --strict policy
+opa test policy
