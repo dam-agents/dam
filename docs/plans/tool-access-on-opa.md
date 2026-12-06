@@ -59,7 +59,7 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 26. As an Operator, I want a change of who holds a role to take effect without a change to the policy, so that moving someone between teams is immediate.
 27. As a developer prompting an Agent, I want a call the company policy reserves for testers to be refused with the policy's own sentence, so that I know it is the process and not a fault.
 28. As a tester prompting the same Agent, I want that call to go through, so that the policy follows my role and not the Agent's owner.
-29. As a person sharing an Agent with a colleague who is using it at the same time, I want each call limited to what we both may do, so that no one gains permissions from another person's turn.
+29. As a person sharing an Agent with a colleague who is using it at the same time, I want each call decided for the people of the Session that made it, so that no one gains or loses permissions from another person's turn in another Session.
 30. As a security reviewer, I want a call with no person behind it (a scheduled run, a channel turn without a signed-in sender) to be refused by any company rule that covers it, so that it fails closed.
 31. As a security reviewer, I want every call decided from the latest saved rules, so that a change never lags behind a stale copy.
 32. As a security reviewer, I want the gate to refuse a call when OPA cannot be reached or its data is older than the last change, so that it fails closed.
@@ -119,7 +119,10 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
   An ask goes to the existing tool-call hold, with its approvals in DAM and Slack, its joining of identical calls and its time-out; the answer releases the held call at once and, for an Ask once rule, is written as the remembered answer.
   An allow goes on to the egress rules, as today.
 
-- **The people the Agent acts for** come from the ACP relay's record of open turns: the Senders of the turns running on the Agent, joined by anyone who steered them.
+- **The people the Agent acts for** come from the ACP relay's record of open turns, for the Session that made the call: the Senders of the turns running in that Session, joined by anyone who steered them.
+  Every MCP entry the runtime writes carries the Session's reference in a header, which the gate reads and the gateway strips before the call leaves.
+  A call without a Session reference acts for nobody, so a company rule that covers it refuses it.
+  Sessions of one Agent share its machine, so this attributes calls correctly for an Agent that behaves; it is not a boundary between Sessions.
 
 - **The UI** keeps the tool access screen and the approval card.
   A tool with operations expands into them; each rule shows its mode, its origin and, for Ask once, its remembered answer with "Ask again".
