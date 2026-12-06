@@ -55,7 +55,8 @@ Pi names them `mcp__<server>__<tool>` with `-` replaced by `_`, e.g. `mcp__platf
 `pi mcp list` in the terminal connects to each server and lists its tools.
 
 The platform server learns which session calls it from the `x-platform-session-ref` header, which other harnesses get on the entry `session/new`, `session/load` and `session/resume` carry.
-Pi's entry in `mcp.json` names the variable instead, `"x-platform-session-ref": "${PLATFORM_SESSION_REF}"` (the `sessionRef` of the manifest's `mcp-entry` binding), and Pi fills it in when it connects.
+Pi's entries in `mcp.json` name the variable instead, `"x-platform-session-ref": "${PLATFORM_SESSION_REF}"` (the `sessionRef` of the manifest's `mcp-entry` binding), and Pi fills it in when it connects.
+Every entry carries it, a Connection's too: the gateway decides a Connection's tool call for the people of the session that made it, and removes the header before the call goes upstream.
 The [pi-acp patch](#pi-acp-patch) starts each session's pi with `PLATFORM_SESSION_REF` set to the ref of that session's `session/new` or `session/load`, and a pi it starts again for a later prompt keeps the session's ref, so two sessions running at once each send their own and a reloaded session sends the one it had.
 A pi that serves no chat session, as in the terminal, starts on the image's blank `PLATFORM_SESSION_REF`: Pi does not connect a server whose header names an unset variable, and the platform reads a blank ref as none.
 

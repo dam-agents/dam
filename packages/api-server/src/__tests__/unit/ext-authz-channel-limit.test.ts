@@ -127,7 +127,7 @@ function gateFor(
     decisions: opaDecisionsOf(opa, () =>
       toolAccessDataOfGrants({ "agent-1": granted }, templatesFor),
     ),
-    people: { of: () => [] },
+    people: { of: async () => [] },
   });
   const input = (
     body: GatewayBody | undefined,
@@ -652,7 +652,7 @@ describe("a channel limit through the egress gate", () => {
         decisions: opaDecisionsOf(opa, () =>
           toolAccessDataOfGrants({ "agent-1": granted }, templateOf),
         ),
-        people: { of: () => [] },
+        people: { of: async () => [] },
       }),
       toolCallLabels: noToolCallLabels,
     });

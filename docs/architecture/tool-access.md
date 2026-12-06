@@ -123,11 +123,18 @@ The gate sends each call's operations in the policy's input, and asks once for e
 ### The people the Agent acts for
 
 The policy's input names the people the Agent acts for, so a rule can depend on the person who asked.
-They come from the chat relay's record of the Agent's open turns, which the gate reads in the same process ([agent-editors](agent-editors.md#who-did-what)): the Sender of each running prompt, and anyone who steered it.
+A call is decided for the people of the Session that made it, not for every open turn of the Agent.
+They come from the chat relay's record of open turns, kept per Session, which the gate reads in the same process ([agent-editors](agent-editors.md#who-did-what)): the Sender of each running prompt of that Session, and anyone who steered it.
 Each person is their Keycloak username and the realm roles in the token they signed in with, which the api-server verified when the relay socket opened.
 A sign-in with an API key carries no realm roles.
-A call with nobody behind it, such as a scheduled run or a channel turn without a signed-in Sender, gives people null.
-The record is per Agent, not per Session, so a call made while a person's turn is open is decided for that person.
+
+The call names its Session by the **Session reference**, the opaque ref the runtime gives each Session, in the header `x-platform-session-ref`.
+Every MCP entry the runtime writes carries it: a harness that takes MCP servers in its `session/new`, `session/load` and `session/resume` gets every entry there with the Session's ref, and a harness whose entries name a variable, as Pi's do, gets the header on every entry of its file, filled in per Session.
+Bob lets its own file outrank a Session's entries, so its chat process hides from the file every entry the runtime wrote, as it hides the platform's own.
+The gateway's check hands the header to the gate, and each Connection's chain removes it before the call goes upstream, so the server the Connection names never sees it.
+The gate asks the Agent's runtime which Session the ref names (`sessions.byRef`) and keeps the answer.
+A call with no reference, one the runtime does not know or cannot answer for, a scheduled run's or a channel turn without a signed-in Sender acts for nobody, and gives people null, even while someone's turn is open in another Session.
+The Sessions of one Agent share its machine, so this attributes calls correctly for an Agent that behaves; it is not a boundary between Sessions.
 No rule reads the people yet.
 
 ## Guarantees

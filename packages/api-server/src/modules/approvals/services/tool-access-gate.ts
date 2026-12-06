@@ -72,9 +72,12 @@ export interface ToolAccessQuery {
   readonly people: readonly ToolAccessPerson[] | null;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whom an Agent acts for right now, from the ACP relay's record of open turns in this process: the Senders the relay itself stamped, never one a client claims. */
+/* UNIT_BOUNDARY_DESCRIPTION: whom an Agent acts for in the Session that made a call, from the ACP relay's record of open turns in this process: the Senders the relay itself stamped, never one a client claims. `sessionRef` is the Session reference the call carried, or null for none, which acts for nobody, as does a reference the Agent's runtime does not know. */
 export interface ToolAccessPeople {
-  of(agentId: string): readonly ToolAccessPerson[];
+  of(
+    agentId: string,
+    sessionRef: string | null,
+  ): Promise<readonly ToolAccessPerson[]>;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the policy's answer to one tool call. Decided: the verdict, its reason, the Connections whose rules gave it (the deciding one first), the operation of the call that decided it, when a rule of one operation did, and the data version it was made from. Undecided: the policy could not be reached, answered something that is not a decision, or decided from data older than the last change, so the call is refused. */
@@ -126,6 +129,8 @@ export interface ToolAccessGateInput {
   path: string;
   connectionId: string | null;
   body: GatewayBody | undefined;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Session reference the request carried in the header every MCP entry of the runtime writes, or null when it carried none. The gateway removes the header before the request goes upstream. */
+  sessionRef?: string | null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a tool whose rule for this Agent is ask, which the gate holds as a tool-call approval. `connection` is the Connection whose grant gave the rule. `host` is the host the refusals name, `id` the call's JSON-RPC id, and `arguments` the call's arguments as sent. `operation` is the operation of the call whose rule asked, when a rule of one operation did.
@@ -422,9 +427,9 @@ export function createToolAccessGate(deps: {
       ]),
     );
 
-    const actingFor = deps.people
-      .of(input.agentId)
-      .map(({ username, roles }) => ({ username, roles }));
+    const actingFor = (
+      await deps.people.of(input.agentId, input.sessionRef ?? null)
+    ).map(({ username, roles }) => ({ username, roles }));
     const people = actingFor.length === 0 ? null : actingFor;
 
     const stepped = named.map((call) => ({

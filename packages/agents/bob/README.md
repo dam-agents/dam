@@ -44,7 +44,7 @@ The one ACP capability Bob does not implement is `session/set_model` — model s
 
 MCP servers arrive the platform way, as a runtime-channel contribution written to `~/.bob/settings/mcp.json` (see [`runtime-manifest.yaml`](rootfs/app/runtime-manifest.yaml)).
 Bob also registers the servers a `session/new`, `session/load` or `session/resume` carries, into that session's own harness: `type: http` with `url` and `headers`; it rejects SSE and ACP transports.
-The platform uses that for one server, its own, so each chat session calls the platform tools under its own session ref (see [Session ref](#session-ref)).
+The platform uses that for every server it writes, its own and each Connection's, so each chat session calls them under its own session ref (see [Session ref](#session-ref)).
 
 ### Session ref
 
@@ -52,10 +52,12 @@ The platform MCP server learns which session calls it from the `x-platform-sessi
 agent-runtime gives every session an opaque ref and adds the platform entry, with that header, to the `mcpServers` of each `session/new`, `session/load` and `session/resume` it sends.
 Bob registers it, but keeps one server per name and lets an entry of `~/.bob/settings/mcp.json` outrank one a session carried, and the mcp-entry driver writes the platform entry there under the same name for the terminal's `bob chat`.
 Left alone, the file's entry wins and every Bob chat session calls the platform tools anonymously: a `start_thread` is refused, as it cannot tell which session the thread belongs to.
+The same holds for each Connection's entry, whose tool calls the gateway decides for the people of the session that made them: a call with no ref acts for nobody.
 
 So `harness-chat` always preloads [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs) into `bob acp`.
-It wraps Bob's reads of that one file to drop `platform-outbound`, and its writes (and renames or copies onto the file) to put the entry back from the file on disk, so a `bob mcp add` from a chat session never loses it.
-Bob's watch on the file is untouched, so a Connection's MCP entry written mid-process still reloads.
+It wraps Bob's reads of that one file to drop `platform-outbound` and every entry the mcp-entry driver last wrote (the names in its state file, `~/.platform/plugins/mcp-entry/mcp-entry-state.json`), and its writes (and renames or copies onto the file) to put them back from the file on disk, so a `bob mcp add` from a chat session never loses them.
+An entry an agent added itself stays in what Bob reads.
+Bob's watch on the file is untouched; a Connection's MCP entry the driver writes mid-process reaches a running chat session on its next `session/load` or `session/resume`.
 `bob chat` runs without the preload and reads the whole file, so terminal sessions keep the platform tools and, like every harness's terminal, name no session.
 One visible side effect: Bob's own `read_file` tool, in a chat session, shows `mcp.json` without the platform entry, while `cat` and the terminal show the whole file.
 The preload takes its own `--import` out of `NODE_OPTIONS` only once the process reads the file, so a parent that merely starts the real Bob still hands it down, and it writes one line to stderr the first time it reads the file and finds nothing to hide, since the only other symptom would be anonymous platform calls.

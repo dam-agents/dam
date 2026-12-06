@@ -418,6 +418,8 @@ import {
 } from "./modules/connections/compose.js";
 import { composeToolPolicy } from "./modules/tool-policy/compose.js";
 import { createActingFor } from "./modules/tool-policy/domain/acting-for.js";
+import { createSessionPeople } from "./modules/tool-policy/services/session-people.js";
+import { agentServiceClient } from "./core/agent-service-client.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
 import { outboundFetch } from "./modules/connections/infrastructure/outbound-fetch.js";
 import { configureOutboundTargets } from "./modules/connections/infrastructure/refused-target.js";
@@ -473,6 +475,7 @@ import {
 } from "./modules/satellites/index.js";
 
 const ACTING_FOR_TTL_MS = 15 * 60_000;
+const SESSION_REF_LOOKUP_TIMEOUT_MS = 2_000;
 
 export async function bootstrap() {
   const config = loadConfig();
@@ -2623,7 +2626,16 @@ export async function bootstrap() {
       connectionsBoot.templates,
     ),
     toolAccessDecisions: toolPolicy.decisions,
-    toolAccessPeople: actingFor,
+    toolAccessPeople: createSessionPeople({
+      actingFor,
+      sessionOfRef: async (agentId, ref) =>
+        (
+          await agentServiceClient(agentId, config.namespace, {
+            timeoutMs: SESSION_REF_LOOKUP_TIMEOUT_MS,
+          }).sessions.byRef.query({ ref })
+        ).sessionId,
+      warn: (message) => getLogger().warn(message),
+    }),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
     cardReach: ownerCardReach,

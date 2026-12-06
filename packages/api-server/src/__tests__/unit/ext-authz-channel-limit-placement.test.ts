@@ -116,7 +116,7 @@ async function check(
     decisions: opaDecisionsOf(opa, () =>
       toolAccessDataOfGrants({ "agent-1": own, ...others }, templateOf),
     ),
-    people: { of: () => [] },
+    people: { of: async () => [] },
   });
   const outcome: ToolAccessGateOutcome = await gate.check({
     agentId: "agent-1",
