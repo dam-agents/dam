@@ -1,4 +1,4 @@
--- Checks migration 0025 on every combination of a grant's tool access and its
+-- Checks migrations 0025 and 0026 on every combination of a grant's tool access and its
 -- Connection's tool mode: after the copy, every tool of every grant gets the
 -- rule it got before, so no Agent gains or loses a tool. Run on an empty
 -- database by `mise run //packages/db:test:tool-rules-migration`.
@@ -150,9 +150,29 @@ BEGIN
     'a grant with two overrides is not its two group rules and two tool rules';
   ASSERT (SELECT count(*) = 5 * 2 FROM tool_rules WHERE agent_id = 'bad-override-rule' AND mode = 'block' AND tool IS NULL),
     'an unreadable access is not two blocking group rules';
-  ASSERT (SELECT tool_access IS NOT NULL FROM connection_grants WHERE connection_id = 'read-only' AND agent_id = 'a-allow-allow-none-none')
-     AND (SELECT tool_access ->> 'mode' = 'read-only' FROM connections WHERE id = 'read-only'),
-    'the old values were not left in place';
+END $$;
+
+-- 0026 drops the grant's old tool access and the Connection's stored mode,
+-- and keeps the tools the Connection last read from its server.
+CREATE TEMP TABLE before_0026 AS SELECT id, tool_access FROM connections;
+CREATE TEMP TABLE rules_before_0026 AS SELECT * FROM tool_rules;
+\ir ../drizzle/0026_drop_old_tool_access.sql
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_name = 'connection_grants' AND column_name = 'tool_access'),
+    'connection_grants still has tool_access';
+  ASSERT NOT EXISTS (SELECT 1 FROM connections WHERE tool_access ? 'mode'), 'a Connection kept its mode';
+  ASSERT NOT EXISTS (
+      SELECT 1 FROM connections c JOIN before_0026 b USING (id)
+      WHERE c.tool_access IS DISTINCT FROM NULLIF(b.tool_access - 'mode', '{}'::jsonb)),
+    'a Connection lost more than its mode';
+  ASSERT (SELECT tool_access -> 'tools' IS NOT NULL FROM connections WHERE id = 'read-only'),
+    'a Connection lost its tool list';
+  ASSERT NOT EXISTS (
+      (SELECT * FROM tool_rules EXCEPT SELECT * FROM rules_before_0026)
+      UNION ALL
+      (SELECT * FROM rules_before_0026 EXCEPT SELECT * FROM tool_rules)),
+    '0026 changed a tool rule';
 END $$;
 
 -- A rule goes with its grant, and with its Connection.

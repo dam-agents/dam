@@ -1064,7 +1064,7 @@ export const connections = pgTable(
     inputs: jsonb("inputs").notNull(),
     auth: jsonb("auth").notNull(),
     contributions: jsonb("contributions").notNull(),
-    /* UNIT_BOUNDARY_DESCRIPTION: the tools the api-server last read from an MCP Connection's server, when it read them, and why the last read failed. Null until the first read, and on a Connection that is not an MCP Connection. The tool mode is a tool rule in `tool_rules`: a `mode` key a Connection made before migration 0023 still holds is no longer read or written. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the tools the api-server last read from an MCP Connection's server, when it read them, and why the last read failed. Null until the first read, and on a Connection that is not an MCP Connection. The tool mode is a tool rule in `tool_rules`. */
     toolAccess: jsonb("tool_access"),
     parentId: text("parent_id").references((): AnyPgColumn => connections.id, {
       onDelete: "cascade",
@@ -1122,8 +1122,6 @@ export const connectionGrants = pgTable(
       .defaultNow()
       .notNull(),
     preferred: boolean("preferred").notNull().default(false),
-    /* UNIT_BOUNDARY_DESCRIPTION: the tool access the grant held before tool rules moved to `tool_rules`. Migration 0023 copied it there; nothing writes or reads it since, and it stays only so an api-server of the previous release reads what it read before while the new one rolls out. */
-    toolAccess: jsonb("tool_access"),
     /* UNIT_BOUNDARY_DESCRIPTION: the Agent's own scope on a GitHub or platform Connection: the repositories and permissions, or the platform's reach. Null: the grant uses the Connection's own credential, as before. */
     scope: jsonb("scope"),
     /* UNIT_BOUNDARY_DESCRIPTION: which derived credential of the Connection matches `scope`, so its gateway sends that one and never the Connection's own. Written with `scope`; null with it. */

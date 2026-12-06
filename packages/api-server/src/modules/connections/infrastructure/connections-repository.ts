@@ -182,7 +182,7 @@ interface ConnectionRow {
 
 const toolListSchema = toolAccessRecordSchema.omit({ mode: true });
 
-/* UNIT_BOUNDARY_DESCRIPTION: a stored Connection row as a Connection, with the tool mode its tool rules store. A `mode` key left in the row's `tool_access` from before the tool rules is not read. */
+/* UNIT_BOUNDARY_DESCRIPTION: a stored Connection row as a Connection, with the tool mode its tool rules store; the row's `tool_access` holds only the tools last read from its server. */
 export function toConnection(
   row: ConnectionRow,
   mode?: ToolMode,
