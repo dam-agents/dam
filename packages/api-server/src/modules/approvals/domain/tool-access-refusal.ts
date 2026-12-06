@@ -110,6 +110,16 @@ export function channelLimitRefusal(
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call whose tool access the gateway could not decide: the policy that decides it could not be reached, gave no decision, or decided from rules older than the last change. Nothing is sent, so the gate fails closed, and since the policy is filled again within seconds the text asks for a retry. It answers every request of the body, in the same shape as a refusal of a blocked tool.
+export function undecidedToolCalls(
+  limit: ToolAccessLimit,
+  input: { ids: readonly JsonRpcId[]; batch: boolean },
+): ToolAccessRefusal {
+  const unsent = input.batch ? " No request of this batch was sent." : "";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${limits(limit)}, and the gateway could not decide this call's tool access just now, so the call was not made.${unsent} Retry in a few seconds.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a batch that holds a call of a tool that needs approval for this agent. The gateway holds one call at a time, as one approval, so it sends no part of the batch and asks the agent to send each call in a request of its own. It answers every request of the batch, in the same shape as a refusal of a blocked tool.
 export function batchedToolCalls(
   limit: ToolAccessLimit,

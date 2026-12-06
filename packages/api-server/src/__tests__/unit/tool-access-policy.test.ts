@@ -1,0 +1,232 @@
+// TEST_OVERVIEW: the tool-access policy that the chart ships for the OPA sidecar gives every tool call the verdict the gate gave in TypeScript before the decision moved to OPA, so no Agent gains or loses a tool. The api-server pushes the tool rules as rows, with each Connection's MCP host, its Template's default tool mode and its read tools, and the policy decides from them: for every tool mode of the Connection or none, a Template with its own read list or none, every grant access (each read rule, each rule of every other tool, and no override or each rule for one tool) or none, a read tool, a write tool and a tool the list does not name, and for a host with two granted Connections, whether the request names one, the other, or neither. The verdict, and which grant decided it, are the same.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type {
+  Connection,
+  GrantToolAccess,
+  ToolMode,
+  ToolRule,
+} from "api-server-api";
+import type {
+  GrantedConnection,
+  ToolAccessTemplate,
+} from "../../modules/connections/domain/tool-access.js";
+import type { ToolAccessQuery } from "../../modules/approvals/services/tool-access-gate.js";
+import { createOpaClient } from "../../modules/tool-policy/infrastructure/opa-client.js";
+import {
+  TOOL_ACCESS_DATA_PATH,
+  TOOL_ACCESS_DECISION_PATH,
+} from "../../modules/tool-policy/infrastructure/opa-tool-decisions.js";
+import {
+  previousToolAccessDecision,
+  startOpa,
+  toolAccessDataOfGrants,
+  type RunningOpa,
+} from "../helpers/opa.js";
+
+const HOST = "mcp.example.com";
+const READ_LIST = ["notes_search", "notes_read"];
+const TOOLS = ["notes_read", "notes_write", "notes_new_tool"];
+const RULES: readonly ToolRule[] = ["allow", "ask", "block"];
+const MODES: readonly (ToolMode | undefined)[] = [
+  undefined,
+  "allow-all",
+  "read-only",
+  "needs-approval",
+];
+
+const templates = {
+  notes: {
+    toolAccess: { readTools: READ_LIST },
+    defaultToolMode: "read-only",
+    authKind: "oauth",
+    contributions: [] as ToolAccessTemplate["contributions"],
+  },
+  asking: {
+    defaultToolMode: "needs-approval",
+    authKind: "oauth",
+    contributions: [] as ToolAccessTemplate["contributions"],
+  },
+} as const;
+const TEMPLATE_IDS = ["notes", "asking", "custom"] as const;
+const templateOf = (id: string) =>
+  id in templates ? templates[id as keyof typeof templates] : undefined;
+
+function everyAccess(): (GrantToolAccess | null)[] {
+  const accesses: (GrantToolAccess | null)[] = [null];
+  for (const read of RULES)
+    for (const write of RULES)
+      for (const override of [null, ...RULES])
+        accesses.push({
+          read,
+          write,
+          overrides: override ? { notes_read: override } : {},
+        });
+  return accesses;
+}
+
+function connectionOf(
+  id: string,
+  templateId: string,
+  mode: ToolMode | undefined,
+  host = HOST,
+): Connection {
+  return {
+    id,
+    ownerId: "owner",
+    templateId,
+    name: id,
+    inputs: {},
+    auth: {
+      kind: "oauth",
+      clientId: "cid",
+      scopes: [],
+      accessTokenRef: { storeId: "test", path: id, field: "access_token" },
+    },
+    contributions: [
+      {
+        kind: "egress-inject",
+        host,
+        headerName: "Authorization",
+        valueFormat: "Bearer {value}",
+      },
+      { kind: "mcp-entry", name: id, url: `https://${host}/mcp` },
+    ],
+    toolAccess: {
+      ...(mode ? { mode } : {}),
+      tools: [
+        { name: "notes_read", readOnly: true },
+        { name: "notes_write", readOnly: false },
+      ],
+      listedAt: null,
+      listError: null,
+    },
+  } as unknown as Connection;
+}
+
+interface Case {
+  readonly grants: readonly GrantedConnection[];
+  readonly connection: string | null;
+  readonly tool: string;
+}
+
+function singleConnectionCases(): Case[] {
+  const cases: Case[] = [];
+  let n = 0;
+  for (const templateId of TEMPLATE_IDS)
+    for (const mode of MODES)
+      for (const access of everyAccess()) {
+        const id = `one-${n++}`;
+        const grants = [
+          {
+            connection: connectionOf(id, templateId, mode),
+            toolAccess: access,
+            channels: null,
+          },
+        ];
+        for (const tool of TOOLS) {
+          cases.push({ grants, connection: id, tool });
+          cases.push({ grants, connection: null, tool });
+        }
+      }
+  return cases;
+}
+
+function twoConnectionCases(): Case[] {
+  const cases: Case[] = [];
+  const accesses = everyAccess().filter((_, i) => i % 3 === 0);
+  let n = 0;
+  for (const first of accesses)
+    for (const second of accesses) {
+      const a = `two-${n}-a`;
+      const b = `two-${n}-b`;
+      const away = `two-${n++}-away`;
+      const grants = [
+        {
+          connection: connectionOf(a, "notes", "needs-approval"),
+          toolAccess: first,
+          channels: null,
+        },
+        {
+          connection: connectionOf(b, "custom", undefined),
+          toolAccess: second,
+          channels: null,
+        },
+        {
+          connection: connectionOf(
+            away,
+            "custom",
+            "read-only",
+            "other.example.com",
+          ),
+          toolAccess: null,
+          channels: null,
+        },
+      ];
+      for (const tool of TOOLS)
+        for (const connection of [null, a, b, away])
+          cases.push({ grants, connection, tool });
+    }
+  return cases;
+}
+
+describe("the tool-access policy", () => {
+  let opa: RunningOpa;
+  beforeAll(async () => {
+    opa = await startOpa();
+  });
+  afterAll(async () => {
+    await opa.stop();
+  });
+
+  // TEST_SCENARIO: every combination the gate decided before, each under an Agent of its own in one push of the data. For each, the real policy's verdict and the grants it names as deciding are those of the earlier TypeScript decision.
+  it(
+    "decides every tool call as the gate did before",
+    { timeout: 120_000 },
+    async () => {
+      const cases = [...singleConnectionCases(), ...twoConnectionCases()];
+      const byAgent = Object.fromEntries(
+        cases.map((c, i) => [`agent-${i}`, c.grants]),
+      );
+      const client = createOpaClient({ url: opa.url, timeoutMs: 30_000 });
+      await client.putData(TOOL_ACCESS_DATA_PATH, {
+        ...toolAccessDataOfGrants(byAgent, templateOf),
+        version: 1,
+      });
+      const mismatches: unknown[] = [];
+      const queue = cases.map((c, i) => ({ c, i }));
+      await Promise.all(
+        Array.from({ length: 8 }, async () => {
+          for (let next = queue.shift(); next; next = queue.shift()) {
+            const query: ToolAccessQuery = {
+              agent: `agent-${next.i}`,
+              connection: next.c.connection,
+              host: HOST,
+              tool: next.c.tool,
+              operations: [],
+              people: null,
+            };
+            const want = previousToolAccessDecision(
+              byAgent,
+              templateOf,
+              query,
+              1,
+            );
+            const got = (await client.evaluate(
+              TOOL_ACCESS_DECISION_PATH,
+              query,
+            )) as typeof want;
+            const shape = (d: typeof want) => ({
+              verdict: d.verdict,
+              rules: d.rules.map((rule) => rule.connection),
+              version: d.version,
+            });
+            if (JSON.stringify(shape(got)) !== JSON.stringify(shape(want)))
+              mismatches.push({ query, want: shape(want), got: shape(got) });
+          }
+        }),
+      );
+      expect(cases.length).toBeGreaterThan(2_000);
+      expect(mismatches.slice(0, 5)).toEqual([]);
+    },
+  );
+});
