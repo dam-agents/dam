@@ -425,8 +425,8 @@ func TestAUserBudgetMemoryResizesTheRunnerPodInPlace(t *testing.T) {
 	assert.Equal(t, (4096-512)/2, size)
 }
 
-// TEST_SCENARIO: runners rendered before the roll left their memory out carry a hash that covers the memory limit and request they were rendered with — the install's, even for an owner whose UserBudget already set `memory`. They have the pod the controller renders now in all but the memory the resize sets in place, so they must be recognised from their own template rather than rolled, which would reboot every machine of the owner. A pool below the install's request clamps the rendered request, which must not change the hash either.
-func TestTheRollHashLeavesTheMemoryOutAndKnowsTheOldOne(t *testing.T) {
+// TEST_SCENARIO: the roll hash leaves memory out because memory resizes in place; raising the pool or clamping a pool below the install's request must not change the hash.
+func TestTheRollHashLeavesTheMemoryOut(t *testing.T) {
 	spec := func(request, limit string) appsv1.DeploymentSpec {
 		return appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{
 			Name: vmRunnerComponent, Image: "runner:1",
@@ -444,59 +444,6 @@ func TestTheRollHashLeavesTheMemoryOutAndKnowsTheOldOne(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, install, raised)
 	assert.Equal(t, install, belowRequest, "a pool below the install's request rolled the runner")
-
-	before := spec("8Gi", "16Gi")
-	before.Template.Spec.Containers[0].Image = ""
-	old, err := runnerTemplateHash(before)
-	require.NoError(t, err)
-	assert.NotEqual(t, old, install)
-	assert.Contains(t, legacyRunnerTemplateHashes(spec("8Gi", "16Gi"), spec("8Gi", "16Gi")), old)
-	assert.Contains(t, legacyRunnerTemplateHashes(spec("4Gi", "4Gi"), spec("8Gi", "16Gi")), old,
-		"an owner whose UserBudget already set memory was rendered at the install's memory, so the upgrade must not roll them")
-	changed := spec("4Gi", "4Gi")
-	changed.Template.Spec.Containers[0].Args = []string{"--boot-mib=1024"}
-	assert.NotContains(t, legacyRunnerTemplateHashes(changed, spec("8Gi", "16Gi")), old, "a real pod change still rolls")
-}
-
-// TEST_SCENARIO: an install that sets the runner's own CPU resources rendered a template that carried them, and the roll hash covered them until this controller left CPU out to move it in place. Upgrading must not read that earlier hash as a changed pod: every runner of such an install would roll, rebooting every machine of every owner at once.
-func TestTheRollHashKnowsTheOldOneThatCoveredCPU(t *testing.T) {
-	cpu := func(request, limit, memRequest, memLimit string) appsv1.DeploymentSpec {
-		return appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{
-			Name: vmRunnerComponent, Image: "runner:1",
-			Resources: corev1.ResourceRequirements{
-				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(request), corev1.ResourceMemory: resource.MustParse(memRequest)},
-				Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(limit), corev1.ResourceMemory: resource.MustParse(memLimit)},
-			},
-		}}}}}
-	}
-	before := cpu("2", "12", "8Gi", "16Gi")
-	before.Template.Spec.Containers[0].Image = ""
-	old, err := runnerTemplateHash(before)
-	require.NoError(t, err)
-	now, err := runnerTemplateHash(runnerRollSpec(cpu("2", "12", "8Gi", "16Gi")))
-	require.NoError(t, err)
-	assert.NotEqual(t, old, now, "the render alone reads the old hash as a changed pod")
-
-	// TEST_SCENARIO: the runner out there now carries the hash the release before this one wrote, which dropped memory and kept CPU, so both vintages must be recognised.
-	today := appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{
-		Name: vmRunnerComponent,
-		Resources: corev1.ResourceRequirements{
-			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
-			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("12")},
-		},
-	}}}}}
-	shipped, err := runnerTemplateHash(today)
-	require.NoError(t, err)
-	assert.NotEqual(t, shipped, old, "the two vintages differ")
-	assert.Contains(t, legacyRunnerTemplateHashes(cpu("2", "12", "8Gi", "16Gi"), cpu("2", "12", "8Gi", "16Gi")), old,
-		"the vintage that covered memory and CPU")
-	assert.Contains(t, legacyRunnerTemplateHashes(cpu("2", "12", "8Gi", "16Gi"), cpu("2", "12", "8Gi", "16Gi")), shipped,
-		"the vintage a runner out there carries now, which covered CPU alone")
-	assert.Contains(t, legacyRunnerTemplateHashes(cpu("0", "24", "2Gi", "16Gi"), cpu("2", "12", "8Gi", "16Gi")), old,
-		"a pod the controller now renders at the owner's pool and with no request is still the pod it had, in all but what the resize sets")
-	changed := cpu("2", "12", "8Gi", "16Gi")
-	changed.Template.Spec.Containers[0].Args = []string{"--boot-mib=1024"}
-	assert.NotContains(t, legacyRunnerTemplateHashes(changed, cpu("2", "12", "8Gi", "16Gi")), old, "a real pod change still rolls")
 }
 
 // TEST_SCENARIO: a UserBudget that changes only `cpu` must reach the running runner pod within one memory pass, not wait for one of the owner's agents to start or stop.

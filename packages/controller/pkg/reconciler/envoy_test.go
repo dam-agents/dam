@@ -1075,7 +1075,6 @@ func TestChainsFromSecrets_SameHeaderFromTwoConnectionsBothSurvive(t *testing.T)
 	assert.Equal(t, first.Name, chains[0].Credentials[0].SecretName)
 	assert.Equal(t, second.Name, chains[0].Credentials[1].SecretName)
 	assert.Equal(t, []string{"conn-a", "conn-b"}, chains[0].ConnectionIDs())
-	assert.True(t, chains[0].ContestedAt("/"))
 }
 
 func TestChainsFromSecrets_SameHeaderTwiceWithinOneConnectionKeepsFirst(t *testing.T) {
@@ -1087,7 +1086,6 @@ func TestChainsFromSecrets_SameHeaderTwiceWithinOneConnectionKeepsFirst(t *testi
 	chains := chainsFromSecrets([]corev1.Secret{only}, nil)
 	require.Len(t, chains, 1)
 	require.Len(t, chains[0].Credentials, 1)
-	assert.False(t, chains[0].ContestedAt("/"))
 }
 
 func TestChainsFromSecrets_DistinctHeadersFromTwoConnectionsAreNotContested(t *testing.T) {
@@ -1104,7 +1102,6 @@ func TestChainsFromSecrets_DistinctHeadersFromTwoConnectionsAreNotContested(t *t
 	chains := chainsFromSecrets([]corev1.Secret{a, b}, nil)
 	require.Len(t, chains, 1)
 	require.Len(t, chains[0].Credentials, 2)
-	assert.False(t, chains[0].ContestedAt("/"))
 	assert.Empty(t, chains[0].CredentialsDisabledAt("conn-a", "/"))
 	assert.Empty(t, chains[0].CredentialsDisabledAt("conn-b", "/"))
 }

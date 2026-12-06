@@ -338,12 +338,22 @@ func (r *AgentReconciler) exposeGatewayOnHost(ctx context.Context, agentName str
 	return int(svc.Spec.Ports[0].NodePort), nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a vm agent has no pod, so its Service selects the owner's runner and maps the agent port onto the one that machine publishes there — which needs a ClusterIP, since a headless Service hands back the pod address without remapping the port. Selecting works only because the runner shares this namespace; a selector never reaches across one. It is applied rather than created once, because the published port moves when a machine is recreated, and a headless one, the container's, is replaced, since a cluster address cannot be given to a Service in place.
+// UNIT_BOUNDARY_DESCRIPTION: a vm agent has no pod, so its Service selects the owner's runner and maps the agent port onto the one that machine publishes there — which needs a ClusterIP, since a headless Service hands back the pod address without remapping the port. Selecting works only because the runner shares this namespace; a selector never reaches across one. It is applied rather than created once, because the published port moves when a machine is recreated.
 func (r *AgentReconciler) applyVMAgentService(ctx context.Context, name, owner string, port int, ownerRef metav1.OwnerReference) error {
-	desired := BuildAgentService(name, r.config, ownerRef)
-	desired.Spec.ClusterIP = ""
-	desired.Spec.Selector = vmRunnerSelector(owner)
-	desired.Spec.Ports[0].TargetPort = intstr.FromInt(port)
+	desired := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       r.config.Namespace,
+			Labels:          map[string]string{LabelAgent: name, LabelPair: name, LabelRole: RoleAgent},
+			OwnerReferences: []metav1.OwnerReference{ownerRef},
+		},
+		Spec: corev1.ServiceSpec{
+			Selector: vmRunnerSelector(owner),
+			Ports: []corev1.ServicePort{{
+				Name: "acp", Port: 8080, TargetPort: intstr.FromInt(port),
+			}},
+		},
+	}
 	if r.config.VM.Runner.HostAddress != "" {
 		desired.Spec.Selector = nil
 		if err := r.applyHostRunnerEndpoints(ctx, desired, port); err != nil {
@@ -353,11 +363,6 @@ func (r *AgentReconciler) applyVMAgentService(ctx context.Context, name, owner s
 
 	cli := r.client.CoreV1().Services(r.config.Namespace)
 	existing, err := cli.Get(ctx, name, metav1.GetOptions{})
-	if err == nil && existing.Spec.ClusterIP == corev1.ClusterIPNone {
-		if err = cli.Delete(ctx, name, metav1.DeleteOptions{}); err == nil || k8serrors.IsNotFound(err) {
-			err = k8serrors.NewNotFound(corev1.Resource("services"), name)
-		}
-	}
 	if k8serrors.IsNotFound(err) {
 		_, err = cli.Create(ctx, desired, metav1.CreateOptions{})
 		return err

@@ -113,7 +113,6 @@ type envoyPathRewrite struct {
 }
 
 type envoyHostChain struct {
-	RequireAddress bool
 	// UNIT_BOUNDARY_DESCRIPTION: set on every chain of an agent whose owner turned on web search control. A metered chain then sends each request's whole body to the ext_authz check, which holds a model call that declares a web search tool.
 	WebSearchControl bool
 	// UNIT_BOUNDARY_DESCRIPTION: set on a chain when a Connection on its host asks for its requests to be checked with their body. The chain then sends each request's whole body to the ext_authz check, whatever the agent's own choices are.
@@ -214,10 +213,6 @@ func scopeCovers(scope, route string) bool {
 	return strings.HasPrefix(route, scope)
 }
 
-func scopesOverlap(a, b string) bool {
-	return scopeCovers(a, b) || scopeCovers(b, a)
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: the HCM settings a router that matches on a path prefix needs. Envoy routes on the raw `:path` unless told otherwise, so a dot segment or a doubled slash steps out of the prefix the route matched into a path that route's credential was kept off, and an escaped slash cannot be resolved at all. Merging the path and refusing an escaped slash happen before any filter or route reads it.
 func pathNormalizationHCM() ev {
 	return ev{
@@ -266,24 +261,6 @@ func (c envoyHostChain) credentialsAt(scope string) []envoyCredential {
 		}
 	}
 	return out
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: whether two Connections inject one header on this scope. Header names ignore case in HTTP, so two spellings of one name are one header.
-func (c envoyHostChain) ContestedAt(scope string) bool {
-	owners := map[string]string{}
-	for _, cred := range c.credentialsAt(scope) {
-		name := strings.ToLower(cred.HeaderName)
-		if owner, seen := owners[name]; seen && owner != cred.ConnectionID {
-			return true
-		}
-		owners[name] = cred.ConnectionID
-	}
-	return false
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: whether a request naming no Connection on this scope is refused at the gateway. A contested scope is refused, since serving it from whichever credential sorted first acts as the wrong account. On an Agent requiring addresses every injector skips such a request, so it goes upstream with no credential and nothing is refused.
-func (c envoyHostChain) RefusesUnaddressedAt(scope string) bool {
-	return !c.RequireAddress && c.ContestedAt(scope)
 }
 
 func (c envoyHostChain) ScopesOf(connectionID string) []string {
@@ -1030,17 +1007,15 @@ func newEnvoyOTelView(instanceName string, cfg *config.Config) envoyOTelView {
 
 // UNIT_BOUNDARY_DESCRIPTION: the owner's per-agent choices that change what the agent's gateway renders, so each one also moves the gateway's revision and rolls it. The address requirement is not one of them: every gateway adds a Connection's credential only to a request that names that Connection, by its placeholder or its path prefix, so a request that names none goes upstream with the credential it already carries. An Agent's spec still carries the setting, and the guests that read it keep their answer, but the gateway renders the same either way.
 type gatewayChoices struct {
-	RequireAddress   bool
 	WebSearchControl bool
 }
 
 func gatewayChoicesOf(spec *apiv1.AgentSpec) gatewayChoices {
-	return gatewayChoices{RequireAddress: true, WebSearchControl: spec.WebSearchControl}
+	return gatewayChoices{WebSearchControl: spec.WebSearchControl}
 }
 
 func (g gatewayChoices) applyTo(chains []envoyHostChain) {
 	for i := range chains {
-		chains[i].RequireAddress = g.RequireAddress
 		chains[i].WebSearchControl = g.WebSearchControl
 	}
 }
@@ -1153,9 +1128,6 @@ func envoyGatewayRev(cfg *config.Config, secrets []corev1.Secret, l7Hosts []stri
 	}
 	if cfg.GatewayAccessLog {
 		rev += "\naccess-log"
-	}
-	if choices.RequireAddress {
-		rev += "\nrequire-connection-address"
 	}
 	if choices.WebSearchControl {
 		rev += "\nweb-search-control"

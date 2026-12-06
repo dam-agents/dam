@@ -48,7 +48,6 @@ func testRow(t *testing.T) agentRow {
 		MemoryLimit:           "4Gi",
 		DiskSize:              ptr("30Gi"),
 		Sweepable:             true,
-		LifetimeMs:            ptr(int64(3600000)),
 		Generation:            7,
 		CreatedAt:             time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC),
 		SignalVersion:         11,
