@@ -2082,6 +2082,23 @@ apiServer:
     # Service publishes it as `sentry`, and no ingress routes to it, so it is
     # reachable in the cluster only.
     port: 4003
+    # Sentry's data check. Once the tool access policy allows a tool call of
+    # an Agent with Sentry on, or before it asks for an approval, the egress
+    # gate sends the call to this address and acts on the verdict: a call
+    # carrying data a rule of the company security policy refuses is refused
+    # with the policy's sentence. The data rules are Sentry's own and never
+    # reach the platform. No verdict within the timeout refuses the call.
+    dataCheck:
+      # The check's base URL, in the cluster, such as
+      # http://mcp-policy.sentry-dam.svc:9191. Empty: the install has no
+      # data check.
+      url: ""
+      # A Secret in the release namespace whose `token` key the gate presents
+      # as a bearer. With the URL set and the Secret missing, every call the
+      # data check would be asked about is refused.
+      tokenSecret: ""
+      # How long the gate waits for a verdict, the check's own wait included.
+      timeoutSeconds: 6
 
 # -- Where Agents and user budgets are authoritative.
 #

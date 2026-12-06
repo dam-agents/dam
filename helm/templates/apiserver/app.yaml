@@ -397,6 +397,22 @@ spec:
             - name: SENTRY_PORT
               value: {{ $.Values.apiServer.sentry.port | quote }}
             {{- end }}
+            {{- with .dataCheck }}
+            {{- if .url }}
+            - name: SENTRY_DATA_CHECK_URL
+              value: {{ .url | quote }}
+            - name: SENTRY_DATA_CHECK_TIMEOUT_MS
+              value: {{ mul (.timeoutSeconds | int) 1000 | quote }}
+            {{- with .tokenSecret }}
+            - name: SENTRY_DATA_CHECK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: token
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if .Values.e2e.enabled }}

@@ -432,6 +432,10 @@ import { composeToolPolicy } from "./modules/tool-policy/compose.js";
 import { createActingFor } from "./modules/tool-policy/domain/acting-for.js";
 import { createSessionPeople } from "./modules/tool-policy/services/session-people.js";
 import { createSessionTokens } from "./modules/tool-policy/domain/session-token.js";
+import {
+  createSentryDataCheck,
+  sentryAgentOf,
+} from "./modules/tool-policy/infrastructure/sentry-data-check.js";
 import { agentServiceClient } from "./core/agent-service-client.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
 import { outboundFetch } from "./modules/connections/infrastructure/outbound-fetch.js";
@@ -2704,6 +2708,20 @@ export async function bootstrap() {
       agentHasSentry,
     ),
     toolAccessDecisions: toolPolicy.decisions,
+    ...(config.sentryEnabled && config.sentryDataCheckUrl
+      ? {
+          dataCheck: {
+            sentryAgent: sentryAgentOf({
+              agent: (agentId) => agentsRepo.get(agentId),
+            }),
+            ...createSentryDataCheck({
+              url: config.sentryDataCheckUrl,
+              token: config.sentryDataCheckToken,
+              timeoutMs: config.sentryDataCheckTimeoutMs,
+            }),
+          },
+        }
+      : {}),
     toolAccessPeople: createSessionPeople({
       actingFor,
       tokens: sessionTokens,

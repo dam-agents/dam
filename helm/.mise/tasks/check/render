@@ -1288,3 +1288,19 @@ done
   { echo "istio.waypoint.resources does not reach the waypoint's istio-proxy container" >&2; exit 1; }
 helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set clickstack.collector.resources=null >/dev/null ||
   { echo "an install that leaves the collector's resources to the namespace defaults fails to render" >&2; exit 1; }
+# Sentry's data check reaches the api-server as its address, its token Secret
+# and its timeout in milliseconds, and an install without an address renders
+# none of them, so it has no data check.
+sentry=$(helm template platform . "${COMMON[@]}" --set apiServer.sentry.enabled=true \
+  --set apiServer.sentry.dataCheck.url=http://mcp-policy.sentry-dam.svc:9191 \
+  --set apiServer.sentry.dataCheck.tokenSecret=sentry-data-check-token \
+  --show-only templates/apiserver/app.yaml | yq -o=json)
+jq -e -s '
+  (map(select(.kind == "Deployment"))[0].spec.template.spec.containers[] | select(.name == "apiserver") | .env) as $env
+  | ($env | map(select(.name == "SENTRY_DATA_CHECK_URL"))[0].value) == "http://mcp-policy.sentry-dam.svc:9191"
+  and ($env | map(select(.name == "SENTRY_DATA_CHECK_TIMEOUT_MS"))[0].value) == "6000"
+  and ($env | map(select(.name == "SENTRY_DATA_CHECK_TOKEN"))[0].valueFrom.secretKeyRef.name) == "sentry-data-check-token"' <<<"$sentry" >/dev/null ||
+  { echo "Sentry's data check did not reach the api-server as its address, timeout and token Secret" >&2; exit 1; }
+none=$(helm template platform . "${COMMON[@]}" --set apiServer.sentry.enabled=true --show-only templates/apiserver/app.yaml)
+! grep -q SENTRY_DATA_CHECK <<<"$none" ||
+  { echo "an install with Sentry and no data check address rendered the data check" >&2; exit 1; }

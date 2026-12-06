@@ -62,3 +62,4 @@ A new data version is pushed on a write of either policy's rules, a deleted Agen
 - [tool-access](tool-access.md): the tool rules that are the base of every decision.
 - [company-security-policy](company-security-policy.md) and [agent-policy](agent-policy.md): where the rules come from.
 - [call-attribution](call-attribution.md): the people the Agent acts for, whose roles the rules read.
+- [data-check](data-check.md): the check that runs once the policy allows a call.

@@ -302,6 +302,10 @@ const configSchema = z.object({
   sentryDescription: z.string().min(1).optional(),
   sentryServiceToken: z.string().min(16).optional(),
   sentryPort: z.coerce.number().default(4003),
+  /* UNIT_BOUNDARY_DESCRIPTION: Sentry's data check (Helm apiServer.sentry.dataCheck), which the egress gate asks about the data of every tool call of an Agent with Sentry on that the tool-access policy allowed or asks about. Unset, the install has no data check. The token is the bearer the gate presents; with the address set and no token, every such call is refused. The timeout covers the check's own wait for its verdict, and no answer within it refuses the call. */
+  sentryDataCheckUrl: z.url().optional(),
+  sentryDataCheckToken: z.string().min(16).optional(),
+  sentryDataCheckTimeoutMs: z.coerce.number().int().positive().default(6_000),
   databaseUrl: z.string(),
   databaseCaCertPath: z.string().optional(),
   /* UNIT_BOUNDARY_DESCRIPTION: the most connections the api-server's pool opens. Two at least, because a lock is a transaction of its own and the work inside it reads the pool: a pool of one would wait on itself. */
@@ -564,6 +568,10 @@ export function loadConfig(): Config {
     sentryDescription: process.env.SENTRY_DESCRIPTION || undefined,
     sentryServiceToken: process.env.SENTRY_SERVICE_TOKEN || undefined,
     sentryPort: process.env.SENTRY_PORT,
+    sentryDataCheckUrl: process.env.SENTRY_DATA_CHECK_URL || undefined,
+    sentryDataCheckToken: process.env.SENTRY_DATA_CHECK_TOKEN || undefined,
+    sentryDataCheckTimeoutMs:
+      process.env.SENTRY_DATA_CHECK_TIMEOUT_MS || undefined,
     databaseUrl: process.env.DATABASE_URL,
     databaseCaCertPath: process.env.DATABASE_CA_CERT_PATH,
     databasePoolMax: process.env.DATABASE_POOL_MAX,

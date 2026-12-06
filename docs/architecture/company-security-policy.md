@@ -28,7 +28,7 @@ The write replaces every company rule, so a new version's rules replace the old 
 A write for a version the policy no longer holds is refused as stale, so Sentry splits the newer one.
 Until it writes, the earlier version's rules still decide, and the Operator page says so.
 The endpoint takes only rules about who may do what.
-Rules about which data may go where are Sentry's own and never reach the database.
+Rules about which data may go where are Sentry's own and never reach the database ([data-check](data-check.md)).
 The Operator page lists the rules under the text, read-only.
 The rules are read-only everywhere: no API of the app writes one, and the only way to change them is the policy's text.
 
@@ -88,5 +88,6 @@ How the company rules decide a call, with the agent policy's, is under [policy-d
 
 - [agent-policy](agent-policy.md): the policy an Agent's owner writes, split the same way.
 - [policy-decisions](policy-decisions.md): how the company rules decide a call.
+- [data-check](data-check.md): the policy's rules about which data may leave.
 - [tool-access](tool-access.md): the tool rules the company rules decide beside.
 - [ask-once](ask-once.md): the remembered answers a company rule can still refuse.
