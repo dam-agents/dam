@@ -1,24 +1,9 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect, beforeEach } from "vitest";
-import type { AgentsService } from "api-server-api";
-import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { deflateSync } from "node:zlib";
-import {
-  createSlackWorker,
-  type SlackOAuthPending,
-} from "../../modules/channels/infrastructure/slack.js";
-import {
-  createFakeSlackGateway,
-  FAKE_WORKSPACE,
-} from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient } from "../../core/acp-client.js";
+import { FAKE_WORKSPACE } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import { configureLogger } from "../../core/logger.js";
-import type { DomainEvent } from "../../events.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import { slackWorkerHarness } from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const USER = "U-SENDER";
 const CHANNEL = "C-CHAN";
 const FILE_URL = "https://files.slack.com/files-pri/T1-F1/screenshot.png";
@@ -63,68 +48,11 @@ function png(): Buffer {
 }
 
 function harness() {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
-  const prompts: Array<string | ContentBlock[]> = [];
-  const pending = createMemoryTtlStore<SlackOAuthPending>(600_000);
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async (prompt) => {
-      prompts.push(prompt);
-      return "the answer";
+  const { gw, prompts, worker } = slackWorkerHarness({
+    agentNames: {},
+    deps: {
+      listWorkspaces: async () => [FAKE_WORKSPACE],
     },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  };
-  const agents = {
-    ensureReady: async () => {},
-    isAllowedUser: async () => false,
-  } as unknown as AgentsService;
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => null } as never,
-    oauthConfig: {
-      keycloakExternalUrl: "http://kc",
-      keycloakUrl: "http://kc",
-      keycloakRealm: "platform",
-      keycloakClientId: "c",
-      callbackUrl: "http://ui/api/slack/oauth/callback",
-    } as never,
-    pendingOAuthFlows: pending,
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        {
-          instanceName: "agent-1",
-          owner: OWNER,
-          ambient: false,
-          isDefault: true,
-        },
-      ],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [FAKE_WORKSPACE],
-    emit: (e) => events.push(e),
   });
 
   return {

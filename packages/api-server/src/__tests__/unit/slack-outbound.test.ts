@@ -1,24 +1,18 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect, vi } from "vitest";
-import type { AgentsService } from "api-server-api";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
 import {
   channelBlocksText,
   checkChannelBlocks,
   type ChannelBlock,
 } from "../../modules/channels/domain/channel-blocks.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import {
-  createFakeSlackGateway,
-  type FakeSlackChannel,
-} from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import type { AcpClient } from "../../core/acp-client.js";
+import type { FakeSlackChannel } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import { configureLogger } from "../../core/logger.js";
 import { artifactLinks, type StubArtifact } from "../helpers/artifact-links.js";
 import type { LinkOutboundArtifacts } from "../../modules/channels/infrastructure/outbound-artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const BOUND = "C-BOUND";
 const OWNER_SLACK = "U-OWNER";
 const signed = (t: string, bold = "*") =>
@@ -39,18 +33,6 @@ function harness(opts: {
   artifacts?: StubArtifact[];
   linkArtifacts?: LinkOutboundArtifacts;
 }) {
-  const gw = createFakeSlackGateway();
-  gw.setChannels(opts.channels ?? [], opts.workspace ?? "");
-  if (opts.gatewayDown) {
-    gw.start = async () => false;
-  }
-  const acp = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async () => "x",
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  } as unknown as AcpClient;
   const registry = {
     resolveSlackBindings: async () => [],
     resolveSlackChannelsByInstance: async () =>
@@ -67,54 +49,34 @@ function harness(opts: {
           ]
         : [],
   };
-  const agents = {
-    ensureReady: async () => {},
-  } as unknown as AgentsService;
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: {
-      resolve: async () => null,
-      externalUsersOf: async (_provider: string, sub: string) =>
-        sub === OWNER ? (opts.ownerSlackUsers ?? [OWNER_SLACK]) : [],
-      externalLinksOf: async (_provider: string, sub: string) => {
-        if (opts.identityLinksFail) throw new Error("identity store down");
-        return sub === OWNER
-          ? (
-              opts.ownerSlackLinks ?? [
-                { id: OWNER_SLACK, teamId: opts.workspace ?? "" },
-              ]
-            ).map(({ id, teamId }) => ({ externalUserId: id, teamId }))
-          : [];
-      },
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: registry as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
+  const { gw, worker } = slackWorkerHarness({
+    agentNames: {},
+    deps: {
+      identityLinks: {
+        resolve: async () => null,
+        externalUsersOf: async (_provider: string, sub: string) =>
+          sub === OWNER ? (opts.ownerSlackUsers ?? [OWNER_SLACK]) : [],
+        externalLinksOf: async (_provider: string, sub: string) => {
+          if (opts.identityLinksFail) throw new Error("identity store down");
+          return sub === OWNER
+            ? (
+                opts.ownerSlackLinks ?? [
+                  { id: OWNER_SLACK, teamId: opts.workspace ?? "" },
+                ]
+              ).map(({ id, teamId }) => ({ externalUserId: id, teamId }))
+            : [];
+        },
+      } as never,
+      channelRegistry: registry as never,
+      listWorkspaces: async () => opts.workspaces ?? [],
+      linkArtifacts:
+        opts.linkArtifacts ?? artifactLinks(opts.artifacts ?? [], "http://ui"),
     },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => opts.workspaces ?? [],
-    emit: () => {},
-    linkArtifacts:
-      opts.linkArtifacts ?? artifactLinks(opts.artifacts ?? [], "http://ui"),
   });
+  gw.setChannels(opts.channels ?? [], opts.workspace ?? "");
+  if (opts.gatewayDown) {
+    gw.start = async () => false;
+  }
 
   return {
     gw,

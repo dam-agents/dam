@@ -1,21 +1,11 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect, beforeEach } from "vitest";
-import type { AgentsService } from "api-server-api";
-import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
+import { EventType, type ChannelTurnRelayed } from "../../events.js";
 import {
-  EventType,
-  type ChannelTurnRelayed,
-  type DomainEvent,
-} from "../../events.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const STRANGER = "U-STRANGER";
 
 const logLines: string[] = [];
@@ -33,63 +23,24 @@ function harness(opts: {
   binding: Binding;
   termsAccepted?: (sub: string) => boolean;
 }) {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
-  const prompts: Array<string | ContentBlock[]> = [];
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async (prompt) => {
-      prompts.push(prompt);
-      return "the answer";
+  const { gw, events, prompts, worker } = slackWorkerHarness({
+    agentNames: {},
+    deps: {
+      channelRegistry: {
+        resolveSlackBindings: async () =>
+          opts.binding
+            ? [
+                {
+                  instanceName: opts.binding.instanceName,
+                  owner: opts.binding.owner,
+                  ambient: false,
+                  isDefault: true,
+                },
+              ]
+            : [],
+      } as never,
+      isTermsAccepted: async (sub) => opts.termsAccepted?.(sub) ?? true,
     },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  };
-  const agents = {
-    ensureReady: async () => {},
-  } as unknown as AgentsService;
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => null } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () =>
-        opts.binding
-          ? [
-              {
-                instanceName: opts.binding.instanceName,
-                owner: opts.binding.owner,
-                ambient: false,
-                isDefault: true,
-              },
-            ]
-          : [],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async (sub) => opts.termsAccepted?.(sub) ?? true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: (e) => events.push(e),
   });
 
   return {
