@@ -112,14 +112,6 @@ export function spentOfLimit(
   return `${bareSpend(spentMicros, unit)} of ${limit}`;
 }
 
-export function spentOfLimitToday(
-  spentMicros: number,
-  amountMicros: number,
-  unit: SpendUnit,
-): string {
-  return `${spentOfLimit(spentMicros, amountMicros, unit)} today`;
-}
-
 export function percentOfLimit(
   spentMicros: number,
   effectiveMicros: number,
