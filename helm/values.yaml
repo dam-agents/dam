@@ -2030,6 +2030,21 @@ apiServer:
     limits:
       cpu: "2"
       memory: 2Gi
+  # -- The OPA sidecar that decides the tool access of every MCP tool call the
+  # egress gate checks. It runs in the api-server's pod and listens on the
+  # pod's loopback only; the api-server pushes the tool rules to it as data,
+  # and refuses a call it cannot decide. The policy is helm/policy/tool_access.rego,
+  # shipped by the chart. The image is the same OPA release as the `opa` tool
+  # in .mise/config.toml, which runs the policy's tests.
+  opa:
+    image: mirror.gcr.io/openpolicyagent/opa:1.20.2-static@sha256:bb245e9e36be0d0ed486c240b606c56be7aba96014a4a87895fed4ba7a6dfa8d
+    port: 8181
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
 
 # -- Where Agents and user budgets are authoritative.
 #
