@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Prints the id a runner release's runtime is named by: the digest of every
+# input the image build (tasks/oci) turns into that runtime. Hashes the inputs
+# and not the built bytes: a libkrun rebuilt from the same sources need not be
+# byte-identical, and an id that moved at every build would stage a new runtime
+# on every node.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+{
+  # <base image reference>, from .mise/config.toml: the libc the runner links.
+  echo "$1"
+  # The disk template, as its recipe: mkfs.btrfs mints a filesystem uuid and a
+  # creation time, so two builds of it never match.
+  cat .mise/make-storage-template
+  cat smolvm.pin smolvm.patch libkrun.patch libkrunfw.patch
+} | sha256sum | cut -d' ' -f1

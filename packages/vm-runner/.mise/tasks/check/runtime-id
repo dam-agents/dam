@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+#MISE description="The runtime id names the disk template's recipe as well as the pins"
+#MISE sources=[".mise/runtime-id", ".mise/make-storage-template", "smolvm.pin", "smolvm.patch", "libkrun.patch", "libkrunfw.patch"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+# A node keeps the runtime it already staged under a release's id, so an id that
+# leaves out what the image build puts in the runtime serves the old one there:
+# a handed-off runner's machines boot a previous release's disk template where a
+# fresh pod's boot the new one.
+set -euo pipefail
+pkg="$(cd "$(dirname "$0")/../../.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+base=example.invalid/base@sha256:0
+# .mise/runtime-id reads its inputs from its own package, so this hands it a
+# copy of them, then changes one input at a time.
+copy() {
+  rm -rf "$tmp/pkg"
+  mkdir -p "$tmp/pkg/.mise"
+  cp "$pkg"/{smolvm.pin,smolvm.patch,libkrun.patch,libkrunfw.patch} "$tmp/pkg/"
+  cp "$pkg/.mise/runtime-id" "$pkg/.mise/make-storage-template" "$tmp/pkg/.mise/"
+}
+id() { "$tmp/pkg/.mise/runtime-id" "$base"; }
+
+copy
+same="$(id)"
+[[ "$same" =~ ^[0-9a-f]{64}$ ]] || { echo "the runtime id is not a sha256 digest: $same" >&2; exit 1; }
+[ "$same" = "$(id)" ] || { echo "one set of inputs names two runtimes" >&2; exit 1; }
+printf '\n' >> "$tmp/pkg/.mise/make-storage-template"
+[ "$same" != "$(id)" ] || { echo "the runtime id ignores the disk template's recipe" >&2; exit 1; }
+copy
+[ "$same" = "$(id)" ] || { echo "the runtime id moves without a change to its inputs" >&2; exit 1; }
+printf '\n' >> "$tmp/pkg/smolvm.patch"
+[ "$same" != "$(id)" ] || { echo "the runtime id ignores the smolvm patch" >&2; exit 1; }
