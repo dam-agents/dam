@@ -7,6 +7,12 @@ import {
   type CompanyPolicy,
   type CompanyRuleInput,
 } from "api-server-api";
+import type { ToolRuleTarget } from "../../modules/connections/compose.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the MCP Connections of Agents as the Sentry API reads them. `targets` answers null for an Agent the install does not hold. */
+export interface SentryToolRules {
+  targets(agentId: string): Promise<ToolRuleTarget[] | null>;
+}
 
 /* UNIT_BOUNDARY_DESCRIPTION: the company security policy as the Sentry API reads it and the rules it writes. `write` throws StaleCompanyPolicyVersion (`error.name`) for a version the policy does not hold. */
 export interface SentryCompanyPolicy {
@@ -36,15 +42,26 @@ function serviceTokenOnly(token: string): MiddlewareHandler {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the in-cluster API through which Sentry reaches the api-server, at `/internal/sentry`. Every request carries the install's service token as a bearer, or is refused with 401. `GET /company-policy` answers the company security policy an Operator wrote, `{ text, version, rulesVersion, rules }`, so Sentry splits each version once. `PUT /company-rules` takes `{ version, rules: [{ text, operations: [{ host, tool, operation }], agents, roles }] }`, the rules split from that version, data and never code, and replaces every company rule with them: 200 with what it wrote, 400 for a body it cannot take, and 409 (`stale-version`) when the policy no longer is at that version, so Sentry splits the newer one.
+ * UNIT_BOUNDARY_DESCRIPTION: the in-cluster API through which Sentry reaches the api-server, at `/internal/sentry`. Every request carries the install's service token as a bearer, or is refused with 401. `GET /agents/:agentId/tool-rules` answers the Agent's MCP Connections, each with its MCP host and the operations of each of its tools that has them, or 404 for an Agent the install does not hold. `GET /company-policy` answers the company security policy an Operator wrote, `{ text, version, rulesVersion, rules }`, so Sentry splits each version once. `PUT /company-rules` takes `{ version, rules: [{ text, operations: [{ host, tool, operation }], agents, roles }] }`, the rules split from that version, data and never code, and replaces every company rule with them: 200 with what it wrote, 400 for a body it cannot take, and 409 (`stale-version`) when the policy no longer is at that version, so Sentry splits the newer one.
  */
 export function createSentryApi(deps: {
   token: string;
+  toolRules: SentryToolRules;
   companyPolicy: SentryCompanyPolicy;
 }): Hono {
   const app = new Hono();
   const routes = new Hono();
   routes.use("*", serviceTokenOnly(deps.token));
+  routes.get("/agents/:agentId/tool-rules", async (c) => {
+    const agentId = c.req.param("agentId");
+    const connections = await deps.toolRules.targets(agentId);
+    if (connections === null)
+      return c.json(
+        { error: "not-found", message: "no such agent on this install" },
+        404,
+      );
+    return c.json({ agentId, connections });
+  });
   routes.get("/company-policy", async (c) => {
     const policy = await deps.companyPolicy.read();
     return c.json(policy);
@@ -83,6 +100,7 @@ export function createSentryApi(deps: {
 export function startSentryApi(deps: {
   port: number;
   token: string;
+  toolRules: SentryToolRules;
   companyPolicy: SentryCompanyPolicy;
 }): {
   close(cb?: () => void): unknown;

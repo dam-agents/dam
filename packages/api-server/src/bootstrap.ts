@@ -415,6 +415,7 @@ import {
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolAccessData,
+  sentryToolTargetsOf,
   createToolAnswerWriter,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -3405,12 +3406,19 @@ export async function bootstrap() {
     artifactLibraryFor,
     spendCalls: spend.agentSpend,
   };
+  const sentryToolRules = sentryToolTargetsOf({
+    db,
+    templates: connectionsBoot.templates,
+    agentExists: async (agentId) =>
+      Boolean((await agentsRepo.get(agentId).catch(() => null))?.owner),
+  });
   const sentryDeps =
     config.sentryServiceToken === undefined
       ? null
       : {
           port: config.sentryPort,
           token: config.sentryServiceToken,
+          toolRules: sentryToolRules,
           companyPolicy: {
             read: companyPolicy.read,
             write: (version: number, rules: readonly CompanyRuleInput[]) =>

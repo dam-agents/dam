@@ -54,7 +54,9 @@ import {
 } from "./domain/connection-template.js";
 import {
   heldToolAccess,
+  mcpServerOf,
   toolAccessFor,
+  toolOperationsOf,
   type LimitingConnection,
   type McpToolLister,
   type ToolAccessLimit,
@@ -343,6 +345,41 @@ export function createProviderEgressScopes(db: Db): {
       return providerEgressScopes(granted).some((scope) =>
         scopeCovers(scope, request),
       );
+    },
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: one MCP Connection an Agent holds, as Sentry reads it to check the rules it splits from a policy: its MCP host, and the operations of each of its tools that has them. */
+export interface ToolRuleTarget {
+  readonly host: string;
+  readonly operations: Readonly<Record<string, readonly string[]>>;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the MCP Connections an Agent holds whose requests the gateway reads, the only ones a tool rule decides, as the Sentry API reads them; null for an Agent the install does not hold. */
+export function sentryToolTargetsOf(deps: {
+  db: Db;
+  templates: Pick<ConnectionTemplateRegistry, "get">;
+  agentExists(agentId: string): Promise<boolean>;
+}): { targets(agentId: string): Promise<ToolRuleTarget[] | null> } {
+  const repo = createConnectionsRepository(deps.db);
+  return {
+    async targets(agentId) {
+      if (!(await deps.agentExists(agentId))) return null;
+      const granted = await repo.listGrantedConnections(agentId);
+      return granted.flatMap(({ connection }) => {
+        const server = mcpServerOf(connection);
+        if (!server) return [];
+        const ofConnection = toolOperationsOf(
+          deps.templates.get(connection.templateId),
+        );
+        const operations = Object.fromEntries(
+          (connection.toolAccess?.tools ?? []).flatMap((tool) => {
+            const ops = ofConnection.operationsOfTool(tool.name);
+            return ops.length > 0 ? [[tool.name, ops] as const] : [];
+          }),
+        );
+        return [{ host: server.host, operations }];
+      });
     },
   };
 }

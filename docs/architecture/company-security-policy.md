@@ -17,6 +17,7 @@ With `apiServer.sentry.enabled` false no Agent has Sentry on, whatever its store
 Sentry reaches the api-server through the Sentry API, `/internal/sentry`, on a port of its own (Helm `apiServer.sentry.port`).
 The api-server's Service publishes that port, and no ingress routes to it.
 Every request carries the install's service token as a bearer, or is refused with 401.
+Sentry reads an Agent's MCP Connections, each with its MCP host and the operations of its tools, with `GET /internal/sentry/agents/{id}/tool-rules`.
 
 ### Writing and splitting
 
