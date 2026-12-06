@@ -51,7 +51,7 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 18. As an owner, I want each refusal to name the rule behind it (the Agent's description, my setting, or the company policy), so that I know where to change it.
 19. As an owner, I want an approval for an Ask once tool to say the answer will be remembered, so that I know what my click does.
 20. As an owner, I want my existing tool access settings to carry over unchanged, so that no Agent gains or loses a tool on upgrade.
-21. As an editor, I want to see and change an Agent's tool rules, and to answer its asks, so that I can work with the Agent the owner shared with me.
+21. As an editor, I want to see an Agent's tool rules and to answer its asks, so that I can work with the Agent the owner shared with me.
 22. As an Operator, I want to write the company security policy once, in plain language, so that every Agent follows it.
 23. As an Operator, I want to see the rules Sentry split from the policy, with the roles each needs, so that I can check the policy was understood.
 24. As an Operator, I want a rule about who may do what to apply to every Agent the rule names, so that I do not set it Agent by Agent.
@@ -103,8 +103,9 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 
 - **Changing a tool rule's mode, or "Ask again",** deletes its remembered answer.
 
-- **Who may change rules and answer asks:** anyone who can use the Agent, owner and editors, the person asking included.
-  This is deliberately open for now, and is decided before the feature leaves experimental.
+- **Who may change rules and answer asks:** the Agent's owner changes its tool rules and chooses "Ask again", as owners change a Connection's tool access today.
+  Anyone who can use the Agent, owner and editors, answers its asks, the person asking included.
+  TODO: decide with DAM's team who else may change tool rules (#10), before the feature leaves experimental.
 
 - **The decision**, for each operation of the call:
   the Agent's tool rule (an operation without a rule follows its tool's rule, then the grant's rule for every other tool) gives allow, ask or block, and an Ask once rule with a remembered answer gives that answer;
@@ -166,7 +167,7 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 
 ## Out of Scope
 
-- Who may change tool rules and answer asks beyond "anyone who can use the Agent"; it is decided before the feature leaves experimental.
+- Letting anyone but the owner change tool rules; it is decided with DAM's team (#10) before the feature leaves experimental.
 - Expiry of remembered answers.
 - Remembered answers narrower than their rule, such as per repository or per person.
 - Moving data governance into OPA; it stays Sentry's own check after OPA.
