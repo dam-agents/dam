@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Ask once in the Tool access dialog. Each rule offers Allow, Ask always, Ask once and Block. An Ask once rule with a remembered answer shows it under the rule: the verdict, who gave it ("you" for the viewer, else their email) and when, with Ask again, which forgets that answer at once, apart from Save, and the answer goes from the dialog. A draft that changes the rule's mode hides the answer, since Save forgets it. The summary counts Ask once as asking.
+// TEST_OVERVIEW: Ask once in the Tool access dialog. Each rule offers Allow, Ask always, Ask once and Block. An Ask once rule with a remembered answer shows it under the rule: the verdict, who gave it ("you" for the viewer, else their email) and when, with Ask again, which forgets that answer at once, apart from Save, and the answer goes from the dialog. A draft that changes the rule's mode hides the answer, since Save forgets it. The summary counts Ask once as asking. An operation of a tool with its own Ask once rule shows its remembered answer the same way.
 import type {
   ConnectionView,
   GrantToolAccess,
   GrantToolAnswer,
 } from "api-server-api";
+import { shippedToolOperationsWith } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,10 +54,12 @@ const NOTES = {
   toolAccess: {
     modes: ["allow-all", "read-only", "needs-approval"],
     defaultMode: "allow-all",
+    operations: shippedToolOperationsWith().names,
     tools: [
       { name: "notes_search", readOnly: true },
       { name: "notes_write", readOnly: false },
       { name: "notes_delete", readOnly: false },
+      { name: "issue_write", readOnly: false },
     ],
     listedAt: new Date().toISOString(),
     listError: null,
@@ -171,6 +174,47 @@ describe("Ask once in the Tool access dialog", () => {
     expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
       true,
     );
+  });
+
+  // TEST_SCENARIO: issue_write's close operation has its own Ask once rule, which remembers a deny. The operation's row offers the four modes and shows the answer with Ask again, which resets that one operation's rule.
+  it("shows the remembered answer of one operation, with Ask again", () => {
+    open(
+      {
+        read: "allow",
+        write: "allow",
+        overrides: {},
+        operations: { issue_write: { close: "ask_once" } },
+      },
+      [
+        {
+          rule: { tool: "issue_write", operation: "close" },
+          verdict: "deny",
+          answeredBy: "owner-sub",
+          answeredAt: "2026-12-06T10:00:00.000Z",
+        },
+      ],
+    );
+    const control = byTestId("tool-operation-issue_write-close-rule")!;
+    expect(
+      [...control.querySelectorAll('[role="radio"]')].map((r) =>
+        r.textContent?.trim(),
+      ),
+    ).toEqual(["Allow", "Ask always", "Ask once", "Block"]);
+    expect(
+      byTestId("tool-operation-issue_write-close-answer-text")!.textContent,
+    ).toMatch(/^Remembered: Denied by you on /);
+    expect(byTestId("tool-operation-issue_write-label-answer")).toBeNull();
+    act(() =>
+      byTestId("tool-operation-issue_write-close-answer-ask-again")!.click(),
+    );
+    expect(server.reset).toEqual([
+      {
+        agentId: "agent-notes",
+        connectionId: "conn-notes",
+        rule: { tool: "issue_write", operation: "close" },
+      },
+    ]);
+    expect(byTestId("tool-operation-issue_write-close-answer")).toBeNull();
   });
 
   // TEST_SCENARIO: the draft changes the rule of the tools that read from Ask once to Ask always. Saving will forget the answer, so the dialog stops showing it; back to Ask once, it shows again.

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: Ask once at the ext_authz gate, decided by the chart's policy in a real OPA. A tool rule set to Ask once asks on the first call, as a tool-call approval that names the rules its answer is remembered for. The answer releases the held call at once, and identical calls waiting on the same approval with it, and the approvals service writes it as the rule's remembered answer, with who gave it, which reaches the policy's data like any other change and the security log. A later call follows the answer without asking: a remembered allow goes on to the egress rules, a remembered deny is refused with a text that says it was denied before. Choosing Ask again clears the answer, and the next call asks. A rule set to Ask always asks on every call and remembers nothing.
+// TEST_OVERVIEW: Ask once at the ext_authz gate, decided by the chart's policy in a real OPA. A tool rule set to Ask once asks on the first call, as a tool-call approval that names the rules its answer is remembered for. The answer releases the held call at once, and identical calls waiting on the same approval with it, and the approvals service writes it as the rule's remembered answer, with who gave it, which reaches the policy's data like any other change and the security log. A later call follows the answer without asking: a remembered allow goes on to the egress rules, a remembered deny is refused with a text that says it was denied before. Choosing Ask again clears the answer, and the next call asks. A rule set to Ask always asks on every call and remembers nothing. A rule of one operation of a tool asks once the same way, and the tool's other operations keep their own rules; a refusal and the approval name the operation that decided them.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   Connection,
@@ -94,6 +94,11 @@ function askOnceRulesOf(access: GrantToolAccess): ToolAnswerRule[] {
     ...(access.write === "ask_once" ? [{ group: "write" as const }] : []),
     ...Object.keys(access.overrides).flatMap((tool) =>
       access.overrides[tool] === "ask_once" ? [{ tool }] : [],
+    ),
+    ...Object.entries(access.operations ?? {}).flatMap(([tool, rules]) =>
+      Object.entries(rules).flatMap(([operation, rule]) =>
+        rule === "ask_once" ? [{ tool, operation }] : [],
+      ),
     ),
   ];
 }
@@ -350,6 +355,102 @@ describe("Ask once at the gate", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     await w.answer(id, "allow");
     expect(await Promise.all([one, two])).toEqual(["allow", "allow"]);
+    expect(w.approvals.inserts).toBe(1);
+  });
+
+  // TEST_SCENARIO: issue_write's close operation is Ask once and its label operation blocked, while every other tool is allowed. The first close asks, naming the close rule alone to remember; once allowed, the next close goes through with no approval, a relabel is still refused by its own rule, and an edit, which has no rule of its own, follows the tool.
+  it("asks once for one operation and leaves the others to their own rules", async () => {
+    const w = world(opa, {
+      read: "allow",
+      write: "allow",
+      overrides: {},
+      operations: { issue_write: { close: "ask_once", label: "block" } },
+    });
+    const close = (id: number) =>
+      bodyOf(
+        toolCall("issue_write", id, {
+          method: "update",
+          issue_number: id,
+          state: "closed",
+        }),
+      );
+    const first = w.send(close(1));
+    const { id, payload } = await w.filed(1);
+    expect(payload.operation).toBe("close");
+    expect(payload.askOnceRules).toEqual([
+      testRuleIdOf("agent-1", "conn-a", {
+        tool: "issue_write",
+        operation: "close",
+      }),
+    ]);
+    await w.answer(id, "allow");
+    expect(await first).toBe("allow");
+    expect(w.state.grant.answers).toEqual([
+      {
+        rule: { tool: "issue_write", operation: "close" },
+        verdict: "allow",
+        answeredBy: "editor-1",
+      },
+    ]);
+
+    expect(await w.send(close(2))).toBe("allow");
+    const label = messageOf(
+      await w.send(
+        bodyOf(
+          toolCall("issue_write", 3, {
+            method: "update",
+            issue_number: 3,
+            labels: ["bug"],
+          }),
+        ),
+      ),
+    );
+    expect(label).toContain(
+      'the label operation of the tool "issue_write" is blocked for this agent on the Connection "conn-a-name", so the call was not made.',
+    );
+    expect(
+      await w.send(
+        bodyOf(
+          toolCall("issue_write", 4, {
+            method: "update",
+            issue_number: 4,
+            title: "t",
+          }),
+        ),
+      ),
+    ).toBe("allow");
+    expect(w.approvals.inserts).toBe(1);
+  });
+
+  // TEST_SCENARIO: issue_write's close operation is Ask once and its first close is denied. The held call's refusal names the close operation, and the next close is refused at once by a text that names the operation and says a close was denied before; an edit, which has no rule of its own, still follows the tool.
+  it("names the operation when a remembered deny refuses it", async () => {
+    const w = world(opa, {
+      read: "allow",
+      write: "allow",
+      overrides: {},
+      operations: { issue_write: { close: "ask_once" } },
+    });
+    const close = (id: number) =>
+      bodyOf(
+        toolCall("issue_write", id, {
+          method: "update",
+          issue_number: id,
+          state: "closed",
+        }),
+      );
+    const first = w.send(close(1));
+    const { id } = await w.filed(1);
+    await w.answer(id, "deny");
+    expect(messageOf(await first)).toContain(
+      'the owner denied this call of "issue_write" (the close operation)',
+    );
+
+    const again = messageOf(await w.send(close(2)));
+    expect(again).toContain(
+      'the close operation of the tool "issue_write" is blocked for this agent on the Connection "conn-a-name": a close of "issue_write" was denied before, at ',
+    );
+    expect(again).toContain("until someone chooses Ask again");
+    expect(again).not.toMatch(/OPA|Rego|sidecar/);
     expect(w.approvals.inserts).toBe(1);
   });
 
