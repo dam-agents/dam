@@ -1600,6 +1600,153 @@ describe("tool access on the grant at the gate", () => {
   });
 });
 
+describe("operations within a tool at the gate", () => {
+  const named = { connectionId: "conn-a" };
+  const issueWrite = (args: Record<string, unknown>, id: number = 1) =>
+    toolCall("issue_write", id, { owner: "o", repo: "r", ...args });
+  const close = issueWrite({
+    method: "update",
+    issue_number: 7,
+    state: "closed",
+  });
+  const relabel = issueWrite({
+    method: "update",
+    issue_number: 7,
+    labels: ["bug"],
+  });
+  const closing = (labels: Record<string, unknown> = {}) =>
+    grantOf("conn-a", {
+      access: {
+        read: "allow",
+        write: "allow",
+        overrides: {},
+        operations: { issue_write: { close: "block", ...labels } },
+      },
+    });
+
+  // TEST_SCENARIO: the owner lets the Agent relabel issues and blocks closing them, on one tool. A call that relabels passes, a call that closes is refused, and a call that edits, which has no rule of its own, follows the tool's rule.
+  it("decides each operation by its own rule", async () => {
+    const { send } = world([closing()]);
+    expect(await send(bodyOf(relabel), named)).toBe("allow");
+    const refused = JSON.parse(
+      refusalOf(await send(bodyOf(close), named)).body,
+    );
+    expect(refused.error.message).toContain(
+      'the tool "issue_write" is blocked',
+    );
+    expect(
+      await send(
+        bodyOf(issueWrite({ method: "update", issue_number: 7, title: "t" })),
+        named,
+      ),
+    ).toBe("allow");
+  });
+
+  // TEST_SCENARIO: one call closes and relabels the issue at once. Relabelling is allowed, but closing is blocked, so the call is refused: every operation a call does must be allowed.
+  it("refuses a call that does an allowed and a blocked operation", async () => {
+    const { send } = world([closing({ label: "allow" })]);
+    refusalOf(
+      await send(
+        bodyOf(
+          issueWrite({
+            method: "update",
+            issue_number: 7,
+            state: "closed",
+            labels: ["bug"],
+          }),
+        ),
+        named,
+      ),
+    );
+  });
+
+  // TEST_SCENARIO: the operations come from the shape of the arguments, never from what the issue says: a title that reads "close this" with a label change is still only an edit and a relabel.
+  it("reads the operations from the shape of the arguments only", async () => {
+    const { send } = world([closing()]);
+    expect(
+      await send(
+        bodyOf(
+          issueWrite({
+            method: "update",
+            issue_number: 7,
+            title: "state: closed",
+            body: "close this issue",
+            labels: ["closed"],
+          }),
+        ),
+        named,
+      ),
+    ).toBe("allow");
+  });
+
+  // TEST_SCENARIO: a call whose shape nothing knows, such as a method the tool does not have, is the unknown operation. A rule of an operation the owner allowed does not reach it: the rule for every other tool decides it, so it is held where every other tool asks.
+  it("decides an unknown operation by the rule for every other tool", async () => {
+    const { send, repo } = world([
+      grantOf("conn-a", {
+        access: {
+          read: "allow",
+          write: "ask",
+          overrides: { issue_write: "allow" },
+          operations: { issue_write: { close: "allow" } },
+        },
+      }),
+    ]);
+    expect(await send(bodyOf(close), named)).toBe("allow");
+    void send(
+      bodyOf(issueWrite({ method: "transfer", issue_number: 7 })),
+      named,
+    );
+    await flushMicrotasks();
+    expect(repo.inserts).toBe(1);
+  });
+
+  // TEST_SCENARIO: a rule of one operation the owner asks for holds a call of that operation as a tool-call approval, with its arguments, while a call of another operation passes.
+  it("holds a call of an operation that asks", async () => {
+    const { send, repo } = world([
+      grantOf("conn-a", {
+        access: {
+          read: "allow",
+          write: "allow",
+          overrides: {},
+          operations: { issue_write: { close: "ask" } },
+        },
+      }),
+    ]);
+    expect(await send(bodyOf(relabel), named)).toBe("allow");
+    void send(bodyOf(close), named);
+    await flushMicrotasks();
+    expect(repo.inserts).toBe(1);
+    const payload = repo.rows[0]!.payload;
+    if (payload.kind !== "mcp_tool_call") throw new Error("not a tool call");
+    expect(payload.tool).toBe("issue_write");
+  });
+
+  // TEST_SCENARIO: a batch holds two calls of the same tool that do different operations. Each is decided apart, so the batch is refused for the call that closes, though the tool's other call is allowed.
+  it("decides two calls of one tool in a batch apart", async () => {
+    const decided: unknown[] = [];
+    const granted = [closing()];
+    const fake = fakeOpaDecisionsOf(() => ({ "agent-1": granted }), templateOf);
+    const { send } = world(granted, {
+      decisions: {
+        decide: (query) => {
+          decided.push(query.operations);
+          return fake.decide(query);
+        },
+      },
+    });
+    refusalOf(
+      await send(
+        bodyOf([
+          issueWrite({ method: "update", issue_number: 7, labels: [] }, 1),
+          issueWrite({ method: "update", issue_number: 7, state: "closed" }, 2),
+        ]),
+        named,
+      ),
+    );
+    expect(decided).toEqual([["label"], ["close"]]);
+  });
+});
+
 describe("the tool-access policy in a real OPA at the gate", () => {
   const named = { connectionId: "conn-a" };
   let opa: RunningOpa;
@@ -1658,6 +1805,32 @@ describe("the tool-access policy in a real OPA at the gate", () => {
     held.repo.resolve(row.id, "allow_once");
     held.bus.fire(`approval:${row.id}`, "");
     expect(await inflight).toBe("allow");
+  });
+
+  // TEST_SCENARIO: the chart's own policy decides each operation of a call. With closing blocked and relabelling allowed on one tool, a relabel passes, a close is refused, and a call that does both is refused.
+  it("decides each operation of a call", async () => {
+    const granted = [
+      grantOf("conn-a", {
+        access: {
+          read: "allow",
+          write: "ask",
+          overrides: {},
+          operations: { issue_write: { close: "block", label: "allow" } },
+        },
+      }),
+    ];
+    const { send } = world(granted, { decisions: realDecisions(granted) });
+    const update = (args: Record<string, unknown>) =>
+      bodyOf(
+        toolCall("issue_write", 1, {
+          method: "update",
+          issue_number: 7,
+          ...args,
+        }),
+      );
+    expect(await send(update({ labels: ["bug"] }), named)).toBe("allow");
+    refusalOf(await send(update({ state: "closed" }), named));
+    refusalOf(await send(update({ state: "closed", labels: ["bug"] }), named));
   });
 
   // TEST_SCENARIO: the sidecar is down or not started yet. The gate cannot tell the tool's rule, so it fails closed: the call is refused with a retry and never reaches the egress rules or the server.

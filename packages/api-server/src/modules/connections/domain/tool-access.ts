@@ -1,10 +1,11 @@
-import type {
-  Connection,
-  ConnectionTemplateToolAccess,
-  ConnectionTool,
-  GrantToolAccess,
-  ToolMode,
-  ToolRule,
+import {
+  UNKNOWN_OPERATION,
+  type Connection,
+  type ConnectionTemplateToolAccess,
+  type ConnectionTool,
+  type GrantToolAccess,
+  type ToolMode,
+  type ToolRule,
 } from "api-server-api";
 import type { ConnectionTemplate } from "./connection-template.js";
 
@@ -204,7 +205,20 @@ export function startingAccessOf(
 export const MAX_TOOL_ACCESS_OVERRIDES = 500;
 export const MAX_TOOL_NAME_LENGTH = 256;
 
-/* UNIT_BOUNDARY_DESCRIPTION: a tool access as it is stored: an override equal to the rule of its tool's group says nothing, so it is dropped. The group of a tool is the read tools for a read tool, else every other tool. */
+/* UNIT_BOUNDARY_DESCRIPTION: the rule of each operation a tool access names, as tool, operation and rule. */
+export function operationRulesOf(
+  access: GrantToolAccess,
+): { tool: string; operation: string; rule: ToolRule }[] {
+  return Object.entries(access.operations ?? {}).flatMap(([tool, rules]) =>
+    Object.entries(rules).map(([operation, rule]) => ({
+      tool,
+      operation,
+      rule,
+    })),
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a tool access as it is stored: an override equal to the rule of its tool's group says nothing, so it is dropped, and so is a rule of an operation equal to its tool's rule. The group of a tool is the read tools for a read tool, else every other tool. A tool access with no rule of any operation stores none. */
 export function normalizedAccess(
   access: GrantToolAccess,
   readTools: readonly string[],
@@ -215,7 +229,21 @@ export function normalizedAccess(
         rule !== (readTools.includes(tool) ? access.read : access.write),
     ),
   );
-  return { read: access.read, write: access.write, overrides };
+  const groups = { read: access.read, write: access.write, overrides };
+  const operations = new Map<string, [string, ToolRule][]>();
+  for (const { tool, operation, rule } of operationRulesOf(access)) {
+    if (rule === ruleOfTool(groups, readTools, tool)) continue;
+    const list = operations.get(tool) ?? [];
+    list.push([operation, rule]);
+    operations.set(tool, list);
+  }
+  if (operations.size === 0) return groups;
+  return {
+    ...groups,
+    operations: Object.fromEntries(
+      [...operations].map(([tool, list]) => [tool, Object.fromEntries(list)]),
+    ),
+  };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the tool access of one grant: the one it stores, else the access of its Connection's tool mode. */
@@ -238,17 +266,51 @@ export function ruleOfTool(
   return readTools.includes(tool) ? access.read : access.write;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a tool access limits any tool call, that is whether any of its rules is other than allow. */
+/* UNIT_BOUNDARY_DESCRIPTION: the rule of one tool call in a tool access, for the operations the call does (`operationsOfCall`). An operation with a rule of its own takes it; any other operation follows its tool's rule. The unknown operation takes the stricter of its tool's rule and the rule of every other tool, as a tool the server adds later does, so a shape nothing knows is never looser than either. A call that does several operations takes the strictest of their rules, so each must be allowed. A call of no operation is decided as the whole tool, at least as strict as every rule of its operations, with a tool that has rules per operation and none of its own starting from the stricter of the two group rules; the policy decides the same way. */
+export function ruleOfCall(
+  access: GrantToolAccess,
+  readTools: readonly string[],
+  tool: string,
+  operations: readonly string[],
+): ToolRule {
+  const toolRule = ruleOfTool(access, readTools, tool);
+  const own =
+    access.operations && Object.hasOwn(access.operations, tool)
+      ? access.operations[tool]!
+      : {};
+  if (operations.length === 0) {
+    const ruled = Object.values(own);
+    const base =
+      Object.hasOwn(access.overrides, tool) || ruled.length === 0
+        ? toolRule
+        : stricterRule(access.read, access.write);
+    return ruled.reduce(stricterRule, base);
+  }
+  return operations
+    .map((operation) => {
+      if (operation === UNKNOWN_OPERATION)
+        return stricterRule(toolRule, access.write);
+      return Object.hasOwn(own, operation) ? own[operation]! : toolRule;
+    })
+    .reduce(stricterRule);
+}
+
+function rulesOf(access: GrantToolAccess): ToolRule[] {
+  return [
+    access.read,
+    access.write,
+    ...Object.values(access.overrides),
+    ...operationRulesOf(access).map(({ rule }) => rule),
+  ];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a tool access limits any tool call, that is whether any of its rules, an operation's included, is other than allow. */
 export function limitsToolCalls(access: GrantToolAccess): boolean {
-  return [access.read, access.write, ...Object.values(access.overrides)].some(
-    (rule) => rule !== "allow",
-  );
+  return rulesOf(access).some((rule) => rule !== "allow");
 }
 
 function blocksAny(access: GrantToolAccess): boolean {
-  return [access.read, access.write, ...Object.values(access.overrides)].some(
-    (rule) => rule === "block",
-  );
+  return rulesOf(access).some((rule) => rule === "block");
 }
 
 interface GrantOnHost {

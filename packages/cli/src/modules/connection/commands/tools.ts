@@ -1,8 +1,9 @@
 import { Command } from "commander";
-import type {
-  ConnectionToolAccess,
-  ConnectionView,
-  GrantToolAccess,
+import {
+  operationsOfTool,
+  type ConnectionToolAccess,
+  type ConnectionView,
+  type GrantToolAccess,
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
@@ -50,7 +51,7 @@ export function buildToolsCommand(
     )
     .option(
       "--agent <agent>",
-      "show each tool's rule for this agent: allow, ask or block (Agent Ref: name or 'agent-…' ID)",
+      "show each tool's rule for this agent: allow, ask or block, and under a tool that does several things the rule of each operation (Agent Ref: name or 'agent-…' ID)",
     )
     .option(
       "--refresh",
@@ -195,9 +196,17 @@ function agentTools(
     return [
       `${title} (${members.length}): ${rule}`,
       ...(members.length > 0
-        ? members.map((t) =>
+        ? members.flatMap((t) => [
             row(t.name, ruleOfTool(access, t), isException(access, t)),
-          )
+            ...operationsOfTool(t.name).map((operation) => {
+              const own = access.operations?.[t.name]?.[operation];
+              return row(
+                `  .${operation}`,
+                own ?? ruleOfTool(access, t),
+                own !== undefined,
+              );
+            }),
+          ])
         : ["  none"]),
     ];
   };

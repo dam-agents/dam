@@ -143,11 +143,12 @@ export type ConnectionTool = z.infer<typeof connectionTool>;
 export const toolRule = z.enum(["allow", "ask", "block"]);
 export type ToolRule = z.infer<typeof toolRule>;
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool access of one Agent on one MCP Connection, kept on the grant. `read` is the rule of the read tools and `write` the rule of every other tool, a tool the stored list does not name included. `overrides` names the tools whose rule differs from their group's.
+// UNIT_BOUNDARY_DESCRIPTION: the tool access of one Agent on one MCP Connection, kept on the grant. `read` is the rule of the read tools and `write` the rule of every other tool, a tool the stored list does not name included. `overrides` names the tools whose rule differs from their group's. `operations` names, for a tool that does several things through its arguments, the operations whose rule differs from their tool's; an operation it leaves out follows its tool's rule. Absent is no rule for any operation.
 export const grantToolAccess = z.object({
   read: toolRule,
   write: toolRule,
   overrides: z.record(z.string(), toolRule),
+  operations: z.record(z.string(), z.record(z.string(), toolRule)).optional(),
 });
 export type GrantToolAccess = z.infer<typeof grantToolAccess>;
 

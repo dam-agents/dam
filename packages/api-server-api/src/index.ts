@@ -664,6 +664,11 @@ export {
   signingTargetOf,
 } from "./modules/connections/aws-profiles.js";
 
+export {
+  UNKNOWN_OPERATION,
+  operationsOfCall,
+  operationsOfTool,
+} from "./modules/connections/tool-operations.js";
 export { defaultAccountGroups } from "./modules/connections/default-accounts.js";
 export type {
   DefaultAccountGroup,

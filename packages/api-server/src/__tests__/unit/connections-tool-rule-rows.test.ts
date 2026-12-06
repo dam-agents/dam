@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: tool access is stored as rows of `tool_rules`. A grant's access is one row for the read tools, one for every other tool, and one per tool with a rule of its own; a Connection's tool mode is the two group rows of the access it stands for. Ask is stored as ask always. Reading the rows back gives the same access and the same mode, so every tool of every grant gets the rule it got before the rows: no Agent gains or loses a tool. Rows the api-server did not write never loosen a tool: rows without both group rules block every tool, as an unreadable access did, and a rule of one operation makes its tool at least as strict.
+// TEST_OVERVIEW: tool access is stored as rows of `tool_rules`. A grant's access is one row for the read tools, one for every other tool, and one per tool with a rule of its own; a Connection's tool mode is the two group rows of the access it stands for. Ask is stored as ask always. Reading the rows back gives the same access and the same mode, so every tool of every grant gets the rule it got before the rows: no Agent gains or loses a tool. A rule of one operation is a row of its own and reads back as the rule of that operation alone. Rows the api-server did not write never loosen a tool: rows without both group rules block every tool, as an unreadable access did.
 import { describe, expect, it } from "vitest";
 import type {
   Connection,
@@ -143,17 +143,37 @@ describe("tool rule rows", () => {
     expect(modeOfRows(rows.slice(1))).toBe("needs-approval");
   });
 
-  // TEST_SCENARIO: rules per operation are for a later change; until the gate reads operations, a rule of one operation never makes its tool looser.
-  it("make a tool at least as strict as a rule of one of its operations", () => {
+  // TEST_SCENARIO: a rule of one operation is stored as a row of its own and read back as the rule of that operation alone, so the tool's own rule and its other operations stay as they were.
+  it("keep a rule of one operation to that operation", () => {
+    const access: GrantToolAccess = {
+      read: "allow",
+      write: "ask",
+      overrides: { issue_write: "allow" },
+      operations: { issue_write: { close: "block", label: "ask" } },
+    };
+    const rows = rowsOfAccess(access);
+    expect(rows).toContainEqual({
+      toolGroup: null,
+      tool: "issue_write",
+      operation: "close",
+      mode: "block",
+    });
+    expect(accessOfRows(rows)).toEqual(access);
+  });
+
+  // TEST_SCENARIO: rows that hold rules of operations but no rule of their tool read back with the tool following its group, and the operations their own rules.
+  it("read rules of operations without a rule of their tool", () => {
     const rows: ToolRuleRow[] = [
       { toolGroup: "read", tool: null, operation: null, mode: "allow" },
       { toolGroup: "other", tool: null, operation: null, mode: "ask_always" },
       { toolGroup: null, tool: "w_named", operation: "close", mode: "block" },
       { toolGroup: null, tool: "x_new", operation: "edit", mode: "allow" },
     ];
-    expect(accessOfRows(rows)?.overrides).toEqual({
-      w_named: "block",
-      x_new: "ask",
+    expect(accessOfRows(rows)).toEqual({
+      read: "allow",
+      write: "ask",
+      overrides: {},
+      operations: { w_named: { close: "block" }, x_new: { edit: "allow" } },
     });
   });
 });

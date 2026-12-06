@@ -1,4 +1,4 @@
-import type { ToolRule } from "api-server-api";
+import { operationsOfCall, type ToolRule } from "api-server-api";
 import { securityLog } from "../../../core/security-log.js";
 import { readGatewayBody, type GatewayBody } from "../domain/check-body.js";
 import {
@@ -50,7 +50,7 @@ export interface ToolAccessRules extends ToolAccessConnection {
   rank(connectionId: string): number;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, and the tool. Operations and people are later parts of the input, sent empty. */
+/* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, the tool, and the operations the call does as `operationsOfCall` reads them from its arguments (none for a tool that does one thing). People are a later part of the input, sent empty. */
 export interface ToolAccessQuery {
   readonly agent: string;
   readonly connection: string | null;
@@ -379,8 +379,23 @@ export function createToolAccessGate(deps: {
 
     if (calls.length === 0) return PASS;
 
-    const named = calls.flatMap((call) =>
-      call.name === null ? [] : [{ ...call, name: call.name }],
+    const named = calls.flatMap((call) => {
+      if (call.name === null) return [];
+      const operations = operationsOfCall(call.name, call.arguments);
+      return [
+        {
+          ...call,
+          name: call.name,
+          operations,
+          asked: JSON.stringify([call.name, operations]),
+        },
+      ];
+    });
+    const questions = new Map(
+      named.map((call) => [
+        call.asked,
+        { tool: call.name, operations: call.operations },
+      ]),
     );
 
     const stepped = named.map((call) => ({
@@ -410,7 +425,10 @@ export function createToolAccessGate(deps: {
       );
     }
 
-    const ruleOf = async (tool: string): Promise<DecidedRule> => {
+    const ruleOf = async (
+      tool: string,
+      operations: readonly string[],
+    ): Promise<DecidedRule> => {
       if (limit.deciders.length === 0)
         return {
           rule: "allow",
@@ -426,7 +444,7 @@ export function createToolAccessGate(deps: {
             connection,
             host: found.host,
             tool,
-            operations: [],
+            operations,
             people: null,
           }),
         );
@@ -442,13 +460,14 @@ export function createToolAccessGate(deps: {
     };
     const decided = new Map(
       await Promise.all(
-        [...new Set(named.map((call) => call.name))].map(
-          async (tool) => [tool, await ruleOf(tool)] as const,
+        [...questions].map(
+          async ([asked, { tool, operations }]) =>
+            [asked, await ruleOf(tool, operations)] as const,
         ),
       ),
     );
     const ruled = stepped.map((call) => {
-      const policy = decided.get(call.name)!;
+      const policy = decided.get(call.asked)!;
       const unseen = call.step.refused ? null : call.step.unseen;
       return {
         ...call,

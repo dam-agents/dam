@@ -6,7 +6,7 @@ import {
   grantAccessOf,
   mcpServerOf,
   readToolsOf,
-  ruleOfTool,
+  ruleOfCall,
   type GrantedConnection,
   type ToolAccessTemplate,
 } from "../../modules/connections/domain/tool-access.js";
@@ -178,7 +178,7 @@ export function opaDecisionsOf(
 const VERDICT_OF_RULE = { allow: "allow", ask: "ask", block: "deny" } as const;
 const STRICTNESS = { allow: 0, ask: 1, deny: 2 } as const;
 
-/* UNIT_BOUNDARY_DESCRIPTION: the decision the gate made in TypeScript before the policy moved to OPA, in the policy's answer shape: for each tool, the strictest rule among the grants that decide the request (the named grant on the host, else every grant there), with the first grant that gives it as the deciding rule. A named Connection the Agent holds no grant of, or no grant on the host, is the policy's deny with no rule. The policy's own table tests and a comparison with a real OPA over every combination prove the two agree, so the gate tests can use it with no I/O. */
+/* UNIT_BOUNDARY_DESCRIPTION: the decision the gate made in TypeScript before the policy moved to OPA, in the policy's answer shape: for each tool call (its tool and its operations, as `ruleOfCall` decides them), the strictest rule among the grants that decide the request (the named grant on the host, else every grant there), with the first grant that gives it as the deciding rule. A named Connection the Agent holds no grant of, or no grant on the host, is the policy's deny with no rule. The policy's own table tests and a comparison with a real OPA over every combination prove the two agree, so the gate tests can use it with no I/O. */
 export function previousToolAccessDecision(
   byAgent: Readonly<Record<string, readonly GrantedConnection[]>>,
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
@@ -205,10 +205,11 @@ export function previousToolAccessDecision(
   if (stale) return { verdict: "deny", reason: "stale", rules: [], version };
   const ruled = subjects.map((grant) => {
     const template = templateOf(grant.connection.templateId);
-    const rule = ruleOfTool(
+    const rule = ruleOfCall(
       grantAccessOf(grant, template),
       readToolsOf(grant.connection, template),
       input.tool,
+      input.operations,
     );
     return { connection: grant.connection.id, verdict: VERDICT_OF_RULE[rule] };
   });

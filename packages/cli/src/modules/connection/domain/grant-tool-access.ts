@@ -1,4 +1,5 @@
 import {
+  operationsOfTool,
   toolRuleSchema,
   type ConnectionTool,
   type GrantToolAccess,
@@ -13,6 +14,13 @@ export interface ToolAccessFlags {
   write?: string;
   tool: readonly string[];
   resetTool: readonly string[];
+  operation?: readonly string[];
+  resetOperation?: readonly string[];
+}
+
+export interface ToolOperationRef {
+  tool: string;
+  operation: string;
 }
 
 export interface ToolAccessChange {
@@ -20,6 +28,8 @@ export interface ToolAccessChange {
   write?: ToolRule;
   tools: ReadonlyMap<string, ToolRule>;
   reset: ReadonlySet<string>;
+  operations?: readonly (ToolOperationRef & { rule: ToolRule })[];
+  resetOperations?: readonly ToolOperationRef[];
 }
 
 export function hasToolAccessFlags(flags: ToolAccessFlags): boolean {
@@ -27,8 +37,79 @@ export function hasToolAccessFlags(flags: ToolAccessFlags): boolean {
     flags.read !== undefined ||
     flags.write !== undefined ||
     flags.tool.length > 0 ||
-    flags.resetTool.length > 0
+    flags.resetTool.length > 0 ||
+    (flags.operation ?? []).length > 0 ||
+    (flags.resetOperation ?? []).length > 0
   );
+}
+
+const OPERATION_HINT = "<tool>.<operation>";
+
+function operationKey(ref: ToolOperationRef): string {
+  return `${ref.tool}.${ref.operation}`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: reads `<tool>.<operation>` into the tool and one of the operations it does through its arguments, such as issue_write.close, or says why it names none: a tool that does one thing has no operations, and a tool that has them names which.
+function parseOperationRef(
+  flag: string,
+  raw: string,
+): Result<ToolOperationRef, string> {
+  const dot = raw.lastIndexOf(".");
+  const tool = dot > 0 ? raw.slice(0, dot).trim() : "";
+  const operation = dot > 0 ? raw.slice(dot + 1).trim() : "";
+  if (tool === "" || operation === "")
+    return err(`${flag} takes ${OPERATION_HINT}, not '${raw}'`);
+  const known = operationsOfTool(tool);
+  if (known.length === 0)
+    return err(
+      `${flag}: ${tool} has no operations; give it a rule with --tool`,
+    );
+  if (!known.includes(operation))
+    return err(
+      `${flag}: ${tool} has no operation '${operation}'; its operations are ${known.join(", ")}`,
+    );
+  return ok({ tool, operation });
+}
+
+function parseOperationFlags(
+  flags: ToolAccessFlags,
+): Result<
+  Pick<Required<ToolAccessChange>, "operations" | "resetOperations">,
+  string
+> {
+  const rules = new Map<string, ToolOperationRef & { rule: ToolRule }>();
+  for (const raw of flags.operation ?? []) {
+    const at = raw.lastIndexOf("=");
+    const rule = at > 0 ? parseToolRule(raw.slice(at + 1).trim()) : null;
+    if (rule === null)
+      return err(
+        `--operation takes ${OPERATION_HINT}=${RULES_HINT}, not '${raw}'`,
+      );
+    const ref = parseOperationRef("--operation", raw.slice(0, at));
+    if (!ref.ok) return ref;
+    const key = operationKey(ref.value);
+    const earlier = rules.get(key);
+    if (earlier !== undefined && earlier.rule !== rule)
+      return err(
+        `--operation gives ${key} two rules: ${earlier.rule} and ${rule}`,
+      );
+    rules.set(key, { ...ref.value, rule });
+  }
+  const resets = new Map<string, ToolOperationRef>();
+  for (const raw of flags.resetOperation ?? []) {
+    const ref = parseOperationRef("--reset-operation", raw);
+    if (!ref.ok) return ref;
+    resets.set(operationKey(ref.value), ref.value);
+  }
+  const both = [...resets.keys()].filter((key) => rules.has(key));
+  if (both.length > 0)
+    return err(
+      `--operation and --reset-operation both name ${both.join(", ")}; pass one of them`,
+    );
+  return ok({
+    operations: [...rules.values()],
+    resetOperations: [...resets.values()],
+  });
 }
 
 function parseToolRule(raw: string): ToolRule | null {
@@ -76,11 +157,14 @@ export function parseToolAccessFlags(
       `--tool and --reset-tool both name ${both.join(", ")}; pass one of them`,
     );
   }
+  const operations = parseOperationFlags(flags);
+  if (!operations.ok) return operations;
   return ok({
     ...(read !== undefined && { read }),
     ...(write !== undefined && { write }),
     tools,
     reset,
+    ...operations.value,
   });
 }
 
@@ -91,11 +175,39 @@ export function changeToolAccess(
   const overrides = new Map(Object.entries(current.overrides));
   for (const name of change.reset) overrides.delete(name);
   for (const [name, rule] of change.tools) overrides.set(name, rule);
+  const operations = new Map(
+    operationRules(current).map((rule) => [operationKey(rule), rule]),
+  );
+  for (const ref of change.resetOperations ?? [])
+    operations.delete(operationKey(ref));
+  for (const rule of change.operations ?? [])
+    operations.set(operationKey(rule), rule);
+  const byTool = new Map<string, [string, ToolRule][]>();
+  for (const { tool, operation, rule } of operations.values())
+    byTool.set(tool, [...(byTool.get(tool) ?? []), [operation, rule]]);
   return {
     read: change.read ?? current.read,
     write: change.write ?? current.write,
     overrides: Object.fromEntries(overrides),
+    ...(byTool.size > 0 && {
+      operations: Object.fromEntries(
+        [...byTool].map(([tool, rules]) => [tool, Object.fromEntries(rules)]),
+      ),
+    }),
   };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the rule of each operation a tool access names, as tool, operation and rule.
+export function operationRules(
+  access: GrantToolAccess,
+): (ToolOperationRef & { rule: ToolRule })[] {
+  return Object.entries(access.operations ?? {}).flatMap(([tool, rules]) =>
+    Object.entries(rules).map(([operation, rule]) => ({
+      tool,
+      operation,
+      rule,
+    })),
+  );
 }
 
 function overrideOf(
@@ -141,8 +253,13 @@ export function writesWithoutAsking(
   const readTools = new Set(
     (tools ?? []).filter((t) => t.readOnly).map((t) => t.name),
   );
-  return Object.entries(access.overrides).some(
-    ([name, rule]) => rule === "allow" && !readTools.has(name),
+  return (
+    Object.entries(access.overrides).some(
+      ([name, rule]) => rule === "allow" && !readTools.has(name),
+    ) ||
+    operationRules(access).some(
+      ({ tool, rule }) => rule === "allow" && !readTools.has(tool),
+    )
   );
 }
 
@@ -167,7 +284,8 @@ function groupsPhrase(read: ToolRule, write: ToolRule): string {
 }
 
 export function formatToolAccess(access: GrantToolAccess): string {
-  const exceptions = Object.keys(access.overrides).length;
+  const exceptions =
+    Object.keys(access.overrides).length + operationRules(access).length;
   const phrase = groupsPhrase(access.read, access.write);
   if (exceptions === 0) return phrase;
   return `${phrase}, ${exceptions} exception${exceptions === 1 ? "" : "s"}`;
@@ -179,6 +297,9 @@ export function toolAccessLines(access: GrantToolAccess): string[] {
     `  Write tools and tools not in the list: ${access.write}`,
     ...Object.entries(access.overrides).map(
       ([name, rule]) => `  Exception: ${name} ${rule}`,
+    ),
+    ...operationRules(access).map(
+      (rule) => `  Exception: ${operationKey(rule)} ${rule.rule}`,
     ),
   ];
 }

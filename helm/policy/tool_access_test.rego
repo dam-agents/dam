@@ -252,9 +252,150 @@ test_the_decision_carries_the_data_version_and_the_deciding_rule if {
 	}]
 }
 
-test_the_input_may_carry_operations_and_people if {
+test_the_input_may_carry_people if {
 	i := object.union(call("w_tool"), {"operations": ["close"], "people": [{"username": "ann", "roles": ["tester"]}]})
 	verdict_of(one_connection("read-only", [], []), i) == "deny"
+}
+
+ops_call(tool, operations) := object.union(call(tool), {"operations": operations})
+
+strictest_want(verdicts) := v if {
+	top := max([tool_access.strictness[x] | some x in verdicts])
+	some v in verdicts
+	tool_access.strictness[v] == top
+}
+
+own_tool_rows(_, "none") := []
+
+own_tool_rows(tool, mode) := [row(null, tool, null, mode)] if mode != "none"
+
+tool_want(tool, "none", other) := {"r_tool": "allow", "w_tool": want_of_mode[other]}[tool]
+
+tool_want(_, mode, _) := want_of_mode[mode] if mode != "none"
+
+# A rule of one operation, in every mode, under every rule of its tool (its
+# own, or none, so its group's) and every rule of every other tool: the call
+# of that operation gets the operation's rule, and a call of another
+# operation of the same tool its tool's rule.
+operation_rule_failures contains [tool, tool_mode, other, mode, op, got] if {
+	some tool in ["r_tool", "w_tool"]
+	some tool_mode in array.concat(["none"], modes)
+	some other in modes
+	some mode in modes
+	some op in ["close", "label"]
+	rules := array.concat(array.concat(grant_rows("allow", other), own_tool_rows(tool, tool_mode)), [row(null, tool, "close", mode)])
+	want := {"close": want_of_mode[mode], "label": tool_want(tool, tool_mode, other)}[op]
+	got := verdict_of(one_connection(null, [], rules), ops_call(tool, [op]))
+	got != want
+}
+
+test_a_rule_of_one_operation_decides_that_operation_alone if {
+	print(operation_rule_failures)
+	count(operation_rule_failures) == 0
+}
+
+# A call that does two operations, over every pair of their rules: the
+# strictest wins, so both must be allowed for the call to be allowed.
+two_operation_failures contains [first, second, got] if {
+	some first in modes
+	some second in modes
+	rules := array.concat(grant_rows("allow", "allow"), [
+		row(null, "w_tool", "close", first),
+		row(null, "w_tool", "label", second),
+	])
+	want := strictest_want([want_of_mode[first], want_of_mode[second]])
+	got := verdict_of(one_connection(null, [], rules), ops_call("w_tool", ["close", "label"]))
+	got != want
+}
+
+test_a_call_of_two_operations_needs_both_allowed if {
+	print(two_operation_failures)
+	count(two_operation_failures) == 0
+}
+
+test_two_operations_are_allowed_only_when_both_are if {
+	rules := array.concat(grant_rows("allow", "block"), [
+		row(null, "w_tool", "close", "allow"),
+		row(null, "w_tool", "label", "allow"),
+	])
+	verdict_of(one_connection(null, [], rules), ops_call("w_tool", ["close", "label"])) == "allow"
+	verdict_of(one_connection(null, [], rules), ops_call("w_tool", ["close", "edit"])) == "deny"
+}
+
+# An unknown operation, with no rule of its tool, under every pair of group
+# rules: the rule of every other tool decides it, for a read tool too. A rule
+# of the tool itself, or of the operation named "unknown", never makes it
+# looser than that rule.
+unknown_operation_failures contains [tool, read, other, got] if {
+	some tool in ["r_tool", "w_tool"]
+	some read in modes
+	some other in modes
+	rules := array.concat(grant_rows(read, other), [
+		row(null, tool, "close", "allow"),
+		row(null, tool, "unknown", "allow"),
+	])
+	got := verdict_of(one_connection(null, [], rules), ops_call(tool, ["unknown"]))
+	got != strictest_want([want_of_mode[other], {"r_tool": want_of_mode[read], "w_tool": want_of_mode[other]}[tool]])
+}
+
+unknown_operation_failures contains [tool, own, other, got] if {
+	some tool in ["r_tool", "w_tool"]
+	some own in modes
+	some other in modes
+	rules := array.concat(grant_rows("allow", other), [row(null, tool, null, own)])
+	got := verdict_of(one_connection(null, [], rules), ops_call(tool, ["unknown"]))
+	got != strictest_want([want_of_mode[own], want_of_mode[other]])
+}
+
+test_an_unknown_operation_is_decided_by_the_rule_for_every_other_tool if {
+	print(unknown_operation_failures)
+	count(unknown_operation_failures) == 0
+}
+
+test_an_unknown_operation_follows_the_rule_for_every_other_tool_over_a_looser_read_rule if {
+	rules := grant_rows("allow", "block")
+	verdict_of(one_connection(null, [], rules), ops_call("r_tool", ["unknown"])) == "deny"
+	verdict_of(one_connection(null, [], rules), ops_call("r_tool", ["close"])) == "allow"
+}
+
+test_an_unknown_operation_under_a_tool_mode_takes_the_rule_of_every_other_tool if {
+	verdict_of(one_connection("read-only", [], []), ops_call("r_tool", ["unknown"])) == "deny"
+	verdict_of(one_connection("read-only", [], []), ops_call("r_tool", ["close"])) == "allow"
+	verdict_of(one_connection(null, mode_rows("ask_always"), []), ops_call("r_tool", ["close", "unknown"])) == "ask"
+}
+
+test_the_reason_names_the_deciding_operation if {
+	rules := array.concat(grant_rows("allow", "allow"), [row(null, "w_tool", "close", "block")])
+	d := decided(one_connection(null, [], rules), ops_call("w_tool", ["label", "close"]))
+	d.verdict == "deny"
+	d.reason == "the operation \"close\" of the tool \"w_tool\" is blocked by the Agent's rule for this operation"
+	d.rules[0].operation == "close"
+	d.rules[0].scope == "operation"
+}
+
+test_the_reason_of_an_operation_without_a_rule_names_its_tools_rule if {
+	rules := array.concat(grant_rows("allow", "ask_always"), [row(null, "w_tool", "close", "block")])
+	d := decided(one_connection(null, [], rules), ops_call("w_tool", ["label"]))
+	d.verdict == "ask"
+	d.reason == "the operation \"label\" of the tool \"w_tool\" is asked for by the Agent's rule for every other tool"
+}
+
+test_the_reason_of_an_unknown_operation_names_the_rule_for_every_other_tool if {
+	rules := array.concat(grant_rows("allow", "block"), [row(null, "w_tool", null, "allow")])
+	d := decided(one_connection(null, [], rules), ops_call("w_tool", ["unknown"]))
+	d.verdict == "deny"
+	d.reason == "an unknown operation of the tool \"w_tool\" is blocked by the Agent's rule for every other tool"
+}
+
+test_operations_on_a_host_with_two_grants_take_the_strictest_grant if {
+	d := three_grants(
+		array.concat(grant_rows("allow", "allow"), [row(null, "w_tool", "close", "ask_always")]),
+		array.concat(grant_rows("allow", "allow"), [row(null, "w_tool", "label", "block")]),
+		[],
+	)
+	verdict_of(d, object.union(unnamed("w_tool"), {"operations": ["close"]})) == "ask"
+	verdict_of(d, object.union(unnamed("w_tool"), {"operations": ["close", "label"]})) == "deny"
+	verdict_of(d, object.union(unnamed("w_tool"), {"operations": ["edit"]})) == "allow"
 }
 
 test_a_named_connection_the_data_holds_no_grant_of_is_refused if {
