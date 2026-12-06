@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: the tool mode and the tool list of an MCP Connection. A Slack Account is read only unless the create names another mode, and its owner switches it with one verb. The Templates that make an MCP Connection list the modes they offer, so a client shows the picker only there. Every MCP Connection with a Secret offers all three modes, and its Secret tells the gateway to send request bodies on its MCP host to the check; one with no auth offers allow all alone. The api-server reads the server's tool list with the Connection's own credential, at create, when a new credential replaces the old one, and on refresh, and stores which tools read: the server's `readOnlyHint`, or the Template's own read list where it declares one. A list that fails never fails the create. When a call of a Slack Account that writes a message is held, the api-server names where the message goes with the Connection's own token: the channel, or the person of a direct message; any other call, or a Slack answer that is not ok, gets no name. The listing shows the mode on MCP Connections only, and an owner sets needs approval at create or later. Setting the mode clears the tool access of every grant of the Connection, so every Agent follows the mode again.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Connection, ToolMode } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
@@ -13,6 +13,12 @@ import {
   serviceHarness,
   type FakeMcpToolLister,
 } from "../helpers/connections-service.js";
+import {
+  opaDecisionsOf,
+  startOpa,
+  toolAccessDataOfGrants,
+  type RunningOpa,
+} from "../helpers/opa.js";
 
 const templates = createConnectionTemplateRegistry(
   buildCatalog({
@@ -220,6 +226,14 @@ describe("the tool mode of a Slack Account Connection", () => {
 });
 
 describe("the tool list of an MCP Connection", () => {
+  let opa: RunningOpa;
+  beforeAll(async () => {
+    opa = await startOpa();
+  });
+  afterAll(async () => {
+    await opa.stop();
+  });
+
   // TEST_SCENARIO: the owner connects a custom MCP server with a header credential. The api-server reads its tools with that credential, and stores which ones read from the server's hints. The Connection offers all three modes, and its Secret asks the gateway for request bodies on the MCP host, while a Connection with no MCP server asks for none.
   it("reads the tools at create with the Connection's own credential", async () => {
     const lister = fakeMcpToolLister({ ok: true, tools: NOTES_TOOLS });
@@ -338,7 +352,7 @@ describe("the tool list of an MCP Connection", () => {
     ]);
   });
 
-  // TEST_SCENARIO: the owner sets a custom MCP Connection to read only, and the Agent's grant stores no access of its own. The gate's limit on its MCP host allows only the tools the stored list marks as reading, and blocks a write tool and a tool the list does not name.
+  // TEST_SCENARIO: the owner sets a custom MCP Connection to read only, and the Agent's grant stores no access of its own. The gate's limit on its MCP host holds the Connection, and the tool-access policy, given the stored list as the Connection's read tools, allows only the tools it marks as reading, and blocks a write tool and a tool the list does not name.
   it("limits a read-only custom MCP Connection to its read tools", async () => {
     const h = harness({
       lister: fakeMcpToolLister({ ok: true, tools: NOTES_TOOLS }),
@@ -353,9 +367,23 @@ describe("the tool list of an MCP Connection", () => {
       connectionId: null,
     });
     expect(limit).toMatchObject({ connectionId: created.id });
-    expect(limit?.ruleOf("notes_search", {}).rule).toBe("allow");
-    expect(limit?.ruleOf("notes_write", {}).rule).toBe("block");
-    expect(limit?.ruleOf("notes_new_tool", {}).rule).toBe("block");
+    const decisions = opaDecisionsOf(opa, () =>
+      toolAccessDataOfGrants({ "agent-1": granted }, (id) => templates.get(id)),
+    );
+    const verdictOf = async (tool: string) => {
+      const decision = await decisions.decide({
+        agent: "agent-1",
+        connection: null,
+        host: "mcp.example.com",
+        tool,
+        operations: [],
+        people: null,
+      });
+      return decision.kind === "decided" ? decision.verdict : decision.kind;
+    };
+    expect(await verdictOf("notes_search")).toBe("allow");
+    expect(await verdictOf("notes_write")).toBe("deny");
+    expect(await verdictOf("notes_new_tool")).toBe("deny");
     expect(
       toolAccessFor(granted, (id) => templates.get(id), {
         host: "api.example.com",

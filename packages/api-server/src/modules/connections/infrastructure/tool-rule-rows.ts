@@ -1,7 +1,8 @@
 import type { GrantToolAccess, ToolMode, ToolRule } from "api-server-api";
 import { accessOfMode } from "../domain/tool-access.js";
+import type { ToolRuleMode } from "../domain/tool-access-data.js";
 
-export type ToolRuleMode = "allow" | "ask_always" | "ask_once" | "block";
+export type { ToolRuleMode };
 
 /* UNIT_BOUNDARY_DESCRIPTION: one row of `tool_rules` as the repository reads and writes it: the group of tools it names (`read`, or `other` for every other tool), or the one tool, and later one operation of that tool. */
 export interface ToolRuleRow {

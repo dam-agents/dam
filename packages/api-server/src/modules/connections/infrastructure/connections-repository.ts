@@ -18,6 +18,7 @@ import {
 import { z } from "zod";
 import { DAM_KEY_INPUT } from "../domain/dam-connection.js";
 import type { GrantedConnection } from "../domain/tool-access.js";
+import type { ToolAccessSnapshot } from "../domain/tool-access-data.js";
 import {
   accessOfRows,
   modeOfRows,
@@ -148,6 +149,8 @@ export interface ConnectionsRepository {
   ): Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with its tool mode, the tool access its grant stores and the Slack channels it is limited to, in one consistent read, so a change between the reads never mixes an old and a new rule. */
   listGrantedConnections(agentId: string): Promise<GrantedConnection[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: every grant of the install, each granted Connection and every tool rule, in one consistent read, for the copy the tool-access policy decides from. */
+  readToolAccessSnapshot(): Promise<ToolAccessSnapshot>;
   setPreferred(
     agentId: string,
     connectionId: string,
@@ -819,6 +822,37 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
               ]
             : [];
         });
+      }, CONSISTENT_READ);
+    },
+
+    async readToolAccessSnapshot(): Promise<ToolAccessSnapshot> {
+      return db.transaction(async (tx) => {
+        const grants = await tx
+          .select({
+            agentId: connectionGrantsTable.agentId,
+            connectionId: connectionGrantsTable.connectionId,
+          })
+          .from(connectionGrantsTable)
+          .orderBy(
+            asc(connectionGrantsTable.grantedAt),
+            asc(connectionGrantsTable.connectionId),
+          );
+        const granted = [...new Set(grants.map((g) => g.connectionId))];
+        const rows =
+          granted.length === 0
+            ? []
+            : ((await tx
+                .select()
+                .from(connectionsTable)
+                .where(
+                  inArray(connectionsTable.id, granted),
+                )) as ConnectionRow[]);
+        const rules = await tx.select(toolRuleColumns).from(toolRulesTable);
+        return {
+          connections: await connectionsOf(tx, rows),
+          grants,
+          rules,
+        };
       }, CONSISTENT_READ);
     },
 

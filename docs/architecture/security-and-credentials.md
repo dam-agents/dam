@@ -111,6 +111,8 @@ The rules work like this:
 
 The same check passes a granted model provider's own hosts, enforces [spend limits](spend-limits.md) and [web search control](web-search-control.md), and holds MCP tool calls set to ask.
 
+Its tool-access step asks a policy in an OPA sidecar about each MCP tool call, and fails closed ([tool-access](tool-access.md)).
+
 The check decides on the name, and Envoy then dials whatever the name resolves to.
 So the gateway's egress rules admit only public addresses, the DNS pods and the platform pods the gateway needs.
 An install can open more with `controller.gatewayEgress`, but never a metadata endpoint.
