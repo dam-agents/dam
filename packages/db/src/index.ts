@@ -42,6 +42,7 @@ export {
   connections,
   connectionGrants,
   toolRules,
+  toolAnswers,
   profiles,
   newAgentDefaults,
   agents,

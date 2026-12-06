@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: tool access is stored as rows of `tool_rules`. A grant's access is one row for the read tools, one for every other tool, and one per tool with a rule of its own; a Connection's tool mode is the two group rows of the access it stands for. Ask is stored as ask always. Reading the rows back gives the same access and the same mode, so every tool of every grant gets the rule it got before the rows: no Agent gains or loses a tool. A rule of one operation is a row of its own and reads back as the rule of that operation alone. Rows the api-server did not write never loosen a tool: rows without both group rules block every tool, as an unreadable access did.
+// TEST_OVERVIEW: tool access is stored as rows of `tool_rules`. A grant's access is one row for the read tools, one for every other tool, and one per tool with a rule of its own; a Connection's tool mode is the two group rows of the access it stands for. Ask is stored as ask always, and ask once as ask once. Reading the rows back gives the same access and the same mode, so every tool of every grant gets the rule it got before the rows: no Agent gains or loses a tool. A rule of one operation is a row of its own and reads back as the rule of that operation alone. Rows the api-server did not write never loosen a tool: rows without both group rules block every tool, as an unreadable access did. Saving a new access keeps every stored row whose rule it does not change, an operation's included, with its remembered answer, and writes the others again, so only a rule whose mode changed loses its answer.
 import { describe, expect, it } from "vitest";
 import type {
   Connection,
@@ -13,21 +13,29 @@ import {
 } from "../../modules/connections/domain/tool-access.js";
 import {
   accessOfRows,
+  answerRuleOf,
   modeOfRows,
+  rewriteOfRows,
   rowsOfAccess,
   rowsOfMode,
   type ToolRuleRow,
 } from "../../modules/connections/infrastructure/tool-rule-rows.js";
 
-const RULES: readonly (ToolRule | null)[] = ["allow", "ask", "block", null];
+const RULES: readonly (ToolRule | null)[] = [
+  "allow",
+  "ask",
+  "ask_once",
+  "block",
+  null,
+];
 const MODES: readonly ToolMode[] = ["allow-all", "read-only", "needs-approval"];
 const READ_TOOLS = ["r_named", "r_free"];
 const PROBES = ["r_named", "r_free", "w_named", "x_new"];
 
 function everyAccess(): GrantToolAccess[] {
   const accesses: GrantToolAccess[] = [];
-  for (const read of RULES.slice(0, 3) as ToolRule[])
-    for (const write of RULES.slice(0, 3) as ToolRule[])
+  for (const read of RULES.slice(0, 4) as ToolRule[])
+    for (const write of RULES.slice(0, 4) as ToolRule[])
       for (const readOverride of RULES)
         for (const writeOverride of RULES)
           accesses.push({
@@ -129,18 +137,81 @@ describe("tool rule rows", () => {
     });
   });
 
-  // TEST_SCENARIO: ask once is for a later change; with no answer remembered it asks, as ask always does.
-  it("read ask once as ask", () => {
+  // TEST_SCENARIO: ask once rows read back as ask once, apart from ask always; a Connection's mode row that asks once is needs approval, the only mode that asks.
+  it("keep ask once apart from ask always", () => {
     const rows: ToolRuleRow[] = [
       { toolGroup: "read", tool: null, operation: null, mode: "ask_once" },
-      { toolGroup: "other", tool: null, operation: null, mode: "ask_once" },
+      { toolGroup: "other", tool: null, operation: null, mode: "ask_always" },
+      { toolGroup: null, tool: "w_named", operation: null, mode: "ask_once" },
     ];
     expect(accessOfRows(rows)).toEqual({
-      read: "ask",
+      read: "ask_once",
       write: "ask",
-      overrides: {},
+      overrides: { w_named: "ask_once" },
     });
-    expect(modeOfRows(rows.slice(1))).toBe("needs-approval");
+    expect(rowsOfAccess(accessOfRows(rows)!)).toEqual(rows);
+    expect(
+      modeOfRows([
+        { toolGroup: "other", tool: null, operation: null, mode: "ask_once" },
+      ]),
+    ).toBe("needs-approval");
+  });
+
+  // TEST_SCENARIO: a grant asks once for every other tool and for w_named, and the owner saves a new access that changes only the rule of the read tools and makes w_named ask always. The two rows whose rule changed are deleted, which drops their remembered answers, and written again; the row of every other tool is kept as it is, with its answer.
+  it("rewrite only the rows whose rule changed", () => {
+    const stored = rowsOfAccess({
+      read: "allow",
+      write: "ask_once",
+      overrides: { w_named: "ask_once" },
+    }).map((row, i) => ({ ...row, id: `rule-${i}` }));
+    const { deleted, inserted } = rewriteOfRows(
+      stored,
+      rowsOfAccess({
+        read: "block",
+        write: "ask_once",
+        overrides: { w_named: "ask" },
+      }),
+    );
+    expect(deleted.map((row) => row.id)).toEqual(["rule-0", "rule-2"]);
+    expect(inserted).toEqual([
+      { toolGroup: "read", tool: null, operation: null, mode: "block" },
+      { toolGroup: null, tool: "w_named", operation: null, mode: "ask_always" },
+    ]);
+    expect(rewriteOfRows(stored, rowsOfAccess(accessOfRows(stored)!))).toEqual({
+      deleted: [],
+      inserted: [],
+    });
+  });
+
+  // TEST_SCENARIO: a grant asks once for the close and label operations of issue_write, and the owner saves a new access that changes only label to ask always. The label row is deleted, which drops its remembered answer, and written again; the close row is kept as it is, with its answer.
+  it("rewrite only the operation rows whose rule changed", () => {
+    const stored = rowsOfAccess({
+      read: "allow",
+      write: "allow",
+      overrides: {},
+      operations: { issue_write: { close: "ask_once", label: "ask_once" } },
+    }).map((row, i) => ({ ...row, id: `rule-${i}` }));
+    const { deleted, inserted } = rewriteOfRows(
+      stored,
+      rowsOfAccess({
+        read: "allow",
+        write: "allow",
+        overrides: {},
+        operations: { issue_write: { close: "ask_once", label: "ask" } },
+      }),
+    );
+    expect(deleted.map((row) => row.operation)).toEqual(["label"]);
+    expect(inserted).toEqual([
+      {
+        toolGroup: null,
+        tool: "issue_write",
+        operation: "label",
+        mode: "ask_always",
+      },
+    ]);
+    expect(
+      answerRuleOf(stored.find((row) => row.operation === "close")!),
+    ).toEqual({ tool: "issue_write", operation: "close" });
   });
 
   // TEST_SCENARIO: a rule of one operation is stored as a row of its own and read back as the rule of that operation alone, so the tool's own rule and its other operations stay as they were.

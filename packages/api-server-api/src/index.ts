@@ -749,6 +749,8 @@ export type {
   ToolMode,
   ToolRule,
   GrantToolAccess,
+  GrantToolAnswer,
+  ToolAnswerRule,
   GrantScope,
   DerivedCredential,
   ConnectionTemplateView,

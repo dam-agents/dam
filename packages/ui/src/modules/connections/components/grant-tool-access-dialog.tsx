@@ -1,4 +1,8 @@
-import type { ConnectionView, GrantToolAccess } from "api-server-api";
+import type {
+  ConnectionView,
+  GrantToolAccess,
+  GrantToolAnswer,
+} from "api-server-api";
 import { useState } from "react";
 
 import {
@@ -11,17 +15,19 @@ import { Callout } from "@/components/ui/callout";
 
 import {
   useRefreshConnectionTools,
+  useResetToolAnswer,
   useSetGrantToolAccess,
 } from "../api/mutations.js";
 import {
   accessSummary,
+  answerRuleKey,
   sameAccess,
   TOOL_GROUP_TITLE,
 } from "../lib/grant-tool-access.js";
 import { mutationMessage } from "../lib/mutation-message.js";
 import { AccessSummaryBadge } from "./access-summary-label.js";
 import { ToolListStatus } from "./tool-list-status.js";
-import { ToolRuleGroup } from "./tool-rule-group.js";
+import { type ToolAnswers, ToolRuleGroup } from "./tool-rule-group.js";
 
 export interface GrantAgent {
   id: string;
@@ -32,18 +38,43 @@ interface Props {
   agent: GrantAgent;
   connection: ConnectionView;
   access: GrantToolAccess;
+  answers?: readonly GrantToolAnswer[];
   onClose: () => void;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner sets what one Agent may do with the tools of one MCP connection: a rule for the tools that read, one for the tools that post or change, and a tool that differs from its group as an exception. A tool the server adds later follows the second group. Save changes this Agent's grant only, never another Agent's.
+const NO_ANSWERS: readonly GrantToolAnswer[] = [];
+
+// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner sets what one Agent may do with the tools of one MCP connection: a rule for the tools that read, one for the tools that post or change, and a tool that differs from its group as an exception. Each rule is Allow, Ask always, Ask once or Block; an Ask once rule shows its remembered answer, who gave it and when, with Ask again, which forgets the answer at once, apart from Save. A tool the server adds later follows the second group. Save changes this Agent's grant only, never another Agent's, and forgets the answer of every rule whose mode it changes.
 export function GrantToolAccessDialog({
   agent,
   connection,
   access,
+  answers = NO_ANSWERS,
   onClose,
 }: Props) {
   const [draft, setDraft] = useState(access);
+  const [cleared, setCleared] = useState<ReadonlySet<string>>(new Set());
   const save = useSetGrantToolAccess();
+  const reset = useResetToolAnswer();
+  const remembered: ToolAnswers = {
+    answers: answers.filter(
+      (answer) => !cleared.has(answerRuleKey(answer.rule)),
+    ),
+    saved: access,
+    pending: reset.isPending,
+    onAskAgain: (rule) =>
+      reset.mutate(
+        { agentId: agent.id, connectionId: connection.id, rule },
+        {
+          onSuccess: () =>
+            setCleared((was) => new Set([...was, answerRuleKey(rule)])),
+        },
+      ),
+  };
+  const resetError = mutationMessage(
+    reset.error,
+    "Couldn't forget the answer. Please try again.",
+  );
   const refresh = useRefreshConnectionTools();
   const toolAccess = refresh.data ?? connection.toolAccess;
   const tools = toolAccess?.tools ?? null;
@@ -84,6 +115,7 @@ export function GrantToolAccessDialog({
           tools={tools}
           operations={operations}
           onChange={setDraft}
+          remembered={remembered}
         />
         <ToolRuleGroup
           group="write"
@@ -91,10 +123,11 @@ export function GrantToolAccessDialog({
           tools={tools}
           operations={operations}
           onChange={setDraft}
+          remembered={remembered}
           defaultOpen
         />
         <p className="text-sm text-muted-foreground">
-          {`A tool the server adds later follows “${TOOL_GROUP_TITLE.write}”.`}
+          {`A tool the server adds later follows “${TOOL_GROUP_TITLE.write}”. Ask once asks the first time and remembers the answer until someone chooses Ask again.`}
         </p>
         <ToolListStatus
           toolAccess={toolAccess}
@@ -105,6 +138,11 @@ export function GrantToolAccessDialog({
         {saveError && (
           <Callout tone="danger" size="sm">
             {saveError}
+          </Callout>
+        )}
+        {resetError && (
+          <Callout tone="danger" size="sm">
+            {resetError}
           </Callout>
         )}
       </DialogBody>

@@ -282,6 +282,8 @@ function verbOf(rule: ToolRule): string {
       return "allows";
     case "ask":
       return "asks before";
+    case "ask_once":
+      return "asks once before";
     case "block":
       return "blocks";
   }

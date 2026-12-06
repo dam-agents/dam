@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset that a closed group names. One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule. A tool that does several things through its arguments expands into its operations, each with the same control and its own rule as an exception.
+// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask always / Ask once / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset that a closed group names. One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule. A tool that does several things through its arguments expands into its operations, each with the same control and its own rule as an exception.
 import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { shippedToolOperationsWith } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
@@ -17,6 +17,11 @@ vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
+  useResetToolAnswer: () => ({
+    isPending: false,
+    error: null,
+    mutate: () => {},
+  }),
   useSetGrantToolAccess: () => ({
     isPending: false,
     error: null,

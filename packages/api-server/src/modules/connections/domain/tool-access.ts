@@ -34,7 +34,7 @@ export interface LimitingConnection {
   readonly templateId: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked. `refused`: a channel-limited grant refuses the call, and `connection` is that grant; `by` says why: `channel`, the call is not a read of one of its channels, or `operation rules`, the grant is one the policy cannot see on this host and has rules for single operations of the tool, which only the policy reads. Otherwise `unseen` is the strictest rule, other than allow, that a channel-limited grant the policy cannot see on this host gives a read of one of its channels: the grant's own tool rule, with the Connection the call goes to and the grant's `rank`; null when no such grant gives one. */
+/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked. `refused`: a channel-limited grant refuses the call, and `connection` is that grant; `by` says why: `channel`, the call is not a read of one of its channels, or `operation rules`, the grant is one the policy cannot see on this host and has rules for single operations of the tool, which only the policy reads. Otherwise `unseen` is the strictest rule, other than allow, that a channel-limited grant the policy cannot see on this host gives a read of one of its channels: the grant's own tool rule, with the Connection the call goes to and the grant's `rank`; null when no such grant gives one. An ask once rule there asks as ask always does. */
 export type ChannelStep =
   | {
       readonly refused: true;
@@ -44,7 +44,7 @@ export type ChannelStep =
   | {
       readonly refused: false;
       readonly unseen: {
-        readonly rule: ToolRule;
+        readonly rule: Exclude<ToolRule, "ask_once">;
         readonly connection: LimitingConnection;
         readonly rank: number;
       } | null;
@@ -228,6 +228,7 @@ export function readToolsOf(
 const STRICTNESS: Readonly<Record<ToolRule, number>> = {
   allow: 0,
   ask: 1,
+  ask_once: 1,
   block: 2,
 };
 
@@ -534,7 +535,7 @@ export function toolAccessFor(
     channelLimited: shown.channels !== null,
     channelStep(tool, args) {
       let unseen: {
-        rule: ToolRule;
+        rule: Exclude<ToolRule, "ask_once">;
         connection: LimitingConnection;
         rank: number;
       } | null = null;
@@ -549,7 +550,7 @@ export function toolAccessFor(
           unread ??= grant.connection;
         else if (STRICTNESS[decided.rule] > STRICTNESS[unseen?.rule ?? "allow"])
           unseen = {
-            rule: decided.rule,
+            rule: decided.rule === "ask_once" ? "ask" : decided.rule,
             connection: attributed(decided.rule, grant),
             rank,
           };

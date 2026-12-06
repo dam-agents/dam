@@ -1201,6 +1201,23 @@ export const toolRules = pgTable(
   ],
 );
 
+export const toolAnswerVerdictEnum = pgEnum("tool_answer_verdict", [
+  "allow",
+  "deny",
+]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the remembered answer of an ask once tool rule: the verdict someone gave when the rule asked, who gave it and when. It covers exactly what its rule covers and holds until it is reset. A rule has at most one, and it goes with its rule: a rule whose mode changes is written again as a new row, so its answer is dropped with the old one. */
+export const toolAnswers = pgTable("tool_answers", {
+  ruleId: uuid("rule_id")
+    .primaryKey()
+    .references(() => toolRules.id, { onDelete: "cascade" }),
+  verdict: toolAnswerVerdictEnum("verdict").notNull(),
+  answeredBy: text("answered_by").notNull(),
+  answeredAt: timestamp("answered_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
 export const satellites = pgTable(
   "satellites",
   {

@@ -11,13 +11,19 @@
 #                Agent in the order the api-server read them, with the
 #                tool_rules rows of the grant
 #
-# A row is {tool_group, tool, operation, mode}, as tool_rules stores it. The
-# input is {agent, connection, host, tool, operations, people}; people are not
-# read yet. operations are what the call does, as the api-server read them from
-# its arguments ("unknown" for a shape it does not know); none decides the call
+# A row is {id, tool_group, tool, operation, mode, answer}, as tool_rules
+# stores it, where answer is the remembered answer of an ask_once row,
+# {verdict, answered_by, answered_at}, or null. The input is {agent,
+# connection, host, tool, operations, people}; people are not read yet.
+# operations are what the call does, as the api-server read them from its
+# arguments ("unknown" for a shape it does not know); none decides the call
 # as the whole tool. Each operation is decided, and the strictest wins. The
 # decision is {verdict, reason, rules, version}: rules are the rules that gave
-# the verdict, the deciding one first.
+# the verdict, the deciding one first, and a rule of one operation names it
+# (operation). A grant's rule also carries remember, the ids of the ask_once
+# rows without an answer that the call read, whose answer the gate writes when
+# the call asks, and answer, the remembered answer the verdict follows, when
+# it follows one.
 #
 # people are the people the Agent acts for, [{username, roles}], each a
 # Keycloak username with the realm roles of their sign-in, from the ACP
@@ -37,6 +43,26 @@ verdict_of_mode := {
 }
 
 strictness := {"allow": 0, "ask": 1, "deny": 2}
+
+verdict_of_answer := {"allow": "allow", "deny": "deny"}
+
+answer_of(r) := object.get(r, "answer", null)
+
+answered(r) if {
+	r.mode == "ask_once"
+	answer_of(r) != null
+}
+
+unanswered(r) if {
+	r.mode == "ask_once"
+	answer_of(r) == null
+}
+
+# The verdict of one row of a grant: an ask_once row with a remembered answer
+# follows the answer, any other row its mode.
+row_verdict(r) := verdict_of_answer[answer_of(r).verdict] if answered(r)
+
+else := verdict_of_mode[r.mode]
 
 access_of_mode := {
 	"allow-all": {"read": "allow", "other": "allow"},
@@ -118,7 +144,7 @@ mode_group_of(c) := "other" if unknown_operation in operations
 
 else := group_of(c)
 
-group_verdict(rows, group) := verdict_of_mode[r.mode] if {
+group_verdict(rows, group) := row_verdict(r) if {
 	some r in rows
 	r.tool_group == group
 }
@@ -128,23 +154,31 @@ has_groups(rows) if {
 	group_verdict(rows, "other")
 }
 
-operation_verdicts(rows) := [verdict_of_mode[r.mode] |
+operation_rows(rows) := [r |
 	some r in rows
 	r.tool == input.tool
 	r.operation != null
 ]
+
+group_rows(rows, group) := [r |
+	some r in rows
+	r.tool_group == group
+]
+
+operation_verdicts(rows) := [row_verdict(r) | some r in operation_rows(rows)]
 
 unknown_operation := "unknown"
 
 operations := object.get(input, "operations", [])
 
 # A grant's rule of the whole tool: the tool's own rule, else the rule of the
-# tool's group.
-tool_rule(rows, c) := {"verdict": verdict_of_mode[r.mode], "scope": "tool", "mode": r.mode} if {
+# tool's group. Each rule of a grant carries the rows it read (rows), so the
+# decision can name the ask_once rows to remember and the answer it followed.
+tool_rule(rows, c) := {"verdict": row_verdict(r), "scope": "tool", "mode": r.mode, "rows": [r]} if {
 	some r in rows
 	r.tool == input.tool
 	r.operation == null
-} else := {"verdict": group_verdict(rows, g), "scope": g, "mode": r.mode} if {
+} else := {"verdict": row_verdict(r), "scope": g, "mode": r.mode, "rows": [r]} if {
 	g := group_of(c)
 	some r in rows
 	r.tool_group == g
@@ -162,11 +196,12 @@ operation_rule(rows, c, op) := object.union(rule, {"operation": op}) if {
 operation_rule(rows, c, op) := object.union(rule, {"operation": op}) if {
 	op == unknown_operation
 	whole := tool_rule(rows, c)
-	other := {"verdict": group_verdict(rows, "other"), "scope": "other", "mode": null}
-	rule := [r | some r in [other, whole]; r.verdict == strictest([other.verdict, whole.verdict])][0]
+	other := {"verdict": group_verdict(rows, "other"), "scope": "other", "mode": null, "rows": group_rows(rows, "other")}
+	chosen := [r | some r in [other, whole]; r.verdict == strictest([other.verdict, whole.verdict])][0]
+	rule := object.union(chosen, {"rows": array.concat(other.rows, whole.rows)})
 }
 
-own_operation_rule(rows, c, op) := {"verdict": verdict_of_mode[r.mode], "scope": "operation", "mode": r.mode} if {
+own_operation_rule(rows, c, op) := {"verdict": row_verdict(r), "scope": "operation", "mode": r.mode, "rows": [r]} if {
 	some r in rows
 	r.tool == input.tool
 	r.operation == op
@@ -176,17 +211,38 @@ own_operation_rule(rows, c, op) := {"verdict": verdict_of_mode[r.mode], "scope":
 # operation: the tool's own rule, else,
 # for a tool with rules per operation, the stricter of the two group rules,
 # else the rule of the tool's group.
-grant_base(rows, c) := {"verdict": verdict_of_mode[r.mode], "scope": "tool", "mode": r.mode} if {
+grant_base(rows, c) := {"verdict": row_verdict(r), "scope": "tool", "mode": r.mode, "rows": [r]} if {
 	some r in rows
 	r.tool == input.tool
 	r.operation == null
-} else := {"verdict": strictest([group_verdict(rows, "read"), group_verdict(rows, "other")]), "scope": "operations", "mode": null} if {
+} else := {"verdict": strictest([group_verdict(rows, "read"), group_verdict(rows, "other")]), "scope": "operations", "mode": null, "rows": array.concat(group_rows(rows, "read"), group_rows(rows, "other"))} if {
 	count(operation_verdicts(rows)) > 0
-} else := {"verdict": group_verdict(rows, g), "scope": g, "mode": r.mode} if {
+} else := {"verdict": group_verdict(rows, g), "scope": g, "mode": r.mode, "rows": [r]} if {
 	g := group_of(c)
 	some r in rows
 	r.tool_group == g
 }
+
+# A grant's rule as the decision gives it: without the rows it read, with
+# remember (the unanswered ask_once rows the call read, each once) and, when
+# its verdict follows a remembered answer of a row it read, that answer.
+finished(rule, read) := with_answer(object.union(object.remove(rule, ["rows"]), {"remember": remember}), rule.rows) if {
+	remember := [id |
+		some i, r in read
+		unanswered(r)
+		id := r.id
+		not r.id in {x.id | some j, x in read; j < i}
+	]
+}
+
+with_answer(rule, read) := object.union(rule, {"answer": answers[0]}) if {
+	answers := [answer_of(r) |
+		some r in read
+		answered(r)
+		row_verdict(r) == rule.verdict
+	]
+	count(answers) > 0
+} else := rule
 
 # Rows without both group rules are not a tool access the api-server writes,
 # so they block every tool rather than let one through.
@@ -194,18 +250,23 @@ grant_rule(rows, _) := {"verdict": "deny", "scope": "unreadable", "mode": null} 
 	not has_groups(rows)
 }
 
-grant_rule(rows, c) := object.union(base, {"verdict": strictest(array.concat([base.verdict], operation_verdicts(rows)))}) if {
+grant_rule(rows, c) := finished(rule, rule.rows) if {
 	has_groups(rows)
 	count(operations) == 0
 	base := grant_base(rows, c)
+	rule := object.union(base, {
+		"verdict": strictest(array.concat([base.verdict], operation_verdicts(rows))),
+		"rows": array.concat(base.rows, operation_rows(rows)),
+	})
 }
 
-grant_rule(rows, c) := deciding_operation if {
+grant_rule(rows, c) := finished(deciding_operation, read) if {
 	has_groups(rows)
 	count(operations) > 0
 	ruled := [operation_rule(rows, c, op) | some op in operations]
 	top := strictest([r.verdict | some r in ruled])
 	deciding_operation := [r | some r in ruled; r.verdict == top][0]
+	read := [r | some o in ruled; some r in o.rows]
 }
 
 subject_rule(c) := object.union(grant_rule(rows, c), {"source": "grant"}) if {
@@ -223,17 +284,32 @@ subject_of(rule) := sprintf("an unknown operation of the tool %q", [input.tool])
 	rule.operation
 } else := sprintf("the tool %q", [input.tool])
 
-reason_of(rule) := sprintf("%s is %s by %s", [subject_of(rule), said[rule.verdict], whose[rule.source][rule.scope]]) if {
+grant_whose := {
+	"tool": "the Agent's rule for this tool",
+	"operation": "the Agent's rule for this operation",
+	"operations": "the Agent's rules for the operations of this tool",
+	"read": "the Agent's rule for the read tools",
+	"other": "the Agent's rule for every other tool",
+	"unreadable": "the Agent's tool rules, which lack a group rule",
+}
+
+reason_of(rule) := sprintf("%s is %s: it was %s before, by %s at %s, and %s remembers that answer", [
+	subject_of(rule),
+	said[rule.verdict],
+	answered_as[rule.answer.verdict],
+	rule.answer.answered_by,
+	rule.answer.answered_at,
+	grant_whose[rule.scope],
+]) if {
+	said := {"allow": "allowed", "deny": "blocked"}
+	answered_as := {"allow": "allowed", "deny": "denied"}
+	rule.answer
+}
+
+else := sprintf("%s is %s by %s", [subject_of(rule), said[rule.verdict], whose[rule.source][rule.scope]]) if {
 	said := {"allow": "allowed", "ask": "asked for", "deny": "blocked"}
 	whose := {
-		"grant": {
-			"tool": "the Agent's rule for this tool",
-			"operation": "the Agent's rule for this operation",
-			"operations": "the Agent's rules for the operations of this tool",
-			"read": "the Agent's rule for the read tools",
-			"other": "the Agent's rule for every other tool",
-			"unreadable": "the Agent's tool rules, which lack a group rule",
-		},
+		"grant": grant_whose,
 		"connection": {
 			"read": "the Connection's tool mode, which allows the read tools",
 			"other": sprintf("the Connection's tool mode %s", [rule.mode]),

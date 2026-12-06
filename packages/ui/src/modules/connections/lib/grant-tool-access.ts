@@ -1,7 +1,9 @@
 import {
   type ConnectionTool,
   type GrantToolAccess,
+  type GrantToolAnswer,
   operationNamesOf,
+  type ToolAnswerRule,
   type ToolOperationNames,
   type ToolRule,
 } from "api-server-api";
@@ -28,7 +30,46 @@ export const TOOL_GROUP_TITLE: Record<ToolGroup, string> = {
   write: "Tools that post or change",
 };
 
-export const TOOL_RULES: readonly ToolRule[] = ["allow", "ask", "block"];
+export const TOOL_RULES: readonly ToolRule[] = [
+  "allow",
+  "ask",
+  "ask_once",
+  "block",
+];
+
+// UNIT_BOUNDARY_DESCRIPTION: one string per rule a remembered answer can belong to, a group, a tool or an operation of a tool.
+export function answerRuleKey(rule: ToolAnswerRule): string {
+  if ("group" in rule) return `group:${rule.group}`;
+  return "operation" in rule
+    ? `operation:${rule.tool}:${rule.operation}`
+    : `tool:${rule.tool}`;
+}
+
+function sameAnswerRule(a: ToolAnswerRule, b: ToolAnswerRule): boolean {
+  return answerRuleKey(a) === answerRuleKey(b);
+}
+
+function savedRuleOf(
+  access: GrantToolAccess,
+  rule: ToolAnswerRule,
+): ToolRule | undefined {
+  if ("group" in rule) return access[rule.group];
+  return "operation" in rule
+    ? ownOperationRuleOf(access, rule.tool, rule.operation)
+    : overrideOf(access, rule.tool);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the remembered answer the dialog shows on one rule: the rule's answer, while the rule is Ask once both as saved and in the draft. A draft that changes the rule's mode hides it, since saving forgets it.
+export function shownAnswerOf(
+  answers: readonly GrantToolAnswer[],
+  saved: GrantToolAccess,
+  draft: GrantToolAccess,
+  rule: ToolAnswerRule,
+): GrantToolAnswer | null {
+  if (savedRuleOf(saved, rule) !== "ask_once") return null;
+  if (savedRuleOf(draft, rule) !== "ask_once") return null;
+  return answers.find((answer) => sameAnswerRule(answer.rule, rule)) ?? null;
+}
 
 // UNIT_BOUNDARY_DESCRIPTION: the tool's own rule, or undefined. It reads only the overrides' own keys, so a tool named like a built-in property of an object, such as `toString`, has no rule by accident.
 export function overrideOf(
@@ -312,7 +353,7 @@ function countRules(
         if (tool.readOnly) counts.readsAllowed++;
         else counts.writesAllowed++;
       })
-      .with("ask", () => counts.asked++)
+      .with("ask", "ask_once", () => counts.asked++)
       .with("block", () => counts.blocked++)
       .exhaustive();
   }
@@ -341,6 +382,7 @@ function readPhrase(rule: ToolRule): string | null {
   return match(rule)
     .with("allow", () => null)
     .with("ask", () => "Asks before reading")
+    .with("ask_once", () => "Asks once before reading")
     .with("block", () => "Blocks reading")
     .exhaustive();
 }
@@ -349,6 +391,7 @@ function writePhrase(rule: ToolRule): string {
   return match(rule)
     .with("allow", () => "Writes without asking")
     .with("ask", () => "Asks before writing")
+    .with("ask_once", () => "Asks once before writing")
     .with("block", () => "Blocks writing")
     .exhaustive();
 }
@@ -368,7 +411,7 @@ function groupCounts({ read, write }: GrantToolAccess): Counts {
   return {
     readsAllowed: read === "allow" ? 1 : 0,
     writesAllowed: write === "allow" ? 1 : 0,
-    asked: rules.filter((r) => r === "ask").length,
+    asked: rules.filter((r) => r === "ask" || r === "ask_once").length,
     blocked: rules.filter((r) => r === "block").length,
   };
 }
@@ -397,6 +440,10 @@ const ASKS_BEFORE_WRITING: AccessSummary = {
   text: "Asks before writing",
   tone: "asks",
 };
+const ASKS_ONCE_BEFORE_WRITING: AccessSummary = {
+  text: "Asks once before writing",
+  tone: "asks",
+};
 
 // UNIT_BOUNDARY_DESCRIPTION: the name of a common setting, or null. Only the write group's rule is checked beside the tools, because a tool the server adds later follows it.
 function namedSummary(
@@ -419,6 +466,11 @@ function namedSummary(
     })
     .with("ask", () =>
       allReadsAllowed && counts.asked === writes ? ASKS_BEFORE_WRITING : null,
+    )
+    .with("ask_once", () =>
+      allReadsAllowed && counts.asked === writes
+        ? ASKS_ONCE_BEFORE_WRITING
+        : null,
     )
     .exhaustive();
 }
@@ -448,8 +500,8 @@ function unlistedSummary(access: GrantToolAccess): AccessSummary {
     parts.length === 0
       ? groups
       : `${groups}, except ${parts.join(" · ").replace(/^A/, "a")}`;
-  const asks =
-    access.read === "ask" || access.write === "ask" || counts.asked > 0;
+  const asking = (rule: ToolRule) => rule === "ask" || rule === "ask_once";
+  const asks = asking(access.read) || asking(access.write) || counts.asked > 0;
   return { text, tone: toneOf(access, null, asks) };
 }
 

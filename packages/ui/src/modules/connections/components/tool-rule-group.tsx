@@ -1,5 +1,7 @@
 import type {
   GrantToolAccess,
+  GrantToolAnswer,
+  ToolAnswerRule,
   ToolOperationNames,
   ToolRule,
 } from "api-server-api";
@@ -14,6 +16,7 @@ import {
   exceptionsOf,
   type ListedTools,
   operationsOf,
+  shownAnswerOf,
   TOOL_GROUP_TITLE,
   type ToolGroup,
   toolRuleOf,
@@ -24,12 +27,14 @@ import {
   withoutOperationException,
   withToolRule,
 } from "../lib/grant-tool-access.js";
+import { RememberedAnswer } from "./remembered-answer.js";
 import { ToolRuleRow } from "./tool-rule-row.js";
 
 function exceptionWord(rule: ToolRule): string {
   return match(rule)
     .with("allow", () => "allowed")
     .with("ask", () => "asks")
+    .with("ask_once", () => "asks once")
     .with("block", () => "blocked")
     .exhaustive();
 }
@@ -45,6 +50,13 @@ function exceptionsLine(
   return `${count}: ${named}`;
 }
 
+export interface ToolAnswers {
+  answers: readonly GrantToolAnswer[];
+  saved: GrantToolAccess;
+  pending: boolean;
+  onAskAgain: (rule: ToolAnswerRule) => void;
+}
+
 interface Props {
   group: ToolGroup;
   access: GrantToolAccess;
@@ -52,9 +64,35 @@ interface Props {
   operations: ToolOperationNames;
   onChange: (next: GrantToolAccess) => void;
   defaultOpen?: boolean;
+  remembered?: ToolAnswers;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask or Block rule and how many tools it holds. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset, and a closed group names its exceptions, those of operations included. A tool that does several things through its arguments lists its operations under it. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden.
+function answerNode(
+  remembered: ToolAnswers | undefined,
+  draft: GrantToolAccess,
+  rule: ToolAnswerRule,
+  label: string,
+  testId: string,
+) {
+  if (!remembered) return null;
+  const answer = shownAnswerOf(
+    remembered.answers,
+    remembered.saved,
+    draft,
+    rule,
+  );
+  return answer ? (
+    <RememberedAnswer
+      answer={answer}
+      label={label}
+      pending={remembered.pending}
+      onAskAgain={() => remembered.onAskAgain(rule)}
+      testId={testId}
+    />
+  ) : null;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule and how many tools it holds, with the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset, and a closed group names its exceptions, those of operations included. A tool that does several things through its arguments lists its operations under it, each with its own remembered answer. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden.
 export function ToolRuleGroup({
   group,
   access,
@@ -62,6 +100,7 @@ export function ToolRuleGroup({
   operations,
   onChange,
   defaultOpen = false,
+  remembered,
 }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const title = TOOL_GROUP_TITLE[group];
@@ -69,6 +108,13 @@ export function ToolRuleGroup({
   const exceptions = exceptionsOf(access, group, tools, operations);
   const exceptionNames = new Set(exceptions.map((e) => e.name));
   const line = exceptionsLine(exceptions);
+  const groupAnswer = answerNode(
+    remembered,
+    access,
+    { group },
+    title,
+    `tool-group-${group}-answer`,
+  );
   return (
     <div
       className="rounded-lg border border-border"
@@ -96,6 +142,7 @@ export function ToolRuleGroup({
               {line}
             </p>
           )}
+          {groupAnswer && <div className="mt-0.5 pl-6">{groupAnswer}</div>}
         </div>
         <ToolRuleControl
           value={access[group]}
@@ -119,6 +166,26 @@ export function ToolRuleGroup({
                 onChange(withToolRule(access, name, rule, tools))
               }
               onReset={() => onChange(withoutException(access, name))}
+              answer={
+                exceptionNames.has(name)
+                  ? answerNode(
+                      remembered,
+                      access,
+                      { tool: name },
+                      name,
+                      `tool-rule-${name}-answer`,
+                    )
+                  : null
+              }
+              operationAnswer={(operation) =>
+                answerNode(
+                  remembered,
+                  access,
+                  { tool: name, operation },
+                  `${name} ${operation}`,
+                  `tool-operation-${name}-${operation}-answer`,
+                )
+              }
               operations={operationsOf(access, name, tools, operations)}
               onOperationChange={(operation, rule) =>
                 onChange(

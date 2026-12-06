@@ -19,7 +19,6 @@ import {
   heldToolAccess,
   toolAccessFor,
   toolOperationsOf,
-  type GrantedConnection,
 } from "../../modules/connections/domain/tool-access.js";
 import {
   fakeMcpToolLister,
@@ -29,6 +28,7 @@ import {
   opaDecisionsOf,
   startOpa,
   toolAccessDataOfGrants,
+  type AnsweredGrant,
   type RunningOpa,
 } from "../helpers/opa.js";
 
@@ -209,7 +209,7 @@ describe("the gate decides by the Connection's operations", () => {
     await opa.stop();
   });
 
-  function gateOf(held: readonly GrantedConnection[]) {
+  function gateOf(held: readonly AnsweredGrant[]) {
     const templateOf = (id: string) => templates.get(id);
     const asked: ToolAccessQuery[] = [];
     const decisions = opaDecisionsOf(opa, () =>

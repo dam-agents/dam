@@ -1,12 +1,16 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
-import type { GrantToolAccess } from "api-server-api";
+import {
+  UNKNOWN_OPERATION,
+  type GrantToolAccess,
+  type ToolAnswerRule,
+  type ToolRule,
+} from "api-server-api";
 import {
   grantAccessOf,
   mcpServerOf,
   readToolsOf,
-  ruleOfCall,
   type GrantedConnection,
   type ToolAccessTemplate,
 } from "../../modules/connections/domain/tool-access.js";
@@ -16,8 +20,10 @@ import {
   type ToolAccessData,
 } from "../../modules/connections/domain/tool-access-data.js";
 import {
+  answerRuleOf,
   rowsOfAccess,
   rowsOfMode,
+  type ToolRuleRow,
 } from "../../modules/connections/infrastructure/tool-rule-rows.js";
 import {
   createOpaClient,
@@ -100,9 +106,55 @@ export async function startOpa(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the policy's data for Agents' grants as the gate tests write them: each Connection's tool mode as its two mode rows, and each grant's tool access as its rows, the way the repository stores them. */
+/* UNIT_BOUNDARY_DESCRIPTION: a remembered answer of one Ask once rule of a grant, as the tests hold it. */
+export interface TestToolAnswer {
+  readonly rule: ToolAnswerRule;
+  readonly verdict: "allow" | "deny";
+  readonly answeredBy?: string;
+  readonly answeredAt?: string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a grant as the tests hold it, with the remembered answers of its Ask once rules. */
+export interface AnsweredGrant extends GrantedConnection {
+  readonly answers?: readonly TestToolAnswer[];
+}
+
+const TEST_ANSWERED_AT = "2026-12-06T10:00:00.000Z";
+
+function answerRuleKey(rule: ToolAnswerRule): string {
+  if ("group" in rule) return rule.group;
+  return "operation" in rule
+    ? `tool:${rule.tool}:${rule.operation}`
+    : `tool:${rule.tool}`;
+}
+
+function sameAnswerRule(a: ToolAnswerRule, b: ToolAnswerRule): boolean {
+  return answerRuleKey(a) === answerRuleKey(b);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the id the test data gives the row of one rule of a grant, so a test can name the rules a decision remembers. */
+export function testRuleIdOf(
+  agentId: string,
+  connectionId: string,
+  rule: ToolAnswerRule,
+): string {
+  return `${agentId}|${connectionId}|${answerRuleKey(rule)}`;
+}
+
+function rowIdOf(
+  agentId: string | null,
+  connectionId: string,
+  row: ToolRuleRow,
+): string {
+  const rule = answerRuleOf(row);
+  return agentId !== null && rule
+    ? testRuleIdOf(agentId, connectionId, rule)
+    : `${agentId ?? "mode"}|${connectionId}|${row.toolGroup ?? row.tool}`;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the policy's data for Agents' grants as the gate tests write them: each Connection's tool mode as its two mode rows, and each grant's tool access as its rows, the way the repository stores them, with the ids `testRuleIdOf` gives and each grant's remembered answers on their rows. */
 export function toolAccessDataOfGrants(
-  byAgent: Readonly<Record<string, readonly GrantedConnection[]>>,
+  byAgent: Readonly<Record<string, readonly AnsweredGrant[]>>,
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
 ): ToolAccessData {
   const connections = new Map(
@@ -112,28 +164,50 @@ export function toolAccessDataOfGrants(
   );
   const scoped = (
     connectionId: string,
-    agentId: string | null,
+    agentId: string,
     access: GrantToolAccess | null,
+    answers: readonly TestToolAnswer[],
   ): ScopedToolRule[] =>
-    (access ? rowsOfAccess(access) : []).map((row) => ({
-      ...row,
-      connectionId,
-      agentId,
-    }));
-  const rules = [
+    (access ? rowsOfAccess(access) : []).map((row) => {
+      const rule = answerRuleOf(row);
+      const answer = rule
+        ? answers.find((a) => sameAnswerRule(a.rule, rule))
+        : undefined;
+      return {
+        ...row,
+        id: rowIdOf(agentId, connectionId, row),
+        connectionId,
+        agentId,
+        answer: answer
+          ? {
+              verdict: answer.verdict,
+              answeredBy: answer.answeredBy ?? "user-1",
+              answeredAt: new Date(answer.answeredAt ?? TEST_ANSWERED_AT),
+            }
+          : null,
+      };
+    });
+  const rules: ScopedToolRule[] = [
     ...[...connections.values()].flatMap((connection) => {
       const mode = connection.toolAccess?.mode;
       return mode
         ? rowsOfMode(mode).map((row) => ({
             ...row,
+            id: rowIdOf(null, connection.id, row),
             connectionId: connection.id,
             agentId: null,
+            answer: null,
           }))
         : [];
     }),
     ...Object.entries(byAgent).flatMap(([agentId, grants]) =>
       grants.flatMap((grant) =>
-        scoped(grant.connection.id, agentId, grant.toolAccess),
+        scoped(
+          grant.connection.id,
+          agentId,
+          grant.toolAccess,
+          grant.answers ?? [],
+        ),
       ),
     ),
   ];
@@ -175,19 +249,33 @@ export function opaDecisionsOf(
   };
 }
 
-const VERDICT_OF_RULE = { allow: "allow", ask: "ask", block: "deny" } as const;
+const VERDICT_OF_RULE = {
+  allow: "allow",
+  ask: "ask",
+  ask_once: "ask",
+  block: "deny",
+} as const satisfies Record<ToolRule, "allow" | "ask" | "deny">;
 const STRICTNESS = { allow: 0, ask: 1, deny: 2 } as const;
 
-/* UNIT_BOUNDARY_DESCRIPTION: the decision the gate made in TypeScript before the policy moved to OPA, in the policy's answer shape: for each tool call (its tool and its operations, as `ruleOfCall` decides them), the strictest rule among the grants that decide the request (the named grant on the host, else every grant there), with the first grant that gives it as the deciding rule. A named Connection the Agent holds no grant of, or no grant on the host, is the policy's deny with no rule. The policy's own table tests and a comparison with a real OPA over every combination prove the two agree, so the gate tests can use it with no I/O. */
+/* UNIT_BOUNDARY_DESCRIPTION: the decision the gate made in TypeScript before the policy moved to OPA, in the policy's answer shape: for each tool call (its tool and its operations), the strictest rule among the grants that decide the request (the named grant on the host, else every grant there), with the first grant that gives it as the deciding rule. An operation with a rule of its own takes it, any other follows its tool's rule, and the unknown operation the stricter of its tool's rule and the rule of every other tool; a call of no operation is decided as the whole tool, at least as strict as each rule of its operations. An Ask once rule follows its remembered answer; the deciding rule names the Ask once rules without an answer the call read (remember), the answer it followed, and the operation that decided it. A named Connection the Agent holds no grant of, or no grant on the host, is the policy's deny with no rule. The policy's own table tests and a comparison with a real OPA over every combination prove the two agree, so the gate tests can use it with no I/O. */
 export function previousToolAccessDecision(
-  byAgent: Readonly<Record<string, readonly GrantedConnection[]>>,
+  byAgent: Readonly<Record<string, readonly AnsweredGrant[]>>,
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
   input: ToolAccessQuery,
   version: number,
 ): {
   verdict: "allow" | "ask" | "deny";
   reason: string;
-  rules: { connection: string }[];
+  rules: {
+    connection: string;
+    operation?: string;
+    remember?: string[];
+    answer?: {
+      verdict: "allow" | "deny";
+      answered_by: string;
+      answered_at: string;
+    };
+  }[];
   version: number;
 } {
   const held = byAgent[input.agent] ?? [];
@@ -205,27 +293,112 @@ export function previousToolAccessDecision(
   if (stale) return { verdict: "deny", reason: "stale", rules: [], version };
   const ruled = subjects.map((grant) => {
     const template = templateOf(grant.connection.templateId);
-    const rule = ruleOfCall(
-      grantAccessOf(grant, template),
-      readToolsOf(grant.connection, template),
+    const access = grantAccessOf(grant, template);
+    const readTools = readToolsOf(grant.connection, template);
+    const connection = grant.connection.id;
+    const own = grant.toolAccess !== null;
+    const ruleAt = (scope: ToolAnswerRule): ToolRule =>
+      "group" in scope
+        ? access[scope.group]
+        : "operation" in scope
+          ? access.operations![scope.tool]![scope.operation]!
+          : access.overrides[scope.tool]!;
+    const answerAt = (scope: ToolAnswerRule) =>
+      own && ruleAt(scope) === "ask_once"
+        ? grant.answers?.find((a) => sameAnswerRule(a.rule, scope))
+        : undefined;
+    const verdictAt = (scope: ToolAnswerRule) =>
+      answerAt(scope)?.verdict ?? VERDICT_OF_RULE[ruleAt(scope)];
+    const strictest = (scopes: readonly ToolAnswerRule[]) =>
+      scopes
+        .map(verdictAt)
+        .reduce((a, b) => (STRICTNESS[b] > STRICTNESS[a] ? b : a));
+    const toolScope: ToolAnswerRule = Object.hasOwn(
+      access.overrides,
       input.tool,
-      input.operations,
-    );
-    return { connection: grant.connection.id, verdict: VERDICT_OF_RULE[rule] };
+    )
+      ? { tool: input.tool }
+      : { group: readTools.includes(input.tool) ? "read" : "write" };
+    const opRules = Object.hasOwn(access.operations ?? {}, input.tool)
+      ? access.operations![input.tool]!
+      : {};
+    const opScopes = Object.keys(opRules).map((operation): ToolAnswerRule => ({
+      tool: input.tool,
+      operation,
+    }));
+    type Ruled = {
+      verdict: "allow" | "ask" | "deny";
+      decidedBy: readonly ToolAnswerRule[];
+      read: readonly ToolAnswerRule[];
+      operation?: string;
+    };
+    const ruledOf = (): Ruled[] => {
+      if (input.operations.length === 0) {
+        const base: ToolAnswerRule[] =
+          "tool" in toolScope || opScopes.length === 0
+            ? [toolScope]
+            : [{ group: "read" }, { group: "write" }];
+        const read = [...base, ...opScopes];
+        return [{ verdict: strictest(read), decidedBy: read, read }];
+      }
+      return input.operations.map((operation) => {
+        const read: ToolAnswerRule[] =
+          operation === UNKNOWN_OPERATION
+            ? [{ group: "write" }, toolScope]
+            : Object.hasOwn(opRules, operation)
+              ? [{ tool: input.tool, operation }]
+              : [toolScope];
+        return { verdict: strictest(read), decidedBy: read, read, operation };
+      });
+    };
+    const ruled = ruledOf();
+    const verdict = ruled
+      .map((r) => r.verdict)
+      .reduce((a, b) => (STRICTNESS[b] > STRICTNESS[a] ? b : a));
+    const deciding = ruled.find((r) => r.verdict === verdict)!;
+    const remember = [
+      ...new Set(
+        ruled.flatMap((r) =>
+          r.read.flatMap((scope) =>
+            own && ruleAt(scope) === "ask_once" && !answerAt(scope)
+              ? [testRuleIdOf(input.agent, connection, scope)]
+              : [],
+          ),
+        ),
+      ),
+    ];
+    const followed = deciding.decidedBy
+      .map(answerAt)
+      .find((answer) => answer && answer.verdict === verdict);
+    return {
+      connection,
+      verdict,
+      ...(own && deciding.operation ? { operation: deciding.operation } : {}),
+      ...(own ? { remember } : {}),
+      ...(followed
+        ? {
+            answer: {
+              verdict: followed.verdict,
+              answered_by: followed.answeredBy ?? "user-1",
+              answered_at: followed.answeredAt ?? TEST_ANSWERED_AT,
+            },
+          }
+        : {}),
+    };
   });
   const top = Math.max(...ruled.map((r) => STRICTNESS[r.verdict]));
   const deciding = ruled.filter((r) => STRICTNESS[r.verdict] === top);
   return {
     verdict: deciding[0]!.verdict,
     reason: "previous",
-    rules: deciding.map((r) => ({ connection: r.connection })),
+    rules: deciding.map(({ verdict: _, ...r }) => r),
     version,
   };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: an OPA client faked at its HTTP boundary: it answers the tool-access decision from the grants the test holds at that moment, with the gate's earlier TypeScript decision, and resolves without I/O, so tests that step the gate a microtask at a time keep their timing. */
 export function fakeOpaClient(
-  grantsOf: () => Readonly<Record<string, readonly GrantedConnection[]>>,
+  grantsOf: () => Readonly<Record<string, readonly AnsweredGrant[]>>,
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
 ): OpaClient {
   return {
@@ -243,7 +416,7 @@ export function fakeOpaClient(
 
 /* UNIT_BOUNDARY_DESCRIPTION: the gate's tool-access decisions through the api-server's own OPA adapter, over the fake client. */
 export function fakeOpaDecisionsOf(
-  grantsOf: () => Readonly<Record<string, readonly GrantedConnection[]>>,
+  grantsOf: () => Readonly<Record<string, readonly AnsweredGrant[]>>,
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
 ): ToolAccessDecisions {
   return createOpaToolDecisions({

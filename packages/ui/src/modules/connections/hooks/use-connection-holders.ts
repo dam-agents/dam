@@ -1,5 +1,9 @@
 import { useQueries } from "@tanstack/react-query";
-import type { AgentConnections, GrantToolAccess } from "api-server-api";
+import type {
+  AgentConnections,
+  GrantToolAccess,
+  GrantToolAnswer,
+} from "api-server-api";
 import { useCallback, useMemo } from "react";
 
 import { trpc } from "../../../trpc.js";
@@ -9,6 +13,7 @@ export interface ConnectionHolder {
   id: string;
   name: string;
   toolAccess?: GrantToolAccess;
+  toolAnswers?: GrantToolAnswer[];
 }
 
 export type ConnectionHolders = ReadonlyMap<
@@ -32,7 +37,7 @@ export function useConnectionHolders(): ConnectionHolders | null {
       if (!agents || !grants.every((grant) => grant.isSuccess)) return null;
       const holders = new Map<string, ConnectionHolder[]>();
       agents.forEach((agent, i) => {
-        for (const { connectionId, toolAccess } of grants[i]?.data
+        for (const { connectionId, toolAccess, toolAnswers } of grants[i]?.data
           ?.connections ?? []) {
           holders.set(connectionId, [
             ...(holders.get(connectionId) ?? []),
@@ -40,6 +45,7 @@ export function useConnectionHolders(): ConnectionHolders | null {
               id: agent.id,
               name: agent.name,
               ...(toolAccess && { toolAccess }),
+              ...(toolAnswers && { toolAnswers }),
             },
           ]);
         }

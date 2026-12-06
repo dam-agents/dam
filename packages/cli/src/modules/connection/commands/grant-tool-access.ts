@@ -115,8 +115,8 @@ export async function scopeGrantToolAccess(deps: {
   }
   if (!change) {
     process.stderr.write(
-      `hint: \`dam connection scope ${connection.name} --agent ${agent.name} --write <allow|ask|block>\` ` +
-        "changes a group, and `--tool <name>=<allow|ask|block>` one tool\n",
+      `hint: \`dam connection scope ${connection.name} --agent ${agent.name} --write <allow|ask|ask_once|block>\` ` +
+        "changes a group, and `--tool <name>=<allow|ask|ask_once|block>` one tool\n",
     );
   }
   return writeStdoutAndExit(

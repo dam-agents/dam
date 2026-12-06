@@ -1,4 +1,9 @@
-import type { GrantToolAccess, ToolMode, ToolRule } from "api-server-api";
+import type {
+  GrantToolAccess,
+  ToolAnswerRule,
+  ToolMode,
+  ToolRule,
+} from "api-server-api";
 import { accessOfMode, operationRulesOf } from "../domain/tool-access.js";
 import type { ToolRuleMode } from "../domain/tool-access-data.js";
 
@@ -15,13 +20,14 @@ export interface ToolRuleRow {
 const MODE_OF_RULE: Readonly<Record<ToolRule, ToolRuleMode>> = {
   allow: "allow",
   ask: "ask_always",
+  ask_once: "ask_once",
   block: "block",
 };
 
 const RULE_OF_MODE: Readonly<Record<ToolRuleMode, ToolRule>> = {
   allow: "allow",
   ask_always: "ask",
-  ask_once: "ask",
+  ask_once: "ask_once",
   block: "block",
 };
 
@@ -31,7 +37,7 @@ const BLOCK_ALL: GrantToolAccess = {
   overrides: {},
 };
 
-/* UNIT_BOUNDARY_DESCRIPTION: the rows that store one grant's tool access: one for the read tools, one for every other tool, one for each tool with a rule of its own, and one for each operation with a rule of its own. Ask is stored as ask always. */
+/* UNIT_BOUNDARY_DESCRIPTION: the rows that store one grant's tool access: one for the read tools, one for every other tool, one for each tool with a rule of its own, and one for each operation with a rule of its own. Ask is stored as ask always, and ask once as ask once. */
 export function rowsOfAccess(access: GrantToolAccess): ToolRuleRow[] {
   return [
     {
@@ -68,7 +74,7 @@ export function rowsOfMode(mode: ToolMode): ToolRuleRow[] {
   return rowsOfAccess(accessOfMode(mode));
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the tool access the rows of one grant store, or null when the grant has no row and follows its Connection's tool mode. Ask once reads as ask, since no answer is remembered yet. A rule of one operation stays the rule of that operation alone. Rows without both group rules are not an access the api-server wrote, so they block every tool, as an unreadable access did before. */
+/* UNIT_BOUNDARY_DESCRIPTION: the tool access the rows of one grant store, or null when the grant has no row and follows its Connection's tool mode. A rule of one operation stays the rule of that operation alone. Rows without both group rules are not an access the api-server wrote, so they block every tool, as an unreadable access did before. */
 export function accessOfRows(
   rows: readonly ToolRuleRow[],
 ): GrantToolAccess | null {
@@ -111,5 +117,62 @@ export function modeOfRows(rows: readonly ToolRuleRow[]): ToolMode | undefined {
   if (!other) return undefined;
   const rule = RULE_OF_MODE[other.mode];
   if (rule === "allow") return "allow-all";
-  return rule === "ask" ? "needs-approval" : "read-only";
+  return rule === "block" ? "read-only" : "needs-approval";
+}
+
+function sameScope(a: ToolRuleRow, b: ToolRuleRow): boolean {
+  return (
+    a.toolGroup === b.toolGroup &&
+    a.tool === b.tool &&
+    a.operation === b.operation
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows become the rows of a new tool access: a stored row whose scope and mode the new access keeps stays as it is, with its remembered answer; every other stored row is deleted, which drops its answer, and every wanted row no stored row keeps is inserted. So a save changes only the rules it changes, and a rule whose mode changes is never decided by an answer given under the old mode. */
+export function rewriteOfRows<R extends ToolRuleRow & { readonly id: string }>(
+  stored: readonly R[],
+  wanted: readonly ToolRuleRow[],
+): {
+  readonly deleted: readonly R[];
+  readonly inserted: readonly ToolRuleRow[];
+} {
+  const kept = (row: ToolRuleRow) =>
+    stored.find((old) => sameScope(old, row) && old.mode === row.mode);
+  const keptIds = new Set(
+    wanted.flatMap((row) => {
+      const old = kept(row);
+      return old ? [old.id] : [];
+    }),
+  );
+  return {
+    deleted: stored.filter((old) => !keptIds.has(old.id)),
+    inserted: wanted.filter((row) => !kept(row)),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rule of a grant's tool access a row stores, as a remembered answer names it: a group row, the row of one whole tool, or the row of one operation of a tool. */
+export function answerRuleOf(row: ToolRuleRow): ToolAnswerRule | null {
+  if (row.toolGroup === "read") return { group: "read" };
+  if (row.toolGroup === "other") return { group: "write" };
+  if (row.tool === null) return null;
+  return row.operation === null
+    ? { tool: row.tool }
+    : { tool: row.tool, operation: row.operation };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scope of the row that stores a rule a remembered answer names. */
+export function scopeOfAnswerRule(
+  rule: ToolAnswerRule,
+): Pick<ToolRuleRow, "toolGroup" | "tool" | "operation"> {
+  if ("tool" in rule)
+    return {
+      toolGroup: null,
+      tool: rule.tool,
+      operation: "operation" in rule ? rule.operation : null,
+    };
+  return {
+    toolGroup: rule.group === "read" ? "read" : "other",
+    tool: null,
+    operation: null,
+  };
 }

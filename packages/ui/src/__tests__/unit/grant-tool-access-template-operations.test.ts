@@ -18,6 +18,11 @@ vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
+  useResetToolAnswer: () => ({
+    isPending: false,
+    error: null,
+    mutate: () => {},
+  }),
   useSetGrantToolAccess: () => ({
     isPending: false,
     error: null,

@@ -158,6 +158,8 @@ export interface OwnerRequestView {
     argumentsBytes: number;
     /* UNIT_BOUNDARY_DESCRIPTION: the operation of the call whose rule held it, when a rule of one operation of the tool did. */
     operation?: string;
+    /* UNIT_BOUNDARY_DESCRIPTION: the call was held for Ask once rules, so its answer is remembered and later calls follow it without asking. */
+    remembered?: true;
   } | null;
   network: {
     method: string;
@@ -877,10 +879,13 @@ function callTitle(view: OwnerRequestView): string {
     : cut(view.summary, SUMMARY_MAX);
 }
 
+const REMEMBERED_ANSWER =
+  "The tool is set to Ask once: your answer is remembered, and later calls follow it without asking until someone chooses Ask again.";
+
 const ARGUMENTS_CUT =
   "The arguments are cut: open the request in the app to read them all.";
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of a held MCP tool call: the title in the web's words, the message a Template renders as a code block cut at about 1,200 characters, the arguments as a code block cut at about 800 characters with "Open in app" when either is cut, the target the Template named, the expiry, or on a turn card who waits, and Allow once and Deny. Every part the agent wrote shows as plain text or inside a code block, never as Slack markup.
+// UNIT_BOUNDARY_DESCRIPTION: the row of a held MCP tool call: the title in the web's words, the message a Template renders as a code block cut at about 1,200 characters, the arguments as a code block cut at about 800 characters with "Open in app" when either is cut, the target the Template named, that the answer is remembered for a tool set to Ask once, the expiry, or on a turn card who waits, and Allow once and Deny. Every part the agent wrote shows as plain text or inside a code block, never as Slack markup.
 export function callRow(
   row: CardRow,
   appUrl: string,
@@ -912,7 +917,10 @@ export function callRow(
         : [],
     ),
     ...infoContext(
-      call?.targetLabel ? [`To: ${cut(call.targetLabel, 200)}`] : [],
+      [
+        ...(call?.targetLabel ? [`To: ${cut(call.targetLabel, 200)}`] : []),
+        ...(call?.remembered ? [REMEMBERED_ANSWER] : []),
+      ],
       wait,
     ),
     {
