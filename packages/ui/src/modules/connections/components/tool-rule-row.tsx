@@ -20,9 +20,11 @@ interface Props {
   onOperationChange?: (operation: string, rule: ToolRule) => void;
   onOperationReset?: (operation: string) => void;
   operationAnswer?: (operation: string) => ReactNode;
+  company?: ReactNode;
+  operationCompany?: (operation: string) => ReactNode;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask always, Ask once or Block control, and under it the remembered answer of its own Ask once rule, when it has one. A tool with its own rule that the tool list does not name is marked as such and can always be reset, because its rule holds at the gateway even though the list does not show the tool. A tool that does several things through its arguments expands into its operations, each with its own control and its own remembered answer.
+// UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask always, Ask once or Block control, and under it the remembered answer of its own Ask once rule, when it has one, and the company rules that cover the tool, read-only. A tool with its own rule that the tool list does not name is marked as such and can always be reset, because its rule holds at the gateway even though the list does not show the tool. A tool that does several things through its arguments expands into its operations, each with its own control and its own remembered answer.
 export function ToolRuleRow({
   name,
   listed,
@@ -35,6 +37,8 @@ export function ToolRuleRow({
   onOperationChange = () => {},
   onOperationReset = () => {},
   operationAnswer = () => null,
+  company,
+  operationCompany = () => null,
 }: Props) {
   return (
     <li
@@ -80,6 +84,7 @@ export function ToolRuleRow({
         quiet={!exception}
         testId={`tool-rule-${name}-rule`}
       />
+      {company && <div className="basis-full">{company}</div>}
       {answer && <div className="basis-full">{answer}</div>}
       {operations.length > 0 && (
         <ToolOperationRows
@@ -88,6 +93,7 @@ export function ToolRuleRow({
           onChange={onOperationChange}
           onReset={onOperationReset}
           answerOf={operationAnswer}
+          companyOf={operationCompany}
         />
       )}
     </li>

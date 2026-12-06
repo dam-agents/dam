@@ -1923,6 +1923,38 @@ export const loginTestimonials = pgTable(
   (t) => [uniqueIndex("login_testimonials_position_idx").on(t.position)],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: the company security policy, one row: the plain-language text an Operator writes once for every Agent, and a version that every save counts up. */
+export const companySecurityPolicy = pgTable("company_security_policy", {
+  id: text("id").primaryKey(),
+  text: text("text").notNull(),
+  version: integer("version").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedBy: text("updated_by").notNull(),
+  updatedByEmail: text("updated_by_email"),
+  /* UNIT_BOUNDARY_DESCRIPTION: the version whose rules `company_rules` holds, or null before Sentry wrote any; lower than `version` while the latest save is being split. */
+  rulesVersion: integer("rules_version"),
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rules Sentry split from one version of the company security policy, one rule per row: the policy's sentence, the operations (`[{host, tool, operation}]`, operation null for the whole tool) and the Agents (by id) it covers, either empty for every one, and the realm roles any one of which each person the Agent acts for must hold. A write for a version replaces every row, so only one version's rules are ever stored. */
+export const companyRules = pgTable(
+  "company_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    policyVersion: integer("policy_version").notNull(),
+    position: integer("position").notNull(),
+    text: text("text").notNull(),
+    operations: jsonb("operations").notNull(),
+    agents: text("agents").array().notNull(),
+    roles: text("roles").array().notNull(),
+    writtenAt: timestamp("written_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [uniqueIndex("company_rules_position_idx").on(t.position)],
+);
+
 export const spendDaily = pgTable(
   "spend_daily",
   {

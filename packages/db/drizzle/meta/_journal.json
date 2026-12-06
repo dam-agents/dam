@@ -204,6 +204,13 @@
       "when": 1797398575693,
       "tag": "0028_agent_sentry",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797399053837,
+      "tag": "0029_company_security_policy",
+      "breakpoints": true
     }
   ]
 }

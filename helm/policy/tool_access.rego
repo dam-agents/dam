@@ -14,7 +14,8 @@
 # A row is {id, tool_group, tool, operation, mode, answer}, as tool_rules
 # stores it, where answer is the remembered answer of an ask_once row,
 # {verdict, answered_by, answered_at}, or null. The input is {agent,
-# connection, host, tool, operations, people}; people are not read yet.
+# connection, host, tool, operations, people}; people are read by the company
+# security policy's rules, below.
 # operations are what the call does, as the api-server read them from its
 # arguments ("unknown" for a shape it does not know); none decides the call
 # as the whole tool. Each operation is decided, and the strictest wins. The
@@ -27,8 +28,9 @@
 #
 # people are the people the Agent acts for, [{username, roles}], each a
 # Keycloak username with the realm roles of their sign-in, from the ACP
-# relay's record of the Agent's open turns; null when nobody is behind the
-# call (a scheduled run, a channel turn without a signed-in Sender).
+# relay's record of the open turns of the Session that made the call; null
+# when nobody is behind the call (a scheduled run, a channel turn without a
+# signed-in Sender, a call that names no Session).
 package dam.tool_access
 
 import rego.v1
@@ -363,16 +365,169 @@ stale if count(subjects) == 0
 
 stale if count(ruled) != count(subjects)
 
-decision := {
+tool_decision := {
 	"verdict": "deny",
 	"reason": "the policy's data holds no grant of this Agent that limits this request",
 	"rules": [],
 	"version": tool_access.version,
 } if stale
 
-decision := {
+tool_decision := {
 	"verdict": verdict,
 	"reason": deciding[0].reason,
 	"rules": deciding,
 	"version": tool_access.version,
 } if not stale
+
+# --- the company security policy ---------------------------------------------
+#
+# company       {version, rules}: the rules Sentry split from one version of the
+#               company security policy, in its order. A rule is {id, text,
+#               operations, agents, roles}: operations [{host, tool, operation}]
+#               (operation null for every operation of the tool) and agents (by
+#               id) are what it covers, either empty for every one, and roles
+#               the realm roles any one of which a person must hold.
+# sentry_agents {<agent>: true} for every Agent with Sentry on, the only Agents
+#               company rules decide.
+#
+# Every person the Agent acts for must meet every company rule that covers the
+# call; nobody at all (people null or empty) meets none. A company rule never
+# allows: it refuses, or leaves the decision to the tool rules. The tool rules'
+# own deny keeps its reason; an allow or an ask that a company rule refuses is a
+# deny with the company rule's reason.
+
+sentry_on if object.get(object.get(tool_access, "sentry_agents", {}), input.agent, false) == true
+
+company_rules := object.get(object.get(tool_access, "company", {}), "rules", [])
+
+# The operations of the call a rule can name: each operation it does, or the
+# whole tool (null) for a call of no operation.
+call_operations := operations if count(operations) > 0
+
+else := [null]
+
+names_tool(o) if {
+	lower(o.host) == lower(input.host)
+	o.tool == input.tool
+}
+
+# A rule's operation covers an operation of the call: the whole tool covers
+# every one; one operation covers itself, and the unknown operation, which may
+# be any of them.
+op_covers(o, _) if {
+	names_tool(o)
+	o.operation == null
+}
+
+op_covers(o, op) if {
+	names_tool(o)
+	o.operation != null
+	o.operation == op
+}
+
+op_covers(o, op) if {
+	names_tool(o)
+	o.operation != null
+	op == unknown_operation
+}
+
+covered_operations(rule) := call_operations if count(rule.operations) == 0
+
+else := [op |
+	some op in call_operations
+	some o in rule.operations
+	op_covers(o, op)
+]
+
+agent_covered(rule) if count(rule.agents) == 0
+
+agent_covered(rule) if input.agent in rule.agents
+
+people := input.people if is_array(input.people)
+
+else := []
+
+holds_one(person, roles) if {
+	some role in roles
+	role in person.roles
+}
+
+company_denials := [denial |
+	sentry_on
+	some rule in company_rules
+	agent_covered(rule)
+	ops := covered_operations(rule)
+	count(ops) > 0
+	some person in unmet(rule)
+	denial := company_denial(rule, ops[0], person)
+]
+
+# The people who do not meet a rule: each person without one of its roles, or
+# nobody at all (null) when no person is behind the call.
+unmet(_) := [null] if count(people) == 0
+
+unmet(rule) := [p.username |
+	some p in people
+	not holds_one(p, rule.roles)
+] if count(people) > 0
+
+company_subject(op) := subject_of({}) if op == null
+
+else := subject_of({"operation": op})
+
+who_fails(_, null) := "nobody signed in is behind this call"
+
+who_fails(rule, person) := sprintf("%s does not hold %s", [person, rule.roles[0]]) if {
+	person != null
+	count(rule.roles) == 1
+}
+
+who_fails(rule, person) := sprintf("%s holds none of %s", [person, concat(", ", rule.roles)]) if {
+	person != null
+	count(rule.roles) > 1
+}
+
+company_denial(rule, op, person) := object.union(
+	{
+		"verdict": "deny",
+		"source": "company",
+		"scope": "company",
+		"mode": null,
+		"remember": [],
+		"reason": sprintf("%s is blocked by the company security policy, which says: %q, and %s", [company_subject(op), rule.text, who_fails(rule, person)]),
+		"company": {"rule": object.get(rule, "id", null), "text": rule.text, "person": person, "roles": rule.roles},
+	},
+	operation_of(op),
+)
+
+operation_of(null) := {}
+
+operation_of(op) := {"operation": op} if op != null
+
+company_decision := {
+	"verdict": "deny",
+	"reason": first.reason,
+	"rules": [object.union(first, {"connection": tool_decision.rules[0].connection})],
+	"version": tool_access.version,
+} if {
+	first := company_denials[0]
+}
+
+decision := tool_decision if stale
+
+decision := tool_decision if {
+	not stale
+	tool_decision.verdict == "deny"
+}
+
+decision := tool_decision if {
+	not stale
+	tool_decision.verdict != "deny"
+	count(company_denials) == 0
+}
+
+decision := company_decision if {
+	not stale
+	tool_decision.verdict != "deny"
+	count(company_denials) > 0
+}

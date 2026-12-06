@@ -347,10 +347,11 @@ export function createProviderEgressScopes(db: Db): {
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. For an Agent with Sentry on every grant limits, since the company security policy's rules may decide any of its calls. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
 export function createToolAccessConnections(
   db: Db,
   templates: Pick<ConnectionTemplateRegistry, "get">,
+  sentryOn: (agentId: string) => Promise<boolean> = async () => false,
 ): {
   forAgent(agentId: string): Promise<{
     limiting(request: {
@@ -365,10 +366,14 @@ export function createToolAccessConnections(
   const templateOf = (templateId: string) => templates.get(templateId);
   return {
     async forAgent(agentId) {
-      const granted = await repo.listGrantedConnections(agentId);
+      const [granted, everyGrant] = await Promise.all([
+        repo.listGrantedConnections(agentId),
+        sentryOn(agentId),
+      ]);
       return {
-        limiting: (request) => toolAccessFor(granted, templateOf, request),
-        held: () => heldToolAccess(granted, templateOf),
+        limiting: (request) =>
+          toolAccessFor(granted, templateOf, request, { everyGrant }),
+        held: () => heldToolAccess(granted, templateOf, { everyGrant }),
         granted: (connectionId) =>
           granted.some((grant) => grant.connection.id === connectionId),
       };

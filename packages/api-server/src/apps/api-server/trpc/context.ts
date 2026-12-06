@@ -175,6 +175,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     spendHold,
     userBudgetsForOperator,
     loginTestimonials,
+    companyPolicy,
+    toolPolicyChanged,
     providerStatus,
     outageAlerts,
     wrapperFrameSender,
@@ -377,6 +379,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const { agents, isOwnedAgent } = composeAgentsModule({
       clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
       api,
+      sentryChanged: toolPolicyChanged,
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>
         channelManager.slackChannelMembership(
@@ -917,6 +920,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       spendCeilings: spendCeilingsForOperator(owner),
       userBudgets: userBudgetsForOperator(owner),
       loginTestimonials: loginTestimonials.forOperator(owner),
+      companyPolicy: companyPolicy.forOperator({
+        sub: actor,
+        email: signedInEmailOf(caller),
+      }),
+      companyRules: companyPolicy.forAgent,
       providerStatus,
       caller,
       access,

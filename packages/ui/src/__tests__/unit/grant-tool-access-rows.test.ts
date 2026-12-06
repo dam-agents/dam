@@ -29,6 +29,9 @@ vi.mock("@/components/ui/tooltip", () => ({
 vi.mock("../../modules/connections/components/connection-icon.js", () => ({
   ConnectionIcon: () => null,
 }));
+vi.mock("../../modules/company-policy/api/agent-rules.js", () => ({
+  useCompanyRulesForAgent: () => ({ data: undefined }),
+}));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
   useResetToolAnswer: () => ({
     isPending: false,

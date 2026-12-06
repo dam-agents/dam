@@ -670,3 +670,149 @@ test_an_unknown_operation_remembers_the_rule_that_asked if {
 	d.verdict == "ask"
 	d.rules[0].remember == ["r-other"]
 }
+
+# The company security policy's rules. agent-1 has Sentry on; each rule must
+# be met by every person the Agent acts for, and nobody meets none.
+alice := {"username": "alice", "roles": ["developer"]}
+
+bob := {"username": "bob", "roles": ["tester"]}
+
+company_rule(text, operations, agents, roles) := {
+	"id": text,
+	"text": text,
+	"operations": operations,
+	"agents": agents,
+	"roles": roles,
+}
+
+close_rule := company_rule("Only testers may close issues.", [{"host": host, "tool": "w_tool", "operation": "close"}], [], ["tester"])
+
+agent_rule := company_rule("The QA agent is used by testers only.", [], ["agent-1"], ["tester"])
+
+with_company(d, rules) := object.union(d, {
+	"company": {"version": 3, "rules": rules},
+	"sentry_agents": {"agent-1": true},
+})
+
+allowing := one_connection(null, [], grant_rows("allow", "allow"))
+
+as_people(i, people) := object.union(i, {"people": people})
+
+test_an_operation_rule_refuses_a_developer if {
+	d := decided(with_company(allowing, [close_rule]), as_people(ops_call("w_tool", ["close"]), [alice]))
+	d.verdict == "deny"
+	d.rules[0].source == "company"
+	d.rules[0].connection == "c1"
+	d.rules[0].operation == "close"
+	d.rules[0].company == {"rule": "Only testers may close issues.", "text": "Only testers may close issues.", "person": "alice", "roles": ["tester"]}
+	d.reason == "the operation \"close\" of the tool \"w_tool\" is blocked by the company security policy, which says: \"Only testers may close issues.\", and alice does not hold tester"
+}
+
+test_an_operation_rule_allows_a_tester if {
+	d := decided(with_company(allowing, [close_rule]), as_people(ops_call("w_tool", ["close"]), [bob]))
+	d.verdict == "allow"
+}
+
+test_an_operation_rule_leaves_other_operations_alone if {
+	d := decided(with_company(allowing, [close_rule]), as_people(ops_call("w_tool", ["label"]), [alice]))
+	d.verdict == "allow"
+}
+
+test_an_operation_rule_covers_an_unknown_operation if {
+	d := decided(with_company(allowing, [close_rule]), as_people(ops_call("w_tool", ["unknown"]), [alice]))
+	d.verdict == "deny"
+}
+
+test_an_operation_rule_names_its_host if {
+	other := company_rule("Only testers close.", [{"host": "other.example.com", "tool": "w_tool", "operation": null}], [], ["tester"])
+	d := decided(with_company(allowing, [other]), as_people(ops_call("w_tool", ["close"]), [alice]))
+	d.verdict == "allow"
+}
+
+test_an_agent_rule_refuses_a_developer_on_every_operation if {
+	every i in [call("r_tool"), call("w_tool"), ops_call("w_tool", ["label"]), ops_call("w_tool", ["close"])] {
+		d := decided(with_company(allowing, [agent_rule]), as_people(i, [alice]))
+		d.verdict == "deny"
+		d.rules[0].company.text == "The QA agent is used by testers only."
+	}
+}
+
+test_an_agent_rule_allows_a_tester if {
+	d := decided(with_company(allowing, [agent_rule]), as_people(call("w_tool"), [bob]))
+	d.verdict == "allow"
+}
+
+test_an_agent_rule_leaves_another_agent_alone if {
+	other := company_rule("The QA agent is used by testers only.", [], ["agent-2"], ["tester"])
+	d := decided(with_company(allowing, [other]), as_people(call("w_tool"), [alice]))
+	d.verdict == "allow"
+}
+
+test_two_people_get_only_what_both_may_do if {
+	d := decided(with_company(allowing, [close_rule]), as_people(ops_call("w_tool", ["close"]), [bob, alice]))
+	d.verdict == "deny"
+	d.rules[0].company.person == "alice"
+	both := decided(with_company(allowing, [close_rule]), as_people(ops_call("w_tool", ["label"]), [bob, alice]))
+	both.verdict == "allow"
+}
+
+test_nobody_meets_no_rule if {
+	every people in [null, []] {
+		d := decided(with_company(allowing, [close_rule]), as_people(ops_call("w_tool", ["close"]), people))
+		d.verdict == "deny"
+		d.rules[0].company.person == null
+		endswith(d.reason, "and nobody signed in is behind this call")
+	}
+}
+
+test_nobody_is_not_refused_by_a_rule_that_does_not_cover_the_call if {
+	d := decided(with_company(allowing, [close_rule]), ops_call("w_tool", ["label"]))
+	d.verdict == "allow"
+}
+
+test_a_rule_of_several_roles_takes_any_one if {
+	both := company_rule("Developers and testers may comment.", [{"host": host, "tool": "w_tool", "operation": null}], [], ["developer", "tester"])
+	d := decided(with_company(allowing, [both]), as_people(call("w_tool"), [alice, bob]))
+	d.verdict == "allow"
+	nobody := decided(with_company(allowing, [both]), as_people(call("w_tool"), [{"username": "carol", "roles": []}]))
+	nobody.reason == "the tool \"w_tool\" is blocked by the company security policy, which says: \"Developers and testers may comment.\", and carol holds none of developer, tester"
+}
+
+test_company_rules_decide_only_agents_with_sentry_on if {
+	off := object.union(allowing, {"company": {"version": 3, "rules": [agent_rule]}, "sentry_agents": {"agent-2": true}})
+	d := decided(off, as_people(call("w_tool"), [alice]))
+	d.verdict == "allow"
+}
+
+test_an_ask_a_company_rule_refuses_is_a_deny if {
+	asking := one_connection(null, [], grant_rows("allow", "ask_once"))
+	d := decided(with_company(asking, [close_rule]), as_people(ops_call("w_tool", ["close"]), [alice]))
+	d.verdict == "deny"
+	d.rules[0].source == "company"
+	d.rules[0].remember == []
+	tester := decided(with_company(asking, [close_rule]), as_people(ops_call("w_tool", ["close"]), [bob]))
+	tester.verdict == "ask"
+}
+
+test_a_remembered_allow_a_company_rule_refuses_is_a_deny if {
+	rules := [
+		row("read", null, null, "allow"),
+		object.union(row("other", null, null, "ask_once"), {"id": "r-other", "answer": {"verdict": "allow", "answered_by": "ann", "answered_at": "2026-12-06T10:00:00Z"}}),
+	]
+	d := decided(with_company(one_connection(null, [], rules), [close_rule]), as_people(ops_call("w_tool", ["close"]), [alice]))
+	d.verdict == "deny"
+	d.rules[0].source == "company"
+}
+
+test_a_tool_rule_deny_keeps_its_own_reason if {
+	rules := array.concat(grant_rows("allow", "allow"), [row(null, "w_tool", "close", "block")])
+	d := decided(with_company(one_connection(null, [], rules), [close_rule]), as_people(ops_call("w_tool", ["close"]), [alice]))
+	d.verdict == "deny"
+	d.reason == "the operation \"close\" of the tool \"w_tool\" is blocked by the Agent's rule for this operation"
+}
+
+test_stale_data_stays_refused_with_company_rules if {
+	d := decided(with_company(allowing, [close_rule]), object.union(as_people(ops_call("w_tool", ["close"]), [bob]), {"connection": "c-other"}))
+	d.verdict == "deny"
+	d.rules == []
+}

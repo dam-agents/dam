@@ -203,6 +203,25 @@ export type {
   LoginTestimonialsSaveInput,
   LoginTestimonialsService,
 } from "./modules/login-testimonials/types.js";
+export {
+  COMPANY_POLICY_MAX_CHARS,
+  COMPANY_RULES_MAX,
+  companyPolicySaveInputSchema,
+  companyPolicySchema,
+  companyRuleInputSchema,
+  companyRulesForAgentSchema,
+  companyRulesWriteSchema,
+} from "./modules/company-policy/schemas.js";
+export type {
+  CompanyPolicy,
+  CompanyPolicySaveInput,
+  CompanyPolicyService,
+  CompanyRule,
+  CompanyRuleInput,
+  CompanyRuleOperation,
+  CompanyRulesForAgent,
+  CompanyRulesReader,
+} from "./modules/company-policy/types.js";
 export type {
   ProviderOutage,
   ProviderOutageReason,

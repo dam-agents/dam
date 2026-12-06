@@ -136,6 +136,7 @@ export function composeAgentsModule(deps: {
   refuseUndecidable: RefuseUndecidable;
   actor?: string;
   resolveUserEmail: (sub: string) => Promise<string | null>;
+  sentryChanged?: AgentsServiceDeps["sentryChanged"];
 }): {
   agents: AgentsService;
   isOwnedAgent: (agentId: string) => Promise<boolean>;
@@ -211,6 +212,7 @@ export function composeAgentsModule(deps: {
       subAgentsMax: deps.install.subAgentsMax,
       viewer: deps.viewer,
       resolveUserEmail: deps.resolveUserEmail,
+      ...(deps.sentryChanged && { sentryChanged: deps.sentryChanged }),
     }),
     isOwnedAgent: (agentId) =>
       deps.owner ? repo.isOwnedBy(agentId, deps.owner) : Promise.resolve(true),

@@ -73,7 +73,7 @@ It does not separate the Sessions of one Agent from each other.
 They share the Agent's machine, so a process there can read the tokens of all its Sessions.
 It can also ask the Agent's harness route for the token of any reference it knows.
 So this attributes calls correctly for an Agent that behaves, and it is not a boundary between Sessions of one Agent.
-No rule reads the people yet.
+The company security policy's rules read the people.
 
 ## Guarantees
 

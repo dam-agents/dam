@@ -80,6 +80,8 @@ export {
   outageAlerts,
   loginTestimonialPhotos,
   loginTestimonials,
+  companySecurityPolicy,
+  companyRules,
   spendCalls,
   spendAgentNames,
   spendDaily,

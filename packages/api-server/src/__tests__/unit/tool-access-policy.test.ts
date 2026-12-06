@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the tool-access policy that the chart ships for the OPA sidecar gives every tool call the verdict the gate gave in TypeScript before the decision moved to OPA, so no Agent gains or loses a tool, and follows the remembered answers of Ask once rules as the gate tests' fake does. The api-server pushes the tool rules as rows, with each Connection's MCP host, its Template's default tool mode and its read tools, and the policy decides from them: for every tool mode of the Connection or none, a Template with its own read list or none, every grant access (each read rule, each rule of every other tool, and no override or each rule for one tool, Ask always and Ask once among them) or none, with no remembered answer, an allow or a deny for every Ask once rule, or a mix, a read tool, a write tool and a tool the list does not name, and for a host with two granted Connections, whether the request names one, the other, or neither. A tool that does several things through its arguments is decided per operation: for every rule of the tool or none, every rule of one operation or none (Ask once with and without answers among them), a second operation blocked or not, the tool as a read tool or not, and calls of no operation, one operation, an operation with no rule, two operations and the unknown operation. A tool a Template defines in its own operations is decided the same way, with the operations its Connection reads from each call. The verdict, which grant and which operation decided it, the Ask once rules it would remember and the answer it followed are the same.
+// TEST_OVERVIEW: the tool-access policy that the chart ships for the OPA sidecar gives every tool call the verdict the gate gave in TypeScript before the decision moved to OPA, so no Agent gains or loses a tool, and follows the remembered answers of Ask once rules as the gate tests' fake does. The api-server pushes the tool rules as rows, with each Connection's MCP host, its Template's default tool mode and its read tools, and the policy decides from them: for every tool mode of the Connection or none, a Template with its own read list or none, every grant access (each read rule, each rule of every other tool, and no override or each rule for one tool, Ask always and Ask once among them) or none, with no remembered answer, an allow or a deny for every Ask once rule, or a mix, a read tool, a write tool and a tool the list does not name, and for a host with two granted Connections, whether the request names one, the other, or neither. A tool that does several things through its arguments is decided per operation: for every rule of the tool or none, every rule of one operation or none (Ask once with and without answers among them), a second operation blocked or not, the tool as a read tool or not, and calls of no operation, one operation, an operation with no rule, two operations and the unknown operation. A tool a Template defines in its own operations is decided the same way, with the operations its Connection reads from each call. The verdict, which grant and which operation decided it, the Ask once rules it would remember and the answer it followed are the same. The company security policy's rules are applied on top as the TypeScript fake applies them, for the operation calls under every set of company rules (an operation rule, a whole-tool rule, an Agent rule, a rule of another host or Agent, none) and the people one tester, one developer, both, nobody and an empty list, on an Agent with Sentry on or off: the verdict, the deciding rule's operation, the sentence and the person named are the same.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type {
   Connection,
@@ -17,8 +17,11 @@ import {
   TOOL_ACCESS_DECISION_PATH,
 } from "../../modules/tool-policy/infrastructure/opa-tool-decisions.js";
 import {
+  companyDataOf,
   previousToolAccessDecision,
   startOpa,
+  withCompanyRules,
+  type TestCompanyRules,
   toolAccessDataOfGrants,
   type AnsweredGrant,
   type RunningOpa,
@@ -396,6 +399,140 @@ describe("the tool-access policy", () => {
         }),
       );
       expect(cases.length).toBeGreaterThan(20_000);
+      expect(mismatches.slice(0, 5)).toEqual([]);
+    },
+  );
+
+  // TEST_SCENARIO: the operation calls under every set of company rules and every set of people, on Agents with Sentry on and off, in one push. For each, the real policy and the TypeScript fake give the same verdict, deciding operation, sentence and person.
+  it(
+    "applies the company rules as the fake does",
+    { timeout: 120_000 },
+    async () => {
+      const rule = (
+        id: string,
+        operations: TestCompanyRules["rules"][number]["operations"],
+        agents: readonly string[],
+        roles: readonly string[],
+      ) => ({ id, text: `${id}.`, operations, agents, roles });
+      const RULE_SETS: TestCompanyRules["rules"][] = [
+        [],
+        [
+          rule(
+            "Only testers may close",
+            [{ host: HOST, tool: "issue_write", operation: "close" }],
+            [],
+            ["tester"],
+          ),
+        ],
+        [
+          rule(
+            "Developers and testers write issues",
+            [{ host: HOST, tool: "issue_write", operation: null }],
+            [],
+            ["developer", "tester"],
+          ),
+          rule(
+            "Only testers may label",
+            [{ host: HOST, tool: "issue_write", operation: "label" }],
+            [],
+            ["tester"],
+          ),
+        ],
+        [rule("This Agent is for testers", [], ["AGENT"], ["tester"])],
+        [
+          rule(
+            "Elsewhere only testers",
+            [
+              {
+                host: "other.example.com",
+                tool: "issue_write",
+                operation: null,
+              },
+            ],
+            ["someone-else"],
+            ["tester"],
+          ),
+        ],
+      ];
+      const PEOPLE: ToolAccessQuery["people"][] = [
+        null,
+        [],
+        [{ username: "bob", roles: ["tester"] }],
+        [{ username: "alice", roles: ["developer"] }],
+        [
+          { username: "bob", roles: ["tester"] },
+          { username: "alice", roles: ["developer"] },
+        ],
+      ];
+      const base = issueWriteCases().filter((_, i) => i % 11 === 0);
+      const cases = base.flatMap((c) =>
+        PEOPLE.flatMap((people) =>
+          [true, false].map((sentry) => ({ c, people, sentry })),
+        ),
+      );
+      const agentOf = (i: number) => `company-agent-${i}`;
+      const byAgent = Object.fromEntries(
+        cases.map((k, i) => [agentOf(i), k.c.grants]),
+      );
+      const sentryAgents = cases.flatMap((k, i) =>
+        k.sentry ? [agentOf(i)] : [],
+      );
+      const everyAgent = cases.map((_, i) => agentOf(i));
+      const client = createOpaClient({ url: opa.url, timeoutMs: 30_000 });
+      const mismatches: unknown[] = [];
+      for (const [set, ruleSet] of RULE_SETS.entries()) {
+        const company: TestCompanyRules = {
+          rules: ruleSet.map((r) => ({
+            ...r,
+            agents: r.agents.includes("AGENT") ? everyAgent : r.agents,
+          })),
+          sentryAgents,
+        };
+        await client.putData(TOOL_ACCESS_DATA_PATH, {
+          ...toolAccessDataOfGrants(byAgent, templateOf),
+          ...companyDataOf(company),
+          version: set + 2,
+        });
+        const queue = cases.map((k, i) => ({ k, i }));
+        await Promise.all(
+          Array.from({ length: 8 }, async () => {
+            for (let next = queue.shift(); next; next = queue.shift()) {
+              const query: ToolAccessQuery = {
+                agent: agentOf(next.i),
+                connection: next.k.c.connection,
+                host: HOST,
+                tool: next.k.c.tool,
+                operations: next.k.c.operations ?? [],
+                people: next.k.people,
+              };
+              const want = withCompanyRules(
+                previousToolAccessDecision(byAgent, templateOf, query, set + 2),
+                company,
+                query,
+              );
+              const got = (await client.evaluate(
+                TOOL_ACCESS_DECISION_PATH,
+                query,
+              )) as typeof want;
+              const shape = (d: typeof want) => ({
+                verdict: d.verdict,
+                operation: d.rules[0]?.operation ?? null,
+                text: d.rules[0]?.company?.text ?? null,
+                person: d.rules[0]?.company?.person ?? null,
+                company: d.rules[0]?.company !== undefined,
+              });
+              if (JSON.stringify(shape(got)) !== JSON.stringify(shape(want)))
+                mismatches.push({
+                  set,
+                  query,
+                  want: shape(want),
+                  got: shape(got),
+                });
+            }
+          }),
+        );
+      }
+      expect(cases.length).toBeGreaterThan(1_000);
       expect(mismatches.slice(0, 5)).toEqual([]);
     },
   );

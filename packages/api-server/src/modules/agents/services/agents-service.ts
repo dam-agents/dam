@@ -776,6 +776,8 @@ export function createAgentsService(deps: {
   repo: AgentsRepository;
   /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
   refuseUndecidable: RefuseUndecidable;
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's Sentry switch changed, which decides whether the company security policy's rules apply to its calls, so the tool-access policy's data is pushed again. */
+  sentryChanged?: () => void;
   agentEnvRepo: AgentEnvRepository;
   agentIdleTimeoutMinutes: number;
   owner: string | undefined;
@@ -2644,6 +2646,7 @@ export function createAgentsService(deps: {
           ? await deps.repo.updateSpec(input.id, deps.owner, patch)
           : await deps.repo.get(input.id, deps.owner);
       if (!infra) return null;
+      if (input.sentry !== undefined) deps.sentryChanged?.();
 
       let runtimeStateChanged = input.webSearchControl !== undefined;
       let env = input.env;

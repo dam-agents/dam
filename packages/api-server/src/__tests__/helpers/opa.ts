@@ -396,20 +396,108 @@ export function previousToolAccessDecision(
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the company security policy's rules a test holds, in the shape the policy's data takes them, and the Agents with Sentry on, the only ones they decide. */
+export interface TestCompanyRules {
+  readonly rules: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly operations: readonly {
+      readonly host: string;
+      readonly tool: string;
+      readonly operation: string | null;
+    }[];
+    readonly agents: readonly string[];
+    readonly roles: readonly string[];
+  }[];
+  readonly sentryAgents: readonly string[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the company rules as the policy's data carries them beside the tool rules. */
+export function companyDataOf(company: TestCompanyRules) {
+  return {
+    company: { version: 1, rules: company.rules },
+    sentry_agents: Object.fromEntries(
+      company.sentryAgents.map((id) => [id, true] as const),
+    ),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the company rules applied on top of a decision of the tool rules, in TypeScript, as the policy applies them: on an Agent with Sentry on, a rule covers a call whose Agent it names (or every Agent) and one of whose operations it names (the whole tool covers a call of no operation and every operation; one operation also covers the unknown operation), and every person the Agent acts for must hold one of its roles, nobody at all meeting none. A tool rule's deny and a stale copy stay as they are; an allow or an ask a covering rule is not met for becomes a deny that names the first rule and person, on the deciding grant. */
+export function withCompanyRules(
+  decision: ReturnType<typeof previousToolAccessDecision>,
+  company: TestCompanyRules,
+  input: ToolAccessQuery,
+): ReturnType<typeof previousToolAccessDecision> & {
+  rules: {
+    company?: { text: string; person: string | null; roles: string[] };
+  }[];
+} {
+  if (decision.verdict === "deny" || decision.rules.length === 0)
+    return decision;
+  if (!company.sentryAgents.includes(input.agent)) return decision;
+  const ops: (string | null)[] =
+    input.operations.length > 0 ? [...input.operations] : [null];
+  const people = input.people ?? [];
+  for (const rule of company.rules) {
+    if (rule.agents.length > 0 && !rule.agents.includes(input.agent)) continue;
+    const covered =
+      rule.operations.length === 0
+        ? ops
+        : ops.filter((op) =>
+            rule.operations.some(
+              (o) =>
+                o.host.toLowerCase() === input.host.toLowerCase() &&
+                o.tool === input.tool &&
+                (o.operation === null ||
+                  o.operation === op ||
+                  op === UNKNOWN_OPERATION),
+            ),
+          );
+    if (covered.length === 0) continue;
+    const unmet =
+      people.length === 0
+        ? [null]
+        : people
+            .filter((p) => !rule.roles.some((r) => p.roles.includes(r)))
+            .map((p) => p.username);
+    const [person] = unmet;
+    if (person === undefined) continue;
+    const op = covered[0];
+    return {
+      verdict: "deny",
+      reason: "company",
+      rules: [
+        {
+          connection: decision.rules[0]!.connection,
+          ...(op !== null && op !== undefined ? { operation: op } : {}),
+          remember: [],
+          company: { text: rule.text, person, roles: [...rule.roles] },
+        },
+      ],
+      version: decision.version,
+    };
+  }
+  return decision;
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: an OPA client faked at its HTTP boundary: it answers the tool-access decision from the grants the test holds at that moment, with the gate's earlier TypeScript decision, and resolves without I/O, so tests that step the gate a microtask at a time keep their timing. */
 export function fakeOpaClient(
   grantsOf: () => Readonly<Record<string, readonly AnsweredGrant[]>>,
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
+  companyOf?: () => TestCompanyRules,
 ): OpaClient {
   return {
     async putData() {},
     async evaluate(_path, input) {
-      return previousToolAccessDecision(
+      const decided = previousToolAccessDecision(
         grantsOf(),
         templateOf,
         input as ToolAccessQuery,
         0,
       );
+      return companyOf
+        ? withCompanyRules(decided, companyOf(), input as ToolAccessQuery)
+        : decided;
     },
   };
 }
@@ -418,9 +506,10 @@ export function fakeOpaClient(
 export function fakeOpaDecisionsOf(
   grantsOf: () => Readonly<Record<string, readonly AnsweredGrant[]>>,
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
+  companyOf?: () => TestCompanyRules,
 ): ToolAccessDecisions {
   return createOpaToolDecisions({
-    opa: fakeOpaClient(grantsOf, templateOf),
+    opa: fakeOpaClient(grantsOf, templateOf, companyOf),
     requiredVersion: () => 0,
     refill: () => {},
   });

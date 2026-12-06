@@ -14,18 +14,22 @@ interface Props {
   onChange: (operation: string, rule: ToolRule) => void;
   onReset: (operation: string) => void;
   answerOf?: (operation: string) => ReactNode;
+  companyOf?: (operation: string) => ReactNode;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the operations of one tool that does several things through its arguments, under that tool's row in the tool access dialog, such as close, reopen, assign, label, edit and create for `issue_write`. Each has the same mode control as a tool; an operation without its own rule follows its tool's rule, and one with its own rule is an exception with a reset, and, for an Ask once rule, its remembered answer with Ask again. The list opens at once where an operation already has its own rule, so no exception is hidden.
+// UNIT_BOUNDARY_DESCRIPTION: the operations of one tool that does several things through its arguments, under that tool's row in the tool access dialog, such as close, reopen, assign, label, edit and create for `issue_write`. Each has the same mode control as a tool; an operation without its own rule follows its tool's rule, and one with its own rule is an exception with a reset, and, for an Ask once rule, its remembered answer with Ask again. An operation a company rule covers shows it, read-only, beside its own control. The list also opens at once where a company rule covers an operation. The list opens at once where an operation already has its own rule, so no exception is hidden.
 export function ToolOperationRows({
   tool,
   operations,
   onChange,
   onReset,
   answerOf = () => null,
+  companyOf = () => null,
 }: Props) {
   const exceptions = operations.filter((operation) => operation.exception);
-  const [open, setOpen] = useState(exceptions.length > 0);
+  const [open, setOpen] = useState(
+    exceptions.length > 0 || operations.some(({ name }) => companyOf(name)),
+  );
   return (
     <div className="basis-full pb-1 pl-4">
       <DisclosureToggle
@@ -79,6 +83,9 @@ export function ToolOperationRows({
                 quiet={!exception}
                 testId={`tool-operation-${tool}-${name}-rule`}
               />
+              {companyOf(name) && (
+                <div className="basis-full">{companyOf(name)}</div>
+              )}
               {exception && answerOf(name) && (
                 <div className="basis-full">{answerOf(name)}</div>
               )}

@@ -7,6 +7,10 @@ import type { Authenticated } from "./modules/access/principals.js";
 import type { Call, RequestAccess, Target } from "./modules/access/targets.js";
 import type { ApiKeysService } from "./modules/api-keys/types.js";
 import type { LoginTestimonialsService } from "./modules/login-testimonials/types.js";
+import type {
+  CompanyPolicyService,
+  CompanyRulesReader,
+} from "./modules/company-policy/types.js";
 import type { ArtifactLibraryService } from "./modules/artifact-library/types.js";
 import type {
   BudgetsService,
@@ -122,6 +126,8 @@ export interface ApiContext {
   budgets: BudgetsService;
   userBudgets: UserBudgetsService;
   loginTestimonials: LoginTestimonialsService;
+  companyPolicy: CompanyPolicyService;
+  companyRules: CompanyRulesReader;
   spend: SpendService;
   spendCeilings: SpendCeilingsService;
   providerStatus: ProviderStatusService;
