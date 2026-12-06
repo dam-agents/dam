@@ -97,6 +97,7 @@ export const e2eSpawnInvocationInputSchema = z
     harness: z.string().min(1).optional(),
     image: z.string().min(1).optional(),
     connections: z.array(z.string()).optional(),
+    harnessConfig: z.object({ model: z.string().min(1) }).strict().optional(),
     ttlMs: z.number().int().positive().optional(),
   })
   .strict();
