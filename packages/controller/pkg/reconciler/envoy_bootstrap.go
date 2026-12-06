@@ -551,9 +551,8 @@ func buildChainHTTPFilters(p bootstrapParams, c envoyHostChain) []any {
 	}
 	for _, cred := range c.Credentials {
 		sdsFile, sdsDir := p.credentialFile(cred.VolumeName, cred.SDSFileKey)
-		rivals := c.RivalsOf(cred)
-		gate := func(filter ev, innerName string) ev { return skippedForRivals(filter, innerName, rivals) }
-		if c.RequireAddress && cred.ConnectionID != "" {
+		gate := func(filter ev, _ string) ev { return filter }
+		if cred.ConnectionID != "" {
 			gate = func(filter ev, innerName string) ev {
 				return skippedUnlessAddressed(filter, innerName, cred.ConnectionID)
 			}
@@ -800,13 +799,6 @@ func buildUnaddressedRoutes(c envoyHostChain) []any {
 	emitted := map[string]bool{}
 	var routes []any
 	for _, scope := range c.PathScopes() {
-		if c.RefusesUnaddressedAt(scope) {
-			if !emitted[scope] {
-				emitted[scope] = true
-				routes = append(routes, buildRefusedRoute(c, scope))
-			}
-			continue
-		}
 		for _, r := range c.PathRewrites {
 			if !scopeCovers(scope, r.Prefix) || emitted[r.Prefix] {
 				continue
@@ -839,33 +831,6 @@ func filterDisabledPerRoute() ev {
 		"@type":    "type.googleapis.com/envoy.config.route.v3.FilterConfig",
 		"disabled": true,
 	}
-}
-
-func buildRefusedRoute(c envoyHostChain, scope string) ev {
-	return ev{
-		"match": ev{"prefix": scope},
-		"direct_response": ev{
-			"status": 403,
-			"body":   ev{"inline_string": refusedBody(c, scope)},
-		},
-	}
-}
-
-func refusedBody(c envoyHostChain, scope string) string {
-	claimants := map[string]bool{}
-	var ids []string
-	for _, cred := range c.credentialsAt(scope) {
-		if cred.ConnectionID == "" || claimants[cred.ConnectionID] {
-			continue
-		}
-		claimants[cred.ConnectionID] = true
-		ids = append(ids, cred.ConnectionID)
-	}
-	return fmt.Sprintf(
-		"More than one connection injects the same credential header on %s%s, so this request names no account. "+
-			"Prefix the request path with /%s/<connection-id>/, or send the connection's token placeholder %s<connection-id> where the credential goes, to choose one. "+
-			"Connections here: %s.\n",
-		c.Host, scope, connectionEgressPathSegment, connectionEgressPlaceholderPrefix, strings.Join(ids, ", "))
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: how long a model call may send nothing in either direction before the gateway ends it, on a metered chain and on the CONNECT tunnel that carries it. Envoy's default of 5 minutes cut calls whose model had not answered yet. Claude Code and the provider SDKs give up after 10 minutes themselves, so a longer wait helps no client and only delays the error of a provider that hangs. */

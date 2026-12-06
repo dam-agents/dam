@@ -6,7 +6,8 @@ import type {
 } from "../domain/credential-check.js";
 import { displayLabel, stripControlChars } from "./github-identity.js";
 import { probeKubernetesToken } from "./kubernetes-token-probe.js";
-import { refusedTargetReason } from "./refused-target.js";
+import { outboundFetch } from "./outbound-fetch.js";
+import { RefusedTarget, refusedTargetReason } from "./refused-target.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -48,7 +49,7 @@ async function probeGitHubToken(
 ): Promise<CredentialProbeOutcome> {
   let res: Response;
   try {
-    res = await fetch(githubUserUrl(host), {
+    res = await outboundFetch(githubUserUrl(host), {
       signal: AbortSignal.timeout(timeoutMs),
       headers: {
         Authorization: `Bearer ${value}`,
@@ -58,6 +59,8 @@ async function probeGitHubToken(
       },
     });
   } catch (err) {
+    if (err instanceof RefusedTarget)
+      return { status: "unchecked", reason: err.message };
     return {
       status: "unchecked",
       reason:

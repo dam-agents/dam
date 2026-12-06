@@ -73,6 +73,8 @@ type VMRunnerSpec struct {
 	HostPort int `json:"hostPort,omitempty"`
 	// UNIT_BOUNDARY_DESCRIPTION: the node directory a stager DaemonSet copies each runner release into. A runner pod keeps the image it was created with, and its loader takes a new release from here without restarting the machines. Required for runner pods.
 	ReleaseHostPath string `json:"releaseHostPath,omitempty"`
+	// UNIT_BOUNDARY_DESCRIPTION: the digests of the release manifest a runner's loader checks a staged release against before it runs any of it, one per architecture the image is published for. The chart pins them from the same image as `image`; an install rendered from git names none, and its releases run unverified.
+	ReleaseDigest []string `json:"releaseDigest,omitempty"`
 	// UNIT_BOUNDARY_DESCRIPTION: how smolvm checks every VMM's syscalls against its allowlist: `audit` logs a call outside it, `enforce` kills the VMM, `off` installs no filter. Empty means `enforce`.
 	Seccomp string `json:"seccomp,omitempty"`
 	// UNIT_BOUNDARY_DESCRIPTION: the PriorityClass every runner pod runs under, rendered by the chart above the pods of agents and above the platform's own control plane, which the chart leaves at no class. A node under memory pressure evicts, and a full node preempts, the lowest priority first, and a runner going down takes every machine of its owner with it — a whole owner's agents for one pod — where one agent's machine going down costs one agent. Empty leaves runner pods at the cluster default.

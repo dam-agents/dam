@@ -25,6 +25,7 @@ import type { SpendHoldGate, SpendSystem } from "../../modules/spend/index.js";
 import type { UserBudgetsForOperator } from "../../modules/budgets/index.js";
 import type { OutageAlertNotices } from "../../modules/outage-alerts/index.js";
 import type { TtlStore } from "../../core/ttl-store.js";
+import type { MeshSelfcheck } from "../../core/mesh-selfcheck.js";
 import type {
   AgentCleanupHook,
   AgentsRepository,
@@ -94,6 +95,7 @@ export type { ApiVariables };
 
 export interface ApiServerDeps {
   config: Config;
+  meshSelfcheck: MeshSelfcheck;
   api: CoreV1Api;
   db: Db;
   /* UNIT_BOUNDARY_DESCRIPTION: one per-owner transaction around the first result, taken by its report and by every onboarding reset. */

@@ -18,7 +18,7 @@ The controller and the api-server never call each other: they meet in the Agent 
 
 ### controller
 
-The `controller` is a stateless Go reconciler: it reads the Agent rows, wakes on the store's change feed and on the pods it renders, and checks again on a timer.
+The `controller` is a stateless Go reconciler: it reads the Agent rows, wakes on the store's change feed and on the pods it renders, and rechecks on a timer.
 Workers take the owners hashed to them, so a hung runner delays only its worker's owners.
 
 It writes readiness, from the machine and the gateway, into the observations.
@@ -41,14 +41,15 @@ The `api-server` is a TypeScript server with two listeners:
   Agents call it for their MCP tools, the runtime channel's `hello` and trigger hand-off.
 
 The router enforces Terms of Use on every procedure except the terms procedures themselves.
-Two reads on the public port need no sign-in: the version, for the CLI, and the `/api/public` prefix for the [public agent page](public-agent-page.md).
+Two public reads need no sign-in: the version, for the CLI, and `/api/public/*` for the [public agent page](public-agent-page.md).
 An error the caller did not cause leaves as an internal error whose message and stack stay on the server.
 
-Every relay and proxy to an agent checks the caller first.
-It verifies a Keycloak token or an API key, then the caller's ownership of the Agent, the operate scope, and any binding of the key to agents.
-The api-server also wakes a hibernated agent before it forwards the first message of a session.
+Every relay and proxy to an agent checks first a Keycloak token or an API key, the caller's ownership of the Agent, the operate scope, and key bindings.
+It also wakes a hibernated agent before forwarding a session's first message.
 
-Several replicas can run side by side, sharing state through Redis and Postgres.
+Several replicas share state through Redis and Postgres.
+**Probes.** A replica that cannot reach its siblings while siblings on two other nodes report well leaves its Services in two minutes, and restarts after eleven.
+Fewer than three replicas, a mesh-wide fault or an inbound-only fault trigger nothing.
 Recurring sweeps run once per period across all replicas ([schedules](schedules.md)).
 The MCP endpoint is stateless, so any replica serves any harness call.
 The channel workers need one holder per install, on a Kubernetes Lease ([channels](channels.md)).
@@ -89,7 +90,7 @@ With `virtualization.gateway.perOwner` on, one gateway pod serves all of an owne
 
 ### ui
 
-The web app is a React single-page app, built into the api-server's image and served from the API's own origin.
+The web app is a React single-page app, built into the api-server's image and served from the API's origin.
 It uses tRPC over one authenticated WebSocket, and live hints replace list polling.
 Chat, permission prompts and streaming output flow over relayed ACP WebSockets.
 The URL names the session on screen, and following it stays owner-scoped.
@@ -98,7 +99,7 @@ The URL names the session on screen, and following it stays owner-scoped.
 
 The install has two doors.
 People and tools reach the api-server, and an agent reaches the internet only through its gateway.
-Nothing outside calls into the install: the api-server opens its own connections to Slack and Telegram, and satellites poll it.
+Nothing outside calls in: the api-server opens its own connections to Slack and Telegram, and satellites poll it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/integrations.dark.svg">
@@ -123,13 +124,12 @@ The record splits by writer:
   The api-server writes them, except the reclaim mark, which is the controller's ([budgets](budgets.md)).
 - **Observations** are what the controller saw: the conditions `Ready`, `AgentPodReady`, `GatewayPodReady` and `Reconciled`, and the machine's restart count and its cause.
 
-The api-server routes on `Ready` and holds no permission to read pods.
-Anything a reader needs to know about a machine or a gateway is the controller's to observe and publish.
+The api-server routes on `Ready` and cannot read pods: anything a reader needs to know about a machine or a gateway is the controller's to observe and publish.
 The one shortcut is a relay waiting out a wake, which also opens once the agent answers its health check ([agent-lifecycle](agent-lifecycle.md#wake)).
 The restart count exists because a revived guest looks healthy again, so only the count shows that it crashed.
 
 For each Agent the controller renders a machine and a gateway, both stopped while it hibernates.
-Around them it renders their Services, a ServiceAccount the gateway runs as, the Istio policies and NetworkPolicies, and the gateway's configuration and certificate.
+It renders their Services, the gateway's ServiceAccount, the Istio policies and NetworkPolicies, and the gateway's configuration and certificate.
 An install whose fleet is not yet in Postgres keeps Agents and budgets as custom resources instead ([persistence](persistence.md)).
 
 ## Tenancy
@@ -147,7 +147,7 @@ One signs the leaves a machine accepts for the hosts its gateway intercepts; the
 - `agent-runtime` authenticates nobody; the runner's NetworkPolicy admits only the api-server and the controller.
 - The public port authenticates every user call; the harness port has no user authentication and shares no route with it.
 - A relay strips the caller's credential; nothing is forwarded in its place.
-- Every array and body in a request from outside has a size limit, checked before any schema parses it.
+- Every array and body in a request from outside is size-limited before any schema parses it.
 - A machine holds no real credential, and its only route is its gateway.
 - Each hop after the gateway carries the gateway's mesh identity; no application header admits a hop.
 - Data crossing between api-server replicas is schema-checked on receipt and dropped on a mismatch.

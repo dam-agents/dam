@@ -10,6 +10,7 @@ import {
   bodyNotCheckedRefusal,
   methodRefusal,
   refusedToolCalls,
+  unheldConnectionRefusal,
   unnamedToolCall,
   unreadableRequestRefusal,
   type ToolAccessRefusal,
@@ -36,13 +37,14 @@ export interface ToolAccessConnections {
   forAgent(agentId: string): Promise<ToolAccessLimits>;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent's grants as one read saw them. `limiting` answers what limits the tool calls of a request to a host, where `connectionId` is the Connection the gateway says the request names, or null; null as the answer means nothing limits the request. `held` answers a Connection whose grant has a rule other than allow, on any host, or null when the Agent holds none.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent's grants as one read saw them. `limiting` answers what limits the tool calls of a request to a host, where `connectionId` is the Connection the gateway says the request names, or null; null as the answer means nothing limits the request. `held` answers a Connection whose grant has a rule other than allow, on any host, or null when the Agent holds none. `granted` answers whether the Agent holds a grant of one Connection, by id.
 export interface ToolAccessLimits {
   limiting(request: {
     host: string;
     connectionId: string | null;
   }): ToolAccessRules | null;
   held(): ToolAccessConnection | null;
+  granted(connectionId: string): boolean;
 }
 
 type EgressIdentity = NonNullable<
@@ -80,6 +82,10 @@ export type ToolAccessGateOutcome =
 
 export interface ToolAccessGate {
   check(input: ToolAccessGateInput): Promise<ToolAccessGateOutcome>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the Connection a request names is still one the Agent holds a grant of, read again after an approval released the request it was filed for. */
+  stillHeld(
+    input: Pick<ToolAccessGateInput, "agentId" | "identity" | "connectionId">,
+  ): Promise<boolean>;
 }
 
 const PASS: ToolAccessGateOutcome = { kind: "pass" };
@@ -95,13 +101,13 @@ const NO_CHAIN_METHODS: ReadonlySet<string> = new Set(["CONNECT", "*"]);
 
 const MAX_LOGGED_NAME = 100;
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool access step of the ext_authz gate, which holds an Agent to the tool access of its grant of an MCP Connection. Each tool has one rule: allow passes, ask holds the call as a tool-call approval, and block refuses it at once. For a request that a grant limits, it reads the whole body the gateway sent. A body with a `tools/call` of a blocked tool is refused, also in a batch. A body of one `tools/call` of a tool that asks is answered with a hold, which the gate files as a tool-call approval; a batch that holds such a call is refused, since one approval answers one call. A call that names no tool is refused, since its rule cannot be told. A body whose tool calls are all allowed passes, also in a batch. A refusal is an error the agent can read, and it answers every request of a batch, since no part of a refused body is sent. The limit is looked up for the TLS server name as well as for the Host header, so a forged Host does not skip it. A gateway that has not yet restarted onto the body check sends no server name, so the Host header alone could hide the Connection's MCP host: while the Agent holds a limiting grant, a TLS request that can carry a body and comes without a server name is refused with the restart's retry. A POST with no body in the check is refused too, even when its headers declare none, because an HTTP/2 request can carry a body without a length header; so is a body read in part or one that is not strict JSON, since a call could hide in it. Every other request passes on to the gate's other checks.
+// UNIT_BOUNDARY_DESCRIPTION: the tool access step of the ext_authz gate, which holds an Agent to the tool access of its grant of an MCP Connection. Each tool has one rule: allow passes, ask holds the call as a tool-call approval, and block refuses it at once. For a request that a grant limits, it reads the whole body the gateway sent. A body with a `tools/call` of a blocked tool is refused, also in a batch. A body of one `tools/call` of a tool that asks is answered with a hold, which the gate files as a tool-call approval; a batch that holds such a call is refused, since one approval answers one call. A call that names no tool is refused, since its rule cannot be told. A body whose tool calls are all allowed passes, also in a batch. A refusal is an error the agent can read, and it answers every request of a batch, since no part of a refused body is sent. The limit is looked up for the TLS server name as well as for the Host header, so a forged Host does not skip it. A request that the gateway's address step names a Connection for, one this Agent holds no grant of, is refused rather than sent: the gateway may still carry that Connection's credential until it reloads, and spending it is what no grant rules. The grant is the Agent's own, which is the one its gateway mounts the credential from. A gateway that has not yet restarted onto the body check sends no server name, so the Host header alone could hide the Connection's MCP host: while the Agent holds a limiting grant, a TLS request that can carry a body and comes without a server name is refused with the restart's retry. A POST with no body in the check is refused too, even when its headers declare none, because an HTTP/2 request can carry a body without a length header; so is a body read in part or one that is not strict JSON, since a call could hide in it. Every other request passes on to the gate's other checks.
 export function createToolAccessGate(deps: {
   connections: ToolAccessConnections;
 }): ToolAccessGate {
   function refuse(
     input: ToolAccessGateInput,
-    connection: ToolAccessConnection,
+    connection: Pick<ToolAccessConnection, "connectionId">,
     reason: string,
     response: ToolAccessRefusal,
     detail: Record<string, unknown> = {},
@@ -166,9 +172,28 @@ export function createToolAccessGate(deps: {
     );
   }
 
+  async function limitsOf(
+    input: Pick<ToolAccessGateInput, "agentId" | "identity" | "connectionId">,
+  ): Promise<ToolAccessLimits | null> {
+    const caller = await deps.connections.forAgent(input.agentId);
+    if (input.connectionId === null || caller.granted(input.connectionId))
+      return caller;
+    return null;
+  }
+
   return {
+    async stillHeld(input) {
+      return (await limitsOf(input)) !== null;
+    },
     async check(input) {
-      const limits = await deps.connections.forAgent(input.agentId);
+      const limits = await limitsOf(input);
+      if (!limits)
+        return refuse(
+          input,
+          { connectionId: input.connectionId! },
+          "tool-access-connection-unheld",
+          unheldConnectionRefusal({ host: input.host }),
+        );
       const found = limitOf(input, limits);
       if (!found) return gatewayNotRestarted(input, limits);
       const { limit } = found;

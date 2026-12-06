@@ -69,25 +69,23 @@ it("refreshes the Environments on an agents hint", async () => {
   expect(environments.calls()).toBe(2);
 });
 
-// TEST_SCENARIO: binding presence decides whether an Agent has a default-model notice, and a binding can change in another tab or in Slack or Telegram itself. A schedules hint (a Schedule created or switched on) and an attention hint (a Slack or Telegram binding added or removed) must both refetch the owner's attention query, which carries those notices.
-it("refetches the owner's notices on a schedules and an attention hint", async () => {
+// TEST_SCENARIO: binding presence decides whether an Agent has a default-model notice, and the sidebar reads each Agent's sessions under the attention path. A schedules hint and an attention hint must refetch both listForOwner and sessionsForAgent so neither notices nor the sidebar go stale if invalidation narrows to a single key.
+it("refetches the owner's notices and agent sessions on a schedules and an attention hint", async () => {
   const notices = counter();
+  const agentSessions = counter();
   await watch(trpc.attention.listForOwner.queryKey(), notices.fn);
+  await watch(
+    trpc.attention.sessionsForAgent.queryKey({ agentId: "A" }),
+    agentSessions.fn,
+  );
 
   await invalidateForLiveEvent({ topic: "schedules", agentId: "A" });
   expect(notices.calls()).toBe(2);
+  expect(agentSessions.calls()).toBe(2);
 
   await invalidateForLiveEvent({ topic: "attention", agentId: "A" });
   expect(notices.calls()).toBe(3);
-});
-
-// TEST_SCENARIO: "All sessions" reads the record page by page under the attention path, so an attention hint must refresh its loaded pages as it refreshes the bounded reply; otherwise a Session renamed or deleted in another tab stays stale in that list.
-it("refreshes the paged All sessions list on an attention hint", async () => {
-  const pages = counter();
-  await watch(trpc.attention.listForOwnerPage.queryKey({}), pages.fn);
-
-  await invalidateForLiveEvent({ topic: "attention", agentId: "A" });
-  expect(pages.calls()).toBe(2);
+  expect(agentSessions.calls()).toBe(3);
 });
 
 // TEST_SCENARIO: the live-event stream drops and re-subscribes, and the server answers a new subscription with a sync hint. That hint must refresh every family the stream carries — the agent list, harness config, approvals, egress rules, schedules, budgets, starter-kit updates, knowledge-base shares, artifacts, attention and getting started — because that is how the screen catches up on the events it missed while the connection was down, and no other trigger covers a family the hint forgets.

@@ -179,11 +179,13 @@ pub struct RunnerRelease {
     pub message: String,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the release the controller names for the pod's loader to run: the runner image reference the stager staged it under.
+// UNIT_BOUNDARY_DESCRIPTION: the release the controller names for the pod's loader to run: the runner image reference the stager staged it under, and the digests of that image's release manifest, which the loader checks the staged release against. A release is published for more than one architecture, and the manifest names that architecture's bytes, so the digests of all of them are named and the loader takes the one its node's stager staged. A controller with none to name, which a chart rendered from git has, names no digest and the loader verifies nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RunnerReleaseName {
     pub release: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub digests: Vec<String>,
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how close the runner's own memory is to its limit, as its cgroup last read: the working set the kernel kills a machine of it by, and whether that is past the pressure threshold. `version` moves when pressure starts or ends, and again while it lasts, so the controller can wait on it and reclaim at once. A runner with no cgroup to read never moves it.
@@ -387,6 +389,12 @@ mod tests {
             "runner-release-name",
             &RunnerReleaseName {
                 release: "quay.io/x/vm-runner@sha256:2".into(),
+                digests: vec![
+                    "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                        .into(),
+                    "sha256:d1d2d3d4d5d6d7d8d9da0bba1b2b3b4b5b6b7b8b9b0bbb1b2b3b4b5b6b7bab1b"
+                        .into(),
+                ],
             },
         );
         matches_the_contract(

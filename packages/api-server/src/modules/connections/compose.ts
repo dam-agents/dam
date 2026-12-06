@@ -338,6 +338,7 @@ export function createToolAccessConnections(
       connectionId: string | null;
     }): ToolAccessLimit | null;
     held(): LimitingConnection | null;
+    granted(connectionId: string): boolean;
   }>;
 } {
   const repo = createConnectionsRepository(db);
@@ -348,6 +349,8 @@ export function createToolAccessConnections(
       return {
         limiting: (request) => toolAccessFor(granted, templateOf, request),
         held: () => heldToolAccess(granted, templateOf),
+        granted: (connectionId) =>
+          granted.some((grant) => grant.connection.id === connectionId),
       };
     },
   };

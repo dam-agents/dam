@@ -26,6 +26,7 @@ import {
 } from "./hold-route.js";
 import type { ModelCallBody, WebSearchGate } from "./web-search-gate.js";
 import type { ToolAccessGate } from "./tool-access-gate.js";
+import { unheldConnectionRefusal } from "../domain/tool-access-refusal.js";
 import { createToolCallHold, type ToolCallLabels } from "./tool-call-hold.js";
 import { takeAllowOnce } from "./allow-once.js";
 
@@ -42,7 +43,12 @@ export type ExtAuthzDecision =
   | {
       readonly verdict: "refuse";
       readonly basis:
-        "spend" | "rule" | "web-search" | "tool-access" | "hold-released";
+        | "spend"
+        | "rule"
+        | "web-search"
+        | "tool-access"
+        | "hold-released"
+        | "allow-once-taken";
       readonly response: DeniedResponse;
     };
 
@@ -179,6 +185,33 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       }
 
       const via = identity.agentId !== agentId ? agentId : undefined;
+      const unheldConnection = (): ExtAuthzDecision => {
+        securityLog("warn", "egress.decision", {
+          category: "egress",
+          actor: identity.ownerSub,
+          actorKind: "agent",
+          surface: "ext-authz",
+          agentId: identity.agentId,
+          target: host,
+          decision: "deny",
+          reason: "tool-access-connection-unheld",
+          detail: {
+            method,
+            ...auditPath(path),
+            basis: "tool-access",
+            via,
+          },
+        });
+        return {
+          verdict: "refuse",
+          basis: "tool-access",
+          response: unheldConnectionRefusal({ host }),
+        };
+      };
+      const unheldAfterWait = async (verdict: ExtAuthzDecision) =>
+        verdict === "allow" &&
+        connectionId != null &&
+        !(await deps.toolAccess.stillHeld({ agentId, identity, connectionId }));
       const dotSegmentDeny = (): ExtAuthzDecision => {
         securityLog("warn", "egress.decision", {
           category: "egress",
@@ -273,6 +306,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           response: tools.response,
         };
       let toolCallApproved = false;
+      let heldConnectionId: string | undefined;
       if (tools.kind === "hold") {
         if (hasDotSegment(path)) return dotSegmentDeny();
         const held = await toolCallHold.hold({
@@ -293,8 +327,17 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
               response,
             }))
             .exhaustive();
+        heldConnectionId =
+          connectionId ?? tools.toolCall.connection.connectionId;
         toolCallApproved = true;
       }
+      const approvedHoldGone = async () =>
+        heldConnectionId !== undefined &&
+        !(await deps.toolAccess.stillHeld({
+          agentId,
+          identity,
+          connectionId: heldConnectionId,
+        }));
 
       if (deps.platformAllowedAuthorities.includes(`${host}:${port}`)) {
         securityLog("info", "egress.decision", {
@@ -329,6 +372,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         matched?.verdict !== "allow" &&
         (await deps.providerScopes.covers(agentId, { host, port, tls, path }))
       ) {
+        if (await approvedHoldGone()) return unheldConnection();
         const overridden = matched?.verdict === "deny";
         securityLog(overridden ? "warn" : "info", "egress.decision", {
           category: "egress",
@@ -344,6 +388,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         return "allow";
       }
       if (matched) {
+        if (matched.verdict === "allow" && (await approvedHoldGone()))
+          return unheldConnection();
         securityLog(
           matched.verdict === "deny" ? "warn" : "info",
           "egress.decision",
@@ -367,7 +413,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           : matched.verdict;
       }
 
-      if (toolCallApproved) return "allow";
+      if (toolCallApproved)
+        return (await approvedHoldGone()) ? unheldConnection() : "allow";
 
       if (identity.own?.mode === "open") {
         const waiting = (
@@ -429,6 +476,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
               },
             },
           );
+          if (await unheldAfterWait(settled.verdict)) return unheldConnection();
           return settled.verdict === "allow"
             ? "allow"
             : {
@@ -633,8 +681,58 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           ownerRoute: routed.route,
         });
       }
-      if (verdict === "allow")
-        await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => null);
+      if (await unheldAfterWait(verdict)) return unheldConnection();
+      if (verdict === "allow" && settledVerdict.singleUse) {
+        const claimed = await deps.repo
+          .consumeAllowOnce({ id: pendingId })
+          .catch(() => undefined);
+        if (claimed === undefined) {
+          securityLog("warn", "egress.decision", {
+            category: "egress",
+            actor: identity.ownerSub,
+            actorKind: "agent",
+            surface: "ext-authz",
+            agentId: identity.agentId,
+            target: host,
+            decision: "deny",
+            correlationId: pendingId,
+            reason: "allow-once-unreadable",
+            detail: {
+              method,
+              ...auditPath(path),
+              basis: "hold",
+              via,
+              ...routeDetail,
+            },
+          });
+          return "deny";
+        }
+        if (claimed === null) {
+          securityLog("warn", "egress.decision", {
+            category: "egress",
+            actor: identity.ownerSub,
+            actorKind: "agent",
+            surface: "ext-authz",
+            agentId: identity.agentId,
+            target: host,
+            decision: "deny",
+            correlationId: pendingId,
+            reason: "allow-once-taken",
+            detail: {
+              method,
+              ...auditPath(path),
+              basis: "hold",
+              via,
+              ...routeDetail,
+            },
+          });
+          return {
+            verdict: "refuse",
+            basis: "allow-once-taken",
+            response: takenRefusal(host),
+          };
+        }
+      }
       securityLog(verdict === "deny" ? "warn" : "info", "egress.decision", {
         category: "egress",
         actor: identity.ownerSub,
@@ -661,6 +759,17 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         };
       return verdict;
     },
+  };
+}
+
+function takenRefusal(host: string): DeniedResponse {
+  return {
+    status: 403,
+    headers: {
+      "content-type": "text/plain",
+      [PLATFORM_REFUSAL_HEADER]: "egress",
+    },
+    body: `Blocked by the egress gateway, not the upstream: the owner allowed one request to ${host}, and another request was already made with that answer. This request was not sent.`,
   };
 }
 

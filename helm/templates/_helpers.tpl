@@ -642,6 +642,7 @@ field, instead of a list of the values a reader hopes reach it.
       "devices" $devices
       "reserveMiB" $r.reserveMiB "headroomMiB" $r.headroomMiB "bootMiB" $r.bootMiB "machineCPUs" $r.machineCPUs "nestedVirtualization" ($r.nestedVirtualization | default false)
       "releaseHostPath" (include "platform.vmRunner.releaseDir" .)
+      "releaseDigest" ($r.releaseDigest | default list)
       "seccomp" (include "platform.vmRunner.seccomp" .)
       "imageCacheHostPath" (include "platform.vmImageCache.dir" .) "imageCacheBudget" ($cache.budget | default "" | toString)
       "nodeSelector" $r.nodeSelector "tolerations" $r.tolerations "affinity" $r.affinity

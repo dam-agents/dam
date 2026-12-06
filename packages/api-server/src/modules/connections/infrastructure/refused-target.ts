@@ -1,5 +1,5 @@
 import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 
 const LOOPBACK = new BlockList();
 LOOPBACK.addSubnet("127.0.0.0", 8, "ipv4");
@@ -24,18 +24,123 @@ const TIMED_OUT = Symbol("timed out");
 
 let allowPrivateTargets = false;
 
+export interface OutboundAddress {
+  readonly address: string;
+  readonly family: number;
+}
+
+export type OutboundResolver = (
+  host: string,
+  lookup?: { family?: number; hints?: number },
+) => Promise<readonly OutboundAddress[] | null>;
+
+const dnsResolver: OutboundResolver = (host, opts) =>
+  lookup(host, {
+    all: true,
+    ...(opts?.family ? { family: opts.family } : {}),
+    ...(opts?.hints !== undefined ? { hints: opts.hints } : {}),
+  });
+
+let resolveHost: OutboundResolver = dnsResolver;
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the install's switch for the addresses inside its
  * own network. Off by default, so Connection setup reaches only an address the
  * internet can route to, whatever the api-server itself can reach. The chart
  * value `connections.outbound.allowPrivateTargets` turns it on for an install
- * that runs the service the Connection names.
+ * that runs the service the Connection names. The resolver is the one read both
+ * before the connection and when it opens, so both reads answer the same policy.
  */
 export function configureOutboundTargets(opts: {
   allowPrivateTargets: boolean;
+  resolveHost?: OutboundResolver;
 }): void {
   allowPrivateTargets = opts.allowPrivateTargets;
+  resolveHost = opts.resolveHost ?? dnsResolver;
 }
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the addresses a name answers with, as the address
+ * policy reads them. A resolver that fails answers with nothing, which the
+ * check before a connection leaves to the connection itself.
+ */
+export async function resolveOutboundAddresses(
+  host: string,
+  lookup?: { family?: number; hints?: number },
+): Promise<readonly OutboundAddress[] | null> {
+  try {
+    return await resolveHost(host, lookup);
+  } catch {
+    return null;
+  }
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: the reason the policy refuses one address, or null when it may be used. */
+export function addressRefusalReason(address: string): string | null {
+  const family = isIP(address);
+  if (family === 0) return null;
+  return addressReason(address, family === 4 ? "ipv4" : "ipv6");
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the one refusal the platform states for a target it
+ * does not send a request to, or does not read past: an address the policy
+ * refuses, an address that carries a credential of its own, and an answer that
+ * would move the request to another address or ends it with no address to go to.
+ * A caller tells it from a network failure and reports the platform's reason.
+ */
+export class RefusedTarget extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "RefusedTarget";
+  }
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the name lookup of the connection itself, so the
+ * address a socket opens to is judged by the policy, whatever the name answered
+ * for the check before it. It answers with the checked addresses, so the
+ * connection reaches nothing the policy did not see.
+ */
+export const connectLookup: LookupFunction = ((
+  hostname: string,
+  options: { all?: boolean; family?: number; hints?: number },
+  callback: (...answers: unknown[]) => void,
+) => {
+  const family =
+    options.family === 4 || options.family === 6 ? options.family : 0;
+  void resolveHost(hostname, {
+    ...(options.family ? { family: options.family } : {}),
+    ...(options.hints !== undefined ? { hints: options.hints } : {}),
+  }).then(
+    (answers) => {
+      const usable = (answers ?? []).filter(
+        (a) => family === 0 || a.family === family,
+      );
+      const refused = usable
+        .map((a) => addressRefusalReason(a.address))
+        .find((reason) => reason !== null);
+      if (refused !== undefined) {
+        callback(new RefusedTarget(refused), "", 0);
+        return;
+      }
+      const [first] = usable;
+      if (!first) {
+        callback(
+          Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
+            code: "ENOTFOUND",
+          }),
+          "",
+          0,
+        );
+        return;
+      }
+      if (options.all) callback(null, usable);
+      else callback(null, first.address, first.family);
+    },
+    (err: Error) => callback(err, "", 0),
+  );
+}) as unknown as LookupFunction;
 
 /* UNIT_BOUNDARY_DESCRIPTION: a name that only a cluster resolves: a Service
  * name under `.svc`, and a single label, which a pod's own search path answers
@@ -69,9 +174,10 @@ function addressReason(
  * person and a provider name, so a loopback, link-local or private address
  * would make the api-server reach a service of its own host or of its network,
  * and the install's switch decides the private half. A name is resolved here,
- * and once more when the connection opens: a name that does not resolve is left
- * to the connection, a name whose answer changes between the two reads is not
- * covered, and a name that does not answer before `deadline` is refused.
+ * and once more at the socket through `connectLookup`: a name that does not
+ * resolve here is left to the connection, an answer that changes between the
+ * two reads is judged again at the socket, and a name that does not answer
+ * before `deadline` is refused.
  */
 export async function refusedTargetReason(
   host: string,
@@ -85,10 +191,7 @@ export async function refusedTargetReason(
   if (!allowPrivateTargets && isClusterName(bare))
     return "the name is a cluster Service name, which Connection setup does not reach on this install";
   const looked = await Promise.race([
-    lookup(bare, { all: true }).then(
-      (addresses) => addresses,
-      () => null,
-    ),
+    resolveOutboundAddresses(bare),
     deadline ? aborted(deadline) : new Promise<never>(() => {}),
   ]);
   if (looked === TIMED_OUT)

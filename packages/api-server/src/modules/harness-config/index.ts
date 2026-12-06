@@ -4,7 +4,6 @@ export {
   composeFirePair,
   composeScheduleModelForFire,
   composeHarnessConfigModule,
-  composeHarnessConfigReset,
   composeSessionChoicesValidator,
   composeSharedCurveBender,
   composeStartPair,

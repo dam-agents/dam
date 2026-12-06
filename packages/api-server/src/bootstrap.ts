@@ -231,7 +231,6 @@ import {
   composeDefaultConverter,
   composeFirePair,
   composeScheduleModelForFire,
-  composeHarnessConfigReset,
   composeSessionChoicesValidator,
   composeSharedCurveBender,
   createInitializationPairResolver,
@@ -472,6 +471,10 @@ import {
 } from "./sagas/agent-artifacts-sweeper.js";
 import { createPeriodicJobs } from "./core/periodic-jobs.js";
 import { createRedisTtlStore } from "./core/ttl-store.js";
+import {
+  createMeshSelfcheck,
+  registerMeshSelfcheckMetrics,
+} from "./core/mesh-selfcheck.js";
 import {
   createAddressSets,
   keycloakRealmUrl,
@@ -751,6 +754,20 @@ export async function bootstrap() {
   const turnAttendance = createTurnAttendance(sharedRedis);
   const ownerActivity = createOwnerActivity(sharedRedis);
   connectScanCacheBus(redisBus);
+
+  const meshSelfcheck = createMeshSelfcheck({
+    redis: sharedRedis,
+    releaseName: config.releaseName,
+    name: config.podName,
+    ip: config.podIp,
+    node: config.nodeName,
+    port: config.port,
+    now: () => Date.now(),
+  });
+  registerMeshSelfcheckMetrics(
+    metrics.getMeter("platform-apiserver"),
+    meshSelfcheck.snapshot,
+  );
 
   const periodicJobs = createPeriodicJobs({
     connection: bullConnection,
@@ -1208,18 +1225,6 @@ export async function bootstrap() {
         );
         return null;
       }),
-    );
-  const harnessConfigReset = composeHarnessConfigReset({
-    db,
-    outboxRepo: runtimeDelivery.outboxRepo,
-    runtimeMutator: runtimeDelivery.runtimeMutator,
-    ownerOf: (agentId) => agentsRepo.getOwner(agentId),
-    log: (message) => process.stderr.write(`${message}\n`),
-  });
-  void harnessConfigReset
-    .run()
-    .catch((err: unknown) =>
-      getLogger().warn({ err }, "harness-config reset failed"),
     );
   await periodicJobs.register("starter-kits-refresh", 600_000, () =>
     starterKitsRefresh.run(),
@@ -3298,7 +3303,6 @@ export async function bootstrap() {
     log: (message) => process.stderr.write(`${message}\n`),
   });
   await periodicJobs.register("image-update", 60_000, () => imageUpdate.tick());
-  await periodicJobs.retire("retired-image-migration");
 
   const idleOverrideSweep = createIdleOverrideSweep({
     listAgents: () => agentsRepo.list(),
@@ -3338,6 +3342,7 @@ export async function bootstrap() {
   const apiServerDeps: ApiServerDeps = {
     agentStateCache,
     config,
+    meshSelfcheck,
     api,
     db,
     assistantFirstResultLock: createXactTxLock(db),

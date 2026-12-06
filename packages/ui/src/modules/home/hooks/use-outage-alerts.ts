@@ -1,10 +1,7 @@
-import { useMutation } from "@tanstack/react-query";
 import type { OutageAlertNotice } from "api-server-api";
 import { useCallback, useMemo } from "react";
 
-import { queryClient } from "../../../query-client.js";
-import { trpc } from "../../../trpc.js";
-import { useAttention } from "../api/queries.js";
+import { useDismissedKind } from "./use-dismissals.js";
 
 interface OutageAlerts {
   waiting: readonly OutageAlertNotice[];
@@ -15,31 +12,19 @@ const shownAt = (alert: OutageAlertNotice) =>
   Date.parse(alert.recoveredAt ?? alert.since);
 
 export function useOutageAlerts(): OutageAlerts {
-  const attention = useAttention();
-  const dismissItems = useMutation({
-    ...trpc.attention.dismiss.mutationOptions(),
-    meta: { errorToast: "Couldn't dismiss" },
-    onSettled: () =>
-      queryClient.invalidateQueries({
-        queryKey: trpc.attention.listForOwner.queryKey(),
-      }),
-  });
+  const { data, dismissed, dismissIds } = useDismissedKind("outage-alert");
 
-  const waiting = useMemo(() => {
-    const dismissed = new Set(
-      (attention.data?.dismissed ?? [])
-        .filter((d) => d.kind === "outage-alert")
-        .map((d) => d.id),
-    );
-    return (attention.data?.outageAlerts ?? [])
-      .filter((alert) => !dismissed.has(alert.id))
-      .sort((a, b) => shownAt(b) - shownAt(a));
-  }, [attention.data]);
+  const waiting = useMemo(
+    () =>
+      (data?.outageAlerts ?? [])
+        .filter((alert) => !dismissed.has(alert.id))
+        .sort((a, b) => shownAt(b) - shownAt(a)),
+    [data, dismissed],
+  );
 
   const dismiss = useCallback(
-    (alert: OutageAlertNotice) =>
-      dismissItems.mutate({ items: [{ kind: "outage-alert", id: alert.id }] }),
-    [dismissItems],
+    (alert: OutageAlertNotice) => dismissIds([alert.id]),
+    [dismissIds],
   );
 
   return { waiting, dismiss };

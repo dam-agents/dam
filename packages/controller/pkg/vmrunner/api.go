@@ -163,9 +163,10 @@ type RunnerRelease struct {
 	Message string `json:"message,omitempty"`
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the release the controller names for the pod's loader to run: the runner image reference the stager staged it under.
+// UNIT_BOUNDARY_DESCRIPTION: the release the controller names for the pod's loader to run: the runner image reference the stager staged it under, and the digests of that image's release manifest, one per architecture it is published for, which the loader checks the staged release against before it runs any of it. A controller with none to name, which a chart rendered from git has, names none, and the release runs unverified.
 type RunnerReleaseName struct {
-	Release string `json:"release"`
+	Release string   `json:"release"`
+	Digests []string `json:"digests,omitempty"`
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how close the runner's own memory is to its limit: the working set the kernel kills a machine of it by, read off its cgroup, and whether it is past the pressure threshold. Version moves when pressure starts or ends and again while it lasts.

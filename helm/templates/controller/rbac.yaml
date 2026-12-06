@@ -2,10 +2,9 @@
 Controller RBAC — one ServiceAccount, and a Role and RoleBinding in each of the
 two namespaces the controller works in: the agent namespace, where the fleet
 lives, and the release namespace, where an Agent's ext-authz Service and its
-AuthorizationPolicy sit. The chart requires them to differ, so both roles render. A ClusterRole carries only what no namespace boundary
-can: the node and CRD reads, the storage capacities of whichever namespace the
-driver keeps them in, and the SelfSubjectAccessReview the startup fence asks
-with.
+AuthorizationPolicy sit. The chart requires them to differ, so both roles render.
+A ClusterRole carries only what no namespace boundary can: the node and CRD
+reads, and the SelfSubjectAccessReview the startup fence asks with.
 */}}
 {{- $sa := include "platform.controller.serviceAccountName" . -}}
 apiVersion: v1
@@ -140,16 +139,6 @@ rules:
   - apiGroups: ["apps"]
     resources: ["statefulsets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Every agent runs on a VM runner, and the controller runs one per owner, so
-  # it creates and removes those Deployments itself (see `virtualization` in
-  # values.yaml). This role stays inside the namespace agents run in, so the
-  # write reaches no Deployment outside it.
-  # Read-only, and only to explain a failure the agent's status should name:
-  # why a VM runner is not ready (its Deployment reports zero ready replicas
-  # and nothing else, while the pod carries the scheduling or image failure).
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["list", "create"]
@@ -160,18 +149,15 @@ rules:
   - apiGroups: [""]
     resources: ["pods/resize"]
     verbs: ["update", "patch"]
+  # Every agent runs on a VM runner, and the controller runs one per owner, so
+  # it creates and removes those Deployments itself (see `virtualization` in
+  # values.yaml). This role stays inside the namespace agents run in, so the
+  # write reaches no Deployment outside it.
   # watch: a runner's pod becoming ready requeues that owner's agents.
   # patch: a settled roll's annotations are cleared as one merge patch.
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # A runner's release ConfigMap, from controllers before releases were named
-  # over the machine API, is owner-refed to its Deployment with
-  # blockOwnerDeletion, which admission only permits with this. Remove once
-  # no install has such a ConfigMap left.
-  - apiGroups: ["apps"]
-    resources: ["deployments/finalizers"]
-    verbs: ["update"]
   # A runner pod refused at admission leaves no Pod object, only its
   # ReplicaSet's FailedCreate condition. Reading it lets the roll skip a
   # refusal that names one owner, which is only counted while another
@@ -259,10 +245,6 @@ subjects:
 # nodes hold for the operators' pool metrics, and to watch which of them are
 # ready, since a not-ready agent's reconcile asks that on every retry; without
 # it the controller logs that it cannot tell, rather than refusing the install.
-# Storage capacities are a namespaced resource in whichever namespace the
-# driver keeps them in, which the chart does not know, so their list is
-# cluster-wide too: no namespaced role can name that namespace, and without
-# the list the pool metrics leave storage capacity out.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -274,9 +256,6 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["list", "watch"]
-  - apiGroups: ["storage.k8s.io"]
-    resources: ["csistoragecapacities"]
-    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

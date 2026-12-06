@@ -145,13 +145,6 @@ export function useProbeClusterCa() {
   });
 }
 
-export function useProbeGitHubAppInstallation() {
-  return useMutation({
-    ...trpc.connections.probeGitHubAppInstallation.mutationOptions(),
-    meta: { suppressErrorToast: true },
-  });
-}
-
 export function useProbeGitHubAppInstallationForConnection() {
   return useMutation({
     ...trpc.connections.probeGitHubAppInstallationForConnection.mutationOptions(),

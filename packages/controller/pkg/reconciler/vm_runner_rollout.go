@@ -136,17 +136,6 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 		}
 		return true, r.startRunnerFromZero(ctx, owner, dep, existing, hash, *up)
 	}
-	if stored := existing.Annotations[annRunnerTemplate]; stored != "" && stored != hash && slices.Contains(legacyRunnerTemplateHashes(dep.Spec, existing.Spec), stored) {
-		existing.Annotations[annRunnerTemplate] = hash
-		updated, err := cli.Update(ctx, existing, metav1.UpdateOptions{})
-		if err != nil {
-			return false, err
-		}
-		if r.runnerDeploys != nil {
-			r.runnerDeploys.Mutation(updated)
-		}
-		existing = updated
-	}
 	existing = r.settleRunnerRoll(ctx, owner, existing)
 	unchanged := existing.Annotations[annRunnerTemplate] == hash
 	forRelease, reboots := unchanged, false
@@ -208,9 +197,6 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 		r.runnerRoll.rolling = append(rolling, dep.Name)
 		sort.Strings(r.runnerRoll.rolling)
 	}
-	if err := r.client.CoreV1().ConfigMaps(dep.Namespace).Delete(ctx, dep.Name+legacyRunnerReleaseSuffix, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
-		slog.Warn("vm runner: removing the release ConfigMap the rolled pod no longer mounts", "owner", owner, "error", err)
-	}
 	slog.Info("vm runner: rolling the pod", "owner", owner, "template", hash, "machines", dep.Annotations[annRunnerAwaiting])
 	if over.reason != "" {
 		r.runnerEvent(ctx, updated, corev1.EventTypeWarning, over.reason, over.message)
@@ -259,47 +245,6 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 	return nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the pod is what the hash covers, so a runner whose pod is unchanged is not rolled — but its own labels and owner references can still drift, from a hand edit or from the runner ServiceAccount being recreated with a new UID, and a Deployment owned by nothing outlives the release. Those are put back with a metadata-only update, which does not change the pod and so restarts no machine. An owner reference the controller could not resolve this pass is not written, rather than stripping the one the runner has.
-// UNIT_BOUNDARY_DESCRIPTION: the hashes a runner was written before this controller left its memory and CPU out of the roll (runnerRollSpec), one for each vintage that shipped: the first covered the memory limit and request it was rendered with — the install's, even for an owner whose UserBudget already set `memory` — and the CPU limit and request; the second, which is what a runner out there carries now, dropped the memory and kept both CPU fields. Both are the pod this controller renders in all but what the resize sets in place, so each is rebuilt from the runner's own template: the CPU fields always, the memory fields for the first vintage, since the second never hashed them. A runner whose stored hash matches either takes the new hash in a metadata-only update rather than rolling every machine of every owner once.
-func legacyRunnerTemplateHashes(desired, existing appsv1.DeploymentSpec) []string {
-	var out []string
-	for _, memory := range []bool{true, false} {
-		legacy := runnerRollSpec(desired)
-		for i := range legacy.Template.Spec.Containers {
-			c := &legacy.Template.Spec.Containers[i]
-			old := slices.IndexFunc(existing.Template.Spec.Containers, func(o corev1.Container) bool { return o.Name == c.Name })
-			if old < 0 {
-				continue
-			}
-			res := existing.Template.Spec.Containers[old].Resources
-			if c.Resources.Limits == nil {
-				c.Resources.Limits = corev1.ResourceList{}
-			}
-			if c.Resources.Requests == nil {
-				c.Resources.Requests = corev1.ResourceList{}
-			}
-			names := []corev1.ResourceName{corev1.ResourceCPU}
-			if memory {
-				names = append(names, corev1.ResourceMemory)
-			}
-			for _, name := range names {
-				if q, ok := res.Limits[name]; ok {
-					c.Resources.Limits[name] = q
-				}
-				if q, ok := res.Requests[name]; ok {
-					c.Resources.Requests[name] = q
-				}
-			}
-		}
-		hash, err := runnerTemplateHash(legacy)
-		if err != nil {
-			continue
-		}
-		out = append(out, hash)
-	}
-	return out
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: the revision history limit is not part of the pod, so a runner written before the controller rendered one takes it in a spec write that restarts nothing; the Deployment controller then deletes the old ReplicaSets beyond it, all of them at zero replicas. A runner that keeps no ReplicaSet keeps its wake fence: the pods it retires are listed by the owner's label, not read back from an old ReplicaSet. A render with no limit is left alone, since the API server defaults a missing one to ten and there would be nothing to compare against.
 func adoptRevisionHistoryLimit(dep *appsv1.Deployment, limit *int32) bool {
 	if limit == nil || (dep.Spec.RevisionHistoryLimit != nil && *dep.Spec.RevisionHistoryLimit == *limit) {
@@ -309,6 +254,7 @@ func adoptRevisionHistoryLimit(dep *appsv1.Deployment, limit *int32) bool {
 	return true
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the pod is what the hash covers, so a runner whose pod is unchanged is not rolled — but its own labels and owner references can still drift, from a hand edit or from the runner ServiceAccount being recreated with a new UID, and a Deployment owned by nothing outlives the release. Those are put back with a metadata-only update, which does not change the pod and so restarts no machine. An owner reference the controller could not resolve this pass is not written, rather than stripping the one the runner has.
 func (r *AgentReconciler) repairRunnerDeploymentMeta(ctx context.Context, owner string, existing, desired *appsv1.Deployment) error {
 	_, waited := existing.Annotations[annRunnerBusy]
 	_, cacheDown := existing.Annotations[annRunnerCacheDown]

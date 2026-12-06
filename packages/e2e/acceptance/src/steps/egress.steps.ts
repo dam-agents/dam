@@ -82,8 +82,23 @@ When(
 
 When(
   "{word} always allows that request",
-  async ({ driver, person, world }, persona: Persona) =>
-    driver.egress.answer(await person(persona), heldAgent(world), "always"),
+  async ({ driver, person, world }, persona: Persona) => {
+    const owner = await person(persona);
+    const agentId = world.agent(heldAgent(world)).id;
+    const known = new Set(
+      (await owner.api.egressRules.listForAgent.query({ agentId })).map(
+        (r) => r.id,
+      ),
+    );
+    world.undo.push(async () => {
+      for (const r of await owner.api.egressRules.listForAgent.query({
+        agentId,
+      }))
+        if (!known.has(r.id))
+          await owner.api.egressRules.revoke.mutate({ id: r.id });
+    });
+    await driver.egress.answer(owner, heldAgent(world), "always");
+  },
 );
 
 When(
@@ -185,7 +200,7 @@ Then(
   async ({ world }, agent: string, status: number) => {
     const held = world.held.get(agent);
     expect(held, `${agent} holds no request`).toBeDefined();
-    expect(await held!.results[0]).toBe(status);
+    expect((await held!.results[0])?.status).toBe(status);
   },
 );
 
@@ -194,7 +209,22 @@ Then(
   async ({ world }, agent: string, status: number) => {
     const held = world.held.get(agent);
     expect(held, `${agent} holds no request`).toBeDefined();
-    expect(await Promise.all(held!.results)).toEqual([status, status]);
+    const results = await Promise.all(held!.results);
+    expect(results.map((r) => r.status)).toEqual([status, status]);
+  },
+);
+
+Then(
+  "one request of {string} gets status {int} and the other is refused with status {int} saying its answer was already used",
+  async ({ world }, agent: string, status: number, refused: number) => {
+    const held = world.held.get(agent);
+    expect(held, `${agent} holds no request`).toBeDefined();
+    const results = await Promise.all(held!.results);
+    expect(results.map((r) => r.status).sort()).toEqual(
+      [status, refused].sort(),
+    );
+    const refusal = results.find((r) => r.status === refused)!;
+    expect(refusal.body).toContain("was already made with that answer");
   },
 );
 

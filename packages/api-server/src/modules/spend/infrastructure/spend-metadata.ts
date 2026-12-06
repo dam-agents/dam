@@ -26,6 +26,7 @@ const DIALECTS: ReadonlySet<string> = new Set<ApiDialect>([
   "openai-embeddings",
   "bedrock-invoke",
   "bedrock-converse",
+  "unrecognized",
 ]);
 
 export function parseSpendMetadata(
