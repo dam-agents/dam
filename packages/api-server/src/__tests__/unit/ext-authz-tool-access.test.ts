@@ -211,7 +211,7 @@ function world(
           () => ({ ...opts.otherAgents, "agent-1": granted }),
           templateOf,
         ),
-      people: { of: () => [] },
+      people: { of: async () => [] },
     }),
     toolCallLabels: opts.labels ?? noToolCallLabels,
   });

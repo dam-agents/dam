@@ -72,6 +72,8 @@ interface ExtAuthzGateInput {
   connectionId?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the server name of the request's TLS session, which a chain that checks bodies sends. It names the chain that carries the request, whatever Host header the agent wrote. */
   tlsHost?: string | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Session reference the request carried, from the header every MCP entry of the runtime writes, or null; the tool-access step decides a tool call for the people of that Session. The gateway removes the header before the request goes upstream. */
+  sessionRef?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: aborts when the gateway cancels the check, which it does when the client that sent the request goes away. A held tool call then stops waiting, so it never uses up an approval on a request nobody reads. */
   signal?: AbortSignal;
 }
@@ -151,6 +153,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       body,
       connectionId,
       tlsHost,
+      sessionRef,
       signal,
     }) {
       const host = canonicalEgressHost(requestHost);
@@ -183,6 +186,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         path,
         connectionId: connectionId ?? null,
         body,
+        sessionRef: sessionRef ?? null,
       };
       const unheldConnection = (): ExtAuthzDecision => {
         securityLog("warn", "egress.decision", {

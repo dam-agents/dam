@@ -1,11 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import {
-  PLATFORM_MCP_ENTRY_NAME,
-  SESSION_REF_HEADER,
-  type Plugin,
-} from "agent-runtime-api";
+import { SESSION_REF_HEADER, type Plugin } from "agent-runtime-api";
 import { parseFile } from "../infrastructure/file-codec.js";
 import { applyFiles, type FileDesired } from "../infrastructure/file-ops.js";
 import {
@@ -77,9 +73,10 @@ const bindingSchema = z
     }
   });
 
+/* UNIT_BOUNDARY_DESCRIPTION: writes the MCP entries of a harness's config file. With a `sessionRef` binding, as Pi's, every entry carries the Session reference header, written as the variable each harness process of a Session is started with, so each call names its Session; the gateway removes it before a Connection's call goes upstream. `onEntries` hears every entry it wrote, with its own headers, for the Sessions that carry them in their session/new. */
 export function createMcpEntryPlugin(deps?: {
-  onPlatformEntry?: (
-    entry: { url: string; headers?: Record<string, string> } | null,
+  onEntries?: (
+    entries: { name: string; url: string; headers?: Record<string, string> }[],
   ) => void;
 }): Plugin {
   return contributionPlugin(IMPL_NAME, "mcp-entry", (binding) => {
@@ -111,22 +108,21 @@ export function createMcpEntryPlugin(deps?: {
       const installed = new Set(stateStore.read().installed);
 
       const entries: Record<string, unknown> = {};
-      let platformEntry: {
+      const sessionEntries: {
+        name: string;
         url: string;
         headers?: Record<string, string>;
-      } | null = null;
+      }[] = [];
       for (const c of contributions) {
         if (c.kind !== "mcp-entry") continue;
-        const platform = c.name === PLATFORM_MCP_ENTRY_NAME;
-        if (platform)
-          platformEntry = {
-            url: c.url,
-            ...(c.headers ? { headers: c.headers } : {}),
-          };
-        const headers =
-          platform && sessionRef
-            ? { ...c.headers, [SESSION_REF_HEADER]: sessionRef }
-            : c.headers;
+        sessionEntries.push({
+          name: c.name,
+          url: c.url,
+          ...(c.headers ? { headers: c.headers } : {}),
+        });
+        const headers = sessionRef
+          ? { ...c.headers, [SESSION_REF_HEADER]: sessionRef }
+          : c.headers;
         entries[c.name] = {
           ...(urlKey ? { [urlKey]: c.url } : { type: "http", url: c.url }),
           ...(headers ? { [effectiveHeadersKey]: headers } : {}),
@@ -170,7 +166,7 @@ export function createMcpEntryPlugin(deps?: {
         onUnparseable: "throw",
       });
       stateStore.write({ installed: [...names].sort() });
-      deps?.onPlatformEntry?.(platformEntry);
+      deps?.onEntries?.(sessionEntries);
     };
   });
 }

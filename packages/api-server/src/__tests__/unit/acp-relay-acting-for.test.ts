@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the ACP relay records whom each Agent acts for, for the tool-access policy: the person signed in on the socket, with the realm roles of their sign-in, while their prompt's turn is open, and anyone who steers that Session meanwhile. Only frames the relay itself stamps count, so a Sender the client claims never lands in the record, and a prompt the platform makes adds no one. The prompt's response, seen on the way back, closes the turn, and a turn whose end the relay never sees expires.
+// TEST_OVERVIEW: the ACP relay records whom each Agent acts for in each Session, for the tool-access policy: the person signed in on the socket, with the realm roles of their sign-in, while their prompt's turn is open, and anyone who steers that Session meanwhile. Only frames the relay itself stamps count, so a Sender the client claims never lands in the record, and a prompt the platform makes adds no one. The prompt's response, seen on the way back, closes the turn, and a turn whose end the relay never sees expires.
 import { STEER_METHOD } from "api-server-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
@@ -135,9 +135,9 @@ async function world() {
       await vi.waitFor(() => expect(received).toHaveLength(count));
       return received;
     },
-    people: () =>
+    people: (sessionId = "s1") =>
       actingFor
-        .of("agent-1")
+        .of("agent-1", sessionId)
         .map((p) => p.username)
         .sort(),
   };
@@ -161,7 +161,7 @@ describe("ACP relay: whom an Agent acts for", () => {
     const a = await w.signIn(alice);
     a.send(prompt(3, "s1"));
     await w.received(1);
-    expect(w.actingFor.of("agent-1")).toEqual([
+    expect(w.actingFor.of("agent-1", "s1")).toEqual([
       { sub: "alice-sub", username: "alice", roles: ["developer"] },
     ]);
     a.answer({ jsonrpc: "2.0", id: 3, result: { stopReason: "end_turn" } });
@@ -178,7 +178,7 @@ describe("ACP relay: whom an Agent acts for", () => {
       }),
     );
     await w.received(1);
-    expect(w.actingFor.of("agent-1")).toEqual([
+    expect(w.actingFor.of("agent-1", "s1")).toEqual([
       { sub: "bob-sub", username: "bob", roles: ["tester"] },
     ]);
   });
@@ -204,7 +204,7 @@ describe("ACP relay: whom an Agent acts for", () => {
     await vi.waitFor(() => expect(w.people()).toEqual([]));
   });
 
-  // TEST_SCENARIO: Alice and Bob each run a turn in their own Session of the same Agent; the Agent acts for both until each turn is answered, and an answer to one turn leaves the other.
+  // TEST_SCENARIO: Alice and Bob each run a turn in their own Session of the same Agent; each Session acts for its own person only, and an answer to one turn leaves the other.
   it("keeps concurrent turns apart", async () => {
     const w = await world();
     const a = await w.signIn(alice);
@@ -212,9 +212,11 @@ describe("ACP relay: whom an Agent acts for", () => {
     a.send(prompt(7, "s1"));
     b.send(prompt(7, "s2"));
     await w.received(2);
-    expect(w.people()).toEqual(["alice", "bob"]);
+    expect(w.people("s1")).toEqual(["alice"]);
+    expect(w.people("s2")).toEqual(["bob"]);
     b.answer({ jsonrpc: "2.0", id: 7, result: { stopReason: "end_turn" } });
-    await vi.waitFor(() => expect(w.people()).toEqual(["alice"]));
+    await vi.waitFor(() => expect(w.people("s2")).toEqual([]));
+    expect(w.people("s1")).toEqual(["alice"]);
   });
 
   // TEST_SCENARIO: the platform's own prompt (initiator system) is no person's request, so it adds no one.
@@ -238,9 +240,9 @@ describe("acting-for: a turn whose end the relay never sees", () => {
       roles: ["developer"],
     });
     at = 999;
-    expect(actingFor.of("agent-1")).toHaveLength(1);
+    expect(actingFor.of("agent-1", "s1")).toHaveLength(1);
     at = 1000;
-    expect(actingFor.of("agent-1")).toEqual([]);
+    expect(actingFor.of("agent-1", "s1")).toEqual([]);
   });
 });
 

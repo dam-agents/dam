@@ -229,7 +229,7 @@ describe("the gate decides by the Connection's operations", () => {
           return decisions.decide(query);
         },
       },
-      people: { of: () => [] },
+      people: { of: async () => [] },
     });
     const call = async (
       connectionId: string,

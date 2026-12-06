@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// TEST_OVERVIEW: bob-mcp-file.mjs is preloaded into `bob acp`, where the platform entry of ~/.bob/settings/mcp.json would outrank the same-named entry a session carries with its session ref. Through the preload, every read of that file lacks platform-outbound, every write of it gets the entry back from the file on disk, and no other path changes. A read that finds nothing to hide is said once on stderr. harness-chat always loads it; harness-terminal never does, so `bob chat` keeps the file's entry.
+// TEST_OVERVIEW: bob-mcp-file.mjs is preloaded into `bob acp`, where the platform entry of ~/.bob/settings/mcp.json would outrank the same-named entry a session carries with its session ref. Through the preload, every read of that file lacks platform-outbound and every Connection's entry the mcp-entry driver names in its state file, every write of it gets the entry back from the file on disk, and no other path changes. A read that finds nothing to hide is said once on stderr. harness-chat always loads it; harness-terminal never does, so `bob chat` keeps the file's entry.
 
 const preload = fileURLToPath(new URL("../../../bob/rootfs/usr/local/lib/bob-mcp-file.mjs", import.meta.url));
 const rootfs = fileURLToPath(new URL("../../../bob/rootfs/", import.meta.url));
@@ -87,6 +87,23 @@ try {
   const onDisk = JSON.parse(readFileSync(target, "utf8")).mcpServers;
   assert.deepEqual(Object.keys(onDisk), ["slack", "b", "platform-outbound"]);
   assert.deepEqual(onDisk["platform-outbound"], platform);
+
+  // TEST_SCENARIO: the mcp-entry driver also wrote a Connection's entry, github, and names it in its state file. A chat session carries it with its session ref, so the preload hides it from Bob's reads as it hides the platform entry, keeps slack, which an agent added itself, and puts github back into a write that lacks it.
+  const github = { type: "http", url: "https://api.githubcopilot.com/mcp", transportType: "http" };
+  writeFileSync(target, JSON.stringify({ mcpServers: { "platform-outbound": platform, github, slack } }, null, 2));
+  mkdirSync(join(home, ".platform/plugins/mcp-entry"), { recursive: true });
+  writeFileSync(join(home, ".platform/plugins/mcp-entry/mcp-entry-state.json"), JSON.stringify({ installed: ["github", "platform-outbound"] }));
+  const connections = run(`
+    import fs from "node:fs";
+    const target = ${JSON.stringify(target)};
+    const names = (data) => Object.keys(JSON.parse(String(data)).mcpServers);
+    const read = names(fs.readFileSync(target, "utf8"));
+    fs.writeFileSync(target, JSON.stringify({ mcpServers: { slack: { type: "http", url: "https://mcp.slack.com/mcp" } } }));
+    console.log(JSON.stringify({ read }));
+  `);
+  assert.deepEqual(connections.out, { read: ["slack"] });
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(target, "utf8")).mcpServers).sort(), ["github", "platform-outbound", "slack"]);
+  rmSync(join(home, ".platform"), { recursive: true, force: true });
 
   // TEST_SCENARIO: Content that is not a JSON object with mcpServers passes through both ways, so Bob reports its own parse error on a broken file and a write of something else lands as written; the preload says once on stderr that it hid nothing, since the only other symptom would be anonymous platform calls.
   writeFileSync(target, "{ not json");
