@@ -1,4 +1,9 @@
-import type { ConnectionTool, GrantToolAccess, ToolRule } from "api-server-api";
+import {
+  type ConnectionTool,
+  type GrantToolAccess,
+  operationsOfTool,
+  type ToolRule,
+} from "api-server-api";
 import { match } from "ts-pattern";
 
 export type ToolGroup = "read" | "write";
@@ -47,6 +52,51 @@ export function toolRuleOf(
   return overrideOf(access, name) ?? access[toolGroupOf(name, tools)];
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the rule of one operation of a tool, as the gateway decides a call of that operation: the operation's own rule, else its tool's rule.
+export function operationRuleOf(
+  access: GrantToolAccess,
+  name: string,
+  operation: string,
+  tools: ListedTools,
+): ToolRule {
+  return (
+    ownOperationRuleOf(access, name, operation) ??
+    toolRuleOf(access, name, tools)
+  );
+}
+
+function ownOperationRuleOf(
+  access: GrantToolAccess,
+  name: string,
+  operation: string,
+): ToolRule | undefined {
+  const operations = access.operations ?? {};
+  if (!Object.prototype.hasOwnProperty.call(operations, name)) return undefined;
+  const rules = operations[name]!;
+  return Object.prototype.hasOwnProperty.call(rules, operation)
+    ? rules[operation]
+    : undefined;
+}
+
+export interface ToolOperation {
+  name: string;
+  rule: ToolRule;
+  exception: boolean;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the operations of a tool that does several things through its arguments, each with the rule a call of it gets and whether that rule is its own, an exception to its tool's rule. A tool that does one thing has none.
+export function operationsOf(
+  access: GrantToolAccess,
+  name: string,
+  tools: ListedTools,
+): readonly ToolOperation[] {
+  return operationsOfTool(name).map((operation) => ({
+    name: operation,
+    rule: operationRuleOf(access, name, operation, tools),
+    exception: ownOperationRuleOf(access, name, operation) !== undefined,
+  }));
+}
+
 function isListed(name: string, tools: ListedTools): boolean {
   return (tools ?? []).some((t) => t.name === name);
 }
@@ -78,15 +128,25 @@ export function toolsOfGroup(
   return [...listed, ...unlisted];
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the tools of a group whose own rule differs from the group's, then the operations of its tools whose own rule differs from their tool's, named as tool and operation.
 export function exceptionsOf(
   access: GrantToolAccess,
   group: ToolGroup,
   tools: ListedTools,
 ): readonly { name: string; rule: ToolRule }[] {
-  return toolsOfGroup(access, tools, group).flatMap(({ name }) => {
+  const groupTools = toolsOfGroup(access, tools, group);
+  const ofTools = groupTools.flatMap(({ name }) => {
     const rule = overrideOf(access, name);
     return rule && rule !== access[group] ? [{ name, rule }] : [];
   });
+  const ofOperations = groupTools.flatMap(({ name }) =>
+    operationsOf(access, name, tools).flatMap((operation) =>
+      operation.exception
+        ? [{ name: `${name} ${operation.name}`, rule: operation.rule }]
+        : [],
+    ),
+  );
+  return [...ofTools, ...ofOperations];
 }
 
 function withoutOverridesLike(
@@ -98,7 +158,18 @@ function withoutOverridesLike(
       ([name, rule]) => rule !== access[toolGroupOf(name, tools)],
     ),
   );
-  return { ...access, overrides };
+  const groups = { read: access.read, write: access.write, overrides };
+  const operations = Object.entries(access.operations ?? {}).flatMap(
+    ([name, rules]) => {
+      const kept = Object.entries(rules).filter(
+        ([, rule]) => rule !== toolRuleOf(groups, name, tools),
+      );
+      return kept.length > 0 ? [[name, Object.fromEntries(kept)] as const] : [];
+    },
+  );
+  return operations.length > 0
+    ? { ...groups, operations: Object.fromEntries(operations) }
+    : groups;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: sets the rule of a whole group. A tool whose own rule now matches its group is no longer an exception, so it drops out of the overrides.
@@ -134,6 +205,55 @@ export function withoutException(
   return { ...access, overrides };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: sets the rule of one operation of a tool. A rule that differs from the tool's is kept as an exception; the tool's own rule removes the exception.
+export function withOperationRule(
+  access: GrantToolAccess,
+  name: string,
+  operation: string,
+  rule: ToolRule,
+  tools: ListedTools,
+): GrantToolAccess {
+  const operations = access.operations ?? {};
+  const rules = Object.prototype.hasOwnProperty.call(operations, name)
+    ? operations[name]!
+    : {};
+  return withoutOverridesLike(
+    {
+      ...access,
+      operations: { ...operations, [name]: { ...rules, [operation]: rule } },
+    },
+    tools,
+  );
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: drops the rule of one operation, so it follows its tool's rule again.
+export function withoutOperationException(
+  access: GrantToolAccess,
+  name: string,
+  operation: string,
+  tools: ListedTools,
+): GrantToolAccess {
+  return withOperationRule(
+    access,
+    name,
+    operation,
+    toolRuleOf(access, name, tools),
+    tools,
+  );
+}
+
+function sameOperations(a: GrantToolAccess, b: GrantToolAccess): boolean {
+  const keys = (access: GrantToolAccess) =>
+    Object.entries(access.operations ?? {}).flatMap(([name, rules]) =>
+      Object.keys(rules).map((operation) => [name, operation] as const),
+    );
+  return [...keys(a), ...keys(b)].every(
+    ([name, operation]) =>
+      ownOperationRuleOf(a, name, operation) ===
+      ownOperationRuleOf(b, name, operation),
+  );
+}
+
 export function sameAccess(a: GrantToolAccess, b: GrantToolAccess): boolean {
   const names = new Set([
     ...Object.keys(a.overrides),
@@ -142,18 +262,26 @@ export function sameAccess(a: GrantToolAccess, b: GrantToolAccess): boolean {
   return (
     a.read === b.read &&
     a.write === b.write &&
-    [...names].every((name) => overrideOf(a, name) === overrideOf(b, name))
+    [...names].every((name) => overrideOf(a, name) === overrideOf(b, name)) &&
+    sameOperations(a, b)
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a tool that does not read can run without asking, the same rule as the CLI's: the write group allows, so a tool the server adds later runs at once, or a tool that is not a listed read tool has its own allow.
+// UNIT_BOUNDARY_DESCRIPTION: whether a tool that does not read can run without asking, the same rule as the CLI's: the write group allows, so a tool the server adds later runs at once, or a tool that is not a listed read tool has its own allow, or so does one of its operations.
 export function writesWithoutAsking(
   access: GrantToolAccess,
   tools: ListedTools,
 ): boolean {
   if (access.write === "allow") return true;
-  return Object.entries(access.overrides).some(
-    ([name, rule]) => rule === "allow" && toolGroupOf(name, tools) === "write",
+  const writes = (name: string) => toolGroupOf(name, tools) === "write";
+  return (
+    Object.entries(access.overrides).some(
+      ([name, rule]) => rule === "allow" && writes(name),
+    ) ||
+    Object.entries(access.operations ?? {}).some(
+      ([name, rules]) =>
+        writes(name) && Object.values(rules).some((rule) => rule === "allow"),
+    )
   );
 }
 

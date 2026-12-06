@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: The tool access of one Agent on one MCP connection, as the web app reads and edits it. A tool follows its group, the tools that read or the tools that post or change, unless it has its own rule; a tool the stored list does not name is in the second group. The summary names a common setting ("Read only", "Asks before writing", "Allows everything", "Blocks everything") and counts the tools of any other, and its tone warns where a tool that does not read runs without asking. Setting a group or a tool keeps only the tools that differ from their group as exceptions.
+// TEST_OVERVIEW: The tool access of one Agent on one MCP connection, as the web app reads and edits it. A tool follows its group, the tools that read or the tools that post or change, unless it has its own rule; a tool the stored list does not name is in the second group. The summary names a common setting ("Read only", "Asks before writing", "Allows everything", "Blocks everything") and counts the tools of any other, and its tone warns where a tool that does not read runs without asking. Setting a group or a tool keeps only the tools that differ from their group as exceptions. A tool that does several things through its arguments has operations, each following its tool unless it has its own rule, kept only while it differs from its tool's.
 import type { ConnectionTool, GrantToolAccess } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -6,11 +6,14 @@ import {
   accessSummary,
   byRisk,
   exceptionsOf,
+  operationsOf,
   sameAccess,
   toolRuleOf,
   toolsOfGroup,
   withGroupRule,
+  withOperationRule,
   withoutException,
+  withoutOperationException,
   withToolRule,
   writesWithoutAsking,
 } from "../../modules/connections/lib/grant-tool-access.js";
@@ -286,5 +289,72 @@ describe("a tool named like a property every object has", () => {
     const own = withToolRule(plain, "constructor", "block", tools);
     expect(toolRuleOf(own, "constructor", tools)).toBe("block");
     expect(withoutException(own, "constructor").overrides).toEqual({});
+  });
+});
+
+describe("the operations of a tool", () => {
+  const TOOLS: readonly ConnectionTool[] = [
+    { name: "issue_read", readOnly: true },
+    { name: "issue_write", readOnly: false },
+  ];
+
+  // TEST_SCENARIO: issue_write has six operations, in the order the screen shows them; each follows the tool's rule until it has its own, and a tool that does one thing has none.
+  it("follow their tool unless they have their own rule", () => {
+    const a: GrantToolAccess = {
+      ...access("allow", "ask"),
+      operations: { issue_write: { close: "block" } },
+    };
+    expect(operationsOf(a, "issue_write", TOOLS)).toEqual([
+      { name: "close", rule: "block", exception: true },
+      { name: "reopen", rule: "ask", exception: false },
+      { name: "assign", rule: "ask", exception: false },
+      { name: "label", rule: "ask", exception: false },
+      { name: "edit", rule: "ask", exception: false },
+      { name: "create", rule: "ask", exception: false },
+    ]);
+    expect(operationsOf(a, "issue_read", TOOLS)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an operation's rule is kept only while it differs from its tool's: setting it to the tool's rule, resetting it, or moving the tool to the operation's rule drops it, and the access is the same as one with no operations at all.
+  it("keep an operation as an exception only while it differs from its tool", () => {
+    const base = access("allow", "ask");
+    const blocked = withOperationRule(
+      base,
+      "issue_write",
+      "close",
+      "block",
+      TOOLS,
+    );
+    expect(blocked.operations).toEqual({ issue_write: { close: "block" } });
+    expect(sameAccess(blocked, base)).toBe(false);
+    expect(
+      withOperationRule(blocked, "issue_write", "close", "ask", TOOLS),
+    ).toEqual(base);
+    expect(
+      withoutOperationException(blocked, "issue_write", "close", TOOLS),
+    ).toEqual(base);
+    expect(withToolRule(blocked, "issue_write", "block", TOOLS)).toEqual({
+      ...base,
+      overrides: { issue_write: "block" },
+    });
+    expect(withGroupRule(blocked, "write", "block", TOOLS)).toEqual(
+      access("allow", "block"),
+    );
+  });
+
+  // TEST_SCENARIO: an operation allowed while the tools that post or change are blocked runs without asking, so the summary warns; the closed group names the operation as an exception.
+  it("count toward writing without asking and the exceptions", () => {
+    const a = withOperationRule(
+      access("allow", "block"),
+      "issue_write",
+      "label",
+      "allow",
+      TOOLS,
+    );
+    expect(writesWithoutAsking(a, TOOLS)).toBe(true);
+    expect(writesWithoutAsking(access("allow", "block"), TOOLS)).toBe(false);
+    expect(exceptionsOf(a, "write", TOOLS)).toEqual([
+      { name: "issue_write label", rule: "allow" },
+    ]);
   });
 });
