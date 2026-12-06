@@ -57,10 +57,8 @@ type agentRow struct {
 	CPULimit              string
 	MemoryLimit           string
 	DiskSize              *string
-	MemoryFallbackBytes   *int64
 	DiskFloorBytes        *int64
 	Sweepable             bool
-	LifetimeMs            *int64
 	Generation            int64
 	CreatedAt             time.Time
 
