@@ -56,14 +56,25 @@ export interface ToolAccessRules extends ToolAccessConnection {
   operationsOfCall(tool: string, args: unknown): readonly string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, the tool, and the operations the call does as the Connections that decide it read them from its arguments (`ToolAccessRules.operationsOfCall`; none for a tool that does one thing). People are a later part of the input, sent empty. */
+/* UNIT_BOUNDARY_DESCRIPTION: one person an Agent acts for, as the policy reads them: their Keycloak username and the realm roles of their sign-in. */
+export interface ToolAccessPerson {
+  readonly username: string;
+  readonly roles: readonly string[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, the tool, and the operations the call does as the Connections that decide it read them from its arguments (`ToolAccessRules.operationsOfCall`; none for a tool that does one thing). The people the Agent acts for, or null when nobody is behind the call (a scheduled run, a channel turn without a signed-in Sender). */
 export interface ToolAccessQuery {
   readonly agent: string;
   readonly connection: string | null;
   readonly host: string;
   readonly tool: string;
   readonly operations: readonly string[];
-  readonly people: null;
+  readonly people: readonly ToolAccessPerson[] | null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whom an Agent acts for right now, from the ACP relay's record of open turns in this process: the Senders the relay itself stamped, never one a client claims. */
+export interface ToolAccessPeople {
+  of(agentId: string): readonly ToolAccessPerson[];
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the policy's answer to one tool call. Decided: the verdict, its reason, the Connections whose rules gave it (the deciding one first), the operation of the call that decided it, when a rule of one operation did, and the data version it was made from. Undecided: the policy could not be reached, answered something that is not a decision, or decided from data older than the last change, so the call is refused. */
@@ -214,6 +225,7 @@ const CHANNEL_LIMIT_METHODS: ReadonlySet<string> = new Set([
 export function createToolAccessGate(deps: {
   connections: ToolAccessConnections;
   decisions: ToolAccessDecisions;
+  people: ToolAccessPeople;
 }): ToolAccessGate {
   function refuse(
     input: ToolAccessGateInput,
@@ -395,6 +407,11 @@ export function createToolAccessGate(deps: {
       ]),
     );
 
+    const actingFor = deps.people
+      .of(input.agentId)
+      .map(({ username, roles }) => ({ username, roles }));
+    const people = actingFor.length === 0 ? null : actingFor;
+
     const stepped = named.map((call) => ({
       ...call,
       step: limit.channelStep(call.name, call.arguments),
@@ -467,7 +484,7 @@ export function createToolAccessGate(deps: {
             host: found.host,
             tool,
             operations,
-            people: null,
+            people,
           }),
         );
         if (decided.rule === "undecided") return decided;

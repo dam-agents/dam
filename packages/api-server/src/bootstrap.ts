@@ -412,6 +412,7 @@ import {
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
 import { composeToolPolicy } from "./modules/tool-policy/compose.js";
+import { createActingFor } from "./modules/tool-policy/domain/acting-for.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
 import { outboundFetch } from "./modules/connections/infrastructure/outbound-fetch.js";
 import { configureOutboundTargets } from "./modules/connections/infrastructure/refused-target.js";
@@ -465,6 +466,8 @@ import {
   createOutcomeDelivery,
   createOutcomeWakeRetry,
 } from "./modules/satellites/index.js";
+
+const ACTING_FOR_TTL_MS = 15 * 60_000;
 
 export async function bootstrap() {
   const config = loadConfig();
@@ -1320,6 +1323,7 @@ export async function bootstrap() {
     () => void toolPolicy.sync.changed(),
   );
   void toolPolicy.sync.start();
+  const actingFor = createActingFor({ ttlMs: ACTING_FOR_TTL_MS });
   const damKeyFor = (ownerId: string) =>
     damKeyPortOf(apiKeysModule, ownerId, config.brand.name);
   const connectionsServiceFor = (ownerId: string) =>
@@ -2564,6 +2568,7 @@ export async function bootstrap() {
       connectionsBoot.templates,
     ),
     toolAccessDecisions: toolPolicy.decisions,
+    toolAccessPeople: actingFor,
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
     cardReach: ownerCardReach,
@@ -3199,6 +3204,7 @@ export async function bootstrap() {
     featuredKits,
     firePair,
     runBoundary,
+    actingFor,
     apiKeysModule,
     satellitesBoot,
     auth,

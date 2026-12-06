@@ -11,6 +11,7 @@ import {
   parseFrame,
   recordedOptionsOf,
   recordedToolOf,
+  STEER_METHOD,
   type JsonRpcFrame,
   type JsonRpcRequest,
   type JsonRpcResponse,
@@ -24,11 +25,18 @@ import type {
 } from "../../../modules/harness-config/index.js";
 import { prepareRunFrame } from "./saved-default.js";
 import { stampSender } from "./sender-stamp.js";
+import type { ActingFor } from "../../../modules/tool-policy/domain/acting-for.js";
 import {
   createWakeGatedRelay,
   sanitizeCloseCode,
   type WakeGatedRelay,
 } from "./wake-gated-relay.js";
+
+const JOINS_A_TURN = new Set<string>([
+  STEER_METHOD,
+  "platform/updateQueued",
+  "platform/rewriteFrom",
+]);
 
 interface RelayParams {
   sessionId?: string;
@@ -74,8 +82,10 @@ export function createAcpRelay(
   presence: SessionPresence,
   firePair: FirePair,
   boundary?: RunBoundary,
+  actingFor?: ActingFor,
 ): WakeGatedRelay {
   const stamper = createActivityStamper(repo);
+  let connections = 0;
 
   return createWakeGatedRelay({
     name: "acp",
@@ -111,6 +121,39 @@ export function createAcpRelay(
       let identity: { owner: string; agentId: string } | null = null;
       const email = actor.email;
       const person = { sub: actor.sub, ...(email !== null && { email }) };
+      const acting = {
+        sub: actor.sub,
+        username: actor.username ?? actor.sub,
+        roles: actor.roles ?? [],
+      };
+      const connection = ++connections;
+      const promptsInFlight = new Set<string>();
+
+      function trackActingFor(parsed: unknown): void {
+        if (!actingFor || !isRequest<RelayParams>(parsed)) return;
+        const sessionId = parsed.params?.sessionId;
+        if (typeof sessionId !== "string") return;
+        if (parsed.method === "session/prompt") {
+          if (
+            actor.surface === "ui" &&
+            parsed.params?._meta?.platform?.initiator === "system"
+          )
+            return;
+          const turn = `${String(connection)}:${String(parsed.id)}`;
+          promptsInFlight.add(String(parsed.id));
+          actingFor.promptRelayed(agentId, turn, sessionId, acting);
+        } else if (JOINS_A_TURN.has(parsed.method)) {
+          actingFor.joinedSession(agentId, sessionId, acting);
+        }
+      }
+
+      function endActingFor(parsed: unknown): void {
+        if (!actingFor || !isResponse(parsed)) return;
+        const id = String(parsed.id);
+        if (!promptsInFlight.delete(id)) return;
+        actingFor.turnEnded(agentId, `${String(connection)}:${id}`);
+      }
+
       const mirroredRows = new Map<string, string>();
       const unsubInjects = approvals.subscribeFrameInjects(agentId, (frame) => {
         sendToClient(frame, false);
@@ -213,6 +256,7 @@ export function createAcpRelay(
           const parsed = tryParse(data);
           if (answeredWithoutMarking(parsed)) return;
           if (parsed !== null) trackIfPrompt(parsed);
+          trackActingFor(parsed);
           if (live && !passive) stamper.bump(agentId);
 
           const stamped = stampSender(parsed, person);
@@ -258,6 +302,7 @@ export function createAcpRelay(
         onUpstreamMessage: (data, isBinary) => {
           if (isBinary) return;
           const parsed = tryParse(data);
+          endActingFor(parsed);
           if (
             isRequest<RelayParams>(parsed) &&
             parsed.method === "session/request_permission"
