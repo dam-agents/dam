@@ -18,6 +18,11 @@
 # as the whole tool. Each operation is decided, and the strictest wins. The
 # decision is {verdict, reason, rules, version}: rules are the rules that gave
 # the verdict, the deciding one first.
+#
+# people are the people the Agent acts for, [{username, roles}], each a
+# Keycloak username with the realm roles of their sign-in, from the ACP
+# relay's record of the Agent's open turns; null when nobody is behind the
+# call (a scheduled run, a channel turn without a signed-in Sender).
 package dam.tool_access
 
 import rego.v1

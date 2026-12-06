@@ -194,6 +194,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
     deps.sessionPresence,
     deps.firePair,
     deps.runBoundary,
+    deps.actingFor,
   );
   const browserStreamRelay = createBrowserStreamRelay(
     config.namespace,
