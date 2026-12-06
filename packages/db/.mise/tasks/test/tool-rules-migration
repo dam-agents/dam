@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#MISE description="Check that migration 0025 copies every tool access into tool rules unchanged, on a throwaway Postgres"
+# Needs a PostgreSQL tool from mise (`mise install postgres@18`). No cluster.
+set -euo pipefail
+
+repo="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+work=""
+
+cleanup() {
+  set +e
+  [ -n "$work" ] || return 0
+  pg_ctl -D "$work/pgdata" -m immediate stop >/dev/null 2>&1
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+pgbin=""
+for major in 18 17 16; do
+  if dir="$(mise where "postgres@$major" 2>/dev/null)" && [ -x "$dir/bin/postgres" ]; then
+    pgbin="$dir/bin"
+    break
+  fi
+done
+if [ -z "$pgbin" ]; then
+  echo "no PostgreSQL from mise: install one with 'mise install postgres@18'" >&2
+  exit 1
+fi
+export PATH="$pgbin:$PATH"
+
+work="$(mktemp -d)"
+initdb -D "$work/pgdata" -U postgres --auth=trust >"$work/initdb.log" 2>&1 ||
+  { cat "$work/initdb.log" >&2; exit 1; }
+pg_ctl -D "$work/pgdata" \
+  -o "-c listen_addresses='' -k $work -c fsync=off -c synchronous_commit=off" \
+  -l "$work/postgres.log" -w start >/dev/null ||
+  { cat "$work/postgres.log" >&2; exit 1; }
+
+psql -h "$work" -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
+  -f "$repo/packages/db/scripts/tool-rules-migration-check.sql"

@@ -27,7 +27,7 @@ export function createMcpToolList(deps: {
   lister: McpToolLister;
   repo: Pick<
     ConnectionsRepository,
-    "get" | "getById" | "updateAuth" | "updateToolAccess" | "listChildren"
+    "get" | "getById" | "updateAuth" | "updateToolList" | "listChildren"
   >;
   templates: ConnectionTemplateRegistry;
   secretStore: SecretStore;
@@ -118,7 +118,11 @@ export function createMcpToolList(deps: {
                 listError: null,
               }
             : { ...before, listError: outcome.reason };
-          await deps.repo.updateToolAccess(conn.id, next);
+          await deps.repo.updateToolList(conn.id, {
+            tools: next.tools,
+            listedAt: next.listedAt,
+            listError: next.listError,
+          });
           return next;
         },
       );

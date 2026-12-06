@@ -103,10 +103,16 @@ A read that fails keeps the old list and says why.
 
 ### Tool access
 
-**Tool access** is what one Agent may do with the tools of one MCP Connection, and it lives on the grant.
+**Tool access** is what one Agent may do with the tools of one MCP Connection, and it belongs to the grant.
 Each tool has a **tool rule**: allow sends the call, ask holds it for the owner, and block refuses it.
 A grant holds one rule for the read tools, one for every other tool, and any tool with its own rule.
 A tool the server adds later follows the rule for every other tool.
+
+Tool rules are stored in a table of their own, one rule per row, not on the grant or the Connection.
+A row names an Agent and a Connection, and either a group of tools (the read tools, or every other tool) or one tool.
+Its mode is allow, ask always or block, and its origin says who set it; ask once and rules per operation are reserved for later.
+A row with no Agent is the Connection's tool mode, and a grant's rows go with the grant.
+The Connection still stores the tools it last read from the server: they, or the Template's own read list, decide which tools are read tools.
 
 A grant that sets no access follows the Connection's **tool mode**: read only, needs approval, or allow all.
 A new grant starts at the stricter of a safe start and that mode.
