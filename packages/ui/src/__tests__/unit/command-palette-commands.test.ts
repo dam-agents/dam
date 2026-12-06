@@ -18,6 +18,7 @@ const owned = (id: string, name: string, over: Partial<AgentView> = {}) =>
     overBudget: false,
     requireConnectionAddress: true,
     webSearchControl: false,
+    sentry: false,
     access: { role: "owner", editors: [], permissions: [...ROLES.owner] },
     ...over,
   }) as unknown as AgentView;

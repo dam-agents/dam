@@ -141,6 +141,7 @@ export const agentPatchSchema = z.object({
   requireConnectionAddress: z.boolean().optional(),
   whisper: z.boolean().optional(),
   webSearchControl: z.boolean().optional(),
+  sentry: z.boolean().optional(),
 });
 
 export const agentUpdateInputSchema = agentPatchSchema.pick({
@@ -168,6 +169,11 @@ export const agentSetWhisperInputSchema = z.object({
 export const agentSetWebSearchControlInputSchema = z.object({
   id: z.string().min(1),
   webSearchControl: z.boolean(),
+});
+
+export const agentSetSentryInputSchema = z.object({
+  id: z.string().min(1),
+  sentry: z.boolean(),
 });
 
 export const agentConnectSlackInputSchema = z.object({

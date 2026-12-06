@@ -61,7 +61,10 @@ const (
 	// Agent gen 23: derivedCredentials added to AgentSpec — the derived
 	// credential of a connection that a scoped grant uses in place of the
 	// connection's own (#6892); an older CRD would prune it.
-	AgentSchemaGeneration = 23
+	// Agent gen 24: sentry added to AgentSpec — the owner's switch for
+	// Sentry's onboarding, which fills in the agent's tool rules from its
+	// description; an older CRD would prune it.
+	AgentSchemaGeneration = 24
 	// UserBudget gen 1: per-user concurrent-compute ceiling (#1900).
 	// Ceilings must be positive quantities; owner must be name-constructible
 	// (DNS-1123, ≤246 chars) so `budget-<owner>` is a legal object name.

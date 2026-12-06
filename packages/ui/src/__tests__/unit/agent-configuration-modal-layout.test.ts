@@ -71,6 +71,9 @@ vi.mock(
     SecurityCheckLevelSetting: () => null,
   }),
 );
+vi.mock("../../modules/sentry/components/sentry-card.js", () => ({
+  SentryCard: () => null,
+}));
 vi.mock(
   "../../modules/sandboxes/components/sandbox-providers-section.js",
   () => ({

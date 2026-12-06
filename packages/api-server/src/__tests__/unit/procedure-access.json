@@ -22,6 +22,7 @@
   "agents.setDisabled": "mutation availability:manage on agent",
   "agents.setEditors": "mutation editors:manage on agent",
   "agents.setEnv": "mutation envVars:manage on agent",
+  "agents.setSentry": "mutation credentials:manage on agent",
   "agents.setWebSearchControl": "mutation egressRules:manage on agent, or egressAllowances:manage by input",
   "agents.setWhisper": "mutation channels:manage on agent",
   "agents.sleep": "mutation lifecycle:manage on agent",

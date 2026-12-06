@@ -214,6 +214,7 @@ describe("the object a rollback writes", () => {
     expect(spec.backend).toEqual({ type: "vm" });
     expect(spec.requireConnectionAddress).toBe(false);
     expect(spec.webSearchControl).toBe(false);
+    expect(spec.sentry).toBe(false);
     expect(spec.whispersOff).toBe(false);
     expect(restored.body.metadata).toMatchObject({
       namespace: "platform-agents",

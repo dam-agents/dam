@@ -222,6 +222,12 @@ export interface AgentSpecCR {
    */
   secretRef?: string;
   /**
+   * Sentry tells Sentry's onboarding, which watches Agents, to fill in the
+   * agent's tool rules from its description, and again when the description
+   * changes. The gateway and the agent's machine do not read it.
+   */
+  sentry?: boolean;
+  /**
    * StorageClass pins the storage class this Agent's workspace volumes
    * provision on, and the destination its storage migration targets — an
    * Agent pinned to the class its workspaces already sit on is exempt from

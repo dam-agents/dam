@@ -22,6 +22,7 @@ import type { SandboxSection } from "../../platform/lib/routes.js";
 import { useProcesses } from "../../processes/api/queries.js";
 import { useApplyPendingRestartWithConfirm } from "../../processes/components/pending-restart-banner.js";
 import { SchedulesPanel } from "../../schedules/components/schedules-panel.js";
+import { SentryCard } from "../../sentry/components/sentry-card.js";
 import { SandboxUsageSection } from "../../spend/components/sandbox-usage-section.js";
 import { useSectionSummaries } from "../hooks/use-section-summaries.js";
 import {
@@ -175,6 +176,7 @@ function SectionBody({
     .with("setup", () => (
       <>
         <AgentDescriptionSection agent={agent} />
+        <SentryCard agent={agent} />
         {holds(agent.access, "sessions:manage") && (
           <AgentUsageActions agent={agent} />
         )}

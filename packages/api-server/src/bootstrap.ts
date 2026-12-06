@@ -3359,6 +3359,13 @@ export async function bootstrap() {
     artifactLibraryFor,
     spendCalls: spend.agentSpend,
   };
+  const sentryDeps =
+    config.sentryServiceToken === undefined
+      ? null
+      : {
+          port: config.sentryPort,
+          token: config.sentryServiceToken,
+        };
   const extAuthzDeps = {
     port: config.extAuthzPort,
     holdSeconds: config.approvalHoldSeconds,
@@ -3418,7 +3425,7 @@ export async function bootstrap() {
     await sql.end();
   };
 
-  return { apiServerDeps, harnessDeps, extAuthzDeps, cleanup };
+  return { apiServerDeps, harnessDeps, extAuthzDeps, sentryDeps, cleanup };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: how many different host names one Restricted Agent's gateway gets certificates for between two starts of the server. A gateway keeps one stream open per name, and Envoy allows a cluster 1024 concurrent requests by default, so the cap stays well under that. */

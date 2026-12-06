@@ -2057,6 +2057,25 @@ apiServer:
         memory: 32Mi
       limits:
         memory: 512Mi
+  # -- Sentry, an install's onboarding that fills in each Agent's tool rules
+  # from its description. Off by default: an owner then sees no Sentry switch
+  # on an Agent, and the api-server mounts no `/internal/sentry` API.
+  sentry:
+    # Shows each Agent's Sentry switch, in its General settings.
+    enabled: false
+    # What the switch is called, and what it says it does; empty description
+    # shows the generic one.
+    name: Sentry
+    description: ""
+    # A Secret in the release namespace whose `token` key Sentry's onboarding
+    # presents as a bearer to write tool rules through the in-cluster API
+    # `/internal/sentry` on the api-server. Empty, or the Secret missing: that
+    # API is not served.
+    serviceTokenSecret: ""
+    # The port that API is served on, apart from the app's: the api-server's
+    # Service publishes it as `sentry`, and no ingress routes to it, so it is
+    # reachable in the cluster only.
+    port: 4003
 
 # -- Where Agents and user budgets are authoritative.
 #

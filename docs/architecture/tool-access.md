@@ -99,6 +99,7 @@ The input also names the people the Agent acts for ([call-attribution](call-attr
 - The gateway reads which grants limit a request on every request, uncached; an access it cannot read blocks every tool.
 - A call the policy cannot decide is refused with a retry: sidecar unreachable, no decision, or a decision from data older than the last change.
 - Approve once sends at most one call, only while the Agent still holds the Connection.
+- The Sentry API refuses every request without the install's service token, and no ingress routes to its port.
 
 ## Related
 

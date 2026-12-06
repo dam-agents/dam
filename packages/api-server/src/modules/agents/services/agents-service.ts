@@ -2618,6 +2618,8 @@ export function createAgentsService(deps: {
       }
       if (input.webSearchControl !== undefined)
         await deps.refuseUndecidable(input.id, "Web search control");
+      if (input.sentry !== undefined)
+        await deps.refuseUndecidable(input.id, "Sentry");
       const patch: Record<string, unknown> = {};
       if (input.name !== undefined) patch.name = input.name;
       if (input.description !== undefined)
@@ -2636,6 +2638,7 @@ export function createAgentsService(deps: {
         patch.whispersOff = input.whisper ? null : true;
       if (input.webSearchControl !== undefined)
         patch.webSearchControl = input.webSearchControl || null;
+      if (input.sentry !== undefined) patch.sentry = input.sentry || null;
       const infra =
         Object.keys(patch).length > 0
           ? await deps.repo.updateSpec(input.id, deps.owner, patch)
@@ -2668,7 +2671,8 @@ export function createAgentsService(deps: {
         input.secretRef !== undefined ||
         input.requireConnectionAddress !== undefined ||
         input.whisper !== undefined ||
-        input.webSearchControl !== undefined
+        input.webSearchControl !== undefined ||
+        input.sentry !== undefined
       ) {
         securityLog("info", "agent.update", {
           category: "resource",
@@ -2682,6 +2686,7 @@ export function createAgentsService(deps: {
             ...(input.webSearchControl !== undefined
               ? { webSearchControl: input.webSearchControl }
               : {}),
+            ...(input.sentry !== undefined ? { sentry: input.sentry } : {}),
             ...(input.requireConnectionAddress !== undefined
               ? { requireConnectionAddress: input.requireConnectionAddress }
               : {}),

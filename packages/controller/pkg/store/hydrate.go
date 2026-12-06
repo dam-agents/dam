@@ -32,6 +32,7 @@ type agentRow struct {
 	RequireConnectionAddr bool
 	WebSearchControl      bool
 	Restricted            bool
+	Sentry                bool
 	CPULimit              string
 	MemoryLimit           string
 	DiskSize              *string
@@ -121,6 +122,9 @@ func hydrate(namespace string, row agentRow, children agentChildren) *unstructur
 	}
 	if row.WebSearchControl {
 		spec["webSearchControl"] = true
+	}
+	if row.Sentry {
+		spec["sentry"] = true
 	}
 	if disk := diskOf(row); disk != "" {
 		spec["storageSize"] = disk

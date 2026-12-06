@@ -135,6 +135,8 @@ export interface ApiContext {
   e2eEnabled: boolean;
   featureModes: FeatureModes;
   telemetryBackend: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: Sentry on this install, for an Agent's Sentry switch: the install's name for it and what it says it does, or absent where the install has no Sentry, which shows no switch. */
+  sentry?: { name: string; description?: string };
   /* UNIT_BOUNDARY_DESCRIPTION: the one enforcement point: finds the resource a call names, decides the permission on it, records the decision, and returns the context of what was allowed; a denial is thrown. Every procedure reaches it through its declaration (access-procedures.ts), and the sockets and file proxies through the same server function. */
   enforce: (
     permission: Permission,

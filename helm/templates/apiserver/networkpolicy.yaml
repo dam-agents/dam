@@ -25,6 +25,9 @@
     - ext-authz (4002) from the agent namespace only — per-agent
       Services route from gateway pods here. Nothing checks which
       agent a caller is: the gateway is trusted to name its own.
+    - sentry (4003), when the install has Sentry, from any namespace of
+      the cluster: Sentry's onboarding runs in a namespace of its own, and
+      its service token is the gate. No ingress routes to it.
     - HBONE (15008) listed alongside each app port so the kernel-level
       netpol sees the right thing for ambient-routed traffic (Istio
       iptables redirect happens in NAT/MANGLE before FILTER).
@@ -76,4 +79,16 @@ spec:
           port: {{ .Values.apiServer.extAuthzPort }}
         - protocol: TCP
           port: 15008
+    {{- if and .Values.apiServer.sentry.enabled .Values.apiServer.sentry.serviceTokenSecret }}
+
+    # Sentry's in-cluster API — from any namespace of the cluster, never
+    # from outside it; the service token is the gate.
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.apiServer.sentry.port }}
+        - protocol: TCP
+          port: 15008
+    {{- end }}
 {{- end }}
