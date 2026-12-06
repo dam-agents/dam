@@ -354,16 +354,23 @@ virtualization:
     # a cluster with none cannot host agents, and the controller says so at
     # startup when no schedulable node matching `nodeSelector` advertises it.
     devices: {}
-    # OpenShift: name of a *built-in* SCC to bind to the runner's
-    # ServiceAccount — the SCC that admits a runner, since no SCC the chart
-    # renders admits the hostPath of the node image cache and of the release
-    # directory, which every runner mounts. Required whenever
-    # `openshift.enabled` is on.
+    # OpenShift: name of the SCC to bind to the runner's ServiceAccount — the
+    # SCC that admits a runner, since no SCC the chart renders admits the
+    # hostPath of the node image cache and of the release directory, which
+    # every runner mounts. The node image cache and the release stager are
+    # bound to it too. Required whenever `openshift.enabled` is on.
     # It must allow DAC_OVERRIDE, the one capability a runner adds (so its
-    # VMMs read image files the image keeps from root), and it also admits
-    # the node image cache, which sets its own SELinux type (see `imageCache`),
-    # so it must have `seLinuxContext.type: RunAsAny`. Empty = no extra binding
-    # rendered.
+    # VMMs read image files the image keeps from root), and CHOWN, FOWNER and
+    # FSETID, which the node image cache adds as well. The cache and the
+    # stager set their own SELinux type (see `imageCache`), so it must have
+    # `seLinuxContext.type: RunAsAny`. No built-in SCC but `privileged` admits
+    # all three: `hostmount-anyuid` sets SELinux to MustRunAs, and
+    # `hostmount-anyuid-v2` lets no pod add a capability.
+    # helm/extra/openshift-vm-runner-scc.yaml is an SCC that admits them and
+    # nothing more, named `platform-vm-runner`; a cluster admin applies it once
+    # for every install on the cluster. A RoleBinding's role cannot change, so
+    # to move an install to another SCC, delete the chart's `*-scc`
+    # RoleBindings before the upgrade. Empty = no extra binding rendered.
     scc: ""
     # One claim, two directories with two lifetimes: `disks/` holds the
     # machine disks — every agent's storage — and `machines/` the
@@ -798,10 +805,10 @@ createAgentNamespace: true
 # -- OpenShift-specific knobs. No-op on vanilla Kubernetes.
 openshift:
   # true = this cluster is OpenShift. The chart renders no SCC of its own, so
-  # this tells the chart to require the built-in SCCs `virtualization.runner.scc`
-  # and `virtualization.imageCache.scc` name (both mount hostPaths no
-  # restrictive SCC admits) and to run the node image cache as spc_t, so it can
-  # label the directory it serves.
+  # this tells the chart to require the SCC `virtualization.runner.scc` names
+  # (the runners, the node image cache and the release stager all mount
+  # hostPaths no restrictive SCC admits) and to run the node image cache as
+  # spc_t, so it can label the directory it serves.
   enabled: false
 
 # -- Shared local PostgreSQL instance
@@ -1377,6 +1384,18 @@ ingress:
   #   tls:
   #     - secretName: platform-tls
   #       hosts: ["app.example.com", "api.example.com", "auth.example.com", "share.example.com", "content.example.com"]
+  #
+  # For OpenShift, where the router turns the Ingress into Routes: an entry
+  # that lists hosts but no secretName is refused (no Route is created), so to
+  # use the router's default certificate give one empty entry, and terminate
+  # TLS at the edge. The default certificate covers one label under the
+  # cluster's apps domain, so name every host with a `urls.*` override there.
+  #   className: openshift-default
+  #   aliasDomains: []
+  #   annotations:
+  #     route.openshift.io/termination: edge
+  #   tls:
+  #     - {}
 
 # -- Connection setup
 connections:
@@ -2230,8 +2249,19 @@ controller:
     # The cluster DNS pods each gateway resolves upstream names through, on
     # their own ports — policy applies after the DNS Service address is
     # translated to a pod, so the pods are named, not the Service.
-    # OpenShift: namespace `openshift-dns`, podLabels
-    # `dns.operator.openshift.io/daemonset-dns: default`, ports [5353].
+    # The node image cache resolves registry names through the same pods.
+    # OpenShift: namespace `openshift-dns`, ports [5353], and podLabels
+    # `dns.operator.openshift.io/daemonset-dns: default` with `k8s-app: null`.
+    # Helm merges an install's podLabels into the default below rather than
+    # replacing it, and the OpenShift DNS pods carry no `k8s-app` label, so
+    # without the null the policy selects no DNS pod: every gateway lookup and
+    # every image pull times out.
+    #   clusterDns:
+    #     namespace: openshift-dns
+    #     podLabels:
+    #       dns.operator.openshift.io/daemonset-dns: default
+    #       k8s-app: null
+    #     ports: [5353]
     clusterDns:
       namespace: kube-system
       podLabels:

@@ -851,8 +851,9 @@ seLinuxOptions:
 
 {{/*
 OpenShift grants `use` on a built-in SCC through an auto-generated ClusterRole
-named system:openshift:scc:<scc>. The VM runner identity and the KVM device
-plugin both bind one the same way.
+named system:openshift:scc:<scc>; a custom SCC brings a ClusterRole of that
+name itself, as helm/extra/openshift-vm-runner-scc.yaml does. The VM runner
+identity and the KVM device plugin both bind one the same way.
 Args: dict "root" $ "name" <ServiceAccount> "component" <label> "scc" <scc>,
 and optionally "namespace" when the identity does not live in the release
 namespace (the VM runner's sits beside the runners it owns).

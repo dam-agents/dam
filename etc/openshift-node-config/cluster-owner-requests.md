@@ -49,3 +49,10 @@ On the platform side, the default agent image's layers are being made reproducib
 
 The platform's node directories need the SELinux label confined pods can read.
 [`99-worker-platform-host-dirs.yaml`](99-worker-platform-host-dirs.yaml) creates and labels them; see the [README](README.md) for what it does and how to roll it out.
+
+## The VM runner SCC
+
+The VM runners, the release stager and the node image cache mount host directories, run as uid 0, add capabilities and set their own SELinux type.
+No built-in SCC but `privileged` admits all of them.
+[`helm/extra/openshift-vm-runner-scc.yaml`](../../helm/extra/openshift-vm-runner-scc.yaml) is an SCC that admits them and nothing more, with the ClusterRole the chart binds to grant its use.
+Apply it once per cluster and name it in each install's `virtualization.runner.scc`.
