@@ -484,7 +484,7 @@ fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: boots the image on the platform's root: an overlay whose lower layer is the image tree the VMM shares, and whose upper and work layers are on the disk. The upper layer is kept while the machine boots the image that wrote it, as the runner names it in the share, and emptied when the image changed or either side names none, so what the image writes outside HOME lasts exactly as long as that image. A record that is there but cannot be read stops the boot instead of emptying the root, since it says nothing about the image. The VM's own mounts go in before the pivot: /dev, /proc and /sys move over from init.krun, /run is a fresh tmpfs, every share goes to the path it belongs at, and the platform's part of the disk to guest::DISK_PATH. Everything else of the agent rootfs, the whole disk among it, stays with the old root, which is detached. A failure is fatal: the image cannot run as an agent without its root.
+// UNIT_BOUNDARY_DESCRIPTION: boots the image on the platform's root: an overlay whose lower layer is the image tree the VMM shares, and whose upper and work layers are on the disk. The upper layer is kept while the root's generation stays the same, as the runner names it in the share, and emptied when it changed or either side names none, so what an image writes outside HOME lasts as long as the generation it was written under: images that declare one generation share a root. A record that is there but cannot be read stops the boot instead of emptying the root, since it says nothing about the generation. The VM's own mounts go in before the pivot: /dev, /proc and /sys move over from init.krun, /run is a fresh tmpfs, every share goes to the path it belongs at, and the platform's part of the disk to guest::DISK_PATH. Everything else of the agent rootfs, the whole disk among it, stays with the old root, which is detached. A failure is fatal: the image cannot run as an agent without its root.
 fn fresh_root(disk: &Path, machine: &vm::Machine) {
     let layers = FreshRoot::on(disk);
     let stamp = std::time::SystemTime::now()
@@ -837,7 +837,7 @@ fn vm_mounts(root: &Path, disk: &Path, machine: &vm::Machine) -> io::Result<()> 
     })
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one image record, the runner's in the share or the disk's beside the root, as its one line. A record that is absent or empty names no image. One that cannot be read, or holds bytes that are not text, is an error and not an image called nothing: the caller has no proof the image changed, and must not discard a root on no proof.
+// UNIT_BOUNDARY_DESCRIPTION: one root-generation record, the runner's in the share or the disk's beside the root, as its one line. The line is the key an image declares for its root generation, else the image's own identity: it names the root the boot may keep, not the image that wrote it. A record that is absent or empty names no generation. One that cannot be read, or holds bytes that are not text, is an error and not a record of nothing: the caller has no proof the generation changed, and must not discard a root on no proof.
 fn image_record(path: &Path) -> io::Result<Option<String>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -853,7 +853,7 @@ fn image_record(path: &Path) -> io::Result<Option<String>> {
     Ok((!line.is_empty()).then(|| line.to_string()))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: why this boot starts from an empty upper layer, or nothing when it keeps the last one. A root is kept only when the runner names the image of this boot and the disk records that same image for the root. A share that names none is from a runner that does not write the record; a disk that records none is new, from the layout that emptied the root on every boot, or was cut short while its root was cleared. Either way nothing says the root came from this image, so it is not kept.
+// UNIT_BOUNDARY_DESCRIPTION: why this boot starts from an empty upper layer, or nothing when it keeps the last one. A root is kept only when the runner names the generation of this boot and the disk records that same generation for the root. A share that names none is from a runner that does not write the record; a disk that records none is new, from the layout that emptied the root on every boot, or was cut short while its root was cleared. Either way nothing says the root came from this image, so it is not kept.
 fn fresh_reason(booting: Option<&str>, recorded: Option<&str>) -> Option<&'static str> {
     match (booting, recorded) {
         (None, _) => Some("the runner names no image for this boot"),
@@ -908,7 +908,7 @@ impl FreshRoot {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: reads both generation records, the runner's from the share and the disk's from beside the kept root, and clears what their verdict discards (fresh_reason), returning that verdict beside the image the runner names. A record that cannot be read fails here, before anything is moved: the kept root and its record are left as they are for a later boot that can read them.
+    // UNIT_BOUNDARY_DESCRIPTION: reads both root-generation records, the runner's from the share and the disk's from beside the kept root, and clears what their verdict discards (fresh_reason), returning that verdict beside the generation the runner names. A record that cannot be read fails here, before anything is moved: the kept root and its record are left as they are for a later boot that can read them.
     fn keep_or_clear(
         &self,
         booting: &Path,
@@ -5607,7 +5607,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a generation record the boot cannot read says nothing about the image, so the kept root of the last boot is not touched: the boot fails naming the record it could not read, leaving the upper layer and its record where the next boot finds them. The first read is a path under a file, which no reader can open; the second is a record that holds bytes of no text.
+    // TEST_SCENARIO: a generation record the boot cannot read says nothing about the generation, so the kept root of the last boot is not touched: the boot fails naming the record it could not read, leaving the upper layer and its record where the next boot finds them. The first read is a path under a file, which no reader can open; the second is a record that holds bytes of no text.
     #[test]
     fn an_unreadable_generation_record_leaves_the_kept_root_alone() {
         let disk = TempDir::new("unreadable-record");
