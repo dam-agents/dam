@@ -7,8 +7,6 @@ import { harnessName } from "../../lib/fixtures.js";
 const host = "postman-echo.com";
 const url = `https://${host}/status/204`;
 const driverName = "e2e-egress-driver";
-// UNIT_BOUNDARY_DESCRIPTION: a new Agent gets the suite's openai provider at create, and a sub-agent on a routed provider needs a model. The mock harness lists no models, so the driver has no default to give, and the spawn names a model of that provider. The mock answers from its script and never calls it.
-const targetModel = "openai/gpt-5";
 
 async function fetchStatus(
   api: ApiClient,
@@ -36,6 +34,7 @@ async function waitRunning(api: ApiClient, agentId: string): Promise<void> {
     .toBe("running");
 }
 
+// TEST_SCENARIO: a new Agent is granted the suite's model provider at create, and a sub-agent on a routed provider needs a model, which the mock harness cannot name. The driver gives that provider up, so its target inherits none and runs on the mock's script alone, and egress is the one thing the test changes.
 test("invocation egress follows the driver (#2930)", async () => {
   test.setTimeout(600_000);
 
@@ -51,6 +50,20 @@ test("invocation egress follows the driver (#2930)", async () => {
       egressPreset: "none",
     });
     driverId = created.id;
+    const providerIds = (await api.connections.list.query())
+      .filter((c) => c.templateId === "openai")
+      .map((c) => c.id);
+    await api.connections.updateAgentConnections.mutate({
+      agentId: driverId,
+      grant: [],
+      revoke: providerIds,
+    });
+    const { connections } = await api.connections.getAgentConnections.query({
+      agentId: driverId,
+    });
+    expect(
+      connections.filter((c) => providerIds.includes(c.connectionId)),
+    ).toEqual([]);
     await waitRunning(api, driverId);
   });
 
@@ -59,7 +72,6 @@ test("invocation egress follows the driver (#2930)", async () => {
     const { id } = await api.e2e.spawnInvocation.mutate({
       agentId: driverId,
       harness: harnessName,
-      harnessConfig: { model: targetModel },
       prompt: "e2e invocation target; stay idle",
       schema: { type: "object" },
       ttlMs: 30 * 60_000,
