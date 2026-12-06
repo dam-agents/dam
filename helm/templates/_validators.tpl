@@ -311,9 +311,9 @@ so it fails here instead of at the first runner.
 {{- end -}}
 
 {{/*
-On OpenShift no SCC the chart renders admits a hostPath volume, so without a
-built-in SCC bound as well, admission refuses the runner. The chart renders no
-SCC.
+On OpenShift no SCC the chart renders admits a hostPath volume, so without an
+SCC bound as well, admission refuses the runner. The chart renders no SCC;
+helm/extra/openshift-vm-runner-scc.yaml is one a cluster admin applies.
 */}}
 {{- define "platform.validate.openShiftSccForPrivilegedVMPieces" -}}
 {{- if .Values.openshift.enabled -}}

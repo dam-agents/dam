@@ -1,7 +1,6 @@
 # The SCC that admits the VM runners, the release stager and the node image
-# cache on OpenShift. Name it in `virtualization.runner.scc` and
-# `virtualization.imageCache.scc`; the chart then binds each of those
-# ServiceAccounts to it. The chart renders no SCC of its own, and no built-in
+# cache on OpenShift. Name it in `virtualization.runner.scc`; the chart then
+# binds each of their ServiceAccounts to it. The chart renders no SCC of its own, and no built-in
 # SCC but `privileged` admits these pods: `hostmount-anyuid` sets SELinux to
 # MustRunAs, and `hostmount-anyuid-v2` lets no pod add a capability.
 #
