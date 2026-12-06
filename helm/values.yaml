@@ -1315,9 +1315,16 @@ keycloak:
   # more than one account. Empty by default — the same rule as `testUser`.
   # Each entry: `username`, `password`, optional `firstName`/`lastName`, and
   # `groups` — any of `inspectors`, `slack-installers`, `operators` (ignored
-  # when that role is disabled). The email is `<username>@platform.local`; `requiredRole`,
-  # when set, is granted as for `testUser`.
+  # when that role is disabled), and `realmRoles` — any of `extraRealmRoles`.
+  # The email is `<username>@platform.local`; `requiredRole`, when set, is
+  # granted as for `testUser`.
   extraTestUsers: []
+
+  # -- More realm roles, each `name` and optional `description`, that the
+  # platform gives no meaning of its own. The tool-access policy receives the
+  # realm roles of each person an Agent acts for, so the company's rules can
+  # depend on them (developers and testers, for one).
+  extraRealmRoles: []
 
   # -- Database connection (empty host = use shared local postgres)
   db:
