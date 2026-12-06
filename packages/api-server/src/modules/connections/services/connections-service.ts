@@ -33,6 +33,7 @@ import {
   preferenceGroupOf,
   signingTargetOf,
   unaddressableRivalHost,
+  operationsOfTool,
   aliasForProviderType,
   orderByAlias,
   providerAliasConflict,
@@ -85,6 +86,7 @@ import {
   MAX_TOOL_NAME_LENGTH,
   mcpServerOf,
   normalizedAccess,
+  operationRulesOf,
   readToolsOf,
   startingAccessOf,
   toolModeOf,
@@ -264,6 +266,7 @@ function loggedAccess(access: GrantToolAccess): Record<string, unknown> {
     read: access.read,
     write: access.write,
     overrides: Object.keys(access.overrides).length,
+    operations: operationRulesOf(access).length,
   };
 }
 
@@ -4314,15 +4317,31 @@ export function createConnectionsService(deps: {
           message: `A tool name in the tool access must have 1 to ${MAX_TOOL_NAME_LENGTH} characters.`,
         });
       }
+      const unknown = operationRulesOf(input.access).find(
+        ({ tool, operation }) => !operationsOfTool(tool).includes(operation),
+      );
+      if (unknown !== undefined) {
+        const known = operationsOfTool(unknown.tool);
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            known.length === 0
+              ? `The tool "${unknown.tool.slice(0, MAX_TOOL_NAME_LENGTH)}" has no operations to set a rule for.`
+              : `The tool "${unknown.tool}" has no operation "${unknown.operation.slice(0, MAX_TOOL_NAME_LENGTH)}"; its operations are ${known.join(", ")}.`,
+        });
+      }
       const template = deps.templates.get(conn.templateId);
       const access = normalizedAccess(
         input.access,
         readToolsOf(conn, template),
       );
-      if (Object.keys(access.overrides).length > MAX_TOOL_ACCESS_OVERRIDES) {
+      if (
+        Object.keys(access.overrides).length + operationRulesOf(access).length >
+        MAX_TOOL_ACCESS_OVERRIDES
+      ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools whose rule differs from their group's.`,
+          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools and operations whose rule differs from their group's or their tool's.`,
         });
       }
       const notGranted = () =>

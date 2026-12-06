@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: Tool access of one Agent on one MCP connection, kept on the grant. Each tool is allow, ask or block: --read sets the rule of the read tools, --write the rule of every other tool, and --tool gives one tool its own rule. `dam connection scope <connection> --agent <agent>` shows that access, and with the flags reads the grant's current access, changes only what the flags name, sends it with setGrantToolAccess for that one Agent and prints what the server stored. `dam connection list <agent>` shows the access in the SCOPE column and carries grantToolAccess in --json, `dam connection tools --agent` prints each tool with its rule, and `dam connection grant` prints what the Agent starts with.
+// TEST_OVERVIEW: Tool access of one Agent on one MCP connection, kept on the grant. Each tool is allow, ask or block: --read sets the rule of the read tools, --write the rule of every other tool, --tool gives one tool its own rule, and --operation one operation of a tool that does several things through its arguments. `dam connection scope <connection> --agent <agent>` shows that access, and with the flags reads the grant's current access, changes only what the flags name, sends it with setGrantToolAccess for that one Agent and prints what the server stored. `dam connection list <agent>` shows the access in the SCOPE column and carries grantToolAccess in --json, `dam connection tools --agent` prints each tool with its rule, and `dam connection grant` prints what the Agent starts with.
 import type {
   ConnectionToolAccess,
   GrantToolAccess,
@@ -417,6 +417,142 @@ describe("dam connection tools --agent", () => {
       slack_add_reaction: "allow",
       slack_send_message: "ask",
     });
+  });
+});
+
+describe("operations within a tool", () => {
+  const githubMcp = view({
+    id: "conn-gh",
+    name: "github-mcp",
+    templateId: "custom-mcp-header",
+    category: "mcp",
+    toolAccess: connectionAccess({
+      tools: [
+        { name: "issue_read", readOnly: true },
+        { name: "issue_write", readOnly: false },
+      ],
+    }),
+  });
+  const ASKS = access("allow", "ask");
+  const relabelsNeverCloses: GrantToolAccess = {
+    ...ASKS,
+    operations: { issue_write: { label: "allow", close: "block" } },
+  };
+  const ghService = (current: GrantToolAccess, stored = current) => {
+    const svc = service([grant("conn-gh", current)], {
+      list: async () => ok([githubMcp]),
+    });
+    svc.agentGrants
+      .mockResolvedValueOnce(ok([grant("conn-gh", current)]))
+      .mockResolvedValueOnce(ok([grant("conn-gh", stored)]));
+    return svc;
+  };
+
+  /** TEST_SCENARIO: the owner lets one Agent relabel issues and never close them, on the one tool that does both. --operation sends a rule for each of the two operations alone, the tool's rule stays, and the stored access prints each operation as an exception. */
+  it("sets the rule of one operation with --operation", async () => {
+    const svc = ghService(ASKS, relabelsNeverCloses);
+    const out = await run(scope(svc), [
+      "github-mcp",
+      "--agent",
+      "standup",
+      "--operation",
+      "issue_write.label=allow",
+      "--operation",
+      "issue_write.close=block",
+    ]);
+    expect(svc.setGrantToolAccess).toHaveBeenCalledExactlyOnceWith({
+      agentId: STANDUP,
+      connectionId: "conn-gh",
+      access: relabelsNeverCloses,
+    });
+    expect(out).toBe(
+      "✓ Set github-mcp (conn-gh) for standup: asks before writing, 2 exceptions\n" +
+        "  Read tools: allow\n" +
+        "  Write tools and tools not in the list: ask\n" +
+        "  Exception: issue_write.label allow\n" +
+        "  Exception: issue_write.close block\n",
+    );
+  });
+
+  /** TEST_SCENARIO: --reset-operation drops one operation's own rule, so it follows its tool again, and keeps the other operation's rule. */
+  it("drops an operation's own rule with --reset-operation", async () => {
+    const svc = ghService(relabelsNeverCloses);
+    await run(scope(svc), [
+      "github-mcp",
+      "--agent",
+      "standup",
+      "--reset-operation",
+      "issue_write.close",
+      "--json",
+    ]);
+    expect(svc.setGrantToolAccess).toHaveBeenCalledWith({
+      agentId: STANDUP,
+      connectionId: "conn-gh",
+      access: { ...ASKS, operations: { issue_write: { label: "allow" } } },
+    });
+  });
+
+  /** TEST_SCENARIO: an operation flag that names no operation a call can do, or says two things at once, is refused before anything is sent. */
+  it("refuses an operation nothing knows", async () => {
+    const cases: [string[], string][] = [
+      [
+        ["--operation", "issue_write.close"],
+        "--operation takes <tool>.<operation>=allow|ask|block, not 'issue_write.close'",
+      ],
+      [
+        ["--operation", "issue_read.close=block"],
+        "--operation: issue_read has no operations; give it a rule with --tool",
+      ],
+      [
+        ["--operation", "issue_write.transfer=block"],
+        "--operation: issue_write has no operation 'transfer'; its operations are close, reopen, assign, label, edit, create",
+      ],
+      [
+        ["--reset-operation", "issue_write"],
+        "--reset-operation takes <tool>.<operation>, not 'issue_write'",
+      ],
+      [
+        [
+          "--operation",
+          "issue_write.close=block",
+          "--reset-operation",
+          "issue_write.close",
+        ],
+        "--operation and --reset-operation both name issue_write.close",
+      ],
+    ];
+    for (const [flags, message] of cases) {
+      const svc = ghService(ASKS);
+      await run(
+        scope(svc),
+        ["github-mcp", "--agent", "standup", ...flags],
+        EXIT_INVALID_INPUT,
+      );
+      expect(output.stderr).toContain(message);
+      expect(svc.setGrantToolAccess).not.toHaveBeenCalled();
+    }
+  });
+
+  /** TEST_SCENARIO: `tools --agent` prints the operations under the tool that does them, each with the rule a call of it gets, its own rule marked as an exception. */
+  it("prints each operation under its tool", async () => {
+    const svc = service([grant("conn-gh", relabelsNeverCloses)], {
+      list: async () => ok([githubMcp]),
+    });
+    const out = await run(buildToolsCommand(deps(svc, agents)), [
+      "github-mcp",
+      "--agent",
+      "standup",
+    ]);
+    expect(out).toContain(
+      "Write tools (1): ask\n" +
+        "  issue_write  ask\n" +
+        "    .close     block (exception)\n" +
+        "    .reopen    ask\n" +
+        "    .assign    ask\n" +
+        "    .label     allow (exception)\n" +
+        "    .edit      ask\n" +
+        "    .create    ask\n",
+    );
   });
 });
 

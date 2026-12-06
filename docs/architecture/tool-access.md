@@ -10,12 +10,13 @@ The gateway enforces it on the Connection's MCP host, and a policy in an OPA sid
 
 ### Tool rules
 
-A grant holds one rule for the read tools, one for every other tool, and any tool with its own rule.
+A grant holds one rule for the read tools, one for every other tool, any tool with its own rule, and any operation with its own rule.
 A tool the server adds later follows the rule for every other tool.
 
 Tool rules are stored in a table of their own, one rule per row, not on the grant or the Connection.
 A row names an Agent and a Connection, and either a group of tools (the read tools, or every other tool) or one tool.
-Its mode is allow, ask always or block, and its origin says who set it; ask once and rules per operation are reserved for later.
+A row of one tool can also name one operation of that tool.
+Its mode is allow, ask always or block, and its origin says who set it; ask once is reserved for later.
 A row with no Agent is the Connection's tool mode, and a grant's rows go with the grant.
 The Connection still stores the tools it last read from the server: they, or the Template's own read list, decide which tools are read tools.
 
@@ -24,6 +25,20 @@ A Connection with no mode of its own takes its Template's default.
 A new grant starts at the stricter of a safe start and that mode.
 The safe start allows the read tools and asks for the rest.
 Setting the mode clears each grant's own access, so all Agents follow the mode.
+
+### Operations within a tool
+
+Some tools do several things through their arguments: GitHub's `issue_write` closes, reopens, assigns, relabels, edits or creates an issue.
+Such a tool is decided per **operation**, so an owner can let an Agent relabel issues and block closing them.
+The api-server reads a call's operations from the shape of its arguments only, in one place (`operationsOfCall` in `api-server-api`): which arguments are present, and the words `method` and `state` that choose what the tool does, never what an issue says.
+A call that does several operations yields all of them, and a shape nothing knows is the **unknown operation**.
+Adding a tool's operations is a change in that one place, which also gives the tool access screen and the CLI their list.
+
+An operation with its own rule takes it, and an operation without one follows its tool's rule.
+The unknown operation has no rule of its own: it takes the stricter of its tool's rule and the rule for every other tool, as a tool the server adds later does.
+A call that does several operations takes the strictest of their rules, so each must be allowed: block beats ask, and ask beats allow.
+A rule of an operation equal to its tool's rule is not stored, and a rule of an operation nothing reads from a call is refused.
+The tool access screen expands such a tool into its operations, each with the same control as a tool, and `dam connection scope --agent` sets one with `--operation issue_write.close=block`.
 
 ### At the gateway
 
@@ -52,7 +67,7 @@ Each change takes a new data version, larger than every earlier one, and the gat
 A sidecar that restarted empty is filled again as soon as a decision finds no data.
 
 Ask once asks as ask always does, until remembered answers exist.
-Operations and the people the Agent acts for are part of the policy's input, sent empty for now.
+The gate sends each call's operations in the policy's input, and asks once for each tool and set of operations in a body; the people the Agent acts for are sent empty for now.
 
 ## Guarantees
 

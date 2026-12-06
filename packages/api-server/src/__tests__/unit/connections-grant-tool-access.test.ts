@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A new grant of a sub-agent copies what its parent's grant of that Connection stores, nothing included, and a Connection the parent does not hold takes the starting access; a later change of the parent's access does not reach the sub-agent.
+// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. A tool that does several things through its arguments takes a rule per operation it does, and a rule of an operation nothing reads from a call is refused. An override equal to the rule of its tool's group is dropped, and so is a rule of an operation equal to its tool's; the number of overrides and operation rules and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A new grant of a sub-agent copies what its parent's grant of that Connection stores, nothing included, and a Connection the parent does not hold takes the starting access; a later change of the parent's access does not reach the sub-agent.
 import { describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -259,6 +259,56 @@ describe("setting the tool access of one grant", () => {
       write: "ask",
       overrides: { notes_search: "ask", notes_new: "allow" },
     });
+  });
+
+  // TEST_SCENARIO: the owner blocks closing issues and allows relabelling them, on one tool that does both. The two rules of operations are stored and come back with the Agent's Connections; a rule of an operation equal to its tool's rule says nothing, so it is dropped, as an override equal to its group's is.
+  it("sets a rule for one operation of a tool", async () => {
+    const h = harness();
+    const notes = await connectNotes(h);
+    await h.svc.setAgentConnections("agent-1", [notes.id]);
+    await h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: notes.id,
+      access: {
+        read: "allow",
+        write: "ask",
+        overrides: {},
+        operations: {
+          issue_write: { close: "block", label: "allow", edit: "ask" },
+        },
+      },
+    });
+    const stored: GrantToolAccess = {
+      read: "allow",
+      write: "ask",
+      overrides: {},
+      operations: { issue_write: { close: "block", label: "allow" } },
+    };
+    expect(h.grantAccess.get(`${notes.id}|agent-1`)).toEqual(stored);
+    expect(await accessOf(h, "agent-1", notes.id)).toEqual(stored);
+  });
+
+  // TEST_SCENARIO: a rule names an operation nothing reads from a call's arguments: one of a tool that does one thing, one the tool does not have, or the unknown operation, which always follows the rule for every other tool. Each is refused, since no call would ever be decided by it.
+  it("refuses a rule of an operation nothing knows", async () => {
+    const h = harness();
+    const notes = await connectNotes(h);
+    await h.svc.setAgentConnections("agent-1", [notes.id]);
+    const set = (operations: Record<string, Record<string, "block">>) =>
+      h.svc.setGrantToolAccess({
+        agentId: "agent-1",
+        connectionId: notes.id,
+        access: { read: "allow", write: "ask", overrides: {}, operations },
+      });
+    await expect(set({ notes_write: { close: "block" } })).rejects.toThrow(
+      /has no operations/,
+    );
+    await expect(set({ issue_write: { transfer: "block" } })).rejects.toThrow(
+      /has no operation "transfer"; its operations are close, reopen, assign, label, edit, create/,
+    );
+    await expect(set({ issue_write: { unknown: "block" } })).rejects.toThrow(
+      /has no operation "unknown"/,
+    );
+    expect(await accessOf(h, "agent-1", notes.id)).toEqual(ASK_WRITES);
   });
 
   // TEST_SCENARIO: the access is stored on the grant row and read on every tool call, so its size is capped: a tool name longer than 256 characters, an empty one, and more than 500 overrides that differ from their group are refused.

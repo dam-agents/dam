@@ -12,9 +12,12 @@
 #                tool_rules rows of the grant
 #
 # A row is {tool_group, tool, operation, mode}, as tool_rules stores it. The
-# input is {agent, connection, host, tool, operations, people}; operations and
-# people are not read yet. The decision is {verdict, reason, rules, version}:
-# rules are the rules that gave the verdict, the deciding one first.
+# input is {agent, connection, host, tool, operations, people}; people are not
+# read yet. operations are what the call does, as the api-server read them from
+# its arguments ("unknown" for a shape it does not know); none decides the call
+# as the whole tool. Each operation is decided, and the strictest wins. The
+# decision is {verdict, reason, rules, version}: rules are the rules that gave
+# the verdict, the deciding one first.
 package dam.tool_access
 
 import rego.v1
@@ -96,12 +99,19 @@ mode_rule(c) := {
 	"mode": m.mode,
 } if {
 	m := mode_of(c)
-	group := group_of(c)
+	group := mode_group_of(c)
 }
 
 group_of(c) := "read" if is_read_tool(c)
 
 else := "other"
+
+# The group whose rule a Connection's tool mode applies: an unknown operation
+# takes the rule of every other tool, which no mode makes looser than the read
+# tools' rule.
+mode_group_of(c) := "other" if unknown_operation in operations
+
+else := group_of(c)
 
 group_verdict(rows, group) := verdict_of_mode[r.mode] if {
 	some r in rows
@@ -119,7 +129,46 @@ operation_verdicts(rows) := [verdict_of_mode[r.mode] |
 	r.operation != null
 ]
 
-# A grant's rule of the tool before its operations: the tool's own rule, else,
+unknown_operation := "unknown"
+
+operations := object.get(input, "operations", [])
+
+# A grant's rule of the whole tool: the tool's own rule, else the rule of the
+# tool's group.
+tool_rule(rows, c) := {"verdict": verdict_of_mode[r.mode], "scope": "tool", "mode": r.mode} if {
+	some r in rows
+	r.tool == input.tool
+	r.operation == null
+} else := {"verdict": group_verdict(rows, g), "scope": g, "mode": r.mode} if {
+	g := group_of(c)
+	some r in rows
+	r.tool_group == g
+}
+
+# A grant's rule of one operation of the call: the operation's own rule, else
+# its tool's rule. The unknown operation has no rule of its own: it takes the
+# stricter of its tool's rule and the rule of every other tool, as a tool the
+# server adds later does.
+operation_rule(rows, c, op) := object.union(rule, {"operation": op}) if {
+	op != unknown_operation
+	rule := own_operation_rule(rows, c, op)
+}
+
+operation_rule(rows, c, op) := object.union(rule, {"operation": op}) if {
+	op == unknown_operation
+	whole := tool_rule(rows, c)
+	other := {"verdict": group_verdict(rows, "other"), "scope": "other", "mode": null}
+	rule := [r | some r in [other, whole]; r.verdict == strictest([other.verdict, whole.verdict])][0]
+}
+
+own_operation_rule(rows, c, op) := {"verdict": verdict_of_mode[r.mode], "scope": "operation", "mode": r.mode} if {
+	some r in rows
+	r.tool == input.tool
+	r.operation == op
+} else := tool_rule(rows, c)
+
+# A grant's rule of the tool before its operations, for a call of no
+# operation: the tool's own rule, else,
 # for a tool with rules per operation, the stricter of the two group rules,
 # else the rule of the tool's group.
 grant_base(rows, c) := {"verdict": verdict_of_mode[r.mode], "scope": "tool", "mode": r.mode} if {
@@ -142,7 +191,16 @@ grant_rule(rows, _) := {"verdict": "deny", "scope": "unreadable", "mode": null} 
 
 grant_rule(rows, c) := object.union(base, {"verdict": strictest(array.concat([base.verdict], operation_verdicts(rows)))}) if {
 	has_groups(rows)
+	count(operations) == 0
 	base := grant_base(rows, c)
+}
+
+grant_rule(rows, c) := deciding_operation if {
+	has_groups(rows)
+	count(operations) > 0
+	ruled := [operation_rule(rows, c, op) | some op in operations]
+	top := strictest([r.verdict | some r in ruled])
+	deciding_operation := [r | some r in ruled; r.verdict == top][0]
 }
 
 subject_rule(c) := object.union(grant_rule(rows, c), {"source": "grant"}) if {
@@ -154,11 +212,18 @@ subject_rule(c) := mode_rule(c) if {
 	count(grant_rows(c)) == 0
 }
 
-reason_of(rule) := sprintf("the tool %q is %s by %s", [input.tool, said[rule.verdict], whose[rule.source][rule.scope]]) if {
+subject_of(rule) := sprintf("an unknown operation of the tool %q", [input.tool]) if {
+	rule.operation == unknown_operation
+} else := sprintf("the operation %q of the tool %q", [rule.operation, input.tool]) if {
+	rule.operation
+} else := sprintf("the tool %q", [input.tool])
+
+reason_of(rule) := sprintf("%s is %s by %s", [subject_of(rule), said[rule.verdict], whose[rule.source][rule.scope]]) if {
 	said := {"allow": "allowed", "ask": "asked for", "deny": "blocked"}
 	whose := {
 		"grant": {
 			"tool": "the Agent's rule for this tool",
+			"operation": "the Agent's rule for this operation",
 			"operations": "the Agent's rules for the operations of this tool",
 			"read": "the Agent's rule for the read tools",
 			"other": "the Agent's rule for every other tool",
