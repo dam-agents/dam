@@ -1734,6 +1734,44 @@ describe("the tool-access policy in a real OPA at the gate", () => {
     refusalOf(await send(update({ state: "closed", labels: ["bug"] }), named));
   });
 
+  // TEST_SCENARIO: the chart's own policy decides by the rule of one operation. A blocked relabel is refused with a text that names the label operation, and a close held by its operation's rule files an approval that records the operation; a call decided as the whole tool keeps its wording.
+  it("names the operation that decided a call", async () => {
+    const granted = [
+      grantOf("conn-a", {
+        access: {
+          read: "allow",
+          write: "allow",
+          overrides: {},
+          operations: { issue_write: { close: "ask", label: "block" } },
+        },
+      }),
+    ];
+    const { send, repo } = world(granted, {
+      decisions: realDecisions(granted),
+    });
+    const update = (args: Record<string, unknown>) =>
+      bodyOf(
+        toolCall("issue_write", 1, {
+          method: "update",
+          issue_number: 7,
+          ...args,
+        }),
+      );
+    expect(
+      JSON.parse(refusalOf(await send(update({ labels: ["bug"] }), named)).body)
+        .error.message,
+    ).toContain(
+      'the label operation of the tool "issue_write" is blocked for this agent on the Connection "conn-a-name", so the call was not made.',
+    );
+    void send(update({ state: "closed" }), named);
+    await vi.waitFor(() => expect(repo.inserts).toBe(1));
+    expect(repo.rows[0]!.payload).toMatchObject({
+      kind: "mcp_tool_call",
+      tool: "issue_write",
+      operation: "close",
+    });
+  });
+
   // TEST_SCENARIO: the sidecar is down or not started yet. The gate cannot tell the tool's rule, so it fails closed: the call is refused with a retry and never reaches the egress rules or the server.
   it("refuses a call when the sidecar cannot be reached", async () => {
     const closed = await startOpa();
