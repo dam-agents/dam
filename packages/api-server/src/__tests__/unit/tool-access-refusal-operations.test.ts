@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the texts the agent reads when the gateway refuses a tool call name the operation that decided it, when a rule of one operation of the tool did: a blocked call ("the close operation of the tool "issue_write" is blocked"), a call the gateway could not decide, and a held call that will not be made. A shape of the arguments nothing knows is an unknown operation. A call decided as the whole tool keeps the wording it had, and no text names how the decision is made.
+// TEST_OVERVIEW: the texts the agent reads when the gateway refuses a tool call name the operation that decided it, when a rule of one operation of the tool did: a blocked call ("the close operation of the tool "issue_write" is blocked"), a remembered deny ("a close of "issue_write" was denied before"), a call the gateway could not decide, and a held call that will not be made. A shape of the arguments nothing knows is an unknown operation. A call decided as the whole tool keeps the wording it had, and no text names how the decision is made.
 import { describe, expect, it } from "vitest";
 import {
   heldToolCallRefusal,
@@ -28,7 +28,22 @@ describe("a refusal of a tool call", () => {
     );
   });
 
-  // TEST_SCENARIO: a tool with no operations is refused with the wording it had before operations: the tool alone.
+  // TEST_SCENARIO: an Ask once rule of the close operation remembers a deny. The text names the operation and says a close was denied before, and when.
+  it("names the operation of a remembered deny", () => {
+    const text = messageOf(
+      refusedToolCalls(LIMIT, {
+        refused: [{ tool: "issue_write", operation: "close" }],
+        ids: [1],
+        batch: false,
+        deniedBefore: { answeredAt: "2026-12-06T10:00:00Z" },
+      }),
+    );
+    expect(text).toContain(
+      'the close operation of the tool "issue_write" is blocked for this agent on the Connection "github": a close of "issue_write" was denied before, at 2026-12-06T10:00:00Z, and its rule is Ask once',
+    );
+  });
+
+  // TEST_SCENARIO: a tool with no operations is refused, and a remembered deny of it, with the wording they had before operations: the tool alone, and "a call of it".
   it("keeps the wording of a tool with no operations", () => {
     expect(
       messageOf(
@@ -36,10 +51,11 @@ describe("a refusal of a tool call", () => {
           refused: [{ tool: "notes_write" }],
           ids: [1],
           batch: false,
+          deniedBefore: { answeredAt: "T" },
         }),
       ),
     ).toContain(
-      'the tool "notes_write" is blocked for this agent on the Connection "github", so the call was not made.',
+      'the tool "notes_write" is blocked for this agent on the Connection "github": a call of it was denied before, at T,',
     );
     expect(
       messageOf(

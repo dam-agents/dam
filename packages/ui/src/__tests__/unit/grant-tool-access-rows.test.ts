@@ -30,6 +30,11 @@ vi.mock("../../modules/connections/components/connection-icon.js", () => ({
   ConnectionIcon: () => null,
 }));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
+  useResetToolAnswer: () => ({
+    isPending: false,
+    error: null,
+    mutate: () => {},
+  }),
   useSetGrantToolAccess: () => ({
     isPending: false,
     error: null,

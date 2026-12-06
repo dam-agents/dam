@@ -21,6 +21,7 @@ import { createKbShareResolver } from "../kb-shares/index.js";
 import {
   createConnectionsRepository,
   type ConnectionsRepository,
+  type GrantToolAnswerRow,
   listDerivedKeys,
   listConnectionsByTemplate,
   listOwnersWithChildConnections,
@@ -405,6 +406,7 @@ function notifyingToolAccessChanges(
     ...repo,
     setToolMode: after(repo.setToolMode),
     setGrantToolAccess: after(repo.setGrantToolAccess),
+    resetToolAnswer: after(repo.resetToolAnswer),
     grant: after(repo.grant),
     grantSet: after(repo.grantSet),
     revoke: after(repo.revoke),
@@ -412,6 +414,26 @@ function notifyingToolAccessChanges(
     delete: after(repo.delete),
     updateContributions: after(repo.updateContributions),
     updateToolList: after(repo.updateToolList),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: remembers the answer someone gave to a held tool call as the answer of the ask once rules that asked for it, and tells the tool-access policy's sync, so later calls follow the answer without asking. Answers the answers written. */
+export function createToolAnswerWriter(
+  db: Db,
+  changed: () => void,
+): {
+  remember(
+    ruleIds: readonly string[],
+    answer: { verdict: "allow" | "deny"; answeredBy: string },
+  ): Promise<GrantToolAnswerRow[]>;
+} {
+  const repo = createConnectionsRepository(db);
+  return {
+    async remember(ruleIds, answer) {
+      const written = await repo.rememberToolAnswers(ruleIds, answer);
+      if (written.length > 0) changed();
+      return written;
+    },
   };
 }
 
@@ -468,6 +490,7 @@ export function composeConnectionsForOwner(opts: {
   /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. */
   grantCheck: GrantCheck;
   toolAccessChanged: () => void;
+  resolveUserEmail?: (sub: string) => Promise<string | null>;
 }): ConnectionsService & ManagedProviderConnections {
   const repo = notifyingToolAccessChanges(
     createConnectionsRepository(opts.db),
@@ -531,6 +554,9 @@ export function composeConnectionsForOwner(opts: {
     damKey: opts.damKey,
     mcpToolLister: opts.mcpToolLister,
     slackChannelLister: createSlackChannelLister(),
+    ...(opts.resolveUserEmail
+      ? { resolveUserEmail: opts.resolveUserEmail }
+      : {}),
     connectionLock,
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),
     agentHasEditors: async (agentId) =>

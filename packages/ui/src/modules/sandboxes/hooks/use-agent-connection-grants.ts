@@ -94,6 +94,7 @@ export function useAgentConnectionGrants(
             grantedAt: c.grantedAt,
             preferred: c.preferred,
             ...(c.toolAccess && { toolAccess: c.toolAccess }),
+            ...(c.toolAnswers && { toolAnswers: c.toolAnswers }),
             ...(c.scope && { scope: c.scope }),
             ...(c.tokenRefused && { tokenRefused: true as const }),
           },

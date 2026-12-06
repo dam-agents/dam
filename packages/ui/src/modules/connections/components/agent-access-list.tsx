@@ -122,6 +122,7 @@ export function AgentAccessList({
           agent={editing}
           connection={connection}
           access={editing.toolAccess}
+          answers={editing.toolAnswers}
           onClose={() => setEditing(null)}
         />
       )}

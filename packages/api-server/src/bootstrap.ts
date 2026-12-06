@@ -406,6 +406,7 @@ import {
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolAccessData,
+  createToolAnswerWriter,
   createToolCallLabels,
   listConnectionGrantAgentIds,
   listConnectionTemplateIds,
@@ -2234,6 +2235,9 @@ export async function bootstrap() {
           }),
         ),
         webSearchRuleWriter: createWebSearchRuleWriter(db),
+        toolAnswerWriter: createToolAnswerWriter(db, () =>
+          connectionsBoot.toolAccessChanges.next(),
+        ),
         wrapperFrameSender,
       });
       try {

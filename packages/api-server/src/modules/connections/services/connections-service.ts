@@ -43,6 +43,7 @@ import {
   type DerivedCredential,
   type GrantScope,
   type GrantToolAccess,
+  type GrantToolAnswer,
   type HarnessCatalog,
   type ProviderPresetType,
   type ToolMode,
@@ -50,7 +51,10 @@ import {
   refuseKeySwitches,
 } from "api-server-api";
 import type { SecretStore } from "../../secret-store/index.js";
-import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
+import type {
+  ConnectionsRepository,
+  GrantToolAnswerRow,
+} from "../infrastructure/connections-repository.js";
 import type { ProviderModelCatalog } from "./provider-model-catalog.js";
 import type {
   ConnectionTemplate,
@@ -270,6 +274,36 @@ function loggedAccess(access: GrantToolAccess): Record<string, unknown> {
   };
 }
 
+function shownAnswersOf(
+  answers: readonly GrantToolAnswerRow[],
+  connectionId: string,
+  emails: ReadonlyMap<string, string | null>,
+): GrantToolAnswer[] {
+  return answers.flatMap((answer) => {
+    if (answer.connectionId !== connectionId || !answer.rule) return [];
+    const email = emails.get(answer.answeredBy);
+    return [
+      {
+        rule: answer.rule,
+        verdict: answer.verdict,
+        answeredBy: answer.answeredBy,
+        ...(email ? { answeredByEmail: email } : {}),
+        answeredAt: answer.answeredAt.toISOString(),
+      },
+    ];
+  });
+}
+
+function loggedAnswer(answer: GrantToolAnswerRow): Record<string, unknown> {
+  return {
+    ruleId: answer.ruleId,
+    rule: answer.rule,
+    verdict: answer.verdict,
+    answeredBy: answer.answeredBy,
+    answeredAt: answer.answeredAt.toISOString(),
+  };
+}
+
 function parentKindOf(conn: Connection): string {
   return conn.auth.kind === "github-app"
     ? "GitHub App installation"
@@ -355,6 +389,8 @@ export function createConnectionsService(deps: {
   isOwnedAgent: (agentId: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's Editor List names anyone, read as stored now. A write that makes the Agent act as its owner asks it under the Agent's grant lock, which naming an editor holds too. */
   agentHasEditors: (agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the email of a signed-in user, by subject, for naming who gave a remembered answer; null when the directory has none. */
+  resolveUserEmail?: (sub: string) => Promise<string | null>;
   resolveKbShare: (
     shareId: string,
     presentedSecret: string | null,
@@ -3485,13 +3521,25 @@ export function createConnectionsService(deps: {
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
-      const [grants, library, granted] = await Promise.all([
+      const [grants, library, granted, answers] = await Promise.all([
         deps.repo.listAgentGrants(agentId),
         service.listConnections(),
         deps.repo.listConnectionsForAgent(agentId),
+        deps.repo.listToolAnswers(agentId),
       ]);
       const views = new Map(library.map((view) => [view.id, view]));
       const connections = new Map(granted.map((conn) => [conn.id, conn]));
+      const emails = new Map(
+        await Promise.all(
+          [...new Set(answers.map((answer) => answer.answeredBy))].map(
+            async (sub) =>
+              [
+                sub,
+                (await deps.resolveUserEmail?.(sub).catch(() => null)) ?? null,
+              ] as const,
+          ),
+        ),
+      );
       return {
         agentId,
         connections: grants.map((g) => {
@@ -3512,7 +3560,12 @@ export function createConnectionsService(deps: {
             connectionId: g.connectionId,
             grantedAt: g.grantedAt.toISOString(),
             preferred: g.preferred,
-            ...(toolAccess ? { toolAccess } : {}),
+            ...(toolAccess
+              ? {
+                  toolAccess,
+                  toolAnswers: shownAnswersOf(answers, g.connectionId, emails),
+                }
+              : {}),
             ...(g.channels === null ? {} : { channels: [...g.channels] }),
             ...(g.scope ? { scope: g.scope } : {}),
             ...(conn && tokenRefused(conn, g.derivedKey)
@@ -4295,6 +4348,41 @@ export function createConnectionsService(deps: {
       await setToolMode(conn, input.mode);
     },
 
+    async resetToolAnswer(input) {
+      const conn = await deps.repo.get(input.connectionId, deps.ownerId);
+      if (!conn) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "connection not found",
+        });
+      }
+      const held = (await deps.repo.listAgentGrants(input.agentId)).some(
+        (g) => g.connectionId === conn.id,
+      );
+      if (!held) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "connection is not granted to this agent",
+        });
+      }
+      const reset = await deps.repo.resetToolAnswer(
+        conn.id,
+        input.agentId,
+        input.rule,
+      );
+      if (!reset) return;
+      securityLog("info", "connection.tool_answer_reset", {
+        category: "authz-list",
+        actor: deps.ownerId,
+        actorKind: "user",
+        agentId: input.agentId,
+        target: conn.id,
+        result: "success",
+        reason: "ask-again",
+        detail: loggedAnswer(reset),
+      });
+    },
+
     async setGrantToolAccess(input) {
       const conn = await deps.repo.get(input.connectionId, deps.ownerId);
       if (!conn) {
@@ -4357,6 +4445,9 @@ export function createConnectionsService(deps: {
       );
       if (!held) throw notGranted();
       if (limitsToolCalls(access)) await restampBeforeLimiting(conn.id);
+      const answeredBefore = (
+        await deps.repo.listToolAnswers(input.agentId)
+      ).filter((answer) => answer.connectionId === conn.id);
       if (
         !(await deps.repo.setGrantToolAccess(
           conn.id,
@@ -4366,6 +4457,24 @@ export function createConnectionsService(deps: {
         ))
       )
         throw notGranted();
+      const answeredAfter = new Set(
+        (await deps.repo.listToolAnswers(input.agentId)).map(
+          (answer) => answer.ruleId,
+        ),
+      );
+      for (const cleared of answeredBefore) {
+        if (answeredAfter.has(cleared.ruleId)) continue;
+        securityLog("info", "connection.tool_answer_reset", {
+          category: "authz-list",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          target: conn.id,
+          result: "success",
+          reason: "mode-changed",
+          detail: loggedAnswer(cleared),
+        });
+      }
       securityLog("info", "connection.grant_access_update", {
         category: "authz-list",
         actor: deps.ownerId,

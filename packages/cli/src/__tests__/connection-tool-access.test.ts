@@ -254,11 +254,11 @@ describe("dam connection scope --agent", () => {
       ],
       [
         ["slack-account", "--agent", "standup", "--read", "maybe"],
-        "--read takes allow|ask|block",
+        "--read takes allow|ask|ask_once|block",
       ],
       [
         ["slack-account", "--agent", "standup", "--tool", "slack_search"],
-        "--tool takes <name>=allow|ask|block, not 'slack_search'",
+        "--tool takes <name>=allow|ask|ask_once|block, not 'slack_search'",
       ],
       [
         [
@@ -499,7 +499,7 @@ describe("operations within a tool", () => {
     const cases: [string[], string][] = [
       [
         ["--operation", "issue_write.close"],
-        "--operation takes <tool>.<operation>=allow|ask|block, not 'issue_write.close'",
+        "--operation takes <tool>.<operation>=allow|ask|ask_once|block, not 'issue_write.close'",
       ],
       [
         ["--operation", "issue_read.close=block"],

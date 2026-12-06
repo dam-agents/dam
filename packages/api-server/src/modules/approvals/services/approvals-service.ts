@@ -67,6 +67,21 @@ export interface WebSearchRuleWriter {
   }): Promise<void>;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: remembers an answer to a held tool call as the answer of the Ask once rules that asked for it, by id, so later calls follow it without asking. A rule deleted or changed since it asked is skipped. Answers the rules it wrote, with the grant each belongs to.
+export interface ToolAnswerWriter {
+  remember(
+    ruleIds: readonly string[],
+    answer: { verdict: "allow" | "deny"; answeredBy: string },
+  ): Promise<
+    readonly {
+      ruleId: string;
+      connectionId: string;
+      agentId: string;
+      rule: unknown;
+    }[]
+  >;
+}
+
 export interface WrapperFrameSender {
   send(agentId: string, frame: string): Promise<void>;
 }
@@ -86,6 +101,7 @@ interface CreateApprovalsServiceDeps {
   approvedPostSender?: ApprovedPostSender;
   egressRuleWriter: EgressRuleWriter;
   webSearchRuleWriter: WebSearchRuleWriter;
+  toolAnswerWriter?: ToolAnswerWriter;
   wrapperFrameSender: WrapperFrameSender;
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   ownerSub: string;
@@ -481,9 +497,59 @@ async function resolveOnce(
   const casWon = await deps.repo.resolvePending(row.id, verdict, deps.actor);
   if (casWon) emitResolved(row, verdict);
   auditVerdict(deps, row, decision, { verdict, ruleWritten: false });
+  if (casWon) await rememberToolAnswer(deps, row, decision);
   return casWon
     ? { outcome: "applied", type: row.type, rule: null }
     : NOT_ACTIONABLE;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call held for Ask once rules is remembered as their answer once the approval is answered, after the held calls are released, and each answer written goes to the security log. A failure to write it is logged and leaves the call answered: the rule asks again next time.
+async function rememberToolAnswer(
+  deps: CreateApprovalsServiceDeps,
+  row: PendingApprovalRow,
+  verdict: "allow" | "deny",
+): Promise<void> {
+  if (row.payload.kind !== "mcp_tool_call") return;
+  const ruleIds = row.payload.askOnceRules ?? [];
+  if (ruleIds.length === 0 || !deps.toolAnswerWriter) return;
+  const via = deps.via ? { surface: deps.via.surface } : {};
+  try {
+    const written = await deps.toolAnswerWriter.remember(ruleIds, {
+      verdict,
+      answeredBy: deps.actor,
+    });
+    for (const answer of written)
+      securityLog("info", "connection.tool_answer_remember", {
+        category: "authz-list",
+        actor: deps.actor,
+        actorKind: "user",
+        ...via,
+        agentId: answer.agentId,
+        target: answer.connectionId,
+        decision: verdict,
+        result: "success",
+        correlationId: row.id,
+        detail: {
+          ruleId: answer.ruleId,
+          rule: answer.rule,
+          tool: row.payload.tool,
+        },
+      });
+  } catch (err) {
+    securityLog("warn", "connection.tool_answer_remember", {
+      category: "authz-list",
+      actor: deps.actor,
+      actorKind: "user",
+      ...via,
+      agentId: row.agentId,
+      target: row.payload.connectionId,
+      decision: verdict,
+      result: "failure",
+      reason: err instanceof Error ? err.message : "unknown",
+      correlationId: row.id,
+      detail: { ruleIds: ruleIds.length },
+    });
+  }
 }
 
 async function writeRuleAndResolve(

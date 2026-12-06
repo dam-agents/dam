@@ -24,6 +24,7 @@ vi.mock("../../modules/connections/api/mutations.js", () => {
   const idle = { isPending: false, isError: false, error: null };
   return {
     useSetGrantToolAccess: () => ({ ...idle, mutateAsync: async () => {} }),
+    useResetToolAnswer: () => ({ ...idle, mutate: () => {} }),
     useRefreshConnectionTools: () => ({
       ...idle,
       data: undefined,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check that migration 0024 copies every tool access into tool rules unchanged, and 0025 drops only the old fields, on a throwaway Postgres"
+#MISE description="Check that migration 0024 copies every tool access into tool rules unchanged, 0025 drops only the old fields, and 0026 keeps each remembered answer with its rule, on a throwaway Postgres"
 # Needs a PostgreSQL tool from mise (`mise install postgres@18`). No cluster.
 set -euo pipefail
 

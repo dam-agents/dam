@@ -7,14 +7,23 @@ import {
 
 export type ToolRuleMode = "allow" | "ask_always" | "ask_once" | "block";
 
-/* UNIT_BOUNDARY_DESCRIPTION: one row of `tool_rules` with its scope: the Connection, and the Agent whose grant it belongs to, or null for a row of the Connection's tool mode. */
+/* UNIT_BOUNDARY_DESCRIPTION: the remembered answer of an ask once rule, as `tool_answers` stores it. */
+export interface StoredToolAnswer {
+  readonly verdict: "allow" | "deny";
+  readonly answeredBy: string;
+  readonly answeredAt: Date;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: one row of `tool_rules` with its id and its scope: the Connection, and the Agent whose grant it belongs to, or null for a row of the Connection's tool mode. `answer` is the rule's remembered answer, or null. */
 export interface ScopedToolRule {
+  readonly id: string;
   readonly connectionId: string;
   readonly agentId: string | null;
   readonly toolGroup: "read" | "other" | null;
   readonly tool: string | null;
   readonly operation: string | null;
   readonly mode: ToolRuleMode;
+  readonly answer: StoredToolAnswer | null;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: every grant of the install, the granted Connections and every tool rule, as one consistent read of the database saw them. Grants are in the order the read gave them. */
@@ -27,11 +36,19 @@ export interface ToolAccessSnapshot {
   readonly rules: readonly ScopedToolRule[];
 }
 
+export interface ToolAccessDataAnswer {
+  readonly verdict: "allow" | "deny";
+  readonly answered_by: string;
+  readonly answered_at: string;
+}
+
 export interface ToolAccessDataRule {
+  readonly id: string;
   readonly tool_group: "read" | "other" | null;
   readonly tool: string | null;
   readonly operation: string | null;
   readonly mode: ToolRuleMode;
+  readonly answer: ToolAccessDataAnswer | null;
 }
 
 export interface ToolAccessDataConnection {
@@ -54,14 +71,22 @@ export interface ToolAccessData {
 
 function dataRuleOf(rule: ScopedToolRule): ToolAccessDataRule {
   return {
+    id: rule.id,
     tool_group: rule.toolGroup,
     tool: rule.tool,
     operation: rule.operation,
     mode: rule.mode,
+    answer: rule.answer
+      ? {
+          verdict: rule.answer.verdict,
+          answered_by: rule.answer.answeredBy,
+          answered_at: rule.answer.answeredAt.toISOString(),
+        }
+      : null,
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the policy's data from one read of the database. The tool rules go as they are stored, so the policy evaluates them as data. What the database does not hold comes with each Connection: its MCP host, its Template's default tool mode, and its read tools (the Template's own read list where it declares one, else the stored tools the server marks as reading). Only a Connection whose requests the gateway reads can limit a tool call, so the others and their rules are left out; every grant goes in, so the policy can tell a Connection the Agent holds from one it does not. */
+/* UNIT_BOUNDARY_DESCRIPTION: the policy's data from one read of the database. The tool rules go as they are stored, each with its id and its remembered answer, so the policy evaluates them as data and the gate can name the rules an answer is remembered for. What the database does not hold comes with each Connection: its MCP host, its Template's default tool mode, and its read tools (the Template's own read list where it declares one, else the stored tools the server marks as reading). Only a Connection whose requests the gateway reads can limit a tool call, so the others and their rules are left out; every grant goes in, so the policy can tell a Connection the Agent holds from one it does not. */
 export function toolAccessDataOf(
   snapshot: ToolAccessSnapshot,
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,

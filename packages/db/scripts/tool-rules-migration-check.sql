@@ -1,4 +1,4 @@
--- Checks migrations 0024 and 0025 on every combination of a grant's tool access and its
+-- Checks migrations 0024, 0025 and 0026 on every combination of a grant's tool access and its
 -- Connection's tool mode: after the copy, every tool of every grant gets the
 -- rule it got before, so no Agent gains or loses a tool. Run on an empty
 -- database by `mise run //packages/db:test:tool-rules-migration`.
@@ -187,5 +187,47 @@ DO $$ BEGIN
     'a deleted Connection kept its rules';
 END $$;
 
+-- 0026 adds remembered answers of ask once rules. An answer goes with its
+-- rule: a rule deleted, or a grant revoked, drops it; a rule whose mode changes
+-- in place drops it; any other change keeps it.
+\ir ../drizzle/0026_tool_answers.sql
+INSERT INTO connections (id, owner, template_id) VALUES ('asks-once', 'owner-asks-once', 'custom-mcp');
+INSERT INTO connection_grants (connection_id, agent_id) VALUES ('asks-once', 'a-1'), ('asks-once', 'a-2');
+INSERT INTO tool_rules (connection_id, agent_id, tool_group, tool, mode, origin, updated_by) VALUES
+  ('asks-once', 'a-1', 'read', NULL, 'allow', 'user', 'owner'),
+  ('asks-once', 'a-1', 'other', NULL, 'ask_once', 'user', 'owner'),
+  ('asks-once', 'a-1', NULL, 'w_named', 'ask_once', 'user', 'owner'),
+  ('asks-once', 'a-1', NULL, 'w_other', 'ask_once', 'user', 'owner'),
+  ('asks-once', 'a-2', 'read', NULL, 'allow', 'user', 'owner'),
+  ('asks-once', 'a-2', 'other', NULL, 'ask_once', 'user', 'owner');
+INSERT INTO tool_answers (rule_id, verdict, answered_by)
+SELECT id, 'allow', 'editor' FROM tool_rules WHERE connection_id = 'asks-once' AND mode = 'ask_once';
+DO $$ BEGIN
+  ASSERT (SELECT count(*) = 4 FROM tool_answers), 'an ask once rule took no answer';
+  ASSERT (SELECT answered_at IS NOT NULL FROM tool_answers LIMIT 1), 'an answer has no time';
+END $$;
+UPDATE tool_rules SET reason = 'set by owner', updated_at = now()
+WHERE connection_id = 'asks-once' AND agent_id = 'a-1' AND tool_group = 'other';
+UPDATE tool_rules SET mode = 'ask_once'
+WHERE connection_id = 'asks-once' AND agent_id = 'a-1' AND tool = 'w_other';
+DO $$ BEGIN
+  ASSERT (SELECT count(*) = 4 FROM tool_answers), 'a change other than the mode dropped an answer';
+END $$;
+UPDATE tool_rules SET mode = 'ask_always'
+WHERE connection_id = 'asks-once' AND agent_id = 'a-1' AND tool_group = 'other';
+DELETE FROM tool_rules WHERE connection_id = 'asks-once' AND agent_id = 'a-1' AND tool = 'w_named';
+DO $$ BEGIN
+  ASSERT NOT EXISTS (
+      SELECT 1 FROM tool_answers a JOIN tool_rules r ON r.id = a.rule_id
+      WHERE r.agent_id = 'a-1' AND (r.tool_group = 'other' OR r.tool = 'w_named')),
+    'a rule whose mode changed, or a deleted rule, kept its answer';
+  ASSERT (SELECT count(*) = 2 FROM tool_answers), 'an answer of another rule was dropped';
+END $$;
+DELETE FROM connection_grants WHERE connection_id = 'asks-once' AND agent_id = 'a-2';
+DELETE FROM connections WHERE id = 'asks-once';
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM tool_answers), 'a revoked grant or a deleted Connection kept an answer';
+END $$;
+
 ROLLBACK;
-\echo tool rules migration: every tool keeps its rule
+\echo tool rules migration: every tool keeps its rule, and every answer goes with its rule

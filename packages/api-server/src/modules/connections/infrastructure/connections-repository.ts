@@ -14,6 +14,7 @@ import {
   connectionGrants as connectionGrantsTable,
   connections as connectionsTable,
   toolRules as toolRulesTable,
+  toolAnswers as toolAnswersTable,
 } from "db";
 import { z } from "zod";
 import { DAM_KEY_INPUT } from "../domain/dam-connection.js";
@@ -21,9 +22,12 @@ import type { GrantedConnection } from "../domain/tool-access.js";
 import type { ToolAccessSnapshot } from "../domain/tool-access-data.js";
 import {
   accessOfRows,
+  answerRuleOf,
   modeOfRows,
+  rewriteOfRows,
   rowsOfAccess,
   rowsOfMode,
+  scopeOfAnswerRule,
   type ToolRuleRow,
 } from "./tool-rule-rows.js";
 import {
@@ -39,10 +43,22 @@ import {
   type GrantToolAccess,
   type GrantScope,
   DAM_TEMPLATE_ID,
+  type ToolAnswerRule,
   type ToolMode,
 } from "api-server-api";
 
 export type ConnectionToolList = Omit<ConnectionToolAccessRecord, "mode">;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the remembered answer of one ask once rule of a grant, with the rule it belongs to. `rule` is null for a rule of one operation, which the tool access does not show yet. */
+export interface GrantToolAnswerRow {
+  readonly ruleId: string;
+  readonly connectionId: string;
+  readonly agentId: string;
+  readonly rule: ToolAnswerRule | null;
+  readonly verdict: "allow" | "deny";
+  readonly answeredBy: string;
+  readonly answeredAt: Date;
+}
 
 export interface ConnectionsRepository {
   insert(input: {
@@ -134,7 +150,7 @@ export interface ConnectionsRepository {
     scope: GrantScope | null,
     derivedKey: string | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, replacing its tool rules, and answers false when the Agent does not hold the Connection. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. A rule the new access keeps with the same mode stays as it is, with its remembered answer; every other rule is written again, so a rule whose mode changed loses its answer. */
   setGrantToolAccess(
     connectionId: string,
     agentId: string,
@@ -147,6 +163,19 @@ export interface ConnectionsRepository {
     agentId: string,
     channels: readonly string[] | null,
   ): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the remembered answers of every ask once rule of one Agent's grants. */
+  listToolAnswers(agentId: string): Promise<GrantToolAnswerRow[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: remembers one answer for each of some tool rules, by id, replacing an answer they held. Only a grant's rule that is still ask once takes it: a rule deleted, written again or set to another mode since it asked is skipped. Answers the answers written. */
+  rememberToolAnswers(
+    ruleIds: readonly string[],
+    answer: { verdict: "allow" | "deny"; answeredBy: string },
+  ): Promise<GrantToolAnswerRow[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: forgets the remembered answer of one rule of a grant, and answers it, or null when the rule had none. */
+  resetToolAnswer(
+    connectionId: string,
+    agentId: string,
+    rule: ToolAnswerRule,
+  ): Promise<GrantToolAnswerRow | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with its tool mode, the tool access its grant stores and the Slack channels it is limited to, in one consistent read, so a change between the reads never mixes an old and a new rule. */
   listGrantedConnections(agentId: string): Promise<GrantedConnection[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: every grant of the install, each granted Connection and every tool rule, in one consistent read, for the copy the tool-access policy decides from. */
@@ -242,11 +271,46 @@ const CONSISTENT_READ = {
 } as const;
 
 interface StoredToolRule extends ToolRuleRow {
+  readonly id: string;
   readonly connectionId: string;
   readonly agentId: string | null;
 }
 
+const toolAnswerColumns = {
+  ruleId: toolAnswersTable.ruleId,
+  connectionId: toolRulesTable.connectionId,
+  agentId: toolRulesTable.agentId,
+  toolGroup: toolRulesTable.toolGroup,
+  tool: toolRulesTable.tool,
+  operation: toolRulesTable.operation,
+  mode: toolRulesTable.mode,
+  verdict: toolAnswersTable.verdict,
+  answeredBy: toolAnswersTable.answeredBy,
+  answeredAt: toolAnswersTable.answeredAt,
+};
+
+function answerRowOf(
+  row: Omit<StoredToolRule, "id"> & {
+    ruleId: string;
+    verdict: "allow" | "deny";
+    answeredBy: string;
+    answeredAt: Date;
+  },
+): GrantToolAnswerRow | null {
+  if (row.agentId === null) return null;
+  return {
+    ruleId: row.ruleId,
+    connectionId: row.connectionId,
+    agentId: row.agentId,
+    rule: answerRuleOf(row),
+    verdict: row.verdict,
+    answeredBy: row.answeredBy,
+    answeredAt: row.answeredAt,
+  };
+}
+
 const toolRuleColumns = {
+  id: toolRulesTable.id,
   connectionId: toolRulesTable.connectionId,
   agentId: toolRulesTable.agentId,
   toolGroup: toolRulesTable.toolGroup,
@@ -744,19 +808,27 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
           )
           .for("update");
         if (held.length === 0) return false;
-        await tx
-          .delete(toolRulesTable)
+        const stored = await tx
+          .select(toolRuleColumns)
+          .from(toolRulesTable)
           .where(
             and(
               eq(toolRulesTable.connectionId, connectionId),
               eq(toolRulesTable.agentId, agentId),
             ),
           );
-        await insertToolRules(
-          tx,
-          { connectionId, agentId, actor },
+        const { deleted, inserted } = rewriteOfRows(
+          stored,
           rowsOfAccess(toolAccess),
         );
+        if (deleted.length > 0)
+          await tx.delete(toolRulesTable).where(
+            inArray(
+              toolRulesTable.id,
+              deleted.map((row) => row.id),
+            ),
+          );
+        await insertToolRules(tx, { connectionId, agentId, actor }, inserted);
         return true;
       });
     },
@@ -783,6 +855,103 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
           )
           .returning({ agentId: connectionGrantsTable.agentId });
         return updated.length > 0;
+      });
+    },
+
+    async listToolAnswers(agentId): Promise<GrantToolAnswerRow[]> {
+      const rows = await db
+        .select(toolAnswerColumns)
+        .from(toolAnswersTable)
+        .innerJoin(
+          toolRulesTable,
+          eq(toolAnswersTable.ruleId, toolRulesTable.id),
+        )
+        .where(eq(toolRulesTable.agentId, agentId));
+      return rows.flatMap((row) => answerRowOf(row) ?? []);
+    },
+
+    async rememberToolAnswers(ruleIds, answer): Promise<GrantToolAnswerRow[]> {
+      if (ruleIds.length === 0) return [];
+      return db.transaction(async (tx) => {
+        const rules = await tx
+          .select(toolRuleColumns)
+          .from(toolRulesTable)
+          .where(
+            and(
+              inArray(toolRulesTable.id, [...ruleIds]),
+              eq(toolRulesTable.mode, "ask_once"),
+              isNotNull(toolRulesTable.agentId),
+            ),
+          )
+          .for("update");
+        if (rules.length === 0) return [];
+        const answeredAt = new Date();
+        await tx
+          .insert(toolAnswersTable)
+          .values(
+            rules.map((rule) => ({
+              ruleId: rule.id,
+              verdict: answer.verdict,
+              answeredBy: answer.answeredBy,
+              answeredAt,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: toolAnswersTable.ruleId,
+            set: {
+              verdict: answer.verdict,
+              answeredBy: answer.answeredBy,
+              answeredAt,
+            },
+          });
+        return rules.flatMap(
+          (rule) =>
+            answerRowOf({
+              ...rule,
+              ruleId: rule.id,
+              verdict: answer.verdict,
+              answeredBy: answer.answeredBy,
+              answeredAt,
+            }) ?? [],
+        );
+      });
+    },
+
+    async resetToolAnswer(
+      connectionId,
+      agentId,
+      rule,
+    ): Promise<GrantToolAnswerRow | null> {
+      const scope = scopeOfAnswerRule(rule);
+      return db.transaction(async (tx) => {
+        const [found] = await tx
+          .select(toolAnswerColumns)
+          .from(toolAnswersTable)
+          .innerJoin(
+            toolRulesTable,
+            eq(toolAnswersTable.ruleId, toolRulesTable.id),
+          )
+          .where(
+            and(
+              eq(toolRulesTable.connectionId, connectionId),
+              eq(toolRulesTable.agentId, agentId),
+              scope.toolGroup === null
+                ? isNull(toolRulesTable.toolGroup)
+                : eq(toolRulesTable.toolGroup, scope.toolGroup),
+              scope.tool === null
+                ? isNull(toolRulesTable.tool)
+                : eq(toolRulesTable.tool, scope.tool),
+              scope.operation === null
+                ? isNull(toolRulesTable.operation)
+                : eq(toolRulesTable.operation, scope.operation),
+            ),
+          )
+          .for("update");
+        if (!found) return null;
+        await tx
+          .delete(toolAnswersTable)
+          .where(eq(toolAnswersTable.ruleId, found.ruleId));
+        return answerRowOf(found);
       });
     },
 
@@ -847,11 +1016,28 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
                 .where(
                   inArray(connectionsTable.id, granted),
                 )) as ConnectionRow[]);
-        const rules = await tx.select(toolRuleColumns).from(toolRulesTable);
+        const rules = await tx
+          .select({
+            ...toolRuleColumns,
+            verdict: toolAnswersTable.verdict,
+            answeredBy: toolAnswersTable.answeredBy,
+            answeredAt: toolAnswersTable.answeredAt,
+          })
+          .from(toolRulesTable)
+          .leftJoin(
+            toolAnswersTable,
+            eq(toolAnswersTable.ruleId, toolRulesTable.id),
+          );
         return {
           connections: await connectionsOf(tx, rows),
           grants,
-          rules,
+          rules: rules.map(({ verdict, answeredBy, answeredAt, ...rule }) => ({
+            ...rule,
+            answer:
+              verdict !== null && answeredBy !== null && answeredAt !== null
+                ? { verdict, answeredBy, answeredAt }
+                : null,
+          })),
         };
       }, CONSISTENT_READ);
     },

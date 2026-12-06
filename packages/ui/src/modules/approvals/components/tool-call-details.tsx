@@ -2,7 +2,7 @@ import type { ApprovalView, McpToolCallPayload } from "api-server-api";
 
 import {
   approvalToolCallSource,
-  MCP_TOOL_CALL_ONCE_NOTE,
+  toolCallAnswerNote,
 } from "../../home/lib/approval-copy.js";
 import { toolCallArgumentsOf } from "../lib/tool-call-arguments.js";
 import { ArgumentsBlock } from "./arguments-block.js";
@@ -27,7 +27,9 @@ export function ToolCallDetails({
         {approvalToolCallSource(approval)}
       </p>
       {args.kind === "whole" && <ArgumentsBlock text={args.json} />}
-      <p className="text-xs text-muted-foreground">{MCP_TOOL_CALL_ONCE_NOTE}</p>
+      <p className="text-xs text-muted-foreground">
+        {toolCallAnswerNote(payload)}
+      </p>
     </div>
   );
 }

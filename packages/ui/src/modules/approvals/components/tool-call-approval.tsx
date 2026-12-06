@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Collapse } from "@/components/ui/collapse";
 import { DisclosureToggle } from "@/components/ui/disclosure";
 
+import { MCP_TOOL_CALL_REMEMBERED_NOTE } from "../../home/lib/approval-copy.js";
 import {
   type ApprovalAction,
   useApprovalActions,
@@ -48,7 +49,7 @@ function Stamps({ stamps }: { stamps: readonly string[] }) {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: a held tool call as one card that reads as what it will do, the same in the chat and on Home: who wants to do what where, the account it acts as and the time left before it is refused; a Slack message as Slack will show it, or the arguments as names and values; the Allow once and Deny buttons; and the Connection, the exact tool, the raw arguments and the once-only note behind "Details". The answer is approve once or deny once; the card reports the line to show after it through `onAnswered`.
+ * UNIT_BOUNDARY_DESCRIPTION: a held tool call as one card that reads as what it will do, the same in the chat and on Home: who wants to do what where, the account it acts as and the time left before it is refused; a Slack message as Slack will show it, or the arguments as names and values; that the answer is remembered, for a call a tool set to Ask once holds; the Allow once and Deny buttons; and the Connection, the exact tool, the raw arguments and what the answer counts for behind "Details". The answer is approve once or deny once; the card reports the line to show after it through `onAnswered`.
  */
 export function ToolCallApproval({
   approval,
@@ -93,6 +94,15 @@ export function ToolCallApproval({
       {expiredNote && (
         <p className="text-sm text-muted-foreground">{expiredNote}</p>
       )}
+      {(payload.askOnceRules?.length ?? 0) > 0 &&
+        approval.status === "pending" && (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="tool-call-remembered"
+          >
+            {MCP_TOOL_CALL_REMEMBERED_NOTE}
+          </p>
+        )}
       <div className="flex flex-wrap items-center gap-2">
         {allow && (
           <Button

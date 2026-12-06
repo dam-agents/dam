@@ -1,6 +1,7 @@
 import {
   type ApprovalView,
   flaggedQueryNote,
+  type McpToolCallPayload,
   type SpendLimitPayload,
   type SpendLimitScope,
   templateToolCallOf,
@@ -207,6 +208,16 @@ export function flaggedDetailSegments(
 export const MCP_TOOL_CALL_ONCE_NOTE =
   "Your answer counts for this call only. The agent's next call asks again.";
 
+export const MCP_TOOL_CALL_REMEMBERED_NOTE =
+  "This tool is set to Ask once: your answer is remembered, and the agent's later calls follow it without asking until someone chooses Ask again.";
+
+// UNIT_BOUNDARY_DESCRIPTION: what an answer to a held tool call does beyond this call: remembered for a call that an Ask once rule held, else for this call only.
+export function toolCallAnswerNote(payload: McpToolCallPayload): string {
+  return (payload.askOnceRules?.length ?? 0) > 0
+    ? MCP_TOOL_CALL_REMEMBERED_NOTE
+    : MCP_TOOL_CALL_ONCE_NOTE;
+}
+
 export const WEB_SEARCH_FOLLOW_UP_NOTE = `If you allow it, the search can also run up to ${String(WEB_SEARCH_FOLLOW_UP_QUERIES)} more queries that the model writes after it reads the first results.`;
 
 export function approvalReason(approval: ApprovalView): string | null {
@@ -220,7 +231,7 @@ export function approvalReason(approval: ApprovalView): string | null {
         ? `${flaggedQueryNote(payload.flagged.kinds)} ${WEB_SEARCH_FOLLOW_UP_NOTE}`
         : WEB_SEARCH_FOLLOW_UP_NOTE,
     )
-    .with({ kind: "mcp_tool_call" }, () => MCP_TOOL_CALL_ONCE_NOTE)
+    .with({ kind: "mcp_tool_call" }, (payload) => toolCallAnswerNote(payload))
     .with({ kind: "slack_post" }, () => SLACK_POST_ONCE_NOTE)
     .otherwise(() => null);
 }

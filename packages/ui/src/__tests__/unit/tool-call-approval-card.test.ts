@@ -12,7 +12,7 @@ import {
 } from "../../modules/approvals/lib/tool-call-card-copy.js";
 import { approvalToolCallSource } from "../../modules/home/lib/approval-copy.js";
 
-// TEST_OVERVIEW: a held tool call shows as one card that reads as what it will do, the same in the chat and on Home. A Slack post, a thread reply, a scheduled message and a draft each have their own title ("Standup writer wants to post in #launch-team"), the account the call acts as, stamps for when and how it goes out, the "Allow once" / "Deny" buttons every approval uses, and the line shown after the answer. A tool with no renderer says it wants to use the tool and lists its arguments as names and values. The card counts down to the refusal from the approval's `expiresAt`, and keeps the Connection, the exact tool and the raw arguments behind "Details". A call held by the rule of one operation names that operation.
+// TEST_OVERVIEW: a held tool call shows as one card that reads as what it will do, the same in the chat and on Home. A Slack post, a thread reply, a scheduled message and a draft each have their own title ("Standup writer wants to post in #launch-team"), the account the call acts as, stamps for when and how it goes out, the "Allow once" / "Deny" buttons every approval uses, and the line shown after the answer. A tool with no renderer says it wants to use the tool and lists its arguments as names and values. The card counts down to the refusal from the approval's `expiresAt`, and keeps the Connection, the exact tool and the raw arguments behind "Details". A call held by the rule of one operation names that operation. A call held for a tool set to Ask once says its answer is remembered.
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactElement }) => children,
@@ -361,6 +361,21 @@ describe("the card on the page", () => {
     );
     expect(titleOf(genericCall({ title: "Broken build" }))).toBe(
       "Standup writer wants to use create_issue",
+    );
+  });
+
+  // TEST_SCENARIO: a call an Ask once rule held says on the card that the answer is remembered and later calls follow it until someone chooses Ask again; a call an Ask always rule held says nothing of the kind.
+  it("says when the answer will be remembered", () => {
+    const remembered = render({
+      ...genericCall({ title: "Broken build" }),
+      askOnceRules: ["rule-1"],
+    });
+    expect(remembered).toContain('data-testid="tool-call-remembered"');
+    expect(remembered).toContain(
+      "This tool is set to Ask once: your answer is remembered, and the agent&#x27;s later calls follow it without asking until someone chooses Ask again.",
+    );
+    expect(render(genericCall({ title: "Broken build" }))).not.toContain(
+      "tool-call-remembered",
     );
   });
 });
