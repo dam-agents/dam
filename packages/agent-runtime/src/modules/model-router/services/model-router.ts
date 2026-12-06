@@ -301,12 +301,13 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     const choice = choiceOf(handle.parentSessionId ?? handle.sessionId);
     if (handle.parentSessionId && choice?.subagentModel)
       return choice.subagentModel;
-    const tier =
-      binding?.tierAliases?.includes(requested) === true ||
-      (binding?.bareNamesFromSession === true &&
-        parseQualifiedModel(requested) === null);
     if (!choice?.model) return requested;
-    if (binding?.modelFromSession || tier) return choice.model;
+    if (
+      binding?.modelFromSession ||
+      (binding?.bareNamesFromSession === true &&
+        parseQualifiedModel(requested) === null)
+    )
+      return choice.model;
     if (!binding?.claudeTiers || !side) return requested;
     const providers = deps.catalog.providers();
     const classifier = auxiliary

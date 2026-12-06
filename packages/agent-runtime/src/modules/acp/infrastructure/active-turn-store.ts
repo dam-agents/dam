@@ -5,6 +5,7 @@ import {
 import { z } from "zod";
 
 import type { DocumentStoreBackend } from "../../../core/document-store.js";
+import { openSessionMapStore } from "./session-map-store.js";
 
 const markerSchema = z.object({
   startedAt: z.string(),
@@ -15,17 +16,6 @@ const markerSchema = z.object({
 export type ActiveTurnMarker = z.infer<typeof markerSchema> & {
   sessionId: string;
 };
-
-const stateSchema = z
-  .object({ sessions: z.record(z.string(), z.unknown()).default({}) })
-  .transform(({ sessions }) => {
-    const valid: Record<string, z.infer<typeof markerSchema>> = {};
-    for (const [sessionId, entry] of Object.entries(sessions)) {
-      const parsed = markerSchema.safeParse(entry);
-      if (parsed.success) valid[sessionId] = parsed.data;
-    }
-    return { sessions: valid };
-  });
 
 export interface ActiveTurnStore {
   record(sessionId: string, prompt?: PlatformUndeliveredPrompt): void;
@@ -70,82 +60,61 @@ export function createActiveTurnStore(
   backend: DocumentStoreBackend,
   now: () => string = () => new Date().toISOString(),
 ): ActiveTurnStore {
-  const store = backend.open("active-turns", {
-    schema: stateSchema,
-    initial: () => ({ sessions: {} }),
+  const store = openSessionMapStore(backend, "active-turns", {
+    entrySchema: markerSchema,
   });
-  const inherited = new Set(Object.keys(store.read().sessions));
+  const inherited = new Set(Object.keys(store.all()));
   const resuming = new Set<string>();
   const chains = new Map<string, number>();
 
   return {
     record(sessionId, prompt) {
       inherited.delete(sessionId);
-      const { sessions } = store.read();
       const carried = chains.get(sessionId);
       chains.delete(sessionId);
       const attempts =
         carried ??
-        (resuming.delete(sessionId) ? (sessions[sessionId]?.attempts ?? 0) : 0);
-      store.write({
-        sessions: {
-          ...sessions,
-          [sessionId]: {
-            startedAt: now(),
-            attempts,
-            ...(prompt !== undefined && { prompt }),
-          },
-        },
+        (resuming.delete(sessionId)
+          ? (store.get(sessionId)?.attempts ?? 0)
+          : 0);
+      store.set(sessionId, {
+        startedAt: now(),
+        attempts,
+        ...(prompt !== undefined && { prompt }),
       });
     },
     remove(sessionId) {
       inherited.delete(sessionId);
       resuming.delete(sessionId);
       chains.delete(sessionId);
-      const { sessions } = store.read();
-      if (sessions[sessionId] === undefined) return;
-      const next = { ...sessions };
-      delete next[sessionId];
-      store.write({ sessions: next });
+      store.delete(sessionId);
     },
     promptOf(sessionId) {
-      return store.read().sessions[sessionId]?.prompt;
+      return store.get(sessionId)?.prompt;
     },
     bumpAttempts(sessionId) {
-      const { sessions } = store.read();
-      const existing = sessions[sessionId];
+      const existing = store.get(sessionId);
       if (existing === undefined) return;
       resuming.add(sessionId);
-      store.write({
-        sessions: {
-          ...sessions,
-          [sessionId]: { ...existing, attempts: existing.attempts + 1 },
-        },
-      });
+      store.set(sessionId, { ...existing, attempts: existing.attempts + 1 });
     },
     carryAttempts(sessionId, attempts) {
       if (attempts <= 0) return;
       chains.set(sessionId, attempts);
-      const { sessions } = store.read();
-      const existing = sessions[sessionId];
+      const existing = store.get(sessionId);
       if (existing === undefined) return;
-      store.write({
-        sessions: {
-          ...sessions,
-          [sessionId]: { ...existing, attempts },
-        },
-      });
+      store.set(sessionId, { ...existing, attempts });
     },
     markStopped() {
-      const { sessions } = store.read();
+      const sessions = store.all();
       const live = Object.keys(sessions).filter((sid) => !inherited.has(sid));
       if (live.length === 0) return;
       const next = { ...sessions };
       for (const sid of live) next[sid] = { ...next[sid]!, stopped: true };
-      store.write({ sessions: next });
+      store.writeAll(next);
     },
     leftovers() {
-      return Object.entries(store.read().sessions)
+      return Object.entries(store.all())
         .filter(([sessionId]) => inherited.has(sessionId))
         .map(([sessionId, marker]) => ({ sessionId, ...marker }));
     },

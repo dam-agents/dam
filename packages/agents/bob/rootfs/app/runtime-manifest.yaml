@@ -18,7 +18,6 @@ manifestVersion: 1
 modelRouter:
   dialects: [openai-chat]
   modelFromSession: true
-  tierAliases: [premium-ide, explorer, fast, premium, ultra]
   unmarkedOpeningCall: true
   bobGateway: true
   connectionEnv:

@@ -8,18 +8,6 @@ export interface ProcEntry {
   rssBytes: number;
 }
 
-export function readCgroupBytes(v2: string, v1: string): number | null {
-  for (const p of [v2, v1]) {
-    try {
-      const raw = readFileSync(p, "utf8").trim();
-      if (raw === "max") return Infinity;
-      const n = Number.parseInt(raw, 10);
-      if (Number.isFinite(n)) return n;
-    } catch {}
-  }
-  return null;
-}
-
 export function readMeminfoBytes(
   key: string,
   path = "/proc/meminfo",
@@ -108,55 +96,10 @@ export function pickVictim(
 
 const mib = (n: number) => Math.round(n / 1_048_576);
 
-function sumStatKeys(path: string, keys: string[]): number | null {
-  try {
-    let total = 0;
-    let found = false;
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      const [key, value] = line.split(" ");
-      if (key !== undefined && keys.includes(key)) {
-        total += Number.parseInt(value ?? "0", 10) || 0;
-        found = true;
-      }
-    }
-    return found ? total : null;
-  } catch {
-    return null;
-  }
-}
-
-function readReclaimableBytes(): number | null {
-  const v2 = sumStatKeys("/sys/fs/cgroup/memory.stat", [
-    "inactive_file",
-    "active_file",
-  ]);
-  if (v2 !== null) return v2;
-  return sumStatKeys("/sys/fs/cgroup/memory/memory.stat", [
-    "total_inactive_file",
-    "total_active_file",
-  ]);
-}
-
 export interface MemSample {
   used: number;
   limit: number;
   text: string;
-}
-
-function cgroupUsage(limit: number): MemSample | null {
-  const cur = readCgroupBytes(
-    "/sys/fs/cgroup/memory.current",
-    "/sys/fs/cgroup/memory/memory.usage_in_bytes",
-  );
-  if (cur === null) return null;
-  const reclaimable = readReclaimableBytes();
-  if (reclaimable === null) return null;
-  const used = Math.max(0, cur - reclaimable);
-  return {
-    used,
-    limit,
-    text: `cgroup ${mib(used)}(+${mib(reclaimable)} cache)/${mib(limit)}MB`,
-  };
 }
 
 export function machineUsage(meminfo = "/proc/meminfo"): MemSample | null {
@@ -170,16 +113,12 @@ export function machineUsage(meminfo = "/proc/meminfo"): MemSample | null {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Watches memory pressure and sacrifices a tool
  * process before the kernel kills something the agent cannot recover from.
- * Where the ceiling lives: a machine has no cgroup limit at all — the kernel
- * creates none on a cgroup2 root, and the hypervisor is the only ceiling — so
- * the machine's own memory is the limit. A guest that does impose a cgroup
- * limit is measured against it instead, with its page cache subtracted, since
- * the kernel hands that back under pressure. On the machine the kernel's own
- * MemAvailable estimate is the headroom signal: it already discounts
- * reclaimable cache, which a plain total-minus-free would count as used and
- * reap on an idle guest. Both numbers are re-read every cycle rather than fixed
- * at start, because a balloon device can take memory back from a running
- * guest.
+ * Where the ceiling lives: a machine's memory is bounded by the hypervisor,
+ * so the kernel's MemAvailable estimate in /proc/meminfo is the headroom
+ * signal — it already discounts reclaimable cache, which a plain
+ * total-minus-free would count as used and reap on an idle guest. Both
+ * MemTotal and MemAvailable are re-read every cycle rather than fixed at
+ * start, because a balloon device can take memory back from a running guest.
  */
 export function startMemReaper(opts: {
   thresholdFraction: number;
@@ -187,24 +126,14 @@ export function startMemReaper(opts: {
   log: (msg: string) => void;
   pollMs?: number;
 }): void {
-  const cgMax = readCgroupBytes(
-    "/sys/fs/cgroup/memory.max",
-    "/sys/fs/cgroup/memory/memory.limit_in_bytes",
-  );
-  const cgLimit =
-    cgMax !== null && Number.isFinite(cgMax) && cgMax < 1e15 ? cgMax : null;
-  if (cgLimit === null && !readMeminfoBytes("MemAvailable")) {
+  if (readMeminfoBytes("MemAvailable") === null) {
     opts.log("no readable memory limit; reaper disabled");
     return;
   }
-  opts.log(
-    cgLimit === null
-      ? "no cgroup limit; watching the machine's own memory"
-      : `watching the cgroup limit (${mib(cgLimit)}MB)`,
-  );
+  opts.log("watching the machine's memory");
   setInterval(() => {
     try {
-      const sample = cgLimit === null ? machineUsage() : cgroupUsage(cgLimit);
+      const sample = machineUsage();
       if (sample === null) return;
       if (sample.used / sample.limit < opts.thresholdFraction) return;
       const usage = sample.text;
@@ -240,11 +169,6 @@ export function startRuntimeMetrics(opts?: {
   log?: (msg: string) => void;
 }): void {
   const log = opts?.log ?? ((msg: string) => process.stderr.write(msg));
-  const cgMax = readCgroupBytes(
-    "/sys/fs/cgroup/memory.max",
-    "/sys/fs/cgroup/memory/memory.limit_in_bytes",
-  );
-  const haveLimit = cgMax !== null && Number.isFinite(cgMax) && cgMax < 1e15;
   const eld = monitorEventLoopDelay({ resolution: 20 });
   eld.enable();
   let prevCpu = process.cpuUsage();
@@ -263,25 +187,15 @@ export function startRuntimeMetrics(opts?: {
         ((cpu.user + cpu.system) / 1000 / wallMs) * 100,
       );
       const mu = process.memoryUsage();
-      const cgCur = readCgroupBytes(
-        "/sys/fs/cgroup/memory.current",
-        "/sys/fs/cgroup/memory/memory.usage_in_bytes",
-      );
-      const cgStr =
-        cgCur !== null
-          ? ` cgroup=${mib(cgCur)}${haveLimit ? "/" + mib(cgMax as number) : ""}MB`
-          : "";
-      const memStr = `rss=${mib(mu.rss)}MB heap=${mib(mu.heapUsed)}/${mib(mu.heapTotal)}MB cpu=${cpuPct}%${cgStr}`;
+      const sample = machineUsage();
+      const machineStr = sample ? ` ${sample.text}` : "";
+      const memStr = `rss=${mib(mu.rss)}MB heap=${mib(mu.heapUsed)}/${mib(mu.heapTotal)}MB cpu=${cpuPct}%${machineStr}`;
       if (maxMs >= 1_000) {
         log(
           `[eventloop] blocked up to ${Math.round(maxMs)}ms (p99 ${Math.round(p99Ms)}ms) in last 10s — ${memStr}\n`,
         );
-      } else if (
-        haveLimit &&
-        cgCur !== null &&
-        cgCur / (cgMax as number) >= 0.85
-      ) {
-        log(`[mem] high cgroup usage — ${memStr}\n`);
+      } else if (sample !== null && sample.used / sample.limit >= 0.85) {
+        log(`[mem] high memory usage — ${memStr}\n`);
       }
     } catch {}
   }, opts?.intervalMs ?? 10_000).unref();
