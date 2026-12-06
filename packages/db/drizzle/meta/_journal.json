@@ -176,6 +176,13 @@
       "when": 1797172955069,
       "tag": "0024_tool_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797173230250,
+      "tag": "0025_drop_old_tool_access",
+      "breakpoints": true
     }
   ]
 }
