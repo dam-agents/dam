@@ -257,8 +257,25 @@ export function serviceHarness(opts: {
         void rows.set(id, { ...rows.get(id)!, contributions }),
       updateAuth: async (id, auth) =>
         void rows.set(id, { ...rows.get(id)!, auth }),
-      updateToolAccess: async (id, toolAccess) =>
-        void rows.set(id, { ...rows.get(id)!, toolAccess }),
+      updateToolList: async (id, list) => {
+        const row = rows.get(id)!;
+        rows.set(id, { ...row, toolAccess: { ...row.toolAccess, ...list } });
+      },
+      setToolMode: async (id, mode) => {
+        const row = rows.get(id)!;
+        rows.set(id, {
+          ...row,
+          toolAccess: {
+            tools: null,
+            listedAt: null,
+            listError: null,
+            ...row.toolAccess,
+            mode,
+          },
+        });
+        for (const key of grantAccess.keys())
+          if (key.startsWith(`${id}|`)) grantAccess.set(key, null);
+      },
       updateName: async (id, name) =>
         void rows.set(id, { ...rows.get(id)!, name }),
       delete: async (id) => {
@@ -309,10 +326,6 @@ export function serviceHarness(opts: {
         if (derivedKey === null) grantScopes.delete(grantKey(c, a));
         else grantScopes.set(grantKey(c, a), { scope, derivedKey });
         return true;
-      },
-      clearGrantToolAccess: async (c) => {
-        for (const key of grantAccess.keys())
-          if (key.startsWith(`${c}|`)) grantAccess.set(key, null);
       },
       listGrantedConnections: async (agentId) =>
         [...rows.values()]
