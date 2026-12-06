@@ -4,71 +4,38 @@
 // TEST_OVERVIEW: read; a kind the contract does not name is refused before the server
 // TEST_OVERVIEW: is called, and a person with no onboarding to record on is answered
 // TEST_OVERVIEW: rather than failed.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
+import { describe, expect, it, vi } from "vitest";
 import { buildFirstResultCommand } from "../modules/onboarding/commands/first-result.js";
 import type { OnboardingService } from "../modules/onboarding/services/onboarding-service.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_SUCCESS,
 } from "../modules/shared/exit-codes.js";
+import {
+  captureCommandOutput,
+  commandOutput,
+  ok,
+  okPreflightDeps,
+  runCommand,
+} from "./command-harness.js";
 
-const ok = <T>(value: T) => ({ ok: true as const, value });
-
-const deps = (svc: Partial<OnboardingService>) => ({
-  compatService: {
-    check: async () =>
-      ok({
-        kind: "ok" as const,
-        localCli: "1.0.0",
-        serverVersion: "1.0.0",
-        serverMinClient: undefined,
-        serverRecommendedClient: undefined,
-      }),
-  },
-  configService: {
-    getResolved: async () => ok({ server: "http://localhost:4444" }),
-    set: vi.fn(),
-  },
-  createOnboardingService: () => svc as OnboardingService,
-});
-
-let stdout = "";
-let stderr = "";
+captureCommandOutput();
 
 async function run(
   svc: Partial<OnboardingService>,
   args: string[],
   code = EXIT_SUCCESS,
 ) {
-  stdout = "";
-  stderr = "";
-  await expect(
-    buildFirstResultCommand(deps(svc)).parseAsync(args, { from: "user" }),
-  ).rejects.toThrow(`exit ${code}`);
-  return { stdout, stderr };
-}
-
-beforeEach(() => {
-  vi.spyOn(process, "exit").mockImplementation((code) => {
-    throw new Error(`exit ${code}`);
-  });
-  vi.spyOn(process.stdout, "write").mockImplementation(
-    (chunk: unknown, done?: unknown) => {
-      stdout += String(chunk);
-      if (typeof done === "function") (done as () => void)();
-      return true;
-    },
+  await runCommand(
+    buildFirstResultCommand({
+      ...okPreflightDeps(),
+      createOnboardingService: () => svc as OnboardingService,
+    }),
+    args,
+    code,
   );
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
-    stderr += String(chunk);
-    return true;
-  });
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+  return { ...commandOutput };
+}
 
 describe("dam onboarding first-result", () => {
   // TEST_SCENARIO: the assistant reports a schedule with the reference the person will read; the kind and the reference reach the server as they were given, and the recorded result is printed.

@@ -1,21 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import {
-  ALL_SCOPES,
-  type ApiContext,
-  type ConnectionCreateInput,
-  type ConnectionRequestSecretInput,
-  type ConnectionTemplateView,
-  type ConnectionView,
-  type CredentialCheck,
-  type SecretRequestState,
-  type UserIdentity,
+import type {
+  ConnectionCreateInput,
+  ConnectionRequestSecretInput,
+  ConnectionTemplateView,
+  ConnectionView,
+  CredentialCheck,
+  SecretRequestState,
 } from "api-server-api";
-import { appRouter } from "api-server-api/router";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startFakeApiServer, writeTempConfig } from "./fake-api-server.js";
 import { runDam } from "./run-dam.js";
 
 /**
@@ -28,13 +23,6 @@ import { runDam } from "./run-dam.js";
  * so an agent never calls a connection ready when its token failed the check,
  * and `dam connection test` checks a stored token again.
  */
-
-const FIXTURE_USER: UserIdentity = {
-  sub: "fixture-user",
-  preferredUsername: "fixture-user",
-  scopes: ALL_SCOPES,
-  agentIds: "*",
-};
 
 const GITHUB_PAT: ConnectionTemplateView = {
   id: "github-pat",
@@ -124,79 +112,36 @@ async function startFixture(
     },
     status: async () => states[Math.min(polls++, states.length - 1)]!,
   };
-  const terms = { isAccepted: async () => true };
-  const ctx = new Proxy(
-    { connections, secretRequests, terms, user: FIXTURE_USER } as Record<
-      string,
-      unknown
-    >,
-    {
-      get(target, prop) {
-        if (prop in target) return target[prop as string];
-        if (prop === "then") return undefined;
-        throw new Error(
-          `fake api-server: unexpected ctx access: ${String(prop)}`,
-        );
-      },
-    },
-  ) as unknown as ApiContext;
-
-  const server: Server = createServer(async (req, res) => {
-    if (req.url === "/api/version") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({ serverVersion: "1.0.0", minClientVersion: "0.0.0" }),
-      );
-      return;
-    }
-    if (req.url?.startsWith("/api/trpc/")) {
-      if (opts.noSecretPage && req.url.includes("requestSecret")) {
-        res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            error: {
-              message: 'No procedure found on path "connections.requestSecret"',
-              code: -32004,
-              data: { code: "NOT_FOUND", httpStatus: 404 },
-            },
-          }),
-        );
-        return;
-      }
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
-      const body = chunks.length ? Buffer.concat(chunks) : undefined;
-      const fetchRes = await fetchRequestHandler({
-        endpoint: "/api/trpc",
-        req: new Request(`http://localhost${req.url}`, {
-          method: req.method!,
-          headers: Object.fromEntries(
-            Object.entries(req.headers).filter(
-              (e): e is [string, string] => typeof e[1] === "string",
-            ),
-          ),
-          body: body && body.length > 0 ? body : undefined,
-        }),
-        router: appRouter,
-        createContext: () => ctx,
-      });
-      res.writeHead(
-        fetchRes.status,
-        Object.fromEntries(fetchRes.headers.entries()),
-      );
-      res.end(Buffer.from(await fetchRes.arrayBuffer()));
-      return;
-    }
-    res.writeHead(404).end();
+  const server = await startFakeApiServer({
+    ctx: { connections, secretRequests },
+    onRequest: opts.noSecretPage
+      ? (req, res) => {
+          if (
+            !req.url?.startsWith("/api/trpc/") ||
+            !req.url.includes("requestSecret")
+          ) {
+            return false;
+          }
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: {
+                message:
+                  'No procedure found on path "connections.requestSecret"',
+                code: -32004,
+                data: { code: "NOT_FOUND", httpStatus: 404 },
+              },
+            }),
+          );
+          return true;
+        }
+      : undefined,
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const addr = server.address();
-  if (typeof addr !== "object" || addr === null) throw new Error("no port");
   return {
-    url: `http://127.0.0.1:${addr.port}`,
+    url: server.url,
     requests,
     creates,
-    close: () => new Promise<void>((r) => server.close(() => r())),
+    close: server.close,
   };
 }
 
@@ -209,15 +154,16 @@ describe("connection secrets entered on the web page (integration)", () => {
   });
 
   afterEach(async () => {
-    await fixture?.close();
-    fixture = undefined;
-    await rm(home, { recursive: true, force: true });
+    try {
+      await fixture?.close();
+    } finally {
+      fixture = undefined;
+      if (home) await rm(home, { recursive: true, force: true });
+    }
   });
 
   async function dam(args: string[]) {
-    const dir = join(home, ".config", "dam");
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "config.toml"), `server = "${fixture!.url}"\n`);
+    await writeTempConfig(home, fixture!.url);
     return runDam(args, {
       HOME: home,
       PATH: process.env.PATH ?? "",

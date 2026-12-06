@@ -4,35 +4,23 @@
 // TEST_OVERVIEW: marks what is left of the same check after a fix. A report the
 // TEST_OVERVIEW: contract refuses is stopped before the server is called, and a
 // TEST_OVERVIEW: person with no check to report on is answered rather than failed.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SECURITY_CHECK_PROBLEM_MAX_LENGTH } from "api-server-api";
-
 import { buildReportCommand } from "../modules/security-check/commands/report.js";
 import type { SecurityCheckService } from "../modules/security-check/services/security-check-service.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_SUCCESS,
 } from "../modules/shared/exit-codes.js";
+import {
+  captureCommandOutput,
+  commandOutput,
+  ok,
+  okPreflightDeps,
+  runCommand,
+} from "./command-harness.js";
 
-const ok = <T>(value: T) => ({ ok: true as const, value });
-
-const deps = (svc: Partial<SecurityCheckService>) => ({
-  compatService: {
-    check: async () =>
-      ok({
-        kind: "ok" as const,
-        localCli: "1.0.0",
-        serverVersion: "1.0.0",
-        serverMinClient: undefined,
-        serverRecommendedClient: undefined,
-      }),
-  },
-  configService: {
-    getResolved: async () => ok({ server: "http://localhost:4444" }),
-    set: vi.fn(),
-  },
-  createSecurityCheckService: () => svc as SecurityCheckService,
-});
+captureCommandOutput();
 
 const reported = (problems: string[]) => ({
   agentId: "agent-ada",
@@ -41,42 +29,21 @@ const reported = (problems: string[]) => ({
   reportedAt: "2026-11-17T09:00:00.000Z",
 });
 
-let stdout = "";
-let stderr = "";
-
 async function run(
   svc: Partial<SecurityCheckService>,
   args: string[],
   code = EXIT_SUCCESS,
 ) {
-  stdout = "";
-  stderr = "";
-  await expect(
-    buildReportCommand(deps(svc)).parseAsync(args, { from: "user" }),
-  ).rejects.toThrow(`exit ${code}`);
-  return { stdout, stderr };
-}
-
-beforeEach(() => {
-  vi.spyOn(process, "exit").mockImplementation((code) => {
-    throw new Error(`exit ${code}`);
-  });
-  vi.spyOn(process.stdout, "write").mockImplementation(
-    (chunk: unknown, done?: unknown) => {
-      stdout += String(chunk);
-      if (typeof done === "function") (done as () => void)();
-      return true;
-    },
+  await runCommand(
+    buildReportCommand({
+      ...okPreflightDeps(),
+      createSecurityCheckService: () => svc as SecurityCheckService,
+    }),
+    args,
+    code,
   );
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
-    stderr += String(chunk);
-    return true;
-  });
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+  return { ...commandOutput };
+}
 
 describe("dam security-check report", () => {
   // TEST_SCENARIO: the check found two problems; each `--problem` reaches the server as one title, in the order given, and the answer says an alert follows.
