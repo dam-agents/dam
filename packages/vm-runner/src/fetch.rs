@@ -415,9 +415,14 @@ struct Seeded {
 }
 
 pub fn disk_space(dir: &Path) -> Option<Space> {
+    Some(Space::from_statvfs(&raw_statvfs(dir)?))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one statvfs snapshot of the filesystem holding `dir`, from the kernel, or from what a test seeded for it.
+fn raw_statvfs(dir: &Path) -> Option<libc::statvfs> {
     #[cfg(test)]
-    if let Some(space) = seeded(dir) {
-        return Some(space);
+    if let Some(stat) = seeded(dir) {
+        return Some(stat);
     }
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
@@ -425,21 +430,20 @@ pub fn disk_space(dir: &Path) -> Option<Space> {
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: `path` is NUL-terminated and lives for the call, and `stat` is a live, writable statvfs.
     let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
-    (rc == 0).then(|| Space::from_statvfs(&stat))
+    (rc == 0).then_some(stat)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what `dir` had seeded for it and how often it has now been read, or nothing when the test reads the kernel's answer.
+// UNIT_BOUNDARY_DESCRIPTION: the snapshot `dir` had seeded for it, and how often it has now been read, or nothing when the read is the kernel's.
 #[cfg(test)]
-fn seeded(dir: &Path) -> Option<Space> {
+fn seeded(dir: &Path) -> Option<libc::statvfs> {
     let mut seeded = crate::locked(&SEEDED);
     let seeded = seeded
         .as_mut()?
         .iter_mut()
         .find(|seeded| seeded.dir == dir)?;
-    let stat = &seeded.snapshots[seeded.reads.min(seeded.snapshots.len() - 1)];
-    let space = Space::from_statvfs(stat);
+    let stat = seeded.snapshots[seeded.reads.min(seeded.snapshots.len() - 1)];
     seeded.reads += 1;
-    Some(space)
+    Some(stat)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: has the filesystem answer `dir` with these snapshots in turn, the last one for every read past them.

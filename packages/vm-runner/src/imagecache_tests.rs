@@ -949,10 +949,13 @@ fn a_scan_that_cannot_weigh_a_tree_refuses_admission_until_it_can() {
 
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).unwrap();
     drop(cache.admit(UNPACK_MIN).expect("every tree weighs now"));
-    let weighed = locked(&cache.memory).entries.get(&entry).cloned();
-    assert!(
-        weighed.as_ref().is_some_and(|weighed| weighed.size > 0),
-        "the tree the walk now finishes was not weighed: {weighed:?}"
+    assert_eq!(
+        locked(&cache.memory)
+            .entries
+            .get(&entry)
+            .map(|weighed| weighed.size),
+        Some(crate::cache::dir_size(&entry).expect("the tree is on disk")),
+        "the tree the walk now finishes was not weighed at what it takes"
     );
 }
 
@@ -1209,35 +1212,28 @@ fn a_fetch_short_of_inodes_is_refused_at_admission_too() {
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
-// TEST_SCENARIO: a deletion already under way gives its inodes back, so a fetch refused for inodes waits for it rather than failing at once: it is refused only once nothing is being deleted, and it starts no eviction of its own. The filesystem is read again after the wait and answers with the inodes the deletion freed.
+// TEST_SCENARIO: a deletion already under way gives its inodes back, so a fetch refused for inodes waits for it rather than failing at once: it is refused only once nothing is being deleted, and it starts no eviction of its own. Nothing here waits on a clock: the deletion is still under way when the fetch is admitted, and the snapshot it is admitted on is the one seeded second, so a fetch that did not wait fails rather than passes slowly.
 #[test]
 fn an_inode_refusal_waits_out_a_deletion_in_progress() {
     let f = Fixture::new("inodes-wait", PUBLIC_CRANE);
-    let cache = Arc::new(f.cache(|c| c.min_free_percent = 20));
+    let cache = f.cache(|c| c.min_free_percent = 20);
     let short = statvfs_of(1 << 40, 1 << 40, Some((10, 1024)));
     let ample = statvfs_of(1 << 40, 1 << 40, Some((900, 1024)));
-    fetch::seed_statvfs(cache.dir(), vec![short, short, ample]);
+    fetch::seed_statvfs(cache.dir(), vec![short, ample]);
     cache.reclaiming.store(1, Ordering::Relaxed);
-    let finishing = {
-        let cache = Arc::clone(&cache);
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(120));
-            cache.reclaiming.store(0, Ordering::Relaxed);
-        })
-    };
 
-    let started = Instant::now();
     let deadline = Instant::now() + RESOLVE_DEADLINE;
     let mut trim = Trim::default();
     let reserved = cache
         .reserve(UNPACK_MIN, deadline, &mut trim)
         .expect("the inodes the deletion gave back");
-    finishing.join().unwrap();
+    assert_eq!(locked(&cache.memory).in_flight, UNPACK_MIN);
     drop(reserved);
 
-    assert!(
-        started.elapsed() >= Duration::from_millis(100),
-        "the refusal did not wait for the deletion in progress"
+    assert_eq!(
+        fetch::statvfs_reads(cache.dir()),
+        3,
+        "the refusal was not read again after the deletion it waited for"
     );
     assert!(
         trim.freed.is_empty(),
@@ -1480,6 +1476,34 @@ fn make_room_takes_one_target_for_the_budget_and_the_disk() {
         trim.freed.iter().sum::<u64>(),
         TREE * 2,
         "the pass freed more than the room the disk was short of"
+    );
+}
+
+// TEST_SCENARIO: an eviction target worked out from what the cache holds is only as good as the scan behind it: a scan that could not weigh every tree reads as an empty cache, and a one-byte target would then empty every unheld image. So a fetch that needs room is refused on a scan that did not finish, and no target is planned from it. The tree is made unreadable by its mode, so the test holds only where the mode keeps this process out.
+#[test]
+fn make_room_takes_no_target_from_a_scan_that_did_not_finish() {
+    use std::os::unix::fs::PermissionsExt;
+    if !crate::testdir::mode_keeps_out_the_process() {
+        return;
+    }
+    let f = Fixture::new("one-target-scan", PUBLIC_CRANE);
+    let cache = f.cache(|c| c.budget = 64 << 20);
+    let entry = cache.digest_entry(&format!("sha256:{}", "a".repeat(64)));
+    let hidden = entry.join(ROOTFS_DIR).join("hidden");
+    fs::create_dir_all(&hidden).unwrap();
+    fs::write(hidden.join("file"), b"x").unwrap();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+    fetch::seed_statvfs(
+        cache.dir(),
+        vec![statvfs_of(0, 1 << 40, Some((1 << 20, 1 << 20)))],
+    );
+
+    let refused = cache.make_room(UNPACK_MIN).unwrap_err();
+
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        format!("{refused:#}").contains("weighing the trees"),
+        "a fetch planned an eviction on a scan that could not weigh a tree: {refused:#}"
     );
 }
 

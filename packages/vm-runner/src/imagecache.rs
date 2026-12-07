@@ -589,7 +589,7 @@ impl ImageCache {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: what statvfs reports of the cache's filesystem — its bytes free, its size, and its inodes — with the share of its bytes a fetch must leave free, or a refusal when it cannot be asked while there is a share to keep: a filesystem that answers nothing cannot show that it has that share of its inodes free, so no fetch is admitted on it, and the refusal is one the caller retries as it does any other lack of room. With no share to keep there is nothing to ask about, and the bytes go unchecked as they always did. It is the one snapshot a fetch reads both shortages from. An evicted tree still being deleted is not in the free figure until it is gone: statvfs already reports the part of it that is gone, so adding all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation against this, though what it has written is already out of the free figure, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
+    // UNIT_BOUNDARY_DESCRIPTION: what statvfs reports of the cache's filesystem — its bytes free, its size, and its inodes — with the share of its bytes a fetch must leave free, or a refusal when it cannot be asked while there is a share to keep: a filesystem that answers nothing cannot show that it has that share of its inodes free, so no fetch is admitted on it, and the refusal is one the caller retries as it does any other lack of room. With no share to keep there is no inode question to refuse on, and only a snapshot that cannot be read leaves the bytes unchecked: one that answers still bounds the fetch by the room it reports. It is the one snapshot a fetch reads both shortages from. An evicted tree still being deleted is not in the free figure until it is gone: statvfs already reports the part of it that is gone, so adding all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation against this, though what it has written is already out of the free figure, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
     fn disk(&self) -> anyhow::Result<Option<(fetch::Space, u64)>> {
         let Some(space) = fetch::disk_space(&self.config.dir) else {
             if self.config.min_free_percent == 0 {
@@ -624,11 +624,11 @@ impl ImageCache {
             let under = ceiling.saturating_sub(need).saturating_sub(in_flight);
             budget = budget.min(i64::try_from(under).unwrap_or(i64::MAX));
         }
+        let deleting = self.reclaiming.load(Ordering::Relaxed);
         let space = self.disk()?;
         if let Some((space, _)) = space {
             self.check_inodes(&space)?;
         }
-        let deleting = self.reclaiming.load(Ordering::Relaxed);
         let short = space.and_then(|(space, reserve)| {
             reserve
                 .saturating_add(in_flight)
@@ -636,13 +636,14 @@ impl ImageCache {
                 .checked_sub(space.free.saturating_add(deleting))
         });
         if let Some(short) = short {
+            self.measure()?;
             let used = self.used();
             budget = budget.min(used.saturating_sub(short).max(1) as i64);
         }
         Ok(self.evict_to(None, budget.max(1)))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: refuses a fetch while fewer than `min_free_percent` of the filesystem's inodes are free, where it counts them: a lack of capacity, since nothing the cache evicts is chosen for its inodes. It reads the share and not a reserve of it, so the inodes a fetch's own unpack will take are not kept back for it.
+    // UNIT_BOUNDARY_DESCRIPTION: refuses a fetch while fewer than `min_free_percent` of the filesystem's inodes are free, where it counts them: the share has to be there at admission, and it is a lack of capacity, since nothing the cache evicts is chosen for its inodes. It is a threshold and not a reserve of one: the inodes a fetch's own unpack will take are not kept back for it, and that unpack may leave the filesystem under the share.
     fn check_inodes(&self, space: &fetch::Space) -> anyhow::Result<()> {
         let Some((free, total)) = space.inodes else {
             return Ok(());
@@ -655,10 +656,10 @@ impl ImageCache {
             free,
             total,
             min_free_percent = self.config.min_free_percent,
-            "image cache: refusing to fetch, fewer inodes are free than the share the filesystem keeps"
+            "image cache: refusing to fetch, fewer inodes are free than a fetch needs to start"
         );
         Err(cache_full(format!(
-            "the filesystem holding the image cache has {free} of its {total} inodes free, fewer than the {}% it keeps, and nothing the cache evicts is chosen for its inodes",
+            "the filesystem holding the image cache has {free} of its {total} inodes free, and a fetch is admitted only while at least {}% of them are free; nothing the cache evicts is chosen for its inodes",
             self.config.min_free_percent
         )))
     }
@@ -689,22 +690,18 @@ impl ImageCache {
         };
         loop {
             let deleting = self.reclaiming.load(Ordering::Relaxed) > 0;
-            let more = match self.make_room(room_for) {
-                Ok(more) => more,
-                Err(refused) => {
-                    if !deleting || Instant::now() >= deadline {
-                        return Err(refused);
+            let mut evicted = false;
+            let refused = match self.make_room(room_for) {
+                Ok(more) => {
+                    evicted = !more.freed.is_empty();
+                    trim.freed.extend(more.freed);
+                    trim.used = more.used;
+                    match self.admit(need) {
+                        Ok(reserved) => return Ok(reserved),
+                        Err(refused) => refused,
                     }
-                    std::thread::sleep(Duration::from_millis(50));
-                    continue;
                 }
-            };
-            let evicted = !more.freed.is_empty();
-            trim.freed.extend(more.freed);
-            trim.used = more.used;
-            let refused = match self.admit(need) {
-                Ok(reserved) => return Ok(reserved),
-                Err(e) => e,
+                Err(refused) => refused,
             };
             let deleting = deleting || self.reclaiming.load(Ordering::Relaxed) > 0;
             if !(evicted || deleting) || Instant::now() >= deadline {
