@@ -31,9 +31,11 @@ import {
 import { AGENT_NAME_ENV } from "../../modules/runtime-delivery/services/builtin-contributions.js";
 import { mcpServerOf } from "../../modules/connections/domain/tool-access.js";
 import { CONNECTION_TOKEN_PLACEHOLDER } from "../../modules/connections/domain/connection-sds.js";
+import type { XactLock } from "../../core/xact-lock.js";
 import {
   newConnectionsStore,
   serviceHarness,
+  type ConnectionsStore,
   type StoredSecret,
 } from "../helpers/connections-service.js";
 
@@ -188,11 +190,14 @@ function harness(
     mirroredChildren?: (agentId: string) => Promise<string[]>;
     connectionChildren?: (agentId: string) => Promise<string[]>;
     parentOf?: (agentId: string) => Promise<string | null>;
+    store?: ConnectionsStore;
+    lock?: XactLock;
   } = {},
 ) {
-  const store = newConnectionsStore();
+  const store = opts.store ?? newConnectionsStore();
   const keys = fakeKeys();
   const { svc, fannedOut } = serviceHarness({
+    ...(opts.lock ? { lock: opts.lock } : {}),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
       : {}),
@@ -821,6 +826,34 @@ describe("a new grant of the platform connection", () => {
         derivedKey: `agent-${agentId}`,
       });
     expect(keys.agentIssued).toHaveLength(2);
+  });
+
+  // TEST_SCENARIO: the Agent holds the platform Connection when the set reads its grants, and that grant is revoked before the set takes its lock, so the set would grant it as a new one without the key it prepared before the lock. The set refuses and writes nothing rather than granting the Connection unscoped.
+  it("refuses a platform grant it did not prepare a key for", async () => {
+    const store = newConnectionsStore();
+    let revokeOnLock: string | null = null;
+    let locked = 0;
+    const lock: XactLock = async (key, fn) => {
+      if (key === "agent:connections:agent-1") locked++;
+      if (revokeOnLock && key === "agent:connections:agent-1") {
+        store.grants.delete(revokeOnLock);
+        store.grantScopes.delete(revokeOnLock);
+        revokeOnLock = null;
+      }
+      return fn();
+    };
+    const { svc } = harness(BASE_URL, { store, lock });
+    const id = (await svc.ensureDamConnection())!;
+    await svc.setAgentConnections("agent-1", [id]);
+
+    revokeOnLock = `${id}|agent-1`;
+    await expect(
+      svc.setAgentConnections("agent-1", [id]),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    expect(locked).toBe(2);
+    expect(store.grants.has(`${id}|agent-1`)).toBe(false);
+    expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
   });
 
   // TEST_SCENARIO: a set that names the Connection again changes nothing for an Agent that holds it: one that acts as its owner stays so, and one that acts as itself keeps its key. Only the signed-in owner changes which it is.

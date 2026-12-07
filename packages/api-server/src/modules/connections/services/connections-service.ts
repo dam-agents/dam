@@ -1686,6 +1686,20 @@ export function createConnectionsService(deps: {
         const desiredIds = new Set(deduped);
         const toGrant = deduped.filter((id) => !currentIds.has(id));
         for (const id of toGrant) assertGrantable(ownerById.get(id)!);
+        const needsKey = (id: string): boolean => {
+          const conn = ownerById.get(id);
+          if (conn === undefined) return false;
+          if (isGitHubParent(conn) || scopes.has(id)) return true;
+          return (
+            isDamConnection(conn.templateId) && opts.asOwner?.has(id) !== true
+          );
+        };
+        if (toGrant.some((id) => !issued.has(id) && needsKey(id)))
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "The Agent's Connections changed while its grants were written. Nothing was changed. Try again.",
+          });
         const toRevoke = current
           .map((c) => c.connectionId)
           .filter((id) => !desiredIds.has(id));
