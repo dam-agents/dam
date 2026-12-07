@@ -247,10 +247,18 @@ impl Runtime for Fake {
     }
 
     fn image_present(&self, id: &str) -> anyhow::Result<bool> {
-        Ok(locked(&self.images)
-            .get(id)
-            .map(Path::new)
-            .is_none_or(|image| !image.is_absolute() || image.exists()))
+        let Some(image) = locked(&self.images).get(id).map(PathBuf::from) else {
+            return Ok(true);
+        };
+        if !image.is_absolute() {
+            return Ok(true);
+        }
+        match fs::metadata(&image) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(anyhow::Error::from(e)
+                .context(format!("looking up the image tree {}", image.display()))),
+        }
     }
 
     fn console_tail(&self, _id: &str) -> String {

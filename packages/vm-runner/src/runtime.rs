@@ -186,12 +186,19 @@ fn image_values(image_env: &[String]) -> BTreeMap<String, String> {
         .collect()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine boots names, read from the launch record beside the tree it boots — a cache entry or a staged tree, whose `rootfs` sits next to that record.
-pub fn image_env_beside(rootfs: &Path) -> Option<Vec<String>> {
-    crate::launch::read_launch(rootfs.parent()?)
-        .ok()
-        .flatten()
-        .map(|launch| launch.env)
+// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine boots names, read from the launch record beside the tree it boots — a cache entry or a staged tree, whose `rootfs` sits next to that record. A tree with no record names none. A record that cannot be read or parsed is an error, never no env: the env names the root generation, and a wrong one clears the machine's kept root.
+pub fn image_env_beside(rootfs: &Path) -> anyhow::Result<Option<Vec<String>>> {
+    let Some(entry) = rootfs.parent() else {
+        return Ok(None);
+    };
+    Ok(crate::launch::read_launch(entry)
+        .with_context(|| {
+            format!(
+                "reading the image's launch record beside {}",
+                rootfs.display()
+            )
+        })?
+        .map(|launch| launch.env))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the size in GiB the storage disk grows to, or nothing. It is decided from the disk's own size in bytes, not from the applied spec: a spec lost, unreadable or written ahead of a grow that failed says nothing true about the disk, and a grow decided from it would be skipped. A disk can grow and cannot shrink, so a smaller request leaves it alone.
@@ -1168,7 +1175,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            image_env_beside(&dir.path().join("rootfs")),
+            image_env_beside(&dir.path().join("rootfs")).unwrap(),
             Some(vec!["PATH=/bin".to_string()])
         );
     }
