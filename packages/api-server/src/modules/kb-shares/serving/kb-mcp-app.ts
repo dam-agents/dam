@@ -11,11 +11,7 @@ import {
   textResult,
   type ToolContent,
 } from "../../../core/mcp-tool-result.js";
-import {
-  tokenize,
-  type AnySnapshotManifest,
-} from "agent-runtime-api/kb-snapshot";
-import { querySearchIndex } from "../domain/legacy-search-index.js";
+import { tokenize, type SnapshotManifest } from "agent-runtime-api/kb-snapshot";
 import { querySegments } from "../domain/segmented-query.js";
 import { extractSnippets } from "../domain/snippets.js";
 import type { KbShareRow } from "../domain/types.js";
@@ -50,7 +46,7 @@ export interface KbShareMcpAppDeps extends TokenAuthDeps {
   grepDeadlineMs: number;
 }
 
-function staleness(manifest: AnySnapshotManifest): string {
+function staleness(manifest: SnapshotManifest): string {
   return `— snapshot from ${manifest.createdAt}`;
 }
 
@@ -92,7 +88,7 @@ export function createKbShareMcpApp(deps: KbShareMcpAppDeps): Hono {
     shares: Map<string, KbShareRow>,
     kb: string,
   ): Promise<
-    | { ok: true; row: KbShareRow; manifest: AnySnapshotManifest }
+    | { ok: true; row: KbShareRow; manifest: SnapshotManifest }
     | { ok: false; error: ToolContent }
   > {
     const row = shares.get(kb);
@@ -279,14 +275,8 @@ export function createKbShareMcpApp(deps: KbShareMcpAppDeps): Hono {
                 "search is unavailable for this knowledge base — its snapshot predates search; ask the owner to refresh the share",
               );
             }
-            const hits =
-              search.kind === "legacy"
-                ? querySearchIndex(search.index, query, SEARCH_TOP_DOCS)
-                : querySegments(search.segments, query, SEARCH_TOP_DOCS);
-            const degraded =
-              search.kind === "legacy"
-                ? search.index.degraded
-                : search.degraded;
+            const hits = querySegments(search.segments, query, SEARCH_TOP_DOCS);
+            const degraded = search.degraded;
             const needles = [...new Set(tokenize(query))];
             const results = [];
             for (const hit of hits) {

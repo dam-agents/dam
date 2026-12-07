@@ -137,7 +137,6 @@ export const modelRouterBinding = z.object({
   namePrefix: z.string().min(1).optional(),
   lowercaseNames: z.boolean().optional(),
   modelFromSession: z.boolean().optional(),
-  tierAliases: z.array(z.string().min(1)).optional(),
   bareNamesFromSession: z.boolean().optional(),
   claudeTiers: z.boolean().optional(),
   credentialEnv: z.array(z.string().min(1)).optional(),
