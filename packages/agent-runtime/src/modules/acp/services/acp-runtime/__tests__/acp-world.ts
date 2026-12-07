@@ -352,6 +352,12 @@ export const frames = {
   }),
 };
 
+export const PROCESS_DIED = {
+  code: -32603,
+  message:
+    "Internal error: The Claude Agent process exited unexpectedly. Please start a new session.",
+};
+
 export function promptTextsOf(harness: Harness): string[] {
   return harness.received("session/prompt").map((frame) => {
     const params = frame.params as { prompt?: { text?: string }[] };

@@ -57,6 +57,7 @@ function fakeRuntime(opts: { refuses?: string; reason?: string } = {}): {
     prestart() {},
     isSessionRunning: () => false,
     hasSessionWork: () => false,
+    markTurnFailed: () => {},
     toolCallsOpen: () => false,
     harnessBusy: () => false,
     sessionFrames: () => ({ frames: [], truncated: false, partial: false }),

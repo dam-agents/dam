@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  PROCESS_DIED,
   createWorld,
   frames,
   promptTextsOf,
@@ -36,12 +37,6 @@ function failLastPrompt(world: World, error: object): void {
   const last = prompts[prompts.length - 1];
   world.harness().emit({ jsonrpc: "2.0", id: last?.id, error });
 }
-
-const PROCESS_DIED = {
-  code: -32603,
-  message:
-    "Internal error: The Claude Agent process exited unexpectedly. Please start a new session.",
-};
 
 const SESSION_NOT_FOUND = {
   code: -32603,

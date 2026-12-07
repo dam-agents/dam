@@ -16,6 +16,7 @@ export interface AutonomousTurns {
 }
 
 export interface AutonomousTurnsDeps {
+  onStarted: (sessionId: string) => void;
   onEnded: (sessionId: string, turnId: string) => void;
   quietMs?: number;
 }
@@ -63,6 +64,7 @@ export function createAutonomousTurns(
         return null;
       const turnId = randomUUID();
       open.set(sessionId, { turnId, timer: armQuiet(sessionId, turnId) });
+      deps.onStarted(sessionId);
       return turnId;
     },
 

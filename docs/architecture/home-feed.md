@@ -60,7 +60,7 @@ When it writes, it sends the owner's open tabs an invalidation hint, and they re
 
 ### The sidebar
 
-The [sidebar](sidebar.md) reads the record, so its lists of Sessions need no call to a sleeping Agent.
+Most lists of Sessions in the [sidebar](sidebar.md) read the record, so they need no call to a sleeping Agent; the few that wake it are on that page.
 Its tree reads one more view of the record: for each owned Agent, the Sessions the owner wrote in last, and counts of the rest.
 Pins, and what each of the sidebar's two navs shows, are on that page.
 

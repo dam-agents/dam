@@ -93,7 +93,8 @@ The chat states the silence instead: how long nothing came, and what the agent i
 
 A Session is **failed** when its last turn ended with an error: the harness failed, died or refused the prompt, or no model could serve it.
 A cancelled turn is not failed.
-The mark clears when the next turn starts, not when someone opens the Session.
+The mark clears when the next turn starts, an Autonomous Turn too, not when someone opens the Session.
+A prompt refused while another turn runs leaves the mark alone.
 
 ### Messages between Sessions
 

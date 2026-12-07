@@ -731,6 +731,12 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     );
   }
 
+  function markTurnFailed(sessionId: string): void {
+    const runtime = leaseOfSession(sessionId)?.runtime;
+    if (runtime === undefined) deps.sessionMetadata.markFailed(sessionId);
+    else runtime.markTurnFailed(sessionId);
+  }
+
   function route(real: ClientChannel, data: string): void {
     const attachment = attachments.get(real);
     if (!attachment) return;
@@ -920,8 +926,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       choice = sessionChoice(sessionId, true);
       if (waitsForModel && unresolved(choice)) {
         if (holdForModel(real, data)) return;
-        if (method === "session/prompt")
-          deps.sessionMetadata.markFailed(sessionId);
+        if (method === "session/prompt") markTurnFailed(sessionId);
         if (isRequest(frame)) {
           refuse(real, frame.id, noModel());
           return;
@@ -1233,6 +1238,8 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
         leaseOfSession(sessionId)?.runtime.hasSessionWork(sessionId) ?? false
       );
     },
+
+    markTurnFailed,
 
     toolCallsOpen: (sessionId) =>
       leaseOfSession(sessionId)?.runtime.toolCallsOpen(sessionId) ?? false,
