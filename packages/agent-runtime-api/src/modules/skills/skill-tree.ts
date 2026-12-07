@@ -94,9 +94,14 @@ export type SkillDirOutcome =
   | { kind: "found"; dirs: string[] }
   | { kind: SourcePathReason; subPath: string };
 
+export interface FindSkillDirsOptions {
+  anyManifestEntry?: boolean;
+}
+
 export async function findSkillDirs(
   repoDir: string,
   subPath?: string,
+  opts: FindSkillDirsOptions = {},
 ): Promise<SkillDirOutcome> {
   if (subPath && subPathEscapes(subPath)) {
     throw new Error(`skill source path rejected: ${subPath}`);
@@ -111,8 +116,10 @@ export async function findSkillDirs(
       throw err;
     }
     const dirs = [
-      ...((await isSkillDir(root)) ? [path.relative(repoDir, root)] : []),
-      ...(await skillDirsIn(repoDir, root, entries)),
+      ...((await hasSkillManifest(root, opts))
+        ? [path.relative(repoDir, root)]
+        : []),
+      ...(await skillDirsIn(repoDir, root, entries, opts)),
     ];
     return dirs.length > 0
       ? { kind: "found", dirs }
@@ -120,11 +127,14 @@ export async function findSkillDirs(
   }
   const found: string[] = [];
   for (const root of SKILL_SOURCE_ROOTS) {
-    found.push(...(await skillDirsUnder(repoDir, path.join(repoDir, root))));
+    found.push(
+      ...(await skillDirsUnder(repoDir, path.join(repoDir, root), opts)),
+    );
   }
   return {
     kind: "found",
-    dirs: found.length > 0 ? found : await skillDirsUnder(repoDir, repoDir),
+    dirs:
+      found.length > 0 ? found : await skillDirsUnder(repoDir, repoDir, opts),
   };
 }
 
@@ -136,6 +146,7 @@ function isMissingDir(err: unknown): boolean {
 async function skillDirsUnder(
   repoDir: string,
   root: string,
+  opts: FindSkillDirsOptions,
 ): Promise<string[]> {
   let entries: import("node:fs").Dirent[];
   try {
@@ -143,12 +154,17 @@ async function skillDirsUnder(
   } catch {
     return [];
   }
-  return skillDirsIn(repoDir, root, entries);
+  return skillDirsIn(repoDir, root, entries, opts);
 }
 
-async function isSkillDir(dir: string): Promise<boolean> {
+async function hasSkillManifest(
+  dir: string,
+  opts: FindSkillDirsOptions,
+): Promise<boolean> {
+  const manifest = path.join(dir, "SKILL.md");
   try {
-    await fs.access(path.join(dir, "SKILL.md"));
+    if (opts.anyManifestEntry) await fs.lstat(manifest);
+    else await fs.access(manifest);
     return true;
   } catch {
     return false;
@@ -159,15 +175,14 @@ async function skillDirsIn(
   repoDir: string,
   root: string,
   entries: import("node:fs").Dirent[],
+  opts: FindSkillDirsOptions,
 ): Promise<string[]> {
   const out: string[] = [];
   for (const ent of entries) {
     if (!ent.isDirectory() || ent.name.startsWith(".")) continue;
     const dir = path.join(root, ent.name);
-    try {
-      await fs.access(path.join(dir, "SKILL.md"));
+    if (await hasSkillManifest(dir, opts))
       out.push(path.relative(repoDir, dir));
-    } catch {}
   }
   return out;
 }

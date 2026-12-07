@@ -146,7 +146,7 @@ export async function scanPublicGithubArchive(
         maxDecompressionRatio: MAX_DECOMPRESSION_RATIO,
         maxReadSize: MAX_ARCHIVE_READ_BYTES,
         filter: (entryPath, entry) => {
-          if (overLimit !== null) return false;
+          if (linked !== null || overLimit !== null) return false;
           if ("type" in entry && entry.type === "Link") {
             linked = new PublicArchiveLinkError(
               `tarball has a hard link: ${entryPath}`,
@@ -186,7 +186,9 @@ export async function scanPublicGithubArchive(
       throw new Error("tarball contained no directories");
     const repoDir = path.join(tmp, extracted[0].name);
 
-    const found = await findSkillDirs(repoDir, subPath);
+    const found = await findSkillDirs(repoDir, subPath, {
+      anyManifestEntry: true,
+    });
     if (found.kind !== "found") {
       throw new SkillSourcePathError(found.kind, found.subPath, version);
     }
@@ -202,10 +204,10 @@ export async function scanPublicGithubArchive(
     for (const rel of skillDirs) {
       const manifest = path.join(repoDir, rel, "SKILL.md");
       const stat = await fs.lstat(manifest);
+      if (stat.isSymbolicLink())
+        throw new PublicArchiveLinkError(`SKILL.md is a symbolic link: ${rel}`);
       if (!stat.isFile())
-        throw new PublicArchiveLinkError(
-          `SKILL.md is not a regular file: ${rel}`,
-        );
+        throw new Error(`SKILL.md is not a regular file: ${rel}`);
       if (stat.size > MAX_SKILL_MD_BYTES)
         throw new PublicArchiveTooLargeError(
           `SKILL.md too large: more than ${MAX_SKILL_MD_BYTES} bytes`,
