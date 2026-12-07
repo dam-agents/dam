@@ -1,6 +1,6 @@
 # Chat view
 
-Last verified: 2026-11-30
+Last verified: 2026-12-07
 
 ## Overview
 
@@ -32,6 +32,7 @@ Every way into the Agent's settings from its chat — the agent menu's *Agent se
 The modal's banner shows the Agent's avatar, which opens the avatar picker, and its name; its editable name and avatar head the General section too.
 The modal keeps every section, Browser too for an Agent with a browser; the section list, two lines a row, scrolls up and down on its own when it does not fit and never sideways, and the open section scrolls beside it, its bar clear of the content.
 The old agent page's address, `/sandboxes/<id>/<section>`, which the server still writes into Slack and Telegram messages and spend alerts, opens the Agent's chat with the modal on that section, never Not found; the address becomes the chat's and keeps an `#anchor` the modal scrolls to, and a sign-in started in the modal returns to it the same way, on Connections.
+A link in the modal that leads to another page, such as Manage providers to Settings, closes the modal, so the page does not open hidden behind it.
 
 ## A turn that failed
 
