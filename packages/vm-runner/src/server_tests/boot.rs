@@ -209,6 +209,34 @@ async fn a_stopped_machine_whose_tree_is_gone_resolves_its_image_again() {
     );
 }
 
+// TEST_SCENARIO: a cache tree whose rootfs became a file, its launch record still beside it, is not the tree a machine boots: smolvm would read the file as an image archive, and the image record a start writes would name that archive instead of the image's root generation. A wake resolves the image again, the cache fetches the tree again rather than serving the broken entry, and the machine's record names a rootfs that is a directory.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_machine_whose_rootfs_is_a_file_fetches_its_tree_again() {
+    let h = Harness::new("rootfs-file");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let rootfs = h.entry("m1").join(ROOTFS_DIR);
+    let exports = h.crane_log("export");
+    fs::remove_dir_all(&rootfs).unwrap();
+    fs::write(&rootfs, b"not a tree").unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.state, STATE_RUNNING, "{status:?}");
+    assert!(
+        h.crane_log("export") > exports,
+        "the cache served the broken entry"
+    );
+    assert!(rootfs.is_dir(), "the tree was not unpacked again");
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(rootfs),
+        "the record does not name the fetched tree"
+    );
+}
+
 // TEST_SCENARIO: only a tree that is not there makes a wake resolve the image again. A tree the runner cannot look up for another reason stops the wake before the tag is resolved and before the machine is updated or started: the tag may have moved to an image of another root generation, and booting that one would clear the machine's kept root although its own tree was never evicted. Once the tree can be looked up again, the wake boots it without resolving the tag.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tree_that_cannot_be_looked_up_stops_the_wake_before_the_tag_is_resolved() {

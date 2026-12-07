@@ -321,6 +321,7 @@ impl ImageCache {
                 return Lookup::failed(e.context(format!("reading the cached launch of {digest}")))
             }
         };
+        let incomplete = cached.is_none();
         if let Some((launch, origin)) = cached {
             match self.may_reuse(repo, &digest, &origin, auths, deadline) {
                 Ok(Reuse::Granted) => {
@@ -333,6 +334,12 @@ impl ImageCache {
                 }
                 Ok(Reuse::Unproven) => {}
                 Err(e) => return Lookup::failed(e),
+            }
+        }
+        if incomplete && entry.is_dir() {
+            let size = cache::dir_size(&entry);
+            if let Some(weighed) = locked(&self.memory).entries.get_mut(&entry) {
+                weighed.size = size;
             }
         }
         if self.config.crane.is_empty() {
@@ -427,8 +434,14 @@ impl ImageCache {
             .insert(digest.to_string(), Instant::now());
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: the launch and origin of a complete tree this host can boot, or nothing. A tree with no launch record beside it, or one whose records do not parse, is not complete; neither is one written in an earlier boot and never flushed, whose files a host crash may have cut short; and one unpacked for another platform is not this host's: a claim that moved to a node of another architecture holds trees of the old one, and a pinned index digest names both. A record that cannot be read at all is an error, since fetching again would not fix the disk.
+    // UNIT_BOUNDARY_DESCRIPTION: the launch and origin of a complete tree this host can boot, or nothing. A tree with no launch record beside it, or one whose records do not parse, is not complete; neither is one whose `rootfs` is gone or is no directory, which a resolve fetches again, and a `rootfs` that cannot be read at all is an error rather than an incomplete tree, since replacing it would take a tree a machine may be booting; neither is one written in an earlier boot and never flushed, whose files a host crash may have cut short; and one unpacked for another platform is not this host's: a claim that moved to a node of another architecture holds trees of the old one, and a pinned index digest names both. A record that cannot be read at all is an error, since fetching again would not fix the disk.
     fn cached(&self, entry: &Path) -> anyhow::Result<Option<(ImageLaunch, Origin)>> {
+        match fs::metadata(entry.join(ROOTFS_DIR)) {
+            Ok(rootfs) if rootfs.is_dir() => {}
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        }
         let unparsable = |e: &anyhow::Error| e.downcast_ref::<serde_json::Error>().is_some();
         let launch = match read_launch(entry) {
             Ok(Some(launch)) => launch,
@@ -751,38 +764,45 @@ impl ImageCache {
             public,
             "image unpacked into the cache"
         );
-        self.install(scratch, cached, &origin)?;
+        let installed = self.install(scratch, cached, &origin)?;
         let mut memory = locked(&self.memory);
         if boot.is_some() {
             memory.unflushed.push(cached.to_path_buf());
         }
-        memory
-            .entries
-            .entry(cached.to_path_buf())
-            .or_insert_with(|| Entry {
-                path: cached.to_path_buf(),
-                size,
-                modified: SystemTime::now(),
-            });
+        let weighed = Entry {
+            path: cached.to_path_buf(),
+            size,
+            modified: SystemTime::now(),
+        };
+        if installed {
+            memory.entries.insert(cached.to_path_buf(), weighed);
+        } else {
+            memory
+                .entries
+                .entry(cached.to_path_buf())
+                .or_insert(weighed);
+        }
         if public {
             memory.public.insert(digest.to_string(), Instant::now());
         }
         Ok(prepared.launch.clone())
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: renames a finished scratch tree into place. The one writer holds the entry's fetch gate, so what is already there is one of three things. Nothing: the rename is the whole of it. A complete tree of this host's platform, which a caller that had to prove its access fetched again: that tree stays, the fetched copy is dropped, and the caller's repository joins its origins. Anything else — a tree with no launch record, or one unpacked for another platform — is one no machine on this host can be booting, so it is moved aside whole and deleted, and the rename is tried again. A stale tree is never left in place to be served as the new one.
-    fn install(&self, scratch: Scratch, entry: &Path, origin: &Origin) -> anyhow::Result<()> {
+    // UNIT_BOUNDARY_DESCRIPTION: renames a finished scratch tree into place. The one writer holds the entry's fetch gate, so what is already there is one of three things. Nothing: the rename is the whole of it. A complete tree of this host's platform, which a caller that had to prove its access fetched again: that tree stays, the fetched copy is dropped, and the caller's repository joins its origins. Anything else — a tree with no launch record, or one unpacked for another platform — is one no machine on this host can be booting, so it is moved aside whole and deleted, and the rename is tried again. A stale tree is never left in place to be served as the new one. It says whether the tree under the entry is the fetched copy, which the caller weighs in, or the one that was already there, whose weight is the one to keep: a caller that proved its access elsewhere gets its repository joined to that tree, and the copy it unpacked is dropped.
+    fn install(&self, scratch: Scratch, entry: &Path, origin: &Origin) -> anyhow::Result<bool> {
         for _ in 0..2 {
             match fs::rename(scratch.path(), entry) {
                 Ok(()) => {
                     sync_dir(&self.config.dir).map_err(|e| written(e, "the cache directory"))?;
-                    return Ok(());
+                    return Ok(true);
                 }
                 Err(e) if matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENOTEMPTY)) => {}
                 Err(e) => return Err(written(e, "the new entry")),
             }
             match self.cached(entry)? {
-                Some((_, existing)) => return self.add_origins(entry, existing, origin),
+                Some((_, existing)) => {
+                    return self.add_origins(entry, existing, origin).map(|()| false)
+                }
                 None => {
                     tracing::warn!(entry = %entry.display(), "image cache: replacing a tree that is incomplete or of another platform");
                     drop(
