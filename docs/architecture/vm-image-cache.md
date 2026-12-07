@@ -18,7 +18,7 @@ A runner that could write the directory would let an escaped guest rewrite a tre
 
 The service is in the boot path: it exits when it stops serving, so the kubelet restarts it, and its pod reads Ready once the socket exists.
 When the service is unreachable, a runner still boots an image its own running or stopped machines recorded a digest for, while the tree stays on disk.
-An explicit cache refusal never uses this fallback, and every other image fails.
+An explicit cache refusal never uses this fallback, and every other non-staged image fails.
 A refusal because no service answers carries its own reason, so the api-server holds an image update instead of blaming an image that starts fine elsewhere.
 
 The install names the root with `imageCache.hostPath`, and the chart keeps this install's cache at `<hostPath>/<release namespace>/<release name>`.
@@ -29,7 +29,7 @@ On OpenShift the service labels the directory for confined runners; [`etc/opensh
 
 A create resolves its reference to a digest and boots the tree under it.
 Two tags of one image share a tree, and a mutable tag is never frozen at its first name.
-A pinned digest is never resolved, and an unreachable registry boots the tag's last digest.
+A pinned digest is never resolved, and a failed tag lookup boots the tag's last digest.
 A machine records the digest it booted, so its runner knows which tree it holds after a tag moves.
 Every read names the node's platform, so a tag resolves to its image, not a multi-arch index.
 

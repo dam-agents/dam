@@ -6,9 +6,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,7 +103,32 @@ func TestIdleProbe_TakesABrokenAnswerAsRunning(t *testing.T) {
 	assert.False(t, idle)
 }
 
-// TEST_SCENARIO: the guest answers with a gzip-encoded body, whether tiny or huge once inflated. The probe asks for identity encoding, never decompresses the wire bytes, and treats the unexpected Content-Encoding as a running Agent so decoded size never matters.
+// TEST_SCENARIO: the guest answers 200 with complete HTTP framing but malformed JSON. Because the guest answered at all, a roll that treats silence as idle must read this as running rather than unanswered.
+func TestIdleProbe_TakesMalformedJSONAnswerAsRunning(t *testing.T) {
+	idle, answered := idleProbeAnswering(t, http.StatusOK, `{"idle":`)
+
+	assert.True(t, answered)
+	assert.False(t, idle)
+}
+
+// TEST_SCENARIO: the reconciler test suite replaces http.DefaultTransport in TestMain with an off-machine guard. The probe's shared transport clone must be created lazily after TestMain runs so it inherits that guard rather than capturing the unguarded transport at package init.
+func TestIdleProbe_ClonesDefaultTransportAfterTestMain(t *testing.T) {
+	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+	require.True(t, ok)
+
+	probeTransport, ok := getIdleProbeTransport().(*http.Transport)
+	require.True(t, ok)
+
+	assert.True(t, probeTransport.DisableCompression)
+	assert.Equal(
+		t,
+		reflect.ValueOf(defaultTransport.Proxy).Pointer(),
+		reflect.ValueOf(probeTransport.Proxy).Pointer(),
+		"the probe's transport must inherit the Proxy guard installed on http.DefaultTransport by TestMain",
+	)
+}
+
+// TEST_SCENARIO: the guest answers with a gzip-encoded body, whether tiny or withheld behind flushed headers. The probe asks for identity encoding, never decompresses the wire bytes, and rejects the unexpected Content-Encoding header immediately without waiting for the body or its read deadline.
 func TestIdleProbe_TreatsAGzipEncodedAnswerAsRunning(t *testing.T) {
 	var small bytes.Buffer
 	gz := gzip.NewWriter(&small)
@@ -124,32 +151,30 @@ func TestIdleProbe_TreatsAGzipEncodedAnswerAsRunning(t *testing.T) {
 	assert.True(t, answered, "a guest answering with an unexpected Content-Encoding was running when asked")
 	assert.False(t, idle, "a gzip-encoded answer is never decompressed and taken for idle")
 
-	var written atomic.Int64
-	bomb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	release := make(chan struct{})
+	withheld := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.WriteHeader(http.StatusOK)
-		gw := gzip.NewWriter(w)
-		chunk := bytes.Repeat([]byte("a"), 64<<10)
-		for i := 0; i < (64<<20)/len(chunk); i++ {
-			n, writeErr := gw.Write(chunk)
-			written.Add(int64(n))
-			if writeErr != nil {
-				return
-			}
-			if flusher, ok := w.(http.Flusher); ok {
-				_ = gw.Flush()
-				flusher.Flush()
-			}
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
 		}
-		_ = gw.Close()
+		select {
+		case <-release:
+		case <-req.Context().Done():
+		}
 	}))
-	t.Cleanup(bomb.Close)
+	t.Cleanup(func() {
+		close(release)
+		withheld.Close()
+	})
 
-	idle, answered = readIdleStatus(context.Background(), bomb.URL+"/api/status")
+	start := time.Now()
+	idle, answered = readIdleStatus(context.Background(), withheld.URL+"/api/status")
+	elapsed := time.Since(start)
 
-	assert.True(t, answered)
+	assert.True(t, answered, "flushed gzip headers identify a running guest without waiting for a body")
 	assert.False(t, idle)
-	assert.Less(t, written.Load(), int64(8<<20), "the probe rejects the Content-Encoding header without reading or inflating the stream")
+	assert.Less(t, elapsed, time.Second, "the probe rejects the Content-Encoding header immediately, well before its 3s read deadline")
 }
 
 func idleProbeAnswering(t *testing.T, status int, body string) (idle, answered bool) {
