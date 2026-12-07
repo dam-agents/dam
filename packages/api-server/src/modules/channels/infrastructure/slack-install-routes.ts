@@ -186,8 +186,7 @@ export function createSlackInstallRoutes(deps: SlackInstallRoutesDeps) {
     }
 
     const result = await exchangeInstallCode(deps.oauth, code);
-    const teamId = slackTeamIdOf(result.team?.id);
-    if (!result.ok || !result.access_token || !teamId) {
+    if (!result.ok || !result.access_token) {
       securityLog("error", "slack.install.failed", {
         category: "credential",
         actor: pending.startedBy || null,
@@ -199,25 +198,47 @@ export function createSlackInstallRoutes(deps: SlackInstallRoutesDeps) {
       return c.text("Could not complete the install. Try again.", 400);
     }
 
+    /* UNIT_BOUNDARY_DESCRIPTION: the grant is minted before either check runs,
+     * so neither of them may leave it standing: the organization is asked about
+     * first, and a workspace this platform will not record gives its token back
+     * as well. */
     const organization = deps.oauth.enterpriseId;
-    if (organization && result.enterprise?.id !== organization) {
+    const outsideOrganization =
+      Boolean(organization) && result.enterprise?.id !== organization;
+    const teamId = slackTeamIdOf(result.team?.id);
+    if (outsideOrganization || !teamId) {
       const revokeError = await revokeToken(result.access_token);
-      securityLog(revokeError ? "error" : "warn", "slack.install.denied", {
+      if (outsideOrganization) {
+        securityLog(revokeError ? "error" : "warn", "slack.install.denied", {
+          category: "credential",
+          actor: pending.startedBy || null,
+          actorKind: "user",
+          surface: "slack",
+          decision: "deny",
+          reason: "outside-organization",
+          detail: {
+            grantWithdrawn: revokeError === null,
+            ...(revokeError ? { revokeError } : {}),
+          },
+        });
+        return c.text(
+          "That workspace is outside the Slack organization this platform serves.",
+          403,
+        );
+      }
+      securityLog(revokeError ? "error" : "warn", "slack.install.failed", {
         category: "credential",
         actor: pending.startedBy || null,
         actorKind: "user",
         surface: "slack",
-        decision: "deny",
-        reason: "outside-organization",
+        result: "failure",
+        reason: "workspace-id-unreadable",
         detail: {
           grantWithdrawn: revokeError === null,
           ...(revokeError ? { revokeError } : {}),
         },
       });
-      return c.text(
-        "That workspace is outside the Slack organization this platform serves.",
-        403,
-      );
+      return c.text("Could not complete the install. Try again.", 400);
     }
 
     const rotating = rotatingTokenFrom(result, Date.now());

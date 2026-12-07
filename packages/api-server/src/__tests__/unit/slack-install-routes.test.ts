@@ -560,6 +560,47 @@ describe("slack install routes", () => {
   });
 
   /**
+   * TEST_SCENARIO: the handshake mints a token for a workspace outside the
+   * organization, and its workspace id is in no shape Slack mints. The grant is
+   * withdrawn once before the id is refused, so a token this platform will not
+   * record never stays alive at Slack.
+   */
+  it("withdraws an outside organization's grant before refusing its workspace", async () => {
+    const h = harness({ enterpriseId: "E-OURS" });
+    const revoked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async (url: string, init?: { headers?: Record<string, string> }) => {
+          if (url.includes("auth.revoke")) {
+            revoked.push(init?.headers?.authorization ?? "");
+            return new Response(JSON.stringify({ ok: true, revoked: true }));
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              access_token: "xoxb-outsider",
+              team: { id: MARKER, name: "Someone else" },
+              enterprise: { id: "E-THEIRS" },
+            }),
+          );
+        },
+      ),
+    );
+    const start = await h.routes.request("/api/slack/install/start");
+    const { url } = (await start.json()) as { url: string };
+    const state = new URL(url).searchParams.get("state")!;
+
+    const res = await h.routes.request(
+      `/api/slack/install/callback?code=abc&state=${state}`,
+    );
+
+    expect(res.status).toBe(403);
+    expect(revoked).toEqual(["Bearer xoxb-outsider"]);
+    expect(h.recorded).toEqual([]);
+  });
+
+  /**
    * TEST_SCENARIO: the consent screen comes back refused. The page says so in
    * this platform's words, so the value Slack wrote reaches nobody.
    */
