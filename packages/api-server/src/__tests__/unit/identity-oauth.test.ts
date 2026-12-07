@@ -71,4 +71,40 @@ describe("the Keycloak code exchange", () => {
       error: "token exchange failed: unreadable response",
     });
   });
+
+  // TEST_SCENARIO: the token is a readable JWT whose payload is null, which names no account at all.
+  it("refuses a payload that names no account", async () => {
+    tokenEndpointAnswering(JSON.stringify({ access_token: jwtOf(null) }));
+
+    expect(await exchangeCodeForTokens(config, "code", "verifier")).toEqual({
+      error: "token exchange failed: no account was named",
+    });
+  });
+
+  // TEST_SCENARIO: the payload is an object whose subject is not a string, so nothing can be keyed by it.
+  it("refuses a payload whose subject is not a string", async () => {
+    tokenEndpointAnswering(
+      JSON.stringify({
+        access_token: jwtOf({ sub: 42, preferred_username: "bob" }),
+      }),
+    );
+
+    expect(await exchangeCodeForTokens(config, "code", "verifier")).toEqual({
+      error: "token exchange failed: no account was named",
+    });
+  });
+
+  // TEST_SCENARIO: the request itself fails, so the exchange answers a value instead of throwing at the HTTP handler.
+  it("answers a refused transport with a fixed failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError(`fetch failed: ${MARKER}`);
+      }),
+    );
+
+    expect(await exchangeCodeForTokens(config, "code", "verifier")).toEqual({
+      error: "token exchange failed: Keycloak could not be reached",
+    });
+  });
 });
