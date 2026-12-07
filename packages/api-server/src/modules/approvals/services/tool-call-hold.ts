@@ -45,12 +45,14 @@ export interface ToolCallHoldInput {
   path: string;
   toolCall: HeldToolCall;
   signal: AbortSignal | undefined;
+  stillHeld?: () => Promise<boolean>;
 }
 
 export type ToolCallHoldOutcome =
   | { readonly kind: "allow" }
   | { readonly kind: "refuse"; readonly response: ToolAccessRefusal }
-  | { readonly kind: "abandoned" };
+  | { readonly kind: "abandoned" }
+  | { readonly kind: "unheld" };
 
 export interface ToolCallHold {
   hold(input: ToolCallHoldInput): Promise<ToolCallHoldOutcome>;
@@ -110,7 +112,7 @@ async function targetLabelOf(
   }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the hold of one `tools/call` of an MCP Connection in needs approval, as a tool-call approval. The same call sent again while one waits (same Connection, tool and arguments, told by the payload's key) joins that approval and waits only until its hold window ends; any other call, or one sent after that window, files its own. The shared hold decision refuses the call at once where nobody can answer it (a channel turn nobody attends, or a Slack turn whose person chose not to wait) and the approval stays for the owner; a held call that joins it makes it wait again. Otherwise the in-session prompt goes to attached clients and the request waits up to the approval's expiry, which a request of an addressed Slack turn that joins it moves to a full hold window: approve once sends it, and deny once or the end of the window answers it with a JSON-RPC error. A sub-agent with network access of its own cannot ask the owner, so its call is refused without an approval. An approve once outlives the client's own tool timeout for a hold window after it was given: a client that gives up closes its request, which stops the wait and leaves the approval pending, and the same call sent again after approve once is made, once. Each approve once makes exactly one call: the request that makes it uses the approval up first, so a held request that a retry beat to it is refused. A new approval also gets a name for the call's target when the Template can look one up within two seconds; a lookup that fails or is slow files the approval without one, and a call that joins reuses the approval as it is. The security log names the Connection and the tool, never the arguments or the target's name.
+// UNIT_BOUNDARY_DESCRIPTION: the hold of one `tools/call` of an MCP Connection in needs approval, as a tool-call approval. The same call sent again while one waits (same Connection, tool and arguments, told by the payload's key) joins that approval and waits only until its hold window ends; any other call, or one sent after that window, files its own. The shared hold decision refuses the call at once where nobody can answer it (a channel turn nobody attends, or a Slack turn whose person chose not to wait) and the approval stays for the owner; a held call that joins it makes it wait again. Otherwise the in-session prompt goes to attached clients and the request waits up to the approval's expiry, which a request of an addressed Slack turn that joins it moves to a full hold window: approve once sends it, and deny once or the end of the window answers it with a JSON-RPC error. A sub-agent with network access of its own cannot ask the owner, so its call is refused without an approval. An approve once releases only a request whose Connection grants are still held: `stillHeld` reads them after the wait and before the answer is used up, so a waiter that lost a grant leaves the answer to one that kept it, and the gate reads them again after the claim. An approve once outlives the client's own tool timeout for a hold window after it was given: a client that gives up closes its request, which stops the wait and leaves the approval pending, and the same call sent again after approve once is made, once. Each approve once makes exactly one call: the request that makes it uses the approval up first, so a held request that a retry beat to it is refused. A new approval also gets a name for the call's target when the Template can look one up within two seconds; a lookup that fails or is slow files the approval without one, and a call that joins reuses the approval as it is. The security log names the Connection and the tool, never the arguments or the target's name.
 export function createToolCallHold(deps: {
   repo: Pick<
     ApprovalsRepository,
@@ -132,7 +134,7 @@ export function createToolCallHold(deps: {
   allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
 }): ToolCallHold {
   return {
-    async hold({ identity, via, method, path, toolCall, signal }) {
+    async hold({ identity, via, method, path, toolCall, signal, stillHeld }) {
       const { connection, tool } = toolCall;
       const log = (
         level: "info" | "warn",
@@ -355,6 +357,14 @@ export function createToolCallHold(deps: {
         });
       }
       const expired = settled.reason === "hold-expired";
+      if (settled.verdict === "allow" && stillHeld && !(await stillHeld())) {
+        log("warn", "egress.decision", {
+          decision: "deny",
+          reason: "connection-unheld",
+          correlationId: pendingId,
+        });
+        return { kind: "unheld" };
+      }
       const usedUp =
         settled.verdict === "allow" &&
         (await deps.repo.consumeAllowOnce({ id: pendingId })) === null;

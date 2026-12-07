@@ -96,7 +96,7 @@ function world(options: WorldOptions = {}) {
   };
   const gate = createExtAuthzGate({
     toolAccess: {
-      check: async () => ({ kind: "pass" as const }),
+      check: async () => ({ kind: "pass" as const, connectionIds: [] }),
       stillHeld: async ({ connectionIds }) => {
         if (unheldRead) {
           unheldRead = false;

@@ -208,12 +208,17 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           response: unheldConnectionRefusal({ host }),
         };
       };
+      const released = new Set<string>();
       const unheldAfterWait = async (verdict: ExtAuthzDecision) =>
         verdict === "allow" &&
-        connectionId != null &&
         !(await deps.toolAccess.stillHeld({
           agentId,
-          connectionIds: [connectionId],
+          connectionIds: [
+            ...new Set([
+              ...(connectionId != null ? [connectionId] : []),
+              ...released,
+            ]),
+          ],
         }));
       const dotSegmentDeny = (): ExtAuthzDecision => {
         securityLog("warn", "egress.decision", {
@@ -271,7 +276,6 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         }
       }
 
-      const released = new Set<string>();
       if (modelCall && deps.webSearch) {
         const searched = await deps.webSearch.check({
           agentId,
@@ -320,6 +324,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           basis: "tool-access",
           response: tools.response,
         };
+      if (tools.kind === "pass")
+        for (const id of tools.connectionIds) released.add(id);
       let toolCallApproved = false;
       if (tools.kind === "hold") {
         if (hasDotSegment(path)) return dotSegmentDeny();
@@ -330,11 +336,22 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           path,
           toolCall: tools.toolCall,
           signal,
+          stillHeld: () =>
+            deps.toolAccess.stillHeld({
+              agentId,
+              connectionIds: [
+                ...new Set([
+                  tools.toolCall.connection.connectionId,
+                  ...(connectionId != null ? [connectionId] : []),
+                ]),
+              ],
+            }),
         });
         if (held.kind !== "allow")
           return match(held)
             .returnType<ExtAuthzDecision>()
             .with({ kind: "abandoned" }, () => "deny")
+            .with({ kind: "unheld" }, () => unheldConnection())
             .with({ kind: "refuse" }, ({ response }) => ({
               verdict: "refuse",
               basis: "tool-access",
