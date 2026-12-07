@@ -20,6 +20,7 @@ A generation is a string key an image declares in its env and compares whole, ne
 An image built from the default one elsewhere inherits the default's key unless it declares its own, and so keeps a root the default image wrote.
 An image's build changes its key only on a change that breaks an older root; an image declaring none is its own generation.
 The runner names it in the share at every start, and any other key, an extending image's included, or none named, boots onto an empty upper: what must outlast that belongs under `HOME`.
+The disk records the generation its root holds, and a boot that cannot read that record or the runner's stops with the reason on the machine's console and leaves the kept root as it is.
 **Nothing the platform writes at boot lands in the kept root.** A file a boot rewrote there would hide every later image's copy of it, so the boot builds the CA bundle under `/run`, a fresh tmpfs on every boot.
 The entry that maps `agent` to uid 0 for SSH logins is in a layer platform-init builds in memory at every boot, between the image and the upper: the image's `/etc/passwd` with that entry at its end, or with its own `agent` entry rewritten to uid and gid 0 and the agent's home, keeping its shell, so sshd finds the session environment the runtime writes there.
 It is an ordinary file of the root, so `useradd` replaces it as on any root, and only then does the upper hold a copy, as with any file the agent writes.

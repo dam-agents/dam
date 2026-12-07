@@ -2643,6 +2643,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       deps.log?.(`dropping non-JSON client message: ${data}`);
       return;
     }
+    if (!engagedSessions.has(channel)) {
+      deps.log?.(
+        "dropping a client frame that came after the runtime let its connection go",
+      );
+      return;
+    }
 
     if (isResponse(frame)) {
       const answered = pendingRequests.answer(withoutAnsweredBy(frame));

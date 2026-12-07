@@ -1,6 +1,6 @@
 # Agent processes
 
-Last verified: 2026-11-12
+Last verified: 2026-12-05
 
 ## Overview
 
@@ -25,6 +25,7 @@ Only a task that is [kept](#keeping-work) makes the runtime busy — every task 
 An unkept task runs on with its session open and dies at hibernation, and the status surface lists only the kept ones.
 
 **Restarts wait for kept tasks.** A new connection or a config change reaches the harness only when it respawns, and the recycle closes every session, killing every Harness Task with it.
+A message still in flight on a connection the recycle closed is dropped, so it cannot keep the runtime busy.
 Such a recycle waits for an idle runtime; one that may be forced (a config change, or a change to which variables are set) is forced after a grace period only while no kept Harness Task runs: while one does, the change waits as long as the task does.
 It runs the moment the runtime goes idle, whichever turn, session setting change, or agent-initiated request settles last, not when the grace period ends.
 An idle runtime still waits for the calls a client sent that the harness has not answered, such as ACP `initialize` or a control call, because the recycle fails them; it waits up to 10 seconds, then recycles and answers each with the recycle's reason.
