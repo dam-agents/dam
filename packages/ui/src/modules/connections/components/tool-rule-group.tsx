@@ -10,7 +10,11 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { DisclosureToggle } from "@/components/ui/disclosure";
 
-import type { ShownCompanyRule } from "../../company-policy/components/company-rule-note.js";
+import { getUser } from "../../../auth.js";
+import type {
+  RuleSource,
+  ShownCompanyRule,
+} from "../../company-policy/components/company-rule-note.js";
 import { ToolRuleControl } from "../forms/tool-rule-control.js";
 import {
   exceptionsOf,
@@ -86,6 +90,28 @@ function companyOf(
         (rule.operation === null || rule.operation === operation),
     ),
   ];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what decides one row's mode, for the "In effect" line of its company tooltip: its own rule's origin (the description, with its words, or the setting of whoever set it, the viewer's for a rule the draft changed), or, without a rule of its own, `follows`: its group's Default, or its tool's rule for an operation. */
+function ruleSourceOf(
+  origins: ToolOrigins | undefined,
+  draft: GrantToolAccess,
+  scope: ToolAnswerRule,
+  own: boolean,
+  follows: RuleSource,
+): RuleSource {
+  if (!own) return follows;
+  const origin = origins
+    ? shownOriginOf(origins.origins, origins.saved, draft, scope)
+    : null;
+  if (origin?.origin === "description")
+    return { kind: "description", reason: origin.reason ?? null };
+  if (!origin || origin.setBy === getUser()?.profile.sub)
+    return { kind: "setting", by: "you" };
+  return {
+    kind: "setting",
+    by: origin.setByEmail ?? "someone who uses this Agent",
+  };
 }
 
 function markNode(
@@ -178,7 +204,9 @@ export function ToolRuleGroup({
     ).length,
     groupTools.length,
   );
-  const defaultLabel = `Default for ${title.charAt(0).toLowerCase()}${title.slice(1)}`;
+  const groupName = `${title.charAt(0).toLowerCase()}${title.slice(1)}`;
+  const defaultLabel = `Default for ${groupName}`;
+  const followsGroup: RuleSource = { kind: "default", group: groupName };
   const groupMark = markNode(
     origins,
     access,
@@ -297,6 +325,26 @@ export function ToolRuleGroup({
                 )
               }
               company={companyOf(company, agentWide, name, null)}
+              source={ruleSourceOf(
+                origins,
+                access,
+                { tool: name },
+                overrideOf(access, name) !== undefined,
+                followsGroup,
+              )}
+              operationSource={(operation) =>
+                ruleSourceOf(
+                  origins,
+                  access,
+                  { tool: name, operation },
+                  operationsOf(access, name, tools, operations).find(
+                    (o) => o.name === operation,
+                  )?.exception ?? false,
+                  overrideOf(access, name) !== undefined
+                    ? { kind: "tool", tool: name }
+                    : followsGroup,
+                )
+              }
               operationCompany={(operation) =>
                 companyOf(company, agentWide, name, operation)
               }
