@@ -740,9 +740,9 @@ async fn a_credit_past_its_window_is_dropped_rather_than_spent() {
     let _ = vmm.wait();
 }
 
-// TEST_SCENARIO: a tick reads a growing VMM's death before the grow itself does — the sweep or the boot's monitor left the signal where both read — and the grow then reads that death as its failure. The death must still be named, so the round leaves an acting machine's death to its action rather than reading it first, and the grow still finds the signal its error carries.
+// TEST_SCENARIO: a tick's round runs before the grow reads the death of the VMM it is growing, on a machine whose start is still in flight, and the signal that death left is already where both read it. The round must leave that death to the machine's own action, so it collects nothing for it, and the grow in flight then reads it and carries it in the start's error.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_death_a_tick_read_first_is_still_named_by_the_grow_that_reads_it() {
+async fn a_tick_that_ran_first_leaves_the_death_to_the_grow_in_flight() {
     let h = Harness::with("grow-kill-collected", |c| c.boot_mib = 1024);
     *locked(&h.fake.fail_grow_once) = Some("the VMM did not add the RAM".into());
     let mut vmm = stand_in_vmm();

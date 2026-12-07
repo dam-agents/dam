@@ -2868,7 +2868,7 @@ const COPYING_DISK: &str =
 // UNIT_BOUNDARY_DESCRIPTION: the VM runtime that could not grow the machine, kept beside its spec. While it names this runner's runtime, the machine boots whole: a guest that cannot grow would otherwise pay a small boot and a failed grow on every start. A runner release with another runtime tries the grow again. It goes with the machine on delete.
 pub const BOOT_WHOLE_FILE: &str = "boot-whole";
 
-// UNIT_BOUNDARY_DESCRIPTION: boots a machine with `boot` MiB of guest RAM and then grows it to its `size`, and answers whether the grow failed. A guest's kernel writes a page descriptor for every page of its RAM before it runs anything, and under nested virtualization that costs 65 to 85 ms per GiB, so a 12 GiB machine booted whole spends most of a second on RAM it does not need yet. The grow runs as soon as the start returns, while the workload is starting, and readiness does not wait for it: the prober reports the guest ready when it answers. A machine that cannot grow and whose guest has not answered yet is booted again at its full size. A guest that already answered is left running at its boot size, because the agent reads ready by then, and a reboot would drop a prompt sent to it; its next start boots it whole. A grow whose VMM a signal took is handed back as the start's failure instead: the kill is the RAM the grow asked for taken from the machine, one kill says nothing about whether the machine can grow, and booting it again whole would ask for that RAM straight away.
+// UNIT_BOUNDARY_DESCRIPTION: boots a machine with `boot` MiB of guest RAM and then grows it to its `size`, and answers whether the grow failed. A guest's kernel writes a page descriptor for every page of its RAM before it runs anything, and under nested virtualization that costs 65 to 85 ms per GiB, so a 12 GiB machine booted whole spends most of a second on RAM it does not need yet. The grow runs as soon as the start returns, while the workload is starting, and readiness does not wait for it: the prober reports the guest ready when it answers. A machine that cannot grow and whose guest has not answered yet is booted again at its full size. A guest that already answered is left running at its boot size, because the agent reads ready by then, and a reboot would drop a prompt sent to it; its next start boots it whole. A grow whose VMM a signal took is handed back as the start's failure instead, carrying the pid and signal that were read: one kill says nothing about whether the machine can grow, so the machine is neither booted again whole nor recorded as one that cannot grow, and its next start boots it small and grows it again.
 fn boot_and_grow(
     runtime: &dyn Runtime,
     id: &str,
@@ -2884,7 +2884,7 @@ fn boot_and_grow(
     let Err(e) = runtime.grow(id, size) else {
         return Ok(false);
     };
-    // UNIT_BOUNDARY_DESCRIPTION: the RAM a grow asks for is the memory that most often kills the machine asking, and one read is all there is of that death: the error below ends the start and the machine stops naming the pid, and a status nothing kept is gone.
+    // UNIT_BOUNDARY_DESCRIPTION: one read is all there is of the death a grow may have ended in, whether the kernel took the machine for memory or its seccomp filter killed it: it is read by the pid the machine still names, and the error below is where that pid and signal are carried, since nothing else reads them for an action in flight.
     let killed = runtime.vmm_pid(id).and_then(|pid| {
         let signal = match ended(pid) {
             Ended::Signalled(signal) => Some(signal),
@@ -2903,11 +2903,11 @@ fn boot_and_grow(
         runtime.start(id, size, size)?;
         return Ok(true);
     };
-    // UNIT_BOUNDARY_DESCRIPTION: the grow's own death, claimed the moment it is read: the error that carries it is reported only once the start's call returns, and the tick samples and expires the count the death belongs to in the meantime, so a hold made later would have nothing left to be assigned from.
+    // UNIT_BOUNDARY_DESCRIPTION: a grow that ended in a SIGKILL made a counted kill, claimed the moment it is read: the error carrying it is reported only once the start's call returns, and the tick samples and expires that count in the meantime, so a hold made later would have nothing left to be assigned from.
     if signal == libc::SIGKILL {
         claim();
     }
-    tracing::warn!(machine = id, error = %format!("{e:#}"), pid, signal, boot_mib = boot, memory_mib = size, "the machine's VMM was killed while it grew; it is not booted again whole, and its next start grows it again");
+    tracing::warn!(machine = id, error = %format!("{e:#}"), pid, signal, boot_mib = boot, memory_mib = size, "a signal killed the machine's VMM while it grew; it is not booted again whole, and its next start grows it again");
     Err(e.context(crate::runtime::VmmKilled { pid, signal }))
 }
 
