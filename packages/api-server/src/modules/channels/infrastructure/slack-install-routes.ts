@@ -12,6 +12,15 @@ import {
 
 const EXCHANGE_TIMEOUT_MS = 10_000;
 
+const SLACK_TEAM_ID = /^T[A-Z0-9]+$/;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the workspace id is the key every later Slack read
+ * goes by, so it is taken only in the shape Slack mints. Anything else the
+ * handshake names is not a workspace this platform can record. */
+function slackTeamIdOf(value: unknown): string | null {
+  return typeof value === "string" && SLACK_TEAM_ID.test(value) ? value : null;
+}
+
 export const SLACK_INSTALL_BOT_SCOPES = [
   "commands",
   "chat:write",
@@ -177,7 +186,7 @@ export function createSlackInstallRoutes(deps: SlackInstallRoutesDeps) {
     }
 
     const result = await exchangeInstallCode(deps.oauth, code);
-    const teamId = result.team?.id;
+    const teamId = slackTeamIdOf(result.team?.id);
     if (!result.ok || !result.access_token || !teamId) {
       securityLog("error", "slack.install.failed", {
         category: "credential",
@@ -201,7 +210,6 @@ export function createSlackInstallRoutes(deps: SlackInstallRoutesDeps) {
         decision: "deny",
         reason: "outside-organization",
         detail: {
-          teamId,
           grantWithdrawn: revokeError === null,
           ...(revokeError ? { revokeError } : {}),
         },
