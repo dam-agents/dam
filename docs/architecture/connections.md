@@ -5,7 +5,6 @@ Last verified: 2026-12-07
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
 The grant produces **Contributions**, which the platform delivers to the agent's gateway and machine.
-The credential stays on the gateway, so the agent holds only a placeholder.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/connections-rails.dark.svg">
@@ -138,7 +137,7 @@ A custom MCP server with no auth has no Secret, so every tool is allowed.
 - A new grant never starts looser than its Connection's tool mode.
 - Only the Connection's owner sets a grant's tool access, and every change is written to the security log.
 - The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
-- Approve once sends exactly one call.
+- Approve once sends at most one call, and only while the Agent still holds the Connection.
 - Setup and tool-listing requests refuse redirects.
 - Connection setup reaches private or cluster addresses, including private S3 and GitHub Enterprise hosts, only when `connections.outbound.allowPrivateTargets` is on.
   Catalog refreshes, price refreshes, and balance reads for existing Connections follow the same switch.
