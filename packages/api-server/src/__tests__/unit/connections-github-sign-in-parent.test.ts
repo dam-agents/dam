@@ -27,6 +27,7 @@ import {
   type OAuthFlowPendingCtx,
   type OAuthFlowService,
 } from "../../modules/connections/services/oauth-flow.js";
+import type { XactLock } from "../../core/xact-lock.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import type { RuntimeMutator } from "../../modules/runtime-delivery/index.js";
@@ -338,7 +339,10 @@ const unusedOAuthFlow: OAuthFlowService = {
 
 function makeService(
   initial: Connection[] = [signIn()],
-  opts: { grantSetFails?: (connectionIds: readonly string[]) => boolean } = {},
+  opts: {
+    grantSetFails?: (connectionIds: readonly string[]) => boolean;
+    lock?: XactLock;
+  } = {},
 ) {
   const { repo, rows, grants, own } = makeRepo(initial, opts);
   const secrets = makeSecretStore();
@@ -383,7 +387,8 @@ function makeService(
     providerKeyProbe: { probe: async () => ({ ok: true }) },
     oauthCallbackUrl: "https://cb.example/oauth/callback",
     brandName: "Test",
-    connectionLock: <T>(_key: string, fn: () => Promise<T>): Promise<T> => fn(),
+    connectionLock:
+      opts.lock ?? (<T>(_key: string, fn: () => Promise<T>) => fn()),
     resolveKbShare: async () => null,
   });
   return { svc, repo, rows, grants, own, fannedOut, ...secrets, github };
@@ -518,6 +523,39 @@ describe("GitHub sign-in — given to an agent", () => {
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(derivedOf(t.rows)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: another writer creates and grants a sign-in after the set prepared its keys and before it takes the lock, and the set asks for a narrower scope on it. The set has no token for that scope, so it refuses and writes nothing rather than report a success that left the broader grant in place.
+  it("refuses a scope whose key the write did not prepare", async () => {
+    let grantOnLock: (() => void) | null = null;
+    const lock: XactLock = async (key, fn) => {
+      if (grantOnLock && key.startsWith("agent:connections:")) {
+        const write = grantOnLock;
+        grantOnLock = null;
+        write();
+      }
+      return fn();
+    };
+    const t = makeService([signIn()], { lock });
+    t.stored.set("secret-signin-2", {
+      access_token: "ghu_user",
+      refresh_token: "ghr_2",
+    });
+    await t.svc.setAgentConnections("agent-a", ["conn-signin"]);
+
+    const made = secondSignIn();
+    grantOnLock = () => {
+      t.rows.set(made.id, made);
+      t.grants.add("conn-signin-2|agent-a");
+    };
+    await expect(
+      t.svc.setAgentConnections("agent-a", ["conn-signin", "conn-signin-2"], {
+        scopes: new Map<string, GrantScope>([["conn-signin-2", SCOPE]]),
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    expect(t.own.has("conn-signin-2|agent-a")).toBe(false);
+    expect(t.grants.has("conn-signin-2|agent-a")).toBe(true);
   });
 
   // TEST_SCENARIO: the set's write fails, so none of its rows landed. The rollback must write nothing back: the grant keeps the scope it had and no scope write runs.

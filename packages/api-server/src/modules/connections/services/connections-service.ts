@@ -1709,6 +1709,13 @@ export function createConnectionsService(deps: {
         };
         if (toGrant.some((id) => !issued.has(id) && needsKey(id)))
           throw staleSet();
+        const rescope = current.some((held) => {
+          const scope = opts.scopes?.get(held.connectionId);
+          if (!scope || !desiredIds.has(held.connectionId)) return false;
+          if (sameScope(scope, held.scope)) return false;
+          return !issued.has(held.connectionId);
+        });
+        if (rescope) throw staleSet();
         const toRevoke = current
           .map((c) => c.connectionId)
           .filter((id) => !desiredIds.has(id));
