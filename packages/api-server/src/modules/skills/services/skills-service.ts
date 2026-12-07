@@ -63,6 +63,7 @@ import {
 import type { RuntimeMutator } from "../../runtime-delivery/index.js";
 import type { UnitOfWork } from "../../../core/unit-of-work.js";
 import {
+  PublicArchiveLinkError,
   PublicArchiveNotFoundError,
   PublicArchiveTooLargeError,
   SkillSourcePathError,
@@ -437,6 +438,8 @@ async function runScanForSource(
       );
       return { skills, scannedAt, viaPod: false, visibility: "public" };
     } catch (err) {
+      if (err instanceof PublicArchiveLinkError)
+        throw scanFailureError("source_has_links");
       if (err instanceof PublicArchiveTooLargeError)
         throw scanFailureError("source_too_large");
       if (!(err instanceof PublicArchiveNotFoundError)) throw err;
