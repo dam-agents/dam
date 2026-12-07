@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: the Agent's description in its Tool access dialog: once, at the top, read-only, in a region titled "This agent's description", cut short with "Show more" when long. No row and no group repeats the description's words or says who set its rule; a tool or an operation with its own rule keeps its exception badge and Reset. An Agent with no description shows no such block.
+// TEST_OVERVIEW: the Agent's description in its Tool access dialog: once, at the top, read-only, in a region titled "This agent's description", cut short with "Show more" when long. No row and no group repeats the description's words or says who set its rule; a tool or an operation with its own rule has its own mode selected, not Default. An Agent with no description shows no such block.
 import type { ConnectionView, GrantToolAccess } from "api-server-api";
 import { shippedToolOperationsWith } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
@@ -145,17 +145,18 @@ describe("the Agent's description in the Tool access dialog", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
-  // TEST_SCENARIO: no row or group says where its rule came from; the tools and the operation with their own rule keep their exception badge and Reset.
+  // TEST_SCENARIO: no row or group says where its rule came from; the tools and the operation with their own rule have no "exception" badge and their own mode selected, not Default.
   it("keeps the rows free of origins", () => {
     open(SHORT_TEXT);
     act(() => byTestId("tool-group-read-toggle")!.click());
     expect(document.body.textContent).not.toContain("From the description");
     expect(document.body.textContent).not.toContain("Set by");
+    expect(document.body.textContent).not.toContain("exception");
     for (const id of [
-      "tool-rule-add_issue_comment-reset",
-      "tool-operation-issue_write-close-reset",
+      "tool-rule-add_issue_comment-rule-default",
+      "tool-operation-issue_write-close-rule-default",
     ])
-      expect(byTestId(id)).not.toBeNull();
+      expect(byTestId(id)!.getAttribute("aria-checked")).toBe("false");
   });
 
   // TEST_SCENARIO: an Agent with no description, or only spaces, shows no description block.

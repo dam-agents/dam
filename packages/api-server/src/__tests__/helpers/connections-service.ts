@@ -16,8 +16,8 @@ import {
   accessOfRows,
   answerRuleOf,
   descriptionRewriteOf,
-  effectiveModeOf,
-  rewriteOfRows,
+  type DescribedRule,
+  personSaveOf,
   rowsOfAccess,
   scopeOfAnswerRule,
   type ToolRuleOrigin,
@@ -121,6 +121,7 @@ export interface ConnectionsStore {
 interface StoredOrigin {
   readonly origin: ToolRuleOrigin;
   readonly reason: string | null;
+  readonly described?: DescribedRule | null;
   readonly updatedBy: string;
   readonly updatedAt: Date;
 }
@@ -243,6 +244,8 @@ export function serviceHarness(opts: {
         id: scopeKeyOf(row),
         origin: origin?.origin ?? ("user" as const),
         reason: origin?.reason ?? null,
+        describedMode: origin?.described?.mode ?? null,
+        describedReason: origin?.described?.reason ?? null,
         updatedBy: origin?.updatedBy ?? "owner",
         updatedAt: origin?.updatedAt ?? new Date(0),
       };
@@ -384,12 +387,10 @@ export function serviceHarness(opts: {
         const key = grantKey(c, a);
         if (!grants.has(key)) return false;
         const stored = storedRowsOf(key);
-        const { deleted, inserted } = rewriteOfRows(
+        const { deleted, inserted } = personSaveOf(
           stored,
-          rowsOfAccess(toolAccess),
-          (row) =>
-            row.origin === "description" &&
-            effectiveModeOf(toolAccess, readTools, row) === row.mode,
+          toolAccess,
+          readTools,
         );
         const gone = new Set(deleted.map((row) => row.id));
         dropAnswersOf(key, gone);
@@ -398,16 +399,20 @@ export function serviceHarness(opts: {
         for (const id of gone) origins.delete(id);
         for (const row of inserted)
           origins.set(scopeKeyOf(row), {
-            origin: "user",
-            reason: null,
+            origin: row.origin,
+            reason: row.reason,
+            described: row.described,
             updatedBy: actor,
             updatedAt: new Date(),
           });
         grantOrigins.set(key, origins);
-        const stayed = kept.some(
-          (row) =>
-            !rowsOfAccess(toolAccess).some((w) => scopeKeyOf(w) === row.id),
-        );
+        const named = (row: Parameters<typeof scopeKeyOf>[0]) =>
+          rowsOfAccess(toolAccess).some(
+            (w) => scopeKeyOf(w) === scopeKeyOf(row),
+          );
+        const stayed =
+          kept.some((row) => !named(row)) ||
+          inserted.some((row) => !named(row));
         grantAccess.set(
           key,
           stayed ? accessOfRows([...kept, ...inserted]) : toolAccess,
@@ -431,6 +436,14 @@ export function serviceHarness(opts: {
         dropAnswersOf(key, gone);
         for (const id of gone) origins.delete(id);
         const now = new Date();
+        for (const { row, described } of rewrite.noted)
+          origins.set(row.id, {
+            origin: row.origin,
+            reason: row.reason,
+            described,
+            updatedBy: row.updatedBy,
+            updatedAt: row.updatedAt,
+          });
         for (const { row, reason } of rewrite.reworded)
           origins.set(row.id, {
             origin: "description",
@@ -472,6 +485,9 @@ export function serviceHarness(opts: {
               mode: row.mode,
               origin: row.origin,
               reason: row.reason,
+              described: row.describedMode
+                ? { mode: row.describedMode, reason: row.describedReason ?? "" }
+                : null,
               updatedBy: row.updatedBy,
               updatedAt: row.updatedAt,
             })),

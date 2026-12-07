@@ -46,6 +46,11 @@ const RULE_OF_MODE: Readonly<Record<ToolRuleMode, ToolRule>> = {
   block: "block",
 };
 
+/* UNIT_BOUNDARY_DESCRIPTION: the rule of a tool access that a stored mode is: ask always is Ask, ask once is Ask once. */
+export function ruleOfMode(mode: ToolRuleMode): ToolRule {
+  return RULE_OF_MODE[mode];
+}
+
 const BLOCK_ALL: GrantToolAccess = {
   read: "block",
   write: "block",
@@ -169,6 +174,95 @@ export function rewriteOfRows<R extends ToolRuleRow & { readonly id: string }>(
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the rule an Agent's description gives one scope, its mode and its words, as a person's rule of that scope keeps it. */
+export interface DescribedRule {
+  readonly mode: ToolRuleMode;
+  readonly reason: string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a row a person's save writes, with where it comes from: the person's own rule, which keeps the description's rule of its scope when there is one, or the description's rule itself, restored. */
+export type SavedToolRuleRow = ToolRuleRow &
+  (
+    | {
+        readonly origin: "user";
+        readonly reason: null;
+        readonly described: DescribedRule | null;
+      }
+    | {
+        readonly origin: "description";
+        readonly reason: string;
+        readonly described: null;
+      }
+  );
+
+/* UNIT_BOUNDARY_DESCRIPTION: how a person's save of a tool access rewrites one grant's stored rows, as `rewriteOfRows` does, keeping the description's rule of each scope. A rule from the description the save keeps, or leaves out where it still decides the same, stays the description's. A new rule of a scope the description has a rule for keeps that rule beside it; one that gives the scope the description's mode again restores the description's rule, with its words, also where the save leaves the scope out because it equals its group's or its tool's rule. Every other new rule is the person's. */
+export function personSaveOf<
+  R extends ToolRuleRow & {
+    readonly id: string;
+    readonly origin: ToolRuleOrigin;
+    readonly reason: string | null;
+    readonly describedMode?: ToolRuleMode | null;
+    readonly describedReason?: string | null;
+  },
+>(
+  stored: readonly R[],
+  access: GrantToolAccess,
+  readTools: readonly string[],
+): {
+  readonly deleted: readonly R[];
+  readonly inserted: readonly SavedToolRuleRow[];
+} {
+  const describedOf = (row: R): DescribedRule | null =>
+    row.origin === "description"
+      ? { mode: row.mode, reason: row.reason ?? "" }
+      : row.describedMode
+        ? { mode: row.describedMode, reason: row.describedReason ?? "" }
+        : null;
+  const { deleted, inserted } = rewriteOfRows(
+    stored,
+    rowsOfAccess(access),
+    (row) =>
+      row.origin === "description" &&
+      effectiveModeOf(access, readTools, row) === row.mode,
+  );
+  const storedOf = (row: ToolRuleRow) =>
+    stored.find((old) => sameScope(old, row));
+  const saved = inserted.map((row): SavedToolRuleRow => {
+    const old = storedOf(row);
+    const described = old ? describedOf(old) : null;
+    return described && described.mode === row.mode
+      ? {
+          ...row,
+          origin: "description",
+          reason: described.reason,
+          described: null,
+        }
+      : { ...row, origin: "user", reason: null, described };
+  });
+  const restored = deleted.flatMap((old): SavedToolRuleRow[] => {
+    const described = describedOf(old);
+    if (
+      !described ||
+      old.tool === null ||
+      inserted.some((row) => sameScope(old, row)) ||
+      effectiveModeOf(access, readTools, old) !== described.mode
+    )
+      return [];
+    return [
+      {
+        toolGroup: null,
+        tool: old.tool,
+        operation: old.operation,
+        mode: described.mode,
+        origin: "description",
+        reason: described.reason,
+        described: null,
+      },
+    ];
+  });
+  return { deleted, inserted: [...saved, ...restored] };
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: the mode a tool access gives the scope of one row of one tool or one operation, read from the access as the policy reads it: an operation follows its own rule, else its tool's; a tool its own rule, else its group's. Null for a group row, which an access always names. */
 export function effectiveModeOf(
   access: GrantToolAccess,
@@ -196,18 +290,24 @@ export interface DescriptionGroups {
   readonly starting: { readonly read: ToolRule; readonly write: ToolRule };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. Beside the description's rules of tools and operations, both group rules, the read tools and every other tool, come from the description as `groups` gives them, so a tool the description does not name asks once, or is blocked where the Connection blocks it. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins; the one exception is a person's group rule that still equals the grant's starting access, which the description replaces. Only skipped rules of a tool or an operation are listed. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
+/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. Beside the description's rules of tools and operations, both group rules, the read tools and every other tool, come from the description as `groups` gives them, so a tool the description does not name asks once, or is blocked where the Connection blocks it. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins; the one exception is a person's group rule that still equals the grant's starting access, which the description replaces. Only skipped rules of a tool or an operation are listed, and each such person's rule notes the description's rule of its scope (`noted`), or forgets it where the description no longer names one, so the owner can reset to it. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
 export function descriptionRewriteOf<
   R extends ToolRuleRow & {
     readonly id: string;
     readonly origin: ToolRuleOrigin;
     readonly reason: string | null;
+    readonly describedMode?: ToolRuleMode | null;
+    readonly describedReason?: string | null;
   },
 >(
   stored: readonly R[],
   rules: readonly DescriptionToolRule[],
   defaults: DescriptionGroups,
 ): {
+  readonly noted: readonly {
+    readonly row: R;
+    readonly described: DescribedRule | null;
+  }[];
   readonly deleted: readonly R[];
   readonly reworded: readonly { readonly row: R; readonly reason: string }[];
   readonly unchanged: number;
@@ -268,7 +368,21 @@ export function descriptionRewriteOf<
     if (old.reason === row.reason) unchanged += 1;
     else reworded.push({ row: old, reason: row.reason });
   }
+  const noted = stored.flatMap((old) => {
+    if (takes(old) || old.tool === null) return [];
+    const rule = scoped.find((row) => sameScope(old, row));
+    const next: DescribedRule | null = rule
+      ? { mode: rule.mode, reason: rule.reason }
+      : null;
+    const before = old.describedMode
+      ? { mode: old.describedMode, reason: old.describedReason ?? "" }
+      : null;
+    return next?.mode === before?.mode && next?.reason === before?.reason
+      ? []
+      : [{ row: old, described: next }];
+  });
   return {
+    noted,
     deleted: described.filter((old) => !keptIds.has(old.id)),
     reworded,
     unchanged,

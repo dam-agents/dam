@@ -123,6 +123,7 @@ export function AgentAccessList({
           connection={connection}
           access={editing.toolAccess}
           answers={editing.toolAnswers}
+          origins={editing.toolOrigins}
           onClose={() => setEditing(null)}
         />
       )}

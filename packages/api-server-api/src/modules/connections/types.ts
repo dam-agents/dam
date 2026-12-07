@@ -161,11 +161,12 @@ export const grantToolAnswer = z.object({
 });
 export type GrantToolAnswer = z.infer<typeof grantToolAnswer>;
 
-// UNIT_BOUNDARY_DESCRIPTION: where one rule of a grant's tool access came from: `description`, filled in from the Agent's description, with the description's own words as `reason`; `user`, set by a person (their subject, and their email where the directory has one), or `migrated`, copied from the tool access of the release before. A rule someone changes becomes theirs; the description never overrides it.
+// UNIT_BOUNDARY_DESCRIPTION: where one rule of a grant's tool access came from: `description`, filled in from the Agent's description, with the description's own words as `reason`; `user`, set by a person (their subject, and their email where the directory has one), or `migrated`, copied from the tool access of the release before, with when it last changed (`setAt`). A rule someone changes becomes theirs; the description never overrides it. On a person's or a migrated rule, `described` is the rule the description gives the same scope, with its words, which the owner can reset to.
 export const grantToolOrigin = z.object({
   rule: toolAnswerRule,
   origin: z.enum(["description", "user", "migrated"]),
   reason: z.string().optional(),
+  described: z.object({ rule: toolRule, reason: z.string() }).optional(),
   setBy: z.string(),
   setByEmail: z.string().optional(),
   setAt: z.string(),

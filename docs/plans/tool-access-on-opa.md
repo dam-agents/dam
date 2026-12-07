@@ -138,7 +138,10 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
   The tool access screen keeps its text short.
   At the top it shows the Agent's description, read-only, for reference, and the company rules that cover the whole Agent, each with a lock, the roles it needs ("Company policy · only testers"), the policy's sentence and "can't be changed here".
   A group's control is its tools' default, captioned "Default", "for tools without their own rule, such as tools the server adds later", and the group counts how many of its tools have their own rule ("26 of 28 have their own rule").
-  No row repeats the description's words or says who set its rule.
+  No row repeats the description's words, and no row carries an "exception" badge.
+  Each tool and operation row has a fifth choice, "Default (<what it follows now>)", selected while the row has no rule of its own; choosing it removes the row's rule; the group's control keeps its four modes.
+  A rule a person set shows "Changed by you" (or their email) and when it last changed, a group's beside its Default; a rule from the description shows none.
+  Only a rule a person set, on a scope the description has a rule for, has "Reset to the description", which restores the description's rule; the description's rule of the scope is kept on the person's rule for it.
   A tool or an operation a company rule covers, unless that row is blocked anyway, shows only a lock beside its control, with no mode control of its own; its tooltip gives the rule and what is in effect ("In effect: a tester, allowed", "In effect: blocked").
   The owner's own rule stays beside it, named "Your rule for" the tool or operation, and stays editable.
 

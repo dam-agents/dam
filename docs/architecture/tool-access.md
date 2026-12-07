@@ -58,7 +58,11 @@ An Agent can have **Sentry** on, a switch in its General settings that an instal
 With it on, Sentry's onboarding watches the Agent and, whenever its description is set or changes, decides each tool and each operation of its MCP Connections from the description.
 It writes the result as tool rules whose origin is the description, one per tool or operation, each with the description's own words as its reason.
 The owner sees them in the same tool access dialog and can change any of them.
-The dialog shows the Agent's description once, at the top, read-only, under "This agent's description", for reference; no row repeats its words or says who set its rule.
+The dialog shows the Agent's description once, at the top, read-only, under "This agent's description", for reference; no row repeats its words.
+Each tool and operation row has a fifth choice beside the four modes, "Default", which names what the row follows now, such as "Default (Ask once)": the group's Default for a tool, the tool's rule for an operation.
+A row with no rule of its own has Default selected, such as a tool the server added after the rules were set; choosing it removes the row's own rule, and Save stores none.
+A group's control has only the four modes.
+A rule a person set shows "Changed by you", or the email of who changed it, and when it last changed, in the viewer's locale, such as "Changed by you · last changed Dec 7, 3:27 PM"; a group's shows beside its Default, and a rule from the description or copied from the release before shows none.
 
 The onboarding writes through an API of the api-server's own, `/internal/sentry`, served on a port the api-server's Service publishes and no ingress routes to, so it is reachable in the cluster only.
 Every request carries the install's service token as a bearer, or is refused.
@@ -75,6 +79,9 @@ So on an Agent with Sentry on, a tool the description does not name, a tool the 
 A group rule a person set, or one copied from the release before, wins and is never overwritten, unless it still equals the grant's starting access, the rules stored when the grant was made from the Connection's tool mode: that one the description replaces, also when its owner chose the same value on purpose.
 An unchanged group rule keeps its row and its remembered answer when the description is written again, like any other unchanged rule.
 A person's save of the tool access keeps the rules from the description it leaves as they were, also one the save drops because it equals its group's or its tool's rule; a rule the save changes becomes that person's.
+A person's rule of a tool or an operation keeps the rule the description gives the same scope, its mode and its words, beside it: the save that replaces a rule from the description keeps it, and a write from the description that skips the person's rule notes it there, or forgets it where the description no longer names one.
+Such a rule has "Reset to the description", which puts the description's mode back in the draft at once; a save that gives the scope the description's mode again, also by leaving it to follow a rule equal to it, restores the rule from the description, with its words.
+No other rule has a Reset: a rule from the description, a copied one, and a person's rule where the description names none go back to the default with the Default choice.
 
 ### At the gateway
 

@@ -531,3 +531,75 @@ describe("the group rules a write from the description sets", () => {
     ]);
   });
 });
+
+describe("the description's rule under a person's rule", () => {
+  const originOf = async (
+    w: Awaited<ReturnType<typeof world>>,
+    tool: string,
+    operation?: string,
+  ) =>
+    ((await w.grant()).toolOrigins ?? []).find(
+      (o) =>
+        "tool" in o.rule &&
+        o.rule.tool === tool &&
+        ("operation" in o.rule ? o.rule.operation : undefined) === operation,
+    );
+
+  // TEST_SCENARIO: the description blocks closing issues; the owner allows it. The owner's rule keeps the description's rule beside it, so the dialog can reset to it; saving Block again restores the description's rule, with its words.
+  it("keeps the description's rule, and restores it on the same mode", async () => {
+    const w = await world();
+    await w.put({ rules: DESCRIBED });
+    const access = (await w.grant()).toolAccess!;
+    const withClose = (close: "allow" | "block"): GrantToolAccess => ({
+      ...access,
+      operations: { issue_write: { label: "allow", close } },
+    });
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: withClose("allow"),
+    });
+    expect(await originOf(w, "issue_write", "close")).toMatchObject({
+      origin: "user",
+      setBy: "owner",
+      setAt: expect.any(String),
+      described: { rule: "block", reason: "Never closes issues." },
+    });
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: withClose("block"),
+    });
+    const restored = await originOf(w, "issue_write", "close");
+    expect(restored).toMatchObject({
+      origin: "description",
+      reason: "Never closes issues.",
+    });
+    expect(restored).not.toHaveProperty("described");
+  });
+
+  // TEST_SCENARIO: the owner set add_issue_comment to Ask once before the description named it. A write of the description keeps the owner's rule and notes the description's beside it; a later description that no longer names the tool forgets it.
+  it("notes the description's rule on a person's rule it skips", async () => {
+    const w = await world();
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: {
+        read: "allow",
+        write: "ask",
+        overrides: { add_issue_comment: "ask_once" },
+      },
+    });
+    await w.put({ rules: DESCRIBED });
+    expect(await originOf(w, "add_issue_comment")).toMatchObject({
+      origin: "user",
+      described: { rule: "block", reason: "Never comments on issues." },
+    });
+    await w.put({
+      rules: DESCRIBED.filter((rule) => rule.tool !== "add_issue_comment"),
+    });
+    expect(await originOf(w, "add_issue_comment")).not.toHaveProperty(
+      "described",
+    );
+  });
+});

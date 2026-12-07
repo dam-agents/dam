@@ -225,6 +225,13 @@
       "when": 1797409239560,
       "tag": "0031_company_rule_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797415089447,
+      "tag": "0032_tool_rule_described",
+      "breakpoints": true
     }
   ]
 }

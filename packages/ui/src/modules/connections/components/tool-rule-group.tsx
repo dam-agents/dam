@@ -1,6 +1,7 @@
 import type {
   GrantToolAccess,
   GrantToolAnswer,
+  GrantToolOrigin,
   ToolAnswerRule,
   ToolOperationNames,
 } from "api-server-api";
@@ -15,7 +16,10 @@ import {
   exceptionsOf,
   type ListedTools,
   operationsOf,
+  overrideOf,
+  savedOriginOf,
   shownAnswerOf,
+  shownOriginOf,
   TOOL_GROUP_TITLE,
   type ToolGroup,
   toolRuleOf,
@@ -26,7 +30,9 @@ import {
   withoutOperationException,
   withToolRule,
 } from "../lib/grant-tool-access.js";
+import { OwnerRuleMark } from "./owner-rule-mark.js";
 import { RememberedAnswer } from "./remembered-answer.js";
+import type { RuleReset } from "./rule-reset.js";
 import { ToolRuleRow } from "./tool-rule-row.js";
 
 function ownRulesLine(withOwn: number, of: number): string | null {
@@ -41,6 +47,11 @@ export interface ToolAnswers {
   onAskAgain: (rule: ToolAnswerRule) => void;
 }
 
+export interface ToolOrigins {
+  origins: readonly GrantToolOrigin[];
+  saved: GrantToolAccess;
+}
+
 interface Props {
   group: ToolGroup;
   access: GrantToolAccess;
@@ -51,6 +62,7 @@ interface Props {
   remembered?: ToolAnswers;
   company?: CompanyRulesOfTools;
   agentWide?: readonly ShownCompanyRule[];
+  origins?: ToolOrigins;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the company rules that cover the Agent on this Connection, by tool and operation (null for the whole tool), read-only. */
@@ -74,6 +86,38 @@ function companyOf(
     ),
   ];
 }
+
+function markNode(
+  origins: ToolOrigins | undefined,
+  draft: GrantToolAccess,
+  rule: ToolAnswerRule,
+  testId: string,
+) {
+  if (!origins) return null;
+  const origin = shownOriginOf(origins.origins, origins.saved, draft, rule);
+  return origin?.origin === "user" ? (
+    <OwnerRuleMark origin={origin} testId={testId} />
+  ) : null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the "Reset to the description" of one tool's or operation's rule, or null for none: only a rule a person set, on a scope the Agent's description has a rule for, has one, and none once the draft already holds the description's rule. Choosing Default is how any rule goes back to the default. */
+function resetOf(opts: {
+  origins: ToolOrigins | undefined;
+  scope: ToolAnswerRule;
+  current: ToolRuleOf;
+  toDescription: (rule: ToolRuleOf) => void;
+}): RuleReset | null {
+  const origin = opts.origins
+    ? savedOriginOf(opts.origins.origins, opts.scope)
+    : null;
+  if (origin?.origin !== "user" || !origin.described) return null;
+  const { rule } = origin.described;
+  return opts.current === rule
+    ? null
+    : { onReset: () => opts.toDescription(rule) };
+}
+
+type ToolRuleOf = ReturnType<typeof toolRuleOf>;
 
 function answerNode(
   remembered: ToolAnswers | undefined,
@@ -100,7 +144,7 @@ function answerNode(
   ) : null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule, captioned "Default", for tools without their own rule, such as tools the server adds later, and named "Default for tools that read" or "Default for tools that post or change", how many tools it holds and how many of them have their own rule, with the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset. A tool that does several things through its arguments lists its operations under it, each with its own remembered answer. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A tool or an operation a company rule covers, of the whole Agent included, shows a lock beside its control; a group holding a tool a company rule names opens at once.
+// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule, captioned "Default", for tools without their own rule, such as tools the server adds later, and named "Default for tools that read" or "Default for tools that post or change", how many tools it holds and how many of them have their own rule, with who changed a rule a person set and when, and the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own control, whose fifth choice, Default, follows the group; a rule a person set shows who changed it and when, and may reset to the description's (see `resetOf`). A tool that does several things through its arguments lists its operations under it, each the same way. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A tool or an operation a company rule covers, of the whole Agent included, shows a lock beside its control; a group holding a tool a company rule names opens at once.
 export function ToolRuleGroup({
   group,
   access,
@@ -111,6 +155,7 @@ export function ToolRuleGroup({
   remembered,
   company,
   agentWide,
+  origins,
 }: Props) {
   const [open, setOpen] = useState(
     defaultOpen ||
@@ -133,6 +178,12 @@ export function ToolRuleGroup({
     groupTools.length,
   );
   const defaultLabel = `Default for ${title.charAt(0).toLowerCase()}${title.slice(1)}`;
+  const groupMark = markNode(
+    origins,
+    access,
+    { group },
+    `tool-group-${group}-changed`,
+  );
   const groupAnswer = answerNode(
     remembered,
     access,
@@ -167,6 +218,7 @@ export function ToolRuleGroup({
               {line}
             </p>
           )}
+          {groupMark && <div className="mt-0.5 pl-6">{groupMark}</div>}
           {groupAnswer && <div className="mt-0.5 pl-6">{groupAnswer}</div>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5">
@@ -202,10 +254,33 @@ export function ToolRuleGroup({
               listed={listed}
               rule={toolRuleOf(access, name, tools)}
               exception={exceptionNames.has(name)}
+              own={overrideOf(access, name) !== undefined}
               onChange={(rule) =>
                 onChange(withToolRule(access, name, rule, tools))
               }
-              onReset={() => onChange(withoutException(access, name))}
+              inherited={access[group]}
+              onDefault={() => onChange(withoutException(access, name))}
+              reset={resetOf({
+                origins,
+                scope: { tool: name },
+                current: toolRuleOf(access, name, tools),
+                toDescription: (rule) =>
+                  onChange(withToolRule(access, name, rule, tools)),
+              })}
+              mark={markNode(
+                origins,
+                access,
+                { tool: name },
+                `tool-rule-${name}-changed`,
+              )}
+              operationMark={(operation) =>
+                markNode(
+                  origins,
+                  access,
+                  { tool: name, operation },
+                  `tool-operation-${name}-${operation}-changed`,
+                )
+              }
               company={companyOf(company, agentWide, name, null)}
               operationCompany={(operation) =>
                 companyOf(company, agentWide, name, operation)
@@ -239,10 +314,24 @@ export function ToolRuleGroup({
                   withOperationRule(access, name, operation, rule, tools),
                 )
               }
-              onOperationReset={(operation) =>
+              onOperationDefault={(operation) =>
                 onChange(
                   withoutOperationException(access, name, operation, tools),
                 )
+              }
+              operationReset={(operation) =>
+                resetOf({
+                  origins,
+                  scope: { tool: name, operation },
+                  current:
+                    operationsOf(access, name, tools, operations).find(
+                      (o) => o.name === operation,
+                    )?.rule ?? toolRuleOf(access, name, tools),
+                  toDescription: (rule) =>
+                    onChange(
+                      withOperationRule(access, name, operation, rule, tools),
+                    ),
+                })
               }
             />
           ))}

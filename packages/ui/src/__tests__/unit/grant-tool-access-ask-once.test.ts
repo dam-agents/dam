@@ -205,7 +205,13 @@ describe("Ask once in the Tool access dialog", () => {
       [...control.querySelectorAll('[role="radio"]')].map((r) =>
         r.textContent?.trim(),
       ),
-    ).toEqual(["Allow", "Ask always", "Ask once", "Block"]);
+    ).toEqual([
+      "Allow",
+      "Ask always",
+      "Ask once",
+      "Block",
+      expect.stringMatching(/^Default \(/),
+    ]);
     expect(
       byTestId("tool-operation-issue_write-close-answer-text")!.textContent,
     ).toMatch(/^Remembered: Denied by you on /);

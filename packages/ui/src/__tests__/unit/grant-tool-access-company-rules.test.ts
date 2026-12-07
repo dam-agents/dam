@@ -203,7 +203,9 @@ describe("company rules in the Tool access dialog", () => {
       ["allow", "In effect: a tester, allowed"],
     ] as const) {
       act(() => byTestId(`${base}-rule-${rule}`)!.click());
-      expect(checkedOf(`${base}-rule`)).toBe(`${base}-rule-${rule}`);
+      expect(checkedOf(`${base}-rule`)).toBe(
+        rule === "allow" ? `${base}-rule-default` : `${base}-rule-${rule}`,
+      );
       if (want === null) {
         expect(byTestId(`${base}-company`)).toBeNull();
         expect(radiogroupNamed("issue_write close")!.dataset.testid).toBe(
@@ -577,7 +579,7 @@ describe("agent policy rules in the Tool access dialog", () => {
     const items = byTestId(
       "tool-operation-issue_write-close-rule",
     )!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-    expect(items.length).toBe(4);
+    expect(items.length).toBe(5);
     expect([...items].filter((item) => item.disabled)).toEqual([]);
   });
 });
