@@ -262,10 +262,10 @@ func (r *AgentReconciler) writeRunnerUsageSecret(ctx context.Context, name, ns s
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels, OwnerReferences: refs},
 			Data:       data,
 		}, metav1.CreateOptions{})
-		if k8serrors.IsAlreadyExists(err) {
-			return nil
+		if !k8serrors.IsAlreadyExists(err) {
+			return err
 		}
-		return err
+		existing, err = secrets.Get(ctx, name, metav1.GetOptions{})
 	}
 	if err != nil {
 		return err

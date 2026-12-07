@@ -439,6 +439,111 @@ func TestAUsageNameAnotherSecretHoldsIsLeftAlone(t *testing.T) {
 	assert.Empty(t, again.Labels["app.kubernetes.io/component"])
 }
 
+// TEST_SCENARIO: a Secret may appear under the usage Secret's name between the controller's read and its create. When that Secret does not carry the runner's marker, the controller refuses it and leaves the digest uncached so later reconciles keep checking; when it carries the marker and matches, the controller caches the digest and proceeds, and when it carries stale data or misses runner labels, the controller repairs it before caching.
+func TestAUsageSecretAppearingBeforeCreateIsCheckedBeforeCaching(t *testing.T) {
+	ctx := context.Background()
+	token := &corev1.Secret{Data: map[string][]byte{"token": []byte("tok")}}
+	tls := &corev1.Secret{Data: map[string][]byte{"ca.crt": []byte("ca")}}
+
+	t.Run("not owned by the runner", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		cs := r.client.(*fake.Clientset)
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{envoyOwnerLabel: testOwner}},
+				Data:       map[string][]byte{"mine": []byte("keep")},
+			}))
+			return false, nil, nil
+		})
+
+		require.Error(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a foreign Secret must not be cached as written")
+		require.Error(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil), "later reconciles must keep checking instead of hitting the cache")
+
+		again, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "keep", string(again.Data["mine"]))
+		assert.Empty(t, again.Labels["app.kubernetes.io/component"])
+	})
+
+	t.Run("owned and matching", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		cs := r.client.(*fake.Clientset)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: labels},
+				Data: map[string][]byte{
+					"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+					"ca.crt":     []byte("ca"),
+					"capability": []byte(vmrunner.MintUsageCapability("tok")),
+				},
+			}))
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.True(t, cached)
+	})
+
+	t.Run("owned with stale data and missing runner labels", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		cs := r.client.(*fake.Clientset)
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{
+					envoyOwnerLabel:    testOwner,
+					vmRunnerUsageLabel: "true",
+				}},
+				Data: map[string][]byte{"capability": []byte("stale")},
+			}))
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.True(t, cached)
+
+		again, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, vmRunnerComponent, again.Labels["app.kubernetes.io/component"])
+		assert.Equal(t, vmrunner.MintUsageCapability("tok"), string(again.Data["capability"]))
+	})
+}
+
 // TEST_SCENARIO: the default template's mounts — HOME persisted, /tmp not — are what every shipped template and starter kit declares, and they are exactly what a machine already does: HOME on the disk, everything else discarded with the root at the next stop. So the common case reconciles with nothing to decide.
 func TestVMBackendAcceptsTheDefaultMounts(t *testing.T) {
 	agent := vmAgentCR()
