@@ -25,19 +25,11 @@ export interface SessionWatchClient {
     onNotice: () => void,
     onEnd: () => void,
   ): SessionSubscription;
-  listSessions(
-    agentId: string,
-    signal: AbortSignal,
-  ): Promise<WatchedSessionList>;
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: A read waits for its socket to open, and the
- * socket retries for as long as the runtime cannot be reached. An Agent
- * deleted before its runtime ever answered is never reached, so without a bound
- * the read and its retries outlive the Agent until the process restarts. A live
- * watch's read is bounded too: a runtime that stops answering must not leave a
- * capture waiting until the watch is released.
+ * UNIT_BOUNDARY_DESCRIPTION: A live watch's read is bounded so a runtime that
+ * stops answering cannot leave a capture waiting until the watch is released.
  *
  * A socket error on a live watch is an end, like a procedure error or a stop.
  * tRPC reports an error the same way whether the socket failed to open or
@@ -55,18 +47,15 @@ export function createSessionWatchClient(
   log: (message: string) => void,
   webSocket?: typeof WebSocket,
 ): SessionWatchClient {
-  const connect = (agentId: string, onError?: () => void) =>
-    agentServiceWsClient(agentId, namespace, {
-      webSocket,
-      onError: () => {
-        log(`session watch errored for ${agentId}`);
-        onError?.();
-      },
-    });
-
   return {
     watchAgent(agentId, onNotice, onEnd) {
-      const { wsClient, client } = connect(agentId, onEnd);
+      const { wsClient, client } = agentServiceWsClient(agentId, namespace, {
+        webSocket,
+        onError: () => {
+          log(`session watch errored for ${agentId}`);
+          onEnd();
+        },
+      });
       const subscription = client.sessions.watch.subscribe(undefined, {
         onData: (raw) => {
           if (!sessionNoticeSchema.safeParse(raw).success) {
@@ -97,21 +86,6 @@ export function createSessionWatchClient(
           wsClient.close();
         },
       };
-    },
-
-    async listSessions(agentId, signal) {
-      const { wsClient, client } = connect(agentId);
-      try {
-        const page = await client.sessions.list.query(undefined, {
-          signal: AbortSignal.any([
-            signal,
-            AbortSignal.timeout(READ_TIMEOUT_MS),
-          ]),
-        });
-        return { sessions: page.sessions, incomplete: !!page.incomplete };
-      } finally {
-        wsClient.close();
-      }
     },
   };
 }

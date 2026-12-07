@@ -91,7 +91,7 @@ import type {
   CaseStudyInspectionService,
   CaseStudySubmissionsService,
 } from "../../modules/case-studies/index.js";
-import type { AgentTelemetryService } from "../../modules/metrics/index.js";
+import type { AgentTelemetryService } from "../../modules/telemetry/index.js";
 import { composeFeaturesForOwner } from "../../modules/features/index.js";
 import { createChatFormPreferencesReader } from "../../modules/chat-forms/index.js";
 import type { EnvironmentsServiceImpl } from "../../modules/environments/index.js";

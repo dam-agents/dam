@@ -14,10 +14,10 @@ import {
 import type { z } from "zod";
 import type {
   MetricsReader,
-  MetricsWindow,
   TelemetryEvent,
+  TelemetryWindow,
   TraceSpan,
-} from "./metrics-service.js";
+} from "./telemetry-service.js";
 
 export type AgentMetricsGranularity = z.output<
   typeof agentMetricsInputSchema
@@ -176,7 +176,7 @@ function priced<T extends SpendAmount>(amount: T): Priced<T> {
 
 function windowFor(
   query: Pick<AgentMetricsQuery, "days" | "hours" | "sessionId">,
-): MetricsWindow {
+): TelemetryWindow {
   return {
     hours: query.hours ?? (query.days ?? AGENT_TELEMETRY_DEFAULT_DAYS) * 24,
     ...(query.sessionId === undefined ? {} : { sessionId: query.sessionId }),

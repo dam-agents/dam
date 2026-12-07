@@ -49,10 +49,8 @@ import { listSlackInstalls } from "../../../modules/channels/infrastructure/slac
 import { withWorkspaceNames } from "../../../modules/channels/domain/slack-channel-choices.js";
 import {
   createDisabledMetricsService,
-  createMetricsService,
-} from "../../../modules/metrics/index.js";
-import {
   createDisabledTelemetryService,
+  createMetricsService,
   createTelemetryService,
   scopeOwnedAgentIds,
 } from "../../../modules/telemetry/index.js";
@@ -186,7 +184,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     schedulesBoot,
     listRegisteredAgentIds,
     subPseudonymizer,
-    metricsReader,
     telemetryReader,
     terms,
     isTermsAccepted,
@@ -700,9 +697,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         return artifact.content;
       },
     });
-    const metrics = metricsReader
+    const metrics = telemetryReader
       ? createMetricsService({
-          reader: metricsReader,
+          reader: telemetryReader,
           listOwnedAgentIds,
         })
       : createDisabledMetricsService();

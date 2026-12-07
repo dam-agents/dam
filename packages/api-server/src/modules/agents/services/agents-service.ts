@@ -92,7 +92,6 @@ import {
 } from "../domain/agent-instructions.js";
 import type { ReadTemplateSpec } from "../../templates/index.js";
 import { ok, err, type Result } from "../../../core/result.js";
-import { runtimeFeaturesOf, type RuntimeFeatures } from "agent-runtime-api";
 import type { UnitOfWork, Tx } from "../../../core/unit-of-work.js";
 import { emit, EventType } from "../../../events.js";
 import { securityLog } from "../../../core/security-log.js";
@@ -102,7 +101,6 @@ export interface ContributionsStatus {
   failures: DriverFailure[];
   preparingWorkspace: boolean;
   workspaceFailures: WorkspaceFailure[];
-  features: RuntimeFeatures;
   unsupportedKinds: ContributionKind[];
 }
 
@@ -1061,7 +1059,6 @@ export function createAgentsService(deps: {
         failures: [],
         preparingWorkspace: false,
         workspaceFailures: [],
-        features: runtimeFeaturesOf(null),
         unsupportedKinds: [],
       };
     }
@@ -1183,7 +1180,6 @@ export function createAgentsService(deps: {
       deps.agentIdleTimeoutMinutes,
       status.preparingWorkspace,
       templateUpdate,
-      status.features,
       status.unsupportedKinds,
       status.workspaceFailures,
       checklists.get(infra.id),
@@ -1436,7 +1432,6 @@ export function createAgentsService(deps: {
         deps.agentIdleTimeoutMinutes,
         status.preparingWorkspace,
         templateUpdate,
-        status.features,
         status.unsupportedKinds,
         status.workspaceFailures,
         (await deps.onboardingChecklists.readMany([id])).get(id),
@@ -1491,7 +1486,6 @@ export function createAgentsService(deps: {
               infra.imageUpdateRefused,
             )
           : undefined,
-        status?.features ?? runtimeFeaturesOf(null),
         status?.unsupportedKinds ?? [],
         status?.workspaceFailures ?? [],
         checklistMap.get(infra.id),
@@ -2072,7 +2066,6 @@ export function createAgentsService(deps: {
         deps.agentIdleTimeoutMinutes,
         false,
         undefined,
-        runtimeFeaturesOf(null),
         [],
         [],
       );

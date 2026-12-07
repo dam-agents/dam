@@ -1,5 +1,9 @@
+import { TRPCError } from "@trpc/server";
 import {
   TELEMETRY_MAX_SINCE_HOURS,
+  type CallContext,
+  type MetricsQuery,
+  type MetricsService,
   type TelemetryInvocationTurnsQuery,
   type TelemetryInvocationTurnsResult,
   type TelemetryService,
@@ -77,6 +81,55 @@ export function turnWindow(query: TelemetryTurnQuery): TelemetryWindow {
 export interface TelemetryExport<T> {
   truncated: boolean;
   rows: AsyncIterable<T>;
+}
+
+export interface TelemetryEvent {
+  at: string;
+  body: string;
+  severity: string;
+  sessionId: string;
+  traceId: string;
+  attributes: Record<string, string>;
+}
+
+export interface TraceSpan {
+  at: string;
+  traceId: string;
+  spanId: string;
+  parentSpanId: string;
+  name: string;
+  kind: string;
+  serviceName: string;
+  durationMs: number;
+  statusCode: string;
+  statusMessage: string;
+  attributes: Record<string, string>;
+}
+
+export interface MetricsReader {
+  modelsRanBy(
+    agentIds: readonly string[],
+    window: TelemetryWindow,
+  ): Promise<string[]>;
+  contextPerCall(
+    agentIds: readonly string[],
+    window: TelemetryWindow,
+    limit: number,
+  ): Promise<CallContext[]>;
+  telemetryEvents(
+    agentIds: readonly string[],
+    window: TelemetryWindow,
+    limit: number,
+  ): Promise<TelemetryEvent[]>;
+  sessionResolves(
+    agentIds: readonly string[],
+    window: TelemetryWindow,
+  ): Promise<boolean>;
+  traceSpans(
+    agentIds: readonly string[],
+    window: TelemetryWindow,
+    limit: number,
+  ): Promise<TraceSpan[]>;
 }
 
 export interface TelemetryReader {
@@ -299,4 +352,37 @@ export function createDisabledTelemetryService(): TelemetryService {
     turn: async () => unavailable,
     invocationTurns: async () => unavailable,
   };
+}
+
+export function createMetricsService(deps: {
+  reader: Pick<MetricsReader, "contextPerCall">;
+  listOwnedAgentIds: () => Promise<readonly string[]>;
+}): MetricsService {
+  return {
+    async overview(query: MetricsQuery) {
+      const owned = await deps.listOwnedAgentIds();
+      const ids = query.agentId
+        ? owned.includes(query.agentId)
+          ? [query.agentId]
+          : []
+        : [...owned];
+      if (ids.length === 0) return { contextPerCall: [] };
+      const contextPerCall = await deps.reader.contextPerCall(
+        ids,
+        { hours: query.sinceHours, sessionId: query.sessionId },
+        query.limit,
+      );
+      return { contextPerCall };
+    },
+  };
+}
+
+export function createDisabledMetricsService(): MetricsService {
+  const fail = async (): Promise<never> => {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Agent metrics backend is not enabled on this deployment.",
+    });
+  };
+  return { overview: fail };
 }

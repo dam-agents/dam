@@ -720,9 +720,6 @@ export type {
   MetricsService,
   MetricsQuery,
   MetricsOverview,
-  TokenSpendByModel,
-  TokenSpendByProvider,
-  SessionRuntime,
   CallContext,
 } from "./modules/metrics/types.js";
 
