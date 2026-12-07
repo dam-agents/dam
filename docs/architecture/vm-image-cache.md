@@ -17,7 +17,8 @@ An Agent's pull Secret is used only if it carries that owner's label or none, ma
 A runner that could write the directory would let an escaped guest rewrite a tree another owner's machines boot.
 
 The service is in the boot path: it exits when it stops serving, so the kubelet restarts it, and its pod reads Ready once the socket exists.
-When the service is unreachable, a runner still boots an image its own running or stopped machines recorded a digest for, while the tree stays on disk.
+When the service is unreachable, the runner can use a digest recorded by one of its running or stopped machines.
+That boot succeeds only if the selected tree and its launch record are still on disk.
 An explicit cache refusal never uses this fallback, and every other non-staged image fails.
 A refusal because no service answers carries its own reason, so the api-server holds an image update instead of blaming an image that starts fine elsewhere.
 

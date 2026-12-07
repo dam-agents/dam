@@ -5,7 +5,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
 
 const address = vi.hoisted(() => ({ port: 0 }));
@@ -172,6 +172,29 @@ describe("agent service status client", () => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(body);
     });
+
+    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();
+  });
+
+  // TEST_SCENARIO: a runtime sends a close-delimited 200 response with {"idle":true} (no Content-Length and not chunked) and then resets/closes the socket. The probe rejects close-delimited responses so a connection reset never reads as idle.
+  it("rejects a close-delimited 200 response that closes or resets after idle JSON", async () => {
+    const server = createNetServer((socket) => {
+      socket.once("data", () => {
+        socket.write(
+          'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"idle":true}',
+          () => {
+            socket.resetAndDestroy();
+          },
+        );
+      });
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    address.port = (server.address() as AddressInfo).port;
+    closers.push(
+      () => new Promise<void>((resolve) => server.close(() => resolve())),
+    );
 
     await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();
   });
