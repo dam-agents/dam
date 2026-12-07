@@ -31,7 +31,7 @@ use crate::metrics::{Gauges, Metrics};
 use crate::plan::{
     admissible, gateway_port_admissible, quiet_limit, reads_ready, step, Action, Health,
 };
-use crate::runtime::{ended, redact, Ended, Machine, Runtime, Update};
+use crate::runtime::{ended, redact, Ended, ImageTree, Machine, Runtime, Update};
 use crate::share::{self, write_share, SeedFile, SHARE_DIR};
 use crate::state::{
     self, is_image_ref, is_machine_id, machine_dir, read_spec, write_spec, IMAGE_DIGEST_FILE,
@@ -1721,17 +1721,20 @@ impl Server {
         if spec.running {
             self.hold_images();
         }
-        // UNIT_BOUNDARY_DESCRIPTION: the record is written before the spec a machine was asked for, so an update stopped between the two leaves a spec naming one digest while the record boots another digest's tree. That tree is never reused for the pin: it is another image, and the generation it names clears the pin's kept root. A staged tree names no digest, and the record then holds what the spec can ask of it.
-        let other_tree = pinned_digest(&spec.image).is_some_and(|pinned| {
-            self.runtime
-                .image_digest(id)
-                .is_some_and(|held| held != pinned)
-        });
-        let image = match &applied {
-            Some(applied)
-                if applied.image == spec.image
-                    && !other_tree
-                    && self.runtime.image_present(id)? =>
+        // UNIT_BOUNDARY_DESCRIPTION: a tree a start can boot is reused only where the stored spec names it. A machine's record is written before the spec it was asked for, so an update stopped between the two leaves a spec naming one digest while the record boots another tree: that tree is not the pin, and booting it can clear the pin's kept root if the two declare different generations. A pin is reused only on a positive match, the cache entry of that digest or the tree staged for that reference, never because nothing says otherwise. An entry the record names without its launch record is the cache's to fetch again, and it is asked for by digest: the tag may have moved while the machine slept.
+        let image = match (&applied, self.runtime.image_tree(id)?) {
+            (_, Some(ImageTree::Incomplete(tree))) if pinned_digest(&spec.image).is_none() => {
+                let mut repair = spec.clone();
+                repair.image = match cache::entry_of(&tree, &self.config.image_dir)
+                    .and_then(cache::entry_digest)
+                {
+                    Some(digest) => format!("{}@{digest}", cache::repository(&spec.image)),
+                    None => spec.image.clone(),
+                };
+                Some(self.resolve(id, &repair, auths)?)
+            }
+            (Some(applied), Some(ImageTree::Whole(tree)))
+                if applied.image == spec.image && self.names_the_pin(&tree, &spec.image) =>
             {
                 None
             }
@@ -1814,6 +1817,18 @@ impl Server {
                 "{wanted}, but the seed the runner holds has no record of a finished upload; it is not started"
             ))),
         }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: whether the tree a machine's record boots is the one a spec names when it pins a digest: the cache entry of that digest, or the tree staged for that very reference. Every other tree is not the pin, a tree of another digest and one nothing here names alike.
+    fn names_the_pin(&self, tree: &Path, image: &str) -> bool {
+        let Some(pinned) = pinned_digest(image) else {
+            return true;
+        };
+        cache::entry_of(tree, &self.config.image_dir)
+            .and_then(cache::entry_digest)
+            .as_deref()
+            == Some(pinned)
+            || tree == cache::staged_path(&self.config.image_dir, image).join(ROOTFS_DIR)
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: what a machine of this spec boots: the tree an install with no registry staged for the reference, or else the tree the image cache resolves it to, with the launch recorded beside it. If the node's cache service cannot be reached, a reference one of this runner's own machines already boots still boots the tree that machine holds: it is only read, and it was checked for this owner when that machine got it. Anything else the cache cannot serve is refused as the cache's fault or the image's, whichever it is, and never booted straight from the registry. The machine stops waiting for the cache once its token is cancelled; the fetch itself is the cache's, may serve other machines of the image, and runs on to its own end.

@@ -179,6 +179,14 @@ pub fn entry_digest(path: &Path) -> Option<String> {
     is_digest_entry(name).then(|| name.replacen('_', ":", 1))
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the directory of the cache entry a tree belongs to, when the tree is this cache's: an entry is a digest-named directory directly under the cache root, and its tree is the `rootfs` inside it. The layout is what says so, never a file the entry holds: an eviction renames the whole entry away, and a tree under another root, or under a directory named like an entry elsewhere, is not this cache's. The root is compared as it resolves, since a record names the path a start resolves and the root may be configured through a symlink.
+pub fn entry_of<'a>(rootfs: &'a Path, cache_root: &Path) -> Option<&'a Path> {
+    let entry = rootfs.parent()?;
+    let root = entry.parent()?;
+    let same = root == cache_root || root.canonicalize().ok()? == cache_root.canonicalize().ok()?;
+    (same && entry_digest(entry).is_some()).then_some(entry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

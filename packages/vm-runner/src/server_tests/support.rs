@@ -13,6 +13,8 @@ pub(super) struct Updated {
 #[derive(Default)]
 pub(super) struct Fake {
     pub(super) states: Mutex<HashMap<String, State>>,
+    // UNIT_BOUNDARY_DESCRIPTION: the cache root the server reads entries under, which is what says whether the record's path is the cache's.
+    pub(super) image_dir: PathBuf,
     pub(super) calls: Mutex<Vec<String>>,
     pub(super) created: Mutex<HashMap<String, (String, ImageLaunch)>>,
     pub(super) images: Mutex<HashMap<String, String>>,
@@ -246,16 +248,27 @@ impl Runtime for Fake {
         Ok(())
     }
 
-    fn image_present(&self, id: &str) -> anyhow::Result<bool> {
+    // UNIT_BOUNDARY_DESCRIPTION: what the real runtime answers from the record's path and the cache's layout: a path that is not there is gone, and a cache entry without its launch record is incomplete.
+    fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>> {
         let Some(image) = locked(&self.images).get(id).map(PathBuf::from) else {
-            return Ok(true);
+            return Ok(None);
         };
         if !image.is_absolute() {
-            return Ok(true);
+            return Ok(None);
         }
         match fs::metadata(&image) {
-            Ok(_) => Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Ok(_) => {
+                let incomplete =
+                    crate::cache::entry_of(&image, &self.image_dir).is_some_and(|entry| {
+                        crate::launch::read_launch(entry).ok().flatten().is_none()
+                    });
+                Ok(Some(if incomplete {
+                    ImageTree::Incomplete(image)
+                } else {
+                    ImageTree::Whole(image)
+                }))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(ImageTree::Gone)),
             Err(e) => Err(anyhow::Error::from(e)
                 .context(format!("looking up the image tree {}", image.display()))),
         }
@@ -263,12 +276,6 @@ impl Runtime for Fake {
 
     fn console_tail(&self, _id: &str) -> String {
         locked(&self.console).clone()
-    }
-
-    // UNIT_BOUNDARY_DESCRIPTION: the digest a machine's tree is named under, as the real runtime reads it from the record's path: the entry's own name.
-    fn image_digest(&self, id: &str) -> Option<String> {
-        let image = locked(&self.images).get(id).cloned()?;
-        crate::cache::entry_digest(Path::new(&image).parent()?)
     }
 
     fn kernel_log(&self, _id: &str) -> Option<std::path::PathBuf> {
@@ -375,7 +382,10 @@ impl Harness {
         };
         tune(&mut config);
         in_process_cache(&mut config, &dir);
-        let fake = Arc::new(Fake::default());
+        let fake = Arc::new(Fake {
+            image_dir: dir.join("images"),
+            ..Fake::default()
+        });
         let server = Server::start(config, fake.clone()).unwrap();
         Self {
             dir,

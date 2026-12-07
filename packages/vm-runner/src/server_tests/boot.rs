@@ -333,7 +333,7 @@ async fn wakes_on_its_own_tree(h: &Harness) {
     );
 }
 
-// TEST_SCENARIO: a machine records the digest it is about to boot before it writes the spec it was asked for, so an update stopped between the two leaves a spec pinned to one digest while the record boots another digest's tree. A wake must not reuse that tree for the pin: it is another image, whose generation clears the pin's kept root. The wake resolves the pin again and moves the machine onto that digest's tree.
+// TEST_SCENARIO: a machine records the digest it is about to boot before it writes the spec it was asked for, so an update stopped between the two leaves a spec pinned to one digest while the record boots another tree. A wake must not reuse that tree for the pin: it is not the pinned image, and booting it can clear the pin's kept root if the two declare different generations. The wake resolves the pin again and moves the machine onto that digest's tree — for a tree of another digest, and for a staged tree that names no digest at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wake_of_a_pin_never_reuses_another_digests_tree() {
     let h = Harness::new("pin-other-tree");
@@ -346,7 +346,10 @@ async fn a_wake_of_a_pin_never_reuses_another_digests_tree() {
     let mut asked = spec(true);
     asked.image = format!("quay.io/x/vm:1@{digest}");
     write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
-    assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
+    assert_eq!(
+        h.server.put("m1", asked.clone()).unwrap().state,
+        STATE_STARTING
+    );
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     assert_eq!(
         h.fake.last_update().image.map(PathBuf::from),
@@ -357,6 +360,59 @@ async fn a_wake_of_a_pin_never_reuses_another_digests_tree() {
         fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
         digest,
         "the machine was moved off the digest it pinned"
+    );
+
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let staged = h.dir.join("images/quay.io_x_vm_1/rootfs");
+    fs::create_dir_all(&staged).unwrap();
+    locked(&h.fake.images).insert("m1".to_string(), staged.to_string_lossy().into_owned());
+    write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
+    assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR)),
+        "a tree that names no digest was taken for the pin"
+    );
+}
+
+// TEST_SCENARIO: an entry the record names without its launch record is the cache's to repair, and it is repaired under the digest the machine recorded, never under the tag: the tag may have moved to another image while the machine slept, and booting that one can clear the kept root. The machine stays on the digest it recorded and the cache is asked for exactly that image.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_repairs_the_digest_its_entry_lost_rather_than_its_tag() {
+    let h = Harness::new("repair-digest");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    let h = h.hand_off(|_| {}).await;
+    fs::write(h.dir.join("crane.log"), "").unwrap();
+    fs::remove_file(digest_path(&h.dir.join("images"), &digest).join(LAUNCH_FILE)).unwrap();
+    fs::write(h.dir.join("moved"), "moved").unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.crane_log("digest"),
+        0,
+        "the wake resolved the tag instead of the digest its entry recorded"
+    );
+    let fetched = fs::read_to_string(h.dir.join("crane.log")).unwrap();
+    assert!(
+        fetched
+            .lines()
+            .any(|l| l.starts_with(&format!("export quay.io/x/vm@{digest} - "))),
+        "the cache was not asked for the digest the machine recorded: {fetched}"
+    );
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        digest,
+        "the wake moved the machine off the digest it recorded"
+    );
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR))
     );
 }
 

@@ -517,7 +517,7 @@ async fn unseed(State(server): State<Arc<Server>>, Path(id): Path<String>) -> Re
 mod tests {
     use super::*;
     use crate::api::{MachineStatus, State, STATE_CREATING};
-    use crate::runtime::{Machine, Runtime, Update};
+    use crate::runtime::{ImageTree, Machine, Runtime, Update};
     use crate::server::Config;
     use axum::body::Body;
     use axum::http::Request;
@@ -546,8 +546,8 @@ mod tests {
         fn delete(&self, _: &str) -> anyhow::Result<()> {
             Ok(())
         }
-        fn image_present(&self, _: &str) -> anyhow::Result<bool> {
-            Ok(true)
+        fn image_tree(&self, _: &str) -> anyhow::Result<Option<ImageTree>> {
+            Ok(None)
         }
     }
 
@@ -573,8 +573,8 @@ mod tests {
         fn delete(&self, _: &str) -> anyhow::Result<()> {
             Ok(())
         }
-        fn image_present(&self, _: &str) -> anyhow::Result<bool> {
-            Ok(true)
+        fn image_tree(&self, _: &str) -> anyhow::Result<Option<ImageTree>> {
+            Ok(None)
         }
     }
 

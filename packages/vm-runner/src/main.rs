@@ -330,8 +330,10 @@ async fn serve(args: Args, token: Arc<http::Token>) -> anyhow::Result<()> {
         .map(Path::to_path_buf)
         .unwrap_or_default();
     let btrfs = install.join(vm_runner::embedded::BTRFS_TEMPLATE);
-    let runtime =
-        Arc::new(tokio::task::spawn_blocking(move || Smolvm::open(nested, btrfs)).await??);
+    let image_dir = args.image_dir.clone();
+    let runtime = Arc::new(
+        tokio::task::spawn_blocking(move || Smolvm::open(nested, btrfs, image_dir)).await??,
+    );
     let server = Server::start(
         Config {
             state_dir: args.state_dir.clone(),
