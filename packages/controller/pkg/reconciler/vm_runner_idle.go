@@ -15,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
-	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
@@ -62,17 +61,13 @@ func (r *AgentReconciler) scaleDownIdleRunner(ctx context.Context, owner string,
 	if dep.Annotations[annRunnerRolledAt] != "" || dep.Annotations[annRunnerHandoffAt] != "" || dep.Annotations[annRunnerHandoffStalled] != "" {
 		return 0
 	}
-	items, err := r.ownerAgents(ctx, owner)
-	if err != nil || len(items) == 0 {
+	agents, err := r.ownerAgents(ctx, owner, false)
+	if err != nil || len(agents) == 0 {
 		return 0
 	}
 	var newest time.Time
 	claimed := map[string]bool{}
-	for _, obj := range items {
-		agent, err := FromCacheObject[apiv1.Agent](obj)
-		if err != nil {
-			return 0
-		}
+	for _, agent := range agents {
 		claimed[agent.Name] = true
 		if r.specFromCustomResources() && !agent.Spec.IsVM() {
 			continue

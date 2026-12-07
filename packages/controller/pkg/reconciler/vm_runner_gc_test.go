@@ -877,7 +877,7 @@ func TestAnUnreachableRunnerOfNoAgentIsRemovedAfterTheGrace(t *testing.T) {
 	r.ReconcileOrphanMachines(ctx)
 	assert.True(t, runnerClaimExists(t, r, testOwner), "the runner is kept through the grace")
 
-	r.ownerless.Store(testOwner, time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanOwnerlessPrefix+testOwner, time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 	assert.False(t, runnerDeploymentExists(t, r, testOwner))
 	require.True(t, runnerClaimExists(t, r, testOwner), "a claim nobody could see into is never deleted")
@@ -899,7 +899,7 @@ func TestAnEmptyListNeverCostsAnUnreachableRunnerItsDisks(t *testing.T) {
 	require.NoError(t, err)
 
 	r.WithAgentCache(cache.NewGenericLister(cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}), AgentsGVR.GroupResource()))
-	r.ownerless.Store(testOwner, time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanOwnerlessPrefix+testOwner, time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 	assert.True(t, runnerDeploymentExists(t, r, testOwner), "an empty cache beside a live List that has the Agent removes nothing")
 	assert.True(t, runnerClaimExists(t, r, testOwner))
@@ -910,7 +910,7 @@ func TestAnEmptyListNeverCostsAnUnreachableRunnerItsDisks(t *testing.T) {
 	dyn.PrependReactor("list", "agents", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, &unstructured.UnstructuredList{}, nil
 	})
-	r.ownerless.Store(testOwner, time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanOwnerlessPrefix+testOwner, time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 	assert.False(t, runnerDeploymentExists(t, r, testOwner), "the runner itself goes")
 	require.True(t, runnerClaimExists(t, r, testOwner), "the claim does not")
@@ -956,7 +956,7 @@ func TestAnEmptyListNeverCostsAMachineItsDisk(t *testing.T) {
 	r.ReconcileOrphanMachines(ctx)
 	assert.Empty(t, node.deleted, "a later sweep within the grace does not delete it either")
 
-	r.orphanMachines.Store(testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 	assert.Equal(t, []string{"my-agent"}, node.deleted, "past the grace it goes")
 }
@@ -984,7 +984,7 @@ func TestTheHostRunnerSweepKeepsTheMachineTheFirstSweepFindsUnclaimed(t *testing
 	r.ReconcileOrphanMachines(ctx)
 	assert.Empty(t, node.deleted, "the first sweep to find the machine unclaimed only records it")
 
-	r.orphanMachines.Store("/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 	assert.Equal(t, []string{"my-agent"}, node.deleted, "past the grace it goes")
 }
@@ -998,7 +998,7 @@ func TestAMachineClaimedAgainWaitsTheGraceAgain(t *testing.T) {
 	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
 
 	r.ReconcileOrphanMachines(ctx)
-	r.orphanMachines.Store(testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 
 	u, err := agentToUnstructured(agent)
 	require.NoError(t, err)
@@ -1011,7 +1011,7 @@ func TestAMachineClaimedAgainWaitsTheGraceAgain(t *testing.T) {
 	r.ReconcileOrphanMachines(ctx)
 	assert.Empty(t, node.deleted, "and the grace runs from the claim, so the next unclaimed sweep keeps it")
 
-	r.orphanMachines.Store(testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 	assert.Equal(t, []string{"my-agent"}, node.deleted, "past the grace from the claim it goes")
 }
@@ -1023,13 +1023,13 @@ func TestTheSweepForgetsTheMachinesTheRunnerNoLongerHolds(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
-	r.orphanMachines.Store(testOwner+"/gone", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/gone", time.Now().Add(-orphanGrace-time.Minute))
 
 	r.ReconcileOrphanMachines(ctx)
 
-	_, held := r.orphanMachines.Load(testOwner + "/gone")
+	_, held := r.orphans.since.Load(orphanMachinePrefix + testOwner + "/gone")
 	assert.False(t, held, "a machine the runner does not hold is forgotten")
-	first, kept := r.orphanMachines.Load(testOwner + "/my-agent")
+	first, kept := r.orphans.since.Load(orphanMachinePrefix + testOwner + "/my-agent")
 	require.True(t, kept, "the machine the runner still holds keeps its time")
 	assert.WithinDuration(t, time.Now(), first.(time.Time), time.Minute)
 	assert.Empty(t, node.deleted)
@@ -1055,7 +1055,7 @@ func TestASweepThatCannotReadTheCacheCollectsNoMachine(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	r.WithAgentCache(unreadableAgentCache{})
 	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
-	r.orphanMachines.Store(testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 
 	r.ReconcileOrphanMachines(ctx)
 

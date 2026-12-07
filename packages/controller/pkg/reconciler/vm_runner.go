@@ -307,23 +307,15 @@ func (r *AgentReconciler) runnerTLSName(owner string) string {
 
 // UNIT_BOUNDARY_DESCRIPTION: the runner's serving certificate comes from the runners' own CA issuer, so cert-manager holds the only CA key and renews what it issued. It is not the gateways' MITM CA: that one signs leaves for hostnames taken from users' credential hosts, and one naming a runner's Service host would pass for the runner, since the controller trusts whatever that CA signed. It names only the Service host the controller dials, and is good for serving alone. The Secret carries the runner's labels so the sweep's one List of runner Secrets finds it too.
 func (r *AgentReconciler) buildRunnerCertificate(owner string, ownerRefs []metav1.OwnerReference) *Certificate {
-	name := r.runnerTLSName(owner)
-	labels := vmRunnerLabels(owner, r.config.ReleaseName)
-	return &Certificate{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: labels, OwnerReferences: ownerRefs},
-		Spec: CertificateSpec{
-			SecretName:     name,
-			SecretTemplate: &CertificateSecretTemplate{Labels: labels},
-			DNSNames:       []string{r.runnerHost(owner)},
-			Usages:         []string{"digital signature", "server auth"},
-			IssuerRef: IssuerReference{
-				Name:  r.config.VMRunnerCAIssuer,
-				Kind:  "ClusterIssuer",
-				Group: "cert-manager.io",
-			},
-			PrivateKey: &CertificatePrivateKey{Algorithm: "ECDSA", Size: 256},
-		},
-	}
+	return buildCertificate(
+		r.runnerTLSName(owner),
+		r.config.Namespace,
+		r.config.VMRunnerCAIssuer,
+		vmRunnerLabels(owner, r.config.ReleaseName),
+		ownerRefs,
+		[]string{r.runnerHost(owner)},
+		[]string{"digital signature", "server auth"},
+	)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: every caller reaches an owner's runner the same way — read its token and the CA that issued its certificate, then dial it — so the credential is never handled anywhere but here. A runner whose certificate cert-manager has not issued yet cannot be dialled, and its pod cannot start either, so the caller requeues as it does for a gateway's leaf.
@@ -980,32 +972,13 @@ func (r *AgentReconciler) runnerPodsAreGone(ctx context.Context, owner string) b
 	return len(pods) == 0
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a Warning Event on what a runner left behind, since the runner's Deployment, which carries the controller's other runner Events, is gone by then: the object itself is what an operator finds it by. The name is the caller's, and one already taken is an Event an earlier pass wrote about the same object, so it is left as it is; an Event that cannot be written never fails a removal.
-func (r *AgentReconciler) writeLeftoverEvent(ctx context.Context, name string, target corev1.ObjectReference, reason, message string) {
-	now := metav1.Now()
-	event := &corev1.Event{
-		ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: target.Namespace},
-		InvolvedObject: target,
-		Reason:         reason,
-		Message:        message,
-		Type:           corev1.EventTypeWarning,
-		Source:         corev1.EventSource{Component: "platform-controller"},
-		FirstTimestamp: now,
-		LastTimestamp:  now,
-		Count:          1,
-	}
-	if _, err := r.client.CoreV1().Events(target.Namespace).Create(ctx, event, metav1.CreateOptions{}); err != nil && !k8serrors.IsAlreadyExists(err) {
-		slog.Warn("writing an event on what a VM runner left behind failed", "object", target.Name, "reason", reason, "error", err)
-	}
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: the Event written on a claim a runner left behind, keyed by the claim's name and UID, so an operator finds the disks and decides about them, and a claim of the same name gets a warning of its own.
-func (r *AgentReconciler) claimLeftBehindEvent(ctx context.Context, namespace string, claim corev1.ObjectReference) {
+func (r *AgentReconciler) claimLeftBehindEvent(ctx context.Context, _ string, claim corev1.ObjectReference) {
 	name := claim.Name + ".claim-left-behind"
 	if claim.UID != "" {
 		name = fmt.Sprintf("%s.%s.claim-left-behind", claim.Name, claim.UID)
 	}
-	r.writeLeftoverEvent(ctx, name, claim, reasonRunnerClaimLeftBehind, "no VM runner is left for this claim and its owner has no Agent; this controller never deletes a claim, so an operator removes it when the disks on it are not needed")
+	r.emitEvent(ctx, name, "", claim, corev1.EventTypeWarning, reasonRunnerClaimLeftBehind, "no VM runner is left for this claim and its owner has no Agent; this controller never deletes a claim, so an operator removes it when the disks on it are not needed")
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what the runner component label finds of one release, by owner: the objects this controller gives an owner's runner and nothing else that carries the label, such as a Secret someone copied out of one of them, and the claim it never removes. A Secret list carries its payloads, which is what the sweep's other Secret list already costs, and every other list is small.
@@ -1241,7 +1214,7 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 	r.runnerMu.Lock()
 	delete(r.runners, owner)
 	r.runnerMu.Unlock()
-	r.ownerless.Delete(owner)
+	r.orphans.clear(orphanOwnerlessPrefix + owner)
 	r.usageSecrets.Delete(owner)
 	r.runnerWakes.Delete(owner)
 	slog.Info("removed the VM runner of an owner with no vm agents left", "owner", owner)
@@ -1312,13 +1285,13 @@ func (r *AgentReconciler) leftoverEvent(ctx context.Context, left runnerObject, 
 	if uid == "" {
 		return
 	}
-	r.writeLeftoverEvent(ctx, fmt.Sprintf("%s-%s.left-behind", strings.ToLower(left.kind), uid), corev1.ObjectReference{
+	r.emitEvent(ctx, fmt.Sprintf("%s-%s.left-behind", strings.ToLower(left.kind), uid), "", corev1.ObjectReference{
 		APIVersion: left.apiVersion,
 		Kind:       left.kind,
 		Name:       left.name,
 		Namespace:  namespace,
 		UID:        uid,
-	}, left.reason, message)
+	}, corev1.EventTypeWarning, left.reason, message)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner whose runner cannot be scheduled waits forever, and the Deployment only reports zero ready replicas — the pod holds the one account of why, so the agent's status carries it rather than "still starting" until someone reads the cluster by hand. An unschedulable runner gets a reason of its own, which the api-server reads as a failed start rather than one still coming up, and so does a runner on a node the cluster has lost, which no wait outgrows; a node that only blips is not lost, so its owners keep waiting for a runner that comes back with it. The node is not named: the message reaches the owner, who can do nothing with a hostname, while the Warning Event on their agents and the shipped alert carry it for the operator. A pod that has finished is not that runner: an evicted one is what a lost node leaves behind, and it must not speak over the replacement that is waiting for its claim.

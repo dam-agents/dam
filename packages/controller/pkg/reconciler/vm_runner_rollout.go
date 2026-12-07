@@ -366,7 +366,10 @@ func (r *AgentReconciler) busyAgents(ctx context.Context, ready []string) []stri
 	probed := make([]bool, len(ready))
 	var wg sync.WaitGroup
 	for i, id := range ready {
-		wg.Go(func() { probed[i] = r.busyProbe(ctx, id) })
+		wg.Go(func() {
+			idle, answered := r.podStatus(ctx, id)
+			probed[i] = answered && !idle
+		})
 	}
 	wg.Wait()
 	var busy []string
@@ -478,6 +481,52 @@ func (r *AgentReconciler) readyMachines(ctx context.Context, owner string) (read
 	return ready, unreadable
 }
 
+type runnerRollOutcome int
+
+const (
+	rollInvalid runnerRollOutcome = iota
+	rollSettled
+	rollTimedOut
+	rollSkippedOwner
+	rollStall
+	rollGiveUp
+	rollWaitPod
+	rollWaitMachines
+)
+
+func (r *AgentReconciler) classifyRunnerRoll(ctx context.Context, dep *appsv1.Deployment, timeout time.Duration) runnerRollOutcome {
+	rolledAt, err := time.Parse(time.RFC3339, dep.Annotations[annRunnerRolledAt])
+	if err != nil {
+		return rollInvalid
+	}
+	podReady := runnerPodRolledOut(dep)
+	timedOut := time.Since(rolledAt) > timeout
+	if !podReady {
+		if !timedOut {
+			return rollWaitPod
+		}
+		if r.runnerPodStuckOnItsOwner(ctx, dep) {
+			slog.Error("vm runner: the rolled pod never started for a reason of its own owner, skipping it so the next runner may roll", "owner", dep.Labels[envoyOwnerLabel], "runner", dep.Name, "timeout", timeout)
+			telemetry.RunnerRollSkipped(ctx)
+			return rollSkippedOwner
+		}
+		if dep.Annotations[annRunnerStalled] == "" {
+			return rollStall
+		}
+		if r.runnerRollGivenUp(ctx, dep) {
+			return rollGiveUp
+		}
+		return rollWaitPod
+	}
+	if timedOut {
+		return rollTimedOut
+	}
+	if dep.Annotations[annRunnerAwaiting] == "" {
+		return rollSettled
+	}
+	return rollWaitMachines
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the runners still mid-roll or mid-hand-off, read from the Deployments' annotations alone. Every owner's roll decision reads this under one lock, so it calls no runner: a hung runner would hold that lock for a call timeout and stall every owner's agent starts. Whether a runner's machines came back, or its runner took a new release, is asked on that owner's own turn (settleRunnerRoll, settleRunnerHandoff), which clears the annotations. A roll that has settled by its annotations alone — its new pod is ready and it had no machines to wait for — has them removed here, so the next pass reads it as settled. A roll whose new pod became ready but whose machines did not all come back within `rollout.settleTimeout` stops holding its place: a machine that never comes back, for a cause the owner's turn cannot read off its Agent, must not stall every other owner's upgrade. A machine whose Agent stopped during the roll is dropped from the wait on the owner's turn instead (agentLeftTheRoll), without waiting for the timeout. A roll whose new pod never became ready keeps its place instead — a pod that does not start is a broken runner release, and letting the next owner roll would break them too — and is marked stalled, reported at error level and counted, once — unless the pod never started for a fault of its owner alone (runnerPodStuckOnItsOwner), which is skipped, or its place has been held past `rollout.stalledTimeout` beside a ready peer on its pod shape (runnerRollGivenUp), which releases it and keeps the stalled mark until its pod is ready.
 func (r *AgentReconciler) runnersMidRoll(ctx context.Context) (rolling []string, total int, err error) {
 	if !r.runnerRoll.at.IsZero() && time.Since(r.runnerRoll.at) < r.rollViewTTL {
@@ -497,15 +546,17 @@ func (r *AgentReconciler) runnersMidRoll(ctx context.Context) (rolling []string,
 		if dep.Annotations[annRunnerRolledAt] == "" {
 			continue
 		}
-		settled, stalled := r.runnerRollSettled(ctx, dep, timeout)
-		if !settled {
-			if stalled {
-				if dep.Annotations[annRunnerStalled] == "" {
-					r.markRunnerRollStalled(ctx, dep, timeout)
-				} else if r.runnerRollGivenUp(ctx, dep) {
-					if r.giveUpRunnerRoll(ctx, dep) != nil {
-						continue
-					}
+		switch outcome := r.classifyRunnerRoll(ctx, dep, timeout); outcome {
+		case rollInvalid, rollSettled, rollSkippedOwner:
+		case rollTimedOut:
+			slog.Warn("vm runner: the roll's machines did not all come back in time, the next runner may roll", "owner", dep.Labels[envoyOwnerLabel], "timeout", timeout)
+		default:
+			switch outcome {
+			case rollStall:
+				r.markRunnerRollStalled(ctx, dep, timeout)
+			case rollGiveUp:
+				if r.giveUpRunnerRoll(ctx, dep) != nil {
+					continue
 				}
 			}
 			if !slices.Contains(rolling, dep.Name) {
@@ -539,27 +590,13 @@ func (r *AgentReconciler) clearRunnerStallMark(ctx context.Context, dep *appsv1.
 
 // UNIT_BOUNDARY_DESCRIPTION: an Event on the runner's Deployment, so a roll held back, or let through, is legible in `kubectl get events` and across the fleet without reading the controller's log and without one line per reconcile. Its name carries the nanosecond, as the controller's other Events do, so two transitions write two Events. An Event that cannot be written is logged and never fails the roll.
 func (r *AgentReconciler) runnerEvent(ctx context.Context, dep *appsv1.Deployment, eventType, reason, message string) {
-	now := metav1.Now()
-	event := &corev1.Event{
-		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s.%x", dep.Name, now.UnixNano()), Namespace: dep.Namespace},
-		InvolvedObject: corev1.ObjectReference{
-			APIVersion: "apps/v1",
-			Kind:       "Deployment",
-			Name:       dep.Name,
-			Namespace:  dep.Namespace,
-			UID:        dep.UID,
-		},
-		Reason:         reason,
-		Message:        message,
-		Type:           eventType,
-		Source:         corev1.EventSource{Component: "platform-controller"},
-		FirstTimestamp: now,
-		LastTimestamp:  now,
-		Count:          1,
-	}
-	if _, err := r.client.CoreV1().Events(dep.Namespace).Create(ctx, event, metav1.CreateOptions{}); err != nil {
-		slog.Warn("vm runner: writing an event on the runner failed", "runner", dep.Name, "reason", reason, "error", err)
-	}
+	r.emitEvent(ctx, "", dep.Name, corev1.ObjectReference{
+		APIVersion: "apps/v1",
+		Kind:       "Deployment",
+		Name:       dep.Name,
+		Namespace:  dep.Namespace,
+		UID:        dep.UID,
+	}, eventType, reason, message)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: records the stall on the runner Deployment and reports it once, after the write that records it landed: a write the API server refuses leaves no mark, so the next pass reports the same transition again, and a mark the pass reads back from the informer's older copy does too. The write's own response is what the mark and the read-your-writes cache carry, so the give-up that follows writes from the resource version this one landed at. A failed write answers nil and reports nothing.
@@ -600,83 +637,58 @@ func (r *AgentReconciler) giveUpRunnerRoll(ctx context.Context, dep *appsv1.Depl
 	return given
 }
 
-func (r *AgentReconciler) runnerRollSettled(ctx context.Context, dep *appsv1.Deployment, timeout time.Duration) (settled, stalled bool) {
-	owner := dep.Labels[envoyOwnerLabel]
-	rolledAt, err := time.Parse(time.RFC3339, dep.Annotations[annRunnerRolledAt])
-	if err != nil {
-		return true, false
-	}
-	podReady := runnerPodRolledOut(dep)
-	if time.Since(rolledAt) > timeout {
-		if !podReady {
-			if r.runnerPodStuckOnItsOwner(ctx, dep) {
-				slog.Error("vm runner: the rolled pod never started for a reason of its own owner, skipping it so the next runner may roll", "owner", owner, "runner", dep.Name, "timeout", timeout)
-				telemetry.RunnerRollSkipped(ctx)
-				return true, false
-			}
-			return false, true
-		}
-		slog.Warn("vm runner: the roll's machines did not all come back in time, the next runner may roll", "owner", owner, "timeout", timeout)
-		return true, false
-	}
-	return podReady && dep.Annotations[annRunnerAwaiting] == "", false
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: settles the owner's own roll once its new pod is ready and every machine that was ready before the roll is ready again, or its Agent no longer asks it to run (agentLeftTheRoll), and gives the wait up at `rollout.settleTimeout` whatever the pod is doing. It runs on the owner's turn, under the owner's lock and outside the roll lock, so the runner it calls holds up only this owner. The timeout is checked here and not only where a place in the roll is asked for: a runner already on its configured pod asks for no place, so a wait it never finishes would otherwise outlive the timeout that bounds it — and that wait is what pins its machines awake. A pod that never became ready keeps its place, since its release goes no further, and is marked stalled; the mark is also what stops the pin, so a broken release cannot hold the owner's machines up for good. A roll of a runner with no ready machines waits on nothing, so its own turn ends it as soon as the new pod is ready: the mark that records the roll keeps the idle checker from scaling that runner to zero, and the last such runner of an upgrade has no other owner's roll left to clear it.
 func (r *AgentReconciler) settleRunnerRoll(ctx context.Context, owner string, dep *appsv1.Deployment) *appsv1.Deployment {
-	awaiting := dep.Annotations[annRunnerAwaiting]
-	rolledAt, err := time.Parse(time.RFC3339, dep.Annotations[annRunnerRolledAt])
-	if err != nil {
+	_, timeout := runnerRolloutLimits(r.config.VM.Runner)
+	switch r.classifyRunnerRoll(ctx, dep, timeout) {
+	case rollInvalid:
 		if dep.Annotations[annRunnerStalled] != "" && runnerPodRolledOut(dep) {
 			return r.clearRunnerStallMark(ctx, dep)
 		}
 		return dep
-	}
-	// UNIT_BOUNDARY_DESCRIPTION: the pod's own state is read before the machines, since a roll whose pod never started has no machine to ask about and still has a place to give up. A roll of a runner with no ready machines writes no awaiting list, so a check behind that list would never bound the last such runner of an upgrade, whose owner is the only one that would ever settle it.
-	_, timeout := runnerRolloutLimits(r.config.VM.Runner)
-	timedOut := time.Since(rolledAt) > timeout
-	if !runnerPodRolledOut(dep) {
-		if !timedOut {
-			return dep
-		}
-		if r.runnerPodStuckOnItsOwner(ctx, dep) {
-			slog.Error("vm runner: the rolled pod never started for a reason of its own owner, skipping it so the next runner may roll", "owner", owner, "runner", dep.Name, "timeout", timeout)
-			telemetry.RunnerRollSkipped(ctx)
-			r.releaseRunnerRoll(ctx, dep, "skipped, its pod never started for a reason of its own owner")
-			return dep
-		}
-		if dep.Annotations[annRunnerStalled] == "" {
-			if marked := r.markRunnerRollStalled(ctx, dep, timeout); marked != nil {
-				return marked
-			}
-			return dep
-		}
-		if r.runnerRollGivenUp(ctx, dep) {
-			if given := r.giveUpRunnerRoll(ctx, dep); given != nil {
-				return given
-			}
+	case rollWaitPod:
+		return dep
+	case rollSkippedOwner:
+		r.releaseRunnerRoll(ctx, dep, "skipped, its pod never started for a reason of its own owner")
+		return dep
+	case rollStall:
+		if marked := r.markRunnerRollStalled(ctx, dep, timeout); marked != nil {
+			return marked
 		}
 		return dep
-	}
-	if awaiting == "" {
+	case rollGiveUp:
+		if given := r.giveUpRunnerRoll(ctx, dep); given != nil {
+			return given
+		}
+		return dep
+	case rollSettled:
 		if updated := r.releaseRunnerRoll(ctx, dep, ""); updated != nil {
 			return updated
 		}
 		return dep
+	case rollTimedOut:
+		if dep.Annotations[annRunnerAwaiting] == "" {
+			if updated := r.releaseRunnerRoll(ctx, dep, ""); updated != nil {
+				return updated
+			}
+			return dep
+		}
+		if dep.Annotations[annRunnerStalled] != "" {
+			dep = r.clearRunnerStallMark(ctx, dep)
+		}
+		slog.Warn("vm runner: the roll's machines did not all come back in time, the next runner may roll", "owner", owner, "awaiting", dep.Annotations[annRunnerAwaiting], "timeout", timeout)
+		r.releaseRunnerRoll(ctx, dep, "gave up at the settle timeout, its machines did not all come back")
+		return dep
+	case rollWaitMachines:
 	}
 	if dep.Annotations[annRunnerStalled] != "" {
 		dep = r.clearRunnerStallMark(ctx, dep)
-	}
-	if timedOut {
-		slog.Warn("vm runner: the roll's machines did not all come back in time, the next runner may roll", "owner", owner, "awaiting", awaiting, "timeout", timeout)
-		r.releaseRunnerRoll(ctx, dep, "gave up at the settle timeout, its machines did not all come back")
-		return dep
 	}
 	client, err := r.runnerFor(ctx, owner)
 	if err != nil {
 		return dep
 	}
-	for _, id := range strings.Split(awaiting, ",") {
+	for _, id := range strings.Split(dep.Annotations[annRunnerAwaiting], ",") {
 		if st, err := client.Status(ctx, id); err == nil && st.Ready {
 			continue
 		}

@@ -266,7 +266,7 @@ func TestOrphanSweepDeletesAMachineNoAgentOfThisOwnerClaims(t *testing.T) {
 	r.ReconcileOrphanMachines(ctx)
 	assert.Empty(t, node.deleted, "a machine one sweep finds unclaimed waits the grace")
 
-	r.orphanMachines.Store(testOwner+"/someone-elses", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/someone-elses", time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 
 	assert.Equal(t, []string{"someone-elses"}, node.deleted,

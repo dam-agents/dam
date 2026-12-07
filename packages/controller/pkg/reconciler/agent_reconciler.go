@@ -46,11 +46,10 @@ type AgentReconciler struct {
 	config  *config.Config
 
 	budgetMu              sync.Mutex
-	ownerLocks            map[string]*sync.Mutex
+	ownerLocks            ownerLocker
 	parkedRetry           map[string]struct{}
 	memoryGraces          map[string]memoryGrace
 	memoryWaitWrites      sync.Map
-	busyProbe             func(ctx context.Context, agentName string) bool
 	podStatus             func(ctx context.Context, agentName string) (idle, answered bool)
 	runnerMu              sync.Mutex
 	runners               map[string]runnerConn
@@ -68,9 +67,8 @@ type AgentReconciler struct {
 	listSecretMeta        func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error)
 	anchors               bool
 	absorbed              func(context.Context) error
-	anchorOrphanSince     sync.Map
+	orphans               graceTracker
 	anchorLocks           sync.Map
-	releaseNsOrphanSince  sync.Map
 	agentCache            cache.GenericLister
 	agentCacheSynced      cache.InformerSynced
 	budgetCache           cache.GenericLister
@@ -105,8 +103,6 @@ type AgentReconciler struct {
 	poolLevels            sync.Map
 	notReadyPolls         sync.Map
 	vmStartClocks         sync.Map
-	ownerless             sync.Map
-	orphanMachines        sync.Map
 	machineWatchMu        sync.Mutex
 	machineWatches        map[string]*machineWatch
 	pressureWatches       map[string]*machineWatch
@@ -136,10 +132,6 @@ type AgentReconciler struct {
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, cfg *config.Config) *AgentReconciler {
 	r := &AgentReconciler{client: client, dynamic: dyn, config: cfg, rollViewTTL: runnerRollViewTTL,
 		backend: crAgentBackend{dynamic: dyn, namespace: cfg.Namespace}}
-	r.busyProbe = func(ctx context.Context, name string) bool {
-		idle, answered := agentIdleStatus(ctx, r.config.Namespace, name)
-		return answered && !idle
-	}
 	r.podStatus = func(ctx context.Context, name string) (bool, bool) {
 		return agentIdleStatus(ctx, r.config.Namespace, name)
 	}
@@ -963,6 +955,7 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 
 	r.clearParkedRetry(name)
 	r.memoryWaitWrites.Delete(name)
+	r.orphans.clear(orphanAnchorPrefix + name)
 	unresolvedGrants.forget(name)
 	return nil
 }

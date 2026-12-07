@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -43,32 +42,12 @@ type ownerLeafAgent struct {
 // UNIT_BOUNDARY_DESCRIPTION: one leaf certificate for the owner gateway, naming every host any of its agents intercepts. A machine trusts the platform CA for every name anyway, so one leaf per owner gives a guest nothing a per-agent leaf did not. A new host re-issues it, and Envoy reads the new files through its watched directory without a restart.
 func buildOwnerLeafCertificate(owner string, cfg *config.Config, agents []ownerLeafAgent, ownerRefs []metav1.OwnerReference) *Certificate {
 	name := ownerGatewayName(cfg.ReleaseName, owner)
-	var hosts []string
+	chainSets := make([][]envoyHostChain, 0, len(agents))
 	for _, a := range agents {
-		for _, c := range chainsFromSecrets(a.Secrets, a.L7Hosts) {
-			if !slices.Contains(hosts, c.Host) {
-				hosts = append(hosts, c.Host)
-			}
-		}
+		chainSets = append(chainSets, chainsFromSecrets(a.Secrets, a.L7Hosts))
 	}
-	if cfg.TelemetryEnabled() && !slices.Contains(hosts, cfg.TelemetryCollectorHost) {
-		hosts = append(hosts, cfg.TelemetryCollectorHost)
-	}
-	slices.Sort(hosts)
-	if len(hosts) == 0 {
-		hosts = []string{name + ".mitm-placeholder.invalid"}
-	}
-	labels := ownerGatewayLabels(cfg.ReleaseName, owner)
-	return &Certificate{
-		ObjectMeta: metav1.ObjectMeta{Name: name + ownerGatewayLeafSuffix, Namespace: cfg.Namespace, Labels: labels, OwnerReferences: ownerRefs},
-		Spec: CertificateSpec{
-			SecretName:     name + ownerGatewayLeafSuffix,
-			SecretTemplate: &CertificateSecretTemplate{Labels: labels},
-			DNSNames:       hosts,
-			IssuerRef:      IssuerReference{Name: cfg.EnvoyMitmCAIssuer, Kind: "ClusterIssuer", Group: "cert-manager.io"},
-			PrivateKey:     &CertificatePrivateKey{Algorithm: "ECDSA", Size: 256},
-		},
-	}
+	hosts := leafCertificateHosts(name, cfg, chainSets...)
+	return buildCertificate(name+ownerGatewayLeafSuffix, cfg.Namespace, cfg.EnvoyMitmCAIssuer, ownerGatewayLabels(cfg.ReleaseName, owner), ownerRefs, hosts, nil)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: writes the owner gateway's files only when what it mounts changed, and logs counts, never a value. Its content hash is an annotation over the credential keys alone, which is what a pod's credential sync is nudged by, so a listener change never asks for one.

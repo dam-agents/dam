@@ -40,7 +40,7 @@ func setupRolloutReconciler(t *testing.T, owners ...string) (*AgentReconciler, m
 	t.Helper()
 	r, _, _ := setupVMReconciler(t, vmAgentCR())
 	r.rollViewTTL = 0
-	r.busyProbe = func(context.Context, string) bool { return false }
+	r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 	cs := r.client.(*fake.Clientset)
 	cs.PrependReactor("update", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		dep := action.(k8stesting.UpdateAction).GetObject().(*appsv1.Deployment)
@@ -218,7 +218,7 @@ func TestARunnerRollWaitsForItsAgentsToBeIdle(t *testing.T) {
 		nodes[owner].set("busy-"+owner, vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	}
 	busy := map[string]bool{"busy-owner-a": true, "busy-owner-c": true}
-	r.busyProbe = func(_ context.Context, name string) bool { return busy[name] }
+	r.podStatus = func(_ context.Context, name string) (bool, bool) { return !busy[name], true }
 	changeRunnerPod(r)
 
 	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
@@ -268,7 +268,7 @@ func TestARunnerThatCannotReachItsImageCacheRollsWithoutWaitingForIdle(t *testin
 		nodes[owner].specs["busy"+owner] = vmrunner.MachineSpec{Running: true}
 		nodes[owner].set("busy"+owner, vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	}
-	r.busyProbe = func(_ context.Context, _ string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	changeRunnerPod(r)
 	r.config.VM.Runner.Rollout.MaxConcurrent = 2
 
@@ -300,7 +300,7 @@ func TestASingleRefusedConnectDoesNotSkipTheIdleWait(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(context.Context, string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	changeRunnerPod(r)
 
 	nodes["owner-a"].imageCache = vmrunner.RunnerImageCache{Socket: "/var/lib/platform/images/.cache.sock", Error: "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)"}
@@ -354,7 +354,7 @@ func TestAnExpiredGraceRollsTheRunnerInOnePass(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(context.Context, string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	changeRunnerPod(r)
 	nodes["owner-a"].imageCache = vmrunner.RunnerImageCache{Socket: "/var/lib/platform/images/.cache.sock", Error: "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)"}
 	backdateRunnerAnnotation(t, r, "owner-a", annRunnerCacheDown, defaultRunnerCacheDownGrace+time.Minute)
@@ -371,7 +371,7 @@ func TestARollThatStopsBeingNeededClearsTheCacheStamp(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(context.Context, string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	boot := r.config.VM.Runner.BootMiB
 	changeRunnerPod(r)
 
@@ -390,7 +390,7 @@ func TestAnOutageNoPassCouldWatchDoesNotCountTowardTheGrace(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a", "owner-b")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(_ context.Context, id string) bool { return id == "busy" }
+	r.podStatus = func(_ context.Context, id string) (bool, bool) { return id != "busy", true }
 	r.config.VM.Runner.Rollout.MaxConcurrent = 1
 	changeRunnerPod(r)
 
@@ -417,7 +417,7 @@ func TestARunnerThatCannotBeAskedKeepsTheIdleWait(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(context.Context, string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	changeRunnerPod(r)
 	nodes["owner-a"].imageCacheFails = true
 
@@ -462,11 +462,11 @@ func TestAPartialInventoryProbesWhatItReadAndWaitsForTheRest(t *testing.T) {
 	}
 	var mu sync.Mutex
 	probed := map[string]bool{}
-	r.busyProbe = func(_ context.Context, id string) bool {
+	r.podStatus = func(_ context.Context, id string) (bool, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		probed[id] = true
-		return false
+		return true, true
 	}
 	changeRunnerPod(r)
 	nodes["owner-a"].failStatusOf("unread", true)
@@ -522,7 +522,7 @@ func TestTheWaitOverEventFollowsTheRoll(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(context.Context, string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	changeRunnerPod(r)
 	backdateRunnerAnnotation(t, r, "owner-a", annRunnerBusy, defaultRunnerIdleWait+time.Minute)
 
@@ -554,7 +554,7 @@ func TestARollWhoseWaitCannotBeRecordedSaysNothing(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(context.Context, string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	changeRunnerPod(r)
 
 	cs := r.client.(*fake.Clientset)
@@ -603,7 +603,7 @@ func TestARollHeldForIdleSaysSoOnce(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(context.Context, string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	changeRunnerPod(r)
 
 	require.NoError(t, r.applyRunnerDeployment(ctx, "owner-a", r.runnerOwnerRef(ctx), true, nil))
@@ -1794,7 +1794,7 @@ func TestAReleaseWhoseMachinesMustRebootRollsThePodWithoutWaitingForIdle(t *test
 	settleRunnerPod(t, r, testOwner)
 	nodes[testOwner].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(context.Context, string) bool { return true }
+	r.podStatus = func(context.Context, string) (bool, bool) { return false, true }
 	r.config.VM.Runner.Image = runnerV2
 	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	require.Equal(t, []string{runnerV2}, nodes[testOwner].named, "the release is named first, as any release is")
@@ -1817,7 +1817,7 @@ func TestAChangedPodStillWaitsForIdleWithARebootReleasePending(t *testing.T) {
 	r, nodes := setupRolloutReconciler(t, "owner-a", "owner-b")
 	nodes["owner-a"].specs["busy"] = vmrunner.MachineSpec{Running: true}
 	nodes["owner-a"].set("busy", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	r.busyProbe = func(_ context.Context, id string) bool { return id == "busy" }
+	r.podStatus = func(_ context.Context, id string) (bool, bool) { return id != "busy", true }
 	changeRunnerPod(r)
 	nodes["owner-a"].release = vmrunner.RunnerRelease{Running: runnerV1, Target: runnerV2, Held: vmrunner.HeldReboot}
 
