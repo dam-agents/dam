@@ -1,6 +1,5 @@
 import {
   aliasForTemplateId,
-  createModelDiscovery,
   displayNameForTemplate,
   harnessFits,
   layerMetadata,
@@ -27,7 +26,6 @@ import { VENDORED_PRICE_TABLE } from "api-server-api/model-prices";
 import { getLogger } from "../../../core/logger.js";
 import { connectionEnv as envOf } from "../domain/connection-env.js";
 import type { SecretStore } from "../../secret-store/index.js";
-import { outboundFetch } from "../infrastructure/outbound-fetch.js";
 import {
   harnessCapabilityOf,
   loadShippedHarnessFacts,
@@ -60,15 +58,13 @@ export interface ProviderModelCatalog {
  */
 export function createProviderModelCatalog(deps: {
   secretStore: SecretStore;
-  discover?: ModelDiscovery;
+  discover: ModelDiscovery;
   table?: PriceTable;
   now?: () => Date;
   refreshMs?: number;
   shipped?: Record<string, ShippedHarnessFacts>;
 }): ProviderModelCatalog {
-  const discover =
-    deps.discover ??
-    createModelDiscovery({ log: logListing, fetchImpl: outboundFetch });
+  const { discover } = deps;
   const table = deps.table ?? VENDORED_PRICE_TABLE;
   const now = deps.now ?? (() => new Date());
   const refreshMs = deps.refreshMs ?? REFRESH_MS;

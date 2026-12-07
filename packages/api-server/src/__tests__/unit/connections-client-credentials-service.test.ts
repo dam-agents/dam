@@ -155,6 +155,11 @@ function makeService(
         throw new Error("Unexpected dependency: s3CredentialProbe");
       },
     },
+    providerModelCatalog: {
+      read: async () => {
+        throw new Error("Unexpected dependency: providerModelCatalog");
+      },
+    },
     providerBalance: {
       lookup: async () => {
         throw new Error("Unexpected dependency: providerBalance");

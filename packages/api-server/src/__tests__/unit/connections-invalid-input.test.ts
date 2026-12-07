@@ -50,6 +50,7 @@ describe("connection create with an invalid input", () => {
       oauthEngine: unused(),
       githubAppEngine: unused(),
       s3CredentialProbe: unused(),
+      providerModelCatalog: unused(),
       providerBalance: unused(),
       credentialProbe: unused(),
       providerKeyProbe: unused(),

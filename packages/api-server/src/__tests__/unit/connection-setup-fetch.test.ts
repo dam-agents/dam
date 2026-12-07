@@ -30,7 +30,7 @@ import {
 import { createCredentialProbe } from "../../modules/connections/infrastructure/credential-probe.js";
 import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
 import { createS3CredentialProbe } from "../../modules/connections/infrastructure/s3-credential-probe.js";
-import { createProviderModelCatalog } from "../../modules/connections/services/provider-model-catalog.js";
+import { composeConnectionsAtBoot } from "../../modules/connections/compose.js";
 import { createModelInfoPriceFetch } from "../../modules/spend/infrastructure/model-info-prices.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
@@ -999,7 +999,15 @@ describe("post-setup provider reads", () => {
     const secretStore = {
       getField: async () => "sk-ant-secret",
     } as unknown as SecretStore;
-    const catalog = createProviderModelCatalog({ secretStore });
+    const catalog = composeConnectionsAtBoot({
+      db: {} as never,
+      secretStore,
+      pendingFlowStore: createMemoryTtlStore(600_000),
+      secretRequestStores: {
+        pending: createMemoryTtlStore(600_000),
+        outcomes: createMemoryTtlStore(600_000),
+      },
+    }).providerModelCatalog;
     const conn: Connection = {
       id: "conn-anthropic",
       ownerId: "owner",
