@@ -1,0 +1,21 @@
+{
+  "name": "e2e-shared",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@playwright/test": "^1.65.1",
+    "@trpc/client": "^11.31.0",
+    "@trpc/server": "^11.31.0",
+    "api-server-api": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "dev-config": "workspace:*",
+    "typescript": "^6.0.3"
+  }
+}

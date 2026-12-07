@@ -8,6 +8,7 @@
     "@trpc/client": "^11.25.2",
     "@trpc/server": "^11.25.2",
     "api-server-api": "workspace:*",
+    "e2e-shared": "workspace:*",
     "playwright-bdd": "9.2.1"
   },
   "devDependencies": {

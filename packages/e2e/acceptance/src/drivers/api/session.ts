@@ -1,6 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-
-import { submitSignInForm } from "../../auth.js";
+import { submitKeycloakLoginForm } from "e2e-shared";
 import { baseUrl } from "../../config.js";
 import type { Person } from "../../people.js";
 import type { World } from "../../world.js";
@@ -66,7 +65,7 @@ async function answerInTheBrowser(
   answer: CliAnswer,
 ): Promise<void> {
   await page.goto(grant.verification_uri_complete);
-  await submitSignInForm(page, person.account);
+  await submitKeycloakLoginForm(page, person.account, { waitForApp: false });
   const consent = page.waitForResponse((res) =>
     new URL(res.url()).pathname.endsWith("/login-actions/consent"),
   );

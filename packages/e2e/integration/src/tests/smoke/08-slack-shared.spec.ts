@@ -4,7 +4,6 @@ import { connectionEgressPlaceholder } from "api-server-api";
 import { waitForAgentRunning } from "../../lib/agents.js";
 import { createApiClient } from "../../lib/api-client.js";
 import { getAccessToken } from "../../lib/auth.js";
-import { getConnectionId } from "../../lib/connections.js";
 import {
   agentName,
   connectionName,
@@ -28,9 +27,11 @@ test("shared turns run under the OWNER's credentials whoever asked", async () =>
     id: agentId,
     slackChannelId: sharedChannelId,
   });
-  const placeholder = connectionEgressPlaceholder(
-    await getConnectionId(api, connectionName),
+  const connection = (await api.connections.list.query()).find(
+    (c) => c.name === connectionName,
   );
+  if (!connection) throw new Error(`connection ${connectionName} not found`);
+  const placeholder = connectionEgressPlaceholder(connection.id);
 
   await test.step("a stranger's fetch turn carries the owner's credential", async () => {
     await api.e2e.slackResetOutbound.mutate();

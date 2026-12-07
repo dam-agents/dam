@@ -4,7 +4,7 @@ Last verified: 2026-12-02
 
 The **acceptance suite** states what the product does, as Gherkin feature files, and runs every Example against a real install.
 It is the spec of the product's behaviour: a pull request that changes behaviour changes an Example.
-It runs beside the integration suite on every e2e run ([e2e](e2e.md)), through the API, the web UI and the CLI.
+It runs beside the integration suite on every e2e run ([e2e](e2e.md)), through the API and the web UI.
 
 ## How it works
 
@@ -34,10 +34,10 @@ The coverage report lists it, since Playwright's report leaves it out.
 
 ### Surfaces and Drivers
 
-Each step definition is one call into a **Driver**, and each surface has its own Drivers: the API, the web UI and the CLI.
+Each step definition is one call into a **Driver**, and each surface has its own Drivers: the API and the web UI.
 A Driver is split by capability, so its code grows with the product and not with the number of Examples.
 Every Example runs through the API, with chats on the same relay the web UI uses.
-An Example tagged `@ui` or `@cli` also runs on that surface, as a test of its own.
+An Example tagged `@ui` also runs on that surface, as a test of its own.
 
 Given steps always set up state through the API, whatever the surface.
 On another surface, a Given step only opens the page that the When step acts on, and a check holds the step definitions to that.

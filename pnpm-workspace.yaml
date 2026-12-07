@@ -2,6 +2,7 @@ packages:
   - "packages/*"
   - "packages/e2e/agents/mock"
   - "packages/e2e/agents/mock-api"
+  - "packages/e2e/shared"
   - "packages/e2e/integration"
   - "packages/e2e/acceptance"
   - "packages/agents/pi-agent/rootfs/usr/local/share/pi-platform/extensions/*"

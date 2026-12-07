@@ -12,9 +12,10 @@
       "packages/controller/pkg/reconciler/envoy_connection_address.go"
     ],
     "25-sidebar-order": [
-      "packages/api-server/src/modules/sidebar-order",
-      "packages/api-server-api/src/modules/sidebar-order",
-      "packages/ui/src/modules/agents/*sidebar*"
+      "packages/e2e/integration/src/tests/smoke/25-sidebar-order.spec.ts",
+      "packages/ui/src/modules/agents/*sidebar*",
+      "packages/ui/src/modules/sessions/components/session-row.tsx",
+      "packages/ui/src/modules/sessions/components/sidebar-agent-sessions.tsx"
     ],
     "27-vm-boot-matrix": [
       "packages/vm-runner",

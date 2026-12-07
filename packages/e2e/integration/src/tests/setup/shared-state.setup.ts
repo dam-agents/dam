@@ -9,7 +9,6 @@ import {
 } from "../../lib/agents.js";
 import { createApiClient } from "../../lib/api-client.js";
 import { getAccessToken, submitKeycloakLoginForm } from "../../lib/auth.js";
-import { ensureCustomHeaderConnection } from "../../lib/connections.js";
 import {
   agentName,
   connectionHost,
@@ -55,14 +54,23 @@ setup("take away the shared account's assistant", async () => {
 setup("make the suite's connection, provider and mock agent", async () => {
   setup.setTimeout(300_000);
   const api = createApiClient(await getAccessToken());
-  const connectionId = await ensureCustomHeaderConnection(api, {
-    name: connectionName,
-    host: connectionHost,
-    headerName,
-    valueFormat,
-    value: sentinel,
-    envName,
-  });
+  const existingConnection = (await api.connections.list.query()).find(
+    (c) => c.name === connectionName,
+  );
+  const connectionId =
+    existingConnection?.id ??
+    (
+      await api.connections.create.mutate({
+        templateId: "custom-header",
+        authKind: "header",
+        name: connectionName,
+        host: connectionHost,
+        headerName,
+        valueFormat,
+        value: sentinel,
+        envName,
+      })
+    ).id;
   if (
     !(await api.connections.list.query()).some((c) => c.templateId === "openai")
   )
