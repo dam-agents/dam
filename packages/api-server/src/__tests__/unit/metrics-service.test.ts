@@ -4,17 +4,20 @@ import {
   createDisabledMetricsService,
   createMetricsService,
   type MetricsReader,
-  type MetricsWindow,
-} from "../../modules/metrics/index.js";
+  type TelemetryWindow,
+} from "../../modules/telemetry/index.js";
 
 function spyReader(): {
   reader: MetricsReader;
   calls: string[][];
-  windows: MetricsWindow[];
+  windows: TelemetryWindow[];
 } {
   const calls: string[][] = [];
-  const windows: MetricsWindow[] = [];
-  const record = async (agentIds: readonly string[], window: MetricsWindow) => {
+  const windows: TelemetryWindow[] = [];
+  const record = async (
+    agentIds: readonly string[],
+    window: TelemetryWindow,
+  ) => {
     calls.push([...agentIds]);
     windows.push(window);
     return [];
@@ -44,12 +47,7 @@ describe("metrics ownership gate", () => {
     });
     const overview = await svc.overview(query);
     expect(calls).toEqual([["agent-a", "agent-b"]]);
-    expect(overview).toEqual({
-      tokenSpendByModel: [],
-      tokenSpendByProvider: [],
-      runtimeBySession: [],
-      contextPerCall: [],
-    });
+    expect(overview).toEqual({ contextPerCall: [] });
   });
 
   it("narrows to a single owned agent", async () => {
@@ -72,12 +70,7 @@ describe("metrics ownership gate", () => {
       ...query,
       agentId: "agent-someone-else",
     });
-    expect(overview).toEqual({
-      tokenSpendByModel: [],
-      tokenSpendByProvider: [],
-      runtimeBySession: [],
-      contextPerCall: [],
-    });
+    expect(overview).toEqual({ contextPerCall: [] });
     expect(calls).toEqual([]);
   });
 

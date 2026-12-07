@@ -27,8 +27,6 @@ export interface AssistantSchedulesRepository {
     when: { at: Date; keepTime: boolean },
   ): Promise<AssistantScheduleRow | null>;
   delete(owner: string, kind: string): Promise<void>;
-  listAgentIds(): Promise<string[]>;
-  deleteForAgent(agentId: string): Promise<void>;
 }
 
 const toRow = (row: AssistantScheduleRow): AssistantScheduleRow => ({
@@ -97,19 +95,6 @@ export function createAssistantSchedulesRepository(
 
     async delete(owner, kind) {
       await db.delete(assistantSchedules).where(rowOf(owner, kind));
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .selectDistinct({ agentId: assistantSchedules.agentId })
-        .from(assistantSchedules);
-      return rows.map((r) => r.agentId);
-    },
-
-    async deleteForAgent(agentId) {
-      await db
-        .delete(assistantSchedules)
-        .where(eq(assistantSchedules.agentId, agentId));
     },
   };
 }

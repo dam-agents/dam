@@ -10,7 +10,6 @@ export interface WebSearchRepository {
     decidedBy: string;
   }): Promise<WebSearchRuleRow>;
   clearRule(agentId: string): Promise<void>;
-  listAgentIds(): Promise<string[]>;
 }
 
 function verdictOf(value: string): WebSearchVerdict {
@@ -45,13 +44,6 @@ export function createWebSearchRepository(db: Db): WebSearchRepository {
       await db
         .delete(webSearchRules)
         .where(eq(webSearchRules.agentId, agentId));
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .select({ agentId: webSearchRules.agentId })
-        .from(webSearchRules);
-      return rows.map((row) => row.agentId);
     },
   };
 }
