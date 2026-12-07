@@ -4,6 +4,7 @@ import type {
   SessionPin,
   SessionPinKey,
   SessionPinList,
+  SessionPinOrderInput,
 } from "api-server-api";
 import { useEffect, useMemo } from "react";
 
@@ -120,4 +121,48 @@ export function useSessionPinActions(): {
     },
     unpin: (key) => unpin.mutate(key),
   };
+}
+
+function withOrder(
+  pins: SessionPin[],
+  { agentId, sessionIds }: SessionPinOrderInput,
+): SessionPin[] {
+  const named = sessionIds.filter((id) =>
+    pins.some((pin) => pin.agentId === agentId && pin.sessionId === id),
+  );
+  const rest = pins
+    .filter((pin) => pin.agentId === agentId && !named.includes(pin.sessionId))
+    .sort((a, b) => a.position - b.position)
+    .map((pin) => pin.sessionId);
+  const ranked = [...named, ...rest];
+  return pins.map((pin) =>
+    pin.agentId === agentId
+      ? { ...pin, position: ranked.indexOf(pin.sessionId) }
+      : pin,
+  );
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: saving the person's order of one Agent's pinned
+ * Sessions. The rows take the new order at once, and a refused save puts
+ * them back and reads the pins again. The list keeps its own order, so
+ * today's Pinned section, which reads it, does not change.
+ */
+export function useSetSessionPinOrder() {
+  return useMutation(
+    trpc.sessionPins.setOrder.mutationOptions({
+      scope: SCOPE,
+      onMutate: async (input) => {
+        const before = queryClient.getQueryData<SessionPinList>(pinsKey());
+        await patchPins((pins) => withOrder(pins, input));
+        return { before };
+      },
+      onError: (_error, _input, context) => {
+        if (context?.before)
+          queryClient.setQueryData(pinsKey(), context.before);
+        refetchSessionPins();
+      },
+      meta: { errorToast: "Couldn't save the order of your pinned sessions" },
+    }),
+  );
 }

@@ -17,6 +17,7 @@ import type { GroupRows, TreeRow } from "../lib/group-rows.js";
 import { NavTreeGroupHeader } from "./nav-tree-group-header.js";
 import { NavTreeLine } from "./nav-tree-line.js";
 import { NavTreeMoreLine } from "./nav-tree-more-line.js";
+import { NavTreePinnedRows } from "./nav-tree-pinned-rows.js";
 import { NavTreeRow } from "./nav-tree-row.js";
 
 interface Props {
@@ -128,9 +129,11 @@ export function NavTreeGroup({
       ) : (
         <>
           {pinned.length > 0 && (
-            <div className="flex flex-col gap-px" data-testid="nav-tree-pinned">
-              {pinned.map(renderRow)}
-            </div>
+            <NavTreePinnedRows
+              agentId={agent.id}
+              rows={pinned}
+              renderRow={renderRow}
+            />
           )}
           {pinned.length > 0 && recent.length > 0 && (
             <div

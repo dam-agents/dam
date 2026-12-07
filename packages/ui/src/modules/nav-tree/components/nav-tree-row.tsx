@@ -89,6 +89,9 @@ export function NavTreeRow({
               type="button"
               data-row-main
               aria-current={row.open ? "page" : undefined}
+              aria-keyshortcuts={
+                row.pinned ? "Alt+ArrowUp Alt+ArrowDown" : undefined
+              }
               className={cn(
                 "min-w-0 flex-1 truncate text-left text-sm font-normal outline-none",
                 title ? "text-foreground" : "text-muted-foreground italic",
