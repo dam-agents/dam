@@ -39,15 +39,15 @@ export class OAuthTokenEndpointError extends Error {
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the endpoint's own error code, kept only when it
- * is shaped like one: a short lower-case identifier. Anything else the
- * endpoint wrote is its text, which can echo a token, and never leaves this
- * adapter. */
+ * is shaped like one: a short lower-case identifier. A present value with any
+ * other shape becomes the fixed `unrecognized` marker so callers can still
+ * tell it apart from an absent code without retaining provider text. */
 const OAUTH_ERROR_CODE_SHAPE = /^[a-z][a-z0-9_.-]{0,63}$/;
+const UNRECOGNIZED_OAUTH_ERROR = "unrecognized";
 
 function oauthErrorCode(value: unknown): string | undefined {
-  return typeof value === "string" && OAUTH_ERROR_CODE_SHAPE.test(value)
-    ? value
-    : undefined;
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  return OAUTH_ERROR_CODE_SHAPE.test(value) ? value : UNRECOGNIZED_OAUTH_ERROR;
 }
 
 function parseOAuthErrorCode(body: string): string | undefined {
@@ -135,6 +135,10 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
     if (!res.ok) {
       const txt = await res.text();
       const oauthError = parseOAuthErrorCode(txt);
+      const reportedError =
+        oauthError && oauthError !== UNRECOGNIZED_OAUTH_ERROR
+          ? oauthError
+          : undefined;
       const errCt = res.headers.get("content-type") ?? "";
       /* UNIT_BOUNDARY_DESCRIPTION: the endpoint's own text stays out of the
        * message, because a token endpoint can echo a token in it and the
@@ -142,7 +146,7 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
        * code say what happened. */
       throw new OAuthTokenEndpointError(
         `OAuth token endpoint ${provider.id}: ${res.status}${
-          oauthError ? ` (${oauthError})` : ""
+          reportedError ? ` (${reportedError})` : ""
         }`,
         {
           status: res.status,
@@ -179,8 +183,10 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
     }
     if (!data.access_token) {
       const error = oauthErrorCode(data.error);
+      const reportedError =
+        error && error !== UNRECOGNIZED_OAUTH_ERROR ? error : undefined;
       throw new OAuthTokenEndpointError(
-        `OAuth ${provider.id} rejected the request${error ? ` (${error})` : ""}`,
+        `OAuth ${provider.id} rejected the request${reportedError ? ` (${reportedError})` : ""}`,
         {
           status: res.status,
           ...(error ? { oauthError: error } : {}),

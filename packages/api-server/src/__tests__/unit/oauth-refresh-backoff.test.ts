@@ -67,7 +67,13 @@ const rowFor = (id: string, auth: ConnectionAuthConfig = AUTH): RawRow => ({
 });
 
 type Mode =
-  "transient" | "revoked-grant" | "revoked-grant-200" | "invalid-client" | "ok";
+  | "transient"
+  | "revoked-grant"
+  | "revoked-grant-200"
+  | "invalid-client"
+  | "unrecognized-error"
+  | "json-no-error"
+  | "ok";
 
 const MODE_RESPONSES: Record<Mode, () => Response> = {
   transient: () => new Response("upstream unavailable", { status: 503 }),
@@ -79,6 +85,18 @@ const MODE_RESPONSES: Record<Mode, () => Response> = {
   "invalid-client": () =>
     new Response(JSON.stringify({ error: "invalid_client" }), {
       status: 401,
+      headers: { "content-type": "application/json" },
+    }),
+  "unrecognized-error": () =>
+    new Response(
+      JSON.stringify({
+        error: "Temporarily busy: secret-refresh-marker",
+      }),
+      { status: 400, headers: { "content-type": "application/json" } },
+    ),
+  "json-no-error": () =>
+    new Response(JSON.stringify({ message: "secret-no-error-marker" }), {
+      status: 400,
       headers: { "content-type": "application/json" },
     }),
   ok: () =>
@@ -101,6 +119,7 @@ function makeLoop(opts?: {
   let rows: RawRow[] = [rowFor("conn-1", auth)];
   let due = true;
   const written: ConnectionAuthConfig[] = [];
+  const logs: string[] = [];
 
   const fetchImpl = (async () => {
     fetchCount++;
@@ -209,7 +228,9 @@ function makeLoop(opts?: {
       backoffBaseMs: opts?.baseMs ?? 60_000,
       backoffMaxMs: opts?.maxMs ?? 30 * 60_000,
       now: () => clock,
-      log: () => {},
+      log: (msg) => {
+        logs.push(msg);
+      },
     });
 
   const loop = makeReplicaLoop();
@@ -223,6 +244,7 @@ function makeLoop(opts?: {
     setDue: (v: boolean) => (due = v),
     fetchCount: () => fetchCount,
     written: () => written,
+    logs: () => logs,
     clearMarker: () => {
       for (const r of rows) {
         const { refreshFailedAt: _dropped, ...rest } =
@@ -426,5 +448,48 @@ describe("oauth refresh permanent failures", () => {
     h.setMode("ok");
     expect((await h.loop.tickOnce()).refreshed).toBe(1);
     expect(h.written().at(-1)).not.toHaveProperty("refreshFailedAt");
+  });
+
+  // TEST_SCENARIO: a token endpoint answers 400 with a present error value that is not shaped like a lower-case OAuth code; the adapter drops the provider text but keeps the distinction from an absent code, so the connection stays retryable instead of being parked as expired.
+  it("keeps a 400 with a non-code-shaped error retryable without leaking its text", async () => {
+    const h = makeLoop();
+    h.setMode("unrecognized-error");
+    h.setClock(0);
+
+    expect(await h.loop.tickOnce()).toEqual({
+      refreshed: 0,
+      failed: 1,
+      skipped: 0,
+    });
+    expect(h.written()).toEqual([]);
+    expect(h.logs().join("\n")).not.toContain("secret-refresh-marker");
+
+    expect(await h.loop.tickOnce()).toEqual({
+      refreshed: 0,
+      failed: 0,
+      skipped: 1,
+    });
+  });
+
+  // TEST_SCENARIO: a JSON 400 with no error field at all stays classified as a permanent rejection, parking the connection out of the due set.
+  it("marks a JSON 400 with no error field as permanent", async () => {
+    const h = makeLoop();
+    h.setMode("json-no-error");
+    h.setClock(5_000);
+
+    expect(await h.loop.tickOnce()).toEqual({
+      refreshed: 0,
+      failed: 1,
+      skipped: 0,
+    });
+    expect(h.written().at(-1)).toMatchObject({ refreshFailedAt: 5 });
+    expect(h.logs().join("\n")).not.toContain("secret-no-error-marker");
+
+    expect(await h.loop.tickOnce()).toEqual({
+      refreshed: 0,
+      failed: 0,
+      skipped: 0,
+    });
+    expect(h.fetchCount()).toBe(1);
   });
 });
