@@ -197,7 +197,6 @@ it("refreshes the satellite list of a screen that does not poll", async () => {
 it("refreshes the usage families whose polls stop", async () => {
   await expectRefetchedOnReturnAndReconnect({
     balance: trpc.connections.getProviderBalance.queryKey({ id: "conn-1" }),
-    "legacy spend": trpc.metrics.spendBreakdown.queryKey({} as never),
     turns: trpc.telemetry.turns.queryKey({} as never),
     turn: trpc.telemetry.turn.queryKey({} as never),
     "invocation turns": trpc.telemetry.invocationTurns.queryKey({} as never),

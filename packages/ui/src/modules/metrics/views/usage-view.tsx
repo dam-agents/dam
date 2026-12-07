@@ -9,7 +9,6 @@ import {
   parsePeriod,
   type SpendPeriod,
 } from "../../spend/lib/spend-period.js";
-import { EarlierEstimatesAccess } from "../components/earlier-estimates-access.js";
 
 const PAGE_DESCRIPTION = (
   <span className="block max-w-[460px]">
@@ -29,7 +28,6 @@ export function UsageView() {
   return (
     <div>
       <PageHeader title="Usage" description={PAGE_DESCRIPTION} />
-      <EarlierEstimatesAccess />
       <OwnSpendLimitCard />
       <MeasuredUsage period={period} onPeriodChange={handlePeriodChange} />
     </div>

@@ -728,10 +728,6 @@ export type {
   MetricsOverview,
   TokenSpendByModel,
   TokenSpendByProvider,
-  SpendByAgent,
-  SpendByDay,
-  SpendBySessionType,
-  SpendCategory,
   SessionRuntime,
   CallContext,
 } from "./modules/metrics/types.js";

@@ -1650,11 +1650,7 @@ export async function bootstrap() {
       kitDefaultModel: async (agentId) =>
         (await agentsRepo.get(agentId))?.starterKitDefaultModel ?? null,
       modelsRanBy: async (agentId, hours) =>
-        metricsReader
-          ? (await metricsReader.tokenSpendByModel([agentId], { hours }))
-              .sort((a, b) => b.outputTokens - a.outputTokens)
-              .map((r) => r.model)
-          : [],
+        metricsReader ? metricsReader.modelsRanBy([agentId], { hours }) : [],
       movedToNewImage: async (agentId) =>
         (await agentsRepo.get(agentId))?.imageUpdateFrom !== undefined,
       isRunning: (agentId) => agentsRepo.isReady(agentId),
@@ -1932,17 +1928,8 @@ export async function bootstrap() {
         ),
     },
     invocationTasks: createInvocationTasksAdapter(db),
-    ownedAgents: {
-      anyCreatedBefore: async (ownerSub, at) =>
-        (await agentsRepo.list(ownerSub)).some(
-          (agent) =>
-            agent.createdAt !== undefined &&
-            Date.parse(agent.createdAt) < at.getTime(),
-        ),
-    },
     sessions: sessionDirectory,
     subAgents: createSpawnSessionsAdapter(db),
-    telemetryStoreOn: metricsReader !== null,
     pricedConnections: createPricedConnections({ db, secretStore }),
   });
   await periodicJobs.register("spend-provider-prices", 60 * 60_000, () =>
@@ -3414,7 +3401,6 @@ export async function bootstrap() {
     subPseudonymizer,
     metricsReader,
     telemetryReader,
-    sessionDirectory,
     terms: termsService,
     isTermsAccepted,
     e2e: e2eService,

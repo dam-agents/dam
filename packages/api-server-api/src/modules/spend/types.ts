@@ -257,8 +257,6 @@ export interface SpendTurns {
 export interface SpendMetering {
   startedAt: string;
   startDay: string;
-  noticeUntil: string | null;
-  earlierEstimatesUntil: string | null;
 }
 
 export interface SpendReadWindow {
