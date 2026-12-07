@@ -17,7 +17,7 @@ export interface Outcome {
   message?: string;
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: a permission as a feature file names it, such as "schedules:manage", given to the API as a key's scope. The API contract knows only the five scopes of ADR-070, so a name from the permission table of ADR-142 is cast here, and in no other place. The API refuses such a name until the redesign of ADR-141 to ADR-143 ships, so the Examples that name one are tagged @wip. */
+/** UNIT_BOUNDARY_DESCRIPTION: a permission as a feature file names it, such as "schedules:manage", given to the API as a key's scope. The API contract knows only the scopes of ADR-070, so a name from the permission table of ADR-142 is cast here, and in no other place. The API refuses such a name until the redesign of ADR-141 to ADR-143 ships, so the Examples that name one are tagged @wip. */
 export const permission = (name: string): Scope => name as Scope;
 
 /** UNIT_BOUNDARY_DESCRIPTION: what the API says when it refuses to make a key that holds a permission no key of its kind may hold (ADR-143): one that an Agent may never hold, or one that only a person signed in may use. The Then steps read the wording from here only. */

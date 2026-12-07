@@ -183,6 +183,18 @@ When(
 );
 
 When(
+  "{word} puts the tool approval of {string} back to its default with the key {string}",
+  async ({ world }, _persona: Persona, agent: string, name: string) => {
+    world.outcome = await attempt(() =>
+      key(world, name).harnessConfig.setToolApproval.mutate({
+        agentId: world.agent(agent).id,
+        toolApproval: null,
+      }),
+    );
+  },
+);
+
+When(
   "{word} makes a schedule called {string} on {string} with the key {string}",
   async (
     { world },
@@ -297,6 +309,16 @@ Then(
   "{word} is told only a person signed in may use {string}",
   async ({ world }, _persona: Persona, scope: string) =>
     expectTold(world, keyRefusal.onlyPersonSignedIn(scope)),
+);
+
+Then(
+  "{string} is described as {string}",
+  async ({ person, world }, agent: string, description: string) => {
+    expect(world.outcome?.refused, "the change was refused").toBeUndefined();
+    const { owner, id } = world.agent(agent);
+    const described = await (await person(owner)).api.agents.get.query({ id });
+    expect(described.description).toBe(world.unique(description));
+  },
 );
 
 Then(

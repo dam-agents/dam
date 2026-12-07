@@ -108,13 +108,19 @@ Feature: API keys
       When Ada describes "helper" as "nightly builds" with the key "cron"
       Then Ada is refused as not allowed
 
-  @wip
-  Rule: Making and deleting agents is managing the account's agents, and nothing else
+  Rule: Managing agents is making, changing and deleting them, not choosing how they run
 
-    Example: Ada's key that may manage agents cannot describe scratch
+    Example: Ada's key that may manage agents describes scratch
       Given Ada has an agent called "scratch"
       And Ada has an API key called "admin" that may "agents:manage"
       When Ada describes "scratch" as "nightly builds" with the key "admin"
+      Then "scratch" is described as "nightly builds"
+
+    @wip
+    Example: Ada's key that may manage agents cannot change how scratch approves tool calls
+      Given Ada has an agent called "scratch"
+      And Ada has an API key called "admin" that may "agents:manage"
+      When Ada puts the tool approval of "scratch" back to its default with the key "admin"
       Then Ada is refused as not allowed
 
   @wip
