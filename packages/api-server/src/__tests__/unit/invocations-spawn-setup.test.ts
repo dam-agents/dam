@@ -4,7 +4,6 @@ import { describe, expect, test } from "vitest";
 import { mountInvocationRoutes } from "../../apps/harness-api-server/invocation-endpoints.js";
 import type { InvocationsRepository } from "../../modules/invocations/infrastructure/invocations-repository.js";
 import {
-  createInvocationsService,
   ModelNameError,
   NoSpawnModelError,
   ProviderMismatchError,
@@ -14,8 +13,8 @@ import { createSetupFailure } from "../../modules/invocations/services/setup-fai
 import { inheritProvider } from "../../modules/invocations/domain/provider-inheritance.js";
 import {
   fakeInvocationsRepo,
-  fakeOwnerQuestions,
   invocationRow,
+  stubInvocationsService,
 } from "../helpers/invocations-repo.js";
 
 // TEST_OVERVIEW: A spawn sets up its sub-agent the way a starter kit sets up an agent. The endpoint resolves the harness to its Template, or runs a given image instead, and collects the driver's provider grants; the service turns the Agent Setup into the create, queues the install ahead of the task, and gives the target the driver's provider. A failed seed or install fails the Invocation at once.
@@ -47,8 +46,7 @@ function makeService(
   const pinned: string[] = [];
   const pinnedTargets: string[] = [];
   const deletedAgents: string[] = [];
-  const service = createInvocationsService({
-    owner: "owner-1",
+  const service = stubInvocationsService({
     repo: repoStub({
       delete: async (id) => {
         deletedRows.push(id);
@@ -72,17 +70,6 @@ function makeService(
       },
       enqueueAfterCommit: async () => {},
     } as never,
-    wakeAgent: async () => {},
-    reaper: { reap: async () => {} },
-    stopper: {
-      stop: async () => ({ stopped: false }),
-      running: async () => false,
-    },
-    reportedReap: { afterReport: () => {} },
-    questions: fakeOwnerQuestions(),
-    cancel: { settled: async () => true },
-    readHarnessConfigSupport: async () => null,
-    scriptOutputsAvailable: true,
     skills: {
       applyEntries: async (input) => {
         skillsApplied.push(input);
@@ -217,8 +204,7 @@ function makeFailingSkillsService(
       ({ id, owner: "owner-1", status: "running", runId: id }) as never,
   });
   const deleted: string[] = [];
-  const service = createInvocationsService({
-    owner: "owner-1",
+  const service = stubInvocationsService({
     repo,
     agents: {
       create: async (input: Record<string, unknown>) => ({
@@ -233,21 +219,11 @@ function makeFailingSkillsService(
       bump: async () => 0,
       enqueueAfterCommit: async () => {},
     } as never,
-    wakeAgent: async () => {},
     reaper: {
       reap: async (row) => {
         deleted.push(row.id);
       },
     },
-    stopper: {
-      stop: async () => ({ stopped: false }),
-      running: async () => false,
-    },
-    reportedReap: { afterReport: () => {} },
-    questions: fakeOwnerQuestions(),
-    cancel: { settled: async () => true },
-    readHarnessConfigSupport: async () => null,
-    scriptOutputsAvailable: true,
     skills: { applyEntries } as never,
   });
   return { service, failed, deleted };
