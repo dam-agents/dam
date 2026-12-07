@@ -60,10 +60,14 @@ export function createKeycloakShareIdentity(
           }),
         },
       );
-      if (!res.ok)
-        return err(`token exchange failed: ${res.status} ${await res.text()}`);
-      const tokens = (await res.json()) as { id_token?: unknown };
-      if (typeof tokens.id_token !== "string")
+      if (!res.ok) {
+        await res.body?.cancel();
+        return err(`token exchange failed: ${res.status}`);
+      }
+      const tokens = (await res.json().catch(() => null)) as {
+        id_token?: unknown;
+      } | null;
+      if (!tokens || typeof tokens.id_token !== "string")
         return err("token response has no id_token");
       try {
         const { payload } = await jwtVerify(tokens.id_token, idTokenKey, {
@@ -78,9 +82,11 @@ export function createKeycloakShareIdentity(
           nonce: typeof payload.nonce === "string" ? payload.nonce : null,
         });
       } catch (e) {
-        return err(
-          `id_token verification failed: ${e instanceof Error ? e.message : String(e)}`,
-        );
+        const code =
+          e instanceof Error && "code" in e && typeof e.code === "string"
+            ? e.code
+            : undefined;
+        return err(`id_token verification failed${code ? ` (${code})` : ""}`);
       }
     },
 

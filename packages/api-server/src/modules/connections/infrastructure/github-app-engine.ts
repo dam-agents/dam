@@ -180,15 +180,24 @@ function httpsUrlOf(value: string | undefined): string | undefined {
   }
 }
 
+function sanitizedOrigin(raw: string): string {
+  try {
+    const url = new URL(raw);
+    return url.origin !== "null" ? url.origin : "the configured host";
+  } catch {
+    return "the configured host";
+  }
+}
+
 async function reachGitHub(
   apiBaseUrl: string,
   request: () => Promise<Response>,
 ): Promise<Response> {
   try {
     return await request();
-  } catch (err) {
+  } catch {
     throw new Error(
-      `Could not reach GitHub at ${apiBaseUrl} (${(err as Error).message}). Check the host name.`,
+      `Could not reach GitHub at ${sanitizedOrigin(apiBaseUrl)}. Check the host name.`,
     );
   }
 }
@@ -207,7 +216,6 @@ export function describeAppRejection(
   input: { appId: string; installationId: string; scoped: boolean },
 ): string | undefined {
   const message = githubErrorMessage(body);
-  const said = message ? ` GitHub said: "${message}".` : "";
   if (status === 404 && /integration not found/i.test(message)) {
     return `The App ID is wrong: GitHub has no app with App ID ${input.appId}. Copy the App ID from the app's settings page (Settings → Developer settings → GitHub Apps → your app → General).`;
   }
@@ -215,19 +223,19 @@ export function describeAppRejection(
     return `The Installation ID is wrong: the app with App ID ${input.appId} has no installation ${input.installationId}. Install the app on your organization or account first, then copy the number at the end of the installation's URL (…/settings/installations/<id>).`;
   }
   if (status === 401 && /\biss\b|issuer/i.test(message)) {
-    return `The App ID is wrong: "${input.appId}" is not an App ID. The App ID is the number on the app's settings page (General → About), not the app's name.${said}`;
+    return `The App ID is wrong: "${input.appId}" is not an App ID. The App ID is the number on the app's settings page (General → About), not the app's name.`;
   }
   if (status === 401 && /could not be decoded/i.test(message)) {
     return `The private key does not belong to the app with App ID ${input.appId}. Check the App ID, or generate a private key on that app's settings page (General → Private keys) and paste the whole .pem file.`;
   }
   if (status === 401) {
-    return `GitHub rejected the app's credentials. Check that the App ID and the private key come from the same app, and that the key has not been deleted from it.${said}`;
+    return `GitHub rejected the app's credentials. Check that the App ID and the private key come from the same app, and that the key has not been deleted from it.`;
   }
   if (status === 403) {
-    return `GitHub refused access to installation ${input.installationId}. Check that the installation is not suspended and that the app is still installed.${said}`;
+    return `GitHub refused access to installation ${input.installationId}. Check that the installation is not suspended and that the app is still installed.`;
   }
   if (status === 422 && input.scoped) {
-    return `GitHub refused the repositories or permissions this connection is limited to. Choose only repositories the installation can reach and permissions the app has been granted.${said}`;
+    return `GitHub refused the repositories or permissions this connection is limited to. Choose only repositories the installation can reach and permissions the app has been granted.`;
   }
   return undefined;
 }
@@ -316,7 +324,7 @@ export function createGitHubAppEngine(
         scoped,
       });
       throw new OAuthTokenEndpointError(
-        `GitHub App ${id}: installation-token request failed — ${res.status} ${txt.slice(0, 500)}`,
+        `GitHub App ${id}: installation-token request failed — ${res.status}`,
         {
           status: res.status,
           ...(clientRejected ? { oauthError: "invalid_client" } : {}),
@@ -325,8 +333,10 @@ export function createGitHubAppEngine(
         },
       );
     }
-    const data = (await res.json()) as InstallationTokenResponse;
-    if (!data.token) {
+    const data = (await res
+      .json()
+      .catch(() => null)) as InstallationTokenResponse | null;
+    if (!data?.token) {
       throw new Error(
         `GitHub App ${id}: installation-token response contained no token`,
       );
@@ -373,13 +383,21 @@ export function createGitHubAppEngine(
           { headers: asInstallation },
         );
         if (!listed.ok) {
-          const txt = await listed.text();
+          await listed.body?.cancel();
           throw new OAuthTokenEndpointError(
-            `GitHub App ${opts.id}: could not list the installation's repositories — ${listed.status} ${txt.slice(0, 500)}`,
+            `GitHub App ${opts.id}: could not list the installation's repositories — ${listed.status}`,
             { status: listed.status },
           );
         }
-        const body = (await listed.json()) as InstallationRepositoriesResponse;
+        const body = (await listed
+          .json()
+          .catch(() => null)) as InstallationRepositoriesResponse | null;
+        if (!body) {
+          throw new OAuthTokenEndpointError(
+            `GitHub App ${opts.id}: could not list the installation's repositories`,
+            { status: listed.status },
+          );
+        }
         const batch = body.repositories ?? [];
         for (const repo of batch) {
           if (typeof repo.id === "number" && repo.name) {
@@ -512,7 +530,7 @@ export function createGitHubAppEngine(
       }),
     });
     if (!res.ok) {
-      const txt = await res.text();
+      await res.body?.cancel();
       const oauthError =
         res.status === 401
           ? "invalid_client"
@@ -520,12 +538,14 @@ export function createGitHubAppEngine(
             ? "invalid_grant"
             : undefined;
       throw new OAuthTokenEndpointError(
-        `GitHub user token ${id}: scoped-token request failed — ${res.status} ${txt.slice(0, 500)}`,
+        `GitHub user token ${id}: scoped-token request failed — ${res.status}`,
         { status: res.status, ...(oauthError ? { oauthError } : {}) },
       );
     }
-    const data = (await res.json()) as ScopedTokenResponse;
-    if (!data.token) {
+    const data = (await res
+      .json()
+      .catch(() => null)) as ScopedTokenResponse | null;
+    if (!data?.token) {
       throw new Error(
         `GitHub user token ${id}: scoped-token response contained no token`,
       );
@@ -560,13 +580,21 @@ export function createGitHubAppEngine(
         { headers },
       );
       if (!res.ok) {
-        const txt = await res.text();
+        await res.body?.cancel();
         return {
           repositories: [],
-          repositoriesUnavailable: `${res.status} ${txt.slice(0, 200)}`,
+          repositoriesUnavailable: `HTTP ${res.status}`,
         };
       }
-      const body = (await res.json()) as InstallationRepositoriesResponse;
+      const body = (await res
+        .json()
+        .catch(() => null)) as InstallationRepositoriesResponse | null;
+      if (!body) {
+        return {
+          repositories: [],
+          repositoriesUnavailable: "invalid response",
+        };
+      }
       const batch = body.repositories ?? [];
       for (const repo of batch) {
         if (typeof repo.id === "number" && repo.name) {
@@ -595,12 +623,19 @@ export function createGitHubAppEngine(
         { headers },
       );
       if (!res.ok) {
-        const txt = await res.text();
+        await res.body?.cancel();
         throw new Error(
-          `GitHub user token ${id}: could not list the app installations this sign-in reaches — ${res.status} ${txt.slice(0, 500)}`,
+          `GitHub user token ${id}: could not list the app installations this sign-in reaches — ${res.status}`,
         );
       }
-      const body = (await res.json()) as UserInstallationsResponse;
+      const body = (await res
+        .json()
+        .catch(() => null)) as UserInstallationsResponse | null;
+      if (!body) {
+        throw new Error(
+          `GitHub user token ${id}: could not list the app installations this sign-in reaches`,
+        );
+      }
       const batch = body.installations ?? [];
       for (const inst of batch) {
         const targetId = inst.target_id ?? inst.account?.id;
@@ -708,11 +743,19 @@ export function createGitHubAppEngine(
           scoped: false,
         });
         throw new OAuthTokenEndpointError(
-          `GitHub App ${id}: could not read the installation — ${res.status} ${txt.slice(0, 500)}`,
+          `GitHub App ${id}: could not read the installation — ${res.status}`,
           { status: res.status, ...(userMessage ? { userMessage } : {}) },
         );
       }
-      const info = (await res.json()) as InstallationResponse;
+      const info = (await res
+        .json()
+        .catch(() => null)) as InstallationResponse | null;
+      if (!info) {
+        throw new OAuthTokenEndpointError(
+          `GitHub App ${id}: could not read the installation`,
+          { status: res.status },
+        );
+      }
       const repositorySelection =
         info.repository_selection === "all" ? "all" : "selected";
       const permissions = info.permissions ?? {};
@@ -735,7 +778,9 @@ export function createGitHubAppEngine(
         repositoriesTruncated = listed.truncated;
       } catch (err) {
         repositoriesUnavailable =
-          err instanceof Error ? err.message : "the list could not be read";
+          err instanceof OAuthTokenEndpointError
+            ? err.message
+            : "the list could not be read";
       }
 
       return {

@@ -91,4 +91,22 @@ describe("a token request", () => {
     expect((failure as Error).message).toContain("invalid_grant");
     expect((failure as Error).message).not.toContain("secret-rt");
   });
+
+  // TEST_SCENARIO: the token endpoint answers 200 with Content-Type application/json and malformed JSON containing provider text; the parser error never escapes with that text.
+  it("keeps malformed JSON response text out of the thrown error", async () => {
+    const marker = "S3CR3T01";
+    const port = await listen((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(`${marker} not json`);
+    });
+    const { made, provider } = engineFor(`http://127.0.0.1:${port}/token`);
+
+    const failure = await made
+      .clientCredentials({ provider, audience: "a" })
+      .catch((err: Error) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).name).not.toBe("SyntaxError");
+    expect((failure as Error).message).not.toContain(marker);
+  });
 });

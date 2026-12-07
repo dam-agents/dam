@@ -161,7 +161,13 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
     const ct = res.headers.get("content-type") ?? "";
     let data: Partial<TokenEndpointResponse>;
     if (ct.includes("application/json")) {
-      data = (await res.json()) as Partial<TokenEndpointResponse>;
+      const parsed = await res.json().catch(() => null);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(
+          `OAuth token endpoint ${provider.id} returned invalid JSON`,
+        );
+      }
+      data = parsed as Partial<TokenEndpointResponse>;
     } else {
       const text = await res.text();
       const parsed = new URLSearchParams(text);

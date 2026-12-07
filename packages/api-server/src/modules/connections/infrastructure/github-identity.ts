@@ -46,9 +46,14 @@ export async function resolveGitHubIdentity(
     },
   });
   if (!res.ok) {
-    throw new Error(`GitHub GET /user failed: ${res.status} ${res.statusText}`);
+    await res.body?.cancel();
+    throw new Error(`GitHub GET /user failed: ${res.status}`);
   }
-  const user = userSchema.parse(await res.json());
+  const parsed = userSchema.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) {
+    throw new Error("GitHub GET /user returned an invalid response");
+  }
+  const user = parsed.data;
   return {
     login: stripControlChars(user.login),
     name: stripControlChars(user.name ?? user.login),

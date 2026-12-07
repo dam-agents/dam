@@ -434,4 +434,42 @@ describe("Keycloak share identity", () => {
     });
     expect(wrongAudience.ok).toBe(false);
   });
+
+  /**
+   * TEST_SCENARIO: A failing or malformed token response from Keycloak carries
+   * provider text that must never surface in the returned error result.
+   */
+  it("keeps provider response text out of token exchange errors", async () => {
+    const marker = "KC_SHARE_SECRET_MARKER_812";
+    const failingProvider = createKeycloakShareIdentity(cfg, {
+      idTokenKey: () => Promise.reject(new Error("unused")),
+      fetch: async () => new Response(`bad token ${marker}`, { status: 400 }),
+    });
+    const failed = await failingProvider.redeemCode({
+      code: "c1",
+      codeVerifier: "v1",
+    });
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error).toContain("400");
+      expect(failed.error).not.toContain(marker);
+    }
+
+    const malformedProvider = createKeycloakShareIdentity(cfg, {
+      idTokenKey: () => Promise.reject(new Error("unused")),
+      fetch: async () =>
+        new Response(`not-json ${marker}`, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    const malformed = await malformedProvider.redeemCode({
+      code: "c1",
+      codeVerifier: "v1",
+    });
+    expect(malformed.ok).toBe(false);
+    if (!malformed.ok) {
+      expect(malformed.error).not.toContain(marker);
+    }
+  });
 });

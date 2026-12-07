@@ -1,7 +1,8 @@
 // TEST_OVERVIEW: A label the platform did not write, such as a GitHub account or repository name from a custom endpoint, can reach a terminal. ESC starts a C0 escape sequence, but so does U+009B, the C1 CSI: a UTF-8 terminal decodes it to the same control and runs the sequence. The filter drops every control up to U+009F and keeps printable text, so neither can spoof the output. Such a label can also have any length, so `displayLabel` caps it at 200 characters, counted in code points: a cap counted in UTF-16 code units could cut a character outside the BMP in half, and PostgreSQL `jsonb` refuses to store the lone surrogate that leaves.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   displayLabel,
+  resolveGitHubIdentity,
   stripControlChars,
 } from "../../modules/connections/infrastructure/github-identity.js";
 
@@ -32,5 +33,43 @@ describe("displayLabel", () => {
   it("drops an unpaired surrogate", () => {
     expect(displayLabel("a\ud800b\udfffc")).toBe("abc");
     expect(displayLabel("\ud800")).toBe("");
+  });
+});
+
+describe("resolveGitHubIdentity", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // TEST_SCENARIO: status text or malformed JSON from GitHub /user never escapes into the thrown error.
+  it("keeps provider response text out of thrown errors", async () => {
+    const marker = "GH_IDENTITY_MARKER_219";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(`body ${marker}`, {
+            status: 500,
+            statusText: `status ${marker}`,
+          }),
+      ),
+    );
+    const statusErr = await resolveGitHubIdentity("ghp_tok").catch(
+      (e: Error) => e,
+    );
+    expect(statusErr).toBeInstanceOf(Error);
+    expect((statusErr as Error).message).toContain("500");
+    expect((statusErr as Error).message).not.toContain(marker);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(`${marker} not json`, { status: 200 })),
+    );
+    const jsonErr = await resolveGitHubIdentity("ghp_tok").catch(
+      (e: Error) => e,
+    );
+    expect(jsonErr).toBeInstanceOf(Error);
+    expect((jsonErr as Error).message).not.toContain(marker);
   });
 });

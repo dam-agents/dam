@@ -85,6 +85,14 @@ const organizationHeader =
   (res) =>
     organizationOf(res, header);
 
+async function parseJson<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
+  const raw = await res.json().catch(() => null);
+  if (raw === null) throw new Error("the response was not valid JSON");
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) throw new Error("the response had an unexpected shape");
+  return parsed.data;
+}
+
 const anthropicOAuthAccount: ProviderAccountLookup = async (res, key, get) => {
   const organization = await organizationOf(res, "anthropic-organization-id");
   const profile = await get("https://api.anthropic.com/api/oauth/profile", {
@@ -96,7 +104,7 @@ const anthropicOAuthAccount: ProviderAccountLookup = async (res, key, get) => {
     if (organization) return organization;
     throw new Error(`the profile route answered HTTP ${profile.status}`);
   }
-  const parsed = anthropicProfileSchema.parse(await profile.json());
+  const parsed = await parseJson(profile, anthropicProfileSchema);
   return (
     accountName(parsed.account?.email, parsed.organization?.name) ??
     organization
@@ -112,15 +120,15 @@ const liteLlmAccount =
       await info.body?.cancel();
       throw new Error(`the key info route answered HTTP ${info.status}`);
     }
-    const parsed = liteLlmKeyOwnerSchema.parse(await info.json());
+    const parsed = await parseJson(info, liteLlmKeyOwnerSchema);
     return accountName(parsed.info.user_id, null);
   };
 
 const bobAccount: ProviderAccountLookup = async (res) =>
-  accountName(bobProfileOwnerSchema.parse(await res.json()).user_id, null);
+  accountName((await parseJson(res, bobProfileOwnerSchema)).user_id, null);
 
 const bedrockAccount: ProviderAccountLookup = async (res) => {
-  const arn = bedrockProfilesSchema.parse(await res.json())
+  const arn = (await parseJson(res, bedrockProfilesSchema))
     .inferenceProfileSummaries?.[0]?.inferenceProfileArn;
   const id = arn?.split(":")[4];
   return id && AWS_ACCOUNT_ID.test(id) ? `AWS account ${id}` : undefined;

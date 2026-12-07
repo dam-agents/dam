@@ -581,7 +581,7 @@ describe("github app engine names the wrong input", () => {
     );
     await expect(mint(engine)).rejects.toMatchObject({
       userMessage: expect.stringContaining(
-        'installation 987654. Check that the installation is not suspended and that the app is still installed. GitHub said: "This installation has been suspended".',
+        "installation 987654. Check that the installation is not suspended and that the app is still installed.",
       ),
     });
   });
@@ -610,7 +610,7 @@ describe("github app engine names the wrong input", () => {
       throw new TypeError("fetch failed");
     });
     await expect(mint(engine)).rejects.toThrow(
-      "Could not reach GitHub at https://api.github.com (fetch failed). Check the host name.",
+      "Could not reach GitHub at https://api.github.com. Check the host name.",
     );
   });
 
@@ -627,5 +627,187 @@ describe("github app engine names the wrong input", () => {
     ).rejects.toMatchObject({
       userMessage: expect.stringMatching(/^The App ID is wrong/),
     });
+  });
+
+  // TEST_SCENARIO: provider response text and malformed JSON from any GitHub App endpoint never leak into thrown errors, userMessage, or returned probe results.
+  it("keeps provider response text out of errors and probe results", async () => {
+    const marker = "GH_PROVIDER_SECRET_MARKER_991";
+
+    for (const status of [401, 403, 422, 500]) {
+      const { engine } = makeEngine(() =>
+        jsonResponse({ message: `oops ${marker}` }, status),
+      );
+      const err = await engine
+        .mintInstallationToken({
+          id: "connection:conn-1:github-app",
+          appId: "123456",
+          installationId: "987654",
+          privateKeyPem: PRIVATE_KEY_PEM,
+          apiBaseUrl: "https://api.github.com",
+          repositories: ["docs"],
+        })
+        .catch((e: Error & { userMessage?: string }) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain(String(status));
+      expect((err as Error).message).not.toContain(marker);
+      expect((err as { userMessage?: string }).userMessage ?? "").not.toContain(
+        marker,
+      );
+    }
+
+    const { engine: badMintJson } = makeEngine(
+      () =>
+        new Response(`not-json ${marker}`, {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const badMintErr = await mint(badMintJson).catch((e: Error) => e);
+    expect(badMintErr).toBeInstanceOf(Error);
+    expect((badMintErr as Error).message).not.toContain(marker);
+
+    const { engine: scopeFail } = makeEngine(
+      () => new Response(`scoped error ${marker}`, { status: 422 }),
+    );
+    const scopeErr = await scopeFail
+      .scopeUserToken({
+        id: "conn-1",
+        apiBaseUrl: "https://api.github.com",
+        clientId: "cid",
+        clientSecret: "csec",
+        accessToken: "ghu_tok",
+        targetId: 42,
+      })
+      .catch((e: Error) => e);
+    expect(scopeErr).toBeInstanceOf(Error);
+    expect((scopeErr as Error).message).toContain("422");
+    expect((scopeErr as Error).message).not.toContain(marker);
+
+    const { engine: scopeBadJson } = makeEngine(
+      () =>
+        new Response(`bad-json ${marker}`, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const scopeBadErr = await scopeBadJson
+      .scopeUserToken({
+        id: "conn-1",
+        apiBaseUrl: "https://api.github.com",
+        clientId: "cid",
+        clientSecret: "csec",
+        accessToken: "ghu_tok",
+        targetId: 42,
+      })
+      .catch((e: Error) => e);
+    expect(scopeBadErr).toBeInstanceOf(Error);
+    expect((scopeBadErr as Error).message).not.toContain(marker);
+
+    const { engine: readFail } = makeEngine(() =>
+      jsonResponse({ message: `read error ${marker}` }, 403),
+    );
+    const readErr = await readFail
+      .readInstallation({
+        id: "template:github-app",
+        appId: "123456",
+        installationId: "987654",
+        privateKeyPem: PRIVATE_KEY_PEM,
+        apiBaseUrl: "https://api.github.com",
+      })
+      .catch((e: Error & { userMessage?: string }) => e);
+    expect(readErr).toBeInstanceOf(Error);
+    expect((readErr as Error).message).not.toContain(marker);
+    expect(
+      (readErr as { userMessage?: string }).userMessage ?? "",
+    ).not.toContain(marker);
+
+    const { engine: listRepoFail } = makeEngine((call) => {
+      if (call.url.endsWith("/app/installations/987654")) {
+        return jsonResponse(
+          { permissions: {}, repository_selection: "selected" },
+          200,
+        );
+      }
+      if (call.url.includes("/access_tokens")) {
+        return jsonResponse({ token: "ghs_probe" });
+      }
+      return new Response(`repo-list ${marker}`, { status: 403 });
+    });
+    const readInfo = await listRepoFail.readInstallation({
+      id: "template:github-app",
+      appId: "123456",
+      installationId: "987654",
+      privateKeyPem: PRIVATE_KEY_PEM,
+      apiBaseUrl: "https://api.github.com",
+    });
+    expect(readInfo.repositoriesUnavailable).toContain("403");
+    expect(readInfo.repositoriesUnavailable).not.toContain(marker);
+
+    const { engine: userInstFail } = makeEngine(
+      () => new Response(`inst-list ${marker}`, { status: 401 }),
+    );
+    const userInstErr = await userInstFail
+      .listUserInstallationAccounts({
+        id: "conn-1",
+        apiBaseUrl: "https://api.github.com",
+        accessToken: "ghu_tok",
+      })
+      .catch((e: Error) => e);
+    expect(userInstErr).toBeInstanceOf(Error);
+    expect((userInstErr as Error).message).toContain("401");
+    expect((userInstErr as Error).message).not.toContain(marker);
+
+    const { engine: userRepoFail } = makeEngine((call) =>
+      call.url.includes("/repositories")
+        ? new Response(`user-repo ${marker}`, { status: 403 })
+        : jsonResponse(
+            {
+              installations: [
+                {
+                  id: 100,
+                  target_id: 42,
+                  account: { id: 42, login: "acme" },
+                },
+              ],
+            },
+            200,
+          ),
+    );
+    const probe = await userRepoFail.readUserInstallations({
+      id: "conn-1",
+      apiBaseUrl: "https://api.github.com",
+      accessToken: "ghu_tok",
+    });
+    expect(probe.installations[0]?.repositoriesUnavailable).toContain("403");
+    expect(probe.installations[0]?.repositoriesUnavailable).not.toContain(
+      marker,
+    );
+  });
+
+  // TEST_SCENARIO: a GitHub Enterprise base URL carrying embedded credentials and a path or query is reported only as its sanitized origin when unreachable, keeping the host-name guidance.
+  it("redacts credentials, path, query and raw error text from an unreachable GitHub Enterprise base URL", async () => {
+    const { engine } = makeEngine(() => {
+      throw new TypeError(
+        "fetch failed for https://ghe-user:ghe-secret-pw@ghe.example.com/api/v3?k=v",
+      );
+    });
+    const err = await engine
+      .mintInstallationToken({
+        id: "connection:conn-1:github-enterprise-app",
+        appId: "123456",
+        installationId: "987654",
+        privateKeyPem: PRIVATE_KEY_PEM,
+        apiBaseUrl: "https://ghe-user:ghe-secret-pw@ghe.example.com/api/v3?k=v",
+      })
+      .catch((e: Error) => e);
+
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe(
+      "Could not reach GitHub at https://ghe.example.com. Check the host name.",
+    );
+    expect((err as Error).message).not.toContain("ghe-user");
+    expect((err as Error).message).not.toContain("ghe-secret-pw");
+    expect((err as Error).message).not.toContain("/api/v3");
+    expect((err as Error).message).not.toContain("k=v");
   });
 });

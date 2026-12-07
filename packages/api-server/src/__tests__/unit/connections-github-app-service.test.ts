@@ -305,7 +305,7 @@ describe("github-app connection create", () => {
     await expect(svc.createFromTemplate(createInput())).rejects.toMatchObject({
       code: "BAD_REQUEST",
       message: expect.stringMatching(
-        /^GitHub rejected the app's credentials\. .* GitHub said: "Bad credentials"\.$/,
+        /^GitHub rejected the app's credentials\. Check that the App ID and the private key come from the same app/,
       ),
     });
     expect(rows.size).toBe(0);

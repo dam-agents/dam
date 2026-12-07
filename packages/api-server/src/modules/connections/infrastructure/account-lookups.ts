@@ -31,6 +31,8 @@ const slackUserInfoSchema = z.object({
 
 const googleUserInfoSchema = z.object({ email: z.string().min(1) });
 
+const SLACK_ERROR_CODE_SHAPE = /^[a-z][a-z0-9_.-]{0,63}$/;
+
 export async function getJson(
   url: string,
   accessToken: string,
@@ -43,22 +45,28 @@ export async function getJson(
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) {
-    throw new Error(`${method} ${url} failed: ${res.status} ${res.statusText}`);
+    await res.body?.cancel();
+    throw new Error(`${method} ${url} failed: ${res.status}`);
   }
-  return res.json();
+  const parsed = await res.json().catch(() => null);
+  if (parsed === null) {
+    throw new Error(`${method} ${url} returned invalid JSON`);
+  }
+  return parsed;
 }
 
 async function slackPersonName(
   accessToken: string,
   userId: string,
 ): Promise<string | undefined> {
-  const info = slackUserInfoSchema.parse(
+  const parsed = slackUserInfoSchema.safeParse(
     await getJson(
       `https://slack.com/api/users.info?user=${encodeURIComponent(userId)}`,
       accessToken,
     ),
   );
-  if (!info.ok) return undefined;
+  if (!parsed.success || !parsed.data.ok) return undefined;
+  const info = parsed.data;
   return (
     info.user?.profile?.real_name ||
     info.user?.real_name ||
@@ -68,11 +76,21 @@ async function slackPersonName(
 }
 
 export const lookupSlackAccount: AccountLookup = async (accessToken) => {
-  const who = slackAuthTestSchema.parse(
+  const parsed = slackAuthTestSchema.safeParse(
     await getJson("https://slack.com/api/auth.test", accessToken, "POST"),
   );
+  if (!parsed.success) {
+    throw new Error("Slack auth.test returned an invalid response");
+  }
+  const who = parsed.data;
   if (!who.ok || !who.user_id) {
-    throw new Error(`Slack auth.test failed: ${who.error ?? "no user"}`);
+    const code =
+      who.error && SLACK_ERROR_CODE_SHAPE.test(who.error)
+        ? who.error
+        : who.ok
+          ? "no user"
+          : "refused";
+    throw new Error(`Slack auth.test failed: ${code}`);
   }
   const person =
     (await slackPersonName(accessToken, who.user_id)) ??
@@ -86,11 +104,14 @@ export const lookupGitHubAccount: AccountLookup = async (accessToken) =>
   (await resolveGitHubIdentity(accessToken)).login;
 
 export const lookupGoogleAccount: AccountLookup = async (accessToken) => {
-  const info = googleUserInfoSchema.parse(
+  const parsed = googleUserInfoSchema.safeParse(
     await getJson(
       "https://openidconnect.googleapis.com/v1/userinfo",
       accessToken,
     ),
   );
-  return displayLabel(info.email);
+  if (!parsed.success) {
+    throw new Error("Google userinfo returned an invalid response");
+  }
+  return displayLabel(parsed.data.email);
 };

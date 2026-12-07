@@ -88,4 +88,92 @@ describe("the verified mailbox of an owner", () => {
     );
     expect(await directory.resolveVerifiedEmailBySub("sub-1")).toBeNull();
   });
+
+  // TEST_SCENARIO: Keycloak token and admin endpoints may answer with error bodies or malformed JSON; that response text must never enter thrown errors or stderr logs.
+  it("keeps provider response text out of errors and logs", async () => {
+    const marker = "KC_DIR_SECRET_MARKER_334";
+    const stderrChunks: string[] = [];
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((chunk) => {
+        stderrChunks.push(String(chunk));
+        return true;
+      });
+    try {
+      const fresh = () =>
+        createKeycloakUserDirectory({
+          keycloakUrl: "http://keycloak",
+          keycloakRealm: "platform",
+          clientId: "platform-api",
+          clientSecret: "secret",
+          requiredRole: "user",
+        });
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(`token err ${marker}`, { status: 401 })),
+      );
+      const tokenErr = await fresh()
+        .resolveByEmail("a@example.com")
+        .catch((e: Error) => e);
+      expect(tokenErr).toBeInstanceOf(Error);
+      expect((tokenErr as Error).message).toContain("401");
+      expect((tokenErr as Error).message).not.toContain(marker);
+
+      const stubAdmin = (handler: (url: string) => Response) => {
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (input: unknown) => {
+            const url = String(input);
+            if (url.includes("/protocol/openid-connect/token")) {
+              return new Response(
+                JSON.stringify({ access_token: "tok", expires_in: 300 }),
+                { status: 200 },
+              );
+            }
+            return handler(url);
+          }),
+        );
+      };
+
+      stubAdmin(() => new Response(`email err ${marker}`, { status: 500 }));
+      const emailErr = await fresh()
+        .resolveByEmail("a@example.com")
+        .catch((e: Error) => e);
+      expect((emailErr as Error).message).toContain("500");
+      expect((emailErr as Error).message).not.toContain(marker);
+
+      stubAdmin(() => new Response(`sub err ${marker}`, { status: 502 }));
+      const activeErr = await fresh()
+        .isActive("sub-1")
+        .catch((e: Error) => e);
+      expect((activeErr as Error).message).toContain("502");
+      expect((activeErr as Error).message).not.toContain(marker);
+
+      stubAdmin((url) =>
+        url.includes("/role-mappings/")
+          ? new Response(`role err ${marker}`, { status: 503 })
+          : new Response(JSON.stringify({ enabled: true }), { status: 200 }),
+      );
+      const roleErr = await fresh()
+        .isActive("sub-1")
+        .catch((e: Error) => e);
+      expect((roleErr as Error).message).toContain("503");
+      expect((roleErr as Error).message).not.toContain(marker);
+
+      stubAdmin(() => new Response(`search err ${marker}`, { status: 500 }));
+      const searchErr = await fresh()
+        .searchSubs("alice", 10)
+        .catch((e: Error) => e);
+      expect((searchErr as Error).message).toContain("500");
+      expect((searchErr as Error).message).not.toContain(marker);
+
+      stubAdmin(() => new Response(`bad-json ${marker}`, { status: 200 }));
+      expect(await fresh().resolveBySub("sub-1")).toBeNull();
+      expect(await fresh().resolveVerifiedEmailBySub("sub-1")).toBeNull();
+      expect(stderrChunks.join("")).not.toContain(marker);
+    } finally {
+      stderrSpy.mockRestore();
+    }
+  });
 });

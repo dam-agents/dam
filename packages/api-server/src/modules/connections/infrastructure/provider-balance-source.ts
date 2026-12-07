@@ -28,8 +28,13 @@ function refused(url: string, res: Response): boolean {
 }
 
 async function json(url: string, res: Response): Promise<unknown> {
-  if (!res.ok) throw new Error(`GET ${url} failed: ${res.status}`);
-  return res.json();
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`GET ${url} failed: ${res.status}`);
+  }
+  const parsed = await res.json().catch(() => null);
+  if (parsed === null) throw new Error(`GET ${url} returned invalid JSON`);
+  return parsed;
 }
 
 export function createProviderBalanceSource(): ProviderBalanceSource {
@@ -39,15 +44,20 @@ export function createProviderBalanceSource(): ProviderBalanceSource {
         const url = `https://${query.host}/key/info`;
         const res = await get(url, { Authorization: `Bearer ${credential}` });
         if (refused(url, res)) return null;
-        return liteLlmBalance(liteLlmKeyInfoSchema.parse(await json(url, res)));
+        const parsed = liteLlmKeyInfoSchema.safeParse(await json(url, res));
+        if (!parsed.success) {
+          throw new Error(`GET ${url} returned an invalid response`);
+        }
+        return liteLlmBalance(parsed.data);
       }
       const url = `https://${BOB_HOST}/admin/v1/profile`;
       const res = await get(url, { Authorization: `Apikey ${credential}` });
       if (refused(url, res)) return null;
-      const balance = bobBalance(
-        bobProfileSchema.parse(await json(url, res)),
-        query.pins,
-      );
+      const parsed = bobProfileSchema.safeParse(await json(url, res));
+      if (!parsed.success) {
+        throw new Error(`GET ${url} returned an invalid response`);
+      }
+      const balance = bobBalance(parsed.data, query.pins);
       if (!balance) throw new Error("Bob profile has no matching team");
       return balance;
     },

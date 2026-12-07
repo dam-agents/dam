@@ -25,7 +25,8 @@ import { configureLogger } from "../../core/logger.js";
  * unlabelled instead of failing the connect.
  */
 
-configureLogger({ level: "info", write: () => {} });
+const logLines: string[] = [];
+configureLogger({ level: "info", write: (line) => logLines.push(line) });
 
 const templates = createConnectionTemplateRegistry(buildCatalog());
 
@@ -88,6 +89,7 @@ describe("connection account label", () => {
   beforeEach(() => {
     configureOutboundTransport();
     configureOutboundTargets({ allowPrivateTargets: false });
+    logLines.length = 0;
   });
   afterEach(() => {
     configureOutboundTransport();
@@ -202,5 +204,47 @@ describe("connection account label", () => {
     expect(
       accountLabelOf({ ...conn, inputs: merged.get(conn.id) ?? {} }),
     ).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: malformed JSON, custom status text, or non-code-shaped Slack errors from account lookup endpoints never reach thrown errors or security logs.
+  it("keeps provider response text out of account lookup errors and logs", async () => {
+    const marker = "ACCT_LOOKUP_MARKER_409";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(`${marker} not json`, { status: 200 })),
+    );
+    const { repo, merged } = fakeRepo();
+    await recordAccountLabel(connection("slack"), "xoxp-tok", {
+      repo,
+      templates,
+    });
+    expect(logLines.join("\n")).not.toContain(marker);
+    expect(JSON.stringify([...merged.values()])).not.toContain(marker);
+
+    logLines.length = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json({ ok: false, error: `denied: ${marker}` })),
+    );
+    const slackErr = await lookupSlackAccount("xoxp-tok").catch(
+      (e: Error) => e,
+    );
+    expect(slackErr).toBeInstanceOf(Error);
+    expect((slackErr as Error).message).not.toContain(marker);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response("", { status: 500, statusText: `err ${marker}` }),
+      ),
+    );
+    const googleErr = await lookupGoogleAccount("ya29.tok").catch(
+      (e: Error) => e,
+    );
+    expect(googleErr).toBeInstanceOf(Error);
+    expect((googleErr as Error).message).toContain("500");
+    expect((googleErr as Error).message).not.toContain(marker);
   });
 });

@@ -91,4 +91,20 @@ describe("provider balance source", () => {
       ).resolves.toBeNull();
     },
   );
+
+  // TEST_SCENARIO: a malformed JSON response from a provider balance endpoint never escapes as a parser error containing response text.
+  it("keeps malformed JSON response text out of thrown errors", async () => {
+    const marker = "S3CR3T03";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(`${marker} not json`, { status: 200 })),
+    );
+
+    const err = await createProviderBalanceSource()
+      .lookup({ kind: "bob", pins: {} }, "sk-bob")
+      .catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).name).not.toBe("SyntaxError");
+    expect((err as Error).message).not.toContain(marker);
+  });
 });

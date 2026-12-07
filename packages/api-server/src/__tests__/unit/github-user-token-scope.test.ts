@@ -413,7 +413,7 @@ describe("GitHub user token scoping — engine", () => {
         permissions: { issues: "read" },
         repositorySelection: "all",
         repositories: [],
-        repositoriesUnavailable: '404 {"message":"Not Found"}',
+        repositoriesUnavailable: "HTTP 404",
       },
     ]);
   });

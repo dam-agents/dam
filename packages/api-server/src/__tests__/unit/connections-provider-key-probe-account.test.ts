@@ -228,4 +228,17 @@ describe("provider key probe account", () => {
       account: "user@example.com[2J",
     });
   });
+
+  // TEST_SCENARIO: a malformed JSON body from a provider account lookup never leaks its raw text into the warning log.
+  it("keeps malformed JSON provider text out of account lookup logs", async () => {
+    const marker = "S3CR3T02";
+    stubFetch({
+      [`https://${BOB_HOST}/admin/v1/profile`]: () =>
+        new Response(`${marker} not json`, { status: 200 }),
+    });
+    await expect(probe("bob")).resolves.toEqual({ ok: true });
+    expect(lookupFailures()).toHaveLength(1);
+    expect(logLines.join("\n")).not.toContain(marker);
+    expect(logLines.join("\n")).not.toContain("Unexpected token");
+  });
 });
