@@ -451,18 +451,22 @@ fn stop_propagation() {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: validates both root-generation records before touching the disk, then rotates the boot log and claims the disk's layout. Checking both records first keeps an unreadable generation record from rotating or removing old logs or rewriting an empty layout mark before the boot stops.
+// UNIT_BOUNDARY_DESCRIPTION: checks layout compatibility and both root-generation records read-only, then rotates the boot log and writes any missing layout mark. Validating read-only first keeps an incompatible layout or unreadable generation record from rotating or removing old logs or rewriting an empty layout mark before the boot stops.
 fn prepare_disk_for_boot(
     disk: &Path,
     booting_record: &Path,
     attach_log: impl FnOnce(CappedLog),
 ) -> io::Result<RootGeneration> {
+    let needs_layout_mark = check_layout(disk, guest::LAYOUT_VERSION)
+        .map_err(|e| io::Error::new(e.kind(), format!("reading the disk's layout: {e}")))?;
     let generation = FreshRoot::on(disk).check_generation(booting_record)?;
     if let Some(log) = rotate_boot_log(disk) {
         attach_log(log);
     }
     announce(&format!("storage disk mounted at {}", disk.display()));
-    claim_layout(disk)?;
+    if needs_layout_mark {
+        claim_layout(disk)?;
+    }
     Ok(generation)
 }
 
@@ -481,7 +485,7 @@ fn claim_layout(root: &Path) -> io::Result<()> {
     }
 }
 
-fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
+fn check_layout(root: &Path, layout: u32) -> io::Result<bool> {
     let path = guest::system_store(root, guest::LAYOUT_FILE);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
@@ -490,11 +494,10 @@ fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
     };
     let text = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
     if text.is_empty() {
-        write_record(&path, format!("{layout}\n").as_bytes())?;
-        return Ok(Some(layout));
+        return Ok(true);
     }
     match text.parse::<u32>() {
-        Ok(version) if version == layout => Ok(None),
+        Ok(version) if version == layout => Ok(false),
         Ok(version) if version > guest::LAYOUT_VERSION => Err(io::Error::other(format!(
             "the disk is in layout {version}, and this platform-init knows layouts up to {}. Refusing to boot a disk a newer platform-init wrote",
             guest::LAYOUT_VERSION
@@ -510,7 +513,16 @@ fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: boots the image on the platform's root: an overlay whose lower layer is the image tree the VMM shares, and whose upper and work layers are on the disk. The upper layer is kept while the root's generation stays the same, as the runner names it in the share, and emptied when it changed or either side names none, so what an image writes outside HOME lasts as long as the generation it was written under: images that declare one generation share a root. A record that is there but cannot be read stops the boot before the disk is touched, since it says nothing about the generation. The VM's own mounts go in before the pivot: /dev, /proc and /sys move over from init.krun, /run is a fresh tmpfs, every share goes to the path it belongs at, and the platform's part of the disk to guest::DISK_PATH. Everything else of the agent rootfs, the whole disk among it, stays with the old root, which is detached. A failure is fatal: the image cannot run as an agent without its root.
+fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
+    if !check_layout(root, layout)? {
+        return Ok(None);
+    }
+    let path = guest::system_store(root, guest::LAYOUT_FILE);
+    write_record(&path, format!("{layout}\n").as_bytes())?;
+    Ok(Some(layout))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: boots the image on the platform's root: an overlay whose lower layer is the image tree the VMM shares, and whose upper and work layers are on the disk. The upper layer is kept while the root's generation stays the same, as the runner names it in the share, and emptied when it changed or either side names none, so what an image writes outside HOME lasts as long as the generation it was written under: images that declare one generation share a root. A record that is there but cannot be read stops the boot before logs, the layout marker, or root layers are modified, since it says nothing about the generation. The VM's own mounts go in before the pivot: /dev, /proc and /sys move over from init.krun, /run is a fresh tmpfs, every share goes to the path it belongs at, and the platform's part of the disk to guest::DISK_PATH. Everything else of the agent rootfs, the whole disk among it, stays with the old root, which is detached. A failure is fatal: the image cannot run as an agent without its root.
 fn fresh_root(disk: &Path, machine: &vm::Machine, generation: RootGeneration) {
     let layers = FreshRoot::on(disk);
     let stamp = std::time::SystemTime::now()
@@ -935,7 +947,7 @@ impl FreshRoot {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: reads both root-generation records, the runner's from the share and the disk's from beside the kept root, and returns the verdict (fresh_reason) beside the generation the runner names without touching the disk. A record that cannot be read fails here, before the boot rotates logs, claims the layout, or moves any layer.
+    // UNIT_BOUNDARY_DESCRIPTION: reads both root-generation records, the runner's from the share and the disk's from beside the kept root, and returns the verdict (fresh_reason) beside the generation the runner names without modifying logs, the layout marker, or root layers. A record that cannot be read fails here, before the boot rotates logs, writes the layout marker, or moves any layer.
     fn check_generation(&self, booting: &Path) -> io::Result<RootGeneration> {
         let booting = image_record(booting)?;
         let recorded = image_record(&self.image)?;
@@ -5749,6 +5761,54 @@ mod tests {
             fs::read_to_string(&layout).unwrap(),
             format!("{}\n", guest::LAYOUT_VERSION)
         );
+    }
+
+    // TEST_SCENARIO: on a rollback to an older platform-init, a disk written by a newer layout may lay out system/rootfs differently (for example with `kept` as a file rather than a directory). Checking layout compatibility read-only before reading either generation record reports the newer-layout refusal instead of a generation-record read error, and writes nothing to the logs or layout marker.
+    #[test]
+    fn a_newer_layout_fails_before_reading_generation_records() {
+        let disk = TempDir::new("newer-layout-boot");
+        let layers = FreshRoot::on(disk.path());
+        let share = TempDir::new("newer-layout-share");
+        let booting = share.path().join("image");
+        fs::write(&booting, b"image-a\n").unwrap();
+
+        let layout = guest::system_store(disk.path(), guest::LAYOUT_FILE);
+        fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        let newer_version = format!("{}\n", guest::LAYOUT_VERSION + 1);
+        fs::write(&layout, &newer_version).unwrap();
+
+        fs::create_dir_all(&layers.store).unwrap();
+        fs::write(&layers.kept, b"newer-layout-entry").unwrap();
+
+        let log_dir = guest::system_store(disk.path(), "log");
+        fs::create_dir_all(&log_dir).unwrap();
+        let current_log = log_dir.join(BOOT_LOG_NAME);
+        let rotated_log = with_suffix(&current_log, ROTATED_SUFFIX);
+        fs::write(&current_log, b"newer boot log\n").unwrap();
+        fs::write(&rotated_log, b"newer rotated log\n").unwrap();
+
+        let mut attached = false;
+        let refused = prepare_disk_for_boot(disk.path(), &booting, |_| attached = true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("a newer platform-init wrote"),
+            "expected newer-layout refusal, got: {refused}"
+        );
+        assert!(
+            !attached,
+            "boot log was attached for an incompatible layout"
+        );
+        assert_eq!(fs::read_to_string(&layout).unwrap(), newer_version);
+        assert_eq!(
+            fs::read_to_string(&current_log).unwrap(),
+            "newer boot log\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&rotated_log).unwrap(),
+            "newer rotated log\n"
+        );
+        assert_eq!(fs::read(&layers.kept).unwrap(), b"newer-layout-entry");
     }
 
     // TEST_SCENARIO: the last boot's /tmp is moved aside so the boot starts on an empty one, and the background delete reclaims it and a home cache an earlier boot moved aside by name, without following a link and without touching anything else. An empty folder, or none, is left as it is.
