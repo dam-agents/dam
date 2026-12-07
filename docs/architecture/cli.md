@@ -38,12 +38,12 @@ A flag wins over an environment variable, which wins over the file, and there is
 
 `dam auth login` signs the user in to the install's Keycloak realm with the OAuth device flow.
 The CLI prints a verification address, the user approves it in a browser, and it saves the credential.
-Credentials are kept per host, so switching between installs never overwrites one.
+Credentials are kept per host, so switching installs never overwrites one.
 A lapsed access token is refreshed, and a logout revokes the refresh token, against the issuer saved at sign-in.
-The CLI never replays a request to a moved install: it names the login for the new address instead.
+An authenticated call is never replayed to a moved install; an upload is refused too, and only `dam auth login` follows the move.
 Logging out removes the local entry, leaving the web UI's session alone.
 
-For CI and other headless use, a bearer in the `DAM_TOKEN` environment variable is used as it is and bypasses the credential store.
+For CI and other headless use, a `DAM_TOKEN` bearer is used as it is and bypasses the credential store.
 It may be a Keycloak access token or a Platform **API key**, and the server tells them apart.
 No flag takes a token, which keeps it out of shell history and process lists.
 
