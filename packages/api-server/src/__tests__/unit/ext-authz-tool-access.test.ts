@@ -719,7 +719,7 @@ describe("a Connection that needs approval at the gate", () => {
     expect(response.body).toContain("does not hold a grant of");
   });
 
-  // TEST_SCENARIO: the MCP host is one the platform allows without a rule, and the owner revokes the grant while the call waits. The platform's own allow must not send a call that no grant holds: the check that the Connection is still held comes before that branch answers.
+  // TEST_SCENARIO: the MCP host is one the platform allows without a rule, and the owner's approve once is claimed while the grant is still held. The owner revokes the grant right after the claim. The platform's own allow must not send a call that no grant holds: the check that the Connection is still held comes after the claim, before that branch answers.
   it("does not send an approved call whose Connection was revoked on a platform-allowed host", async () => {
     const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
       platformAuthorities: [`${HOST}:443`],
@@ -727,10 +727,20 @@ describe("a Connection that needs approval at the gate", () => {
     const inflight = w.send(bodyOf(toolCall("notes_write", 7)), named);
     await flushMicrotasks();
     const row = w.repo.rows[0]!;
-    w.granted.length = 0;
+    const claim = w.repo.repo.consumeAllowOnce.bind(w.repo.repo);
+    let claimed: string | null = null;
+    w.repo.repo.consumeAllowOnce = async (target) => {
+      const id = await claim(target);
+      if ("id" in target) {
+        claimed = id;
+        w.granted.length = 0;
+      }
+      return id;
+    };
     w.repo.resolve(row.id, "allow_once");
     w.bus.fire(`approval:${row.id}`, "");
     const response = refusalOf(await inflight);
+    expect(claimed).toBe(row.id);
     expect(response.status).toBe(503);
     expect(response.body).toContain("does not hold a grant of");
   });
