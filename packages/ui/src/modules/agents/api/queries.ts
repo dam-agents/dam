@@ -86,23 +86,6 @@ export function cachedAgent(agentId: string): AgentView | null {
   );
 }
 
-function lacksLiveUpdates(agent: AgentView): boolean {
-  return (
-    !agent.features.liveUpdates ||
-    !agent.access.permissions.includes("sessions")
-  );
-}
-
-export function useAgentLacksLiveUpdates(agentId: string | null): boolean {
-  const agent = useAgent(agentId);
-  return agent ? lacksLiveUpdates(agent) : false;
-}
-
-export function agentLacksLiveUpdates(agentId: string): boolean {
-  const agent = cachedAgent(agentId);
-  return agent ? lacksLiveUpdates(agent) : false;
-}
-
 export function useAgentRunState(
   agentId: string | null,
 ): AgentState | undefined {
@@ -158,14 +141,12 @@ export function useOperableAgentIds(
 export function useIsAgentAnswerableSoon(agentId: string | null): boolean {
   const operable = useIsAgentOperable(agentId);
   const runState = useAgentRunState(agentId);
-  const compat = useAgentLacksLiveUpdates(agentId);
   const unreachable = useStore((s) =>
     agentId ? s.unreachableAgents.has(agentId) : false,
   );
   return (
     operable ||
-    (!compat &&
-      !unreachable &&
+    (!unreachable &&
       (runState === "starting" || runState === "preparing_workspace"))
   );
 }

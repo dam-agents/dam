@@ -23,7 +23,6 @@ import { trpc } from "../../../trpc.js";
 import type { AgentView } from "../../../types.js";
 import {
   untilAgentOperable,
-  useAgentLacksLiveUpdates,
   useOperableAgentIds,
 } from "../../agents/api/queries.js";
 import { askAgainWhenReady } from "../../agents/lib/agent-start.js";
@@ -253,7 +252,6 @@ export function useSessionPages(
     narrowing?: SessionListNarrowing;
   },
 ) {
-  const compat = useAgentLacksLiveUpdates(agentId);
   const live = !!agentId && (options?.enabled ?? true);
   const narrowing = options?.narrowing ?? {};
   const narrowed = !!(narrowing.channelTypes || narrowing.status);
@@ -295,7 +293,6 @@ export function useSessionPages(
     getNextPageParam: (_last, pages, lastCursor) =>
       nextSessionCursor(pages, lastCursor),
     refetchOnMount: "always",
-    refetchInterval: live && compat ? 5_000 : false,
     staleTime: 5_000,
     meta: { errorToast: "Couldn't refresh session list" },
   });

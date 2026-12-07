@@ -17,7 +17,7 @@ vi.mock("../../modules/agents/agent-trpc.js", () => {
       },
     },
   };
-  return { agentTrpc: () => client, agentTrpcHttp: () => client };
+  return { agentTrpc: () => client };
 });
 
 const { buildPromptBlocks } = await import("../../modules/acp/utils.js");

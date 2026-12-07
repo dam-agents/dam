@@ -10,7 +10,10 @@ import { useState } from "react";
 import { SectionLabel } from "@/components/ui/section-label";
 
 import { useStore } from "../../../store.js";
-import { useHarnessConfigStatus } from "../../agents/api/harness-config.js";
+import {
+  useHarnessConfigStatus,
+  useResolvedHarnessConfig,
+} from "../../agents/api/harness-config.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
 import { shortProviderName } from "../../providers/lib/provider-rows.js";
@@ -54,6 +57,7 @@ export function AgentModelPicker({
   kind: DefaultKind;
 }) {
   const { data: status } = useHarnessConfigStatus(agentId);
+  const { hasRun } = useResolvedHarnessConfig(agentId);
   const saved = useSessionDefaults(agentId).data;
   const { data: remembered } = useRememberedPair(agentId);
   const { owned } = useProviderConnections(agentId);
@@ -134,6 +138,10 @@ export function AgentModelPicker({
           carried={status?.harnesses ?? []}
           defaultHarness={status?.defaultHarness ?? ""}
           routed={status?.modelRouter ?? false}
+          hasRun={
+            status !== undefined &&
+            (hasRun || (status.harnesses?.length ?? 0) > 0)
+          }
           row
           onOpenChange={(open) => {
             /* UNIT_BOUNDARY_DESCRIPTION: a harness picked without a model waits in the open picker alone, so closing it drops the draft rather than leaving the page's card on a pick nothing saved. */

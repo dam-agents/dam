@@ -18,7 +18,6 @@ import { trpc } from "../../../trpc.js";
 import { agentTrpc } from "../../agents/agent-trpc.js";
 import {
   useAgentConnections,
-  useIsAgentAnswerableSoon,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
 import { useAgentPageConnections } from "../../connections/api/queries.js";
@@ -88,48 +87,6 @@ export function clearSessionDefault(
       });
     })
     .finally(() => invalidateDefaults());
-}
-
-export function providerModelsKey(
-  agentId: string | null,
-  harness: string | null,
-  provider: string | null,
-) {
-  return ["provider-models", agentId, harness, provider] as const;
-}
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: Old runtime path: remove when agents.runtimeFleet.outdated is empty on prod.
- * The models one provider lists for a harness, asked per provider.
- */
-export function useProviderModels(
-  agentId: string | null,
-  harness: string | null,
-  provider: string | null,
-) {
-  const operable = useIsAgentOperable(agentId);
-  const answerable = useIsAgentAnswerableSoon(agentId);
-  const query = useQuery({
-    queryKey: providerModelsKey(agentId, harness, provider),
-    queryFn:
-      agentId && harness && operable
-        ? async () => {
-            const result = await agentTrpc(agentId).harnessConfig.models.query({
-              harness,
-              provider,
-            });
-            if (result.availableModels === undefined)
-              throw new Error("Model discovery failed");
-            return result;
-          }
-        : skipToken,
-    staleTime: 60_000,
-    refetchInterval: (q) =>
-      q.state.data?.availableModels?.length ? false : 5_000,
-    retry: 5,
-    retryDelay: 2_000,
-  });
-  return { ...query, operable, answerable };
 }
 
 /**

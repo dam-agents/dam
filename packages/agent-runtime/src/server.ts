@@ -1508,7 +1508,6 @@ server.listen(config.PORT, () => {
   });
   if (environmentOf === "") {
     acpRuntime.prestart();
-    void sessionsService.adoptHarnessTitles();
   }
 
   if (imageSkillReconciler) {
