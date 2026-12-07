@@ -6,18 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"maps"
-	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/kubernetes"
-	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 )
@@ -190,48 +185,6 @@ func (r *AgentReconciler) nudgeCredentialSync(ctx context.Context, pod *corev1.P
 		return 0, err
 	}
 	return recheck, nil
-}
-
-func ensureGatewayService(ctx context.Context, client kubernetes.Interface, desired *corev1.Service, adopt bool) (*corev1.Service, error) {
-	cli := client.CoreV1().Services(desired.Namespace)
-
-	existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})
-	switch {
-	case k8serrors.IsNotFound(err):
-	case err != nil:
-		return nil, fmt.Errorf("getting gateway Service: %w", err)
-	default:
-		return syncGatewayServicePorts(ctx, cli, existing, desired, adopt)
-	}
-
-	created, err := cli.Create(ctx, desired, metav1.CreateOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("creating gateway Service: %w", err)
-	}
-	return created, nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: an existing gateway Service keeps its ClusterIP, which a machine's allowlist and resolver both name, so only its ports and selector are brought to what is desired — a vm Agent cut over to its owner gateway selects that pod on its own ports — an Agent that moves to the vm Backend, or a gateway created before machines reached it transparently, gains the transparent ports in place.
-func syncGatewayServicePorts(ctx context.Context, cli typedcorev1.ServiceInterface, existing, desired *corev1.Service, adopt bool) (*corev1.Service, error) {
-	ownerAdopted := false
-	if adopt && len(desired.OwnerReferences) > 0 &&
-		!slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID }) {
-		ownerAdopted = true
-	}
-	if !ownerAdopted && sameServicePorts(existing.Spec.Ports, desired.Spec.Ports) && maps.Equal(existing.Spec.Selector, desired.Spec.Selector) {
-		return existing, nil
-	}
-	updated := existing.DeepCopy()
-	updated.Spec.Ports = desired.Spec.Ports
-	updated.Spec.Selector = desired.Spec.Selector
-	if ownerAdopted {
-		updated.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
-	}
-	out, err := cli.Update(ctx, updated, metav1.UpdateOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("updating gateway Service ports: %w", err)
-	}
-	return out, nil
 }
 
 func sameServicePorts(have, want []corev1.ServicePort) bool {

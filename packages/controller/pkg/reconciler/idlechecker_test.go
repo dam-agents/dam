@@ -799,3 +799,52 @@ func TestGatewayDesiredUpFrom(t *testing.T) {
 		})
 	}
 }
+
+// TEST_SCENARIO: reading idle conditions once per snapshot handles absent, malformed and duplicate condition entries without panicking or mutating the cached object: any Ready condition with Hibernated sets hibernated, the last Ready and AgentPodReady entries win for the other predicates, and any StartFailed entry marks startFailed.
+func TestReadIdleConditions_HandlesAbsentMalformedAndDuplicateWithoutMutation(t *testing.T) {
+	now := time.Now().UTC()
+	recent := now.Add(-time.Minute).Format(time.RFC3339)
+
+	absent := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "absent"}}}
+	assert.Equal(t, idleConditions{}, readIdleConditions(absent))
+	assert.False(t, AgentSettled(absent))
+	assert.False(t, hibernationPublished(absent))
+	assert.False(t, vmBootInProgress(absent, time.Hour, now))
+
+	malformed := &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{"conditions": "not-a-slice"},
+	}}
+	assert.Equal(t, idleConditions{}, readIdleConditions(malformed))
+
+	dup := &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{
+			"name":        "dup",
+			"annotations": map[string]any{annLastActivity: recent},
+		},
+		"status": map[string]any{
+			"conditions": []any{
+				int64(42),
+				"not-a-map",
+				nil,
+				map[string]any{"type": apiv1.ConditionReady, "status": string(metav1.ConditionFalse), "reason": apiv1.ReasonHibernated},
+				map[string]any{"type": apiv1.ConditionReady, "status": string(metav1.ConditionFalse), "reason": "PodsNotReady"},
+				map[string]any{"type": apiv1.ConditionAgentPodReady, "status": string(metav1.ConditionTrue), "reason": "PodRunning"},
+				map[string]any{"type": apiv1.ConditionAgentPodReady, "status": string(metav1.ConditionFalse), "reason": vmrunner.ReasonNotReady},
+				map[string]any{"type": apiv1.ConditionStartFailed, "status": string(metav1.ConditionTrue), "reason": "Failed"},
+			},
+		},
+	}}
+	snapshot := dup.DeepCopy()
+
+	got := readIdleConditions(dup)
+	assert.True(t, got.hibernated, "any Ready condition reporting Hibernated counts as hibernation published")
+	assert.False(t, got.readyTrue, "last Ready entry wins")
+	assert.Equal(t, "PodsNotReady", got.readyReason)
+	assert.False(t, got.podReadyTrue, "last AgentPodReady entry wins")
+	assert.Equal(t, vmrunner.ReasonNotReady, got.podReadyReason)
+	assert.True(t, got.startFailed)
+	assert.False(t, AgentSettled(dup))
+	assert.True(t, hibernationPublished(dup))
+	assert.False(t, vmBootInProgress(dup, time.Hour, now), "StartFailed clears the boot hold")
+	assert.Equal(t, snapshot.Object, dup.Object, "reading conditions never mutates the cached object")
+}
