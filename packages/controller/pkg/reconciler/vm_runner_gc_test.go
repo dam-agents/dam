@@ -608,6 +608,86 @@ func TestRunnerTeardownLeavesAForeignSecretAtTheUsageNameAlone(t *testing.T) {
 		require.Len(t, events, 1)
 		assert.Equal(t, reasonRunnerObjectLeftBehind, events[0].Reason)
 	})
+
+	t.Run("leftover sweep skips Event when delete times out and unmarked replacement takes the name", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, _, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "old-usage-uid"
+		usage.ResourceVersion = "1"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		timedOut := false
+		cs := r.client.(*fake.Clientset)
+		cs.PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if action.(k8stesting.DeleteAction).GetName() != usageName || timedOut {
+				return false, nil, nil
+			}
+			timedOut = true
+			replacement := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:            usageName,
+					Namespace:       "test-agents",
+					UID:             "replacement-uid",
+					ResourceVersion: "2",
+					Labels:          map[string]string{envoyOwnerLabel: testOwner},
+				},
+				Data: map[string][]byte{"mine": []byte("keep")},
+			}
+			require.NoError(t, cs.Tracker().Update(corev1.SchemeGroupVersion.WithResource("secrets"), replacement, "test-agents"))
+			return true, nil, k8serrors.NewTimeoutError("delete timed out", 0)
+		})
+
+		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+		r.ReconcileOrphanRunnerLeftovers(ctx)
+
+		assert.True(t, timedOut)
+		kept, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "replacement-uid", string(kept.UID))
+		assert.Empty(t, eventsOn(t, r, usageName), "an unmarked replacement after a delete timeout must not get a removal Event")
+	})
+
+	t.Run("teardown skips Event when ownership GET times out", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, node, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "usage-get-timeout-uid"
+		usage.ResourceVersion = "1"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		getTimedOut := false
+		r.client.(*fake.Clientset).PrependReactor("get", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if action.(k8stesting.GetAction).GetName() != usageName || getTimedOut {
+				return false, nil, nil
+			}
+			getTimedOut = true
+			return true, nil, k8serrors.NewTimeoutError("get timed out", 0)
+		})
+
+		leaveRunnerUnused(t, r, node)
+		r.ReconcileOrphanMachines(ctx)
+
+		assert.True(t, getTimedOut)
+		_, err = secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Empty(t, eventsOn(t, r, usageName), "a timed-out ownership GET with no delete attempted must not post a leftover Event")
+	})
 }
 
 // TEST_SCENARIO: a claim already on its way out is being removed by someone else, and a second report of it would only confuse the operator who started that removal. It is not announced.
