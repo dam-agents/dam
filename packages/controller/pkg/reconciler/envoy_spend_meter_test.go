@@ -45,7 +45,8 @@ func TestSpendMeter_LeavesFreeRequestsOut(t *testing.T) {
 	assert.Contains(t, script, `local FREE_TAILS = {"/count_tokens", "/input_tokens", "/count-tokens", "/cancel"}`)
 	assert.Contains(t, script, `  if method == "GET" or method == "HEAD" or method == "OPTIONS" or method == "DELETE" then return true end`)
 	assert.Contains(t, script, `    md:set(NS, "billable", false)`)
-	assert.Less(t, strings.Index(script, "if costless(method, path) then"), strings.Index(script, "dialect_of(path) or UNRECOGNIZED"),
+	require.Contains(t, script, "if costless(method, path) or")
+	assert.Less(t, strings.Index(script, "if costless(method, path) or"), strings.Index(script, "dialect_of(path) or UNRECOGNIZED"),
 		"a free request is recognised before its path is taken for an unrecognized one")
 }
 
