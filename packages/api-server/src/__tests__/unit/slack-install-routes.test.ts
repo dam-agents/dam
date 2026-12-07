@@ -29,7 +29,11 @@ import { configureLogger } from "../../core/logger.js";
  * token for it.
  */
 
-configureLogger({ level: "error", write: () => {} });
+const logLines: string[] = [];
+const MARKER = "provider-marker";
+const LEADING_MARKER = "leak-me";
+
+configureLogger({ level: "error", write: (line) => logLines.push(line) });
 
 const INSTALLER_ROLE = "platform-slack-installer";
 const OPERATOR = "kc|operator-1";
@@ -82,22 +86,26 @@ function harness(opts?: { roles?: string[]; enterpriseId?: string }) {
   return { routes, pending, recorded, rotations };
 }
 
-function slackReplies(body: unknown) {
+function slackReplies(
+  body: unknown,
+  revoke: unknown = { ok: true, revoked: true },
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(
       async (url: string) =>
         new Response(
-          JSON.stringify(
-            url.includes("auth.revoke") ? { ok: true, revoked: true } : body,
-          ),
+          JSON.stringify(url.includes("auth.revoke") ? revoke : body),
         ),
     ),
   );
 }
 
 describe("slack install routes", () => {
-  beforeEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    logLines.length = 0;
+  });
 
   /**
    * TEST_SCENARIO: Connecting a workspace is install-wide, not something one
@@ -413,5 +421,102 @@ describe("slack install routes", () => {
       await revoker.close();
       await elsewhere.close();
     }
+  });
+
+  /**
+   * TEST_SCENARIO: Slack refuses the exchange with a value this platform does
+   * not know, which is Slack's own text rather than a code anything acts on.
+   * The log of the failed install names the outcome, never that value.
+   */
+  it("keeps a refusal value it does not know out of the log", async () => {
+    const h = harness();
+    slackReplies({ ok: false, error: MARKER });
+    const start = await h.routes.request("/api/slack/install/start");
+    const { url } = (await start.json()) as { url: string };
+    const state = new URL(url).searchParams.get("state")!;
+
+    const res = await h.routes.request(
+      `/api/slack/install/callback?code=abc&state=${state}`,
+    );
+
+    expect(res.status).toBe(400);
+    expect(logLines.join("\n")).toContain("slack.install.failed");
+    expect(logLines.join("\n")).not.toContain(MARKER);
+  });
+
+  /**
+   * TEST_SCENARIO: the exchange answer is not JSON at all. A parse error quotes
+   * the first characters of the answer it could not read, so the marker sits at
+   * the front of that answer: the install fails the same way it does for any
+   * unreadable answer, and no line repeats those characters.
+   */
+  it("keeps an unreadable exchange out of the log", async () => {
+    const h = harness();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(`${LEADING_MARKER} unreadable`)),
+    );
+    const start = await h.routes.request("/api/slack/install/start");
+    const { url } = (await start.json()) as { url: string };
+    const state = new URL(url).searchParams.get("state")!;
+
+    const res = await h.routes.request(
+      `/api/slack/install/callback?code=abc&state=${state}`,
+    );
+
+    expect(res.status).toBe(400);
+    expect(logLines.join("\n")).not.toContain(LEADING_MARKER);
+  });
+
+  /**
+   * TEST_SCENARIO: a workspace outside the organization is refused and its
+   * grant withdrawn, and Slack refuses the withdrawal with a value of its own.
+   * The denial is logged with the withdrawal's outcome, never that value.
+   */
+  it("keeps a refusal value out of the withdrawn-grant log", async () => {
+    const h = harness({ enterpriseId: "E-OURS" });
+    slackReplies(
+      {
+        ok: true,
+        access_token: "xoxb-outsider",
+        team: { id: "T-OUTSIDE", name: "Someone else" },
+        enterprise: { id: "E-THEIRS" },
+      },
+      { ok: false, error: MARKER },
+    );
+    const start = await h.routes.request("/api/slack/install/start");
+    const { url } = (await start.json()) as { url: string };
+    const state = new URL(url).searchParams.get("state")!;
+
+    const res = await h.routes.request(
+      `/api/slack/install/callback?code=abc&state=${state}`,
+    );
+
+    expect(res.status).toBe(403);
+    expect(logLines.join("\n")).toContain("slack.install.denied");
+    expect(logLines.join("\n")).not.toContain(MARKER);
+  });
+
+  /**
+   * TEST_SCENARIO: the consent screen comes back refused. The page says so in
+   * this platform's words, so the value Slack wrote reaches nobody.
+   */
+  it("answers a refused consent in its own words", async () => {
+    const h = harness();
+
+    const cancelled = await h.routes.request(
+      "/api/slack/install/callback?error=access_denied&state=unknown",
+    );
+    const unusual = await h.routes.request(
+      `/api/slack/install/callback?error=${MARKER}&state=unknown`,
+    );
+
+    expect(cancelled.status).toBe(400);
+    expect(await cancelled.text()).toContain("The install was cancelled");
+    expect(unusual.status).toBe(400);
+    const page = await unusual.text();
+    expect(page).not.toContain(MARKER);
+    expect(page).toContain("Slack refused the install");
+    expect(h.pending.size).toBe(0);
   });
 });
