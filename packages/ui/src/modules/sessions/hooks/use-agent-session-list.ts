@@ -60,6 +60,7 @@ export function useAgentSessionList(
     isFetchingNextPage,
     isFetchNextPageError,
     data,
+    dataUpdatedAt,
     errorUpdatedAt,
     fetchNextPage,
     refetch,
@@ -97,6 +98,11 @@ export function useAgentSessionList(
     lastKnown !== undefined &&
     runState === "hibernated" &&
     !restarting;
+  const asleep =
+    !restarting &&
+    (runState === "hibernated" ||
+      runState === "over_budget" ||
+      runState === "error");
 
   const visible = useMemo(
     () =>
@@ -157,7 +163,11 @@ export function useAgentSessionList(
       notWaking ||
       (answerableSoon && !provisional && failedLoad({ data, errorUpdatedAt })),
     retrying: isFetching,
-    retry: notWaking ? () => wake(agentId) : refetch,
+    retry: notWaking || asleep ? () => wake(agentId) : refetch,
+    asleep,
+    fetching: isFetching,
+    listedAt: listed === undefined ? 0 : dataUpdatedAt,
+    failedAt: errorUpdatedAt,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPageFailed: isFetchNextPageError,

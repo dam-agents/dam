@@ -1,6 +1,7 @@
 import { SESSION_TITLE_MAX_LENGTH } from "agent-runtime-api";
 import type { AttentionTreeCounts } from "api-server-api";
 import { type ReactNode, useRef, useState } from "react";
+import { match } from "ts-pattern";
 
 import { FOCUS_RING } from "@/components/ui/focus-ring";
 import { Input } from "@/components/ui/input";
@@ -36,6 +37,27 @@ function Note({ children }: { children: ReactNode }) {
   );
 }
 
+function Pending({ children }: { children: ReactNode }) {
+  return (
+    <p
+      role="status"
+      data-testid="nav-tree-more-pending"
+      className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground"
+    >
+      <Spinner size={12} className="text-muted-foreground" />
+      {children}
+    </p>
+  );
+}
+
+function pendingText(
+  agentName: string,
+  { operable, searching }: { operable: boolean; searching: boolean },
+): string {
+  if (operable) return searching ? "Searching…" : "Loading sessions…";
+  return searching ? `Waking ${agentName} to search…` : `Waking ${agentName}…`;
+}
+
 function headerSummary(
   more: AttentionTreeCounts | null,
   sections: MoreSections | null,
@@ -49,9 +71,13 @@ function headerSummary(
  * UNIT_BOUNDARY_DESCRIPTION: the "more" list of one Agent, shown beside the
  * tree: the Agent's avatar and name with the count of its other Sessions, or
  * on a Shared Agent only how many of them run, a "N new" button once
- * Sessions arrived after the list opened, a search by name, and the rows. Rows load page by page as the list scrolls to its end.
- * It mounts only while the list is open, since reading the Agent's own list
- * wakes the Agent.
+ * Sessions arrived after the list opened, a search by name, and the rows.
+ * Rows load page by page as the list scrolls to its end. Until the Agent's
+ * own list is read, a line says that the Agent wakes or the list loads; when
+ * the read fails or the Agent cannot wake, a retry shows instead. Only a list
+ * read for this opening can say that nothing matches or that no other
+ * Session exists. It mounts only while the list is open, since reading the
+ * Agent's own list wakes the Agent.
  */
 export function NavTreeMoreList({
   agent,
@@ -69,7 +95,7 @@ export function NavTreeMoreList({
     typed.trim().slice(0, SESSION_TITLE_MAX_LENGTH),
     SEARCH_DELAY_MS,
   );
-  const { list, searching, results, sections, refresh } = useMoreList(
+  const { list, load, searching, results, sections, refresh } = useMoreList(
     agent.id,
     rows,
     title,
@@ -85,24 +111,21 @@ export function NavTreeMoreList({
       hasNextPage &&
       !isFetchingNextPage &&
       !fetchNextPageFailed &&
-      !list.loading,
+      load === "current",
     onEnd: () => void list.fetchNextPage(),
   });
 
   const fresh = sections?.fresh ?? 0;
   const empty = searching
     ? results.length === 0
-    : !!sections &&
-      sections.running.length === 0 &&
-      sections.earlier.length === 0;
-  const settled =
-    !list.loading && !list.failed && !list.provisional && !hasNextPage;
+    : !sections ||
+      (sections.running.length === 0 && sections.earlier.length === 0);
 
   return (
     <div
       data-testid="nav-tree-more-list"
       data-agent-id={agent.id}
-      data-provisional={list.provisional ? "true" : undefined}
+      data-provisional={load === "current" ? undefined : "true"}
       className="flex max-h-[min(560px,var(--radix-popover-content-available-height))] min-h-0 flex-col"
     >
       <div className="flex items-center gap-2.5 px-4 pt-3.5 pb-2">
@@ -141,32 +164,46 @@ export function NavTreeMoreList({
           placeholder="Search by name"
           aria-label="Search sessions by name"
           autoComplete="off"
+          className="focus-visible:ring-0 focus-visible:ring-offset-0"
           data-testid="nav-tree-more-search"
         />
       </div>
       <div
         ref={scrollRef}
         data-testid="nav-tree-more-rows"
-        aria-busy={list.provisional || (list.loading && !list.failed)}
+        aria-busy={load === "waiting"}
         className="min-h-0 flex-1 overflow-y-auto pb-2"
       >
-        {list.loading && !list.failed && (
-          <div className="px-4">
-            <SessionListSkeleton />
-          </div>
-        )}
-        {list.failed && (
-          <button
-            type="button"
-            onClick={() => void list.retry()}
-            disabled={list.retrying}
-            data-testid="nav-tree-more-failed"
-            className={NOTE_BUTTON}
-          >
-            Couldn't load sessions. Retry
-            {list.retrying && <Spinner />}
-          </button>
-        )}
+        {match(load)
+          .with("current", () => null)
+          .with("waiting", () => (
+            <>
+              <Pending>
+                {pendingText(agent.name, {
+                  operable: list.operable,
+                  searching,
+                })}
+              </Pending>
+              {empty && (
+                <div className="px-4">
+                  <SessionListSkeleton />
+                </div>
+              )}
+            </>
+          ))
+          .with("failed", () => (
+            <button
+              type="button"
+              onClick={() => void list.retry()}
+              disabled={list.retrying}
+              data-testid="nav-tree-more-failed"
+              className={NOTE_BUTTON}
+            >
+              Couldn't load sessions. Retry
+              {list.retrying && <Spinner />}
+            </button>
+          ))
+          .exhaustive()}
         {searching
           ? results.map((entry) => (
               <NavTreeMoreRow
@@ -184,7 +221,7 @@ export function NavTreeMoreList({
                 actions={actions}
               />
             )}
-        {empty && settled && (
+        {empty && load === "current" && !hasNextPage && (
           <Note>
             {searching
               ? `No session matches "${title}".`

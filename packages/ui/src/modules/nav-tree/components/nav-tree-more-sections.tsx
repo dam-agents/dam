@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { match } from "ts-pattern";
 
 import { FOCUS_RING } from "@/components/ui/focus-ring";
 import { cn } from "@/lib/utils";
@@ -17,9 +18,14 @@ import { type MoreRowActions, NavTreeMoreRow } from "./nav-tree-more-row.js";
 
 function SectionHead({ label, count }: { label: string; count: number }) {
   return (
-    <div className="flex justify-between px-4 pt-2.5 pb-1 font-mono text-2xs tracking-widest text-muted-foreground uppercase">
-      <span>{label}</span>
-      <span>{count}</span>
+    <div
+      className={cn(
+        TREE_LINE,
+        "px-4 pt-2.5 pb-1 font-mono text-2xs tracking-widest text-muted-foreground uppercase",
+      )}
+    >
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className={ACTION_COLUMN}>{count}</span>
     </div>
   );
 }
@@ -99,19 +105,20 @@ export function NavTreeMoreSections({
     />
   );
   const earlierItem = (item: EarlierItem) =>
-    item.kind === "session" ? (
-      row(item.entry)
-    ) : (
-      <ScheduleRuns
-        key={`runs:${item.scheduleId}`}
-        name={scheduleName(item.scheduleId, item.runs)}
-        runs={item.runs}
-        open={unfolded.selected.has(item.scheduleId)}
-        onToggle={() => unfolded.toggle(item.scheduleId)}
-      >
-        {item.runs.map((entry) => row(entry, true))}
-      </ScheduleRuns>
-    );
+    match(item)
+      .with({ kind: "session" }, ({ entry }) => row(entry))
+      .with({ kind: "runs" }, ({ scheduleId, runs }) => (
+        <ScheduleRuns
+          key={`runs:${scheduleId}`}
+          name={scheduleName(scheduleId, runs)}
+          runs={runs}
+          open={unfolded.selected.has(scheduleId)}
+          onToggle={() => unfolded.toggle(scheduleId)}
+        >
+          {runs.map((entry) => row(entry, true))}
+        </ScheduleRuns>
+      ))
+      .exhaustive();
 
   return (
     <>
