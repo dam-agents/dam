@@ -1,7 +1,5 @@
 import type { SessionView } from "api-server-api";
 
-import { cn } from "@/lib/utils";
-
 import { useSenderNames } from "../../sessions/hooks/use-sender-names.js";
 import type { TreeRow } from "../lib/group-rows.js";
 import { type MoreEntry, sessionKindLabel } from "../lib/more-list.js";
@@ -43,7 +41,8 @@ export function NavTreeMoreRow({
       onOpen={() => actions.onOpen(row)}
       onTogglePin={() => actions.onTogglePin(row)}
       onRename={actions.onRename}
-      className={cn("rounded-none", child ? "pl-10" : "pl-4")}
+      inset={child ? "list-child" : "list"}
+      className="px-4"
       aside={
         aside.length > 0 && (
           <span

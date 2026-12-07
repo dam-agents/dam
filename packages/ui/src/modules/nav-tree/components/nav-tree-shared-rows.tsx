@@ -16,6 +16,7 @@ import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
 import { shownSessionId } from "../../sessions/lib/shown-session.js";
 import type { TreeRow } from "../lib/group-rows.js";
 import { sharedGroupRows } from "../lib/shared-group-rows.js";
+import { NavTreeDivider } from "./nav-tree-divider.js";
 import { NavTreeLine } from "./nav-tree-line.js";
 import { NavTreeMore } from "./nav-tree-more.js";
 import { NavTreePinnedRows } from "./nav-tree-pinned-rows.js";
@@ -99,13 +100,7 @@ export function NavTreeSharedRows({
           renderRow={renderRow}
         />
       )}
-      {pinned.length > 0 && recent.length > 0 && (
-        <div
-          aria-hidden
-          data-testid="nav-tree-divider"
-          className="my-1.5 mr-3 ml-[35px] h-px bg-border"
-        />
-      )}
+      {pinned.length > 0 && recent.length > 0 && <NavTreeDivider />}
       {recent.length > 0 && (
         <div className="flex flex-col gap-px" data-testid="nav-tree-recent">
           {recent.map(renderRow)}

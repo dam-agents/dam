@@ -6,7 +6,6 @@ import {
   ContextMenuContent,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { HOVER_ACTION } from "@/components/ui/hover-action";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -17,12 +16,29 @@ import { sessionTitleLabel } from "../../sessions/lib/session-title.js";
 import type { TreeRow } from "../lib/group-rows.js";
 import { rowStateLabel } from "../lib/row-mark.js";
 import { treeRowSession } from "../lib/tree-row-session.js";
+import {
+  ACTION_COLUMN,
+  AVATAR_COLUMN,
+  FOLD_COLUMN,
+  TREE_LINE,
+} from "./nav-tree-columns.js";
 import { NavTreeMark } from "./nav-tree-mark.js";
 import { NavTreeRowMenuItems } from "./nav-tree-row-menu-items.js";
 
+type RowInset = "tree" | "list" | "list-child";
+
+const INSET: Record<RowInset, ReactNode> = {
+  tree: <span aria-hidden className={FOLD_COLUMN} />,
+  list: null,
+  "list-child": <span aria-hidden className={AVATAR_COLUMN} />,
+};
+
 /**
- * UNIT_BOUNDARY_DESCRIPTION: one Session in the tree, on one line: its mark,
- * its title and its ⋯ menu. Hovering the title tells the state and the time.
+ * UNIT_BOUNDARY_DESCRIPTION: one Session in the tree, on one line: its mark
+ * under the Agent's avatar, its title under the Agent's name and its ⋯ menu
+ * in the action column. In the "more" list a row has no fold column, and a
+ * row inside a folded run starts under its parent's title. Hovering the title
+ * tells the state and the time.
  * The menu and the right-click menu are the same: Pin or Unpin, Rename,
  * Export telemetry where the install has telemetry, and Delete. Rename and
  * Delete run after the menu has closed, so the dialog they open keeps focus.
@@ -33,6 +49,7 @@ export function NavTreeRow({
   onTogglePin,
   onRename,
   aside,
+  inset = "tree",
   className,
 }: {
   row: TreeRow;
@@ -40,6 +57,7 @@ export function NavTreeRow({
   onTogglePin: () => void;
   onRename: (session: SessionView) => void;
   aside?: ReactNode;
+  inset?: RowInset;
   className?: string;
 }) {
   const mainRef = useRef<HTMLButtonElement>(null);
@@ -81,13 +99,17 @@ export function NavTreeRow({
           }
           onClick={onOpen}
           className={cn(
-            "group relative flex h-8 cursor-pointer items-center gap-2.5 rounded-lg pr-1 pl-[35px] transition-colors select-none",
+            TREE_LINE,
+            "group relative h-8 cursor-pointer transition-colors select-none",
             "has-[[data-row-main]:focus-visible]:outline-2 has-[[data-row-main]:focus-visible]:-outline-offset-2 has-[[data-row-main]:focus-visible]:outline-accent",
             row.open ? "bg-muted" : "hover:bg-muted/60",
             className,
           )}
         >
-          <NavTreeMark mark={row.mark} />
+          {INSET[inset]}
+          <span className={AVATAR_COLUMN}>
+            <NavTreeMark mark={row.mark} />
+          </span>
           <Tooltip content={rowStateLabel(row.mark, row.item)} side="right">
             <button
               ref={mainRef}
@@ -106,7 +128,7 @@ export function NavTreeRow({
             </button>
           </Tooltip>
           {aside}
-          <div className={cn("flex shrink-0 items-center", HOVER_ACTION)}>
+          <div className={ACTION_COLUMN}>
             <RowActionsMenu
               label="More actions"
               testId="nav-tree-row-menu"

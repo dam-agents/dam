@@ -2,11 +2,13 @@ import type { SessionView } from "api-server-api";
 import { useState } from "react";
 
 import { SectionLabel } from "@/components/ui/section-label";
+import { cn } from "@/lib/utils";
 
 import { useSidebarSharedAgents } from "../../agents/hooks/use-sidebar-agents.js";
 import { RenameSessionDialog } from "../../sessions/components/rename-session-dialog.js";
 import { useStoppedAgents } from "../../spend/hooks/use-stopped-agents.js";
 import { useSharedUnfold } from "../hooks/use-shared-unfold.js";
+import { TREE_LINE } from "./nav-tree-columns.js";
 import { NavTreeSharedGroup } from "./nav-tree-shared-group.js";
 
 /**
@@ -38,7 +40,7 @@ export function NavTreeShared({
       className="mt-6"
       data-testid="nav-tree-shared"
     >
-      <div className="mb-1 flex items-center pt-3 pr-1 pb-1 pl-3">
+      <div className={cn(TREE_LINE, "mb-1 pt-3 pb-1")}>
         <SectionLabel>Shared with me</SectionLabel>
       </div>
       {shared.map((agent) => (

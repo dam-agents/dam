@@ -3,6 +3,7 @@ import type { AttentionTreeCounts } from "api-server-api";
 import type { ComponentProps } from "react";
 
 import { WorkingDots } from "../../sessions/components/working-dots.js";
+import { ACTION_COLUMN } from "./nav-tree-columns.js";
 import { NavTreeLine } from "./nav-tree-line.js";
 
 const label = (more: AttentionTreeCounts | null) =>
@@ -35,7 +36,9 @@ export function NavTreeMoreLine({
         <WorkingDots title={`${more.working} working`} className="shrink-0" />
       )}
       <span className="flex-1" />
-      <ChevronRight size={12} aria-hidden className="shrink-0" />
+      <span aria-hidden className={ACTION_COLUMN}>
+        <ChevronRight size={12} />
+      </span>
     </NavTreeLine>
   );
 }

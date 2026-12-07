@@ -2,6 +2,7 @@ import type { SessionView } from "api-server-api";
 import { useEffect, useMemo, useState } from "react";
 
 import { SectionLabel } from "@/components/ui/section-label";
+import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
 import { CreateAgentMenu } from "../../agents/components/create-agent-menu.js";
@@ -13,6 +14,7 @@ import { useStoppedAgents } from "../../spend/hooks/use-stopped-agents.js";
 import { useFoldState } from "../hooks/use-fold-state.js";
 import { useGroupRows } from "../hooks/use-group-rows.js";
 import { groupAlerts, treeTotal } from "../lib/group-alerts.js";
+import { ACTION_COLUMN, TREE_LINE } from "./nav-tree-columns.js";
 import { NavTreeGroup } from "./nav-tree-group.js";
 
 /**
@@ -60,9 +62,9 @@ export function NavTree({
 
   return (
     <nav aria-label="Agents and sessions" data-testid="nav-tree">
-      <div className="mb-1 flex items-center justify-between pt-3 pr-1 pb-1 pl-3">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <SectionLabel>Agents</SectionLabel>
+      <div className={cn(TREE_LINE, "mb-1 pt-3 pb-1")}>
+        <SectionLabel>Agents</SectionLabel>
+        <span className="flex min-w-0 flex-1 justify-end">
           {total && (
             <span
               data-testid="nav-tree-total"
@@ -72,7 +74,9 @@ export function NavTree({
             </span>
           )}
         </span>
-        <CreateAgentMenu onChoose={onNavigate} />
+        <span className={ACTION_COLUMN}>
+          <CreateAgentMenu onChoose={onNavigate} />
+        </span>
       </div>
       {agents.map((agent) => {
         const rows = groups.get(agent.id);

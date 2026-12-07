@@ -11,6 +11,7 @@ import {
   type MoreSections,
   strongestMark,
 } from "../lib/more-list.js";
+import { ACTION_COLUMN, AVATAR_COLUMN, TREE_LINE } from "./nav-tree-columns.js";
 import { NavTreeMark } from "./nav-tree-mark.js";
 import { type MoreRowActions, NavTreeMoreRow } from "./nav-tree-more-row.js";
 
@@ -44,17 +45,21 @@ function ScheduleRuns({
         aria-expanded={open}
         data-testid="nav-tree-more-runs"
         className={cn(
-          "flex h-8 w-full min-w-0 items-center gap-2.5 pr-3 pl-4 text-left transition-colors hover:bg-muted/60",
+          TREE_LINE,
+          "h-8 w-full min-w-0 px-4 text-left transition-colors hover:bg-muted/60",
           FOCUS_RING,
         )}
       >
-        <NavTreeMark mark={strongestMark(runs)} />
+        <span className={AVATAR_COLUMN}>
+          <NavTreeMark mark={strongestMark(runs)} />
+        </span>
         <span className="min-w-0 flex-1 truncate text-sm text-foreground">
           {name}
         </span>
         <span className="shrink-0 font-mono text-xs text-muted-foreground">
           {runs.length} runs
         </span>
+        <span aria-hidden className={ACTION_COLUMN} />
       </button>
       {open && children}
     </>

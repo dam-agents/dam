@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DisclosureChevron } from "@/components/ui/disclosure";
 import { FOCUS_RING } from "@/components/ui/focus-ring";
-import { HOVER_ACTION } from "@/components/ui/hover-action";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +19,12 @@ import { isOwnAgent, isSharedAgent } from "../../agents/lib/agent-editors.js";
 import type { OrderDrop } from "../../agents/lib/sidebar-order.js";
 import type { GroupBadge } from "../lib/group-alerts.js";
 import { NavTreeBadge } from "./nav-tree-badge.js";
+import {
+  ACTION_COLUMN,
+  AVATAR_COLUMN,
+  FOLD_COLUMN,
+  TREE_LINE,
+} from "./nav-tree-columns.js";
 
 interface Props {
   agent: AgentView;
@@ -79,9 +84,10 @@ export function NavTreeGroupHeader({
       data-agent-id={agent.id}
       data-nav-tree-alert={badge?.kind === "count" ? "header" : undefined}
       className={cn(
-        "group sticky top-0 z-raised flex items-center gap-1.5 py-1.5",
+        "group sticky top-0 z-raised py-1.5",
         stickyHeaderClassName,
-        "pr-2 pl-3",
+        TREE_LINE,
+        "mx-0",
       )}
     >
       {hasRows ? (
@@ -92,16 +98,17 @@ export function NavTreeGroupHeader({
           aria-expanded={!folded}
           data-testid="nav-tree-fold"
           className={cn(
-            "flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground",
+            FOLD_COLUMN,
+            "h-5 rounded text-muted-foreground hover:text-foreground",
             FOCUS_RING,
           )}
         >
           <DisclosureChevron open={!folded} size={14} />
         </button>
       ) : (
-        <span aria-hidden className="size-5 shrink-0" />
+        <span aria-hidden className={FOLD_COLUMN} />
       )}
-      <span className="relative flex shrink-0">
+      <span className={cn(AVATAR_COLUMN, "relative")}>
         <AgentAvatar
           name={agent.name}
           avatar={agent.avatar}
@@ -122,7 +129,7 @@ export function NavTreeGroupHeader({
             title={agent.name}
             data-testid="nav-tree-group-name"
             className={cn(
-              "line-clamp-2 min-w-0 rounded text-left text-sm font-medium break-words text-foreground",
+              "line-clamp-2 min-w-0 rounded text-left text-sm font-semibold break-words text-foreground",
               FOCUS_RING,
             )}
           >
@@ -135,7 +142,7 @@ export function NavTreeGroupHeader({
             title={agent.name}
             data-testid="nav-tree-group-name"
             className={cn(
-              "line-clamp-2 min-w-0 rounded text-left text-sm font-medium break-words text-foreground",
+              "line-clamp-2 min-w-0 rounded text-left text-sm font-semibold break-words text-foreground",
               FOCUS_RING,
             )}
           >
@@ -146,7 +153,7 @@ export function NavTreeGroupHeader({
           <span
             title={agent.name}
             data-testid="nav-tree-group-name"
-            className="line-clamp-2 min-w-0 text-sm font-medium break-words text-foreground"
+            className="line-clamp-2 min-w-0 text-sm font-semibold break-words text-foreground"
           >
             {agent.name}
           </span>
@@ -183,9 +190,7 @@ export function NavTreeGroupHeader({
           <Add size={16} />
         </Button>
       )}
-      <div className={cn("flex shrink-0 items-center", HOVER_ACTION)}>
-        {actions}
-      </div>
+      <div className={ACTION_COLUMN}>{actions}</div>
       <OrderDropIndicator at={drag.indicator} />
     </div>
   );

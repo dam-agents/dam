@@ -43,7 +43,7 @@ export function SidebarContent({
     <>
       <div className="mt-px flex flex-col gap-px">{primary.map(item)}</div>
       {navTree ? (
-        <NavTreeScrollBox className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+        <NavTreeScrollBox className="relative min-h-0 flex-1 overflow-y-auto pb-4">
           <NavTree stickyHeaderClassName={sticky} onNavigate={onNavigate} />
           <NavTreeShared
             stickyHeaderClassName={sticky}
