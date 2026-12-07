@@ -90,6 +90,9 @@ The claim is overcommitted on purpose: agents that write at once may each write 
 A burst faster than that fills the claim, and every guest's writes then wait for room, as below.
 A guest that has used up its room may still write a small floor, so it can free its own files.
 A write past it fails inside the guest as on any full disk, and the claim stays writable for the owner's other agents.
+A machine that is stopped is granted nothing.
+A look leaves that zero grant as it is.
+A start looks again before its guest boots, so an idle runner writes nothing to the claim while its machines sleep.
 
 ### Refusals
 

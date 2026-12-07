@@ -1,6 +1,22 @@
 use super::support::*;
 use super::*;
 
+// TEST_SCENARIO: the reaper runs every second, and a machine's VMM pid is a read of that machine's record. With no death collected there is nobody to name, so a tick asks the runtime nothing, rather than reading every machine's record while it holds the machines' lock.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tick_with_no_death_collected_reads_no_machine_record() {
+    let h = Harness::new("idle-reaper");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.fake.set_vmm("m1", 4242);
+    h.fake.vmm_pid_reads.store(0, Ordering::SeqCst);
+    assert!(h.server.reportable_kills().is_empty());
+    assert_eq!(
+        h.fake.vmm_pid_reads.load(Ordering::SeqCst),
+        0,
+        "a tick with nothing collected read a machine's record"
+    );
+}
+
 // TEST_SCENARIO: a machine's VMM killed by a signal is the one thing that tells a seccomp kill from a guest that flapped: nothing else on the host records it, since the runtime's own sweep discards the status and it drops the record's pid the moment it notices the death. The status says which kill it was, with a counter for the dashboards, and the machine reads stopped at once so the controller restarts it rather than trusting a machine that is up.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_machine_whose_vmm_the_kernel_killed_says_which_kill_it_was() {
