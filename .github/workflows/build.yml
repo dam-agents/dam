@@ -12,9 +12,8 @@ name: Build
 # each part wait for the whole of the one before. What each build and merge job
 # runs is a composite action under .github/actions/: a called workflow would
 # insert a job name between the caller's and this run's, and e2e.yml waits on
-# these names. Local actions are `./` and cache keys YAML anchors, for the
-# reasons cd.yml gives; e2e.yml restores some of these caches and spells their
-# keys the same.
+# these names. Local actions are `./`, and the caches shared with e2e.yml live
+# in `.github/actions/build-cache`; job-local cache keys stay YAML anchors.
 
 on:
   workflow_call:
@@ -147,49 +146,14 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-check-test-
             cargo-${{ runner.os }}-
-      # build-images and e2e.yml's jobs restore the Go and pnpm caches too,
-      # read-only.
-      - id: go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # build-images and e2e.yml's jobs restore these caches too, read-only.
+      - id: build-caches
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: &go-paths |
-            ~/.cache/go-build
-            ~/.cache/staticcheck
-            ~/go/pkg/mod
-          key: &go-key go-${{ runner.os }}-check-test-${{ hashFiles('mise.lock', 'packages/controller/go.sum', 'packages/controller/.mise/tasks/test', 'packages/controller/.mise/tasks/check/lint') }}
-          restore-keys: &go-restore-keys |
-            go-${{ runner.os }}-check-test-
-            go-${{ runner.os }}-
-      - id: pnpm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &pnpm-store ~/.local/share/pnpm/store
-          key: &pnpm-key pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: &pnpm-restore-keys pnpm-store-${{ runner.os }}-
-      # pnpm's record that it checked this lockfile against the supply-chain
-      # policies in pnpm-workspace.yaml (minimumReleaseAge, trustPolicy). pnpm
-      # matches it by the lockfile's hash and the policy, and skips the check,
-      # which took 12-18s of every install, looking up each of the 1393
-      # entries in the registry. Only main saves it, and only an exact key is
-      # of any use: a changed lockfile is checked again.
-      - id: pnpm-verified
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &pnpm-verified ~/.cache/pnpm/lockfile-verified.jsonl
-          key: &pnpm-verified-key pnpm-lockfile-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-      # Maven's local repository, for the keycloak-environments tasks. A cold
-      # one fetches some 700 artifacts from Maven Central, which answers 429
-      # to the shared runner addresses now and then, for longer than Maven's
-      # three retries wait. Keyed by the POM and by mise.lock, whose maven
-      # pin picks the default plugin versions; main saves it here, and every
-      # other job and run only restores. A restore by prefix keeps old
-      # versions, which Maven ignores.
-      - id: maven-repo
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &maven-repo ~/.m2/repository
-          key: &maven-repo-key maven-repo-${{ runner.os }}-${{ hashFiles('packages/keycloak-environments/pom.xml', 'mise.lock') }}
-          restore-keys: &maven-repo-restore-keys maven-repo-${{ runner.os }}-
+          go: "true"
+          pnpm: "true"
+          pnpm-verified: "true"
+          maven: "true"
       - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
       # mr boxington keeps the vm-runner crates this job compiled as objects in
       # its store, and the objects payload moves the ones the build used or
@@ -284,31 +248,19 @@ jobs:
         with:
           path: *task-artifacts
           key: mise-task-artifacts-${{ runner.os }}-pull-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-      - if: ${{ inputs.main-push && steps.go-cache.outputs.cache-hit != 'true' && steps.built.outputs.go == 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *go-paths
-          key: *go-key
       - if: ${{ inputs.main-push && steps.cargo-cache.outputs.cache-hit != 'true' && steps.rust-needed.outputs.needed == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *cargo-paths
           key: *cargo-key
-      - if: ${{ inputs.main-push && steps.pnpm-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: ${{ inputs.main-push }}
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: *pnpm-store
-          key: *pnpm-key
-      - if: ${{ inputs.main-push && steps.pnpm-verified.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *pnpm-verified
-          key: *pnpm-verified-key
-      - if: ${{ inputs.main-push && steps.maven-repo.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *maven-repo
-          key: *maven-repo-key
+          mode: save
+          go: ${{ steps.build-caches.outputs.go-hit != 'true' && steps.built.outputs.go == 'true' }}
+          pnpm: ${{ steps.build-caches.outputs.pnpm-hit != 'true' }}
+          pnpm-verified: ${{ steps.build-caches.outputs.pnpm-verified-hit != 'true' }}
+          maven: ${{ steps.build-caches.outputs.maven-hit != 'true' }}
 
   # appversion and the merge-* jobs only tag images, and nothing on a PR reads
   # a tag: e2e pulls by digest, and publishing and scanning run on main and
@@ -398,63 +350,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The vm-runner's release build: its crates and cargo's target, per arch.
-      # Keyed by the exact Rust version and the crate's lock and pins, with no
-      # older entry to fall back on, so an entry holds one lockfile's build and
-      # never piles up the artifacts of the crates a bump replaced. The
-      # workspace's own crates recompile every run anyway: cargo fingerprints a
-      # path dependency by mtime, and a fresh checkout moves every one.
-      - id: rust-release-key
-        run: &rust-release-version |
-          set -euo pipefail
-          rust="$(sed -n '/^\[\[tools\.rust\]\]$/{n;s/^version = "\(.*\)"$/\1/p;}' mise.lock)"
-          [ -n "$rust" ] || { echo "::error::mise.lock names no rust version"; exit 1; }
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
-      - id: rust-release
-        if: ${{ contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restore the vm-runner release/native caches (exact keys only, no older
+      # fallback) and check-test's Go/pnpm/Maven caches before setup-mise.
+      - id: build-caches
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: &rust-release-paths |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            packages/vm-runner/target
-          key: &rust-release-key rust-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-release-key.outputs.rust }}-${{ hashFiles('packages/vm-runner/Cargo.lock', 'packages/vm-runner/Cargo.toml', 'packages/vm-runner/platform-init/Cargo.toml', 'packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
-      # What the vm-runner's oci task builds outside cargo's target: the patched
-      # libkrun and guest kernel, and the smolvm and crane downloads. They
-      # follow the pins and patches alone, so a lockfile bump keeps the
-      # kernel, which takes minutes to build.
-      - id: vm-runner-deps
-        if: ${{ contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &vm-runner-deps-paths ~/.cache/platform-vm-runner
-          key: &vm-runner-deps-key vm-runner-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
-      # check-test's Go and pnpm caches, read-only, for the images that build
-      # from them. Before setup-mise, for the reason check-test gives.
-      - if: ${{ contains(fromJSON(needs.changes.outputs.images), 'controller') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *go-paths
-          key: *go-key
-          restore-keys: *go-restore-keys
-      - if: ${{ contains(fromJSON(needs.changes.outputs.images), 'api-server') || contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *pnpm-store
-          key: *pnpm-key
-          restore-keys: *pnpm-restore-keys
-      - if: ${{ contains(fromJSON(needs.changes.outputs.images), 'api-server') || contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *pnpm-verified
-          key: *pnpm-verified-key
-      - if: ${{ contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *maven-repo
-          key: *maven-repo-key
-          restore-keys: *maven-repo-restore-keys
+          rust-release: ${{ contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
+          vm-runner-deps: ${{ contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
+          go: ${{ contains(fromJSON(needs.changes.outputs.images), 'controller') }}
+          pnpm: ${{ contains(fromJSON(needs.changes.outputs.images), 'api-server') || contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
+          pnpm-verified: ${{ contains(fromJSON(needs.changes.outputs.images), 'api-server') || contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
+          maven: ${{ contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
       - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
         with:
           quay-username: ${{ secrets.QUAY_USERNAME }}
@@ -466,26 +372,15 @@ jobs:
         run: |
           read -r -a images <<< "$IMAGES"
           .mise/tasks/image/ci-build "$ARCH" "${images[@]}"
-      # Main writes it on a miss, once the build has compiled into it; a PR's
-      # e2e jobs (e2e.yml) read the amd64 one.
-      - if: ${{ inputs.main-push && steps.rust-release.outputs.cache-hit != 'true' && hashFiles('packages/vm-runner/target/release/vm-runner') != '' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Main writes vm-runner caches on a miss and the keycloak-theme task
+      # artifacts (amd64) for PR e2e runs.
+      - if: ${{ inputs.main-push }}
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: *rust-release-paths
-          key: *rust-release-key
-      - if: ${{ inputs.main-push && steps.vm-runner-deps.outputs.cache-hit != 'true' && hashFiles('packages/vm-runner/target/release/vm-runner') != '' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *vm-runner-deps-paths
-          key: *vm-runner-deps-key
-      # The keycloak theme build, for e2e on a PR. This job starts from an
-      # empty task cache, so the entry holds this run's artifacts alone, and
-      # only a run that built keycloak has any.
-      - if: ${{ matrix.arch == 'amd64' && inputs.main-push && contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *task-artifacts
-          key: &keycloak-theme-key mise-task-artifacts-${{ runner.os }}-keycloak-theme-${{ github.sha }}
+          mode: save
+          rust-release: ${{ steps.build-caches.outputs.rust-release-hit != 'true' && hashFiles('packages/vm-runner/target/release/vm-runner') != '' }}
+          vm-runner-deps: ${{ steps.build-caches.outputs.vm-runner-deps-hit != 'true' && hashFiles('packages/vm-runner/target/release/vm-runner') != '' }}
+          keycloak-theme: ${{ matrix.arch == 'amd64' && contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
       - if: ${{ !inputs.verify }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
