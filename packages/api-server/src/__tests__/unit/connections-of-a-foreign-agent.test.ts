@@ -1,16 +1,15 @@
 // TEST_OVERVIEW: A Connection's grants belong to the Agent that holds them and to that Agent's owner. A person signed in to the platform who names another owner's Agent reads nothing of it: the request answers that the Agent does not exist, and the Connection service is not asked.
 import { describe, expect, it, vi } from "vitest";
-import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
-import { callerContext } from "../helpers/caller-context.js";
+import {
+  callerContext,
+  keyCaller,
+  signedIn,
+} from "../helpers/caller-context.js";
 
-const SIGNED_IN = {
-  sub: "owner-1",
-  preferredUsername: "owner",
-  scopes: ["agents:read", "agents:manage"],
-  agentIds: "*",
-} as unknown as ApiContext["user"];
+const ownerAmong = (knownAgents: string[]) => (agentId: string) =>
+  knownAgents.includes(agentId) ? "owner-1" : "owner-2";
 
 function setup(knownAgents: string[]) {
   const connections = {
@@ -28,7 +27,9 @@ function setup(knownAgents: string[]) {
   const agents = {
     isOwned: vi.fn(async (id: string) => knownAgents.includes(id)),
   };
-  const ctx = callerContext({ connections, agents, user: SIGNED_IN });
+  const ctx = callerContext({ connections, agents }, signedIn(), {
+    ownerOf: ownerAmong(knownAgents),
+  });
   markTermsProven(ctx);
   return { caller: appRouter.createCaller(ctx), connections };
 }
@@ -73,12 +74,11 @@ describe("the connections of an agent a person does not own", () => {
         getAgentConnections: vi.fn(),
         modelCatalog: vi.fn(),
       };
-      const agents = {
-        isOwned: vi.fn(async () => {
+      const ctx = callerContext({ connections }, signedIn(), {
+        ownerOf: () => {
           throw new Error("store unavailable");
-        }),
-      };
-      const ctx = callerContext({ connections, agents, user: SIGNED_IN });
+        },
+      });
       markTermsProven(ctx);
 
       await expect(call(appRouter.createCaller(ctx))).rejects.toThrow();
@@ -87,22 +87,19 @@ describe("the connections of an agent a person does not own", () => {
     }
   });
 
-  // TEST_SCENARIO: a key bound to another Agent is refused before either read, as a binding failure rather than a missing Agent.
-  it("refuses a key bound to another agent before anything is read", async () => {
+  // TEST_SCENARIO: a key bound to one Agent proves that Agent, which holds no role on another Agent of the same owner: the request answers that the Agent does not exist, before anything is read.
+  it("answers not found to a key bound to another agent", async () => {
     const connections = { getAgentConnections: vi.fn() };
-    const agents = { isOwned: vi.fn(async () => true) };
-    const ctx = callerContext({
-      connections,
-      agents,
-      user: { ...SIGNED_IN, agentIds: ["agent-1"], keyId: "key-1" },
-    });
+    const ctx = callerContext(
+      { connections },
+      keyCaller(["agents:read", "agents:manage"], ["agent-1"]),
+    );
     markTermsProven(ctx);
     await expect(
       appRouter
         .createCaller(ctx)
         .connections.getAgentConnections({ agentId: "agent-other" }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(agents.isOwned).not.toHaveBeenCalled();
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(connections.getAgentConnections).not.toHaveBeenCalled();
   });
 

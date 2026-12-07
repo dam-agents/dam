@@ -93,9 +93,8 @@ async function world(
       sub: "u",
       surface: "cli",
       attached: () => {},
-      editor: null,
       email: null,
-      opened: () => {},
+      mayCall: () => true,
     });
   });
   const port = await listen(front);

@@ -1,12 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
-import {
-  agentPermission,
-  agentTarget,
-  checkAgentBinding,
-  manageAgentsProcedure,
-  readBoundAgentProcedure,
-} from "../../auth-procedures.js";
+import { onAgents, onAgent, agentRef } from "../../access-procedures.js";
 import {
   scheduleCreateCronInputSchema,
   scheduleCreateOnceInputSchema,
@@ -23,7 +17,7 @@ import {
   scheduleUpdateOnceInputSchema,
   scheduleUpdateRRuleInputSchema,
 } from "./schemas.js";
-import type { AgentTarget } from "../agents/permissions.js";
+import type { AgentRef } from "../access/targets.js";
 import type { OnceSessionChoice, Schedule, ScheduleSpecOnce } from "./types.js";
 
 function onceSessionChoice(spec: ScheduleSpecOnce): OnceSessionChoice {
@@ -86,128 +80,139 @@ function toView(sched: Schedule) {
   }
 }
 
-function scheduleTarget(scheduleIds: readonly string[]): AgentTarget {
+function scheduleTarget(scheduleIds: readonly string[]): AgentRef {
   return { kind: "schedules", scheduleIds };
 }
 
 export const schedulesRouter = t.router({
-  list: readBoundAgentProcedure
-    .input(scheduleListInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(async ({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      const schedules = await ctx.schedules.list(input.agentId);
-      return schedules.map(toView);
-    }),
+  list: onAgent({
+    permission: "schedules:read",
+    input: scheduleListInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(async ({ ctx, input }) => {
+    const schedules = await ctx.schedules.list(input.agentId);
+    return schedules.map(toView);
+  }),
 
-  listForOwner: readBoundAgentProcedure
+  listForOwner: onAgents({ permission: "schedules:read" })
     .input(scheduleListForOwnerInputSchema)
     .query(async ({ ctx, input }) => {
       const schedules = await ctx.schedules.listForOwner(input?.limit);
       return schedules.map(toView);
     }),
 
-  get: readBoundAgentProcedure
-    .input(scheduleGetInputSchema)
-    .use(agentPermission("view", (input) => scheduleTarget([input.id])))
-    .query(async ({ ctx, input }) => {
-      const sched = await ctx.schedules.get(input.id);
-      if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
-      checkAgentBinding(ctx, sched.agentId);
-      return toView(sched);
-    }),
+  get: onAgent({
+    permission: "schedules:read",
+    input: scheduleGetInputSchema,
+    agent: (input) => scheduleTarget([input.id]),
+  }).query(async ({ ctx, input }) => {
+    const sched = await ctx.schedules.get(input.id);
+    if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
+    return toView(sched);
+  }),
 
-  createCron: manageAgentsProcedure
-    .input(scheduleCreateCronInputSchema)
-    .use(agentPermission("schedules", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      const sched = await ctx.schedules.createCron(input);
-      return toView(sched);
-    }),
+  createCron: onAgent({
+    permission: "schedules:manage",
+    input: scheduleCreateCronInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(async ({ ctx, input }) => {
+    const sched = await ctx.schedules.createCron(input);
+    return toView(sched);
+  }),
 
-  updateCron: manageAgentsProcedure
-    .input(scheduleUpdateCronInputSchema)
-    .use(agentPermission("schedules", (input) => scheduleTarget([input.id])))
-    .mutation(async ({ ctx, input }) => {
-      const sched = await ctx.schedules.updateCron(input);
-      if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
-      return toView(sched);
-    }),
+  updateCron: onAgent({
+    permission: "schedules:manage",
+    input: scheduleUpdateCronInputSchema,
+    agent: (input) => scheduleTarget([input.id]),
+  }).mutation(async ({ ctx, input }) => {
+    const sched = await ctx.schedules.updateCron(input);
+    if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
+    return toView(sched);
+  }),
 
-  createRRule: manageAgentsProcedure
-    .input(scheduleCreateRRuleInputSchema)
-    .use(agentPermission("schedules", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      const sched = await ctx.schedules.createRRule(input);
-      return toView(sched);
-    }),
+  createRRule: onAgent({
+    permission: "schedules:manage",
+    input: scheduleCreateRRuleInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(async ({ ctx, input }) => {
+    const sched = await ctx.schedules.createRRule(input);
+    return toView(sched);
+  }),
 
-  updateRRule: manageAgentsProcedure
-    .input(scheduleUpdateRRuleInputSchema)
-    .use(agentPermission("schedules", (input) => scheduleTarget([input.id])))
-    .mutation(async ({ ctx, input }) => {
-      const sched = await ctx.schedules.updateRRule(input);
-      if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
-      return toView(sched);
-    }),
+  updateRRule: onAgent({
+    permission: "schedules:manage",
+    input: scheduleUpdateRRuleInputSchema,
+    agent: (input) => scheduleTarget([input.id]),
+  }).mutation(async ({ ctx, input }) => {
+    const sched = await ctx.schedules.updateRRule(input);
+    if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
+    return toView(sched);
+  }),
 
-  createOnce: manageAgentsProcedure
-    .input(scheduleCreateOnceInputSchema)
-    .use(agentPermission("schedules", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      const sched = await ctx.schedules.createOnce(input);
-      return toView(sched);
-    }),
+  createOnce: onAgent({
+    permission: "schedules:manage",
+    input: scheduleCreateOnceInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(async ({ ctx, input }) => {
+    const sched = await ctx.schedules.createOnce(input);
+    return toView(sched);
+  }),
 
-  updateOnce: manageAgentsProcedure
-    .input(scheduleUpdateOnceInputSchema)
-    .use(agentPermission("schedules", (input) => scheduleTarget([input.id])))
-    .mutation(async ({ ctx, input }) => {
-      const sched = await ctx.schedules.updateOnce(input);
-      if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
-      return toView(sched);
-    }),
+  updateOnce: onAgent({
+    permission: "schedules:manage",
+    input: scheduleUpdateOnceInputSchema,
+    agent: (input) => scheduleTarget([input.id]),
+  }).mutation(async ({ ctx, input }) => {
+    const sched = await ctx.schedules.updateOnce(input);
+    if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
+    return toView(sched);
+  }),
 
-  delete: manageAgentsProcedure
-    .input(scheduleDeleteInputSchema)
-    .use(agentPermission("schedules", (input) => scheduleTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.schedules.delete(input.id)),
+  delete: onAgent({
+    permission: "schedules:manage",
+    input: scheduleDeleteInputSchema,
+    agent: (input) => scheduleTarget([input.id]),
+  }).mutation(({ ctx, input }) => ctx.schedules.delete(input.id)),
 
-  toggle: manageAgentsProcedure
-    .input(scheduleToggleInputSchema)
-    .use(agentPermission("schedules", (input) => scheduleTarget([input.id])))
-    .mutation(async ({ ctx, input }) => {
-      const sched = await ctx.schedules.toggle(input.id, input.enabled);
-      if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
-      return toView(sched);
-    }),
+  toggle: onAgent({
+    permission: "schedules:manage",
+    input: scheduleToggleInputSchema,
+    agent: (input) => scheduleTarget([input.id]),
+  }).mutation(async ({ ctx, input }) => {
+    const sched = await ctx.schedules.toggle(input.id, input.enabled);
+    if (!sched) throw new TRPCError({ code: "NOT_FOUND" });
+    return toView(sched);
+  }),
 
-  clearSessionChoices: manageAgentsProcedure
-    .input(scheduleClearSessionChoicesInputSchema)
-    .use(agentPermission("schedules", (input) => scheduleTarget(input.ids)))
-    .mutation(async ({ ctx, input }) => {
-      const failed: { id: string; reason: string }[] = [];
-      for (const id of input.ids) {
-        try {
-          if (!(await ctx.schedules.clearSessionChoices(id)))
-            failed.push({ id, reason: "schedule not found" });
-        } catch (err) {
-          failed.push({
-            id,
-            reason: err instanceof Error ? err.message : String(err),
-          });
-        }
+  clearSessionChoices: onAgent({
+    permission: "schedules:manage",
+    input: scheduleClearSessionChoicesInputSchema,
+    agent: (input) => scheduleTarget(input.ids),
+  }).mutation(async ({ ctx, input }) => {
+    const failed: { id: string; reason: string }[] = [];
+    for (const id of input.ids) {
+      try {
+        if (!(await ctx.schedules.clearSessionChoices(id)))
+          failed.push({ id, reason: "schedule not found" });
+      } catch (err) {
+        failed.push({
+          id,
+          reason: err instanceof Error ? err.message : String(err),
+        });
       }
-      return { failed };
-    }),
+    }
+    return { failed };
+  }),
 
-  resetSession: manageAgentsProcedure
-    .input(scheduleResetSessionInputSchema)
-    .use(agentPermission("schedules", (input) => scheduleTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.schedules.resetSession(input.id)),
+  resetSession: onAgent({
+    permission: "schedules:manage",
+    input: scheduleResetSessionInputSchema,
+    agent: (input) => scheduleTarget([input.id]),
+  }).mutation(({ ctx, input }) => ctx.schedules.resetSession(input.id)),
 
-  runNow: manageAgentsProcedure
-    .input(scheduleRunNowInputSchema)
-    .use(agentPermission("schedules", (input) => scheduleTarget([input.id])))
-    .mutation(({ ctx, input }) => ctx.schedules.runNow(input.id)),
+  runNow: onAgent({
+    permission: "schedules:manage",
+    input: scheduleRunNowInputSchema,
+    agent: (input) => scheduleTarget([input.id]),
+  }).mutation(({ ctx, input }) => ctx.schedules.runNow(input.id)),
 });

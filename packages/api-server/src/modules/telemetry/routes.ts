@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import {
-  AGENT_SCOPES,
+  ownerOfAccount,
   TELEMETRY_EXPORT_MAX_ROWS,
   telemetryExportQuerySchema,
-  type UserIdentity,
+  type RequestAccess,
 } from "api-server-api";
 
 import type { ApiVariables } from "../../core/http-context.js";
@@ -28,17 +28,18 @@ const EXPORT_QUERY_KEYS = ["agentId", "sessionId", "signal", "sinceHours"];
 
 async function ownedIds(
   deps: TelemetryRoutesDeps,
-  user: UserIdentity,
+  access: RequestAccess,
   agentId: string | undefined,
 ): Promise<string[]> {
+  const owner = ownerOfAccount(access.account);
   const [liveIds, registeredIds] = await Promise.all([
-    deps.listLiveAgentIds(user.sub),
-    deps.listRegisteredAgentIds(user.sub),
+    deps.listLiveAgentIds(owner),
+    deps.listRegisteredAgentIds(owner),
   ]);
   return scopeOwnedAgentIds({
     liveIds,
     registeredIds,
-    granted: user.agentIds,
+    granted: access.agents,
     agentId,
   });
 }
@@ -100,15 +101,6 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
   const routes = new Hono<AppEnv>();
 
   routes.get("/api/telemetry/export", async (c) => {
-    const user = c.get("user");
-    if (!AGENT_SCOPES.some((scope) => user.scopes.includes(scope)))
-      return c.json(
-        {
-          error: "forbidden",
-          message: `Requires one of: ${AGENT_SCOPES.join(", ")}`,
-        },
-        403,
-      );
     const reader = deps.reader;
     if (!reader) {
       return c.json({ error: TELEMETRY_DISABLED_REASON }, 412);
@@ -125,19 +117,13 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
       return c.json({ error: "invalid export query" }, 400);
     }
     const query = parsed.data;
-    if (
-      query.agentId !== undefined &&
-      user.agentIds !== "*" &&
-      !user.agentIds.includes(query.agentId)
-    )
-      return c.json(
-        {
-          error: "forbidden",
-          message: `API key is not bound to agent ${query.agentId}`,
-        },
-        403,
-      );
-    const ids = await ownedIds(deps, user, query.agentId);
+    const access = await c.get("enforce")(
+      "telemetry:read",
+      query.agentId === undefined
+        ? { on: "agents" }
+        : { on: "agent", agent: { kind: "agent", agentId: query.agentId } },
+    );
+    const ids = await ownedIds(deps, access, query.agentId);
 
     const stampFor = new Date().toISOString().slice(0, 10);
     const scopeFor = query.agentId ?? "all-agents";

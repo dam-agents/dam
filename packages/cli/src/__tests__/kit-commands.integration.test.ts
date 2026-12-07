@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TRPCError } from "@trpc/server";
 import {
-  ALL_SCOPES,
   type Agent,
   type ConnectionTemplateView,
   type ConnectionView,
   type KitUpdateStatus,
+  type Permission,
   type StarterKitApplyInput,
   type StarterKitView,
 } from "api-server-api";
@@ -110,7 +110,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
   let applied: StarterKitApplyInput[];
   let updates: KitUpdateStatus[];
   let started: string[];
-  let scopes: readonly string[];
+  let refuses: (permission: Permission) => boolean;
   let inspected: Record<string, StarterKitView>;
   let failList: boolean;
   let defaultProvider: Agent["defaultProvider"];
@@ -122,7 +122,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
     applied = [];
     updates = [];
     started = [];
-    scopes = ALL_SCOPES;
+    refuses = () => false;
     inspected = {};
     failList = false;
     defaultProvider = undefined;
@@ -133,14 +133,8 @@ describe("dam kit and dam agent create --kit (integration)", () => {
         list: async () => agents,
         get: async (id: string) => agents.find((a) => a.id === id) ?? null,
       },
+      refuses: (permission) => refuses(permission),
       ctx: {
-        user: {
-          sub: "fixture-user",
-          get scopes() {
-            return scopes;
-          },
-          agentIds: "*",
-        },
         connections: {
           listTemplates: async () => TEMPLATES,
           listAndReconcileConnections: async () => owned,
@@ -584,7 +578,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
 
   /** TEST_SCENARIO: with no right to read connections the CLI cannot tell whether a granted id meets a need; saying "not done" would send the agent after a second secret. */
   it("leaves connection steps unchecked when connections cannot be read", async () => {
-    scopes = ALL_SCOPES.filter((s) => !s.startsWith("credentials:"));
+    refuses = (permission) => permission.startsWith("credentials:");
     const r = await dam(
       "agent",
       "create",

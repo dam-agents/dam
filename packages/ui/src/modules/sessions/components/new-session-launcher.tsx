@@ -31,8 +31,8 @@ export function NewSessionOptions({
   const agentsData = useAgents().data;
   const available = agentsData?.availableChannels ?? {};
   const ref = cliAgentRef(agent, agentsData?.list ?? [agent]);
-  const terminal = holds(agent.access, "terminal");
-  const channels = holds(agent.access, "channels");
+  const terminal = holds(agent.access, "terminal:manage");
+  const channels = holds(agent.access, "channels:manage");
   if (!terminal && !(channels && (available.slack || available.telegram)))
     return null;
 

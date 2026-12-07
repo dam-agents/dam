@@ -1,3 +1,4 @@
+// TEST_OVERVIEW: The sign-in door and the WebSocket edge record each refusal they make, with the reason and never the credential, and tell a credential that is wrong (401) from an identity provider that cannot answer (503). A key is admitted as the principal it proves, an Agent included; what that principal may do is decided past the door.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { reloadMock } = vi.hoisted(() => ({ reloadMock: vi.fn() }));
@@ -16,7 +17,6 @@ import {
   JWTExpired,
 } from "jose/errors";
 import {
-  AGENT_KEY_REFUSAL,
   authenticatePrincipal,
   createAuth,
 } from "../../apps/api-server/admission/auth.js";
@@ -33,15 +33,18 @@ function capture() {
 
 function fakeCtx(headers: Record<string, string>, path = "/api/trpc/x") {
   const responses: { body: unknown; status: number }[] = [];
+  const vars: Record<string, unknown> = {};
   const c = {
     req: { path, header: (n: string) => headers[n.toLowerCase()] },
-    set: () => {},
+    set: (key: string, value: unknown) => {
+      vars[key] = value;
+    },
     json: (body: unknown, status: number) => {
       responses.push({ body, status });
       return { body, status };
     },
   };
-  return { c, responses };
+  return { c, responses, vars };
 }
 
 const auth = createAuth({
@@ -209,29 +212,37 @@ describe("auth middleware audit", () => {
     expect(rec.reason).toBe("revoked");
   });
 
-  // TEST_SCENARIO: a live key that belongs to an Agent calls the API. It is refused at the door with 403, whatever it asks for, the answer says why in words the CLI prints, the request goes no further, and the record names the Agent.
-  it("refuses a key that belongs to an Agent, and names the Agent in the record", async () => {
+  // TEST_SCENARIO: a live key that belongs to an Agent calls the API. The door admits it as that Agent, inside its owner's account, and leaves what it may do to the enforcement point: no denial is recorded at the door.
+  it("admits a key that belongs to an Agent as that Agent", async () => {
     const cap = capture();
-    const { c, responses } = fakeCtx({ authorization: "Bearer pk_agent" });
+    const { c, responses, vars } = fakeCtx({
+      authorization: "Bearer pk_agent",
+    });
     const reached: string[] = [];
     await keyMiddleware({ agentId: "agent-1" })(
-      c as any,
+      { ...c, res: { body: null, headers: new Headers() } } as any,
       (async () => reached.push("handler")) as any,
     );
-    expect(responses[0]).toEqual({
-      status: 403,
-      body: { error: "forbidden", message: AGENT_KEY_REFUSAL },
+    expect(responses).toEqual([]);
+    expect(reached).toEqual(["handler"]);
+    expect(vars.caller).toMatchObject({
+      principal: {
+        kind: "agent",
+        id: "agent-1",
+        account: { owner: "owner-1" },
+      },
+      credential: { kind: "agentKey", id: "key-1" },
     });
-    expect(reached).toEqual([]);
-    const rec = cap.records().find((r) => r.msg === "authz.deny")!;
-    expect(rec.actor).toBe("agent-1");
-    expect(rec.actorKind).toBe("agent");
-    expect(rec.reason).toBe("agent-key-allows-nothing");
+    expect(cap.records().some((r) => String(r.msg).endsWith(".deny"))).toBe(
+      false,
+    );
   });
 
-  // TEST_SCENARIO: an owner's own key bound to the same Agent belongs to no Agent, so the door lets it through as before: only a key that is an Agent's own is refused.
+  // TEST_SCENARIO: an owner's own key bound to one Agent belongs to no Agent, yet proves that Agent, so the door lets it through as the Agent it is bound to.
   it("lets through an owner's key that is bound to an Agent", async () => {
-    const { c, responses } = fakeCtx({ authorization: "Bearer pk_owner" });
+    const { c, responses, vars } = fakeCtx({
+      authorization: "Bearer pk_owner",
+    });
     const reached: string[] = [];
     await keyMiddleware({})(
       { ...c, res: { body: null, headers: new Headers() } } as any,
@@ -239,6 +250,9 @@ describe("auth middleware audit", () => {
     );
     expect(responses).toEqual([]);
     expect(reached).toEqual(["handler"]);
+    expect(vars.caller).toMatchObject({
+      principal: { kind: "agent", id: "agent-1" },
+    });
   });
 
   it("logs authz.deny against the decoded sub when the required role is missing", async () => {

@@ -25,6 +25,11 @@ export interface AgentPrincipal {
 
 export type Principal = UserPrincipal | AgentPrincipal;
 
+/* UNIT_BOUNDARY_DESCRIPTION: the user who answers for a principal: a user for themselves, an Agent's owner for the Agent. The terms a call is admitted by are this user's. */
+export function accountableUser(principal: Principal): string {
+  return principal.kind === "user" ? principal.id : principal.account.owner;
+}
+
 export interface SessionCredential {
   kind: "session";
 }
@@ -58,3 +63,17 @@ export type Authenticated =
       credential: SessionCredential | UserKeyCredential;
     }
   | { principal: AgentPrincipal; credential: AgentKeyCredential };
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The email of a person signed in, the one an
+ * Editor List is matched by and a person is shown by. Only a sign-in carries
+ * one, and authentication keeps it only when the identity provider verified
+ * it, so an API key is never an Agent Editor, and an unverified email, which
+ * could name anyone, never counts.
+ */
+export function signedInEmailOf(caller: Authenticated): string | null {
+  return caller.principal.kind === "user" &&
+    caller.credential.kind === "session"
+    ? caller.principal.verifiedEmail
+    : null;
+}

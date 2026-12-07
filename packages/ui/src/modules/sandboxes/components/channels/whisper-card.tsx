@@ -13,7 +13,7 @@ export function WhisperCard({ agent }: { agent: AgentView }) {
       label="Whispers"
       checked={checked}
       onChange={(whisper) => update.mutate({ id: agent.id, whisper })}
-      disabled={update.isPending || !holds(agent.access, "channels")}
+      disabled={update.isPending || !holds(agent.access, "channels:manage")}
     >
       Anyone in a Slack channel this agent is in can talk to it privately with{" "}
       <code>/{getBrand().short} whisper</code>. Nobody else there sees it, so

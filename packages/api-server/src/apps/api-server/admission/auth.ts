@@ -3,7 +3,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { match } from "ts-pattern";
 import { JOSEError, JWKSInvalid, JWKSTimeout } from "jose/errors";
 import type { Context } from "hono";
-import { ALL_SCOPES, type Scope, type UserIdentity } from "api-server-api";
+import type { Authenticated } from "api-server-api";
 import type { Result } from "../../../core/result.js";
 import {
   securityLog,
@@ -11,6 +11,7 @@ import {
   type SecurityCategory,
 } from "../../../core/security-log.js";
 import { emit, EventType } from "../../../events.js";
+import { callerOfKey, callerOfSignIn } from "../access/authenticated.js";
 import {
   isApiKeyToken,
   type ApiKeyValidationFailure,
@@ -98,8 +99,9 @@ export interface AuthDeps {
   verifyOwnerActive?: (sub: string) => Promise<OwnerActiveState>;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what a verified credential proves: the caller, and of a sign-in the client it came through, its realm roles and when it expires. */
 export interface VerifiedPrincipal {
-  user: UserIdentity;
+  caller: Authenticated;
   azp: string;
   roles: string[];
   expiresAt?: Date;
@@ -130,21 +132,12 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
     }
 
     return {
-      user: {
+      caller: callerOfSignIn({
         sub: payload.sub!,
-        preferredUsername:
-          (claims.preferred_username as string) ?? payload.sub!,
-        scopes: ALL_SCOPES,
-        agentIds: "*",
-        isOperator:
-          !!config.operatorRole && roles.includes(config.operatorRole),
-        ...(typeof claims.email === "string"
-          ? {
-              email: claims.email,
-              emailVerified: claims.email_verified === true,
-            }
-          : {}),
-      },
+        email: claims.email,
+        emailVerified: claims.email_verified,
+        operator: !!config.operatorRole && roles.includes(config.operatorRole),
+      }),
       azp: typeof claims.azp === "string" ? claims.azp : "",
       roles,
       expiresAt:
@@ -167,18 +160,9 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
       if (active === "inactive") throw new UnauthorizedError("owner inactive");
     }
 
-    return {
-      user: {
-        sub: key.ownerSub,
-        preferredUsername: key.ownerSub,
-        scopes: key.scopes,
-        agentIds: key.agentIds,
-        keyId: key.id,
-        ...(key.agentId === undefined ? {} : { actingAgent: key.agentId }),
-      },
-      azp: "",
-      roles: [],
-    };
+    const caller = callerOfKey(key);
+    if (!caller.ok) throw new UnauthorizedError(caller.error);
+    return { caller: caller.value, azp: "", roles: [] };
   }
 
   async function verify(token: string): Promise<VerifiedPrincipal> {
@@ -186,14 +170,6 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
   }
 
   return { verify, warmJwks: () => JWKS.reload() };
-}
-
-export function hasAgentBinding(user: UserIdentity, agentId: string): boolean {
-  return user.agentIds === "*" || user.agentIds.includes(agentId);
-}
-
-export function hasScope(user: UserIdentity, scope: Scope): boolean {
-  return user.scopes.includes(scope);
 }
 
 export type AuthSite =
@@ -208,15 +184,7 @@ export type AuthSite =
 export type WsAuthSite = Extract<AuthSite, { edge: "ws" }>;
 
 export type AuthDenialKind =
-  | "missing-token"
-  | "auth-unavailable"
-  | "unauthorized"
-  | "forbidden"
-  | "agent-key";
-
-/* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
-export const AGENT_KEY_REFUSAL =
-  "This key belongs to an agent, and an agent's own key allows no call to the platform.";
+  "missing-token" | "auth-unavailable" | "unauthorized" | "forbidden";
 
 export type AuthenticateResult =
   | { ok: true; principal: VerifiedPrincipal }
@@ -248,14 +216,14 @@ export function emitUserAuthenticated(
   principal: VerifiedPrincipal,
   attribution: SurfaceAttribution,
 ): void {
-  if (principal.user.actingAgent !== undefined) return;
+  if (principal.caller.principal.kind !== "user") return;
   const surface = clientSurface(principal, attribution);
   const isCore = attribution.coreRole
     ? principal.roles.includes(attribution.coreRole)
     : false;
   emit({
     type: EventType.UserAuthenticated,
-    userSub: principal.user.sub,
+    userSub: principal.caller.principal.id,
     surface,
     isCore,
   });
@@ -311,14 +279,6 @@ const DENIAL_LOG: Record<
     category: "authz",
     actorKind: "user",
     reason: "missing-required-role",
-    wsFields: { decision: "deny" },
-  },
-  "agent-key": {
-    httpEvent: "authz.deny",
-    wsEvent: "ws.authz_deny",
-    category: "authz",
-    actorKind: "agent",
-    reason: "agent-key-allows-nothing",
     wsFields: { decision: "deny" },
   },
 };
@@ -407,33 +367,25 @@ export async function authenticatePrincipal(
     return { ok: false, kind: "unauthorized" };
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a key that belongs to an Agent is refused here, at the one door every request and every socket passes, whatever it asks for. An Agent holds the platform Connection as itself, and its own key allows nothing. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes. */
-  if (principal.user.actingAgent !== undefined) {
-    logDenial(site, "agent-key", { actor: principal.user.actingAgent });
-    return { ok: false, kind: "agent-key" };
-  }
-
   return { ok: true, principal };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: who a security log record names for a call. A call made with a key that belongs to an Agent is that Agent's call, so the record names the Agent, not the owner whose things it reaches. */
-export function actorOf(user: Pick<UserIdentity, "sub" | "actingAgent">): {
+/* UNIT_BOUNDARY_DESCRIPTION: who a security log record names for a call: the principal itself, a user or an Agent, never the owner whose things an Agent reaches. */
+export function actorOf(caller: Authenticated): {
   actor: string;
   actorKind: ActorKind;
 } {
-  return user.actingAgent === undefined
-    ? { actor: user.sub, actorKind: "user" }
-    : { actor: user.actingAgent, actorKind: "agent" };
+  return { actor: caller.principal.id, actorKind: caller.principal.kind };
 }
 
 export function logWsAttach(
-  user: Pick<UserIdentity, "sub" | "actingAgent">,
+  caller: Authenticated,
   site: WsAuthSite,
   sinceConnectMs?: number,
 ): void {
   securityLog("info", "relay.attach", {
     category: "privileged",
-    ...actorOf(user),
+    ...actorOf(caller),
     surface: "ws",
     ...(site.agentId !== undefined ? { agentId: site.agentId } : {}),
     result: "success",

@@ -1,5 +1,5 @@
-// TEST_OVERVIEW: A Shared Agent's page tells an Agent Editor up front which sections only the owner changes. A section carries a lock when the viewer holds none of the Agent Permissions it needs; a section where they hold some, like Providers, is not locked. With today's editor permissions that is People, Connections and Channels, and nothing else. The owner holds every permission, so their page has no lock. Notices name the owner by email, or a former user when the account is gone.
-import { AGENT_PERMISSIONS, type AgentAccess } from "api-server-api";
+// TEST_OVERVIEW: A Shared Agent's page tells an Agent Editor up front which sections only the owner changes. A section carries a lock when the viewer holds none of the permissions it needs; a section where they hold some is not locked. The editor role manages the Agent's schedules alone, so every other section is locked for an editor. The owner holds every permission, so their page has no lock. Notices name the owner by email, or a former user when the account is gone.
+import { type AgentAccess, ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -17,39 +17,25 @@ import {
 const OWNER: AgentAccess = {
   role: "owner",
   editors: ["bob@example.com"],
-  permissions: [...AGENT_PERMISSIONS],
+  permissions: [...ROLES.owner],
 };
 
-const EDITOR: AgentAccess = {
+const EDITOR: Extract<AgentAccess, { role: "editor" }> = {
   role: "editor",
   ownerEmail: "alice@example.com",
   editors: ["bob@example.com"],
-  permissions: [
-    "view",
-    "settings",
-    "envVars",
-    "lifecycle",
-    "spendLimits",
-    "egressRules",
-    "skills",
-    "schedules",
-    "chatForms",
-    "environments",
-  ],
+  permissions: [...ROLES.editor],
 };
 
 const lockedFor = (access: AgentAccess) =>
   SECTIONS.map((e) => e.section).filter((s) => isLockedSection(access, s));
 
 describe("locked sections", () => {
-  // TEST_SCENARIO: AC-5. An editor sees a lock on People, Connections and Channels, and on Browser while they may not use the Agent's sessions, whose side panels the browser is one of; on no other section.
-  it("locks only the owner's sections for an editor", () => {
-    expect(lockedFor(EDITOR)).toEqual([
-      "people",
-      "connections",
-      "browser",
-      "channels",
-    ]);
+  // TEST_SCENARIO: AC-5. An editor sees a lock on every section but Schedules, the one thing the editor role changes on a Shared Agent.
+  it("locks every section but schedules for an editor", () => {
+    expect(lockedFor(EDITOR)).toEqual(
+      SECTIONS.map((e) => e.section).filter((s) => s !== "schedules"),
+    );
   });
 
   // TEST_SCENARIO: AC-10. The owner's page is unchanged: no section carries a lock.
@@ -71,7 +57,9 @@ describe("locked sections", () => {
         }),
       ),
     );
-    expect(html.match(/data-testid="section-lock"/g)).toHaveLength(4);
+    expect(html.match(/data-testid="section-lock"/g)).toHaveLength(
+      SECTIONS.length - 1,
+    );
     expect(html).toContain("Only the owner changes this");
   });
 });

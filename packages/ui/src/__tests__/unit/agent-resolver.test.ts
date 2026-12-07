@@ -1,4 +1,4 @@
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ROLES } from "api-server-api";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -8,7 +8,7 @@ import {
 import { resolveAgentDisplay } from "../../modules/agents/utils/agent-resolver.js";
 import type { AgentView } from "../../types.js";
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = [...ROLES.owner];
 
 const agent = (id: string, state: AgentView["state"]): AgentView => ({
   id,

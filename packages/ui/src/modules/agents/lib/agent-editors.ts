@@ -31,8 +31,13 @@ export function editorsWarning(
 const editorCount = (count: number) =>
   `${count} editor${count === 1 ? "" : "s"}`;
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Editor List the viewer is shown: an owner and an editor read it; an Agent reading itself is shown none. */
+export function editorsOf(access: AgentAccess): readonly string[] {
+  return "editors" in access ? access.editors : [];
+}
+
 export function isSharedAgent(agent: { access: AgentAccess }): boolean {
-  return agent.access.editors.length > 0;
+  return editorsOf(agent.access).length > 0;
 }
 
 export function isOwnAgent(agent: { access: AgentAccess }): boolean {
@@ -52,7 +57,7 @@ export function editorsTooltip(editors: readonly string[]): {
 }
 
 export function peopleSummary(access: AgentAccess): string {
-  const count = access.editors.length;
+  const count = editorsOf(access).length;
   if (access.role === "editor") return `Owner + ${editorCount(count)}`;
   return count === 0 ? "Only you" : editorCount(count);
 }

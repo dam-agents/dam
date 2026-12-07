@@ -64,8 +64,8 @@ function sessionLoad(frame: unknown): string | null {
  * UNIT_BOUNDARY_DESCRIPTION: the chat relay, between the socket a client opens
  * and the runtime's own. It runs on `wake-gated-relay` for socket lifecycle,
  * wake-gating, pending buffering, and send-queue backpressure, and layers ACP
- * frame handling on top: sender stamping, saved-default filling, editor
- * mark-seen interception, and permission mirroring.
+ * frame handling on top: sender stamping, saved-default filling and
+ * permission mirroring.
  */
 export function createAcpRelay(
   namespace: string,
@@ -82,10 +82,9 @@ export function createAcpRelay(
     repo,
     upstreamBase: (agentId) =>
       `ws://${agentServiceAddress(agentId, namespace)}`,
-    upstreamPath: (_agentId, req, actor) => {
+    upstreamPath: (_agentId, req) => {
       const query = new URLSearchParams();
       if (isPassive(req)) query.set("passive", "1");
-      if (actor.editor) query.set("seen", "0");
       return `/api/acp${query.size > 0 ? `?${query.toString()}` : ""}`;
     },
     ensureReady: (agentId, req) =>
@@ -109,7 +108,7 @@ export function createAcpRelay(
     onConnection: ({ client, agentId, req, actor, sendToClient }) => {
       const passive = isPassive(req);
       let identity: { owner: string; agentId: string } | null = null;
-      const email = actor.editor?.email ?? actor.email;
+      const email = actor.email;
       const person = { sub: actor.sub, ...(email !== null && { email }) };
       const mirroredRows = new Map<string, string>();
       const unsubInjects = approvals.subscribeFrameInjects(agentId, (frame) => {
@@ -168,19 +167,6 @@ export function createAcpRelay(
         });
       }
 
-      function answeredForEditor(parsed: unknown): boolean {
-        if (
-          !actor.editor ||
-          !isRequest(parsed) ||
-          parsed.method !== "platform/markSeen"
-        )
-          return false;
-        client.send(
-          JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result: {} }),
-        );
-        return true;
-      }
-
       function mirrorPermissionResponse(msg: JsonRpcResponse): void {
         if (typeof msg.id !== "string" && typeof msg.id !== "number") return;
         const key = String(msg.id);
@@ -210,7 +196,6 @@ export function createAcpRelay(
         },
         onClientMessage: (data, isBinary, live, send) => {
           const parsed = tryParse(data);
-          if (answeredForEditor(parsed)) return;
           if (parsed !== null) trackIfPrompt(parsed);
           if (live && !passive) stamper.bump(agentId);
 

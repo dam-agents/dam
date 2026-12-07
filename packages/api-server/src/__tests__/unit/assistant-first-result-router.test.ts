@@ -4,24 +4,26 @@
 // TEST_OVERVIEW: writes is the person's rather than one Agent's — a key bound to some
 // TEST_OVERVIEW: agents is refused, and the reference it carries is trimmed, may not
 // TEST_OVERVIEW: smuggle control characters into a page, and is dropped when blank.
-import type { ApiContext } from "api-server-api";
+import type { Scope } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { describe, expect, it, vi } from "vitest";
+import { callerContext, keyCaller } from "../helpers/caller-context.js";
 
 function setup(
-  opts: { scopes?: string[]; agentIds?: readonly string[] | "*" } = {},
+  opts: { scopes?: Scope[]; agentIds?: readonly string[] | "*" } = {},
 ) {
   const recordFirstResult = vi.fn(async (input: unknown) => input);
-  const ctx = {
-    assistants: { recordFirstResult },
-    terms: { isAccepted: async () => true },
-    user: {
-      sub: "user-1",
-      preferredUsername: "u",
-      scopes: opts.scopes ?? ["agents:operate"],
-      agentIds: opts.agentIds ?? "*",
+  const ctx = callerContext(
+    {
+      assistants: { recordFirstResult },
+      terms: { isAccepted: async () => true },
     },
-  } as unknown as ApiContext;
+    keyCaller(
+      opts.scopes ?? ["agents:operate"],
+      opts.agentIds ?? "*",
+      "user-1",
+    ),
+  );
   return { caller: appRouter.createCaller(ctx), recordFirstResult };
 }
 
@@ -39,12 +41,12 @@ describe("the assistant's first-result report", () => {
     });
   });
 
-  // TEST_SCENARIO: a key bound to some agents cannot write the person's onboarding: it is refused before the record is touched.
+  // TEST_SCENARIO: a key bound to one agent proves that agent, which never acts on the owner's account, so it cannot write the person's onboarding: it is refused before the record is touched.
   it("refuses a key bound to some agents", async () => {
     const w = setup({ agentIds: ["agent-1"] });
     await expect(
       w.caller.assistants.recordFirstResult({ kind: "schedule" }),
-    ).rejects.toThrow(/unrestricted|wildcard/i);
+    ).rejects.toThrow(/never on the owner's account/);
     expect(w.recordFirstResult).not.toHaveBeenCalled();
   });
 

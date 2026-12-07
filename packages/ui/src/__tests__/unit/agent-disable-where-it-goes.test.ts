@@ -51,7 +51,7 @@ function agentOf(role: "owner" | "editor"): AgentView {
   return {
     id: "a-1",
     name: "Archivist",
-    access: { role, editors: [], permissions: ["lifecycle"] },
+    access: { role, editors: [], permissions: ["lifecycle:manage"] },
   } as unknown as AgentView;
 }
 

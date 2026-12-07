@@ -1,15 +1,19 @@
-import type { WebSocket, WebSocketServer } from "ws";
+import type { WebSocketServer } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { URLPattern } from "node:url";
-import type { AgentPermission, UserIdentity } from "api-server-api";
+import {
+  accountableUser,
+  signedInEmailOf,
+  type Authenticated,
+  type Permission,
+} from "api-server-api";
+import { TRPCError } from "@trpc/server";
 import { getLogger } from "../../../core/logger.js";
 import { securityLog } from "../../../core/security-log.js";
 import type { IsAcceptedPort } from "../../../modules/terms/index.js";
 import {
   clientSurface,
-  hasAgentBinding,
-  hasScope,
   actorOf,
   logWsAttach,
   upgradeSourceIp,
@@ -20,7 +24,11 @@ import {
 } from "../admission/auth.js";
 import { watchApiKey } from "../admission/api-key-watch.js";
 import { emit, EventType } from "../../../events.js";
-import type { EditorSockets } from "./editor-sockets.js";
+import type { Decide, PermissionsOn } from "../access/enforcement.js";
+import {
+  RUNTIME_PERMISSIONS,
+  runtimePermissionOf,
+} from "../access/runtime-calls.js";
 
 export type RelayDenialKind = "not-owner" | "not-permitted" | "terms-stale";
 
@@ -30,42 +38,28 @@ const upgradeDenial: Record<RelayAdmissionDenialKind, string> = {
   "missing-token": "401 Unauthorized",
   unauthorized: "401 Unauthorized",
   forbidden: "403 Forbidden",
-  "agent-key": "403 Forbidden",
   "auth-unavailable": "503 Service Unavailable",
   "terms-stale": "412 Precondition Failed",
   "not-owner": "404 Not Found",
   "not-permitted": "403 Forbidden",
 };
 
-export interface RelayEditor {
-  email: string;
-  ownerSub: string;
-  permissions: AgentPermission[];
-}
-
-export type RelayStanding =
-  { role: "owner" } | ({ role: "editor" } & RelayEditor);
-
 export type RelayAdmissionResult =
   | {
       ok: true;
-      user: UserIdentity;
+      caller: Authenticated;
       surface: string;
-      editor: RelayEditor | null;
+      mayCall: (path: string) => boolean;
       stillAllowed: () => Promise<boolean>;
       attached: () => void;
-      opened: (client: WebSocket) => void;
       watchKey: (onDead: () => void) => () => void;
     }
   | { ok: false; kind: RelayAdmissionDenialKind };
 
 export interface RelayAdmissionDeps {
   authenticate: Authenticate;
-  standingOf: (
-    agentId: string,
-    user: UserIdentity,
-  ) => Promise<RelayStanding | null>;
-  editorSockets: EditorSockets;
+  decide: Decide;
+  permissionsOn: PermissionsOn;
   isTermsAccepted: IsAcceptedPort;
   surfaceAttribution: SurfaceAttribution;
   ownerMayAct?: (sub: string) => Promise<boolean>;
@@ -75,7 +69,7 @@ export type RelayAdmission = (
   req: IncomingMessage,
   url: URL,
   agentId: string,
-  relay: { kind: string; permission: AgentPermission },
+  relay: { kind: string; permission: Permission },
 ) => Promise<RelayAdmissionResult>;
 
 const BEARER = "Bearer ";
@@ -93,6 +87,15 @@ export function upgradeToken(req: IncomingMessage, url: URL): string | null {
   return url.searchParams.get("token");
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Admits a socket to one Agent's runtime through
+ * the one enforcement point, as an API call on that Agent is admitted: the
+ * relay's permission must be allowed there, then the user who answers for
+ * the caller must have accepted the current terms. The socket keeps what its
+ * caller holds of the runtime's own procedures, so each call it carries is
+ * screened. It is decided again every minute while it stays open, what it
+ * holds taken afresh, and a decision that fails closes it like a refusal.
+ */
 export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
   return async (req, url, agentId, { kind: relayKind, permission }) => {
     const connectedAt = performance.now();
@@ -106,47 +109,29 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
     const token = upgradeToken(req, url);
     const admitted = await deps.authenticate(token, site);
     if (!admitted.ok) return admitted;
-    const { user } = admitted.principal;
+    const { caller } = admitted.principal;
+    const target = {
+      on: "agent" as const,
+      agent: { kind: "agent" as const, agentId },
+    };
+    const call = { path: `relay.${relayKind}`, type: "subscription" as const };
+    const decided = async (): Promise<RelayAdmissionDenialKind | null> => {
+      try {
+        await deps.decide(caller, permission, target, call);
+        return null;
+      } catch (err) {
+        if (!(err instanceof TRPCError)) throw err;
+        return err.code === "NOT_FOUND" ? "not-owner" : "not-permitted";
+      }
+    };
+    const refused = await decided();
+    if (refused !== null) return { ok: false, kind: refused };
 
-    const standing = await deps.standingOf(agentId, user);
-    if (standing === null) {
-      securityLog("warn", "ws.owner_mismatch", {
-        category: "authz",
-        ...actorOf(user),
-        surface: "ws",
-        agentId,
-        decision: "deny",
-        reason: "not-owner",
-        sourceIp: site.sourceIp,
-        detail: { relay: relayKind },
-      });
-      return { ok: false, kind: "not-owner" };
-    }
-    const editor = standing.role === "editor" ? standing : null;
-    if (editor) {
-      const allowed = editor.permissions.includes(permission);
-      securityLog(allowed ? "info" : "warn", "agent.editor_act", {
-        category: "authz",
-        actor: user.sub,
-        actorKind: "user",
-        surface: "ws",
-        agentId,
-        result: allowed ? "success" : "failure",
-        decision: allowed ? "allow" : "deny",
-        sourceIp: site.sourceIp,
-        detail: { ownerSub: editor.ownerSub, permission, relay: relayKind },
-      });
-      if (!allowed) return { ok: false, kind: "not-permitted" };
-    }
-    if (!hasScope(user, "agents:operate") || !hasAgentBinding(user, agentId)) {
-      return { ok: false, kind: "not-permitted" };
-    }
-
-    if (!(await deps.isTermsAccepted(user.sub))) {
+    const answering = accountableUser(caller.principal);
+    if (!(await deps.isTermsAccepted(answering))) {
       securityLog("warn", "ws.terms_block", {
         category: "authz",
-        actor: user.sub,
-        actorKind: "user",
+        ...actorOf(caller),
         surface: "ws",
         agentId,
         decision: "deny",
@@ -157,50 +142,41 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       return { ok: false, kind: "terms-stale" };
     }
 
+    let held = await deps.permissionsOn(caller, agentId, RUNTIME_PERMISSIONS);
     const surface = clientSurface(admitted.principal, deps.surfaceAttribution);
     if (url.searchParams.get("passive") !== "1") {
       emit({
         type: EventType.AgentRelayAttached,
         agentId,
-        actorSub: user.sub,
+        actorSub: caller.principal.id,
         surface,
         relay: relayKind,
       });
     }
     return {
       ok: true,
-      user,
+      caller,
       surface,
+      mayCall: (path) => {
+        const needs = runtimePermissionOf(path);
+        return needs !== null && held.has(needs);
+      },
       stillAllowed: async () => {
         try {
-          if (deps.ownerMayAct && !(await deps.ownerMayAct(user.sub)))
+          if (deps.ownerMayAct && !(await deps.ownerMayAct(answering)))
             return false;
-          const again = await deps.standingOf(agentId, user);
-          if (again === null) return false;
-          return editor
-            ? again.role === "editor" && again.permissions.includes(permission)
-            : again.role === "owner";
-        } catch {
+          if ((await decided()) !== null) return false;
+          held = await deps.permissionsOn(caller, agentId, RUNTIME_PERMISSIONS);
           return true;
+        } catch (err) {
+          getLogger().warn({ err, agentId }, "relay.recheck_failed");
+          return false;
         }
       },
-      editor: editor && {
-        email: editor.email,
-        ownerSub: editor.ownerSub,
-        permissions: editor.permissions,
-      },
-      opened: (client) => {
-        if (editor)
-          deps.editorSockets.track(
-            agentId,
-            { sub: user.sub, email: editor.email },
-            client,
-          );
-      },
       attached: () =>
-        logWsAttach(user, site, Math.round(performance.now() - connectedAt)),
+        logWsAttach(caller, site, Math.round(performance.now() - connectedAt)),
       watchKey: (onDead) =>
-        user.keyId === undefined
+        caller.credential.kind === "session"
           ? () => {}
           : watchApiKey(deps.authenticate, token, site, onDead),
     };
@@ -210,13 +186,13 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
 interface UpgradeTarget {
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void;
 }
+/* UNIT_BOUNDARY_DESCRIPTION: who a relay carries a socket for: the principal's id, a person's verified email when one signed in, the client surface, and which of the runtime's own procedures the caller may call. */
 export interface RelayActor {
   sub: string;
   email: string | null;
   surface: string;
-  editor: RelayEditor | null;
+  mayCall: (path: string) => boolean;
   attached: () => void;
-  opened: (client: WebSocket) => void;
 }
 
 interface RelayTarget {
@@ -290,7 +266,7 @@ export function relayRoute(
   admission: RelayAdmission,
   relay: RelayTarget,
   relayKind: string,
-  permission: AgentPermission,
+  permission: Permission,
   agentAllows?: (agentId: string) => Promise<boolean>,
 ): UpgradeRouteHandler {
   return async (req, socket, head, url, params) => {
@@ -323,12 +299,11 @@ export function relayRoute(
       admitted.watchKey(() => socket.destroy()),
     );
     relay.handleUpgrade(req, socket, head, agentId, {
-      sub: admitted.user.sub,
-      email: admitted.user.email ?? null,
+      sub: admitted.caller.principal.id,
+      email: signedInEmailOf(admitted.caller),
       surface: admitted.surface,
-      editor: admitted.editor,
+      mayCall: admitted.mayCall,
       attached: admitted.attached,
-      opened: admitted.opened,
     });
   };
 }

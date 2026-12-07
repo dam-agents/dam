@@ -1,0 +1,121 @@
+# Access
+
+Last verified: 2026-12-07
+
+Access decides who may do what on the platform, in the words of Google Cloud IAM.
+A **principal** proves itself with a **credential** and asks for one **permission** on one **resource**.
+The **roles** it has there give permissions, and the credential's scopes may narrow them.
+One pure function answers every request, and one enforcement point in the api-server asks it before any service runs.
+
+## How it works
+
+### Principals and credentials
+
+A principal is a user or an Agent.
+An Agent is a principal of its own, like a service account, inside its owner's account.
+A Platform Operator and an Agent Editor are users with a role, not principals of their own kind.
+People in a channel, and text an Agent reads, act through the Agent and are no principal.
+
+A credential proves a principal:
+
+- A **sign-in** proves a user.
+  It carries the user's email only when the identity provider marked it verified, so only a sign-in matches an [Editor List](agent-editors.md).
+- An **API key** a person made proves that person, with no email.
+- The key the platform issues to an Agent proves that Agent.
+  So does a key a person made for exactly one Agent.
+  A key made for several Agents, or for an empty list, proves nobody and is refused.
+
+### Resources
+
+Resources form one tree: the install, then each account, then the account's Agents.
+An account is its owner's, and its id is never the owner's user id.
+Every other record, such as a Schedule, an Egress Rule, an Environment, an artifact or an Approval, belongs to one Agent or to the account.
+The server reads which from the record, never from the request.
+
+### Permissions and roles
+
+A permission reads or manages one thing, written `thing:read` or `thing:manage`.
+Managing a thing includes reading it.
+Making and deleting a thing is managing what contains it.
+A few permissions are used only by a person signed in, such as making keys, naming editors or accepting the terms; no key ever holds them.
+
+A role is a fixed set of permissions a principal has on a resource, from a relationship the platform stores:
+
+| Role          | Who                                       | On                             | Gives                                                 |
+| ------------- | ----------------------------------------- | ------------------------------ | ----------------------------------------------------- |
+| `owner`       | the account's user                        | the account and all it holds   | every permission but managing the install             |
+| `editor`      | a person on an Agent's Editor List        | that Agent                     | reading it, managing its schedules, leaving the list  |
+| `agent`       | an Agent                                  | itself                         | reading itself, and managing its own work             |
+| `parentAgent` | an Agent                                  | its sub-agents                 | reading them, and managing their schedules            |
+| `admin`       | a Platform Operator, signed in            | the install                    | managing the install                                  |
+
+Only `owner` reaches down the tree.
+An Agent has a role only on Agents of its own account.
+No role an Agent can have gives it more to reach: no host, secret, Connection, machine, money, or person who can make it act.
+No stored relationship makes an Agent another's parent yet, so no Agent has the `parentAgent` role today.
+
+### API keys
+
+A key never adds to its principal; its scopes only narrow what the roles allow.
+Keys still store the five scopes they were made with.
+Each stored scope is read as the permissions it was enough for before, and never as a permission only a sign-in may use.
+A key made for one Agent holds on that Agent only what the `agent` role includes, and nothing on sub-agents.
+
+### The enforcement point
+
+Every API procedure declares the one permission it needs and the kind of resource it acts on:
+
+- one Agent, named by the input, or by a record of it such as a schedule id;
+- the caller's Agents, for a list across them;
+- the caller's account;
+- the install.
+
+A recorded file lists every procedure with its declaration, and a test fails when the code and the file differ.
+A procedure that only needs a read permission is never a change.
+
+The enforcement point resolves the resource from the records and asks the decision.
+Allowed, it builds the request's access: who acts, the account whose data, budget and connections the request uses, and which Agents it reaches.
+The owner reaches every Agent of the account; any other role reaches only the Agents the call named.
+The services are then composed for that account, and attribution names who acts.
+Before that decision, a request's context offers no service at all, so a procedure cannot use one undecided.
+
+HTTP routes and file uploads and downloads use the same decision.
+A call into an Agent's own runtime needs `sessions:manage`, and each runtime procedure it names needs its own permission as well.
+A runtime procedure the server does not list needs `terminal:manage`, since a terminal controls everything in the Agent anyway.
+A socket to an Agent (chat, runtime, browser, terminal, SSH) is decided when it opens, and its every runtime call is screened.
+It is decided again every minute; a refusal or a failed decision closes it.
+
+### Not found and forbidden
+
+A record that does not exist, one the caller has no role on, and records of two accounts in one call are all answered **not found**.
+So a refusal never shows what exists.
+A role that lacks the permission, or a key whose scopes do not name it, is answered **forbidden**, with a sentence naming the permission.
+
+### The audit trail
+
+Every refusal is a security record naming the principal, the permission, the resource and the reason.
+So is every allowed change made through a role other than `owner`, naming the role and the account's owner ([logging](logging.md)).
+
+## Guarantees
+
+- Every API procedure declares exactly one permission and one resource kind; none is reachable without.
+- One function decides every request, the same for API calls, HTTP routes, proxies and sockets.
+- No service runs for a request before its access is decided.
+- A credential never adds to what its principal's roles give.
+- No key ever holds a permission only a sign-in may use.
+- An Agent never has a role on an Agent of another account.
+- A refusal for no role reads exactly like a record that does not exist.
+
+## Known limits
+
+- Keys store their old five scopes until they store permissions; a key made for several Agents is refused until then.
+- No Agent has the `parentAgent` role until sub-agents are recorded as such.
+- A subscription is decided when it starts; it keeps running after a role is taken away until it is closed.
+- The usage and case-study inspectors and the Slack installer are gated by identity-provider roles, outside this model.
+
+## Related
+
+- [agent-editors](agent-editors.md): the Editor List and what an editor sees.
+- [security-and-credentials](security-and-credentials.md): sign-in, API keys and operators.
+- [logging](logging.md): the security records.
+- [cli](cli.md): how the CLI signs in and uses keys.

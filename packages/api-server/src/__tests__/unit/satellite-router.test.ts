@@ -1,7 +1,7 @@
-import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven, t } from "api-server-api/trpc";
 import { describe, expect, it } from "vitest";
+import { callerContext, keyCaller } from "../helpers/caller-context.js";
 
 /**
  * TEST_OVERVIEW: What the satellite procedures hand to the worker. A fenced
@@ -22,10 +22,10 @@ const MANIFEST = {
 function caller(
   worker: Record<string, (...args: never[]) => Promise<unknown>>,
 ) {
-  const ctx = {
-    user: { sub: "alice", scopes: ["satellites:serve"], agentIds: "*" },
-    satelliteWorker: worker,
-  } as unknown as ApiContext;
+  const ctx = callerContext(
+    { satelliteWorker: worker },
+    keyCaller(["satellites:serve"], "*", "alice"),
+  );
   markTermsProven(ctx);
   return t.createCallerFactory(appRouter)(ctx).satellites;
 }

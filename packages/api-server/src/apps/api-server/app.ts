@@ -15,10 +15,8 @@ import {
 import { createAcpRelay } from "./agent-proxies/acp-relay.js";
 import { createAgentTrpcRelay } from "./agent-proxies/agent-trpc-relay.js";
 import { createAgentTrpcProxy } from "./agent-proxies/trpc-proxy.js";
-import { createEditorRuntimeAccess } from "./agent-proxies/editor-runtime-access.js";
-import { createEditorSockets } from "./agent-proxies/editor-sockets.js";
-import { composeEditorStanding } from "../../modules/agents/index.js";
-import { editorEmailOf, type UserIdentity } from "api-server-api";
+import type { Authenticated } from "api-server-api";
+import { httpEnforcement } from "./access/http-enforce.js";
 import { createFileUploadProxy } from "./agent-proxies/file-upload-proxy.js";
 import { createImportProxy } from "./agent-proxies/import-proxy.js";
 import { createSshRelay } from "./agent-proxies/ssh-relay.js";
@@ -71,28 +69,11 @@ const PUBLIC_PATHS = [
 
 export function startApiServerApp(deps: ApiServerDeps) {
   const { config } = deps;
-  const verifyOwner = (agentId: string, ownerSub: string) =>
-    deps.agentsRepo.isOwnedBy(agentId, ownerSub);
   const ensureReady = (agentId: string) => deps.agentsRepo.ensureReady(agentId);
-  const editorStanding = composeEditorStanding({
-    db: deps.db,
-    repo: deps.agentsRepo,
-  });
-  const editorRuntime = createEditorRuntimeAccess({ editorStanding });
-  const standingOf = async (agentId: string, user: UserIdentity) => {
-    if (await verifyOwner(agentId, user.sub)) return { role: "owner" as const };
-    const email = editorEmailOf(user);
-    if (email === null) return null;
-    const standing = await editorStanding(agentId, {
-      sub: user.sub,
-      editorEmail: email,
-    });
-    return standing && { role: "editor" as const, email, ...standing };
-  };
-  const contextFor = createApiContextFactory(deps);
+  const { forRequest, enforcement } = createApiContextFactory(deps);
   /* UNIT_BOUNDARY_DESCRIPTION: every request that composes a context starts giving a person their assistant, when the install offers them one and they have accepted the Terms of Use; nothing waits for the create, so a slow store delays no page, and a person who already has it pays one read. */
-  const composeApiContext = async (user: UserIdentity, surface: string) => {
-    const ctx = contextFor(user, surface);
+  const composeApiContext = async (caller: Authenticated, surface: string) => {
+    const ctx = forRequest(caller, surface);
     ctx.provisionAssistant();
     return ctx;
   };
@@ -112,6 +93,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
       createAuthMiddleware(authenticate, deps.surfaceAttribution),
     ),
   );
+  app.use("/api/*", except(PUBLIC_PATHS, httpEnforcement(enforcement.decide)));
   app.use(
     "/api/*",
     except(
@@ -125,8 +107,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
     "/api/agents/:id/trpc/*",
     createAgentTrpcProxy({
       namespace: config.namespace,
-      verifyOwner,
-      editorRuntime,
       ensureReady,
     }),
   );
@@ -134,8 +114,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
     "/api/agents/:id/files/upload",
     createFileUploadProxy({
       namespace: config.namespace,
-      verifyOwner,
-      editorRuntime,
       ensureReady,
     }),
   );
@@ -144,7 +122,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
     createImportProxy({
       namespace: config.namespace,
       maxImportBundleBytes: config.maxImportBundleBytes,
-      verifyOwner,
       ensureReady,
     }),
   );
@@ -177,14 +154,10 @@ export function startApiServerApp(deps: ApiServerDeps) {
     surfaceAttribution: deps.surfaceAttribution,
     composeApiContext,
   });
-  const editorSockets = createEditorSockets({
-    bus: deps.redisBus,
-    editorStanding,
-  });
   const relayAdmission = createRelayAdmission({
     authenticate,
-    standingOf,
-    editorSockets,
+    decide: enforcement.decide,
+    permissionsOn: enforcement.permissionsOn,
     isTermsAccepted: deps.isTermsAccepted,
     surfaceAttribution: deps.surfaceAttribution,
     ownerMayAct: async (sub) =>
@@ -226,32 +199,32 @@ export function startApiServerApp(deps: ApiServerDeps) {
       relayAdmission,
       acpRelay,
       "acp",
-      "sessions",
+      "sessions:manage",
     ),
     "/api/agents/:id/terminal": relayRoute(
       relayAdmission,
       terminalRelay,
       "terminal",
-      "terminal",
+      "terminal:manage",
     ),
     "/api/agents/:id/ssh": relayRoute(
       relayAdmission,
       sshRelay,
       "ssh",
-      "terminal",
+      "terminal:manage",
     ),
     "/api/public/browser-stream/:id/api/websockets": relayRoute(
       relayAdmission,
       browserStreamRelay,
       "browser",
-      "sessions",
+      "sessions:manage",
       (agentId) => requiresConnectionAddress(deps.agentsRepo, agentId),
     ),
     "/api/agents/:id/trpc-ws": relayRoute(
       relayAdmission,
       agentTrpcRelay,
       "trpc",
-      "sessions",
+      "sessions:manage",
     ),
   });
   server.on("upgrade", (req, socket, head) => {
@@ -274,7 +247,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
       sshRelay.close();
       browserStreamRelay.close();
       agentTrpcRelay.close();
-      editorSockets.close();
     },
   };
 }

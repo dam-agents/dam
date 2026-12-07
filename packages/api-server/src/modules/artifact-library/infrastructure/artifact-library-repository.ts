@@ -208,6 +208,27 @@ async function lockFolderFor(
   return other ? { outcome: "holds-others" } : null;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whose an artifact is, read by its id alone, for the enforcement point's question which resource a call on it acts on: the account it is in, and the Agent it belongs to, or none for an artifact of the owner's own. Null for an artifact that does not exist. Nothing else of the artifact is read. */
+export function createArtifactOwnerLookup(db: Db): {
+  getById(
+    id: string,
+  ): Promise<{ owner: string; agentId: string | null } | null>;
+} {
+  return {
+    async getById(id) {
+      const [row] = await db
+        .select({
+          owner: artifactsTable.owner,
+          agentId: artifactsTable.agentId,
+        })
+        .from(artifactsTable)
+        .where(eq(artifactsTable.id, id))
+        .limit(1);
+      return row ?? null;
+    },
+  };
+}
+
 export function createArtifactLibraryRepository(
   db: Db,
 ): ArtifactLibraryRepository {

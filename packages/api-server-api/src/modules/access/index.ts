@@ -7,6 +7,7 @@ export {
   type Permission,
 } from "./permissions.js";
 export { PLATFORM_AGENT_KEY_SCOPES, ROLES, type Role } from "./roles.js";
+export { accountableUser, signedInEmailOf } from "./principals.js";
 export type {
   AgentKeyCredential,
   AgentKeyScopes,
@@ -42,3 +43,14 @@ export {
   refuseUserKeyScopes,
   type KeyScopeRefusal,
 } from "./key-scopes.js";
+export {
+  actingAgentOf,
+  agentRef,
+  reachesAgent,
+  type AgentRef,
+  type Call,
+  type RequestAccess,
+  type Target,
+  type TargetKind,
+} from "./targets.js";
+export { denialError } from "./denial-error.js";

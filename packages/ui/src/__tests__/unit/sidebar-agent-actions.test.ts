@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // TEST_OVERVIEW: an Agent's row in the sidebar shows the Agent actions menu alone, with no New session icon (a click on the row starts one) and no Agent settings wrench: the menu holds Agent settings with every other action the viewer may take. The owner sees Rename, Add editors and the messengers the installation has, then Agent settings, Disable (Enable on a disabled Agent) and Delete; an Agent Editor sees only what their permissions allow, and Leave in place of Delete.
+import { ROLES } from "api-server-api";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,12 +32,11 @@ const { SidebarAgentActions } =
   await import("../../modules/agents/components/sidebar-agent-actions.js");
 
 const OWNER = [
-  "settings",
-  "channels",
-  "editors",
-  "lifecycle",
-  "delete",
-  "sessions",
+  "agents:manage",
+  "channels:manage",
+  "editors:manage",
+  "lifecycle:manage",
+  "sessions:manage",
 ] as const;
 
 function agentWith(
@@ -154,12 +154,12 @@ describe("the Agent actions menu", () => {
     expect(management.disable).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: an Agent Editor who holds only settings sees Rename, Agent settings and Leave: no messengers, no Add editors, no Delete.
+  // TEST_SCENARIO: an Agent Editor, who reads the Agent and manages its schedules, sees Agent settings and Leave: no Rename, no messengers, no Add editors, no Delete.
   it("shows an Agent Editor only what they may do, and Leave", async () => {
     channels.value = { slack: true };
-    render(agentWith("editor", ["settings", "sessions"]));
+    render(agentWith("editor", ROLES.editor));
     await openMenu();
-    expect(labels()).toEqual(["Rename", "Agent settings", "Leave"]);
+    expect(labels()).toEqual(["Agent settings", "Leave"]);
   });
 
   // TEST_SCENARIO: choosing Agent settings leaves the focus off the menu's button, so a key pressed in the settings that open does not open the menu again.

@@ -1,6 +1,6 @@
 // TEST_OVERVIEW: An Agent's owner names Agent Editors by email on its Editor List. An editor finds the Agent through their verified email, listed apart from their own agents and marked with who owns it; anyone else does not find it at all. Only the owner changes the list, the owner's own email cannot go on it, and an editor can take themselves off. Each change tells the people it adds or removes.
 import { afterEach, describe, expect, it } from "vitest";
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ALL_PERMISSIONS, type Authenticated } from "api-server-api";
 import type { Subscription } from "rxjs";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
 import type { AgentEditorsRepository } from "../../modules/agents/infrastructure/agent-editors-repository.js";
@@ -10,6 +10,7 @@ import {
   unused,
   type AgentsDeps,
 } from "../helpers/agents-service-stub.js";
+import { signedIn } from "../helpers/caller-context.js";
 
 const infra = (id: string, owner: string) =>
   parseInfraAgent({
@@ -23,20 +24,13 @@ const AGENTS = [
   infra("bob-bot", "bob"),
 ];
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = ALL_PERMISSIONS.filter((p) => p !== "install:manage");
 
 const EDITS = [
-  "view",
-  "settings",
-  "envVars",
-  "lifecycle",
-  "spendLimits",
-  "egressRules",
-  "skills",
-  "schedules",
-  "chatForms",
-  "environments",
-  "sessions",
+  "agents:read",
+  "editorship:manage",
+  "schedules:manage",
+  "schedules:read",
 ];
 
 const EMAILS: Record<string, string> = {
@@ -76,14 +70,12 @@ function inMemoryEditors(
   };
 }
 
-function serviceFor(
-  caller: { sub: string; editorEmail: string | null },
-  editors: AgentEditorsRepository,
-) {
+function serviceFor(caller: Authenticated, editors: AgentEditorsRepository) {
+  const sub = caller.principal.id;
   return stubAgentsService(undefined, {
-    owner: caller.sub,
-    actor: caller.sub,
-    editorEmail: caller.editorEmail,
+    owner: sub,
+    actor: sub,
+    viewer: caller,
     editors,
     resolveUserEmail: async (sub) => EMAILS[sub] ?? null,
     repo: unused<AgentsDeps["repo"]>({
@@ -108,9 +100,9 @@ function serviceFor(
   }).agents;
 }
 
-const ALICE = { sub: "alice", editorEmail: "alice@example.com" };
-const BOB = { sub: "bob", editorEmail: "bob@example.com" };
-const CAROL = { sub: "carol", editorEmail: "carol@example.com" };
+const ALICE = signedIn("alice", { email: "alice@example.com" });
+const BOB = signedIn("bob", { email: "bob@example.com" });
+const CAROL = signedIn("carol", { email: "carol@example.com" });
 
 let subscription: Subscription | undefined;
 afterEach(() => subscription?.unsubscribe());
@@ -161,13 +153,12 @@ describe("listing agents with their access", () => {
     ]);
   });
 
-  // TEST_SCENARIO: An email matches only when it is verified. A person signed in with an unverified email, or through an API key, has no editor email and finds nothing shared.
+  // TEST_SCENARIO: An email matches only when it is verified. A person signed in with an unverified email has no editor email and finds nothing shared.
   it("shares nothing with a caller who has no verified email", async () => {
     const editors = inMemoryEditors({ "alice-bot": ["bob@example.com"] });
-    const all = await serviceFor(
-      { sub: "bob", editorEmail: null },
-      editors,
-    ).listWithAccess("all");
+    const all = await serviceFor(signedIn("bob"), editors).listWithAccess(
+      "all",
+    );
     expect(all.map((l) => l.agent.id)).toEqual(["bob-bot"]);
   });
 });

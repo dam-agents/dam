@@ -1,5 +1,5 @@
 export type { AppRouter } from "./router.js";
-export type { ApiContext, UserIdentity } from "./context.js";
+export type { ApiContext } from "./context.js";
 
 export { hasOversizedArray, OVERSIZED_ARRAY_MESSAGE } from "./input-bounds.js";
 
@@ -221,14 +221,9 @@ export {
   TerminationCode,
 } from "./modules/agents/types.js";
 export { listedAgents, toAgentView } from "./modules/agents/view.js";
-export { editorEmailOf } from "./modules/agents/editor-email.js";
 export { agentPageUrl, SANDBOX_SECTIONS } from "./modules/agents/agent-page.js";
 export * from "./modules/access/index.js";
-export {
-  AGENT_PERMISSIONS,
-  type AgentPermission,
-  type AgentTarget,
-} from "./modules/agents/permissions.js";
+export type { ProcedureAccess } from "./access-procedures.js";
 export {
   budgetCpuSchema,
   budgetSizeSchema,

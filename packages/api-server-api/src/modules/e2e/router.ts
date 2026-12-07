@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { onAccount } from "../../access-procedures.js";
 import { t } from "../../trpc.js";
 import {
   e2eAgentIdInputSchema,
@@ -25,49 +26,48 @@ import {
   slackTokenStateResultSchema,
 } from "./schemas.js";
 
-function gate(ctx: { e2eEnabled: boolean }): void {
-  if (!ctx.e2eEnabled) throw new TRPCError({ code: "NOT_FOUND" });
-}
+/* UNIT_BOUNDARY_DESCRIPTION: a test hook. It drives the caller's own Agents and test channels, so it needs managing sessions on the caller's account; on an install that does not run end-to-end tests it then answers as a procedure that does not exist, before its input is read. Every procedure of this router starts here, so a new hook cannot be reachable where the others are not. */
+const testHook = onAccount({ permission: "sessions:manage" }).use(
+  ({ ctx, next }) => {
+    if (!ctx.e2eEnabled) throw new TRPCError({ code: "NOT_FOUND" });
+    return next();
+  },
+);
 
 export const e2eRouter = t.router({
-  setScript: t.procedure
+  setScript: testHook
     .input(e2eSetScriptInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.setScript(input.agentId, input.script);
     }),
 
-  getReceivedPrompts: t.procedure
+  getReceivedPrompts: testHook
     .input(e2eAgentIdInputSchema)
     .output(getReceivedPromptsResultSchema)
     .query(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.getReceivedPrompts(input.agentId);
     }),
 
-  getEnv: t.procedure
+  getEnv: testHook
     .input(e2eGetEnvInputSchema)
     .output(getEnvResultSchema)
     .query(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.getEnv(input.agentId, input.name);
     }),
 
-  spawnInvocation: t.procedure
+  spawnInvocation: testHook
     .input(e2eSpawnInvocationInputSchema)
     .output(spawnInvocationResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       const { agentId, ...rest } = input;
       return ctx.e2e.spawnInvocation(agentId, rest);
     }),
 
-  performFetch: t.procedure
+  performFetch: testHook
     .input(e2ePerformFetchInputSchema)
     .output(performFetchResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.performFetch(input.agentId, {
         url: input.url,
         headers: input.headers,
@@ -75,94 +75,81 @@ export const e2eRouter = t.router({
       });
     }),
 
-  slackFireMention: t.procedure
+  slackFireMention: testHook
     .input(slackFireMentionInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.slackFireMention(input);
     }),
 
-  slackFireMessage: t.procedure
+  slackFireMessage: testHook
     .input(slackFireMessageInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.slackFireMessage(input);
     }),
 
-  slackFireCommand: t.procedure
+  slackFireCommand: testHook
     .input(slackFireCommandInputSchema)
     .output(slackFireCommandResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.slackFireCommand(input);
     }),
 
-  slackReadOutbound: t.procedure
+  slackReadOutbound: testHook
     .output(slackReadOutboundResultSchema)
     .query(({ ctx }) => {
-      gate(ctx);
       return ctx.e2e.slackReadOutbound();
     }),
 
-  slackConnectWorkspace: t.procedure
+  slackConnectWorkspace: testHook
     .input(slackConnectWorkspaceInputSchema)
     .mutation(async ({ ctx, input }) => {
       return ctx.e2e.slackConnectWorkspace(input);
     }),
 
-  slackResetOutbound: t.procedure
-    .output(resetResultSchema)
-    .mutation(({ ctx }) => {
-      gate(ctx);
-      return ctx.e2e.slackResetOutbound();
-    }),
+  slackResetOutbound: testHook.output(resetResultSchema).mutation(({ ctx }) => {
+    return ctx.e2e.slackResetOutbound();
+  }),
 
-  slackSetChannels: t.procedure
+  slackSetChannels: testHook
     .input(slackSetChannelsInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.slackSetChannels(input);
     }),
 
-  slackAddMember: t.procedure
+  slackAddMember: testHook
     .input(slackAddMemberInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
-      return ctx.e2e.slackAddMember(ctx.user.sub, input);
+      return ctx.e2e.slackAddMember(ctx.access.account, input);
     }),
 
-  slackEnableTokenRotation: t.procedure
+  slackEnableTokenRotation: testHook
     .output(resetResultSchema)
     .mutation(({ ctx }) => {
-      gate(ctx);
       return ctx.e2e.slackEnableTokenRotation();
     }),
 
-  slackImportHelmToken: t.procedure
+  slackImportHelmToken: testHook
     .input(slackImportHelmTokenInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.slackImportHelmToken(input);
     }),
 
-  slackRenewTokens: t.procedure
+  slackRenewTokens: testHook
     .input(slackRenewTokensInputSchema)
     .output(resetResultSchema)
     .mutation(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.slackRenewTokens(input);
     }),
 
-  slackTokenState: t.procedure
+  slackTokenState: testHook
     .input(slackTokenStateInputSchema)
     .output(slackTokenStateResultSchema)
     .query(({ ctx, input }) => {
-      gate(ctx);
       return ctx.e2e.slackTokenState(input);
     }),
 });

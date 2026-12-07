@@ -37,9 +37,8 @@ const actor: RelayActor = {
   sub: "user-1",
   email: null,
   surface: "web",
-  editor: null,
+  mayCall: () => true,
   attached: () => attached.push(1),
-  opened: () => {},
 };
 
 const closers: (() => void)[] = [];
@@ -352,14 +351,7 @@ describe("a permission answer the chat relay mirrors", () => {
       new Promise<SessionPair | null>((resolve) =>
         waiting.push(() => resolve(null)),
       );
-    const client = await acpRelay(agent, firePair as FirePair, approvals, {
-      ...actor,
-      editor: {
-        email: "editor@example.com",
-        ownerSub: "owner-1",
-        permissions: [],
-      },
-    });
+    const client = await acpRelay(agent, firePair as FirePair, approvals);
     await settled(() => attached.length === 1);
     const agentSocket = agent.sockets[0]!;
     const frames: string[] = [];
@@ -376,15 +368,8 @@ describe("a permission answer the chat relay mirrors", () => {
       }),
     );
     client.send(answer);
-    client.send(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: 77,
-        method: "platform/markSeen",
-        params: { sessionId: "s1" },
-      }),
-    );
-    await settled(() => frames.length === 2);
+    await settled(() => waiting.length === 1);
+    await new Promise((r) => setTimeout(r, 20));
     agentSocket.close();
     await settled(() => client.readyState === WebSocket.CLOSED);
     for (const go of waiting) go();
