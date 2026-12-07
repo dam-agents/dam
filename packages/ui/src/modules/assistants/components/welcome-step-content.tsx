@@ -1,5 +1,6 @@
 import { EventSchedule, Help, Launch, Security } from "@carbon/icons-react";
 import type { ReactNode } from "react";
+import { match } from "ts-pattern";
 
 import { getBrand } from "@/brand";
 import { SlackColorIcon } from "@/components/brand-icons";
@@ -39,77 +40,74 @@ const PRODUCT_FEATURES = [
  */
 export function WelcomeStepContent({ step }: { step: WelcomeStep }) {
   const brand = getBrand();
-  switch (step) {
-    case "product":
-      return (
-        <>
-          <StepHeader title="Build AI teammates without code!">
-            Talk to {brand.name} in natural language to create custom AI agents
-            that learn how you work.
-          </StepHeader>
-          {PRODUCT_FEATURES.map((feature) => (
-            <div key={feature.title} className="flex items-start gap-3.5">
-              <span
-                className={cn(
-                  "flex size-10 shrink-0 items-center justify-center rounded-[10px]",
-                  feature.chip,
-                )}
-              >
-                {feature.icon}
-              </span>
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <p className="text-[15px] font-semibold text-foreground">
-                  {feature.title}
-                </p>
-                <p className="text-[14px] text-muted-foreground">
-                  {feature.text}
-                </p>
-              </div>
-            </div>
-          ))}
-        </>
-      );
-    case "curveBender":
-      return (
-        <>
-          <StepHeader
-            title={`${brand.name} is free to use with IBM-hosted open-source models in CurveBender`}
-          >
-            No bill for you or your manager, no token limits, and no API key
-            needed. Change providers in{" "}
-            <a
-              href={routeToPath({ view: "settings", settingsTab: "providers" })}
-              {...externalLinkProps}
-              className="text-accent underline underline-offset-2"
-            >
-              Settings
-            </a>
-            .
-          </StepHeader>
-          <a
-            href={CURVE_BENDER_RESTRICTIONS_URL}
-            {...externalLinkProps}
-            className="flex items-center gap-3 rounded-lg border border-border bg-card py-2.5 pl-3 pr-3.5 hover:bg-muted"
-          >
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border text-accent">
-              <Help size={16} aria-hidden />
-            </span>
-            <span className="min-w-0 flex-1 text-[15px] font-semibold text-foreground">
-              What can’t I use CurveBender models for?
-            </span>
-            <Launch size={16} aria-hidden className="shrink-0 text-accent" />
-          </a>
-        </>
-      );
-    case "assistant":
-      return (
-        <StepHeader title="Let’s set up your first AI teammate">
-          {brand.assistantName} is your personal assistant. It learns your role,
-          your projects, and what matters in your daily work so it can pick up
-          tasks you hand off.
+  return match(step)
+    .with("product", () => (
+      <>
+        <StepHeader title="Build AI teammates without code!">
+          Talk to {brand.name} in natural language to create custom AI agents
+          that learn how you work.
         </StepHeader>
-      );
-  }
+        {PRODUCT_FEATURES.map((feature) => (
+          <div key={feature.title} className="flex items-start gap-3.5">
+            <span
+              className={cn(
+                "flex size-10 shrink-0 items-center justify-center rounded-[10px]",
+                feature.chip,
+              )}
+            >
+              {feature.icon}
+            </span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <p className="text-[15px] font-semibold text-foreground">
+                {feature.title}
+              </p>
+              <p className="text-[14px] text-muted-foreground">
+                {feature.text}
+              </p>
+            </div>
+          </div>
+        ))}
+      </>
+    ))
+    .with("curveBender", () => (
+      <>
+        <StepHeader
+          title={`${brand.name} is free to use with IBM-hosted open-source models in CurveBender`}
+        >
+          No bill for you or your manager, no token limits, and no API key
+          needed. Change providers in{" "}
+          <a
+            href={routeToPath({ view: "settings", settingsTab: "providers" })}
+            {...externalLinkProps}
+            className="text-accent underline underline-offset-2"
+          >
+            Settings
+          </a>
+          .
+        </StepHeader>
+        <a
+          href={CURVE_BENDER_RESTRICTIONS_URL}
+          {...externalLinkProps}
+          className="flex items-center gap-3 rounded-lg border border-border bg-card py-2.5 pl-3 pr-3.5 hover:bg-muted"
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border text-accent">
+            <Help size={16} aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1 text-[15px] font-semibold text-foreground">
+            What can’t I use CurveBender models for?
+          </span>
+          <Launch size={16} aria-hidden className="shrink-0 text-accent" />
+        </a>
+      </>
+    ))
+    .with("assistant", () => (
+      <StepHeader title="Let’s set up your first AI teammate">
+        {brand.assistantName} is your personal assistant. It learns your role,
+        your projects, and what matters in your daily work so it can pick up
+        tasks you hand off.
+      </StepHeader>
+    ))
+    .exhaustive(() => null);
 }
 
 function StepHeader({
