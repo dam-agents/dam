@@ -694,6 +694,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		running, parked, awaiting, awaitingReason = false, true, machine.Message, vmrunner.ReasonStorageFull
 		r.recordParkedRetry(name)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: not every refusal is parked. One the worker settles after the put that launched it — the node's image cache with no room, every port the runner offers taken, an image the cache cannot fetch, a boot that failed — arrives behind an attempt, and parking is decided from an answer whose machine reads stopped or absent. It is published as the runner gave it instead: the reason and its message go on the Agent's conditions, the machine it describes is left as it is, and nothing is hibernated for it. The platform does not free room for a cache by stopping agents — an eviction does that, from the trees no machine runs — and a port is released only by a delete, so the refusal is retried at the health poll a minute on, like any other answer about a machine that is not ready.
 	// UNIT_BOUNDARY_DESCRIPTION: a start held on a node that has not reported what it granted keeps holding past the bound, but it stops promising an automatic start in seconds: it is published under a reason of its own that names the problem and is retried at the parked tick, so a person sees the diagnosis instead of a start that reads as coming up for ever.
 	if machine.Reason == apiv1.ReasonAllocationUnreadable {
 		running, parked, awaiting, awaitingReason = false, true, vmAllocationUnreadableMessage, apiv1.ReasonAllocationUnreadable

@@ -1,6 +1,6 @@
 # VM storage
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 Each machine keeps one disk, its **Machine Disk**, on its owner's [VM runner](vm-runner.md), and all of an owner's disks sit on one claim.
 The disk holds the agent's home and the changes the agent made to its image's root, so both survive sleep, restarts and new images.
@@ -91,6 +91,7 @@ The claim is overcommitted on purpose: agents that write at once may each write 
 A burst faster than that fills the claim, and every guest's writes then wait for room, as below.
 A guest that has used up its room may still write a small floor, so it can free its own files.
 A write past it fails inside the guest as on any full disk, and the claim stays writable for the owner's other agents.
+A stopped machine keeps a zero grant, written once; its start looks again before booting.
 
 ### Refusals
 

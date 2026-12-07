@@ -1,10 +1,10 @@
 # VM runner
 
-Last verified: 2026-12-04
+Last verified: 2026-12-06
 
 A **VM Runner** is the pod that runs one owner's agents, each as a microVM of its own.
 There is one runner per owner: the controller creates it for the first Agent, [scales it to zero](vm-runner-scale-to-zero.md) while idle, and removes it with the last.
-Inside it, smolvm boots the machines and the platform's `vm-runner` serves the machine API the controller drives.
+Inside it, smolvm boots the machines and `vm-runner` serves the machine API the controller drives.
 A local cluster on a Mac runs one [host runner](vm-host-runner.md) outside the cluster instead.
 
 <picture>
@@ -33,8 +33,8 @@ The controller calls the runner over TLS with the runner's token, one persistent
 - **usage** and **pressure** report memory, CPU and storage ([vm-memory](vm-memory.md));
 - **release** and **image-cache** serve the [upgrades](vm-runner-upgrades.md).
 
-The runner keeps only the latest ensure for each machine, and one worker converges it one action at a time.
-A health prober asks each guest whether it answers, and a guest that stays quiet is restarted.
+The runner keeps only the latest ensure per machine, and one worker converges it one action at a time.
+A health prober asks each guest whether it answers; a guest that stays quiet is restarted.
 The controller long-polls each running machine's status, so a change requeues its Agent at once.
 The messages and states of this API are golden JSON documents in [`packages/vm-runner/contract/`](../../packages/vm-runner/contract/), which the tests on both sides round-trip.
 
@@ -48,7 +48,7 @@ platform-init is the guest's init: it sets up the network, mounts the Machine Di
 It then starts the image's entrypoint and supervises it, restarting it after a growing delay when it exits.
 Because the platform does the mounting, any image keeps its agent's home ([vm-storage](vm-storage.md)).
 
-A stop sends the workload SIGTERM, waits a few seconds, then syncs and freezes the disk.
+A stop sends the workload SIGTERM, waits, then syncs and freezes the disk.
 A guest that does not confirm is powered off anyway.
 
 A change to the env, the MITM CA, the image or the egress allowlist restarts the same machine, keeping its disk and port.
@@ -58,7 +58,7 @@ A new memory or disk size waits for the machine's next start.
 ### Images
 
 A machine can reach only its gateway, so it cannot fetch its own image.
-A per-node **image cache service** fetches and unpacks each image once, and every machine of that image boots the same tree read-only ([vm-image-cache](vm-image-cache.md)).
+A per-node **image cache service** fetches and unpacks each image once; every machine of that image boots the same tree read-only ([vm-image-cache](vm-image-cache.md)).
 An image that names nothing to run is refused, and so is one the cache cannot serve.
 
 ### Network
@@ -68,14 +68,15 @@ Its egress allowlist is one address, its paired gateway's ClusterIP.
 smolvm relays every guest DNS query to the gateway's resolver, which answers each public name with the gateway's own address.
 Names no public resolver could answer are refused, so a cluster inside the machine keeps its own Services.
 The gateway then routes the connection by SNI or Host and checks egress before it dials ([credential-gateway](credential-gateway.md)).
-The private, carrier-grade-NAT and link-local ranges are marked local to the guest, so a client that honours the marking reaches them directly.
+The private, carrier-grade-NAT and link-local ranges are marked local, so a client that honours the marking reaches them directly.
 
 The runner publishes each guest's agent port on a port of its pod, and the agent's Service maps onto it.
+A port it cannot bind is retried until it binds, while the machine runs.
 Its NetworkPolicy admits callers only from the api-server, the controller and the metrics collector.
 
 ### The Environment Link
 
-The runner joins one machine to another over vsock, with nothing through the pod network.
+The runner joins machines over vsock, with nothing through the pod network.
 An owning agent opens SSH into its [Environment](environments.md), and a driver into its own [sub-agent](invocations.md).
 The runner connects only in that direction, so nothing in the child reaches back.
 
@@ -104,7 +105,7 @@ A replacement pod serves only once the old process has exited, and a start refus
 
 When a runner's node is lost, its pod keeps the claim, and the replacement waits on the attach.
 The controller does not break that deadlock, because a second VMM on the same disks is unrecoverable.
-An operator fences the node and takes it out of service, and the claim moves to a ready node ([node loss](../notes/vm-runner-node-loss.md)).
+An operator fences the node, then taints it out of service, and the claim moves to a ready node ([node loss](../notes/vm-runner-node-loss.md)).
 
 An Agent is published hibernated only once the runner reports its machine stopped, since a wake trusts the first health answer ([agent-lifecycle](agent-lifecycle.md)).
 A machine the kernel killed for memory, or a seccomp filter killed, restarts with a reason that says so.
@@ -112,12 +113,12 @@ A machine the kernel killed for memory, or a seccomp filter killed, restarts wit
 ## Security
 
 The boundary between agents is per owner, not per agent.
-One owner's machines share their runner, its claim and its credentials, so a guest that escapes its hypervisor reaches that owner's other machines and no other owner's.
+One owner's machines share their runner, its claim and its credentials, so an escaped guest reaches that owner's other machines and no other owner's.
 
 - smolvm confines each VMM with Landlock to its own machine's files, checks its syscalls against an allowlist, and serves the agent root and image tree read-only.
   `virtualization.runner.seccomp` sets that filter to `enforce` (the default), `audit` or `off`.
 - The runner pod runs in a user namespace: uid 0 in the pod is an unprivileged uid on the node.
-- The runner adds one capability, DAC_OVERRIDE, so its VMMs can serve image files that an image keeps from root.
+- The runner adds one capability, DAC_OVERRIDE, so its VMMs can serve image files an image keeps from root.
   It drops every other capability, cannot gain one through exec, and runs under the runtime's default seccomp profile.
   AppArmor stays unconfined, because the runtime's default profile keeps every guest from booting.
 - The runner reaches `/dev/kvm` only as a device-plugin resource, never as a privileged pod, and stays off the ambient mesh.

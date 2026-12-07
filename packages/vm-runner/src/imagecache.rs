@@ -14,7 +14,7 @@ use crate::cache::{
     self, digest_path, entry_digest, pinned_digest, repository, Entry, PARTIAL_PREFIX, PULL_TIMEOUT,
 };
 use crate::fetch::{
-    self, first_lines, host_platform, out_of_capacity, unusable, ANONYMOUS, RESOLVE_TIMEOUT,
+    self, cache_full, first_lines, host_platform, unusable, ANONYMOUS, RESOLVE_TIMEOUT,
 };
 use crate::files;
 use crate::launch::{launch_from_config, read_launch, ImageLaunch, LAUNCH_FILE};
@@ -395,7 +395,7 @@ impl ImageCache {
             && self.unknown_size_cap().is_some_and(|cap| left < cap)
             && fetched.as_ref().is_err_and(|e| e.is::<fetch::OverCap>())
         {
-            fetched = Err(out_of_capacity(format!(
+            fetched = Err(cache_full(format!(
                 "{pinned} has no size the image cache could read, and it unpacks to more than the {left} bytes the node's image cache had left for it, less than the half of its {} bytes budget an image of no known size may take",
                 self.config.budget
             )));
@@ -707,7 +707,7 @@ impl ImageCache {
                     min_free_percent = self.config.min_free_percent,
                     "image cache: refusing to fetch, the filesystem would be left with less than its reserve free"
                 );
-                return Err(out_of_capacity(format!(
+                return Err(cache_full(format!(
                     "the image needs about {need} bytes unpacked, and the filesystem holding the image cache has {room} to spare once it keeps {}% of itself free and counts the {in_flight} bytes other fetches have reserved",
                     self.config.min_free_percent
                 )));
@@ -723,7 +723,7 @@ impl ImageCache {
                     ceiling,
                     "image cache: refusing to fetch, the image would take the cache past its ceiling and every tree left in it is held"
                 );
-                return Err(out_of_capacity(format!(
+                return Err(cache_full(format!(
                     "the image needs about {need} bytes unpacked, and the node's image cache holds {used} bytes that running machines or the preload hold and is fetching {in_flight} more; with this image it would pass its ceiling of {ceiling} bytes, half again its budget of {}, so the image cannot be fetched there now",
                     self.config.budget
                 )));
@@ -1206,7 +1206,7 @@ fn logged(reference: &str) -> String {
 // UNIT_BOUNDARY_DESCRIPTION: a write into the cache that failed. A full disk or an exhausted quota is a capacity problem, reported as the runner being out of room rather than as a boot to retry; anything else says what was being written.
 fn written(e: io::Error, what: &str) -> anyhow::Error {
     if matches!(e.raw_os_error(), Some(libc::ENOSPC | libc::EDQUOT)) {
-        return out_of_capacity(format!(
+        return cache_full(format!(
             "the image cache ran out of disk writing {what}: {e}"
         ));
     }
