@@ -165,21 +165,17 @@ And their next sign-in lands on Home rather than in that chat
 When they rename their own Dammy away and confirm the reset
 Then the platform's Dammy appears, unused, and greets them
 
-## AC-13 — the CurveBender notice shows in the assistant's chat like in any other
+## AC-13 — no CurveBender card stands above the composer
 
 Given an install that provides the shared CurveBender, and an account whose first agent is the assistant, with its welcome closed (AC-1c)
 When the owner opens a new chat on Dammy
 Then the greeting opens that chat, because the assistant has never been used
-And the CurveBender notice stands above the composer, in the *set up* variant, because the assistant starts on the shared CurveBender
-And its *Use a different provider* link opens the model picker
-When they send a message there and open a new chat on Dammy again
-Then that chat opens on the ordinary new-chat page, and still shows the notice
+And no CurveBender card stands above the composer: the welcome's *2 of 3* is where a new person reads that CurveBender is free
+And the model chip under the composer names the CurveBender model the chat runs on
+When they send a message there and open a new chat on Dammy, or a new chat on any other agent
+Then no CurveBender card stands above the composer there either, whether the chat runs on the shared CurveBender or on another provider
 When an account that had agents before Dammy opens a new chat on one of them
-Then the notice is shown there too, and on that account's Dammy's new chat as well
-When either account resets its onboarding, or Dammy is deleted and made again
-Then the notice is unchanged in every new chat, since it no longer looks at the account at all
-When the owner clicks the notice's ✕ and reloads
-Then it stays hidden in every new chat of that browser, on Dammy and on every other agent alike — every step above assumes a notice nobody dismissed
+Then no CurveBender card stands there either
 
 ## AC-14 — the assistant marks the person's first result, and onboarding is done
 

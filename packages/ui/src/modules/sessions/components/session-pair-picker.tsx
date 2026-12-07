@@ -11,7 +11,7 @@ import type {
   SessionChoiceSlots,
   SessionPair,
 } from "api-server-api";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Popover,
@@ -60,8 +60,6 @@ interface CommonProps {
   onConnectProviders: () => void;
   /** UNIT_BOUNDARY_DESCRIPTION: where Manage providers goes; without it, the Agent's settings modal at Providers. The chat passes its own. */
   onManageProviders?: () => void;
-  /** UNIT_BOUNDARY_DESCRIPTION: the row the panel opens on when something other than the chip asked for it, as the CurveBender notice's "Use a different provider" asks for the provider choice. */
-  initialFocus?: "provider";
 }
 
 type Props = CommonProps &
@@ -202,9 +200,7 @@ function withoutSubagentSettings(pair: SessionPair): SessionPair {
  * the agent's Providers page.
  */
 export function SessionPairPicker(props: Props) {
-  const { agentId, open, onOpenChange, onConnectProviders, initialFocus } =
-    props;
-  const providerTrigger = useRef<HTMLButtonElement>(null);
+  const { agentId, open, onOpenChange, onConnectProviders } = props;
   const carried = props.pending ? [] : props.carried;
   const routed = props.pending ? false : (props.routed ?? false);
   const edit = props.pending ? undefined : props.edit;
@@ -685,11 +681,6 @@ export function SessionPairPicker(props: Props) {
               ? "Profile harness and model"
               : "New session harness and model")
           }
-          onOpenAutoFocus={(event) => {
-            if (initialFocus !== "provider" || !providerTrigger.current) return;
-            event.preventDefault();
-            providerTrigger.current.focus();
-          }}
           onInteractOutside={keepOpenWhileDialog}
           tail={false}
           className="flex w-[368px] flex-col px-1 pb-3 text-sm shadow-[0_12px_32px_rgba(0,0,0,0.14)]"
@@ -697,8 +688,6 @@ export function SessionPairPicker(props: Props) {
           <SessionModelPicker
             agentId={agentId}
             carried={carried}
-            providerTriggerRef={providerTrigger}
-            initialFocus={initialFocus}
             harnesses={names}
             pair={pair}
             defaultHarness={defaultHarness}

@@ -640,7 +640,7 @@ describe("the new session panel", () => {
     expect(document.activeElement).toBe(curve);
   });
 
-  /** TEST_SCENARIO: the panel opens on the fields while the profile in use is the only profile there is (QA: every new agent runs on the one profile "Default", so the chip and "Use a different provider" opened a list with one entry, and the provider choice was one hop further). */
+  /** TEST_SCENARIO: the panel opens on the fields while the profile in use is the only profile there is (QA: every new agent runs on the one profile "Default", so the chip opened a list with one entry, and the provider choice was one hop further). */
   it("opens on the fields while one profile is the only one", () => {
     state.chosen = {
       harness: "pi",
@@ -664,19 +664,6 @@ describe("the new session panel", () => {
     profilesState = [profile(), profile({ id: "p2", name: "Second" })];
     const node = mount(picker());
     expect(node.textContent).toContain("Saved profiles");
-  });
-
-  /** TEST_SCENARIO: "Use a different provider" in the CurveBender notice asks which provider to use, so the panel it opens lands on that row rather than on the harness above it. */
-  it("opens on the Provider row when the notice asked for a provider", () => {
-    state.chosen = {
-      harness: "pi",
-      provider: "ibm",
-      model: "ibm/aws/claude-opus-5-5",
-    };
-    mount(picker({ initialFocus: "provider" }));
-    expect(document.activeElement?.getAttribute("aria-label")).toContain(
-      "Provider:",
-    );
   });
 
   /** TEST_SCENARIO: a greyed provider cannot be picked at all: clicking it or pressing Enter or Space on it changes no chat default and saves nothing; an enabled provider is applied exactly once. */

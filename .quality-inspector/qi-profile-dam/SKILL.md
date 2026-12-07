@@ -132,7 +132,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Its ✕, *Esc* and *Let’s go!* close it, a click outside does not, and its two links open new tabs; the greeting, the celebration and the *Connect an LLM provider* prompt wait until it closes, and it does not come back until the next *Onboarding progress* reset.
   A tester who lands in Dammy's chat at a first sign-in or after that reset closes the welcome before checking anything behind it.
   After the greeting, every chat of the assistant has a collapsed *Try something new* row above the message box: opened, it shows three ideas and *Show all*, without the idea the chat started from.
-  Where the install has the shared CurveBender, its notice appears in the assistant's chat exactly as in any other agent's.
+  No chat shows a CurveBender card above the message box, on Dammy or on any other agent: the welcome's CurveBender step is where a new person reads that it is free.
   The assistant marks **the person's first result** itself once it has actually got them one — a schedule set, an artifact made, a knowledge base saved — and that is what finishes their onboarding: the Get started checklist then counts the task for a schedule or an artifact as done, and the record keeps the kind, what it was and when.
   A knowledge base finishes no checklist item, because the checklist has none for one; the result is recorded all the same.
   The Internal features page (`/settings/internal`, which no menu lists) ends with one **Onboarding progress** card — *Restarts your onboarding.

@@ -149,10 +149,6 @@ for (const [path, names] of [
     ["ContinuedFromPrelude", "ContinuedFromUnavailable"],
   ],
   [
-    "../../modules/sessions/components/curve-bender-alert.js",
-    ["CurveBenderAlert"],
-  ],
-  [
     "../../modules/sessions/components/setup-instructions-card.js",
     ["SetupInstructionsCard"],
   ],
@@ -252,9 +248,6 @@ mockModule("../../modules/sessions/hooks/use-chat-artifact-prompt.js", {
 });
 mockModule("../../modules/sessions/hooks/use-chat-form-prompt.js", {
   useChatFormPrompt: () => vi.fn(),
-});
-mockModule("../../modules/sessions/hooks/use-curve-bender.js", {
-  useCurveBender: () => ({ tryIt: vi.fn() }),
 });
 mockModule("../../modules/sessions/hooks/use-delete-undelivered.js", {
   useDeleteUndelivered: () => vi.fn(),
