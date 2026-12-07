@@ -214,8 +214,9 @@ Builds published before these accounts were added have only `qa-owner`; there an
     An *Ask once* rule with a remembered answer, an operation's included, shows under it *Remembered: Allowed by you on <date>* (or *Denied*, or the email of whoever answered) and *Ask again*, which forgets the answer at once, apart from *Save*.
     On an install with Sentry, the agent's **General** settings show a *Sentry* switch; on, the agent's tool rules are filled in from its description, and again when the description changes.
     On an agent with Sentry on, a company rule that covers a tool or an operation shows under it, read-only, with a lock: *Company policy · only testers · “<the policy's sentence>” · can't be changed here*; a rule of the whole agent shows once at the top, under *Every tool of this agent*.
-    On a covered tool or operation, the agent's own control is captioned *Your rule* and its radio group is named *Your rule for <tool>* or *Your rule for <tool> <operation>* (other rows keep *<tool>* and *<tool> <operation>*); it stays editable in every direction.
-    Under the company rule, *In effect: a tester, allowed* (or *and you're asked every time*, *and you're asked the first time*, or *In effect: blocked*) follows the owner's choice.
+    A covered tool or operation that is blocked (its own rule, its *Default* or its tool's rule, the draft's included) shows no company line, no *Your rule* caption and no *In effect* line, and keeps its plain radio group name.
+    On a covered tool or operation that is not blocked, the agent's own control is captioned *Your rule* and its radio group is named *Your rule for <tool>* or *Your rule for <tool> <operation>* (other rows keep *<tool>* and *<tool> <operation>*); it stays editable in every direction.
+    Under the company rule, *In effect: a tester, allowed* (or *and you're asked every time*, or *and you're asked the first time*) follows the owner's choice.
     On an install with Sentry, the **Operator** page shows a *Company security policy* card: the text, *Version N, saved <date> by <email>*, and under it *Rules about who may do what*, each sentence with *Covers <operations>, on <agents>.
     Needs the role <roles>.*; while a newer save is being split it says which version's rules apply.
     The rules have no controls; only the text changes them.

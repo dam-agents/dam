@@ -23,7 +23,7 @@ interface Props {
   companyOf?: (operation: string) => readonly ShownCompanyRule[];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the operations of one tool that does several things through its arguments, under that tool's row in the tool access dialog, such as close, reopen, assign, label, edit and create for `issue_write`. Each has the same mode control as a tool; an operation without its own rule follows its tool's rule, and one with its own rule is an exception with a reset, and, for an Ask once rule, its remembered answer with Ask again. An operation a company rule covers captions its own control "Your rule", named "Your rule for <tool> <operation>", and shows under it the company rule, read-only, and what is in effect, the two taken together. The list also opens at once where a company rule covers an operation. The list opens at once where an operation already has its own rule, so no exception is hidden.
+// UNIT_BOUNDARY_DESCRIPTION: the operations of one tool that does several things through its arguments, under that tool's row in the tool access dialog, such as close, reopen, assign, label, edit and create for `issue_write`. Each has the same mode control as a tool; an operation without its own rule follows its tool's rule, and one with its own rule is an exception with a reset, and, for an Ask once rule, its remembered answer with Ask again. An operation a company rule covers, unless it is blocked anyway, captions its own control "Your rule", named "Your rule for <tool> <operation>", and shows under it the company rule, read-only, and what is in effect, the two taken together. The list also opens at once where a company rule covers an operation. The list opens at once where an operation already has its own rule, so no exception is hidden.
 export function ToolOperationRows({
   tool,
   operations,
@@ -57,7 +57,7 @@ export function ToolOperationRows({
         >
           {operations.map(({ name, rule, exception }) => {
             const company = companyOf(name);
-            const covered = company.length > 0;
+            const covered = company.length > 0 && rule !== "block";
             return (
               <li
                 key={name}
