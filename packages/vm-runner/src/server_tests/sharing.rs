@@ -48,38 +48,59 @@ async fn a_critical_claim_refuses_big_writes_and_still_starts_existing_machines(
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
 }
 
-// TEST_SCENARIO: once the claim is full, no machine starts or restarts either, since even a boot's few writes could fail every guest's; a running machine that asks for nothing new still keeps running, and once room is freed the same start goes through.
+// TEST_SCENARIO: once the claim is full, no machine boots while another is up, since a second boot's writes could drain the reserve every guest's writes depend on: a restart beside another running machine is refused (a start beside one is in the test below). A running machine that asks for nothing new still keeps running, and once room is freed the same restart goes through.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_full_claim_refuses_every_boot_and_leaves_running_machines_alone() {
+async fn a_full_claim_refuses_a_boot_beside_a_running_machine() {
     let (h, claim) = with_claim("storage-full");
-    h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
-    h.server.put("m2", spec(false)).unwrap();
-    assert_eq!(h.settle("m2").await.state, STATE_STOPPED);
+    for id in ["m1", "m2"] {
+        h.server.put(id, spec(true)).unwrap();
+        assert_eq!(h.settle(id).await.state, STATE_RUNNING);
+    }
     let before = h.fake.calls();
 
     *locked(&claim) = filled(95);
-    let started = h.server.put("m2", spec(true)).unwrap();
-    assert_eq!(started.reason, REASON_STORAGE_FULL, "{started:?}");
-    assert!(started.message.contains("can't be started"), "{started:?}");
     let mut changed = spec(true);
     changed.revision = "r2".into();
-    let restarted = h.server.put("m1", changed).unwrap();
+    let restarted = h.server.put("m1", changed.clone()).unwrap();
     assert_eq!(restarted.reason, REASON_STORAGE_FULL, "{restarted:?}");
-    let steady = h.server.put("m1", spec(true)).unwrap();
+    assert!(
+        restarted.message.contains("can't be started"),
+        "{restarted:?}"
+    );
+    let steady = h.server.put("m2", spec(true)).unwrap();
     assert_eq!(
         (steady.state.as_str(), steady.reason.as_str()),
         (STATE_RUNNING, "")
     );
     assert_eq!(h.fake.calls(), before, "nothing reached the runtime");
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(h.settle("m2").await.state, STATE_RUNNING);
 
     *locked(&claim) = filled(50);
+    h.server.put("m1", changed).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_ne!(h.fake.calls(), before, "the restart reached the runtime");
+}
+
+// TEST_SCENARIO: an owner whose agents all sleep on a full claim can still start one, to open it and clear its caches; while that one is on its way up or running, a second start is refused, so two starts at once cannot both find none up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_claim_still_starts_one_machine_when_none_is_up() {
+    let (h, claim) = with_claim("storage-full-one");
+    for id in ["m1", "m2"] {
+        h.server.put(id, spec(false)).unwrap();
+        assert_eq!(h.settle(id).await.state, STATE_STOPPED);
+    }
+    *locked(&h.fake.start_delay) = Duration::from_millis(200);
+
+    *locked(&claim) = filled(95);
     assert_eq!(
-        h.server.put("m2", spec(true)).unwrap().state,
+        h.server.put("m1", spec(true)).unwrap().state,
         STATE_STARTING
     );
-    assert_eq!(h.settle("m2").await.state, STATE_RUNNING);
+    let beside = h.server.put("m2", spec(true)).unwrap();
+    assert_eq!(beside.reason, REASON_STORAGE_FULL, "{beside:?}");
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let after = h.server.put("m2", spec(true)).unwrap();
+    assert_eq!(after.reason, REASON_STORAGE_FULL, "{after:?}");
 }
 
 // TEST_SCENARIO: a guest whose writes fail on a full claim makes its boot fail with nothing typed in the error, so a failed boot on a critical claim is reported as the owner's storage being full, with the console it left, rather than as a boot to retry.

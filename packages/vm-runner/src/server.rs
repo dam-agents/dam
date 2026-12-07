@@ -1164,15 +1164,15 @@ impl Server {
             let action = self.next_action(id, &spec, state, status.ready);
             let converging = self.converging(id);
             let boots = spec.running && (converging || action.is_some_and(|a| a != Action::Stop));
+            let _admitting = boots.then(|| locked(&self.admission));
             if boots || action == Some(Action::Create) {
                 if let Some(full) = self.storage_critical() {
-                    if full.full() || self.writes_much(id, action) {
+                    if self.writes_much(id, action) || (full.full() && self.another_up(id)) {
                         return Ok(self.refuse(id, status, REASON_STORAGE_FULL, full.refusal()));
                     }
                     self.hold_growth(id, &mut spec);
                 }
             }
-            let _admitting = boots.then(|| locked(&self.admission));
             if boots {
                 if let Err((reason, e)) = self.room_for(id, &spec, false) {
                     // UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node is not a refusal the alert is about: it is retried at the machine watch's cadence and ends when the node enacts the resize or the room it granted is freed, where an out-of-capacity refusal is the owner's pool being full until agents stop.
@@ -2175,6 +2175,21 @@ impl Server {
     // UNIT_BOUNDARY_DESCRIPTION: whether bringing a machine to its spec writes much to the claim: a new machine's disk. A start or restart of an existing machine writes only its logs and what its guest does, so a critical claim still lets it through. An image is fetched onto the node's disk, not the claim.
     fn writes_much(&self, id: &str, action: Option<Action>) -> bool {
         read_spec(&self.config.state_dir, id).is_none() || action == Some(Action::Create)
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: whether a machine other than `id` is running or on its way up, which on a full claim refuses the boot of `id`: one machine booting writes little, so an owner whose agents all sleep can still open one to clean it up, while a second could drain the reserve. Asked under the admission lock, which put holds until it records the boot it admits, so two boots cannot both find none up. Every recorded machine is asked, not only those put since this runner started, since a machine left running by the runner before it is up too.
+    fn another_up(&self, id: &str) -> bool {
+        state::machine_ids(&self.config.state_dir)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|other| other != id)
+            .any(|other| {
+                let booting = locked(&self.machines)
+                    .entries
+                    .get(&other)
+                    .is_some_and(|e| e.action.is_some_and(|a| a != Action::Stop));
+                booting || self.known_running(&other)
+            })
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: on a critical claim a machine boots at the disk size it has, since a grow has ext4 fill in new block groups at boot; the larger size waits for a start that finds room, as any size change waits for the next start.
