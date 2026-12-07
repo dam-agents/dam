@@ -108,7 +108,7 @@ The internal features, as the api-server's contract lists them
 (packages/api-server-api/src/modules/features/modes.ts).
 */}}
 {{- define "platform.internalFeatures" -}}
-{{- list "advanced-connections" "processes" "environments" "hermes" "github-enterprise-hosts" "chat-network-approvals" "one-time-tasks" "security-check" | toJson -}}
+{{- list "advanced-connections" "processes" "environments" "hermes" "github-enterprise-hosts" "chat-network-approvals" "one-time-tasks" "security-check" "nav-tree" | toJson -}}
 {{- end -}}
 
 {{/*

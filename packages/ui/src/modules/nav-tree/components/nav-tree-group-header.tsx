@@ -1,0 +1,161 @@
+import { Add } from "@carbon/icons-react";
+import type { ReactNode } from "react";
+
+import { Button } from "@/components/ui/button";
+import { DisclosureChevron } from "@/components/ui/disclosure";
+import { FOCUS_RING } from "@/components/ui/focus-ring";
+import { HOVER_ACTION } from "@/components/ui/hover-action";
+import { Tooltip } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+
+import type { AgentView } from "../../../types.js";
+import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import { OrderDropIndicator } from "../../agents/components/order-drop-indicator.js";
+import { SharedAgentIcon } from "../../agents/components/shared-agent-icon.js";
+import { useOrderDrag } from "../../agents/hooks/use-order-drag.js";
+import { isSharedAgent } from "../../agents/lib/agent-editors.js";
+import type { OrderDrop } from "../../agents/lib/sidebar-order.js";
+
+interface Props {
+  agent: AgentView;
+  folded: boolean;
+  hasRows: boolean;
+  stopped: string | null;
+  orderReady: boolean;
+  stickyHeaderClassName: string;
+  onToggleFold: () => void;
+  onNew: () => void;
+  onMove: (agentId: string, drop: OrderDrop) => void;
+  onStep: (agentId: string, step: -1 | 1) => void;
+  onOpenPeople: () => void;
+  actions: ReactNode;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the header of one Agent's group in the tree. A
+ * click on the name or the arrow folds or unfolds the group, and an Agent with
+ * no rows shows no arrow. The + starts a new session with the Agent, and the ⋮
+ * holds the Agent's own actions. The header sticks to the top while its group
+ * scrolls, and it carries the drag and Alt+Up and Alt+Down of the Agents'
+ * manual order.
+ */
+export function NavTreeGroupHeader({
+  agent,
+  folded,
+  hasRows,
+  stopped,
+  orderReady,
+  stickyHeaderClassName,
+  onToggleFold,
+  onNew,
+  onMove,
+  onStep,
+  onOpenPeople,
+  actions,
+}: Props) {
+  const drag = useOrderDrag({
+    scope: "agents",
+    id: agent.id,
+    ready: orderReady,
+    onMove,
+    onStep,
+  });
+  const foldLabel = `${folded ? "Unfold" : "Fold"} ${agent.name}`;
+  return (
+    <div
+      {...drag.dragProps}
+      data-testid="nav-tree-group-header"
+      data-agent-id={agent.id}
+      className={cn(
+        "group sticky top-0 z-raised flex items-center gap-1.5 py-1.5",
+        stickyHeaderClassName,
+        "pr-2 pl-3",
+      )}
+    >
+      {hasRows ? (
+        <button
+          type="button"
+          onClick={onToggleFold}
+          aria-label={foldLabel}
+          aria-expanded={!folded}
+          data-testid="nav-tree-fold"
+          className={cn(
+            "flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground",
+            FOCUS_RING,
+          )}
+        >
+          <DisclosureChevron open={!folded} size={14} />
+        </button>
+      ) : (
+        <span aria-hidden className="size-5 shrink-0" />
+      )}
+      <AgentAvatar
+        name={agent.name}
+        avatar={agent.avatar}
+        size={24}
+        className="shrink-0"
+      />
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        {hasRows ? (
+          <button
+            type="button"
+            onClick={onToggleFold}
+            aria-expanded={!folded}
+            aria-keyshortcuts={
+              orderReady ? "Alt+ArrowUp Alt+ArrowDown" : undefined
+            }
+            title={agent.name}
+            data-testid="nav-tree-group-name"
+            className={cn(
+              "line-clamp-2 min-w-0 rounded text-left text-sm font-medium break-words text-foreground",
+              FOCUS_RING,
+            )}
+          >
+            {agent.name}
+          </button>
+        ) : (
+          <span
+            title={agent.name}
+            data-testid="nav-tree-group-name"
+            className="line-clamp-2 min-w-0 text-sm font-medium break-words text-foreground"
+          >
+            {agent.name}
+          </span>
+        )}
+        {isSharedAgent(agent) && (
+          <SharedAgentIcon
+            editors={agent.access.editors}
+            onOpen={onOpenPeople}
+          />
+        )}
+      </span>
+      {stopped !== null && (
+        <Tooltip content={stopped}>
+          <span
+            role="img"
+            aria-label={stopped}
+            data-testid="nav-tree-agent-stopped"
+            className="flex size-4 shrink-0 items-center justify-center"
+          >
+            <span className="size-2 rounded-full bg-danger" />
+          </span>
+        </Tooltip>
+      )}
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        onClick={onNew}
+        aria-label={`New session with ${agent.name}`}
+        title="New session"
+        data-testid="nav-tree-new-session"
+        className="shrink-0 text-muted-foreground"
+      >
+        <Add size={16} />
+      </Button>
+      <div className={cn("flex shrink-0 items-center", HOVER_ACTION)}>
+        {actions}
+      </div>
+      <OrderDropIndicator at={drag.indicator} />
+    </div>
+  );
+}

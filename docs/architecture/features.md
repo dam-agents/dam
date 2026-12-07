@@ -30,7 +30,8 @@ The internal features today:
 - GitHub Enterprise hosts ([github-connections](github-connections.md));
 - network approvals in the chat ([security-and-credentials](security-and-credentials.md));
 - one-time tasks in the schedule form ([schedules](schedules.md));
-- the assistant's security check ([assistant](assistant.md#the-security-check)).
+- the assistant's security check ([assistant](assistant.md#the-security-check));
+- the left nav tree, one group of pinned and recent Sessions for each Agent ([home-feed](home-feed.md#the-sidebar)).
 
 ### Life of a feature
 

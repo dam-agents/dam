@@ -3,6 +3,8 @@ import { cn } from "@/lib/utils";
 import { SidebarAgents } from "../../../agents/components/sidebar-agents.js";
 import { SidebarSharedAgents } from "../../../agents/components/sidebar-shared-agents.js";
 import { GettingStartedNavItem } from "../../../getting-started/components/getting-started-nav-item.js";
+import { useNavTreeEnabled } from "../../../nav-tree/api/queries.js";
+import { NavTree } from "../../../nav-tree/components/nav-tree.js";
 import { SidebarSessions } from "../../../sessions/components/sidebar-sessions.js";
 import {
   type SidebarDestination,
@@ -20,6 +22,7 @@ export function SidebarContent({
   inDrawer?: boolean;
 }) {
   const { primary, secondary } = useSidebarDestinations();
+  const navTree = useNavTreeEnabled();
   const item = (destination: SidebarDestination) => (
     <SidebarNavItem
       key={destination.label}
@@ -41,22 +44,34 @@ export function SidebarContent({
         className="relative -mx-2 mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-4"
         data-testid="sidebar-sections"
       >
-        <div data-testid="sidebar-agents-section">
-          <SidebarAgents
-            stickyHeaderClassName={sticky}
-            onNavigate={onNavigate}
-          />
-        </div>
-        <SidebarSharedAgents
-          stickyHeaderClassName={sticky}
-          onNavigate={onNavigate}
-        />
-        <div className="mt-6" data-testid="sidebar-sessions-section">
-          <SidebarSessions
-            stickyHeaderClassName={sticky}
-            onNavigate={onNavigate}
-          />
-        </div>
+        {navTree ? (
+          <>
+            <NavTree stickyHeaderClassName={sticky} onNavigate={onNavigate} />
+            <SidebarSharedAgents
+              stickyHeaderClassName={sticky}
+              onNavigate={onNavigate}
+            />
+          </>
+        ) : (
+          <>
+            <div data-testid="sidebar-agents-section">
+              <SidebarAgents
+                stickyHeaderClassName={sticky}
+                onNavigate={onNavigate}
+              />
+            </div>
+            <SidebarSharedAgents
+              stickyHeaderClassName={sticky}
+              onNavigate={onNavigate}
+            />
+            <div className="mt-6" data-testid="sidebar-sessions-section">
+              <SidebarSessions
+                stickyHeaderClassName={sticky}
+                onNavigate={onNavigate}
+              />
+            </div>
+          </>
+        )}
       </div>
       <div className="mb-2 flex flex-col gap-px">
         <GettingStartedNavItem
