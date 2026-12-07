@@ -1401,52 +1401,30 @@ export async function bootstrap() {
       damKey: damKeyFor(ownerId),
       mcpToolLister: connectionsBoot.mcpToolLister,
     });
-  await periodicJobs
-    .register("oauth-refresh", 60_000, () =>
-      connectionsBoot.refreshLoop.tickOnce(),
-    )
-    .catch((err) => {
-      getLogger().error(
-        `periodic job oauth-refresh registration failed: ${formatError(err)}`,
-      );
-      process.exit(1);
-    });
-  await periodicJobs
-    .register("api-key-revocation-sweep", 60_000, async () => {
-      const swept = await apiKeysModule.sweepRevocations();
-      if (swept > 0)
-        getLogger().info(`api-key revocation sweep: ${swept} key(s) revoked`);
-    })
-    .catch((err) => {
-      getLogger().error(
-        `periodic job api-key-revocation-sweep registration failed: ${formatError(err)}`,
-      );
-      process.exit(1);
-    });
-  await periodicJobs
-    .register("github-child-connection-conversion", 3_600_000, async () => {
+  await periodicJobs.register("oauth-refresh", 60_000, () =>
+    connectionsBoot.refreshLoop.tickOnce(),
+  );
+  await periodicJobs.register("api-key-revocation-sweep", 60_000, async () => {
+    const swept = await apiKeysModule.sweepRevocations();
+    if (swept > 0)
+      getLogger().info(`api-key revocation sweep: ${swept} key(s) revoked`);
+  });
+  await periodicJobs.register(
+    "github-child-connection-conversion",
+    3_600_000,
+    async () => {
       await convertGitHubChildConnections({
         db,
         serviceFor: connectionsServiceFor,
         log: (message) => getLogger().info(message),
       });
-    })
-    .catch((err) => {
-      getLogger().error(
-        `periodic job github-child-connection-conversion registration failed: ${formatError(err)}`,
-      );
-      process.exit(1);
-    });
-  await periodicJobs
-    .register("connection-account-label-backfill", 3_600_000, () =>
-      connectionsBoot.accountLabelBackfill.tickOnce(),
-    )
-    .catch((err) => {
-      getLogger().error(
-        `periodic job connection-account-label-backfill registration failed: ${formatError(err)}`,
-      );
-      process.exit(1);
-    });
+    },
+  );
+  await periodicJobs.register(
+    "connection-account-label-backfill",
+    3_600_000,
+    () => connectionsBoot.accountLabelBackfill.tickOnce(),
+  );
 
   const { service: termsService, isAcceptedPort: isTermsAccepted } =
     composeTermsModule({
@@ -1835,12 +1813,7 @@ export async function bootstrap() {
   const slackBindFlows = createFlowStore<SlackPendingBind>({
     store: createRedisTtlStore(sharedRedis, "bind:slack", OAUTH_FLOW_TTL_MS),
   });
-  const slackOauthCallbackUrl =
-    config.slackOauthCallbackUrl ??
-    `${config.uiBaseUrl}/api/slack/oauth/callback`;
-  const slackInstallCallbackUrl =
-    config.slackInstallCallbackUrl ??
-    `${config.uiBaseUrl}/api/slack/install/callback`;
+  const slackOauthCallbackUrl = `${config.uiBaseUrl}/api/slack/oauth/callback`;
   const telegramOauthCallbackUrl = `${config.uiBaseUrl}/api/telegram/oauth/callback`;
 
   const pendingSlackInstalls = createRedisTtlStore<SlackInstallPending>(
@@ -3344,7 +3317,6 @@ export async function bootstrap() {
     pendingSlackInstalls,
     slackInstalls,
     resolveSlackWorkspace,
-    slackInstallCallbackUrl,
     telegramBindFlows,
     slackBindFlows,
     seedSources,
@@ -3420,7 +3392,6 @@ export async function bootstrap() {
     auth,
     jwksWarmup,
     surfaceAttribution,
-    slackOauthCallbackUrl,
     addresses,
     shareHostGate,
     environmentGate,

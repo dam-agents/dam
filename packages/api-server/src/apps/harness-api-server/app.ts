@@ -328,7 +328,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
   app.use(limitRequestBody(MAX_AGENT_REQUEST_BODY_BYTES));
   mountMcpRoutes(app, {
     channelManager,
-    k8s: k8sClient,
+    namespace: config.namespace,
     readAgent: (id) => deps.agentStateCache.get(id),
     composeSkills,
     schedulesServiceFor: (owner) =>
@@ -381,7 +381,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     ...(deps.webSearchFor ? { webSearchFor: deps.webSearchFor } : {}),
   });
   mountAgentKbRoutes(app, {
-    k8s: k8sClient,
     readAgent: (id) => deps.agentStateCache.get(id),
     kbMcp,
     connections: connectionsRepo,
@@ -395,7 +394,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     ...driverOpsDeps,
   });
   mountRuntimeTrpc(app, {
-    k8s: k8sClient,
     readAgent: (id) => deps.agentStateCache.get(id),
     hello: runtimeHello,
     sessionDirectory,

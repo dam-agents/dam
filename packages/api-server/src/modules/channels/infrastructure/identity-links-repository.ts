@@ -1,8 +1,7 @@
-import type { Db } from "db";
+import type { Db, DbTx } from "db";
 import { identityLinks, eq, and, asc, sql, slackDmBridges } from "db";
 import { securityLog } from "../../../core/security-log.js";
 import { lockSlackDm } from "./slack-dm-bridges-repository.js";
-import type { Tx } from "../../../core/unit-of-work.js";
 
 export type IdentityLinkSource = "oauth" | "email";
 
@@ -60,7 +59,7 @@ export function findExternalUsersByIdentity(db: Db) {
 /** UNIT_BOUNDARY_DESCRIPTION: an owner's links in a stable order, the workspace
  *  one before a legacy link that recorded none, so a destination chosen from
  *  them is the same one on every read. */
-export function findExternalLinksByIdentity(db: Db | Tx) {
+export function findExternalLinksByIdentity(db: Db | DbTx) {
   return async (
     provider: string,
     keycloakSub: string,
@@ -97,7 +96,7 @@ export function findExternalLinksByIdentity(db: Db | Tx) {
  *  nothing more: an existing row belongs to whoever proved it, and moving it
  *  would hand them someone else's account. It answers whether this call was the
  *  one that created the row, so only that call reports the link it made. */
-export function insertEmailIdentityLinkIfAbsent(db: Db | Tx) {
+export function insertEmailIdentityLinkIfAbsent(db: Db | DbTx) {
   return async (
     provider: string,
     externalUserId: string,
@@ -124,7 +123,7 @@ export function insertEmailIdentityLinkIfAbsent(db: Db | Tx) {
 /** UNIT_BOUNDARY_DESCRIPTION: a revoke names the one person whose DM it released
  *  and the workspace that DM is in, so an owner paired in two workspaces, or
  *  paired twice in one, keeps every link the released DM did not use. */
-export function deleteEmailIdentityLink(db: Db | Tx) {
+export function deleteEmailIdentityLink(db: Db | DbTx) {
   return async (
     provider: string,
     externalUserId: string,

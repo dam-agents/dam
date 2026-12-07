@@ -116,7 +116,6 @@ export interface ApiServerDeps {
     | { kind: "unreachable" }
     | { kind: "none" }
   >;
-  slackInstallCallbackUrl: string;
   telegramBindFlows?: TelegramBindFlowStore;
   slackBindFlows: SlackBindFlowStore;
   seedSources: SkillSourceSeed[];
@@ -185,7 +184,6 @@ export interface ApiServerDeps {
   auth: ReturnType<typeof createAuth>;
   jwksWarmup: ReturnType<typeof startJwksWarmup>;
   surfaceAttribution: SurfaceAttribution;
-  slackOauthCallbackUrl: string;
   addresses: AddressSets;
   shareHostGate: MiddlewareHandler;
   environmentGate: EnvironmentGate;

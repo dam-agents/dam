@@ -344,9 +344,6 @@ func (c *Config) validate() error {
 	if _, err := resource.ParseQuantity(c.HarnessTemplateDefaults.StorageSize); err != nil {
 		return fmt.Errorf("controller.agent.harnessTemplateDefaults.storageSize %q is not a valid K8s quantity: %w", c.HarnessTemplateDefaults.StorageSize, err)
 	}
-	if r := c.HarnessTemplateDefaults.Resources; r == nil || r.Limits.Cpu().IsZero() || r.Limits.Memory().IsZero() {
-		return fmt.Errorf("controller.agent.harnessTemplateDefaults.resources.limits must set cpu and memory (the default agent size and the budget fallback for legacy specs)")
-	}
 	return nil
 }
 

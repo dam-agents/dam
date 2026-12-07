@@ -146,6 +146,10 @@ describe("memory ttl store", () => {
     let clock = 0;
     const store = createMemoryTtlStore<string>(1000, () => clock);
     await store.set("k", "v");
+    await store.set("k2", "v2");
+    clock = 1000;
+    expect(await store.peek("k")).toBe("v");
+    expect(await store.consume("k2")).toBe("v2");
     clock = 1001;
     expect(await store.peek("k")).toBe(null);
   });

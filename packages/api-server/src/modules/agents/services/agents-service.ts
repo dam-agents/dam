@@ -92,7 +92,8 @@ import {
 } from "../domain/agent-instructions.js";
 import type { ReadTemplateSpec } from "../../templates/index.js";
 import { ok, err, type Result } from "../../../core/result.js";
-import type { UnitOfWork, Tx } from "../../../core/unit-of-work.js";
+import type { DbTx } from "db";
+import type { UnitOfWork } from "../../../core/unit-of-work.js";
 import { emit, EventType } from "../../../events.js";
 import { securityLog } from "../../../core/security-log.js";
 
@@ -851,18 +852,18 @@ export function createAgentsService(deps: {
   unitOfWork: UnitOfWork;
   channelsTxRepo: {
     upsertChannel: (
-      tx: Tx,
+      tx: DbTx,
       agentId: string,
       channel: ChannelConfig,
     ) => Promise<void>;
-    listByAgent: (tx: Tx, agentId: string) => Promise<ChannelConfig[]>;
+    listByAgent: (tx: DbTx, agentId: string) => Promise<ChannelConfig[]>;
     claimDefaultIfVacant: (
-      tx: Tx,
+      tx: DbTx,
       agentId: string,
       slackChannelId: string,
     ) => Promise<boolean>;
     handDefaultToFirstReachable?: (
-      tx: Tx,
+      tx: DbTx,
       slackChannelId: string,
     ) => Promise<string | null>;
   };
