@@ -937,6 +937,10 @@ func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 				}
 				for _, object := range left.objects {
 					if err := object.remove(); err != nil && !k8serrors.IsNotFound(err) {
+						if k8serrors.IsConflict(err) {
+							slog.Info("runner leftovers: object changed before delete, leaving it to the next sweep", "owner", owner, "kind", object.kind, "name", object.name, "error", err)
+							continue
+						}
 						slog.Warn("runner leftovers: an object was not removed", "owner", owner, "kind", object.kind, "name", object.name, "error", err)
 						r.leftoverEvent(ctx, object, ns, "the owner's VM runner was deleted and this object refuses its delete; an operator removes it when the runner's owner has no Agent left")
 					}
@@ -1209,6 +1213,10 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 		}},
 	} {
 		if err := left.remove(); err != nil && !k8serrors.IsNotFound(err) {
+			if k8serrors.IsConflict(err) {
+				slog.Info("removing a VM runner: object changed before delete, leaving it to the next sweep", "owner", owner, "kind", left.kind, "name", left.name, "error", err)
+				continue
+			}
 			slog.Warn("removing a VM runner left an object behind", "owner", owner, "kind", left.kind, "name", left.name, "error", err)
 			r.leftoverEvent(ctx, left, ns, "the owner's VM runner was deleted, so this object was left behind; the runner sweep removes it once the owner has no Agent left, and a claim it only reports")
 		}
