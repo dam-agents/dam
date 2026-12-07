@@ -12,7 +12,6 @@ import {
   type TrpcClient,
 } from "../shared/trpc/trpc-client.js";
 import { createAuthConfigProbe } from "./infrastructure/auth-config-probe.js";
-import type { AuthStore } from "./infrastructure/auth-store.js";
 import { createProcessAuthEnvReader } from "./infrastructure/auth-env-reader.js";
 import { defaultAuthPath } from "./infrastructure/auth-path.js";
 import { createTomlAuthStore } from "./infrastructure/auth-store.js";
@@ -42,33 +41,15 @@ export interface AuthModule {
   exports: { tokenProvider: TokenProvider };
 }
 
-function createTokenEndpointResolver(
-  authStore: AuthStore,
+export function createTokenEndpointResolver(
   oidcDiscovery: ReturnType<typeof createOidcDiscovery>,
 ): HostMetadataResolver {
   const cache = new Map<string, { tokenEndpoint: string }>();
   return {
-    async resolve(host) {
-      const stored = await authStore.read();
-      if (!stored.ok) {
-        return err({
-          kind: "refresh-failed",
-          host,
-          reason: stored.error.reason,
-        });
-      }
-      const saved = stored.value.get(host);
-      if (saved === undefined) {
-        return err({
-          kind: "refresh-failed",
-          host,
-          reason: `no saved sign-in for ${host}`,
-        });
-      }
-      const key = `${host}\n${saved.issuer}`;
-      const cached = cache.get(key);
+    async resolve(host, issuer) {
+      const cached = cache.get(issuer);
       if (cached) return ok(cached);
-      const oidc = await oidcDiscovery.discover(saved.issuer);
+      const oidc = await oidcDiscovery.discover(issuer);
       if (!oidc.ok) {
         return err({
           kind: "refresh-failed",
@@ -77,7 +58,7 @@ function createTokenEndpointResolver(
         });
       }
       const value = { tokenEndpoint: oidc.value.tokenEndpoint };
-      cache.set(key, value);
+      cache.set(issuer, value);
       return ok(value);
     },
   };
@@ -93,7 +74,7 @@ export function composeAuthModule(opts: AuthModuleOptions): AuthModule {
   const revokeClient = createRevokeClient();
   const browserOpener = createBrowserOpener();
 
-  const hostMetadata = createTokenEndpointResolver(authStore, oidcDiscovery);
+  const hostMetadata = createTokenEndpointResolver(oidcDiscovery);
 
   const tokenProvider = createTokenProvider({
     authStore,
