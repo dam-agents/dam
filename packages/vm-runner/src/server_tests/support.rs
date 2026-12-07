@@ -682,12 +682,13 @@ pub(super) const STALE: &str = r#"{"auths":{"quay.io":{"auth":"c3RhbGU="}}}"#;
 
 pub(super) const PROXY: &str = "http://10.0.0.1:10000";
 
-// UNIT_BOUNDARY_DESCRIPTION: the node image cache service in this test's process, serving the harness's image directory on the socket the runner was told, with the harness's crane. Its holds lapse in `lease`, so a test can see whether the runner renews them. The test waits until the service accepts a connection: the socket file appears a syscall before the listen, and on a loaded machine the serving task waits for a core between the two, long enough for the runner's first connect to be refused.
+// UNIT_BOUNDARY_DESCRIPTION: the node image cache service in this test's process, serving the harness's image directory on the socket the runner was told, with the harness's crane. Its holds lapse in `lease`, so a test can see whether the runner renews them, and `tune` sets what the service's own cache is opened with, such as a fetch ceiling that leaves it full. The test waits until the service accepts a connection: the socket file appears a syscall before the listen, and on a loaded machine the serving task waits for a core between the two, long enough for the runner's first connect to be refused.
 pub(super) async fn node_service(
     h: &Harness,
     lease: Duration,
+    tune: impl FnOnce(&mut CacheConfig),
 ) -> (Arc<ImageCache>, CancellationToken) {
-    let cache = Arc::new(ImageCache::open(CacheConfig {
+    let mut config = CacheConfig {
         dir: h.dir.join("images"),
         budget: 1,
         crane: h.dir.join("crane").to_string_lossy().into_owned(),
@@ -700,7 +701,9 @@ pub(super) async fn node_service(
         hold_grace: Duration::ZERO,
         fetch_ceiling: None,
         min_free_percent: 0,
-    }));
+    };
+    tune(&mut config);
+    let cache = Arc::new(ImageCache::open(config));
     let socket = h.dir.join("images/.cache.sock");
     let stop = CancellationToken::new();
     let served = tokio::spawn({

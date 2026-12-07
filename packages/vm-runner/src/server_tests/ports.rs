@@ -1,7 +1,7 @@
 use super::support::*;
 use super::*;
 
-// TEST_SCENARIO: a runner has a range of ports and no more; a machine past it is refused with a message saying so. A delete arriving while a start is genuinely running waits for it rather than racing it, and removes the machine after.
+// TEST_SCENARIO: a runner has a range of ports and no more; a machine past it is refused under a reason of its own, with a message saying so, since a stopped machine keeps its port and only deleting one frees a port. A delete arriving while a start is genuinely running waits for it rather than racing it, and removes the machine after.
 #[tokio::test(flavor = "multi_thread")]
 async fn ports_are_unique_and_a_delete_waits_for_work_in_flight() {
     let h = Harness::new("ports");
@@ -14,7 +14,7 @@ async fn ports_are_unique_and_a_delete_waits_for_work_in_flight() {
     let full = h.settle("agent-c").await;
     assert_eq!(full.state, STATE_ABSENT);
     assert!(full.message.contains("no free machine port"), "{full:?}");
-    assert_eq!(full.reason, REASON_OUT_OF_CAPACITY);
+    assert_eq!(full.reason, REASON_OUT_OF_PORTS);
 
     let server = h.server.clone();
     tokio::task::spawn_blocking(move || server.delete("agent-a").unwrap())
@@ -23,7 +23,11 @@ async fn ports_are_unique_and_a_delete_waits_for_work_in_flight() {
     assert_eq!(h.settle("agent-a").await.state, STATE_ABSENT);
 
     *locked(&h.fake.start_delay) = Duration::from_millis(300);
-    h.server.put("agent-c", spec(true)).unwrap();
+    let retried = h.server.put("agent-c", spec(true)).unwrap();
+    assert_eq!(
+        retried.state, STATE_CREATING,
+        "the port went free but the put started no attempt: {retried:?}"
+    );
     let deadline = Instant::now() + Duration::from_secs(5);
     while !h.fake.calls().iter().any(|c| c == "start agent-c") {
         assert!(

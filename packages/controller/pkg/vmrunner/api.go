@@ -138,6 +138,10 @@ const (
 const (
 	ReasonNotReady      = "MachineNotReady"
 	ReasonOutOfCapacity = "MachineOutOfCapacity"
+	// UNIT_BOUNDARY_DESCRIPTION: the node's image cache has no room for the machine's image: the node's shortage rather than the owner's memory, so the controller does not hibernate an agent for it, and a machine that is running is left on the tree it holds. An eviction frees the cache's room, from the trees no running machine holds.
+	ReasonImageCacheFull = "MachineImageCacheFull"
+	// UNIT_BOUNDARY_DESCRIPTION: every port in this runner's range is allocated; stopping a machine keeps its port, deleting its record releases it. On a host runner shared by owners another owner's machine can hold the last port, so nothing is hibernated for this: sleeping a machine releases no port.
+	ReasonOutOfPorts = "MachineOutOfPorts"
 	// UNIT_BOUNDARY_DESCRIPTION: a start the runner had room for but the node has not yet granted the runner pod: the controller asks the node for that memory with an in-place resize, so the agent is retried at once and no idle agent is hibernated for it.
 	ReasonAwaitingAllocation = "MachineAwaitingAllocation"
 	ReasonImageUnavailable   = "MachineImageUnavailable"

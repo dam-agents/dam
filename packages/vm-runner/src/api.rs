@@ -267,7 +267,12 @@ impl std::fmt::Display for State {
 }
 
 pub const REASON_NOT_READY: &str = "MachineNotReady";
+// UNIT_BOUNDARY_DESCRIPTION: the owner's runner memory has no room for the machine: the one refusal the controller frees room for, by hibernating that owner's idle agents. Every other shortage of the runner's has a reason of its own, so nothing is put to sleep for a disk or a port.
 pub const REASON_OUT_OF_CAPACITY: &str = "MachineOutOfCapacity";
+// UNIT_BOUNDARY_DESCRIPTION: the node's image cache has no room for the image, by its ceiling or by the disk it keeps free: the node's shortage rather than the owner's, so the controller does not hibernate an agent for it — an eviction frees the trees no running machine holds — and a running machine is left on the tree it has.
+pub const REASON_CACHE_FULL: &str = "MachineImageCacheFull";
+// UNIT_BOUNDARY_DESCRIPTION: every port in this runner's range is allocated; stopping a machine keeps its port, deleting its record releases it. On a host runner shared by owners another owner's machine can hold the last port. It is neither the owner's memory nor a failure of the machine's.
+pub const REASON_OUT_OF_PORTS: &str = "MachineOutOfPorts";
 // UNIT_BOUNDARY_DESCRIPTION: a start the runner had room for but the node has not granted the runner pod yet: the controller is asking the node for that memory through an in-place resize, so nothing is hibernated for it and the start is retried at once rather than at the parked tick.
 pub const REASON_AWAITING_ALLOCATION: &str = "MachineAwaitingAllocation";
 pub const REASON_IMAGE_UNAVAILABLE: &str = "MachineImageUnavailable";
@@ -486,6 +491,8 @@ mod tests {
             serde_json::json!([
                 REASON_NOT_READY,
                 REASON_OUT_OF_CAPACITY,
+                REASON_CACHE_FULL,
+                REASON_OUT_OF_PORTS,
                 REASON_AWAITING_ALLOCATION,
                 REASON_IMAGE_UNAVAILABLE,
                 REASON_CACHE_UNREACHABLE,
