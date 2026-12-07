@@ -4,6 +4,7 @@ import {
   notInArray,
   sql,
   type Db,
+  type DbTx,
   starterKitCatalogEntries,
 } from "db";
 import type {
@@ -29,9 +30,7 @@ export interface ResolvedCatalogRepository {
   replaceCatalog(catalog: string, rows: ResolvedKitRow[]): Promise<void>;
 }
 
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-
-async function upsertRows(tx: Tx, rows: ResolvedKitRow[]): Promise<void> {
+async function upsertRows(tx: DbTx, rows: ResolvedKitRow[]): Promise<void> {
   for (const row of rows) {
     await tx
       .insert(starterKitCatalogEntries)

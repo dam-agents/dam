@@ -2,16 +2,12 @@ import { SHARED_KB_TEMPLATE_ID } from "api-server-api";
 import type { Hono } from "hono";
 
 import { securityLog } from "../../core/security-log.js";
-import type {
-  K8sClient,
-  KubeObject,
-} from "../../modules/agents/infrastructure/k8s.js";
+import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/services/secret-store.js";
 import { resolveAgent } from "./agent-auth.js";
 
 export interface AgentKbDeps {
-  k8s: K8sClient;
   readAgent: (id: string) => Promise<KubeObject | null>;
   kbMcp: { fetch: (req: Request) => Response | Promise<Response> };
   connections: Pick<ConnectionsRepository, "listConnectionsForAgent">;

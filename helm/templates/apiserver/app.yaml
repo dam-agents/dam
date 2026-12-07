@@ -444,8 +444,6 @@ spec:
             # paths the controller and agent runtime use.
             - name: AGENT_HOME
               value: "/home/agent"
-            - name: AGENT_WORK_DIR
-              value: "/home/agent/work"
             - name: AGENT_IDLE_TIMEOUT
               value: {{ .Values.controller.agent.base.vmIdleTimeout | quote }}
             # Same Helm value the controller's AGENT_HARNESS_TEMPLATE_DEFAULTS carries,

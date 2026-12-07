@@ -18,7 +18,6 @@ import {
   MAX_TRPC_BATCH_SIZE,
   MAX_USER_REQUEST_BODY_BYTES,
 } from "../../core/request-body-bounds.js";
-import type { K8sClient } from "../../modules/agents/infrastructure/k8s.js";
 import { LABEL_OWNER } from "../../modules/agents/infrastructure/labels.js";
 
 const servers: Server[] = [];
@@ -155,11 +154,6 @@ describe("request body bounds", () => {
       readAgent: async () => ({
         metadata: { labels: { [LABEL_OWNER]: "owner" } },
       }),
-      k8s: {
-        getCustomObject: async () => ({
-          metadata: { labels: { [LABEL_OWNER]: "owner" } },
-        }),
-      } as unknown as K8sClient,
       hello: {} as never,
       invocationScripts: {} as never,
       spendCalls: {} as never,

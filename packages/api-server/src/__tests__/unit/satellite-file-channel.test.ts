@@ -1219,7 +1219,7 @@ describe("what a session is told about its mounts", () => {
         },
         spec: {},
       }),
-      k8s: { namespace: "platform" },
+      namespace: "platform",
       composeSkills: () => ({}),
       schedulesServiceFor: () => ({}),
       artifactLibraryFor: () => ({}),
