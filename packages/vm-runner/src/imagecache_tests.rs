@@ -884,6 +884,72 @@ fn a_tree_that_lost_its_rootfs_is_weighed_by_what_is_left_of_it() {
     );
 }
 
+// TEST_SCENARIO: a repair weighs the stale tree it is about to replace, and a walk of it that cannot finish reports rather than weighing it at nothing: the replacement has not been installed, so the weight the cache already has for the entry stays, and a failed repair does not leave the tree it kept counted at zero.
+#[test]
+fn a_repair_that_cannot_weigh_the_stale_tree_keeps_its_weight() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("repair-unweighed", PUBLIC_CRANE);
+    let cache = f.cache(|c| c.budget = 64 << 20);
+    let digest = digest_of(&cache, IMAGE);
+    let entry = cache.digest_entry(&digest);
+    fs::remove_dir_all(entry.join(ROOTFS_DIR)).unwrap();
+    weigh(&cache, &digest, 60 << 20);
+    let hidden = entry.join("hidden");
+    fs::create_dir(&hidden).unwrap();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::write(f.dir.path().join("export-fails"), "").unwrap();
+
+    assert!(
+        cache.resolve(IMAGE, &[]).resolved.is_err(),
+        "the repair fetched an image whose export fails"
+    );
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        locked(&cache.memory)
+            .entries
+            .get(&entry)
+            .map(|weighed| weighed.size),
+        Some(60 << 20),
+        "the stale tree was charged at nothing before its replacement was installed"
+    );
+}
+
+// TEST_SCENARIO: a tree the cache cannot weigh is not a tree of no weight, and the cache cannot say what it holds until every tree is weighed: a scan that leaves one out refuses admission instead of charging it at nothing, and it is not recorded as done, so the next admission walks the trees again and weighs one a person has made readable in between.
+#[test]
+fn a_scan_that_cannot_weigh_a_tree_refuses_admission_until_it_can() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("weigh-scan", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let entry = cache.digest_entry(&digest);
+    let hidden = entry.join(ROOTFS_DIR).join("hidden");
+    fs::create_dir_all(&hidden).unwrap();
+    fs::write(hidden.join("file"), b"x").unwrap();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let refused = cache.admit(UNPACK_MIN).map(drop).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("weighing the trees"),
+        "a tree the scan could not weigh was not what refused the fetch: {refused:#}"
+    );
+    assert!(
+        !locked(&cache.memory).measured,
+        "a scan that left a tree out was recorded as done"
+    );
+    assert!(
+        !locked(&cache.memory).entries.contains_key(&entry),
+        "a tree the scan could not weigh was charged at nothing"
+    );
+
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).unwrap();
+    drop(cache.admit(UNPACK_MIN).expect("every tree weighs now"));
+    let weighed = locked(&cache.memory).entries.get(&entry).cloned();
+    assert!(
+        weighed.as_ref().is_some_and(|weighed| weighed.size > 0),
+        "the tree the walk now finishes was not weighed: {weighed:?}"
+    );
+}
+
 // TEST_SCENARIO: a caller that proves its access through another repository joins that repository to the entry's origins, and the tree that stays is the one already there: the copy this fetch unpacked is dropped, so what the cache charges the entry is the retained tree's weight, not the weight of a copy nothing boots. A repository that answers a digest with a smaller tree than the one it claims must not weigh in a tree it never installed.
 #[test]
 fn an_origin_merge_keeps_the_retained_trees_weight() {
@@ -984,9 +1050,22 @@ fn fetches_under_way_count_against_the_ceiling() {
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: one statvfs snapshot as the kernel hands it over, sized in 4 KiB blocks: what is free and how large the filesystem is, in bytes, and its inodes where a test gives it any. A test seeds one so the cache reads the fields it reads in production rather than a space it was handed.
+fn statvfs_of(free: u64, size: u64, inodes: Option<(u64, u64)>) -> libc::statvfs {
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    stat.f_frsize = 4096;
+    stat.f_blocks = (size / 4096) as _;
+    stat.f_bavail = (free / 4096) as _;
+    if let Some((available, total)) = inodes {
+        stat.f_favail = available as _;
+        stat.f_files = total as _;
+    }
+    stat
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: puts an entry of `bytes` under `digest` into what the cache has weighed, with no tree behind it, so a test sets what the cache holds without unpacking that much.
 fn weigh(cache: &ImageCache, digest: &str, bytes: u64) {
-    cache.measure();
+    cache.measure().expect("every tree weighs");
     let path = cache.digest_entry(digest);
     locked(&cache.memory).entries.insert(
         path.clone(),
@@ -1017,41 +1096,39 @@ fn the_ceiling_counts_the_fetch_it_admits() {
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
-// TEST_SCENARIO: the kubelet evicts pods once the node's filesystem has less free than its hard-eviction threshold, and evicting them frees nothing the cache wrote, so a fetch has to leave the cache's reserve free and not merely fit in what is free. A fetch that fits in the free space but would end inside the reserve is refused as a capacity problem; with no reserve the same fetch is admitted. The reserve is set a point of the disk past what the fetch would leave, so other writes during the test do not move the answer.
+// TEST_SCENARIO: the kubelet evicts pods once the node's filesystem has less free than its hard-eviction threshold, and evicting them frees nothing the cache wrote, so a fetch has to leave the cache's reserve free and not merely fit in what is free. A fetch that fits in the free space but would end inside the reserve is refused as a capacity problem; with no reserve the same fetch is admitted. The filesystem is a fixed two thirds free with inodes to spare, so only the reserve can refuse the fetch and the host's own disk does not move the answer.
 #[test]
 fn a_fetch_must_leave_the_reserve_free() {
     let f = Fixture::new("reserve", PUBLIC_CRANE);
+    const FREE: u64 = 1 << 40;
+    const SIZE: u64 = FREE * 3 / 2;
+    let space = statvfs_of(FREE, SIZE, Some((1 << 20, 1 << 20)));
+    let need = FREE / 2;
     let open = f.cache(|_| {});
-    let fetch::Space { free, size, .. } = fetch::disk_space(open.dir()).expect("statvfs answers");
-    let need = free / 2;
+    *locked(&open.statvfs) = Some(space);
     drop(open.admit(need).expect("a fetch that fits with no reserve"));
 
-    let percent = (free - need) * 100 / size + 2;
-    assert!(
-        percent < 100,
-        "the test disk is too empty to place a reserve"
-    );
+    let percent = (FREE - need) * 100 / SIZE + 2;
     let cache = f.cache(|c| c.min_free_percent = percent);
+    *locked(&cache.statvfs) = Some(space);
     let refused = cache.admit(need).map(drop).unwrap_err();
     assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
-// TEST_SCENARIO: a node's filesystem runs out of inodes long before it runs out of bytes, and a tree of small files takes one inode for each: a fetch is refused while fewer than the cache's share of the filesystem's inodes are free, as a capacity problem. The share is the same one the bytes get, so it sits above the kubelet's inode threshold, and it is compared without rounding: 205 free of 1024 is above a fifth and is admitted, 204 is not. It evicts nothing of its own, because no tree is weighed in inodes and an inode shortage is not the cache's doing; a filesystem that keeps no inode count, as btrfs reports, is skipped. Both shortages come from one question to the filesystem, which admission asks once.
+// TEST_SCENARIO: a node's filesystem runs out of inodes long before it runs out of bytes, and a tree of small files takes one inode for each: a fetch is refused while fewer than the cache's share of the filesystem's inodes are free, as a capacity problem. The share is the same one the bytes get, so it sits above the kubelet's inode threshold, and it is compared without rounding: 205 free of 1024 is above a fifth and is admitted, 204 is not. It evicts nothing of its own, because no tree is weighed in inodes and an inode shortage is not the cache's doing, and it is read before the first eviction, so a cache over its budget deletes nothing for a fetch it then refuses. Both shortages come from one question to the filesystem, which admission asks once. The test hands the cache raw snapshots, which it reads for bytes and inodes the way it reads the kernel's, and a filesystem that keeps no inode count, as btrfs reports 0 of both, is skipped.
 #[test]
 fn a_fetch_short_of_inodes_is_refused_and_evicts_nothing_for_it() {
     let f = Fixture::new("inodes", PUBLIC_CRANE);
-    let cache = f.cache(|c| c.min_free_percent = 20);
+    let cache = f.cache(|c| {
+        c.budget = 1 << 20;
+        c.min_free_percent = 20;
+    });
     let phantom = format!("sha256:{}", "a".repeat(64));
     fs::create_dir_all(cache.digest_entry(&phantom).join(ROOTFS_DIR)).unwrap();
-    weigh(&cache, &phantom, 1 << 20);
-    let short = fetch::Space {
-        free: 1 << 40,
-        size: 1 << 40,
-        inodes: Some((204, 1024)),
-    };
-    *locked(&cache.statvfs) = Some(short);
+    weigh(&cache, &phantom, 2 << 20);
 
+    *locked(&cache.statvfs) = Some(statvfs_of(1 << 40, 1 << 40, Some((204, 1024))));
     let deadline = Instant::now() + RESOLVE_DEADLINE;
     let mut trim = Trim::default();
     let refused = cache
@@ -1071,10 +1148,7 @@ fn a_fetch_short_of_inodes_is_refused_and_evicts_nothing_for_it() {
     );
     assert_eq!(locked(&cache.memory).in_flight, 0);
 
-    *locked(&cache.statvfs) = Some(fetch::Space {
-        inodes: Some((205, 1024)),
-        ..short
-    });
+    *locked(&cache.statvfs) = Some(statvfs_of(1 << 40, 1 << 40, Some((205, 1024))));
     let asks = cache.statvfs_calls.load(Ordering::Relaxed);
     drop(
         cache
@@ -1087,10 +1161,7 @@ fn a_fetch_short_of_inodes_is_refused_and_evicts_nothing_for_it() {
         "admission asked the filesystem about its room more than once"
     );
 
-    *locked(&cache.statvfs) = Some(fetch::Space {
-        inodes: None,
-        ..short
-    });
+    *locked(&cache.statvfs) = Some(statvfs_of(1 << 40, 1 << 40, None));
     drop(
         cache
             .admit(UNPACK_MIN)
@@ -1296,7 +1367,7 @@ fn eviction_makes_up_the_whole_shortfall_on_the_disk() {
     weigh(&cache, &format!("sha256:{}", "b".repeat(64)), UNPACK_MIN);
     locked(&cache.memory).in_flight = free + 4 * UNPACK_MIN;
 
-    let trim = cache.make_room(UNPACK_MIN);
+    let trim = cache.make_room(UNPACK_MIN).expect("the disk has room");
     assert_eq!(
         trim.freed.len(),
         2,

@@ -57,7 +57,7 @@ pub fn digest_path(image_dir: &Path, digest: &str) -> PathBuf {
     image_dir.join(digest.replacen(':', "_", 1))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what a tree costs on the disk that holds it: the blocks every inode of it takes, its own directory included, rather than the lengths its files claim. An inode with a second link is counted once, whatever names it, and nothing is followed, so a symlink costs only itself. A tree the walk cannot finish has no weight it can be charged at, and one it half counted would be installed past the ceiling, so it reports what it could not read instead of the part it could.
+// UNIT_BOUNDARY_DESCRIPTION: what a tree costs on the disk that holds it: the blocks every inode of it takes, its own directory included, rather than the lengths its files claim. An inode with a second link is counted once, whatever names it, and nothing is followed, so a symlink costs only itself. A tree the walk cannot finish has no weight it can be charged at, and one it half counted would be charged at less than it takes, so it reports what it could not read instead of the part it could.
 pub fn dir_size(path: &Path) -> std::io::Result<u64> {
     fn walk(
         path: &Path,
@@ -135,27 +135,31 @@ pub struct Entry {
     pub modified: SystemTime,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the cache's entries, oldest write first, which is the order eviction takes them in. Each is measured by walking its tree, and a tree the walk cannot finish is weighed at nothing, as one the walk could never read has always been, rather than refusing every admission on a figure the cache cannot have. Anything not named like a digest entry is not an entry at all, which is how a scratch tree, a staged archive and the service's socket are passed over rather than deleted.
-pub fn entries(dir: &Path) -> Vec<Entry> {
-    let Ok(read) = fs::read_dir(dir) else {
-        return Vec::new();
+// UNIT_BOUNDARY_DESCRIPTION: the cache's entries, oldest write first, which is the order eviction takes them in. Each is measured by walking its tree. Anything not named like a digest entry is not an entry at all, which is how a scratch tree, a staged archive and the service's socket are passed over rather than deleted. A tree the walk cannot finish is an error and not a weight of zero: the cache cannot say what it holds until every one of its trees is weighed, so the caller retries the scan rather than counting a tree at nothing.
+pub fn entries(dir: &Path) -> std::io::Result<Vec<Entry>> {
+    let mut all = Vec::new();
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(all),
+        Err(e) => return Err(e),
     };
-    let mut all: Vec<Entry> = read
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !entry.file_type().ok()?.is_dir() || !is_digest_entry(&name) {
-                return None;
-            }
-            Some(Entry {
-                size: dir_size(&entry.path()).unwrap_or_default(),
-                modified: entry.metadata().ok()?.modified().ok()?,
-                path: entry.path(),
-            })
-        })
-        .collect();
+    for entry in read {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || !is_digest_entry(&name) {
+            continue;
+        }
+        let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+            continue;
+        };
+        all.push(Entry {
+            size: dir_size(&entry.path())?,
+            modified,
+            path: entry.path(),
+        });
+    }
     all.sort_by_key(|entry| entry.modified);
-    all
+    Ok(all)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: chooses entries oldest-first until the cache would be inside its budget, sparing anything held. It only chooses: the caller deletes, outside any lock a resolve or a hold waits on. A budget of zero or less evicts nothing, because a cache is refused rather than opened without one. Going over budget is the outcome when everything left is held: an image a machine is running is never freed to make room, and the caller reports it rather than taking one.
@@ -239,7 +243,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a walk that cannot read part of a tree has counted only the part it could, and a weight is what an install is admitted on: it reports what it could not read rather than letting the tree be charged at less than it takes. An image may hold a directory a person cannot read.
+    // TEST_SCENARIO: a walk that cannot read part of a tree has counted only the part it could, and a weight is what a finished tree is charged: it reports what it could not read rather than letting the tree be charged at less than it takes. An image may hold a directory a person cannot read.
     #[test]
     fn a_tree_the_walk_cannot_finish_reports_it() {
         use std::os::unix::fs::PermissionsExt;
@@ -270,7 +274,7 @@ mod tests {
         fs::write(&archive, vec![0u8; 4096]).unwrap();
 
         let in_use = [held.clone()].into_iter().collect::<BTreeSet<_>>();
-        let found = entries(dir.path());
+        let found = entries(dir.path()).expect("every tree is weighed");
         assert_eq!(found.len(), 3, "a staged archive is not an entry");
         let chosen = choose(found.clone(), None, (found[0].size * 2) as i64, &in_use);
 
@@ -296,7 +300,13 @@ mod tests {
         let held = entry_of(dir.path(), &entry_name('a'), 4096, Duration::from_secs(300));
         let in_use = [held.clone()].into_iter().collect::<BTreeSet<_>>();
 
-        assert!(choose(entries(dir.path()), None, 1, &in_use).is_empty());
+        assert!(choose(
+            entries(dir.path()).expect("every tree is weighed"),
+            None,
+            1,
+            &in_use
+        )
+        .is_empty());
     }
 
     // TEST_SCENARIO: a scratch tree is invisible to the budget and to eviction, so the one writer removes every one it finds when it opens the cache. It is the only writer, so any scratch tree there belongs to a process that is gone. Finished entries stay.
