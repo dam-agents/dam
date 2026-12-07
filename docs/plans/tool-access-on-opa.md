@@ -135,7 +135,13 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
   A tool with operations expands into them; each rule shows its mode, its origin and, for Ask once, its remembered answer with "Ask again".
   The Operator page shows the company security policy and, read-only, the rules split from it.
   The tool access screen shows, read-only, the company rules that cover the Agent: under the operation or tool a rule covers, or once at the top for a rule that covers the whole Agent.
-  Each shows a lock, the roles it needs ("Company policy: only testers") and the policy's sentence, with no mode control; the owner's own rule for the same operation stays beside it and stays editable.
+  Each shows a lock, the roles it needs ("Company policy · only testers"), the policy's sentence and "can't be changed here", with no mode control; the owner's own rule for the same operation stays beside it, captioned "Your rule", and stays editable.
+  Under it an "In effect" line takes the two together ("In effect: a tester, allowed", "In effect: blocked").
+
+- **An owner can make a covered rule stricter, never looser, and back again.**
+  On a tool or an operation a company rule covers, the owner may set any mode, in any order (Allow, Ask always, Ask once, Allow), and each save is taken, because each is at least as strict as the company rule.
+  The check is against the company rule, not against the rule before, and it needs no lock or refusal: a company rule is a condition on the person's realm roles, not a mode, and the strictest verdict wins across sources, so no owner rule loosens a company rule.
+  The company rule changes only with the policy's text.
 
 - **Sentry's onboarding and the company policy's split** write through an internal api-server endpoint, authenticated with the install's service token, reachable in the cluster only.
 

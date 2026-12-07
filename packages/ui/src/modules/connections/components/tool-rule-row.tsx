@@ -4,6 +4,12 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
+import {
+  CoveredRuleLines,
+  OwnRuleCaption,
+  ownRuleLabel,
+  type ShownCompanyRule,
+} from "../../company-policy/components/company-rule-note.js";
 import { ToolRuleControl } from "../forms/tool-rule-control.js";
 import type { ToolOperation } from "../lib/grant-tool-access.js";
 import { ToolOperationRows } from "./tool-operation-rows.js";
@@ -20,11 +26,11 @@ interface Props {
   onOperationChange?: (operation: string, rule: ToolRule) => void;
   onOperationReset?: (operation: string) => void;
   operationAnswer?: (operation: string) => ReactNode;
-  company?: ReactNode;
-  operationCompany?: (operation: string) => ReactNode;
+  company?: readonly ShownCompanyRule[];
+  operationCompany?: (operation: string) => readonly ShownCompanyRule[];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask always, Ask once or Block control, and under it the remembered answer of its own Ask once rule, when it has one, and the company rules that cover the tool, read-only. A tool with its own rule that the tool list does not name is marked as such and can always be reset, because its rule holds at the gateway even though the list does not show the tool. A tool that does several things through its arguments expands into its operations, each with its own control and its own remembered answer.
+// UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask always, Ask once or Block control, and under it the remembered answer of its own Ask once rule, when it has one, and, where a company rule covers the tool, the owner's control captioned "Your rule" and named "Your rule for <tool>", the company rule under it, read-only, and what is in effect, the two taken together. A tool with its own rule that the tool list does not name is marked as such and can always be reset, because its rule holds at the gateway even though the list does not show the tool. A tool that does several things through its arguments expands into its operations, each with its own control and its own remembered answer.
 export function ToolRuleRow({
   name,
   listed,
@@ -37,9 +43,10 @@ export function ToolRuleRow({
   onOperationChange = () => {},
   onOperationReset = () => {},
   operationAnswer = () => null,
-  company,
-  operationCompany = () => null,
+  company = [],
+  operationCompany = () => [],
 }: Props) {
+  const covered = company.length > 0;
   return (
     <li
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5"
@@ -77,14 +84,25 @@ export function ToolRuleRow({
           </Button>
         )}
       </span>
-      <ToolRuleControl
-        value={rule}
-        onChange={onChange}
-        label={name}
-        quiet={!exception}
-        testId={`tool-rule-${name}-rule`}
-      />
-      {company && <div className="basis-full">{company}</div>}
+      <span className="flex shrink-0 items-center gap-2">
+        {covered && <OwnRuleCaption testId={`tool-rule-${name}`} />}
+        <ToolRuleControl
+          value={rule}
+          onChange={onChange}
+          label={covered ? ownRuleLabel(name) : name}
+          quiet={!exception}
+          testId={`tool-rule-${name}-rule`}
+        />
+      </span>
+      {covered && (
+        <div className="basis-full">
+          <CoveredRuleLines
+            rules={company}
+            rule={rule}
+            testId={`tool-rule-${name}`}
+          />
+        </div>
+      )}
       {answer && <div className="basis-full">{answer}</div>}
       {operations.length > 0 && (
         <ToolOperationRows

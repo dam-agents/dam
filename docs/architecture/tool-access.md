@@ -103,7 +103,11 @@ A write for a version the policy no longer holds is refused as stale, so Sentry 
 The endpoint takes only rules about who may do what: rules about which data may go where are Sentry's own and never reach the database.
 The Operator page lists the rules under the text, read-only.
 The rules are read-only everywhere: no API of the app writes one, and the only way to change them is the policy's text.
-An Agent's tool access dialog shows the company rules that cover it, read-only, beside the Agent's own rules: those of the whole Agent at the top, the others under their tool or operation, each with a lock, who it leaves the call to and the sentence quoted.
+An Agent's tool access dialog shows the company rules that cover it, read-only, beside the Agent's own rules: those of the whole Agent at the top, the others under their tool or operation, each with a lock, who it leaves the call to and the sentence quoted and that it can't be changed there.
+On a tool or an operation a company rule covers, the owner's own control is captioned "Your rule", and under the company rule an "In effect" line takes the two together, such as "In effect: a developer or tester, and you're asked every time", or "In effect: blocked".
+The owner's rule on a covered tool or operation stays the owner's to change: the owner can make it stricter than the company rule, in any direction among the stricter modes, and back, such as Allow, then Ask always, then Ask once, then Allow, and every save is taken.
+The check is against the company rule, not against the rule before: no owner rule loosens a company rule, because a company rule is a condition on the person's realm roles, not a mode, and the strictest verdict wins across sources.
+A company rule changes only with the policy's text.
 
 The company rules decide only Agents with Sentry on, and for them every grant on an MCP host is asked about, an allow-all one included.
 Every person the Agent acts for must hold one of the roles of every company rule that covers the call, and nobody at all holds none.
