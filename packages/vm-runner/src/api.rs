@@ -216,9 +216,6 @@ pub const HELD_RUNTIME: &str = "runtime";
 pub const HELD_REBOOT: &str = "reboot";
 pub const HELD_FAILED: &str = "failed";
 
-// UNIT_BOUNDARY_DESCRIPTION: vm-seed's exit code for a copy that a fresh attempt cannot change — a home past a walk limit, or larger than the machine's disk — so the controller fails the migration at once instead of spending its attempts on it.
-pub const SEED_EXIT_PERMANENT: u8 = 3;
-
 fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
     *n == T::default()
 }
@@ -505,7 +502,6 @@ mod tests {
                 REASON_SECCOMP_KILLED,
             ])
         );
-        assert_eq!(vocabulary["seedExitPermanent"], SEED_EXIT_PERMANENT);
         assert_eq!(
             vocabulary["releaseHolds"],
             serde_json::json!([HELD_UNSTAGED, HELD_RUNTIME, HELD_REBOOT, HELD_FAILED])

@@ -3,9 +3,8 @@
 # run as one pod that holds /dev/kvm (a device-plugin resource, or privileged
 # locally) and hosts vm-backend agents as microVMs. Same image everywhere; only
 # the pod's device grant differs per cluster. The task compiles the runner, the
-# image cache service, the seed uploader (/usr/local/bin/vm-seed, which the
-# controller's migration Job runs from this image) and platform-init from this
-# crate, fetches the smolvm release smolvm.pin names, and copies them in; the
+# image cache service and platform-init from this crate, fetches the smolvm
+# release smolvm.pin names, and copies them in; the
 # runner's crane is the one that release ships.
 
 # tar unpacks image archives, zstd expands each new machine's btrfs disk from
