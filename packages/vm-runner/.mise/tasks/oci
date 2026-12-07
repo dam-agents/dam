@@ -270,14 +270,16 @@ find "$b" \( -type d -exec chmod u+rwx {} + \) -o \( -type f -exec chmod u+r {} 
 # the copies of the tree above; it names no tools. Its base is read before
 # mise is isolated from the repo.
 from="$(mise config get -f "$repo/.mise/config.toml" vars.base_image_debian)"
-# What a runner release is built against and a running pod cannot change: the
-# smolvm release with platform-init as its init, the patched guest kernel and libkrun
-# and the crane it ships, the btrfs disk template a machine's disk is made from,
-# and the base image's libc the runner links. The release and its patches are
-# named in smolvm.pin, smolvm.patch, libkrun.patch and libkrunfw.patch. A loader
-# hands its machines only to a release whose id matches, and the stager keeps
-# one runtime per id, so the id covers the disk template too, which the pins do
-# not.
+# The runtime a release was built against: the smolvm release with platform-init
+# as its init, the patched guest kernel and libkrun and the crane it ships, the
+# btrfs disk template a machine's disk is made from, and the base image the
+# runner links its libc from. .mise/runtime-id digests the inputs the build
+# names for it — the base image reference, smolvm.pin, the three patches and the
+# template recipe — and the stager keeps one staged runtime per id, so a new id
+# costs a node one copy of the whole runtime. The loader copies that runtime
+# into the pod and hands the release off with it, and a machine already running
+# keeps the runtime it booted. A new id neither refuses a hand-off nor rolls a
+# pod: the reboot key below is what a hand-off cannot take in place.
 ./.mise/runtime-id "$from" > "$rel/runtime-id"
 # What the release changes in what a machine booted, which a hand-off cannot
 # take in place: a release declaring another key than the pod's is refused, and

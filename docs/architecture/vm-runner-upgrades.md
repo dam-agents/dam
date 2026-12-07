@@ -1,6 +1,6 @@
 # VM runner upgrades
 
-Last verified: 2026-12-04
+Last verified: 2026-12-06
 
 A change to the [runner](vm-runner.md) reaches owners whose machines are running in one of two ways.
 A **roll** restarts the runner pod, which reboots every machine of that owner.
@@ -62,9 +62,8 @@ A runner is asked about its machines only on its own owner's turn, so a runner t
 
 Most runner changes touch the runner process, not the VMMs it started, so they need no pod restart.
 A **runner release** is the runner, the two guest binaries it copies into every machine's share (platform-init and platform-runc), and the **loader** that supervises it.
-Each release also carries the **runtime** it was built against: smolvm, the guest kernel, libkrun, the image tooling, the disk template and the base image's libc.
-A change to any of them is a new runtime.
-A machine's init is therefore always the release that wrote its share.
+Each release also carries the **runtime** it was built against: smolvm, the guest kernel, libkrun, the image tooling, the disk template and the base image.
+Its id changes with the base image reference, the pins, the patches and the disk-template recipe.
 
 The **stager** is a DaemonSet that copies the release the chart's runner image carries into a node directory, `virtualization.runner.releaseHostPath`.
 It is the only writer there, and keeps the newest few releases in the install's own subdirectory.

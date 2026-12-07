@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Prints the id a runner release's runtime is named by: the digest of every
-# input the image build (tasks/oci) turns into that runtime. Hashes the inputs
-# and not the built bytes: a libkrun rebuilt from the same sources need not be
-# byte-identical, and an id that moved at every build would stage a new runtime
-# on every node.
+# Prints the id a runner release's runtime is named by: the digest of the inputs
+# the image build (tasks/oci) names for it — the base image reference, smolvm.pin
+# and the three patches, and the disk template's recipe. Not the built tree: a
+# libkrun rebuilt from the same sources need not be byte-identical, and an id
+# that moved at every build would stage a new runtime on every node. So the id
+# moves when one of those inputs changes, and not when a rebuild changes the
+# tree, or when the reference it names resolves to another image.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 {

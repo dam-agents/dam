@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-#MISE description="The runtime id names the disk template's recipe as well as the pins"
-#MISE sources=[".mise/runtime-id", ".mise/make-storage-template", "smolvm.pin", "smolvm.patch", "libkrun.patch", "libkrunfw.patch"]
-#MISE outputs=[]
-#MISE cache.enabled=true
 # A node keeps the runtime it already staged under a release's id, so an id that
 # leaves out what the image build puts in the runtime serves the old one there:
 # a handed-off runner's machines boot a previous release's disk template where a
 # fresh pod's boot the new one.
 set -euo pipefail
-pkg="$(cd "$(dirname "$0")/../../.." && pwd)"
-tmp="$(mktemp -d)"
+pkg="$(cd "$(dirname "$0")/.." && pwd)"
+# The check is sandboxed against writes, so its fixture lives in the one
+# directory a sandbox allows: TMPDIR is outside it on macOS.
+tmp="$(mktemp -d /tmp/vm-runner-runtime-id.XXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
 base=example.invalid/base@sha256:0
 # .mise/runtime-id reads its inputs from its own package, so this hands it a
