@@ -131,39 +131,3 @@ async fn assert_allocation_refused_over(harness: &str, unusable: &str) {
         "the allocation wrote down a port it chose without reading every one taken"
     );
 }
-
-// TEST_SCENARIO: a machine's spec is written after its port, so a machine holding both, and then no port file, was published on a port nothing names now. Read as a machine that has none, the allocator hands out the port it still holds, and the second machine there is unreachable. The allocation fails instead, and the machine it belongs to stays published where it was.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_machine_that_lost_its_port_file_fails_allocation() {
-    let h = Harness::new("port-lost");
-    h.server.put("agent-a", spec(true)).unwrap();
-    h.settle("agent-a").await;
-    fs::remove_file(
-        h.dir
-            .join("machines")
-            .join("agent-a")
-            .join(crate::state::PORT_FILE),
-    )
-    .unwrap();
-    let chosen = h
-        .dir
-        .join("machines")
-        .join("agent-b")
-        .join(crate::state::PORT_FILE);
-
-    h.server.put("agent-b", spec(true)).unwrap();
-    let refused = h.settle("agent-b").await;
-    assert_eq!(refused.reason, REASON_BOOT_FAILED, "{refused:?}");
-    assert!(
-        !h.server.forwarder.is_published("agent-b"),
-        "a machine was published on a port another machine still holds"
-    );
-    assert!(
-        !chosen.exists(),
-        "the allocation wrote down a port for a machine whose own port it could not read"
-    );
-    assert!(
-        h.server.forwarder.is_published("agent-a"),
-        "the machine whose port file was lost stopped being published"
-    );
-}
