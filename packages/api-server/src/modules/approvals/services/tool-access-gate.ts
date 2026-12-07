@@ -82,10 +82,13 @@ export type ToolAccessGateOutcome =
 
 export interface ToolAccessGate {
   check(input: ToolAccessGateInput): Promise<ToolAccessGateOutcome>;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the Connection a request names is still one the Agent holds a grant of, read again after an approval released the request it was filed for. */
-  stillHeld(
-    input: Pick<ToolAccessGateInput, "agentId" | "identity" | "connectionId">,
-  ): Promise<boolean>;
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: whether every Connection a released request names is still one the Agent holds a grant of, read again in one read of the Agent's grants after an approval released the request.
+   */
+  stillHeld(input: {
+    agentId: string;
+    connectionIds: readonly string[];
+  }): Promise<boolean>;
 }
 
 const PASS: ToolAccessGateOutcome = { kind: "pass" };
@@ -182,8 +185,10 @@ export function createToolAccessGate(deps: {
   }
 
   return {
-    async stillHeld(input) {
-      return (await limitsOf(input)) !== null;
+    async stillHeld({ agentId, connectionIds }) {
+      if (connectionIds.length === 0) return true;
+      const limits = await deps.connections.forAgent(agentId);
+      return connectionIds.every((id) => limits.granted(id));
     },
     async check(input) {
       const limits = await limitsOf(input);

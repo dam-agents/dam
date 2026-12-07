@@ -71,11 +71,12 @@ export interface WebSearchHoldInput {
 }
 
 export type WebSearchHoldOutcome =
-  | { readonly kind: "allow" }
+  | { readonly kind: "allow"; readonly released: boolean }
   | { readonly kind: "refuse"; readonly reason: WebSearchRefusalReason }
   | { readonly kind: "waiting" };
 
-const ALLOW: WebSearchHoldOutcome = { kind: "allow" };
+const ALLOW: WebSearchHoldOutcome = { kind: "allow", released: false };
+const RELEASED: WebSearchHoldOutcome = { kind: "allow", released: true };
 
 function refuse(reason: WebSearchRefusalReason): WebSearchHoldOutcome {
   return { kind: "refuse", reason };
@@ -121,7 +122,7 @@ export async function holdWebSearch(
       correlationId: usedOnce,
       detail: { basis: "hold", queryKnown },
     });
-    return ALLOW;
+    return RELEASED;
   }
 
   if (input.platform) {
@@ -314,7 +315,7 @@ export async function holdWebSearch(
       ? input.platform
         ? { kind: "waiting" }
         : refuse("used-up")
-      : ALLOW;
+      : RELEASED;
   if (input.platform && settled.reason === "hold-resolved")
     await deps.repo
       .consumeDenyOnce({ agentId: identity.agentId, key })

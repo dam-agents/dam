@@ -42,8 +42,10 @@ function grantOf(
     mode?: ToolMode;
     templateId?: string;
     access?: GrantToolAccess;
+    host?: string;
   } = {},
 ): GrantedConnection {
+  const serverHost = opts.host ?? HOST;
   const connection = {
     id,
     ownerId: "user-1",
@@ -59,11 +61,11 @@ function grantOf(
     contributions: [
       {
         kind: "egress-inject",
-        host: HOST,
+        host: serverHost,
         headerName: "Authorization",
         valueFormat: "Bearer {value}",
       },
-      { kind: "mcp-entry", name: id, url: `https://${HOST}/mcp` },
+      { kind: "mcp-entry", name: id, url: `https://${serverHost}/mcp` },
     ],
     ...(opts.mode
       ? {
@@ -729,6 +731,72 @@ describe("a Connection that needs approval at the gate", () => {
     w.repo.resolve(row.id, "allow_once");
     w.bus.fire(`approval:${row.id}`, "");
     const response = refusalOf(await inflight);
+    expect(response.status).toBe(503);
+    expect(response.body).toContain("does not hold a grant of");
+  });
+
+  // TEST_SCENARIO: the request names one Connection and the tool's rule came from another Agent's grant of a Connection on the same host. The owner revokes only the Connection the rule came from while the call waited. The check that every named Connection is still held has to cover both, so the call is refused.
+  it("does not send an approved call whose holding Connection alone was revoked", async () => {
+    let revoke = () => {};
+    const w = world(
+      [
+        grantOf("conn-a", { mode: "needs-approval" }),
+        grantOf("conn-other", { host: OTHER_HOST }),
+      ],
+      { onRuleMatch: () => revoke() },
+    );
+    revoke = () => {
+      w.granted.splice(
+        0,
+        w.granted.length,
+        w.granted.find((grant) => grant.connection.id === "conn-other")!,
+      );
+    };
+    const inflight = w.send(bodyOf(toolCall("notes_write", 8)), {
+      connectionId: "conn-other",
+    });
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    expect(row.payload).toMatchObject({ connectionId: "conn-a" });
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.status).toBe(503);
+    expect(response.body).toContain("does not hold a grant of");
+  });
+
+  // TEST_SCENARIO: two requests wait on one answer, and the owner revokes one of the Connections they name while they wait. The answer is shared by the requests' shape, not by Connection, so the refused request must leave it to the one that can still use it.
+  it("leaves the shared answer to the waiter whose Connection is still held", async () => {
+    const w = world(
+      [
+        grantOf("conn-a", { mode: "needs-approval" }),
+        grantOf("conn-b", { mode: "needs-approval" }),
+      ],
+      { rule: null },
+    );
+    const refused = w.send(undefined, {
+      connectionId: "conn-a",
+      host: OTHER_HOST,
+      method: "GET",
+    });
+    await flushMicrotasks();
+    const sent = w.send(undefined, {
+      connectionId: "conn-b",
+      host: OTHER_HOST,
+      method: "GET",
+    });
+    await flushMicrotasks();
+    expect(w.repo.rows).toHaveLength(1);
+    w.granted.splice(
+      0,
+      w.granted.length,
+      w.granted.find((grant) => grant.connection.id === "conn-b")!,
+    );
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    expect(await sent).toBe("allow");
+    const response = refusalOf(await refused);
     expect(response.status).toBe(503);
     expect(response.body).toContain("does not hold a grant of");
   });

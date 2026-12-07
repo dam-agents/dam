@@ -9,7 +9,6 @@ import { modelCallBodyOf } from "../../apps/ext-authz/grpc.js";
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
-  noToolAccessLimit,
   noToolCallLabels,
 } from "../helpers/approvals-fakes.js";
 
@@ -65,6 +64,8 @@ interface WorldOptions {
   scheduled?: boolean;
   outlivesClient?: boolean;
   platformSearch?: boolean;
+  namedConnection?: string;
+  revokeOnRuleMatch?: boolean;
   identity?: {
     ownerSub: string;
     agentId: string;
@@ -81,8 +82,21 @@ function world(options: WorldOptions = {}) {
   });
   const controlReads: string[] = [];
   const ruleReads: string[] = [];
+  const held = new Set(
+    options.namedConnection === undefined ? [] : [options.namedConnection],
+  );
+  const ruleMatcher = {
+    match: async () => {
+      if (options.revokeOnRuleMatch) held.clear();
+      return allowEverything.match();
+    },
+  };
   const gate = createExtAuthzGate({
-    toolAccess: noToolAccessLimit,
+    toolAccess: {
+      check: async () => ({ kind: "pass" as const }),
+      stillHeld: async ({ connectionIds }) =>
+        connectionIds.every((id) => held.has(id)),
+    },
     toolCallLabels: noToolCallLabels,
     repo: repo.repo,
     bus: bus.bus,
@@ -92,7 +106,7 @@ function world(options: WorldOptions = {}) {
       resolve: async () =>
         options.identity ?? { ownerSub: "user-1", agentId: "agent-1" },
     },
-    ruleMatcher: allowEverything,
+    ruleMatcher,
     providerScopes: { covers: async () => true },
     holdSeconds: 30,
     spend: { checkCall: async () => ({ verdict: "allow" as const }) },
@@ -133,6 +147,7 @@ function world(options: WorldOptions = {}) {
       method: "POST",
       path,
       body,
+      connectionId: options.namedConnection ?? null,
       modelCall: { sessionId: "session-1" },
       spendCall: {
         callId: "call-1",
@@ -275,6 +290,21 @@ describe("web search control at the gate", () => {
     w.repo.resolve(row.id, "allow");
     w.bus.fire(`approval:${row.id}`, "");
     expect(await inflight).toBe("allow");
+  });
+
+  // TEST_SCENARIO: the search names the Connection that carries the model call, the owner approves it, and the grant is revoked while the egress rules are read. The approval must not send the call: no grant holds that Connection any more.
+  it("does not send an approved search whose Connection was revoked during the rule lookup", async () => {
+    const w = world({ namedConnection: "conn-1", revokeOnRuleMatch: true });
+    const inflight = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const decision = await inflight;
+    expect(decision).toMatchObject({ verdict: "refuse", basis: "tool-access" });
+    expect((decision as { response: { status: number } }).response.status).toBe(
+      503,
+    );
   });
 
   // TEST_SCENARIO: a denied search is answered as a failed search, so the agent keeps working, and the text says the owner denied it.
