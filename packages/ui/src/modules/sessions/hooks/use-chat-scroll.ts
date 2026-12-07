@@ -57,8 +57,12 @@ function restoreAnchor(el: HTMLElement, anchor: ReadingAnchor): void {
  * offset. Anchoring on a message, never on the change of total height, keeps
  * growth below the view, such as a reply still streaming, out of the
  * correction, and the browser's own scroll anchoring stays on, so content that
- * grows above while a page loads cannot move the view either. It knows nothing
- * about sessions or prompts.
+ * grows above while a page loads cannot move the view either. While it follows
+ * the bottom, it puts the view back there after every change of the messages,
+ * before the browser paints: Safari cuts the scroll position when messages
+ * are rebuilt in place, and the conversation is as tall afterwards as before,
+ * so no change of size reports it. It knows nothing about sessions or
+ * prompts.
  */
 export function useChatScroll({
   messages,
@@ -98,7 +102,11 @@ export function useChatScroll({
 
   useLayoutEffect(() => {
     const el = messagesRef.current;
-    if (!el || stickRef.current) return;
+    if (!el) return;
+    if (stickRef.current) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
     if (anchorRef.current) restoreAnchor(el, anchorRef.current);
     anchorRef.current = readAnchor(el);
   }, [messages]);
