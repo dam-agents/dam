@@ -1,18 +1,10 @@
 import type { ClickHouseClient } from "@clickhouse/client";
-import type {
-  CallContext,
-  SessionRuntime,
-  SpendByAgent,
-  SpendByDay,
-  TokenSpendByModel,
-  TokenSpendByProvider,
-} from "api-server-api";
+import type { CallContext } from "api-server-api";
 
 import { clampToDateTime64 } from "../../../core/clickhouse-time-bound.js";
 import type {
   MetricsReader,
   MetricsWindow,
-  SessionSpend,
   TelemetryEvent,
   TraceSpan,
 } from "../services/metrics-service.js";
@@ -138,14 +130,11 @@ const windowParams = (agentIds: readonly string[], w: MetricsWindow) => ({
   ...(w.sessionId === undefined ? {} : { sessionId: w.sessionId }),
 });
 
-const INVOCATION_ID = "ResourceAttributes['platform.invocation.id']";
-
 const IN = (a: string) => `toInt64OrZero(LogAttributes[${a}])`;
 const TOK_IN = IN("'input_tokens'");
 const TOK_CACHE_R = IN("'cache_read_tokens'");
 const TOK_CACHE_C = IN("'cache_creation_tokens'");
 const COST_USD = `${IN("'cost_usd_micros'")} / 1e6`;
-const UNCOUNTED = "countIf(LogAttributes['platform.uncounted'] != '')";
 
 const n = (v: unknown): number => Number(v ?? 0);
 
@@ -175,218 +164,16 @@ export function createClickhouseReader(
   };
 
   return {
-    async tokenSpendByModel(agentIds, window) {
+    async modelsRanBy(agentIds, window) {
       const r = await rows(
-        `SELECT
-           LogAttributes['model'] AS model,
-           count() AS calls,
-           ${UNCOUNTED} AS uncountedCalls,
-           sum(${TOK_IN}) AS inputTokens,
-           sum(${IN("'output_tokens'")}) AS outputTokens,
-           sum(${TOK_CACHE_R}) AS cacheReadTokens,
-           sum(${TOK_CACHE_C}) AS cacheCreationTokens,
-           sum(${COST_USD}) AS costUsd,
-           sum(${IN("'duration_ms'")}) AS durationMs
+        `SELECT LogAttributes['model'] AS model
          FROM otel_logs
          WHERE ${ownedApiRequests(window)}
          GROUP BY model
-         ORDER BY costUsd DESC`,
+         ORDER BY sum(${IN("'output_tokens'")}) DESC, sum(${COST_USD}) DESC`,
         windowParams(agentIds, window),
       );
-      return r.map((x) => ({
-        model: String(x.model ?? ""),
-        calls: n(x.calls),
-        uncountedCalls: n(x.uncountedCalls),
-        inputTokens: n(x.inputTokens),
-        outputTokens: n(x.outputTokens),
-        cacheReadTokens: n(x.cacheReadTokens),
-        cacheCreationTokens: n(x.cacheCreationTokens),
-        costUsd: n(x.costUsd),
-        durationMs: n(x.durationMs),
-      })) satisfies TokenSpendByModel[];
-    },
-
-    async tokenSpendByProvider(agentIds, window) {
-      const r = await rows(
-        `SELECT
-           LogAttributes['platform.provider.alias'] AS provider,
-           LogAttributes['platform.connection.id'] AS connectionId,
-           count() AS calls,
-           ${UNCOUNTED} AS uncountedCalls,
-           sum(${TOK_IN}) AS inputTokens,
-           sum(${IN("'output_tokens'")}) AS outputTokens,
-           sum(${TOK_CACHE_R}) AS cacheReadTokens,
-           sum(${TOK_CACHE_C}) AS cacheCreationTokens,
-           sum(${COST_USD}) AS costUsd
-         FROM otel_logs
-         WHERE ${ownedApiRequests(window)}
-         GROUP BY provider, connectionId
-         ORDER BY costUsd DESC, calls DESC`,
-        windowParams(agentIds, window),
-      );
-      return r.map((x) => ({
-        provider: String(x.provider ?? ""),
-        connectionId: String(x.connectionId ?? ""),
-        connectionName: null,
-        calls: n(x.calls),
-        uncountedCalls: n(x.uncountedCalls),
-        inputTokens: n(x.inputTokens),
-        outputTokens: n(x.outputTokens),
-        cacheReadTokens: n(x.cacheReadTokens),
-        cacheCreationTokens: n(x.cacheCreationTokens),
-        costUsd: n(x.costUsd),
-      })) satisfies TokenSpendByProvider[];
-    },
-
-    async spendByAgent(agentIds, window) {
-      const r = await rows(
-        `SELECT
-           ResourceAttributes['platform.agent.id'] AS agentId,
-           argMaxIf(ResourceAttributes['platform.agent.name'], Timestamp, ${INVOCATION_ID} = '') AS agentName,
-           sum(${COST_USD}) AS costUsd
-         FROM otel_logs
-         WHERE ${ownedApiRequests(window)}
-         GROUP BY agentId
-         ORDER BY costUsd DESC`,
-        windowParams(agentIds, window),
-      );
-      return r.map((x) => ({
-        agentId: String(x.agentId ?? ""),
-        agentName: String(x.agentName ?? ""),
-        costUsd: n(x.costUsd),
-      })) satisfies SpendByAgent[];
-    },
-
-    async spendByDay(agentIds, window, timeZone) {
-      const r = await rows(
-        `SELECT
-           toDate(toTimeZone(Timestamp, {timeZone:String})) AS day,
-           sum(${COST_USD}) AS costUsd
-         FROM otel_logs
-         WHERE ${ownedApiRequests(window)}
-         GROUP BY day
-         ORDER BY day`,
-        { ...windowParams(agentIds, window), timeZone },
-      );
-      return r.map((x) => ({
-        day: String(x.day ?? ""),
-        costUsd: n(x.costUsd),
-      })) satisfies SpendByDay[];
-    },
-
-    async spendBySession(agentIds, window) {
-      const base = ownedApiRequests({ ...window, sessionId: undefined });
-      const r = await rows(
-        `WITH trace_root AS (
-           SELECT TraceId,
-                  argMin(LogAttributes['session.id'], Timestamp) AS rootSid
-           FROM otel_logs
-           WHERE ${base} AND TraceId != '' AND LogAttributes['session.id'] != ''
-           GROUP BY TraceId
-         ),
-         session_root AS (
-           SELECT sid, argMin(rootSid, firstAt) AS rootSid
-           FROM (
-             SELECT LogAttributes['session.id'] AS sid,
-                    TraceId,
-                    min(Timestamp) AS firstAt
-             FROM otel_logs
-             WHERE ${base} AND TraceId != '' AND LogAttributes['session.id'] != ''
-             GROUP BY sid, TraceId
-           ) AS st
-           INNER JOIN trace_root USING (TraceId)
-           GROUP BY sid
-         )
-         SELECT
-           coalesce(nullIf(rootSid, ''), sid) AS sessionId,
-           sum(rowCostUsd) AS costUsd
-         FROM (
-           SELECT
-             LogAttributes['session.id'] AS sid,
-             ${COST_USD} AS rowCostUsd
-           FROM otel_logs
-           WHERE ${ownedApiRequests(window)}
-         ) AS calls_rows
-         LEFT JOIN session_root USING (sid)
-         GROUP BY sessionId`,
-        windowParams(agentIds, window),
-      );
-      return r.map((x) => ({
-        sessionId: String(x.sessionId ?? ""),
-        costUsd: n(x.costUsd),
-      })) satisfies SessionSpend[];
-    },
-
-    async runtimeBySession(agentIds, window) {
-      const base = ownedApiRequests({
-        ...window,
-        sessionId: undefined,
-      });
-      const r = await rows(
-        `WITH trace_root AS (
-           SELECT TraceId,
-                  argMin(LogAttributes['session.id'], Timestamp) AS rootSid
-           FROM otel_logs
-           WHERE ${base} AND TraceId != '' AND LogAttributes['session.id'] != ''
-           GROUP BY TraceId
-         ),
-         session_root AS (
-           SELECT sid, argMin(rootSid, firstAt) AS rootSid
-           FROM (
-             SELECT LogAttributes['session.id'] AS sid,
-                    TraceId,
-                    min(Timestamp) AS firstAt
-             FROM otel_logs
-             WHERE ${base} AND TraceId != '' AND LogAttributes['session.id'] != ''
-             GROUP BY sid, TraceId
-           ) AS st
-           INNER JOIN trace_root USING (TraceId)
-           GROUP BY sid
-         )
-         SELECT
-           coalesce(nullIf(rootSid, ''), sid) AS sessionId,
-           agentId,
-           count() AS calls,
-           sum(durationMs) AS totalDurationMs,
-           sum(rowInputTokens) AS inputTokens,
-           sum(rowOutputTokens) AS outputTokens,
-           sum(rowCacheReadTokens) AS cacheReadTokens,
-           sum(rowCacheCreationTokens) AS cacheCreationTokens,
-           sum(rowCostUsd) AS costUsd,
-           min(ts) AS firstAt,
-           max(ts) AS lastAt
-         FROM (
-           SELECT
-             LogAttributes['session.id'] AS sid,
-             ResourceAttributes['platform.agent.id'] AS agentId,
-             ${IN("'duration_ms'")} AS durationMs,
-             ${TOK_IN} AS rowInputTokens,
-             ${IN("'output_tokens'")} AS rowOutputTokens,
-             ${TOK_CACHE_R} AS rowCacheReadTokens,
-             ${TOK_CACHE_C} AS rowCacheCreationTokens,
-             ${COST_USD} AS rowCostUsd,
-             Timestamp AS ts
-           FROM otel_logs
-           WHERE ${ownedApiRequests(window)} AND LogAttributes['session.id'] != ''
-         ) AS calls_rows
-         LEFT JOIN session_root USING (sid)
-         GROUP BY sessionId, agentId
-         ORDER BY lastAt DESC`,
-        windowParams(agentIds, window),
-      );
-      return r.map((x) => ({
-        sessionId: String(x.sessionId ?? ""),
-        agentId: String(x.agentId ?? ""),
-        calls: n(x.calls),
-        totalDurationMs: n(x.totalDurationMs),
-        inputTokens: n(x.inputTokens),
-        outputTokens: n(x.outputTokens),
-        cacheReadTokens: n(x.cacheReadTokens),
-        cacheCreationTokens: n(x.cacheCreationTokens),
-        costUsd: n(x.costUsd),
-        firstAt: String(x.firstAt ?? ""),
-        lastAt: String(x.lastAt ?? ""),
-      })) satisfies SessionRuntime[];
+      return r.map((x) => String(x.model ?? ""));
     },
 
     async contextPerCall(agentIds, window, limit) {
