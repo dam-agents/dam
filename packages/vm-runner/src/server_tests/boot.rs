@@ -209,6 +209,39 @@ async fn a_stopped_machine_whose_tree_is_gone_resolves_its_image_again() {
     );
 }
 
+// TEST_SCENARIO: only a tree that is not there makes a wake resolve the image again. A tree the runner cannot look up for another reason stops the wake before the tag is resolved and before the machine is updated or started: the tag may have moved to an image of another root generation, and booting that one would clear the machine's kept root although its own tree was never evicted. Once the tree can be looked up again, the wake boots it without resolving the tag.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tree_that_cannot_be_looked_up_stops_the_wake_before_the_tag_is_resolved() {
+    let h = Harness::new("unreadable-tree");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let tree = h.entry("m1");
+    let aside = tree.with_extension("aside");
+    let fetches = h.crane_calls();
+    fs::rename(&tree, &aside).unwrap();
+    fs::write(&tree, b"").unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_ne!(status.state, STATE_RUNNING, "{status:?}");
+    assert_eq!(h.crane_calls(), fetches, "the tag was resolved again");
+    assert_eq!(h.fake.calls(), ["create m1", "start m1", "stop m1"]);
+
+    fs::remove_file(&tree).unwrap();
+    fs::rename(&aside, &tree).unwrap();
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.state, STATE_RUNNING, "{status:?}");
+    assert_eq!(h.crane_calls(), fetches, "the tag was resolved again");
+    assert_eq!(
+        h.fake.last_update().image,
+        None,
+        "the wake moved the machine off its tree"
+    );
+}
+
 // TEST_SCENARIO: a new revision restarts the running machine in place — stop, update, start — keeping its disk. A spec that has not changed does nothing at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_shape_restarts_the_machine_in_place() {
