@@ -8,5 +8,5 @@ Full workflow in [`README.md`](README.md).
 - Never hand-write a table migration: `mise run //packages/db:check:generated` (part of `mise run check`, no database) fails if the snapshot doesn't match `schema.ts`.
 
 Migrations run automatically on api-server startup — no manual migrate step in production.
-`0000_squashed_baseline.sql` (tables) and `0001_usage_views.sql` (views) are a baseline that existing deployments skip, so never change their journal `when`.
+`0000_squashed_baseline.sql` (tables) and `0001_baseline_views_and_triggers.sql` (views, triggers, functions, and seeds) are the `v0.3.5` baseline that existing deployments skip, so never change their journal `when`.
 Commit `_journal.json` alongside the `.sql` file.
