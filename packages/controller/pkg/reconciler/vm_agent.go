@@ -412,7 +412,40 @@ func (r *AgentReconciler) applyHostRunnerEndpoints(ctx context.Context, svc *cor
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how long a runner that cannot be reached, and whose owner has no Agent of any kind, is kept before the sweep removes it anyway. Only an agent's reconcile creates a runner, so such a runner serves nobody; the grace covers a runner that is merely restarting while its owner's Agents are being recreated. A machine that no Agent claims waits the same grace before the sweep collects it, since a List that reads empty comes and goes, and an Agent's workspace has no backup.
-const orphanGrace = 30 * time.Minute
+const (
+	orphanGrace           = 30 * time.Minute
+	orphanAnchorPrefix    = "anchor/"
+	orphanReleasePrefix   = "release/"
+	orphanMachinePrefix   = "machine/"
+	orphanOwnerlessPrefix = "ownerless/"
+)
+
+type graceTracker struct {
+	since sync.Map
+}
+
+func (g *graceTracker) check(key string, now time.Time, grace time.Duration) (elapsed time.Duration, first, expired bool) {
+	v, loaded := g.since.LoadOrStore(key, now)
+	if !loaded {
+		return 0, true, false
+	}
+	elapsed = now.Sub(v.(time.Time))
+	return elapsed, false, elapsed >= grace
+}
+
+func (g *graceTracker) clear(key string) {
+	g.since.Delete(key)
+}
+
+func (g *graceTracker) prune(prefix string, keep func(suffix string) bool) {
+	g.since.Range(func(k, _ any) bool {
+		key, _ := k.(string)
+		if suffix, ok := strings.CutPrefix(key, prefix); ok && !keep(suffix) {
+			g.since.Delete(key)
+		}
+		return true
+	})
+}
 
 func (r *AgentReconciler) ReconcileOrphanMachines(ctx context.Context) {
 	if err := r.assertStoreAbsorbed(ctx); err != nil {
@@ -476,7 +509,7 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 		r.collectUnreachableRunner(ctx, owner, len(agents), err)
 		return
 	}
-	r.ownerless.Delete(owner)
+	r.orphans.clear(orphanOwnerlessPrefix + owner)
 	r.sweepMachines(ctx, owner, ids, agents, runner.client.Delete)
 	if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
 		// UNIT_BOUNDARY_DESCRIPTION: a scale-down that waits for its claim's trim is looked at again through one of the owner's agents, whose reconcile asks again when its machine is stopped, so the pod goes seconds after the trim ends rather than at the next sweep.
@@ -549,29 +582,22 @@ func (r *AgentReconciler) sweepMachines(ctx context.Context, owner string, ids [
 	live := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		live[id] = true
-		key := owner + "/" + id
+		key := orphanMachinePrefix + owner + "/" + id
 		if claimed[id] {
-			r.orphanMachines.Delete(key)
+			r.orphans.clear(key)
 			continue
 		}
-		first, seen := r.orphanMachines.LoadOrStore(key, time.Now())
-		if !seen || time.Since(first.(time.Time)) < orphanGrace {
+		if _, _, expired := r.orphans.check(key, r.clockNow(), orphanGrace); !expired {
 			continue
 		}
 		if err := deleteMachine(ctx, id); err != nil {
 			slog.Warn("orphan machine GC: delete failed", "machine", id, "owner", owner, "error", err)
 			continue
 		}
-		r.orphanMachines.Delete(key)
+		r.orphans.clear(key)
 		slog.Info("orphan machine GC: deleted machine for missing agent", "machine", id, "owner", owner)
 	}
-	r.orphanMachines.Range(func(k, _ any) bool {
-		key, _ := k.(string)
-		if id, ok := strings.CutPrefix(key, owner+"/"); ok && !live[id] {
-			r.orphanMachines.Delete(key)
-		}
-		return true
-	})
+	r.orphans.prune(orphanMachinePrefix+owner+"/", func(id string) bool { return live[id] })
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: which machines the informer cache's Agents say are theirs, read as the second opinion beside a sweep's live List: on a cluster that shares its CRDs the List can read empty for a while, and a machine deleted on it alone costs the owner every disk of their runner. A cache that cannot be read answers nothing at all, which keeps every machine, as the cache does for the runner. With no owner, every Agent in the namespace claims, since the host runner serves them all.
@@ -607,14 +633,14 @@ func machineClaims(agents []unstructured.Unstructured) map[string]bool {
 
 // UNIT_BOUNDARY_DESCRIPTION: a runner the sweep cannot ask what it holds is kept while its owner has any Agent at all. One whose owner has none is kept for the grace, then removed without its claim: nobody could see what the claim holds, and an empty List of Agents can be a CRD event rather than an owner who left, so the claim stays for the owner's next vm Agent to build its runner on.
 func (r *AgentReconciler) collectUnreachableRunner(ctx context.Context, owner string, listed int, cause error) {
+	key := orphanOwnerlessPrefix + owner
 	if listed > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
-		r.ownerless.Delete(owner)
+		r.orphans.clear(key)
 		slog.Warn("orphan machine GC: the owner's VM runner cannot be reached, it is kept", "owner", owner, "error", cause)
 		return
 	}
-	first, _ := r.ownerless.LoadOrStore(owner, time.Now())
-	since := time.Since(first.(time.Time))
-	if since < orphanGrace {
+	since, _, expired := r.orphans.check(key, r.clockNow(), orphanGrace)
+	if !expired {
 		slog.Warn("orphan machine GC: a VM runner that cannot be reached serves no agent; it is removed if that lasts", "owner", owner, "for", since.Round(time.Second), "grace", orphanGrace, "error", cause)
 		return
 	}
@@ -624,7 +650,7 @@ func (r *AgentReconciler) collectUnreachableRunner(ctx context.Context, owner st
 
 // UNIT_BOUNDARY_DESCRIPTION: the owner's Agents as the informer sees them, counted as a second opinion beside a fresh List: either one knowing of an Agent keeps the runner.
 func (r *AgentReconciler) cachedOwnerAgents(ctx context.Context, owner string) int {
-	items, err := r.ownerAgents(ctx, owner)
+	items, err := r.ownerAgents(ctx, owner, false)
 	if err != nil {
 		return 1
 	}
@@ -684,8 +710,8 @@ func (r *AgentReconciler) deleteMachineEverywhere(ctx context.Context, name stri
 	return errors.Join(errs...)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the vm agents of one owner, from the informer cache, for requeueing them when their runner's Deployment changes — its pod becoming ready is what they are waiting for, and nothing about the Agents themselves changes then.
-func (r *AgentReconciler) OwnerAgents(owner string) []unstructured.Unstructured {
+// UNIT_BOUNDARY_DESCRIPTION: the names of one owner's agents from the informer cache, for requeueing them when their runner's Deployment or credential Secret changes.
+func (r *AgentReconciler) OwnerAgentNames(owner string) []string {
 	if r.agentCache == nil || owner == "" {
 		return nil
 	}
@@ -693,20 +719,11 @@ func (r *AgentReconciler) OwnerAgents(owner string) []unstructured.Unstructured 
 	if err != nil {
 		return nil
 	}
-	var agents []unstructured.Unstructured
+	names := make([]string, 0, len(items))
 	for _, obj := range items {
 		if u, ok := obj.(*unstructured.Unstructured); ok {
-			agents = append(agents, *u)
+			names = append(names, u.GetName())
 		}
-	}
-	return agents
-}
-
-func (r *AgentReconciler) OwnerVMAgents(owner string) []string {
-	agents := r.OwnerAgents(owner)
-	names := make([]string, 0, len(agents))
-	for _, u := range agents {
-		names = append(names, u.GetName())
 	}
 	return names
 }
