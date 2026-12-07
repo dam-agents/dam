@@ -15,7 +15,7 @@ import {
   pickOptionId,
 } from "../infrastructure/wrapper-response-frames.js";
 import { securityLog } from "../../../core/security-log.js";
-import { auditPath } from "../domain/audit-path.js";
+import { auditedRulePath } from "../domain/audit-path.js";
 import { emit, EventType } from "../../../events.js";
 
 function emitResolved(row: PendingApprovalRow, verdict: ApprovalVerdict): void {
@@ -219,17 +219,6 @@ function verdictConflict(
     code: "CONFLICT",
     message: `an equivalent rule already exists with verdict '${existing.verdict}' — revoke it under the agent's Network access, then answer again`,
   });
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the rule an audit line records when the owner answers a held network request for good. It names the rule the owner chose, which is the whole path because the rule matches it, but not the query values behind it: a signed link carries its signature there, and the log is read outside the owner's workspace.
-function auditedRulePath(path: string): Record<string, unknown> {
-  const audited = auditPath(path);
-  return {
-    pathPattern: audited.path,
-    ...(audited.queryParameters
-      ? { queryParameters: audited.queryParameters }
-      : {}),
-  };
 }
 
 function auditRuleFields(

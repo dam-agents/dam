@@ -19,3 +19,14 @@ export function auditPath(path: string): {
     ? { path: pathname }
     : { path: pathname, queryParameters: names };
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: the rule fields an audit line records about the path a rule is written, edited or revoked for. It names the rule, which keeps the whole path because it matches it, but narrows the path in the log the same way a decision line does.
+export function auditedRulePath(path: string): Record<string, unknown> {
+  const audited = auditPath(path);
+  return {
+    pathPattern: audited.path,
+    ...(audited.queryParameters
+      ? { queryParameters: audited.queryParameters }
+      : {}),
+  };
+}
