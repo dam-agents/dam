@@ -36,12 +36,12 @@ Feature: API keys
 
     Example: Ada's connections key sees the weather connection
       Given Ada has a connection called "weather" to "api.weather.test"
-      And Ada has an API key called "audit" that may "connections:read"
+      And Ada has an API key called "audit" that may "credentials:read"
       When Ada looks at the connections with the key "audit"
       Then Ada sees the connection "weather" through the key
 
     Example: Ada's connections key cannot look at the agents
-      Given Ada has an API key called "audit" that may "connections:read"
+      Given Ada has an API key called "audit" that may "credentials:read"
       When Ada looks at the agents with the key "audit"
       Then Ada is refused as not allowed
 
