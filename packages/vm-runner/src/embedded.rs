@@ -733,12 +733,24 @@ fn image_identity(image: &str, image_env: Option<&[String]>) -> anyhow::Result<S
     ))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside.
+// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside. A cached tree is staged under its digest, and the image cache publishes a launch record with every tree it stages — that record is what marks the entry complete — so one whose record is gone lost its entry to an eviction under this boot, and it is an error rather than an image named by its path alone, which platform-init reads as another image and clears the kept root. A staged tree keeps the old answer: one an install staged without a record names none.
 fn recorded_image_env(image: Option<&str>) -> anyhow::Result<Option<Vec<String>>> {
-    match image.and_then(packed_layers_dir_for_ref) {
-        Some(rootfs) => image_env_beside(&rootfs),
-        None => Ok(None),
+    let Some(rootfs) = image.and_then(packed_layers_dir_for_ref) else {
+        return Ok(None);
+    };
+    let env = image_env_beside(&rootfs)?;
+    if env.is_none()
+        && rootfs
+            .parent()
+            .and_then(crate::cache::entry_digest)
+            .is_some()
+    {
+        anyhow::bail!(
+            "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so its entry was evicted under this boot; it is not named here",
+            rootfs.display()
+        );
     }
+    Ok(env)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the image env var that names which root generation an image boots, as a key its build changes on a change that breaks what an older image's root kept: a new base distribution release, or a file the image changes that an agent's writes would hide. The default image's key is one segment, such as `default-1`, and an image built on another appends its own, such as `default-1/gepa-1`, so the key names the image's lineage. Images of one key keep each other's root. It replaces PLATFORM_ROOT_COMPAT, whose roots hold the boot's writes to /etc/passwd and the trust store, so no root kept under that one is kept again.
@@ -1351,6 +1363,57 @@ mod tests {
         assert!(!smolvm.image_present("m1").unwrap());
         fs::rename(&aside, &entry).unwrap();
         assert!(smolvm.image_present("m1").unwrap());
+    }
+
+    // TEST_SCENARIO: a tree the image cache stages under a digest always has a launch record beside it, and that record is the entry's own mark of being complete. An eviction that takes the entry between the wake's look and the start leaves a tree the record no longer names: naming it by its path alone is another image to platform-init, so the start fails and the wake is retried, and the share keeps the generation the machine had. Once the record is back, the next start names the same generation, so nothing is cleared.
+    #[test]
+    fn a_start_on_a_cached_tree_whose_record_is_gone_keeps_the_kept_root() {
+        let home = Home::new("evicted-record");
+        let share = home.path.join("share");
+        let entry = home.path.join(format!("images/sha256_{}", "a".repeat(64)));
+        let tree = entry.join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        let launch_file = entry.join(crate::launch::LAUNCH_FILE);
+        let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
+        fs::write(&launch_file, &declared).unwrap();
+        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let named = share.join(crate::share::IMAGE_FILE);
+        let _ = smolvm.start("m1", 1024, 1024);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n"
+        );
+
+        fs::remove_file(&launch_file).unwrap();
+        let gone = smolvm.start("m1", 1024, 1024);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "a start whose cached tree lost its record must not name another image"
+        );
+        let gone = format!("{:#}", gone.unwrap_err());
+        assert!(gone.contains("launch record"), "{gone}");
+
+        fs::write(&launch_file, &declared).unwrap();
+        let _ = smolvm.start("m1", 1024, 1024);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "the tree another request restored names the generation it kept"
+        );
     }
 
     // TEST_SCENARIO: a runner outside the cluster reaches the machine's gateway on its own loopback. Allowing the gateway address would open every loopback port, so the record denies every range and the VMM is told the one port it maps; an update that drops the port drops the mapping too, and the machine is back on its allowlist.

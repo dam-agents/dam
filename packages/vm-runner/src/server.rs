@@ -1863,20 +1863,21 @@ impl Server {
         ))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: the tree one of this runner's machines already boots for this reference — the same reference, or the digest a pinned one names — when its launch record is still beside it.
+    // UNIT_BOUNDARY_DESCRIPTION: the tree one of this runner's machines already boots for this reference — the same reference, or the digest a pinned one names — when its launch record is still beside it. A reference pinned by digest is answered by that digest alone: a machine whose stored spec names the same pin may have stopped mid-update on another digest, and a scan by name would boot that other image for a caller that pinned this one.
     fn held_tree(&self, image: &str) -> Option<Resolved> {
-        let held = pinned_digest(image)
-            .map(str::to_string)
-            .filter(|digest| self.held_digests().contains(digest));
-        let digest = held.or_else(|| {
-            state::machine_ids(&self.config.state_dir)
+        let digest = match pinned_digest(image) {
+            Some(pinned) => {
+                let digest = pinned.to_string();
+                self.held_digests().contains(&digest).then_some(digest)?
+            }
+            None => state::machine_ids(&self.config.state_dir)
                 .ok()?
                 .iter()
                 .filter(|id| {
                     read_spec(&self.config.state_dir, id).is_some_and(|s| s.image == image)
                 })
-                .find_map(|id| self.recorded_digest(id))
-        })?;
+                .find_map(|id| self.recorded_digest(id))?,
+        };
         let launch = read_launch(&cache::digest_path(&self.config.image_dir, &digest))
             .ok()
             .flatten()?;
