@@ -22,7 +22,7 @@ vi.mock("../../store.js", () => ({
       dockDirty: state.dockDirty,
       setDock: state.setDock,
       setDockEdit: vi.fn(),
-      setSidePanelTab: vi.fn(),
+      setApprovalsOpen: vi.fn(),
       setAgentSection: vi.fn(),
       setMobileScreen: vi.fn(),
       confirmDockDiscard: async () => true,

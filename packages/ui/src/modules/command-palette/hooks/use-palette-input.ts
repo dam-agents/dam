@@ -44,7 +44,7 @@ export function usePaletteInput(): PaletteInput {
   const sessionId = useStore((s) => (s.view === "chat" ? s.sessionId : null));
   const settingsTab = useStore((s) => s.settingsTab);
   const theme = useStore((s) => s.theme);
-  const approvalsOpen = useStore((s) => s.sidePanelTab === "approvals");
+  const approvalsOpen = useStore((s) => s.approvalsOpen);
   const dock = useStore((s) => s.dock);
   const restarting = useStore((s) => s.restartingAgents);
   const checklistExpanded = useStore((s) => s.checklistExpanded);

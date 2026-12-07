@@ -2,16 +2,17 @@ import type { StateCreator } from "zustand";
 
 import type { PlatformStore } from "../../../store.js";
 import { rememberedDock } from "../lib/agent-panels.js";
-import { type Dock, dockKey, dockTab } from "../lib/dock.js";
-import type { SidePanelTab } from "../lib/side-panel.js";
+import { type Dock, dockKey } from "../lib/dock.js";
 
 export interface SidePanelSlice {
-  sidePanelTab: SidePanelTab | null;
+  approvalsOpen: boolean;
+  artifactPanelOpen: boolean;
   sidePanelMaximized: string | null;
   dock: Dock | null;
   dockDirty: boolean;
   dockEdit: boolean;
-  setSidePanelTab: (tab: SidePanelTab | null) => void;
+  setApprovalsOpen: (open: boolean) => void;
+  setArtifactPanelOpen: (open: boolean) => void;
   setSidePanelMaximized: (view: string | null) => void;
   setDockDirty: (dirty: boolean) => void;
   setDockEdit: (edit: boolean) => void;
@@ -24,16 +25,25 @@ export const createSidePanelSlice: StateCreator<
   [],
   SidePanelSlice
 > = (set, get) => ({
-  sidePanelTab: null,
+  approvalsOpen: false,
+  artifactPanelOpen: false,
   sidePanelMaximized: null,
   dock: null,
   dockDirty: false,
   dockEdit: false,
-  setSidePanelTab: (tab) =>
+  setApprovalsOpen: (approvalsOpen) =>
+    set((state) =>
+      approvalsOpen
+        ? { approvalsOpen: true, artifactPanelOpen: false }
+        : state.approvalsOpen
+          ? { approvalsOpen: false, sidePanelMaximized: null }
+          : state,
+    ),
+  setArtifactPanelOpen: (artifactPanelOpen) =>
     set(
-      tab === null
-        ? { sidePanelTab: null, sidePanelMaximized: null }
-        : { sidePanelTab: tab },
+      artifactPanelOpen
+        ? { artifactPanelOpen: true, approvalsOpen: false }
+        : { artifactPanelOpen: false, sidePanelMaximized: null },
     ),
   setSidePanelMaximized: (view) => set({ sidePanelMaximized: view }),
   setDockDirty: (dockDirty) => set({ dockDirty }),
@@ -51,7 +61,8 @@ export const createSidePanelSlice: StateCreator<
       const sameDock = dockKey(dock) === dockKey(state.dock);
       return {
         dock,
-        sidePanelTab: dock ? dockTab[dock.kind] : state.sidePanelTab,
+        approvalsOpen: dock ? false : state.approvalsOpen,
+        artifactPanelOpen: dock ? dock.kind === "artifact" : false,
         sidePanelMaximized: sameDock ? state.sidePanelMaximized : null,
         dockDirty: sameDock && dock !== null ? state.dockDirty : false,
         dockEdit:

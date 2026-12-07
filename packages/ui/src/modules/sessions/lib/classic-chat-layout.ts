@@ -1,10 +1,10 @@
-import type { SidePanelTab } from "./side-panel.js";
 import type { SidebarPanel, SidebarPanelId } from "./sidebar-panels.js";
 
 const CHAT_MIN_W = 320;
 export const PANEL_MIN_W = 320;
 
 export interface ClassicColumns {
+  columnsDoNotFit: boolean;
   panelFills: boolean;
   panelMaxW: number | null;
   panelW: number | null;
@@ -13,26 +13,37 @@ export interface ClassicColumns {
 export function classicColumns({
   columnsW,
   leftW,
+  minMainW = CHAT_MIN_W,
+  clampMinWidth = false,
   savedPanelW,
   panelOpen,
   panelMaximized,
 }: {
   columnsW: number | null;
   leftW: number;
+  minMainW?: number;
+  clampMinWidth?: boolean;
   savedPanelW: number | null;
   panelOpen: boolean;
   panelMaximized: boolean;
 }): ClassicColumns {
-  const doNotFit =
-    columnsW !== null && columnsW < leftW + CHAT_MIN_W + PANEL_MIN_W;
-  const panelMaxW = columnsW === null ? null : columnsW - leftW - CHAT_MIN_W;
+  const columnsDoNotFit =
+    columnsW !== null && columnsW < leftW + minMainW + PANEL_MIN_W;
+  const panelMaxW = columnsW === null ? null : columnsW - leftW - minMainW;
+  const wanted =
+    savedPanelW === null
+      ? null
+      : clampMinWidth
+        ? Math.max(savedPanelW, PANEL_MIN_W)
+        : savedPanelW;
   return {
-    panelFills: panelMaximized || (panelOpen && doNotFit),
+    columnsDoNotFit,
+    panelFills: panelMaximized || (panelOpen && columnsDoNotFit),
     panelMaxW,
     panelW:
-      savedPanelW !== null && panelMaxW !== null
-        ? Math.min(savedPanelW, Math.max(PANEL_MIN_W, panelMaxW))
-        : savedPanelW,
+      wanted !== null && panelMaxW !== null
+        ? Math.min(wanted, Math.max(PANEL_MIN_W, panelMaxW))
+        : wanted,
   };
 }
 
@@ -61,19 +72,6 @@ export function headerFlanks({
 }): boolean {
   const margin = (headerW - HEADER_WELL_W) / 2 - HEADER_GAP;
   return startW <= margin + HEADER_START_REACH && endW <= margin;
-}
-
-export type ClassicAppTab = Extract<SidePanelTab, "approvals">;
-
-export function classicAppTab(
-  tab: SidePanelTab | null,
-  hidden: ReadonlySet<SidePanelTab>,
-): ClassicAppTab | null {
-  return tab === "approvals" && !hidden.has(tab) ? tab : null;
-}
-
-export function classicPanel(docked: boolean): "dock" | null {
-  return docked ? "dock" : null;
 }
 
 export type ClassicDockToggle = "reveal" | "close" | "open";
