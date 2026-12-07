@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { getLogger } from "../../core/logger.js";
 import type { Db } from "db";
 import type { OAuthEngine } from "./infrastructure/oauth-engine.js";
 import type { GitHubAppEngine } from "./infrastructure/github-app-engine.js";
@@ -115,6 +116,7 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
       const result = await flow.completeOAuth(state, code);
       return respondSuccess(result.ticket, result.connectionId);
     } catch {
+      getLogger().warn({}, "oauth.callback.park_failed");
       return respondError("The sign-in did not finish.");
     }
   });

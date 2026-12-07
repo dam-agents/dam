@@ -4,6 +4,7 @@ import { createOAuthRoutes } from "../../modules/connections/oauth-routes.js";
 import type { OAuthCallbackDeps } from "../../modules/connections/oauth-routes.js";
 import type { OAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
 import { unused } from "../helpers/connections-service.js";
+import { configureLogger } from "../../core/logger.js";
 
 /**
  * TEST_OVERVIEW: the OAuth callback page of a popup sign-in hands its result
@@ -77,8 +78,10 @@ describe("OAuth popup callback page", () => {
     );
   });
 
-  // TEST_SCENARIO: parking the authorization code fails while the code is stored, and the failure's own text can name what the provider sent. Both channels answer the fixed completion failure instead.
+  // TEST_SCENARIO: parking the authorization code fails while the code is stored, and the failure's own text can name what the provider sent. Both channels answer the fixed completion failure instead, and the log line carries the event and nothing of the failure.
   it("answers a failed completion with its own copy", async () => {
+    const lines: string[] = [];
+    configureLogger({ level: "warn", write: (line) => lines.push(line) });
     const park = (async () => {
       throw new Error("provider-marker in a parked code");
     }) as unknown as OAuthEngine["park"];
@@ -97,6 +100,14 @@ describe("OAuth popup callback page", () => {
     expect(fullPage.headers.get("location")).toContain(
       "message=The+sign-in+did+not+finish.",
     );
+
+    configureLogger({ level: "info" });
+    const logged = lines.filter((line) =>
+      String(JSON.parse(line).msg).startsWith("oauth.callback.park_failed"),
+    );
+    expect(logged).toHaveLength(2);
+    expect(logged.join("")).not.toContain("provider-marker");
+    expect(logged.join("")).not.toContain("s1");
   });
 
   // TEST_SCENARIO: a full-page sign-in has no popup to answer; it still redirects back to the app.
