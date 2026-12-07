@@ -145,6 +145,50 @@ describe("Telegram refuses an Agent's call", () => {
     expect(log).not.toContain(MARKER);
   });
 
+  // TEST_SCENARIO: the Bot API answers with a username that is not a Telegram username, a line break included. Nothing of that answer reaches the line the worker writes about its bot.
+  it("keeps a username that is not one out of the start line", async () => {
+    const h = telegramWorkerHarness();
+    vi.stubGlobal(
+      "fetch",
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(
+          input instanceof Request ? input.url : String(input),
+        );
+        if (url.pathname.endsWith("/getMe"))
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              result: {
+                id: 4242,
+                is_bot: true,
+                first_name: "Krodo",
+                username: "krodo_bot\nALERT: provider-marker",
+              },
+            }),
+            { headers: { "content-type": "application/json" } },
+          );
+        return h.botApi(input, init);
+      },
+    );
+    const written: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      await h.worker.start();
+      stop = () => h.worker.stopAll();
+    } finally {
+      process.stderr.write = write;
+    }
+
+    const log = written.join("");
+    expect(log).toContain("[telegram] platform bot started");
+    expect(log).not.toContain("provider-marker");
+    expect(log).not.toContain("@krodo_bot");
+  });
+
   // TEST_SCENARIO: an error carries a code that is an object's own property name rather than one of the adapter's, such as `constructor`; no such name may reach the answer.
   it("reads only the codes the adapter names", () => {
     expect(telegramRefusal({ code: "constructor" })).toBe("the request failed");

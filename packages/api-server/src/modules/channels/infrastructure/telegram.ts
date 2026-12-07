@@ -225,6 +225,17 @@ interface TelegramBotIdentity {
   readsAllGroupMessages: boolean;
 }
 
+const TELEGRAM_USERNAME = /^[A-Za-z0-9_]{5,32}$/;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the bot's username reaches a log line, an
+ * adapter setting and the name a person reads, so it is taken only in the shape
+ * Telegram mints. Anything else the answer holds is that answer's own text. */
+function telegramUsername(value: unknown): string | null {
+  return typeof value === "string" && TELEGRAM_USERNAME.test(value)
+    ? value
+    : null;
+}
+
 async function fetchTelegramBotIdentity(
   botToken: string,
 ): Promise<TelegramBotIdentity | null> {
@@ -242,7 +253,7 @@ async function fetchTelegramBotIdentity(
     if (!data.ok || !data.result) return null;
     return {
       id: String(data.result.id),
-      username: data.result.username ?? null,
+      username: telegramUsername(data.result.username),
       readsAllGroupMessages: data.result.can_read_all_group_messages ?? false,
     };
   } catch {
@@ -1159,7 +1170,10 @@ export function createTelegramWorker(deps: {
           deps.isChatAdmin ??
           ((chatId: string, userId: string) =>
             isTelegramChatAdmin(botToken, chatId, userId));
-        const sdkLogger = fixedTextLogger("telegram", deps.logLevel);
+        const sdkLogger = fixedTextLogger("telegram", {
+          ...(deps.logLevel ? { level: deps.logLevel } : {}),
+          failed: "telegram.poll.failed",
+        });
         const polling = new TelegramAdapter({
           botToken,
           mode: "polling",
