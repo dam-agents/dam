@@ -11,7 +11,7 @@ const { Given, When, Then } = createBdd(test);
 
 const exited = "dam exited";
 
-/** UNIT_BOUNDARY_DESCRIPTION: a command the mock runs in its machine on every turn with the platform's CLI, as a harness's shell tool does, so the call leaves through the agent's gateway with the agent's own key. Its answer ends with the status the CLI exited with: 0 when the platform did what was asked, 1 when it refused. */
+/** UNIT_BOUNDARY_DESCRIPTION: a command the mock runs in its machine on every turn with the platform's CLI, as a harness's shell tool does, so the call leaves through the agent's gateway with the agent's own key. Its answer ends with the status the CLI exited with: 0 when the platform did what was asked, anything else when it refused, 5 when the refusal reads as not found. */
 const onThePlatform = (command: string) =>
   `dam ${command} 2>&1; echo "${exited} $?"`;
 
@@ -113,14 +113,14 @@ Then(
     ),
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: the agent's command ran and the platform refused it, whichever way: as forbidden, or as not found where the agent holds no role at all. Each Example's next step checks that nothing changed. */
 Then(
   "the platform refuses {string}",
-  async ({ driver, person, world }, agent: string) =>
-    driver.chat.expectAnswer(
-      await person(world.agent(agent).owner),
-      agent,
-      `${exited} 1`,
-    ),
+  async ({ driver, person, world }, agent: string) => {
+    const owner = await person(world.agent(agent).owner);
+    await driver.chat.expectAnswer(owner, agent, exited);
+    await driver.chat.expectAnswerWithout(owner, agent, `${exited} 0`);
+  },
 );
 
 Then(
