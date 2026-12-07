@@ -254,6 +254,7 @@ export async function discoverIssuerFromResourceHost(
   fetchImpl: OutboundFetch = outboundFetch,
 ): Promise<DiscoveredIssuer | null> {
   if (!isCleanHttpUrl(origin)) return null;
+  let credentialError: DiscoveryEndpointCredentialsError | null = null;
   try {
     const res = await fetchImpl(
       `${origin.replace(/\/$/, "")}/.well-known/oauth-protected-resource`,
@@ -267,10 +268,23 @@ export async function discoverIssuerFromResourceHost(
         if (meta) return { issuerUrl: asUrl, ...meta };
       }
     }
-  } catch {}
+  } catch (err) {
+    if (err instanceof DiscoveryEndpointCredentialsError) {
+      credentialError ??= err;
+    }
+  }
 
-  const meta = await discoverIssuerMetadata(origin, fetchImpl);
-  return meta ? { issuerUrl: origin, ...meta } : null;
+  try {
+    const meta = await discoverIssuerMetadata(origin, fetchImpl);
+    if (meta) return { issuerUrl: origin, ...meta };
+  } catch (err) {
+    if (err instanceof DiscoveryEndpointCredentialsError) {
+      credentialError ??= err;
+    }
+  }
+
+  if (credentialError !== null) throw credentialError;
+  return null;
 }
 
 export interface DcrResult {

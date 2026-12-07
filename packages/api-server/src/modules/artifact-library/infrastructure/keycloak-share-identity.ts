@@ -58,21 +58,26 @@ export function createKeycloakShareIdentity(
     },
 
     async redeemCode({ code, codeVerifier }) {
-      const res = await deps.fetch(
-        `${internalRealm}/protocol/openid-connect/token`,
-        {
-          method: "POST",
-          redirect: "error",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            grant_type: "authorization_code",
-            code,
-            redirect_uri: cfg.callbackUrl,
-            client_id: cfg.clientId,
-            code_verifier: codeVerifier,
-          }),
-        },
-      );
+      let res: Response;
+      try {
+        res = await deps.fetch(
+          `${internalRealm}/protocol/openid-connect/token`,
+          {
+            method: "POST",
+            redirect: "error",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: cfg.callbackUrl,
+              client_id: cfg.clientId,
+              code_verifier: codeVerifier,
+            }),
+          },
+        );
+      } catch {
+        return err("token exchange could not reach Keycloak");
+      }
       if (!res.ok) {
         await res.body?.cancel();
         return err(`token exchange failed: ${res.status}`);
