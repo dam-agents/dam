@@ -37,7 +37,7 @@ A connection that carries its upstream's own CA still validates against that CA 
 ### Agents that inject only addressed requests
 
 A gateway injects a Connection's credential only when the request names the Connection, by its token placeholder or by its `/__platform_conn/<connection id>/` path prefix.
-Every other request keeps its own credential, so tools that call the same services with their own credentials or none — Docker containers, nested agents, the browser panel — are left alone.
+Connection injectors add nothing to any other request, so tools that call those services with their own credentials or none — Docker containers, nested agents, the browser panel — are left alone.
 This holds for every Agent, whether it carries the setting below or not.
 
 An Agent may also **require named connections**, which is on for a new Agent and no user-facing setting changes it: the interface shows no switch, though an Agent created before that still carries the value it was given.

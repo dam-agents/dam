@@ -87,7 +87,7 @@ Adding a second Connection never changes the address of the first.
 
 An Agent can **require naming**, and a new Agent does unless its create or kit says otherwise.
 Every gateway adds a Connection credential only to a request that names its Connection, whatever that setting says.
-Other requests go upstream with the credential they already carry.
+Connection injectors leave every other request alone.
 This suits an agent whose tools, containers or browser call those hosts with their own credentials.
 
 Where an Agent holds several Connections of one group, such as one GitHub host, one is the **default account**.
