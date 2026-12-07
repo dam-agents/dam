@@ -24,7 +24,7 @@ export interface TriggerSessionDriver {
     keepSessionModel?: boolean;
     follows?: SessionDefaultKind | null;
     invocationRun?: string;
-  }): Promise<{ sessionId: string; openedOn: string | null }>;
+  }): Promise<{ sessionId: string }>;
   // UNIT_BOUNDARY_DESCRIPTION: cancels the turn the session is running, as the Stop button in a chat does, and answers whether the turn ended within the wait; a session with no turn running has ended already.
   cancel(sessionId: string): Promise<boolean>;
 }
@@ -32,22 +32,10 @@ export interface TriggerSessionDriver {
 const CANCEL_WAIT_MS = 60_000;
 const CANCEL_POLL_MS = 500;
 
-interface OpenedSession {
-  configOptions?: { id?: string; currentValue?: unknown }[];
-  models?: { currentModelId?: string };
-}
-
-function openedModel(res: OpenedSession | null | undefined): string | null {
-  const option = res?.configOptions?.find((o) => o.id === "model");
-  if (typeof option?.currentValue === "string") return option.currentValue;
-  return res?.models?.currentModelId ?? null;
-}
-
 export class SessionModelError extends Error {
   constructor(
     readonly model: string,
     cause: string,
-    readonly sessionId?: string,
   ) {
     super(
       `the harness would not run this session on model "${model}": ${cause}`,
@@ -158,7 +146,6 @@ export function createTriggerSessionDriver(deps: {
 
         const mcp = (mcpServers ?? []) as unknown[];
         let sessionId: string;
-        let openedOn: string | null;
 
         if (resumeSessionId) {
           const intent = follows === undefined ? {} : { follows };
@@ -176,24 +163,19 @@ export function createTriggerSessionDriver(deps: {
                   );
                   return;
                 }
-                throw new SessionModelError(
-                  model,
-                  (err as Error).message,
-                  resumeSessionId,
-                );
+                throw new SessionModelError(model, (err as Error).message);
               });
-          const res = await caller
-            .request<OpenedSession>("session/resume", {
+          await caller
+            .request("session/resume", {
               sessionId: resumeSessionId,
               cwd: ".",
               mcpServers: mcp,
             })
             .catch(asNoSessionModel);
           sessionId = resumeSessionId;
-          openedOn = openedModel(res);
         } else {
           const res = await caller
-            .request<OpenedSession & { sessionId: string }>("session/new", {
+            .request<{ sessionId: string }>("session/new", {
               cwd: ".",
               mcpServers: mcp,
               ...((platformMeta || model) && {
@@ -204,7 +186,6 @@ export function createTriggerSessionDriver(deps: {
             })
             .catch(asNoSessionModel);
           sessionId = res.sessionId;
-          openedOn = openedModel(res);
         }
 
         if (!(await deps.modelReady(sessionId)))
@@ -228,7 +209,7 @@ export function createTriggerSessionDriver(deps: {
           }),
         });
 
-        return { sessionId, openedOn };
+        return { sessionId };
       } finally {
         caller.close();
       }

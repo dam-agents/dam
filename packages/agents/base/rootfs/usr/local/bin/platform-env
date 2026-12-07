@@ -149,27 +149,30 @@ def ensure_key():
         return f.read().strip()
 
 
-def answer(env_id):
-    """Asks the runner for the link; returns None when it is open, else the reason."""
+def open_link(env_id):
+    """Asks the runner for the link; returns (conn, None) when open, else (None, reason)."""
     conn = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     try:
         conn.connect((HOST_CID, LINK_PORT))
     except OSError as e:
+        conn.close()
         fail(f"this machine has no Environment Link ({e}); only a vm agent has one")
-    conn.sendall(env_id.encode() + b"\n")
-    reply = b""
-    while not reply.endswith(b"\n") and len(reply) < 512:
-        chunk = conn.recv(1)
-        if not chunk:
-            break
-        reply += chunk
+    try:
+        conn.sendall(env_id.encode() + b"\n")
+        reply = b""
+        while not reply.endswith(b"\n") and len(reply) < 512:
+            chunk = conn.recv(1)
+            if not chunk:
+                break
+            reply += chunk
+    except OSError:
+        conn.close()
+        raise
+    text = reply.decode(errors="replace").strip()
+    if reply.endswith(b"\n") and text == "ok":
+        return conn, None
     conn.close()
-    reply = reply.decode(errors="replace").strip()
-    return (
-        None
-        if reply == "ok"
-        else (reply or "the runner closed the link").removeprefix("refused ")
-    )
+    return None, (text or "the runner closed the link").removeprefix("refused ")
 
 
 def proxy(host):
@@ -181,10 +184,13 @@ def proxy(host):
         env = find(host)
         env["wake"] = ("wake_environment", {"name": env["name"]})
     # The runner answers ok only when the Environment's link socket answers;
-    # wake a sleeping one and wait for that before the real connection.
+    # wake a sleeping one and wait for that before sending the key and relaying.
     deadline = time.monotonic() + WAKE_TIMEOUT_S
     woken = False
-    while (why := answer(env["id"])) is not None:
+    while True:
+        conn, why = open_link(env["id"])
+        if conn is not None:
+            break
         if not why.endswith("is not running"):
             fail(explain_sub(env["id"], why) if host.startswith("sub-") else why)
         if not woken:
@@ -194,21 +200,15 @@ def proxy(host):
         if time.monotonic() > deadline:
             fail(f"{host} did not come up within {WAKE_TIMEOUT_S}s: {why}")
         time.sleep(RETRY_S)
-    # The link itself is socat: the Environment's name, the runner's answer
-    # line (dropped), the agent's key for the Environment, then SSH both ways.
+    # The runner is already forwarding this socket to the target's link acceptor:
+    # send the agent's key line, then let socat relay SSH both ways on that fd.
     # PLATFORM_LINK marks it, by which the agent-runtime counts the link as busy.
-    first = f"{env['id']}\n"
+    conn.sendall(key.encode() + b"\n")
+    fd = conn.fileno()
+    os.set_inheritable(fd, True)
     os.execvpe(
-        "sh",
-        [
-            "sh",
-            "-c",
-            '{ printf "%s" "$1"; printf "%s\\n" "$2"; exec cat; } | '
-            'socat - "VSOCK-CONNECT:2:6100" | { IFS= read -r _; exec cat; }',
-            "sh",
-            first,
-            key,
-        ],
+        "socat",
+        ["socat", "-", f"FD:{fd},shut-down"],
         {**os.environ, "PLATFORM_LINK": host},
     )
 

@@ -50,36 +50,22 @@ export interface InProcessCaller {
 }
 
 export function createInProcessCaller(
-  attach: (channel: InMemoryChannel) => void,
+  attach: (channel: ClientChannel) => void,
 ): InProcessCaller {
-  const channel = createInMemoryChannel();
   const pending = new Map<number, (frame: JsonRpcResponseFrame) => void>();
   let nextId = 1;
+  let open = true;
+  let onMessageHandler: ((data: string) => void) | null = null;
+  let onCloseHandler: (() => void) | null = null;
 
-  channel.onServerMessage((line) => {
-    let frame: unknown;
-    try {
-      frame = JSON.parse(line);
-    } catch {
-      return;
-    }
-    if (
-      !frame ||
-      typeof frame !== "object" ||
-      !("id" in frame) ||
-      typeof (frame as { id: unknown }).id !== "number" ||
-      !("result" in frame || "error" in frame)
-    ) {
-      return;
-    }
-    const response = frame as JsonRpcResponseFrame;
-    const handler = pending.get(response.id);
-    if (!handler) return;
-    pending.delete(response.id);
-    handler(response);
-  });
+  const sendToServer = (line: string): void => {
+    if (open) onMessageHandler?.(line);
+  };
 
-  channel.onEnd(() => {
+  const close = (): void => {
+    if (!open) return;
+    open = false;
+    onCloseHandler?.();
     for (const [id, handler] of [...pending]) {
       pending.delete(id);
       handler({
@@ -89,9 +75,41 @@ export function createInProcessCaller(
         },
       });
     }
-  });
+  };
 
-  attach(channel);
+  attach({
+    send(line) {
+      if (!open) return;
+      let frame: unknown;
+      try {
+        frame = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (
+        !frame ||
+        typeof frame !== "object" ||
+        !("id" in frame) ||
+        typeof (frame as { id: unknown }).id !== "number" ||
+        !("result" in frame || "error" in frame)
+      ) {
+        return;
+      }
+      const response = frame as JsonRpcResponseFrame;
+      const handler = pending.get(response.id);
+      if (!handler) return;
+      pending.delete(response.id);
+      handler(response);
+    },
+    close,
+    isOpen: () => open,
+    onMessage(handler) {
+      onMessageHandler = handler;
+    },
+    onClose(handler) {
+      onCloseHandler = handler;
+    },
+  });
 
   return {
     request<T>(method: string, params: unknown): Promise<T> {
@@ -110,66 +128,16 @@ export function createInProcessCaller(
           }
           resolve(frame.result as T);
         });
-        channel.sendToServer(
-          JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-        );
+        sendToServer(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
       });
     },
     notify(method: string, params: unknown) {
       const id = nextId++;
-      channel.sendToServer(
-        JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-      );
+      sendToServer(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     },
     signal(method: string, params: unknown) {
-      channel.sendToServer(JSON.stringify({ jsonrpc: "2.0", method, params }));
+      sendToServer(JSON.stringify({ jsonrpc: "2.0", method, params }));
     },
-    close() {
-      channel.close();
-    },
-  };
-}
-
-interface InMemoryChannel extends ClientChannel {
-  sendToServer(line: string): void;
-  onServerMessage(handler: (line: string) => void): void;
-  onEnd(handler: () => void): void;
-}
-
-function createInMemoryChannel(): InMemoryChannel {
-  let open = true;
-  let clientMessageHandler: ((data: string) => void) | null = null;
-  let closeHandler: (() => void) | null = null;
-  let serverMessageHandler: ((line: string) => void) | null = null;
-  let endHandler: (() => void) | null = null;
-
-  return {
-    send(line) {
-      if (open) serverMessageHandler?.(line);
-    },
-    close() {
-      if (!open) return;
-      open = false;
-      closeHandler?.();
-      endHandler?.();
-    },
-    isOpen() {
-      return open;
-    },
-    onMessage(handler) {
-      clientMessageHandler = handler;
-    },
-    onClose(handler) {
-      closeHandler = handler;
-    },
-    sendToServer(line) {
-      if (open) clientMessageHandler?.(line);
-    },
-    onServerMessage(handler) {
-      serverMessageHandler = handler;
-    },
-    onEnd(handler) {
-      endHandler = handler;
-    },
+    close,
   };
 }
