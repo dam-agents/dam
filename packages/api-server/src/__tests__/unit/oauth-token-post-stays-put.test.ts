@@ -112,6 +112,31 @@ describe("a token request", () => {
     expect((failure as Error).message).not.toContain(marker);
   });
 
+  // TEST_SCENARIO: actionable provider-specific diagnostic codes (GitHub redirect_uri_mismatch, incorrect_client_credentials, Keycloak invalid_target) are displayed in the thrown error message.
+  it.each([
+    "redirect_uri_mismatch",
+    "incorrect_client_credentials",
+    "invalid_target",
+  ])(
+    "displays recognized diagnostic code %s in the thrown error",
+    async (code) => {
+      const port = await listen((_req, res) => {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: code }));
+      });
+      const { made, provider } = engineFor(`http://127.0.0.1:${port}/token`);
+
+      const failure = await made
+        .clientCredentials({ provider, audience: "a" })
+        .catch((err: Error) => err);
+
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toBe(
+        `OAuth token endpoint conn-test: 400 (${code})`,
+      );
+    },
+  );
+
   // TEST_SCENARIO: the token endpoint answers 200 with Content-Type application/json and malformed JSON containing provider text; the parser error never escapes with that text.
   it("keeps malformed JSON response text out of the thrown error", async () => {
     const marker = "S3CR3T01";

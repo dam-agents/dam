@@ -76,6 +76,11 @@ type Mode =
   | "json-empty-error"
   | "json-null-error"
   | "json-nonstring-error"
+  | "json-array-503"
+  | "json-array-400-plain"
+  | "redirect-uri-mismatch"
+  | "incorrect-client-credentials"
+  | "invalid-target"
   | "form-empty-error-plain"
   | "json-no-error"
   | "ok";
@@ -116,6 +121,31 @@ const MODE_RESPONSES: Record<Mode, () => Response> = {
     }),
   "json-nonstring-error": () =>
     new Response(JSON.stringify({ error: { detail: "secret-obj-marker" } }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "json-array-503": () =>
+    new Response(JSON.stringify(["x&error=invalid_grant&y"]), {
+      status: 503,
+      headers: { "content-type": "text/plain" },
+    }),
+  "json-array-400-plain": () =>
+    new Response(JSON.stringify(["x&error=invalid_grant&y"]), {
+      status: 400,
+      headers: { "content-type": "text/plain" },
+    }),
+  "redirect-uri-mismatch": () =>
+    new Response(JSON.stringify({ error: "redirect_uri_mismatch" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "incorrect-client-credentials": () =>
+    new Response(JSON.stringify({ error: "incorrect_client_credentials" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "invalid-target": () =>
+    new Response(JSON.stringify({ error: "invalid_target" }), {
       status: 400,
       headers: { "content-type": "application/json" },
     }),
@@ -480,15 +510,17 @@ describe("oauth refresh permanent failures", () => {
     expect(h.written().at(-1)).not.toHaveProperty("refreshFailedAt");
   });
 
-  // TEST_SCENARIO: a token endpoint answers 400 with a present error field whose value is empty, null, non-string, or not a recognized OAuth code; the connection stays retryable and the provider value never reaches the log.
+  // TEST_SCENARIO: a token endpoint answers with an unknown non-empty error string, a display-only diagnostic code, or a JSON array containing form-like text (including on 503); the connection stays retryable without leaking unrecognized provider text.
   it.each([
     ["unrecognized-error", "secret-refresh-marker"],
     ["unrecognized-lowercase", "secret_lowercase_code"],
-    ["json-empty-error", ""],
-    ["json-null-error", ""],
-    ["json-nonstring-error", "secret-obj-marker"],
+    ["json-array-503", ""],
+    ["json-array-400-plain", ""],
+    ["redirect-uri-mismatch", ""],
+    ["incorrect-client-credentials", ""],
+    ["invalid-target", ""],
   ] as const)(
-    "keeps a 400 with present unrecognized error (%s) retryable without leaking its value",
+    "keeps a retryable refusal (%s) retryable without leaking unrecognized text",
     async (mode, forbidden) => {
       const h = makeLoop();
       h.setMode(mode);
@@ -512,28 +544,32 @@ describe("oauth refresh permanent failures", () => {
     },
   );
 
-  // TEST_SCENARIO: a JSON 400 with no error field at all, or a plain-text 400 carrying an empty `error=` form field (pre-#7244 behavior), stays classified as a permanent rejection, parking the connection out of the due set.
-  it.each(["json-no-error", "form-empty-error-plain"] as const)(
-    "marks a 400 (%s) as permanent",
-    async (mode) => {
-      const h = makeLoop();
-      h.setMode(mode);
-      h.setClock(5_000);
+  // TEST_SCENARIO: matching pre-#7244 behavior, a JSON 400 with error missing, empty string, null, or non-string, and a plain-text 400 with empty `error=`, are classified as permanent rejections and park the connection out of the due set without leaking body text.
+  it.each([
+    "json-no-error",
+    "json-empty-error",
+    "json-null-error",
+    "json-nonstring-error",
+    "form-empty-error-plain",
+  ] as const)("marks a 400 (%s) as permanent", async (mode) => {
+    const h = makeLoop();
+    h.setMode(mode);
+    h.setClock(5_000);
 
-      expect(await h.loop.tickOnce()).toEqual({
-        refreshed: 0,
-        failed: 1,
-        skipped: 0,
-      });
-      expect(h.written().at(-1)).toMatchObject({ refreshFailedAt: 5 });
-      expect(h.logs().join("\n")).not.toContain("secret-no-error-marker");
+    expect(await h.loop.tickOnce()).toEqual({
+      refreshed: 0,
+      failed: 1,
+      skipped: 0,
+    });
+    expect(h.written().at(-1)).toMatchObject({ refreshFailedAt: 5 });
+    expect(h.logs().join("\n")).not.toContain("secret-no-error-marker");
+    expect(h.logs().join("\n")).not.toContain("secret-obj-marker");
 
-      expect(await h.loop.tickOnce()).toEqual({
-        refreshed: 0,
-        failed: 0,
-        skipped: 0,
-      });
-      expect(h.fetchCount()).toBe(1);
-    },
-  );
+    expect(await h.loop.tickOnce()).toEqual({
+      refreshed: 0,
+      failed: 0,
+      skipped: 0,
+    });
+    expect(h.fetchCount()).toBe(1);
+  });
 });

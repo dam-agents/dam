@@ -39,9 +39,10 @@ export class OAuthTokenEndpointError extends Error {
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the token-endpoint error codes this adapter
- * recognizes and reports: RFC 6749 codes plus provider codes already
- * classified for refresh backoff. Any other present `error` value becomes the
- * fixed `unrecognized` marker for classification only and is never displayed. */
+ * recognizes and reports: RFC 6749 codes plus provider diagnostic codes
+ * (GitHub, Keycloak) and codes classified for refresh backoff. Any other
+ * non-empty error string becomes the fixed `unrecognized` marker for
+ * classification only and is never displayed. */
 const RECOGNIZED_OAUTH_ERRORS = new Set([
   "invalid_request",
   "invalid_client",
@@ -53,6 +54,9 @@ const RECOGNIZED_OAUTH_ERRORS = new Set([
   "server_error",
   "temporarily_unavailable",
   "bad_refresh_token",
+  "redirect_uri_mismatch",
+  "incorrect_client_credentials",
+  "invalid_target",
 ]);
 
 export const UNRECOGNIZED_OAUTH_ERROR = "unrecognized";
@@ -67,35 +71,39 @@ function parseTokenError(body: string, contentType: string): ParsedOAuthError {
   const isOAuthCt =
     contentType.includes("application/json") ||
     contentType.includes("application/x-www-form-urlencoded");
+  let parsed: unknown;
+  let isJson = false;
   try {
-    const parsed: unknown = JSON.parse(body);
-    if (
-      parsed !== null &&
-      typeof parsed === "object" &&
-      !Array.isArray(parsed)
-    ) {
-      if (!Object.prototype.hasOwnProperty.call(parsed, "error")) {
-        return {
-          oauthError: undefined,
-          reportedError: undefined,
-          oauthShapedBody: isOAuthCt,
-        };
-      }
-      const raw = (parsed as { error?: unknown }).error;
-      if (typeof raw === "string" && RECOGNIZED_OAUTH_ERRORS.has(raw)) {
-        return {
-          oauthError: raw,
-          reportedError: raw,
-          oauthShapedBody: true,
-        };
-      }
+    parsed = JSON.parse(body);
+    isJson = true;
+  } catch {}
+  if (isJson) {
+    const raw =
+      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as { error?: unknown }).error
+        : undefined;
+    if (typeof raw !== "string") {
       return {
-        oauthError: UNRECOGNIZED_OAUTH_ERROR,
+        oauthError: undefined,
+        reportedError: undefined,
+        oauthShapedBody: isOAuthCt,
+      };
+    }
+    if (raw === "") {
+      return {
+        oauthError: undefined,
         reportedError: undefined,
         oauthShapedBody: true,
       };
     }
-  } catch {}
+    return RECOGNIZED_OAUTH_ERRORS.has(raw)
+      ? { oauthError: raw, reportedError: raw, oauthShapedBody: true }
+      : {
+          oauthError: UNRECOGNIZED_OAUTH_ERROR,
+          reportedError: undefined,
+          oauthShapedBody: true,
+        };
+  }
   const formError = new URLSearchParams(body).get("error");
   if (formError === null) {
     return {
@@ -111,18 +119,13 @@ function parseTokenError(body: string, contentType: string): ParsedOAuthError {
       oauthShapedBody: true,
     };
   }
-  if (RECOGNIZED_OAUTH_ERRORS.has(formError)) {
-    return {
-      oauthError: formError,
-      reportedError: formError,
-      oauthShapedBody: true,
-    };
-  }
-  return {
-    oauthError: UNRECOGNIZED_OAUTH_ERROR,
-    reportedError: undefined,
-    oauthShapedBody: true,
-  };
+  return RECOGNIZED_OAUTH_ERRORS.has(formError)
+    ? { oauthError: formError, reportedError: formError, oauthShapedBody: true }
+    : {
+        oauthError: UNRECOGNIZED_OAUTH_ERROR,
+        reportedError: undefined,
+        oauthShapedBody: true,
+      };
 }
 
 export interface PendingFlow<Ctx = unknown> {
@@ -250,16 +253,16 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
       }
     }
     if (!data.access_token) {
-      const hasErrorField =
-        Object.prototype.hasOwnProperty.call(data, "error") &&
-        data.error !== undefined;
-      const recognized =
-        typeof data.error === "string" &&
-        RECOGNIZED_OAUTH_ERRORS.has(data.error)
+      const nonEmptyError =
+        typeof data.error === "string" && data.error.length > 0
           ? data.error
           : undefined;
+      const recognized =
+        nonEmptyError && RECOGNIZED_OAUTH_ERRORS.has(nonEmptyError)
+          ? nonEmptyError
+          : undefined;
       const oauthError =
-        recognized ?? (hasErrorField ? UNRECOGNIZED_OAUTH_ERROR : undefined);
+        recognized ?? (nonEmptyError ? UNRECOGNIZED_OAUTH_ERROR : undefined);
       throw new OAuthTokenEndpointError(
         `OAuth ${provider.id} rejected the request${recognized ? ` (${recognized})` : ""}`,
         {
