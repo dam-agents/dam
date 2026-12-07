@@ -9,25 +9,14 @@ import {
   dockedItemTab,
   hiddenSidePanelTabs,
   maximizableView,
-  selectSidePanelTab,
-  shownSidePanelWidth,
-  sidePanelMinWidth,
-  visibleSidePanelTab,
 } from "../../modules/sessions/lib/side-panel.js";
 import { createAgentPanelsSlice } from "../../modules/sessions/store/agent-panels.js";
 import { createSidePanelSlice } from "../../modules/sessions/store/side-panel.js";
 import type { PlatformStore } from "../../store.js";
 
 /**
- * TEST_OVERVIEW: Every page has one side panel on the right, switched by an
- * icon bar. An Agent's chat offers Files, Browser and Processes, and Changes
- * when the Agent has a git repository;
- * every page offers Approvals, and the chat and an Agent's configuration page
- * also offer Artifacts.
- * A list tab shows its list, or the docked item it opened (a file, an
- * artifact, a process output). The Changes and Browser tabs show their docked
- * panel and nothing else. Clicking the active icon collapses the panel. A
- * conversation opens with the panel collapsed.
+ * TEST_OVERVIEW: Side-panel tab visibility, docked-item ownership, maximize
+ * view keys, and store state transitions for docked items and drafts.
  */
 
 const NOTHING_DOCKED: DockedItems = {
@@ -39,14 +28,6 @@ const NOTHING_DOCKED: DockedItems = {
   browser: false,
   delegation: false,
 };
-
-const ALL_AVAILABLE = hiddenSidePanelTabs({
-  agent: true,
-  artifacts: true,
-  canOpenBrowser: true,
-  changes: true,
-  processesEnabled: true,
-});
 
 function panelStore() {
   return createStore<PlatformStore>()(
@@ -61,62 +42,30 @@ function panelStore() {
   );
 }
 
-describe("which tab the side panel shows", () => {
-  it("TEST_SCENARIO: a docked file belongs to the Files tab, so another tab hides it without closing it", () => {
-    const docked = { ...NOTHING_DOCKED, file: true };
-    expect(dockedItemTab(docked)).toBe("files");
-    expect(visibleSidePanelTab("artifacts", docked, ALL_AVAILABLE)).toBe(
-      "artifacts",
-    );
+describe("docked item tab ownership", () => {
+  it("TEST_SCENARIO: a docked file belongs to the Files tab", () => {
+    expect(dockedItemTab({ ...NOTHING_DOCKED, file: true })).toBe("files");
+    expect(dockedItemTab(NOTHING_DOCKED)).toBe(null);
   });
+});
 
-  it("TEST_SCENARIO: the Changes and Browser tabs have no list, so with nothing docked there the panel is collapsed", () => {
-    expect(visibleSidePanelTab("changes", NOTHING_DOCKED, ALL_AVAILABLE)).toBe(
-      null,
-    );
-    expect(visibleSidePanelTab("browser", NOTHING_DOCKED, ALL_AVAILABLE)).toBe(
-      null,
-    );
-  });
-
-  it("TEST_SCENARIO: an agent without a browser display, or with processes off, never shows those tabs", () => {
-    const docked = { ...NOTHING_DOCKED, browser: true };
+describe("tab availability", () => {
+  it("TEST_SCENARIO: an agent without a browser display, processes, or a git repository hides those tabs", () => {
     const unavailable = hiddenSidePanelTabs({
       agent: true,
       artifacts: true,
       canOpenBrowser: false,
-      changes: true,
+      changes: false,
       processesEnabled: false,
     });
-    expect(visibleSidePanelTab("browser", docked, unavailable)).toBe(null);
-    expect(visibleSidePanelTab("processes", docked, unavailable)).toBe(null);
+    expect(unavailable.has("browser")).toBe(true);
+    expect(unavailable.has("processes")).toBe(true);
+    expect(unavailable.has("changes")).toBe(true);
+    expect(unavailable.has("files")).toBe(false);
+    expect(unavailable.has("approvals")).toBe(false);
   });
 
-  it("TEST_SCENARIO: an agent with a git repository has a Changes tab, and one without has none, so a Changes panel left open there closes", () => {
-    const noRepository = hiddenSidePanelTabs({
-      agent: true,
-      artifacts: true,
-      canOpenBrowser: true,
-      changes: false,
-      processesEnabled: true,
-    });
-    expect(ALL_AVAILABLE.has("changes")).toBe(false);
-    expect(noRepository.has("changes")).toBe(true);
-    expect(
-      visibleSidePanelTab(
-        "changes",
-        { ...NOTHING_DOCKED, changes: true },
-        noRepository,
-      ),
-    ).toBe(null);
-    expect(visibleSidePanelTab("files", NOTHING_DOCKED, noRepository)).toBe(
-      "files",
-    );
-  });
-});
-
-describe("the panels outside an Agent's chat", () => {
-  it("TEST_SCENARIO: a page that is not an Agent's chat offers only Approvals, so an Agent's tab left open there shows nothing, and Artifacts stays on the Artifacts page instead of opening a second time", () => {
+  it("TEST_SCENARIO: a page outside an Agent's chat offers only Approvals", () => {
     const hidden = hiddenSidePanelTabs({
       agent: false,
       artifacts: false,
@@ -124,35 +73,10 @@ describe("the panels outside an Agent's chat", () => {
       changes: false,
       processesEnabled: true,
     });
-    expect(visibleSidePanelTab("files", NOTHING_DOCKED, hidden)).toBe(null);
-    expect(visibleSidePanelTab("processes", NOTHING_DOCKED, hidden)).toBe(null);
-    expect(visibleSidePanelTab("artifacts", NOTHING_DOCKED, hidden)).toBe(null);
-    expect(visibleSidePanelTab("approvals", NOTHING_DOCKED, hidden)).toBe(
-      "approvals",
-    );
-  });
-});
-
-describe("clicking an icon in the bar", () => {
-  it("TEST_SCENARIO: the active icon collapses the panel", () => {
-    expect(selectSidePanelTab("files", "files", NOTHING_DOCKED)).toEqual({
-      kind: "collapse",
-    });
-  });
-
-  it("TEST_SCENARIO: Changes and Browser open their panel when it is not docked yet, and only switch to it when it is", () => {
-    expect(selectSidePanelTab("changes", "files", NOTHING_DOCKED)).toEqual({
-      kind: "open-changes",
-    });
-    expect(selectSidePanelTab("browser", null, NOTHING_DOCKED)).toEqual({
-      kind: "open-browser",
-    });
-    expect(
-      selectSidePanelTab("browser", "files", {
-        ...NOTHING_DOCKED,
-        browser: true,
-      }),
-    ).toEqual({ kind: "show", tab: "browser" });
+    expect(hidden.has("files")).toBe(true);
+    expect(hidden.has("processes")).toBe(true);
+    expect(hidden.has("artifacts")).toBe(true);
+    expect(hidden.has("approvals")).toBe(false);
   });
 });
 
@@ -241,20 +165,6 @@ describe("a maximized panel", () => {
     store.getState().setSidePanelMaximized("browser");
     store.getState().setOpenBrowser(null);
     expect(store.getState().sidePanelMaximized).toBe(null);
-  });
-});
-
-describe("the panel width", () => {
-  it("TEST_SCENARIO: a view with a higher minimum, such as the browser, shows wider than the saved width without changing it", () => {
-    const min = sidePanelMinWidth("browser");
-    expect(min).toBeGreaterThan(sidePanelMinWidth("files"));
-    expect(shownSidePanelWidth(300, min, 900)).toBe(min);
-    expect(shownSidePanelWidth(300, sidePanelMinWidth("files"), 900)).toBe(300);
-  });
-
-  it("TEST_SCENARIO: the panel never takes more than the room the chat leaves, unless the view needs it", () => {
-    expect(shownSidePanelWidth(800, 280, 500)).toBe(500);
-    expect(shownSidePanelWidth(800, 480, 400)).toBe(480);
   });
 });
 

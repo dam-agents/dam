@@ -1540,7 +1540,6 @@ export function ChatView() {
             tabs={appSidePanelTabs(hiddenTabs)}
             active={classicTab}
             onSelect={(tab) => setSidePanelTab(tab === classicTab ? null : tab)}
-            placement="top-bar"
             {...appTabs}
           />
         }

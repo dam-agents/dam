@@ -7,6 +7,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({
   view: "home",
   agents: [] as { id: string; createdAt: string }[],
+  badges: {} as Record<
+    string,
+    { count: number; label: string; tone?: "warning" | "neutral" }
+  >,
   openSidePanel: vi.fn(),
   setView: vi.fn(),
   setSidePanelTab: vi.fn(),
@@ -29,7 +33,7 @@ vi.mock("../../store.js", () => ({
 }));
 vi.mock("@/hooks/use-is-desktop", () => ({ useIsDesktop: () => false }));
 vi.mock("../../modules/sessions/hooks/use-app-side-panel-tabs.js", () => ({
-  useAppSidePanelTabs: () => ({ gettingStarted: false }),
+  useAppSidePanelTabs: () => ({ badges: fake.badges }),
 }));
 vi.mock("../../modules/sessions/hooks/use-open-side-panel.js", () => ({
   useOpenSidePanel: () => fake.openSidePanel,
@@ -65,12 +69,49 @@ function buttons(view: string, withArtifacts: boolean): string[] {
 beforeEach(() => {
   vi.clearAllMocks();
   fake.agents = [];
+  fake.badges = {};
 });
 
 it("TEST_SCENARIO: a page outside the chat, Home or Settings, shows only Approvals on a phone: Artifacts is the Artifacts page's, and the chat's top bar keeps its own", () => {
   expect(buttons("home", true)).toEqual(["approvals"]);
   expect(buttons("settings", true)).toEqual(["approvals"]);
   expect(buttons("home", false)).toEqual(["approvals"]);
+});
+
+it("TEST_SCENARIO: the Approvals button shows a warning badge while items wait, hides it at zero, and caps it at 9+", () => {
+  const render = () =>
+    renderToStaticMarkup(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(AppSidePanelButtons, {}),
+      ),
+    );
+
+  fake.badges = {
+    approvals: { count: 0, label: "Approvals, 0 need you", tone: "warning" },
+  };
+  const zeroHtml = render();
+  expect(zeroHtml).not.toContain("side-panel-badge-approvals");
+  expect(zeroHtml).toContain('aria-label="Approvals"');
+
+  fake.badges = {
+    approvals: { count: 3, label: "Approvals, 3 need you", tone: "warning" },
+  };
+  const waitingHtml = render();
+  expect(waitingHtml).toMatch(
+    /class="[^"]*bg-warning[^"]*"[^>]*data-testid="side-panel-badge-approvals"[^>]*>3<\/span>/,
+  );
+  expect(waitingHtml).toContain('aria-label="Approvals, 3 need you"');
+
+  fake.badges = {
+    approvals: { count: 12, label: "Approvals, 12 need you", tone: "warning" },
+  };
+  const cappedHtml = render();
+  expect(cappedHtml).toMatch(
+    /data-testid="side-panel-badge-approvals"[^>]*>9\+<\/span>/,
+  );
+  expect(cappedHtml).toContain('aria-label="Approvals, 12 need you"');
 });
 
 it("TEST_SCENARIO: the Getting started artifact task on Home hands the newest Agent a starting line, and does not open the Artifacts page", async () => {
