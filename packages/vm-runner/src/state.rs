@@ -177,7 +177,7 @@ pub fn allocate_port(
     let free = range
         .into_iter()
         .find(|candidate| !taken.contains(candidate))
-        .ok_or_else(|| crate::fetch::out_of_capacity("no free machine port"))?;
+        .ok_or_else(|| crate::fetch::out_of_ports("no free machine port"))?;
     files::write(&dir.join(PORT_FILE), free.to_string().as_bytes(), PORT_MODE)?;
     Ok(free)
 }

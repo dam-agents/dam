@@ -331,7 +331,7 @@ fn a_node_cache_past_its_ceiling_refuses_to_fetch() {
     weigh(&cache, &held, 100 << 20);
     let refused = cache.resolve("quay.io/x/other:1", &[]);
     let error = refused.resolved.unwrap_err();
-    assert_eq!(failure_reason(&error), crate::api::REASON_OUT_OF_CAPACITY);
+    assert_eq!(failure_reason(&error), crate::api::REASON_CACHE_FULL);
     assert!(refused.fetched.is_none(), "a refused fetch was started");
     assert_eq!(resolved(cache.resolve(IMAGE, &[])).digest, held);
 }
@@ -823,7 +823,7 @@ fn fetches_under_way_count_against_the_ceiling() {
     let refused = cache.resolve("quay.io/x/b:1", &[]);
     assert_eq!(
         failure_reason(&refused.resolved.unwrap_err()),
-        crate::api::REASON_OUT_OF_CAPACITY
+        crate::api::REASON_CACHE_FULL
     );
     assert!(refused.fetched.is_none());
     fs::remove_file(f.dir.path().join("hold-export")).unwrap();
@@ -856,7 +856,7 @@ fn the_ceiling_counts_the_fetch_it_admits() {
     weigh(&cache, &format!("sha256:{}", "e".repeat(64)), 1_000);
 
     let refused = cache.admit(501).map(drop).unwrap_err();
-    assert_eq!(failure_reason(&refused), crate::api::REASON_OUT_OF_CAPACITY);
+    assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
     assert_eq!(locked(&cache.memory).in_flight, 0);
     let admitted = cache.admit(500).expect("a fetch that ends at the ceiling");
     assert_eq!(locked(&cache.memory).in_flight, 500);
@@ -880,7 +880,7 @@ fn a_fetch_must_leave_the_reserve_free() {
     );
     let cache = f.cache(|c| c.min_free_percent = percent);
     let refused = cache.admit(need).map(drop).unwrap_err();
-    assert_eq!(failure_reason(&refused), crate::api::REASON_OUT_OF_CAPACITY);
+    assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
@@ -950,7 +950,7 @@ fn an_image_of_unknown_size_takes_what_is_left_under_the_ceiling() {
         .unwrap_err();
     assert_eq!(
         failure_reason(&error),
-        crate::api::REASON_OUT_OF_CAPACITY,
+        crate::api::REASON_CACHE_FULL,
         "{error:#}"
     );
     assert_eq!(scratch_trees(&cache), 0);
@@ -968,7 +968,7 @@ fn space_still_being_deleted_is_not_lent_to_a_fetch() {
     let (free, _) = fetch::disk_space(cache.dir()).expect("statvfs answers");
     cache.reclaiming.store(free, Ordering::Relaxed);
     let refused = cache.admit(free + free / 2).map(drop).unwrap_err();
-    assert_eq!(failure_reason(&refused), crate::api::REASON_OUT_OF_CAPACITY);
+    assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
 }
 
 // TEST_SCENARIO: a disk that the reserve and the fetches under way already overdraw is short of the whole way back, not only of the next fetch's own size, so eviction before that fetch takes unheld trees for both. With reservations past what statvfs reports free, making room for a fetch evicts the tree that covers the fetch and the newer one that covers the gap.

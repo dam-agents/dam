@@ -219,6 +219,35 @@ describe("nextCrashNotices", () => {
     expect(toasts[0]?.agentId).toBe("a1");
   });
 
+  // TEST_SCENARIO: a start refused for the node's cache or its ports did not
+  // TEST_SCENARIO: crash either, and the notice says what ran out and that the
+  // TEST_SCENARIO: platform retries by itself.
+  it("says a refused start for the node's cache or ports can't start rather than crashed", () => {
+    const notices = replay(
+      [agent()],
+      [
+        agent({
+          state: "error",
+          podTerminationCode: "MachineImageCacheFull",
+          podTerminationReason: "the image cache has no room",
+        }),
+      ],
+      [
+        agent({
+          state: "error",
+          podTerminationCode: "MachineOutOfPorts",
+          podTerminationReason: "no free machine port",
+        }),
+      ],
+    );
+    expect(notices[1]).toEqual([
+      "Scout can't start: the server running your agents has no room left in its image cache. Tell an admin — it starts on its own once room frees up.",
+    ]);
+    expect(notices[2]).toEqual([
+      "Scout can't start: every port the server running your agents offers its machines is taken, and a sleeping agent keeps its port. It starts on its own once one of your agents is deleted.",
+    ]);
+  });
+
   // TEST_SCENARIO: a VM agent refused for full storage did not crash. The notice must say it can't start and carry the storage next step, without the console tail.
   it("says a storage refusal can't start rather than crashed", () => {
     expect(

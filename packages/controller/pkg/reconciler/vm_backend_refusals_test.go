@@ -301,6 +301,100 @@ func TestAStorageRefusalParksOnlyAStartThatHoldsNothing(t *testing.T) {
 	}
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: an owner with two idle agents and a start its 2 GiB pool cannot hold: what the peers count (their measured use plus the headroom) and the start's footprint with the reserve add up past the pool, so a refusal about memory has an idle agent to put to sleep. That is what makes "neither peer sleeps" an assertion rather than a fixture that could never have reclaimed.
+func ownerWithTwoIdlePeers(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Agent) {
+	t.Helper()
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	r.config.VM.Runner.Resources = &corev1.ResourceRequirements{
+		Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")},
+	}
+	r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
+	for _, peer := range []string{"idle-peer", "other-peer"} {
+		peerVMAgent(t, r, peer, "4Gi", "20Gi", true)
+		_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, peer, "application/merge-patch+json",
+			[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}}}`),
+			metav1.PatchOptions{})
+		require.NoError(t, err)
+		r.noteMachineUse(peer, measured(700))
+	}
+	return r, node, agent
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how many of that owner's idle agents the controller put to sleep.
+func sleptPeers(t *testing.T, r *AgentReconciler) int {
+	t.Helper()
+	slept := 0
+	for _, peer := range []string{"idle-peer", "other-peer"} {
+		if reclaimedAgent(t, r, peer) {
+			slept++
+		}
+	}
+	return slept
+}
+
+// TEST_SCENARIO: the node's image cache and the runner's port range run out as well, and neither is the owner's memory: the cache's room is freed by evicting trees no running machine holds, and a port only by deleting a machine. A refusal settles in the worker after the put that launched it, so the next put answers it as it stands — the sequence below, which is the one the runner's own test pins. That refusal parks a start that holds nothing, under its own reason and the runner's own explanation, and hibernates no idle agent, while a machine that is still running — one whose image update did not fit the cache — keeps its tree, its port and its gateway. The memory refusal is the control: in the same fixture it does put an idle agent to sleep.
+func TestACacheOrPortShortageIsNotTheOwnersMemory(t *testing.T) {
+	ctx := context.Background()
+	t.Run("memory", func(t *testing.T) {
+		r, node, agent := ownerWithTwoIdlePeers(t)
+		require.NoError(t, r.Reconcile(ctx, agent))
+		node.set("my-agent", vmrunner.MachineStatus{
+			State:   vmrunner.StateAbsent,
+			Reason:  vmrunner.ReasonOutOfCapacity,
+			Message: "this machine's 768 MiB does not fit",
+		})
+		require.NoError(t, r.Reconcile(ctx, cachedAgent(t, r, "my-agent")))
+		assert.NotZero(t, sleptPeers(t, r),
+			"the control: a refusal about memory does hibernate an idle agent in this fixture, so no peer sleeping is a real answer for the other two")
+	})
+	for _, tc := range []struct {
+		reason  string
+		message string
+	}{
+		{vmrunner.ReasonImageCacheFull, "the image needs about 2000000 bytes unpacked, and the filesystem holding the image cache has 1000 to spare"},
+		{vmrunner.ReasonOutOfPorts, "no free machine port"},
+	} {
+		t.Run(tc.reason+"/a start that holds nothing", func(t *testing.T) {
+			r, node, agent := ownerWithTwoIdlePeers(t)
+			require.NoError(t, r.Reconcile(ctx, agent))
+			assert.NotContains(t, r.ParkedForRetry(), "my-agent",
+				"the put that launched the attempt has nothing to park: the refusal has not settled yet")
+			node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent, Reason: tc.reason, Message: tc.message})
+			require.NoError(t, r.Reconcile(ctx, cachedAgent(t, r, "my-agent")))
+
+			cond := readyCondition(t, r, "my-agent")
+			require.NotNil(t, cond)
+			assert.Equal(t, metav1.ConditionFalse, cond.Status)
+			assert.Equal(t, tc.reason, cond.Reason, "the refusal is published under the shortage it names")
+			assert.Equal(t, tc.message, cond.Message, "the owner reads what ran out")
+			assert.NotContains(t, cond.Message, "memory is full")
+			assert.Contains(t, r.ParkedForRetry(), "my-agent")
+			assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")),
+				"the refused start holds no gateway")
+			assert.Zero(t, sleptPeers(t, r), "%s: an idle agent was hibernated for a shortage its sleeping does not free", tc.reason)
+		})
+		t.Run(tc.reason+"/a machine that keeps running", func(t *testing.T) {
+			r, node, _ := ownerWithTwoIdlePeers(t)
+			node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true, Reason: tc.reason, Message: tc.message})
+			require.NoError(t, r.Reconcile(ctx, cachedAgent(t, r, "my-agent")))
+
+			assert.Empty(t, stoppedMachines(node), "a machine that is up keeps the tree and port it has")
+			assert.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName("my-agent")),
+				"the gateway of a machine that is up stays up")
+			assert.Zero(t, sleptPeers(t, r), "%s: an idle agent was hibernated for a shortage its sleeping does not free", tc.reason)
+			assert.NotContains(t, r.ParkedForRetry(), "my-agent")
+			live, err := loadAgent(t, r, "my-agent")
+			require.NoError(t, err)
+			assert.Empty(t, live.Annotations[annMemoryWaitUntil], "no memory wait is started for it")
+			cond := apimeta.FindStatusCondition(live.Status.Conditions, apiv1.ConditionAgentPodReady)
+			require.NotNil(t, cond)
+			assert.Equal(t, tc.message, cond.Message, "the owner reads what ran out")
+		})
+	}
+}
+
 // TEST_SCENARIO: the pass after a parked storage refusal asks the runner again, so the gateway must not come up before the runner's answer: a gateway scaled up and straight back down on every pass would start and stop a pod each time. A machine that is up keeps the old order, since the answer about it is published rather than parked.
 func TestAParkedStorageRefusalNeverStartsTheGateway(t *testing.T) {
 	ctx := context.Background()

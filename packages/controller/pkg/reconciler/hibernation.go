@@ -56,7 +56,7 @@ func parkedTargetWaits(annotations map[string]string, reasons ...string) bool {
 	for _, reason := range reasons {
 		switch reason {
 		case apiv1.ReasonOverBudget, apiv1.ReasonAwaitingMemory, apiv1.ReasonAwaitingAllocation, apiv1.ReasonAwaitingWarmUp, apiv1.ReasonAllocationUnreadable,
-			vmrunner.ReasonAwaitingAllocation, vmrunner.ReasonOutOfCapacity:
+			vmrunner.ReasonAwaitingAllocation, vmrunner.ReasonOutOfCapacity, vmrunner.ReasonImageCacheFull, vmrunner.ReasonOutOfPorts:
 			return true
 		}
 	}

@@ -55,6 +55,8 @@ export const READY_REASONS_AWAITING_ROOM: ReadonlySet<string> = new Set([
   "AwaitingMemory",
   "AwaitingWarmUp",
   "AwaitingAllocation",
+  "MachineImageCacheFull",
+  "MachineOutOfPorts",
 ]);
 export const MACHINE_STOPPING_REASON = "MachineStopping";
 export const MACHINE_RESTARTING_REASON = "MachineRestarting";

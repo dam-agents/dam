@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::api::{
-    REASON_BOOT_FAILED, REASON_CACHE_UNREACHABLE, REASON_IMAGE_UNAVAILABLE, REASON_OUT_OF_CAPACITY,
-    REASON_SEED_MISSING, REASON_STORAGE_FULL,
+    REASON_BOOT_FAILED, REASON_CACHE_FULL, REASON_CACHE_UNREACHABLE, REASON_IMAGE_UNAVAILABLE,
+    REASON_OUT_OF_PORTS, REASON_SEED_MISSING, REASON_STORAGE_FULL,
 };
 use crate::cache::{repository, PULL_TIMEOUT};
 use crate::command::{self, PipelineFailure};
@@ -52,9 +52,19 @@ pub fn unusable(detail: impl std::fmt::Display) -> anyhow::Error {
     .into()
 }
 
-pub fn out_of_capacity(detail: impl std::fmt::Display) -> anyhow::Error {
+// UNIT_BOUNDARY_DESCRIPTION: the node image cache has no room for the image. It is not the owner's memory, so it is refused under a reason of its own: a machine hibernated for it would free nothing, and one already running is left on the tree it holds.
+pub fn cache_full(detail: impl std::fmt::Display) -> anyhow::Error {
     Refusal {
-        reason: REASON_OUT_OF_CAPACITY,
+        reason: REASON_CACHE_FULL,
+        message: detail.to_string(),
+    }
+    .into()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the runner's port range is used up by the owner's other machines. Sleeping a guest frees no port, so this carries a reason of its own rather than the memory one the controller reclaims for.
+pub fn out_of_ports(detail: impl std::fmt::Display) -> anyhow::Error {
+    Refusal {
+        reason: REASON_OUT_OF_PORTS,
         message: detail.to_string(),
     }
     .into()
@@ -483,7 +493,7 @@ pub fn unpack(
     let message = format!("{step} {reference}: {}", first_lines(&detail));
     if ran_out_of_room(&detail, rootfs) {
         tracing::warn!(image = reference, "image unpack ran out of disk");
-        return Err(out_of_capacity(format!(
+        return Err(cache_full(format!(
             "the image cache ran out of disk: {message}"
         )));
     }
@@ -542,6 +552,7 @@ impl Drop for DockerConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::REASON_OUT_OF_CAPACITY;
 
     // TEST_SCENARIO: a manifest read decides whether a machine may boot a private entry, and a registry that never answers must not hold that decision open for the pull timeout. The budget is pinned so a change to it is deliberate. A step never runs past the deadline of the resolve it is part of.
     #[test]
@@ -761,15 +772,22 @@ mod tests {
         assert!(rootfs.join("kept").exists());
     }
 
-    // TEST_SCENARIO: the reason is what the controller matches on to decide what the person is told — an image to fix, a runner that is full, or a boot to retry. A typed failure keeps its own reason, even under added context, and anything untyped is a boot to retry. The typed failures' own wording reaches the Agent's status, so it is pinned too. A disk that filled is a capacity problem, however the pipe reported it.
+    // TEST_SCENARIO: the reason is what the controller matches on to decide what the person is told — an image to fix, a runner that is full, or a boot to retry. A typed failure keeps its own reason, even under added context, and anything untyped is a boot to retry. The typed failures' own wording reaches the Agent's status, so it is pinned too. A disk that filled is a capacity problem, however the pipe reported it. The three shortages are three reasons: the controller hibernates an idle agent only for the owner's memory, and a guest put to sleep frees neither the node's cache disk nor a port.
     #[test]
     fn failures_are_reported_under_the_reason_the_controller_matches() {
         assert_eq!(IMAGE_UNUSABLE, "the image cannot be run");
         assert_eq!(failure_reason(&unusable("x")), REASON_IMAGE_UNAVAILABLE);
         assert_eq!(
-            failure_reason(&out_of_capacity("no free machine port")),
-            REASON_OUT_OF_CAPACITY
+            failure_reason(&cache_full("the image cache ran out of disk")),
+            REASON_CACHE_FULL
         );
+        assert_eq!(
+            failure_reason(&out_of_ports("no free machine port")),
+            REASON_OUT_OF_PORTS
+        );
+        assert_ne!(REASON_CACHE_FULL, REASON_OUT_OF_CAPACITY);
+        assert_ne!(REASON_OUT_OF_PORTS, REASON_OUT_OF_CAPACITY);
+        assert_ne!(REASON_CACHE_FULL, REASON_OUT_OF_PORTS);
         assert_eq!(
             failure_reason(&unusable("x").context("creating the machine")),
             REASON_IMAGE_UNAVAILABLE
@@ -802,8 +820,8 @@ mod tests {
         let denied = anyhow::Error::from(std::io::Error::from_raw_os_error(libc::EACCES));
         assert_eq!(failure_reason(&denied), REASON_BOOT_FAILED);
         assert_eq!(
-            failure_reason(&out_of_capacity("the image cache ran out of disk")),
-            REASON_OUT_OF_CAPACITY
+            failure_reason(&cache_full("the image cache ran out of disk")),
+            REASON_CACHE_FULL
         );
     }
 

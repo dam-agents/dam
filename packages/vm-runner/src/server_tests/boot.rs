@@ -374,6 +374,94 @@ async fn a_new_image_that_cannot_be_fetched_leaves_the_machine_running() {
     );
 }
 
+// TEST_SCENARIO: an image the node's cache has no room for is the node's shortage, not the owner's memory: the new image is refused before the old machine is touched, so the machine keeps running on the tree it has, and the refusal carries the cache's own reason so the controller hibernates no agent for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_image_the_cache_has_no_room_for_leaves_the_machine_running() {
+    let h = Harness::with("cache-full", |c| {
+        let dir = c
+            .state_dir
+            .parent()
+            .expect("the harness directory")
+            .to_path_buf();
+        let cache = node_cache_in(&dir, c.image_budget);
+        c.images = Some(Arc::new(NoRoomFor {
+            cache,
+            reference: "quay.io/x/vm:2",
+        }));
+    });
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    let mut upgraded = spec(true);
+    upgraded.image = "quay.io/x/vm:2".into();
+    h.server.put("m1", upgraded).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.reason, REASON_CACHE_FULL, "{status:?}");
+    assert_eq!(h.fake.calls(), ["create m1", "start m1"]);
+    assert_eq!(h.fake.state("m1").unwrap(), State::Running);
+    assert_eq!(
+        read_spec(&h.dir.join("machines"), "m1").unwrap().image,
+        "quay.io/x/vm:1"
+    );
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the node cache with no room for one reference, as a cache whose every held tree fills it past its ceiling answers the next image. Every other reference is served by the cache in this process, so only the image the test names is refused.
+struct NoRoomFor {
+    cache: Arc<dyn Images>,
+    reference: &'static str,
+}
+
+impl Images for NoRoomFor {
+    fn resolve(&self, reference: &str, auths: &[String]) -> crate::imagecache::Lookup {
+        if reference == self.reference {
+            return crate::imagecache::Lookup::failed(crate::fetch::cache_full(
+                "the node's image cache has no room for it",
+            ));
+        }
+        self.cache.resolve(reference, auths)
+    }
+
+    fn hold(&self, digests: &std::collections::BTreeSet<String>) -> anyhow::Result<()> {
+        self.cache.hold(digests)
+    }
+}
+
+// TEST_SCENARIO: a create fetches and unpacks outside the put that launched it, so its refusal settles after that put has answered. The next put answers the refusal as it stands, without starting another attempt behind it: a retry begun there answers "creating", and the controller parks a start refused for room only while the machine reads stopped or absent, so the refusal would never reach it. The put after that one starts the machine again, which is the retry a parked Agent makes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settled_refusal_is_answered_once_before_the_next_attempt() {
+    let h = Harness::with("settled-refusal", |c| {
+        let dir = c
+            .state_dir
+            .parent()
+            .expect("the harness directory")
+            .to_path_buf();
+        let cache = node_cache_in(&dir, c.image_budget);
+        c.images = Some(Arc::new(NoRoomFor {
+            cache,
+            reference: "quay.io/x/vm:1",
+        }));
+    });
+    let launched = h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(launched.state, STATE_CREATING, "{launched:?}");
+    let settled = h.settle("m1").await;
+    assert_eq!(settled.state, STATE_ABSENT, "{settled:?}");
+    assert_eq!(settled.reason, REASON_CACHE_FULL, "{settled:?}");
+
+    let answered = h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(answered.state, STATE_ABSENT, "{answered:?}");
+    assert_eq!(answered.reason, REASON_CACHE_FULL, "{answered:?}");
+    assert!(
+        h.fake.calls().is_empty(),
+        "a machine was made for a refusal already settled: {:?}",
+        h.fake.calls()
+    );
+
+    let retried = h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(
+        retried.state, STATE_CREATING,
+        "the put after the refusal answered once started no attempt: {retried:?}"
+    );
+}
+
 // TEST_SCENARIO: a delete that arrives while a boot is running waits for it, then removes the machine; the spec stored behind the boot is dropped rather than carried out on a machine that is gone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_delete_waits_for_the_action_in_flight_and_drops_the_spec_behind_it() {

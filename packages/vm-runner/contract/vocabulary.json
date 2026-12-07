@@ -3,6 +3,8 @@
   "reasons": [
     "MachineNotReady",
     "MachineOutOfCapacity",
+    "MachineImageCacheFull",
+    "MachineOutOfPorts",
     "MachineAwaitingAllocation",
     "MachineImageUnavailable",
     "MachineImageCacheUnreachable",

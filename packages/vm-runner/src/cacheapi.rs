@@ -12,7 +12,9 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::api::{RunnerImageCache, REASON_IMAGE_UNAVAILABLE, REASON_OUT_OF_CAPACITY};
+use crate::api::{
+    RunnerImageCache, REASON_CACHE_FULL, REASON_IMAGE_UNAVAILABLE, REASON_OUT_OF_CAPACITY,
+};
 use crate::fetch::{cache_unreachable, failure_reason, Refusal};
 use crate::imagecache::{Fetched, ImageCache, Images, Lookup, Resolved, RESOLVE_DEADLINE};
 
@@ -77,12 +79,20 @@ async fn resolve(
         Err(e) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(ResolveFailure {
-                reason: failure_reason(&e).to_string(),
+                reason: published(failure_reason(&e)).to_string(),
                 message: format!("{e:#}"),
                 fetched: lookup.fetched,
             }),
         )
             .into_response(),
+    }
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the reason a refusal is published under on this socket. A cache with no room keeps the reason runners of the previous release read, since one of them turns a reason it does not know into an untyped failure and reports a boot that broke, and the image-update job then convicts an image that is fine. A runner of this release reads it back as the cache's own reason.
+fn published(reason: &'static str) -> &'static str {
+    match reason {
+        REASON_CACHE_FULL => REASON_OUT_OF_CAPACITY,
+        reason => reason,
     }
 }
 
@@ -264,10 +274,13 @@ impl Images for CacheClient {
                 "it answered {status} with no reason this client reads"
             ));
         };
-        let error = match [REASON_IMAGE_UNAVAILABLE, REASON_OUT_OF_CAPACITY]
-            .into_iter()
-            .find(|reason| *reason == failure.reason)
-        {
+        // UNIT_BOUNDARY_DESCRIPTION: the cache's own shortages only, under the reason that names the node's cache. The service publishes a full cache under the reason runners of the previous release read, so this translates it back: a runner that passed it on would be answered by the controller with a memory reclaim that frees no cache disk.
+        let reason = match failure.reason.as_str() {
+            REASON_IMAGE_UNAVAILABLE => Some(REASON_IMAGE_UNAVAILABLE),
+            REASON_CACHE_FULL | REASON_OUT_OF_CAPACITY => Some(REASON_CACHE_FULL),
+            _ => None,
+        };
+        let error = match reason {
             Some(reason) => Refusal {
                 reason,
                 message: failure.message,
@@ -326,6 +339,16 @@ mod tests {
             b"HTTP/1.1 422 Unprocessable Entity\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n1\r\n}\r\n0\r\n\r\n";
         assert_eq!(parse_response(chunked), Some((422, b"{}".to_vec())));
         assert_eq!(parse_response(b"garbage"), None);
+    }
+
+    // TEST_SCENARIO: the cache service and the runners of one node roll apart, and a runner of the previous release reads only the reasons it knew: one it does not read becomes an untyped failure, which the controller reports as a boot that broke and the image-update job convicts the image for. So a full cache is published under the reason that release reads, and every other refusal under its own.
+    #[test]
+    fn a_full_cache_is_published_under_the_reason_runners_before_the_split_read() {
+        assert_eq!(published(REASON_CACHE_FULL), REASON_OUT_OF_CAPACITY);
+        assert_eq!(
+            published(REASON_IMAGE_UNAVAILABLE),
+            REASON_IMAGE_UNAVAILABLE
+        );
     }
 
     // TEST_SCENARIO: a socket nobody serves is the node's fault and lets the runner boot a tree it holds, while a service that took the request and then failed is refused as an image the cache cannot serve, since a fetch of one image can wedge or kill the service too. Both name the socket and the mount that carried it, so an operator looking at a "connection refused" finds the directory this runner mounted beside it.
