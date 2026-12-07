@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: `dam artifact share` lets a person, or their own agent, manage who can open an artifact from a terminal. Without flags it only reads the artifact and prints its level, link and viewers. `--add` adds viewers and makes the artifact restricted, `--remove` takes viewers off and keeps the level, and `--private` closes the link; each change is one sharing write that names only the emails to add or remove, so the server keeps the rest of the list. An email the server would refuse, or `--private` with `--add`, fails before any call.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LibraryArtifact } from "api-server-api";
 import { buildShareCommand } from "../modules/artifact/commands/share.js";
 import type { ArtifactService } from "../modules/artifact/services/artifact-service.js";
@@ -8,61 +8,29 @@ import {
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../modules/shared/exit-codes.js";
+import {
+  captureCommandOutput,
+  commandOutput,
+  ok,
+  okPreflightDeps,
+  runCommand,
+} from "./command-harness.js";
 
-const ok = <T>(value: T) => ({ ok: true as const, value });
+captureCommandOutput();
 
-const deps = (svc: Partial<ArtifactService>) => ({
-  compatService: {
-    check: async () =>
-      ok({
-        kind: "ok" as const,
-        localCli: "1.0.0",
-        serverVersion: "1.0.0",
-        serverMinClient: undefined,
-        serverRecommendedClient: undefined,
-      }),
-  },
-  configService: {
-    getResolved: async () => ok({ server: "http://localhost:4444" }),
-    set: vi.fn(),
-  },
-  createArtifactService: () => svc as ArtifactService,
-});
-
-let stdout = "";
-let stderr = "";
-
-async function run(
+const run = (
   svc: Partial<ArtifactService>,
   args: string[],
   code = EXIT_SUCCESS,
-) {
-  stdout = "";
-  stderr = "";
-  await expect(
-    buildShareCommand(deps(svc)).parseAsync(args, { from: "user" }),
-  ).rejects.toThrow(`exit ${code}`);
-  return stdout;
-}
-
-beforeEach(() => {
-  vi.spyOn(process, "exit").mockImplementation((code) => {
-    throw new Error(`exit ${code}`);
-  });
-  vi.spyOn(process.stdout, "write").mockImplementation(
-    (chunk: unknown, done?: unknown) => {
-      stdout += String(chunk);
-      if (typeof done === "function") (done as () => void)();
-      return true;
-    },
+) =>
+  runCommand(
+    buildShareCommand({
+      ...okPreflightDeps(),
+      createArtifactService: () => svc as ArtifactService,
+    }),
+    args,
+    code,
   );
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
-    stderr += String(chunk);
-    return true;
-  });
-});
-
-afterEach(() => vi.restoreAllMocks());
 
 function artifact(overrides: Partial<LibraryArtifact>): LibraryArtifact {
   return {
@@ -148,13 +116,17 @@ describe("dam artifact share", () => {
   it("refuses a bad email, and --private with --add, before calling the server", async () => {
     const setSharing = vi.fn();
     await run({ setSharing }, ["art-1", "--add", "ada"], EXIT_INVALID_INPUT);
-    expect(stderr).toContain('--add takes an email address, not "ada"');
+    expect(commandOutput.stderr).toContain(
+      '--add takes an email address, not "ada"',
+    );
     await run(
       { setSharing },
       ["art-1", "--private", "--add", "ada@example.com"],
       EXIT_INVALID_INPUT,
     );
-    expect(stderr).toContain("--private cannot be used with --add");
+    expect(commandOutput.stderr).toContain(
+      "--private cannot be used with --add",
+    );
     expect(setSharing).not.toHaveBeenCalled();
   });
 
@@ -174,6 +146,6 @@ describe("dam artifact share", () => {
       ["art-1", "--add", "ada@example.com"],
       EXIT_RUNTIME_FAILURE,
     );
-    expect(stderr).toContain("in the app's Share dialog");
+    expect(commandOutput.stderr).toContain("in the app's Share dialog");
   });
 });

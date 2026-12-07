@@ -1,9 +1,14 @@
-import { afterEach, beforeEach, expect, vi } from "vitest";
 import type { ConnectionView, GitHubUserTokenProbe } from "api-server-api";
 import type { AgentService } from "../modules/agent/index.js";
 import type { ConnectionService } from "../modules/connection/services/connection-service.js";
-import { EXIT_SUCCESS } from "../modules/shared/exit-codes.js";
 import { NO_GRANTS, type SharingService } from "../modules/sharing/index.js";
+import {
+  captureCommandOutput,
+  commandOutput,
+  ok,
+  okPreflightDeps,
+  runCommand,
+} from "./command-harness.js";
 
 export const view = (over: Partial<ConnectionView>): ConnectionView => ({
   id: "conn-x",
@@ -113,76 +118,27 @@ export const deps = (
   svc: Partial<ConnectionService>,
   agents?: Partial<AgentService>,
 ) => ({
-  compatService: {
-    check: async () => ({
-      ok: true as const,
-      value: {
-        kind: "ok" as const,
-        localCli: "1.0.0",
-        serverVersion: "1.0.0",
-        serverMinClient: undefined,
-        serverRecommendedClient: undefined,
-      },
-    }),
-  },
-  configService: {
-    getResolved: async () => ({
-      ok: true as const,
-      value: { server: "http://localhost:4444" },
-    }),
-    set: vi.fn(),
-  },
+  ...okPreflightDeps(),
   createAgentService: () => {
     if (!agents) throw new Error("no agent lookup expected");
     return agents as AgentService;
   },
   createConnectionService: () => svc as ConnectionService,
   createSharingService: (): SharingService => ({
-    telegramChats: async () => ({ ok: true as const, value: [] }),
-    heldGrants: async () => ({ ok: true as const, value: NO_GRANTS }),
+    telegramChats: async () => ok([]),
+    heldGrants: async () => ok(NO_GRANTS),
   }),
   browserOpener: {
-    open: async () => ({ ok: true as const, value: undefined }),
+    open: async () => ok(undefined),
   },
 });
 
-export const output = { stdout: "", stderr: "" };
-
-export async function run(
-  command: { parseAsync: (a: string[], o: { from: "user" }) => unknown },
-  args: string[],
-  code = EXIT_SUCCESS,
-) {
-  output.stdout = "";
-  output.stderr = "";
-  await expect(command.parseAsync(args, { from: "user" })).rejects.toThrow(
-    `exit ${code}`,
-  );
-  return output.stdout;
-}
-
-export function captureOutput(): void {
-  beforeEach(() => {
-    vi.spyOn(process, "exit").mockImplementation((code) => {
-      throw new Error(`exit ${code}`);
-    });
-    vi.spyOn(process.stdout, "write").mockImplementation(
-      (chunk: unknown, done?: unknown) => {
-        output.stdout += String(chunk);
-        if (typeof done === "function") (done as () => void)();
-        return true;
-      },
-    );
-    vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
-      output.stderr += String(chunk);
-      return true;
-    });
-  });
-
-  afterEach(() => vi.restoreAllMocks());
-}
-
-export const ok = <T>(value: T) => ({ ok: true as const, value });
+export {
+  captureCommandOutput as captureOutput,
+  commandOutput as output,
+  ok,
+  runCommand as run,
+};
 
 export const FULL_SIGN_IN =
   "FULL ACCESS — every account, repository and permission the sign-in reaches";
