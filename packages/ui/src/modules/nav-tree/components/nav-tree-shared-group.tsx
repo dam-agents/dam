@@ -98,7 +98,7 @@ export function NavTreeSharedGroup({
       />
       {unfolded && (
         <NavTreeSharedRows
-          agentId={agent.id}
+          agent={agent}
           onRename={(session) => onRename(agent.id, session)}
           onNavigate={onNavigate}
         />

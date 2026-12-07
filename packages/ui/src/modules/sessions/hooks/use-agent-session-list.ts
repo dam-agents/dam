@@ -16,7 +16,6 @@ import { isOwnAgent } from "../../agents/lib/agent-editors.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
 import { useApprovalsForAgent } from "../../approvals/api/queries.js";
 import { useAttention } from "../../home/api/queries.js";
-import type { ActivityFilters } from "../../home/lib/activity-filter.js";
 import { isUnreadSession } from "../../home/lib/unread.js";
 import { useSessionSpend } from "../../spend/api/queries.js";
 import { useAgentBackgroundWork } from "../api/background-work.js";
@@ -25,14 +24,20 @@ import {
   useProvisionalSessions,
   useSessionPages,
 } from "../api/queries.js";
-import { sessionListNarrowing } from "../lib/agent-session-filters.js";
+import {
+  type SessionListFilter,
+  sessionListNarrowing,
+} from "../lib/agent-session-filters.js";
 import { draftKey, keysWithDraftContent } from "../lib/draft-key.js";
 import { shownSessionId } from "../lib/shown-session.js";
 import { useSessionConversations } from "../lib/use-session-conversations.js";
 
 const EMPTY: never[] = [];
 
-export function useAgentSessionList(agentId: string, filter?: ActivityFilters) {
+export function useAgentSessionList(
+  agentId: string,
+  filter?: SessionListFilter,
+) {
   const sessionId = useStore(shownSessionId);
   const busy = useStore((s) => s.busy);
   const pendingPermissions = useStore((s) => s.pendingPermissions);

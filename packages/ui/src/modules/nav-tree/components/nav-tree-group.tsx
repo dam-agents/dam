@@ -3,6 +3,7 @@ import type { SessionView } from "api-server-api";
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
 import { SidebarAgentActions } from "../../agents/components/sidebar-agent-actions.js";
+import { useAutoWakeOnSidebarOpen } from "../../agents/hooks/use-auto-wake-on-sidebar-open.js";
 import type { OrderDrop } from "../../agents/lib/sidebar-order.js";
 import { useSessionPinActions } from "../../sessions/api/session-pins.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
@@ -16,7 +17,7 @@ import {
 import type { GroupRows, TreeRow } from "../lib/group-rows.js";
 import { NavTreeGroupHeader } from "./nav-tree-group-header.js";
 import { NavTreeLine } from "./nav-tree-line.js";
-import { NavTreeMoreLine } from "./nav-tree-more-line.js";
+import { NavTreeMore } from "./nav-tree-more.js";
 import { NavTreePinnedRows } from "./nav-tree-pinned-rows.js";
 import { NavTreeRow } from "./nav-tree-row.js";
 
@@ -28,6 +29,8 @@ interface Props {
   stopped: string | null;
   orderReady: boolean;
   stickyHeaderClassName: string;
+  moreOpen: boolean;
+  onMoreOpenChange: (open: boolean) => void;
   onMove: (agentId: string, drop: OrderDrop) => void;
   onStep: (agentId: string, step: -1 | 1) => void;
   onRename: (agentId: string, session: SessionView) => void;
@@ -40,6 +43,7 @@ interface Props {
  * "N more" line. Folded, one line under the header sums up what the rows
  * would say, and a click on it unfolds the group. Starting a new session or
  * pinning one unfolds the group, so what the person just did stays in sight.
+ * Opening the "more" list wakes the Agent, as opening its agent view does.
  */
 export function NavTreeGroup({
   agent,
@@ -49,6 +53,8 @@ export function NavTreeGroup({
   stopped,
   orderReady,
   stickyHeaderClassName,
+  moreOpen,
+  onMoreOpenChange,
   onMove,
   onStep,
   onRename,
@@ -62,6 +68,7 @@ export function NavTreeGroup({
   const hasRows = pinned.length + recent.length > 0;
   const folded = hasRows && fold.isFolded(agent.id);
   const unfold = () => fold.setFolded(agent.id, false);
+  useAutoWakeOnSidebarOpen(agent, moreOpen);
 
   const navigate = (go: () => void) => {
     go();
@@ -76,13 +83,13 @@ export function NavTreeGroup({
     pinActions.pin(key, row.item);
     unfold();
   };
+  const openRow = (row: TreeRow) =>
+    navigate(() => openSession(row.agentId, row.sessionId, row.item?.mode));
   const renderRow = (row: TreeRow) => (
     <NavTreeRow
       key={row.sessionId}
       row={row}
-      onOpen={() =>
-        navigate(() => openSession(row.agentId, row.sessionId, row.item?.mode))
-      }
+      onOpen={() => openRow(row)}
       onTogglePin={() => togglePin(row)}
       onRename={(session) => onRename(agent.id, session)}
     />
@@ -147,7 +154,18 @@ export function NavTreeGroup({
               {recent.map(renderRow)}
             </div>
           )}
-          {more && <NavTreeMoreLine more={more} />}
+          {more && (
+            <NavTreeMore
+              agent={agent}
+              more={more}
+              rows={rows}
+              open={moreOpen}
+              onOpenChange={onMoreOpenChange}
+              onOpenRow={openRow}
+              onTogglePin={togglePin}
+              onRename={(session) => onRename(agent.id, session)}
+            />
+          )}
         </>
       )}
     </section>

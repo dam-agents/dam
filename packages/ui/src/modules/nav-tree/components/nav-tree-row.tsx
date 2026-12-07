@@ -1,5 +1,5 @@
 import type { SessionView } from "api-server-api";
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 
 import {
   ContextMenu,
@@ -32,11 +32,15 @@ export function NavTreeRow({
   onOpen,
   onTogglePin,
   onRename,
+  aside,
+  className,
 }: {
   row: TreeRow;
   onOpen: () => void;
   onTogglePin: () => void;
   onRename: (session: SessionView) => void;
+  aside?: ReactNode;
+  className?: string;
 }) {
   const mainRef = useRef<HTMLButtonElement>(null);
   const afterMenu = useRef<(() => void) | null>(null);
@@ -80,6 +84,7 @@ export function NavTreeRow({
             "group relative flex h-8 cursor-pointer items-center gap-2.5 rounded-lg pr-1 pl-[35px] transition-colors select-none",
             "has-[[data-row-main]:focus-visible]:outline-2 has-[[data-row-main]:focus-visible]:-outline-offset-2 has-[[data-row-main]:focus-visible]:outline-accent",
             row.open ? "bg-muted" : "hover:bg-muted/60",
+            className,
           )}
         >
           <NavTreeMark mark={row.mark} />
@@ -100,6 +105,7 @@ export function NavTreeRow({
               {sessionTitleLabel({ title, sessionId: row.sessionId })}
             </button>
           </Tooltip>
+          {aside}
           <div className={cn("flex shrink-0 items-center", HOVER_ACTION)}>
             <RowActionsMenu
               label="More actions"

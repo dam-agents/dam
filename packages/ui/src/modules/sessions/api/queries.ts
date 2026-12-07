@@ -43,7 +43,11 @@ import {
   readSessionHistory,
   type SessionViewPage,
 } from "./acp-session-ops.js";
-import { acpSessionsKeys, type SessionListNarrowing } from "./keys.js";
+import {
+  acpSessionsKeys,
+  isNarrowed,
+  type SessionListNarrowing,
+} from "./keys.js";
 
 const SESSION_PAGE_SIZE = 50;
 const SESSION_HISTORY_STALE_MS = 5_000;
@@ -255,7 +259,7 @@ export function useSessionPages(
 ) {
   const live = !!agentId && (options?.enabled ?? true);
   const narrowing = options?.narrowing ?? {};
-  const narrowed = !!(narrowing.channelTypes || narrowing.status);
+  const narrowed = isNarrowed(narrowing);
   const queryKey = acpSessionsKeys.pagesOf(agentId, categories, narrowing);
   const query = useInfiniteQuery({
     queryKey,

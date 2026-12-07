@@ -1,10 +1,11 @@
-import { ChevronRight } from "@carbon/icons-react";
 import type { SessionView } from "api-server-api";
+import { useState } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 
 import { getUser } from "../../../auth.js";
 import { useStore } from "../../../store.js";
+import type { AgentView } from "../../../types.js";
 import {
   useSessionPinActions,
   useSessionPins,
@@ -16,6 +17,7 @@ import { shownSessionId } from "../../sessions/lib/shown-session.js";
 import type { TreeRow } from "../lib/group-rows.js";
 import { sharedGroupRows } from "../lib/shared-group-rows.js";
 import { NavTreeLine } from "./nav-tree-line.js";
+import { NavTreeMore } from "./nav-tree-more.js";
 import { NavTreePinnedRows } from "./nav-tree-pinned-rows.js";
 import { NavTreeRow } from "./nav-tree-row.js";
 
@@ -25,18 +27,22 @@ import { NavTreeRow } from "./nav-tree-row.js";
  * failed states in place of the rows. Then the viewer's pinned rows, which
  * the viewer reorders as on an own Agent, since an Agent Editor who may use
  * sessions may also order their pins, a divider, the viewer's recent rows, and a "More" line with no counts, since
- * an Agent Editor has no unread state to count.
+ * an Agent Editor has no unread state to count. The line opens the "more"
+ * list, which reads the list this group already loaded, so it wakes nothing
+ * more.
  */
 export function NavTreeSharedRows({
-  agentId,
+  agent,
   onRename,
   onNavigate,
 }: {
-  agentId: string;
+  agent: AgentView;
   onRename: (session: SessionView) => void;
   onNavigate?: () => void;
 }) {
+  const agentId = agent.id;
   const list = useAgentSessionList(agentId);
+  const [moreOpen, setMoreOpen] = useState(false);
   const { pins } = useSessionPins();
   const pinActions = useSessionPinActions();
   const openSession = useOpenSession();
@@ -70,14 +76,15 @@ export function NavTreeSharedRows({
     if (row.pinned) pinActions.unpin(key);
     else pinActions.pin(key, null);
   };
+  const openRow = (row: TreeRow) => {
+    openSession(agentId, row.sessionId, row.item?.mode);
+    onNavigate?.();
+  };
   const renderRow = (row: TreeRow) => (
     <NavTreeRow
       key={row.sessionId}
       row={row}
-      onOpen={() => {
-        openSession(agentId, row.sessionId, row.item?.mode);
-        onNavigate?.();
-      }}
+      onOpen={() => openRow(row)}
       onTogglePin={() => togglePin(row)}
       onRename={onRename}
     />
@@ -104,11 +111,16 @@ export function NavTreeSharedRows({
           {recent.map(renderRow)}
         </div>
       )}
-      <NavTreeLine data-testid="nav-tree-more">
-        <span className="min-w-0 truncate">More</span>
-        <span className="flex-1" />
-        <ChevronRight size={12} aria-hidden className="shrink-0" />
-      </NavTreeLine>
+      <NavTreeMore
+        agent={agent}
+        more={null}
+        rows={{ pinned, recent }}
+        open={moreOpen}
+        onOpenChange={setMoreOpen}
+        onOpenRow={openRow}
+        onTogglePin={togglePin}
+        onRename={onRename}
+      />
     </>
   );
 }

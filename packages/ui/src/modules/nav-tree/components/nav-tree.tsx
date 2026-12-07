@@ -20,8 +20,9 @@ import { NavTreeGroup } from "./nav-tree-group.js";
  * and Sessions sections while the `nav-tree` Internal Feature is on: one group
  * for each Agent the person owns, in their manual order. The tree has no agent
  * view, so it clears the one the sidebar may hold when it mounts. Every row
- * comes from the attention record and the pins, so the tree wakes no Agent.
- * The section label carries the total of pinned and unread Sessions.
+ * comes from the attention record and the pins, so the tree wakes no Agent;
+ * only an open "more" list reads the Agent's own list, and one is open at a
+ * time. The section label carries the total of pinned and unread Sessions.
  */
 export function NavTree({
   stickyHeaderClassName,
@@ -49,6 +50,7 @@ export function NavTree({
     agentId: string;
     session: SessionView;
   } | null>(null);
+  const [moreOpen, setMoreOpen] = useState<string | null>(null);
 
   useEffect(() => {
     setSidebarAgent(null);
@@ -86,6 +88,12 @@ export function NavTree({
             stopped={stopped.get(agent.id) ?? null}
             orderReady={orderActions.ready}
             stickyHeaderClassName={stickyHeaderClassName}
+            moreOpen={moreOpen === agent.id}
+            onMoreOpenChange={(open) =>
+              setMoreOpen((current) =>
+                open ? agent.id : current === agent.id ? null : current,
+              )
+            }
             onMove={(id, drop) => orderActions.moveAgent(agentIds, id, drop)}
             onStep={(id, step) => orderActions.stepAgent(agentIds, id, step)}
             onRename={(agentId, session) => setRenaming({ agentId, session })}
