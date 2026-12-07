@@ -64,14 +64,20 @@ func TestIdleProbe_FollowsNoRedirect(t *testing.T) {
 
 // TEST_SCENARIO: the guest is the guest, and whatever it sends is read by the controller's own process. A body far larger than a status is not read whole: the probe stops at its limit and the guest's remaining output never enters the controller.
 func TestIdleProbe_ReadsNoMoreThanAStatus(t *testing.T) {
-	chunk := []byte(`{"idle":false,"openLinks":0}` + strings.Repeat(" ", 32<<10))
+	prefix := []byte(`{"idle":true}`)
+	spaces := bytes.Repeat([]byte(" "), 32<<10)
 	var written atomic.Int64
 	var askedToClose atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		askedToClose.Store(req.Close)
 		w.WriteHeader(http.StatusOK)
-		for i := 0; i < (64<<20)/len(chunk); i++ {
-			n, err := w.Write(chunk)
+		n, err := w.Write(prefix)
+		written.Add(int64(n))
+		if err != nil {
+			return
+		}
+		for i := 0; i < (64<<20)/len(spaces); i++ {
+			n, err := w.Write(spaces)
 			written.Add(int64(n))
 			if err != nil {
 				return
@@ -88,16 +94,24 @@ func TestIdleProbe_ReadsNoMoreThanAStatus(t *testing.T) {
 	assert.False(t, idle)
 }
 
-// TEST_SCENARIO: the guest sends a successful header and then less body than it declared, as a runtime killed mid-answer does. It was up when it was asked, so a roll must not read the broken answer as an idle silence.
+// TEST_SCENARIO: the guest sends a successful header and then less body than it declared, as a runtime killed mid-answer does, even when the partial bytes already form valid idle JSON. It was up when it was asked, so a roll must not read the broken answer as an idle silence or as idle.
 func TestIdleProbe_TakesABrokenAnswerAsRunning(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "100")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"idle":`))
+		_, _ = w.Write([]byte(`{"idle":true}`))
 	}))
 	t.Cleanup(srv.Close)
 
 	idle, answered := readIdleStatus(context.Background(), srv.URL+"/api/status")
+
+	assert.True(t, answered)
+	assert.False(t, idle)
+}
+
+// TEST_SCENARIO: the guest answers with a non-200 2xx status such as 206 Partial Content carrying valid idle JSON. Only a 200 status is parsed; any other 2xx is treated as answered and running.
+func TestIdleProbe_TreatsPartialContentAsRunning(t *testing.T) {
+	idle, answered := idleProbeAnswering(t, http.StatusPartialContent, `{"idle":true}`)
 
 	assert.True(t, answered)
 	assert.False(t, idle)

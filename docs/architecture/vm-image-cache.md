@@ -4,7 +4,7 @@ Last verified: 2026-12-07
 
 A machine reaches only its gateway, so it cannot fetch its own image.
 The **node image cache** fetches each image for it, unpacks it once into a tree, and every machine of that image on the node boots that tree read-only.
-The install's runners on a node share this host directory, so each harness image is fetched once per node.
+The install's runners on a node share this host directory, reusing the same tree while it remains cached.
 
 ## How it works
 

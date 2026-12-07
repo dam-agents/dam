@@ -105,20 +105,42 @@ describe("agent service status client", () => {
     expect(written).toBeLessThan(8 << 20);
   });
 
-  // TEST_SCENARIO: a runtime replies with any non-200 status (including 205 with valid-looking JSON, 500, or a 307 redirect). The client rejects without following redirects.
-  it.each([205, 500])(
-    "rejects non-200 status %d even with an idle JSON body",
-    async (status) => {
-      await serve((_req, res) => {
-        res.writeHead(status, { "content-type": "application/json" });
-        res.end('{"idle":true}');
-      });
+  // TEST_SCENARIO: a runtime replies with an unfinished 205 transfer carrying idle JSON. The client rejects on status and aborts so the peer sees the socket close before test teardown runs closeAllConnections().
+  it("rejects an unfinished 205 and closes the peer connection", async () => {
+    let resolvePeerClosed!: () => void;
+    const peerClosed = new Promise<"closed">((resolve) => {
+      resolvePeerClosed = () => resolve("closed");
+    });
+    await serve((_req, res) => {
+      res.socket?.on("close", resolvePeerClosed);
+      res.writeHead(205, { "transfer-encoding": "chunked" });
+      res.flushHeaders();
+      res.write('{"idle":true}');
+    });
 
-      await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
-        new RegExp(`returned ${status}`),
-      );
-    },
-  );
+    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
+      /returned 205/,
+    );
+    const closedBeforeTeardown = await Promise.race([
+      peerClosed,
+      new Promise<"still-open">((resolve) =>
+        setTimeout(() => resolve("still-open"), 1_000),
+      ),
+    ]);
+    expect(closedBeforeTeardown).toBe("closed");
+  });
+
+  // TEST_SCENARIO: a runtime replies with a 500 status even with an idle JSON body. The client rejects so the updater treats the agent as not idle.
+  it("rejects non-200 status 500 even with an idle JSON body", async () => {
+    await serve((_req, res) => {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end('{"idle":true}');
+    });
+
+    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
+      /returned 500/,
+    );
+  });
 
   // TEST_SCENARIO: a runtime answers with a 307 redirect. The client refuses the redirect and never calls the target.
   it("refuses a redirect response", async () => {
@@ -149,10 +171,21 @@ describe("agent service status client", () => {
     await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();
   });
 
-  // TEST_SCENARIO: a runtime stalls without completing the response. The client times out at its deadline so the updater treats the agent as not idle.
-  it("times out when the runtime stalls", async () => {
+  // TEST_SCENARIO: a runtime stalls without sending headers. The client times out at its deadline so the updater treats the agent as not idle.
+  it("times out when the runtime stalls before headers", async () => {
     await serve((_req, _res) => {
       // UNIT_BOUNDARY_DESCRIPTION: intentionally hold the connection open until the client's 3s deadline aborts it.
+    });
+
+    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();
+  });
+
+  // TEST_SCENARIO: a runtime sends 200 headers and {"idle":true} bytes but never ends the body. The deadline covers the body read as well, so the probe rejects rather than hanging or returning idle.
+  it("times out when the runtime stalls mid-body after 200 and idle JSON", async () => {
+    await serve((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.flushHeaders();
+      res.write('{"idle":true}');
     });
 
     await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();

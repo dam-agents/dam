@@ -497,6 +497,9 @@ func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return false, false
 	}
+	if resp.StatusCode != http.StatusOK {
+		return false, true
+	}
 	if resp.Uncompressed || len(resp.Header.Values("Content-Encoding")) > 0 {
 		return false, true
 	}
@@ -512,7 +515,7 @@ func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
 		Idle bool `json:"idle"`
 	}
 	if err := json.Unmarshal(body, &status); err != nil {
-		// UNIT_BOUNDARY_DESCRIPTION: the guest answered 2xx and ended its response, so it was up when asked: a roll that treats silence as idle must not reboot a working Agent on malformed JSON.
+		// UNIT_BOUNDARY_DESCRIPTION: the guest answered 200 and ended its response, so it was up when asked: a roll that treats silence as idle must not reboot a working Agent on malformed JSON.
 		return false, true
 	}
 	return status.Idle, true

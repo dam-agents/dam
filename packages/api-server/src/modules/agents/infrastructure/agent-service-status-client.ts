@@ -1,3 +1,4 @@
+import { fetch, type Response as UndiciResponse } from "undici";
 import { z } from "zod";
 import type { AgentBackgroundWork } from "api-server-api";
 import { agentServiceAddress } from "./k8s.js";
@@ -30,7 +31,7 @@ export interface AgentServiceStatusClient {
   backgroundWork(agentId: string): Promise<AgentBackgroundWork>;
 }
 
-async function readBoundedText(res: Response): Promise<string> {
+async function readBoundedText(res: UndiciResponse): Promise<string> {
   const body = res.body;
   if (!body) return "";
   const reader = body.getReader();
@@ -63,25 +64,35 @@ async function readStatus(
   agentId: string,
   namespace: string,
 ): Promise<z.infer<typeof statusSchema>> {
-  const res = await fetch(
-    `http://${agentServiceAddress(agentId, namespace)}/api/status`,
-    {
-      headers: { "accept-encoding": "identity" },
-      redirect: "error",
-      signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
-    },
-  );
-  if (res.status !== 200) {
-    await res.body?.cancel().catch(() => {});
-    throw new Error(`agent service status returned ${res.status}`);
-  }
-  if (res.headers.has("content-encoding")) {
-    await res.body?.cancel().catch(() => {});
-    throw new Error(
-      "agent service status returned unexpected content-encoding",
+  const controller = new AbortController();
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(STATUS_TIMEOUT_MS),
+    controller.signal,
+  ]);
+  let res: UndiciResponse | undefined;
+  try {
+    res = await fetch(
+      `http://${agentServiceAddress(agentId, namespace)}/api/status`,
+      {
+        headers: { "accept-encoding": "identity" },
+        redirect: "error",
+        signal,
+      },
     );
+    if (res.status !== 200) {
+      throw new Error(`agent service status returned ${res.status}`);
+    }
+    if (res.headers.has("content-encoding")) {
+      throw new Error(
+        "agent service status returned unexpected content-encoding",
+      );
+    }
+    return statusSchema.parse(JSON.parse(await readBoundedText(res)));
+  } catch (err) {
+    await res?.body?.cancel().catch(() => {});
+    controller.abort();
+    throw err;
   }
-  return statusSchema.parse(JSON.parse(await readBoundedText(res)));
 }
 
 export async function agentServiceIsIdle(
