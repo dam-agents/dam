@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   grantedProviderRefs,
   harnessOptions,
+  modelProviderLabel,
   nextPair,
   providerOptions,
 } from "../../modules/sessions/lib/session-pair-options.js";
@@ -171,5 +172,24 @@ describe("routesSessionPairs", () => {
   // TEST_SCENARIO: A kit image may replace a harness manifest with one that has no harness config; that harness is not a sign of an old image.
   it("ignores a harness without a harness config", () => {
     expect(routesSessionPairs([{ harnessConfig: false }])).toBe(true);
+  });
+});
+
+describe("provider labels", () => {
+  // TEST_SCENARIO: a connection the owner named "bob" still reads as Bob Shell, the name Settings / Providers shows.
+  it("names a provider connection by its Settings name", () => {
+    const { owned } = grantedProviderRefs(
+      [],
+      [{ id: "c1", name: "bob", templateId: "bob" }],
+    );
+    expect(owned[0]?.name).toBe("Bob Shell");
+  });
+
+  // TEST_SCENARIO: the trigger shows model (provider), and drops what is missing instead of inventing a model.
+  it("reads model (provider), else whichever is known", () => {
+    expect(modelProviderLabel("glm", "Curve", "Pi")).toBe("glm (Curve)");
+    expect(modelProviderLabel(null, "Curve", "Pi")).toBe("Curve");
+    expect(modelProviderLabel("glm", undefined, "Pi")).toBe("glm");
+    expect(modelProviderLabel(null, undefined, "Pi")).toBe("Pi");
   });
 });

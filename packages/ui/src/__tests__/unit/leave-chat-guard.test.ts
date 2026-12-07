@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { shownSessionId } from "../../modules/sessions/lib/shown-session.js";
 import { useStore } from "../../store.js";
 
 vi.hoisted(() => {
@@ -55,5 +56,18 @@ describe("leaving the chat with a docked artifact", () => {
     await settle();
     expect(store.getState().view).toBe("home");
     expect(store.getState().dock).toBeNull();
+  });
+});
+
+describe("opening another Agent's Session", () => {
+  // TEST_SCENARIO: right after openAgentSession, before the chat view resumes it, the pending Session is the shown one, so the Agent row is not current.
+  it("shows the pending Session before the chat view resumes it", () => {
+    useStore.getState().resetChatContext();
+    useStore.setState({ view: "chat", selectedAgent: "a1", sessionId: "s0" });
+    useStore.getState().openAgentSession("a2", "s1");
+    const s = useStore.getState();
+    expect(s.selectedAgent).toBe("a2");
+    expect(s.sessionId).toBeNull();
+    expect(shownSessionId(s)).toBe("s1");
   });
 });

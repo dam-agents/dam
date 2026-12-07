@@ -1,5 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { Collapse } from "../../components/ui/collapse.js";
 import {
   clampSidebarWidth,
   dragSidebarWidth,
@@ -38,5 +41,18 @@ describe("sidebar width", () => {
 
   it("TEST_SCENARIO: a drag that ends where it started leaves the width where it was, however far past a bound it went", () => {
     expect(drag(400, [300, -100, -200])[2]).toBe(400);
+  });
+});
+
+describe("Collapse", () => {
+  // TEST_SCENARIO: a first render that is open carries no starting style, so nothing slides; a first render that is closed renders nothing.
+  it("does not slide content that is open on its first render", () => {
+    const render = (open: boolean) =>
+      renderToStaticMarkup(createElement(Collapse, { open, children: "list" }));
+    const html = render(true);
+    expect(html).toContain("grid-rows-[1fr]");
+    expect(html).not.toContain("starting:");
+    expect(html).toContain("motion-reduce:transition-none");
+    expect(render(false)).toBe("");
   });
 });

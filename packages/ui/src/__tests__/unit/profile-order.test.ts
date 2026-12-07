@@ -2,7 +2,10 @@
 import type { ProfileWithUsage } from "api-server-api";
 import { expect, it } from "vitest";
 
-import { sortProfiles } from "../../modules/profiles/lib/profile-detail.js";
+import {
+  sortProfiles,
+  usedBy,
+} from "../../modules/profiles/lib/profile-detail.js";
 
 const profile = (
   name: string,
@@ -31,4 +34,20 @@ it("puts the most used first, then by name", () => {
       ]),
     ).map((p) => p.name),
   ).toEqual(["Busy", "Zeta", "Alpha", "Beta"]);
+});
+
+/** TEST_SCENARIO: one name per kind reads singular, several read plural with "and" before the last, and the kinds follow each other. */
+it("names each kind once", () => {
+  expect(
+    usedBy({ agents: ["Reginald", "Celestine"], channels: [], schedules: [] }),
+  ).toBe("the agents Reginald and Celestine");
+  expect(
+    usedBy({
+      agents: ["Reginald"],
+      channels: ["#ops"],
+      schedules: ["“Nightly”", "“Weekly”", "“Monthly”"],
+    }),
+  ).toBe(
+    "the agent Reginald, the channel #ops, the schedules “Nightly”, “Weekly” and “Monthly”",
+  );
 });
