@@ -117,6 +117,12 @@ func luaSpendMeterParams(p bootstrapParams, c envoyHostChain) string {
 		}
 	}
 	sort.Strings(providers)
+	var others []string
+	for _, id := range c.ConnectionIDs() {
+		if _, metered := templates[id]; !metered {
+			others = append(others, id)
+		}
+	}
 	return "local NS = " + strconv.Quote(spendMetadataNamespace) + "\n" +
 		"local ADDRESS_HEADER = " + strconv.Quote(connectionAddressHeader) + "\n" +
 		"local SESSION_HEADER = " + strconv.Quote(sessionStampHeader) + "\n" +
@@ -128,6 +134,7 @@ func luaSpendMeterParams(p bootstrapParams, c envoyHostChain) string {
 		"local UNRECOGNIZED = " + strconv.Quote(spendDialectUnrecognized) + "\n" +
 		"local PAYER = " + strconv.Quote(p.PayerID()) + "\n" +
 		"local CONNECTIONS = " + luaStringMap(templates) + "\n" +
+		"local OTHER_CONNECTIONS = " + luaStringSet(others) + "\n" +
 		"local DEFAULT_CONN = " + strconv.Quote(defaultConn) + "\n" +
 		"local CHAIN_PROVIDERS = " + strconv.Quote(strings.Join(providers, ",")) + "\n"
 }
@@ -516,6 +523,8 @@ function envoy_on_request(rh)
   local path = string.match(h:get(":path") or "/", "^[^?]*")
   path = string.match(path, ADDRESSED_PATH) or path
   local conn = h:get(ADDRESS_HEADER)
+  -- UNIT_BOUNDARY_DESCRIPTION: an address that names no Connection of this chain is stale, another host's, or made up, so it counts as no address: the request is metered like any unaddressed one.
+  if conn ~= nil and CONNECTIONS[conn] == nil and not OTHER_CONNECTIONS[conn] then conn = nil end
   local providers = CHAIN_PROVIDERS
   local not_a_model_call = false
   if conn ~= nil then
