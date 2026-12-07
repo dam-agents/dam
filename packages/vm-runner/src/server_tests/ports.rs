@@ -49,6 +49,84 @@ async fn ports_are_unique_and_a_delete_waits_for_work_in_flight() {
     );
 }
 
+// TEST_SCENARIO: a runner that adopts a machine and cannot bind its port keeps trying while the machine answers, so a bind that fails at adoption does not leave the machine unreachable through its Service for good. The bind stays taken until the machine reports ready, so a retry that only came back to an unanswered machine would leave it unpublished; the guest is then reached through the published port, with no new spec sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_that_cannot_be_bound_at_adoption_is_published_once_it_can() {
+    let h = Harness::new("republish-retry");
+    let _guest = guest(h.base);
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.server.hand_off().await;
+    assert!(!h.server.forwarder.is_published("m1"));
+
+    let held = Arc::new(AtomicBool::new(true));
+    let refusing = held.clone();
+    let listen: Arc<Listen> = Arc::new(move |port| {
+        if refusing.load(Ordering::SeqCst) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AddrInUse,
+                "the port is still held",
+            ));
+        }
+        retrying_listen()(port)
+    });
+    let next = Harness {
+        dir: h.dir.clone(),
+        fake: h.fake.clone(),
+        server: Server::start(
+            Config {
+                state_dir: h.dir.join("machines"),
+                image_dir: h.dir.join("images"),
+                images: None,
+                image_budget: 1 << 40,
+                init: None,
+                runc: None,
+                ports: h.base..=h.base + 1,
+                memory_mib: 1 << 20,
+                reserve_mib: 0,
+                headroom_mib: 0,
+                boot_mib: 0,
+                listen: Some(listen),
+                runtime: None,
+                cgroup_dir: None,
+                measure_storage: Arc::new(|| None),
+            },
+            h.fake.clone(),
+        )
+        .unwrap(),
+        base: h.base,
+    };
+    next.until("m1", "ready", |s| s.ready).await;
+    assert!(
+        !next.server.forwarder.is_published("m1"),
+        "the port was published while the bind was refused"
+    );
+    let calls = next.fake.calls();
+
+    held.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + ACTION_DEADLINE;
+    while !next.server.forwarder.is_published("m1") {
+        assert!(
+            Instant::now() < deadline,
+            "the port was never published again"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        next.fake.calls(),
+        calls,
+        "publishing took an action of its own"
+    );
+
+    let mut conn = std::net::TcpStream::connect(("127.0.0.1", h.base)).unwrap();
+    conn.write_all(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut reply = String::new();
+    conn.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    next.server.close().await;
+}
+
 // TEST_SCENARIO: a restarted runner has lost its listeners, but the machines' ports are still on disk. It publishes each of them again as it starts, so the agents' Services keep reaching them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_runner_republishes_its_ports() {
