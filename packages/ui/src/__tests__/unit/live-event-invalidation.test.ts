@@ -9,10 +9,6 @@ const { trpc } = await import("../../trpc.js");
 const { agentsKeys } = await import("../../modules/agents/api/queries.js");
 const { invalidateForLiveEvent } =
   await import("../../modules/live-events/invalidation.js");
-const { approvalsKeys } =
-  await import("../../modules/approvals/api/queries.js");
-const { egressRulesKeys } =
-  await import("../../modules/egress-rules/api/queries.js");
 
 const unsubscribes: (() => void)[] = [];
 afterEach(() => {
@@ -95,10 +91,12 @@ it("refreshes every live family on a sync hint", async () => {
     "harness config status": trpc.harnessConfig.status.queryKey({
       agentId: "A",
     }),
-    "owner approvals": approvalsKeys.forOwner(),
-    "agent approvals": approvalsKeys.forAgent("A"),
-    "egress rules": egressRulesKeys.forAgent("A"),
-    "egress preset": egressRulesKeys.currentPreset("A"),
+    "owner approvals": trpc.approvals.listForOwner.queryKey(),
+    "agent approvals": trpc.approvals.listForInstance.queryKey({
+      agentId: "A",
+    }),
+    "egress rules": trpc.egressRules.listForAgent.queryKey({ agentId: "A" }),
+    "egress preset": trpc.egressRules.currentPreset.queryKey({ agentId: "A" }),
     "agent schedules": trpc.schedules.list.queryKey({ agentId: "A" }),
     "owner schedules": trpc.schedules.listForOwner.queryKey(),
     "reserved budget": trpc.budgets.reserved.queryKey(),

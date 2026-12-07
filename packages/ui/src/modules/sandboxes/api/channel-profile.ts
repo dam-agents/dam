@@ -1,7 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import type { SessionChoiceReferences, SessionPair } from "api-server-api";
 
-import { api } from "../../../api.js";
 import { trpc } from "../../../trpc.js";
 import { agentsKeys } from "../../agents/api/queries.js";
 import { telegramChatsQueryOptions } from "../../telegram/api/queries.js";
@@ -14,14 +12,7 @@ import { telegramChatsQueryOptions } from "../../telegram/api/queries.js";
  */
 export function useSetChannelChoice(agentId: string) {
   return useMutation({
-    mutationFn: (
-      input: {
-        type: "slack" | "telegram";
-        slackChannelId?: string;
-        conversationId?: string;
-        pair: SessionPair | null;
-      } & SessionChoiceReferences,
-    ) => api.channels.setChoice.mutate({ agentId, ...input }),
+    ...trpc.channels.setChoice.mutationOptions(),
     /* UNIT_BOUNDARY_DESCRIPTION: a Slack row reads the agent's channel list and
      * a Telegram row its bound chats, and a chat's pick lives on the binding
      * row, so both are refetched rather than one; the owner's profiles are

@@ -11,17 +11,17 @@ import { ToggleRow } from "@/components/ui/toggle-row";
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
-import { confirmWebSearchControlRestart } from "../../egress-rules/gateway-restart.js";
 import {
   useSetWebSearchControl,
   useSetWebSearchRule,
 } from "../api/mutations.js";
 import { useWebSearchState } from "../api/queries.js";
+import { confirmWebSearchControlRestart } from "../gateway-restart.js";
 import {
   ruleChoiceOf,
   verdictOfChoice,
   WEB_SEARCH_RULE_CHOICES,
-} from "../lib/rule-choice.js";
+} from "../web-search-rule-choice.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the agent's Web search control in its network settings: the switch that makes its gateway hold every web search for the owner, which restarts the gateway and so asks first, and the agent's one web search rule, which answers every search without asking once the switch is on. The rule shows while the switch is off too when one is stored, and turning the switch on names it, because a stored rule answers in place of the hold the switch promises; so the switch turns on only once the rule has loaded, and a failed load says so with a retry. The text names which harnesses the control covers and says that Codex loses its built-in search, because Codex's hosted search never reaches the gateway as a request of its own and is refused, and says that Claude Code stops asking about a search while the switch is on, because the chat's Tool approval no longer decides it.

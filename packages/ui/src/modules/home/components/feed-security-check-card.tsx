@@ -4,12 +4,12 @@ import { Button } from "@/components/ui/button";
 
 import { timeAgo } from "../../../lib/format-time.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
-import { FeedNoticeCard } from "../../home/components/feed-notice-card.js";
 import {
   SECURITY_CHECK_DISMISS_HINT,
   SECURITY_CHECK_OPEN_LABEL,
   securityCheckHeadline,
 } from "../lib/security-check-copy.js";
+import { FeedNoticeCard } from "./feed-notice-card.js";
 
 interface Props {
   notice: SecurityCheckNotice;

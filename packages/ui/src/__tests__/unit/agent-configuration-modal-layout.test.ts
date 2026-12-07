@@ -61,7 +61,7 @@ vi.mock("../../modules/sandboxes/hooks/use-agent-management.js", () => ({
   }),
 }));
 vi.mock(
-  "../../modules/security-checks/components/security-check-level-setting.js",
+  "../../modules/assistants/components/security-check-level-setting.js",
   () => ({
     SecurityCheckLevelSetting: () => null,
   }),
