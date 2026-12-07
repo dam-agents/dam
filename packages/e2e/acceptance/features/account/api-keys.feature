@@ -137,7 +137,7 @@ Feature: API keys
       And Ada has an agent called "scratch"
       And Ada has an API key called "ci" for "helper" that may "schedules:manage" there
       When Ada makes a schedule called "nightly" on "scratch" with the key "ci"
-      Then Ada is refused as not allowed
+      Then Ada is told there is no agent called "scratch"
 
   @wip
   Rule: A key for an agent holds only what an agent may ever do

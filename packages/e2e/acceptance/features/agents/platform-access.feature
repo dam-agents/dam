@@ -63,9 +63,9 @@ Feature: An agent on the platform
       Then Ada sees "builder" answer with "builder"
       And Ada sees "builder" answer without "scratch"
 
-  @wip
   Rule: An agent manages its own schedules on the platform, and no other agent's
 
+    @wip
     Example: builder makes a schedule for itself
       Given Ada has a running agent called "builder" that makes a schedule called "nightly" for itself on the platform when it answers
       When Ada sends "Schedule nightly" to "builder"
