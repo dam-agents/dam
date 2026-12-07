@@ -6,7 +6,7 @@
 // TEST_OVERVIEW: rather than failed.
 import { describe, expect, it, vi } from "vitest";
 import { buildFirstResultCommand } from "../modules/onboarding/commands/first-result.js";
-import type { OnboardingService } from "../modules/onboarding/services/onboarding-service.js";
+import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_SUCCESS,
@@ -14,7 +14,6 @@ import {
 import {
   captureCommandOutput,
   commandOutput,
-  ok,
   okPreflightDeps,
   runCommand,
 } from "./command-harness.js";
@@ -22,14 +21,21 @@ import {
 captureCommandOutput();
 
 async function run(
-  svc: Partial<OnboardingService>,
+  handlers: {
+    recordFirstResult?: (input: unknown) => Promise<unknown>;
+  },
   args: string[],
   code = EXIT_SUCCESS,
 ) {
   await runCommand(
     buildFirstResultCommand({
       ...okPreflightDeps(),
-      createOnboardingService: () => svc as OnboardingService,
+      buildTrpc: () =>
+        ({
+          assistants: {
+            recordFirstResult: { mutate: handlers.recordFirstResult },
+          },
+        }) as unknown as TrpcClient,
     }),
     args,
     code,
@@ -40,13 +46,11 @@ async function run(
 describe("dam onboarding first-result", () => {
   // TEST_SCENARIO: the assistant reports a schedule with the reference the person will read; the kind and the reference reach the server as they were given, and the recorded result is printed.
   it("sends the kind and the reference it was given", async () => {
-    const recordFirstResult = vi.fn(async () =>
-      ok({
-        kind: "schedule" as const,
-        ref: "agent-dammy/weekly",
-        at: "2026-11-12T09:00:00.000Z",
-      }),
-    );
+    const recordFirstResult = vi.fn(async () => ({
+      kind: "schedule" as const,
+      ref: "agent-dammy/weekly",
+      at: "2026-11-12T09:00:00.000Z",
+    }));
     const { stdout } = await run({ recordFirstResult }, [
       "schedule",
       "--ref",
@@ -80,7 +84,7 @@ describe("dam onboarding first-result", () => {
     };
     expect(
       (
-        await run({ recordFirstResult: async () => ok(first) }, [
+        await run({ recordFirstResult: async () => first }, [
           "artifact",
           "--json",
         ])
@@ -88,11 +92,8 @@ describe("dam onboarding first-result", () => {
     ).toBe(`${JSON.stringify(first)}\n`);
 
     expect(
-      (
-        await run({ recordFirstResult: async () => ok(null) }, [
-          "knowledgeBase",
-        ])
-      ).stdout,
+      (await run({ recordFirstResult: async () => null }, ["knowledgeBase"]))
+        .stdout,
     ).toContain("Nothing recorded");
   });
 });

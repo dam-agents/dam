@@ -1,15 +1,13 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import type { ApprovalService } from "../services/approval-service.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { durableOrOnce, printOutcomeAndExit } from "./outcome.js";
 
-export function buildDenyCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createApprovalService: (host: string) => ApprovalService;
-}): Command {
+export function buildDenyCommand(deps: TrpcCommandDeps): Command {
   return new Command("deny")
     .description("Deny a pending request from the inbox")
     .argument("<id>", "approval id (copy from `dam approval list`)")
@@ -33,12 +31,12 @@ export function buildDenyCommand(deps: {
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
 
-        const service = deps.createApprovalService(host);
+        const trpc = deps.buildTrpc(host);
         const result = await (opts.once
-          ? service.dismiss(id)
+          ? trpcCall(() => trpc.approvals.dismiss.mutate({ id }))
           : durableOrOnce(
-              () => service.denyForever(id),
-              () => service.dismiss(id),
+              () => trpcCall(() => trpc.approvals.denyForever.mutate({ id })),
+              () => trpcCall(() => trpc.approvals.dismiss.mutate({ id })),
             ));
         exitOnServiceError(result, host);
 

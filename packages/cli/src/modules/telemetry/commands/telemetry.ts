@@ -10,24 +10,24 @@ import {
 
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import type { TokenProvider } from "../../auth/index.js";
 import { ok, type Result } from "../../../result.js";
 import type { AuthRequiredError, TransportError } from "../../shared/errors.js";
-import type { SpendService } from "../../spend/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type {
-  ExportOutcome,
-  ExportRequest,
-} from "../infrastructure/export-client.js";
-import type { TelemetryService } from "../services/telemetry-service.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
+import { createExportClient } from "../infrastructure/export-client.js";
 
 const DEFAULT_SINCE_HOURS = TELEMETRY_DEFAULT_SINCE_HOURS;
 const EXPORT_SINCE_HOURS = TELEMETRY_MAX_SINCE_HOURS;
@@ -67,7 +67,7 @@ function costText(amounts: readonly SpendAmount[] | undefined): string {
 }
 
 async function turnSpendOf(
-  spend: SpendService,
+  trpc: TrpcClient,
   query: { agentId: string; sessionId: string },
   turns: readonly TurnSummary[],
 ): Promise<
@@ -75,10 +75,12 @@ async function turnSpendOf(
 > {
   const windows = spendTurnWindows(turns);
   if (windows.length === 0) return ok(new Map());
-  const result = await spend.turns({
-    ...query,
-    windows: windows.map(({ from, to }) => ({ from, to })),
-  });
+  const result = await trpcCall(() =>
+    trpc.spend.turns.query({
+      ...query,
+      windows: windows.map(({ from, to }) => ({ from, to })),
+    }),
+  );
   if (!result.ok) return result;
   return ok(
     new Map(
@@ -90,15 +92,9 @@ async function turnSpendOf(
   );
 }
 
-interface Deps {
-  compatService: CompatService;
-  configService: ConfigService;
+interface Deps extends TrpcCommandDeps {
+  tokenProvider: TokenProvider;
   createAgentService: (host: string) => AgentService;
-  createSpendService: (host: string) => SpendService;
-  createTelemetryService: (host: string) => TelemetryService;
-  createExportClient: (host: string) => {
-    run: (req: ExportRequest) => Promise<ExportOutcome>;
-  };
 }
 
 async function hostAndAgent(deps: Deps, ref: string, server?: string) {
@@ -156,14 +152,17 @@ export function buildTelemetryCommand(deps: Deps): Command {
           return process.exit(EXIT_INVALID_INPUT);
         }
 
-        const result = await deps.createTelemetryService(host).turns({
-          agentId: agent.id,
-          sessionId: opts.session,
-          sinceHours,
-          limit: 100,
-          spanLimit: 1000,
-          logLimit: 1000,
-        });
+        const trpc = deps.buildTrpc(host);
+        const result = await trpcCall(() =>
+          trpc.telemetry.turns.query({
+            agentId: agent.id,
+            sessionId: opts.session,
+            sinceHours,
+            limit: 100,
+            spanLimit: 1000,
+            logLimit: 1000,
+          }),
+        );
         exitOnServiceError(result, host);
         if (!result.value.available) {
           process.stderr.write(`${result.value.reason}\n`);
@@ -171,7 +170,7 @@ export function buildTelemetryCommand(deps: Deps): Command {
         }
         const { turns } = result.value;
         const spend = await turnSpendOf(
-          deps.createSpendService(host),
+          trpc,
           { agentId: agent.id, sessionId: opts.session },
           turns,
         );
@@ -259,7 +258,13 @@ export function buildTelemetryCommand(deps: Deps): Command {
           return process.exit(EXIT_INVALID_INPUT);
         }
 
-        const outcome = await deps.createExportClient(host).run({
+        const outcome = await createExportClient({
+          host,
+          getToken: async () => {
+            const token = await deps.tokenProvider.getValidAccessToken(host);
+            return token.ok ? token.value : null;
+          },
+        }).run({
           agentId: agent.id,
           ...(opts.session === undefined ? {} : { sessionId: opts.session }),
           signal: opts.signal,

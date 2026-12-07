@@ -42,11 +42,21 @@ function setup(connections: ConnectionView[] = [provider]) {
   const create = vi.fn().mockResolvedValue(agent);
   const getAgent = vi.fn().mockResolvedValue({ ok: true, value: agent });
   const trpc = {
+    templates: {
+      list: {
+        query: vi
+          .fn()
+          .mockResolvedValue([
+            { id: "claude-code", name: "Claude Code", image: agent.image },
+          ]),
+      },
+    },
     connections: { list: { query: listConnections } },
     agents: { create: { mutate: create } },
   } as unknown as TrpcClient;
   const command = buildCreateCommand({
     ...okPreflightDeps(),
+    buildTrpc: () => trpc,
     createAgentService: () => ({
       list: vi.fn(),
       get: getAgent,
@@ -58,13 +68,6 @@ function setup(connections: ConnectionView[] = [provider]) {
       runtimeFleet: vi.fn(),
       kept: vi.fn(),
     }),
-    createTemplateService: () => ({
-      list: async () => ({
-        ok: true,
-        value: [{ id: "claude-code", name: "Claude Code", image: agent.image }],
-      }),
-    }),
-    createTrpcClient: () => trpc,
     createKitService: () => {
       throw new Error("no kit in a plain create");
     },

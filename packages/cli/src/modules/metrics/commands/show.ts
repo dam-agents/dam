@@ -8,11 +8,14 @@ import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
 import type { TokenProvider } from "../../auth/index.js";
 import type { SessionsPort } from "../../chat/services/sessions-service.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderFittedTable, renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import {
   callCostText,
@@ -26,7 +29,6 @@ import {
   UNKNOWN_MODEL,
   UNKNOWN_MODEL_NOTE,
 } from "../domain/spend-window.js";
-import type { MetricsService } from "../services/metrics-service.js";
 
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
@@ -35,14 +37,13 @@ const wholeNumberUpTo = (raw: string, max: number): number | null => {
   return n >= 1 && n <= max ? n : null;
 };
 
-export function buildMetricsCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  tokenProvider: TokenProvider;
-  createAgentService: (host: string) => AgentService;
-  createSessionsPort: (host: string, token: string) => SessionsPort;
-  createMetricsService: (host: string) => MetricsService;
-}): Command {
+export function buildMetricsCommand(
+  deps: TrpcCommandDeps & {
+    tokenProvider: TokenProvider;
+    createAgentService: (host: string) => AgentService;
+    createSessionsPort: (host: string, token: string) => SessionsPort;
+  },
+): Command {
   return new Command("metrics")
     .description(
       "Show an Agent's measured spend — by model and by session — and its recent calls",
@@ -122,27 +123,33 @@ export function buildMetricsCommand(deps: {
           agent.state === "running" ||
           agent.state === "starting" ||
           agent.state === "preparing_workspace";
-        const metrics = deps.createMetricsService(host);
-        const metering = await metrics.metering();
+        const trpc = deps.buildTrpc(host);
+        const metering = await trpcCall(() => trpc.spend.metering.query());
         exitOnServiceError(metering, host);
         const now = new Date();
         const days = spendWindow({ startDay: metering.value.startDay, now });
         const range =
           sinceHours === undefined ? days : { at: hourWindow(sinceHours, now) };
         const [breakdown, sessions, overview, titles] = await Promise.all([
-          metrics.breakdown({ agentId: agent.id, ...range }),
-          metrics.sessions({
-            agentId: agent.id,
-            ...range,
-            ...(opts.session && { sessionIds: [opts.session] }),
-            limit: SPEND_SESSIONS_MAX,
-          }),
-          metrics.overview({
-            agentId: agent.id,
-            sessionId: opts.session,
-            sinceHours,
-            limit,
-          }),
+          trpcCall(() =>
+            trpc.spend.breakdown.query({ agentId: agent.id, ...range }),
+          ),
+          trpcCall(() =>
+            trpc.spend.sessions.query({
+              agentId: agent.id,
+              ...range,
+              ...(opts.session && { sessionIds: [opts.session] }),
+              limit: SPEND_SESSIONS_MAX,
+            }),
+          ),
+          trpcCall(() =>
+            trpc.metrics.overview.query({
+              agentId: agent.id,
+              sessionId: opts.session,
+              sinceHours,
+              limit,
+            }),
+          ),
           titlesWorthAWake
             ? fetchTitles().catch(() => new Map<string, string>())
             : Promise.resolve(new Map<string, string>()),
@@ -161,7 +168,9 @@ export function buildMetricsCommand(deps: {
           : [];
         const costs =
           routerCallIds.length > 0
-            ? await metrics.calls({ agentId: agent.id, routerCallIds })
+            ? await trpcCall(() =>
+                trpc.spend.calls.query({ agentId: agent.id, routerCallIds }),
+              )
             : null;
         const costOf = new Map(
           (costs?.ok ? costs.value.calls : []).map((c) => [c.routerCallId, c]),

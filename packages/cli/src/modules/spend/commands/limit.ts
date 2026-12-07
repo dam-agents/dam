@@ -10,23 +10,22 @@ import {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   resolveConnectionRef,
   type ConnectionService,
 } from "../../connection/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { SpendService } from "../services/spend-service.js";
 
-interface LimitDeps {
-  compatService: CompatService;
-  configService: ConfigService;
+interface LimitDeps extends TrpcCommandDeps {
   createAgentService: (host: string) => AgentService;
   createConnectionService: (host: string) => ConnectionService;
-  createSpendService: (host: string) => SpendService;
 }
 
 interface ScopeOptions {
@@ -148,7 +147,9 @@ async function saveLimit(
     fail(input.error.issues[0]?.message ?? "invalid limit");
   }
   exitOnServiceError(
-    await deps.createSpendService(host).setLimit(input.data),
+    await trpcCall(() =>
+      deps.buildTrpc(host).spend.setLimit.mutate(input.data),
+    ),
     host,
   );
 }

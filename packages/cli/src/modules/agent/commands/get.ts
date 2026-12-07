@@ -2,18 +2,17 @@ import { Command } from "commander";
 import type { ChannelConfig } from "api-server-api";
 import { ChannelType } from "api-server-api";
 import { type AgentView, displayState } from "../domain/agent-view.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import type { AgentService } from "../services/agent-service.js";
-import {
-  readAgentModels,
-  type AgentModelsService,
-} from "../services/agent-models-service.js";
+import { readAgentModels } from "../services/agent-models-service.js";
 import {
   modelEntries,
   renderEntries,
   type AgentModelsView,
 } from "../domain/agent-models.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { renderAvatar } from "../domain/agent-avatar.js";
 import { resolveAgentOrExit } from "./errors.js";
@@ -31,13 +30,12 @@ const RESTART_REASON: Record<string, string> = {
   GuestStoppedAnswering: "it stopped answering",
 };
 
-export function buildGetCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createAgentModelsService: (host: string) => AgentModelsService;
-  createKitService: (host: string) => KitService;
-}): Command {
+export function buildGetCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+    createKitService: (host: string) => KitService;
+  },
+): Command {
   return new Command("get")
     .description("Show one Agent's details, addressed by name or ID")
     .argument("<ref>", "Agent Ref — name or 'agent-…' ID")
@@ -59,7 +57,7 @@ export function buildGetCommand(deps: {
       const svc = deps.createAgentService(host);
       const agent = await resolveAgentOrExit(svc, ref, host);
       const [models, kitUpdate] = await Promise.all([
-        readAgentModels(deps.createAgentModelsService(host), agent.id),
+        readAgentModels(deps.buildTrpc(host), agent.id),
         readKitUpdate(deps.createKitService(host), agent),
       ]);
 

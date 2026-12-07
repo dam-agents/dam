@@ -1,12 +1,14 @@
 import {
   aliasForTemplateId,
+  harnessCatalogOf,
   parseQualifiedModel,
   type ConnectionView,
   type DefaultKind,
   type SessionDefaultsView,
   type SessionPair,
 } from "api-server-api";
-import type { AgentModelsService } from "./agent-models-service.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 
 export interface DefaultMove {
   kind: DefaultKind;
@@ -41,7 +43,7 @@ const sameModel = (a: string, b: string): boolean => {
  * for the caller to warn about.
  */
 export async function moveDefaultsOffRevoked(
-  svc: AgentModelsService,
+  trpc: TrpcClient,
   agentId: string,
   input: {
     before: SessionDefaultsView;
@@ -63,8 +65,12 @@ export async function moveDefaultsOffRevoked(
     pair?.provider && !input.revoked.has(pair.provider) ? pair.provider : null;
 
   const [after, granted] = await Promise.all([
-    svc.savedDefaults(agentId),
-    svc.grantedConnectionIds(agentId),
+    trpcCall(() => trpc.harnessConfig.sessionDefaults.query({ agentId })),
+    trpcCall(async () =>
+      (
+        await trpc.connections.getAgentConnections.query({ agentId })
+      ).connections.map((c) => c.connectionId),
+    ),
   ]);
   const unread = !after.ok ? after.error : !granted.ok ? granted.error : null;
   if (!after.ok || !granted.ok)
@@ -91,21 +97,27 @@ export async function moveDefaultsOffRevoked(
         input.connections.find((c) => c.id === from)?.templateId ?? "",
       ) ?? parseQualifiedModel(pair.model, { claudePrefix: true })?.alias;
     const found = alias
-      ? await replacementFor(svc, agentId, pair, alias, granted.value)
+      ? await replacementFor(trpc, agentId, pair, alias, granted.value)
       : { to: null };
     if (found.to === null) {
       if (found.reason) refused.set(kind, found.reason);
       continue;
     }
     const to = found.to;
-    const saved = await svc.rememberDefault(agentId, kind, {
-      ...pair,
-      provider: to,
-    });
+    const saved = await trpcCall(() =>
+      trpc.harnessConfig.rememberSessionPair.mutate({
+        agentId,
+        kind,
+        ...pair,
+        provider: to,
+      }),
+    );
     if (!saved.ok) refused.set(kind, saved.error.reason);
   }
 
-  const final = await svc.savedDefaults(agentId);
+  const final = await trpcCall(() =>
+    trpc.harnessConfig.sessionDefaults.query({ agentId }),
+  );
   return stranded.map(({ kind, pair, from }) => {
     const to = final.ok ? held(final.value[kind]) : null;
     const reason =
@@ -124,13 +136,18 @@ export async function moveDefaultsOffRevoked(
 }
 
 async function replacementFor(
-  svc: AgentModelsService,
+  trpc: TrpcClient,
   agentId: string,
   pair: SessionPair,
   alias: string,
   granted: readonly string[],
 ): Promise<{ to: string | null; reason?: string }> {
-  const catalog = await svc.catalog(agentId, pair.harness);
+  const catalog = await trpcCall(async () =>
+    harnessCatalogOf(
+      await trpc.connections.agentCatalog.query({ agentId }),
+      pair.harness,
+    ),
+  );
   if (!catalog.ok)
     return {
       to: null,

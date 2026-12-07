@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { SECURITY_CHECK_PROBLEM_MAX_LENGTH } from "api-server-api";
 import { buildReportCommand } from "../modules/security-check/commands/report.js";
-import type { SecurityCheckService } from "../modules/security-check/services/security-check-service.js";
+import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_SUCCESS,
@@ -15,7 +15,6 @@ import {
 import {
   captureCommandOutput,
   commandOutput,
-  ok,
   okPreflightDeps,
   runCommand,
 } from "./command-harness.js";
@@ -30,14 +29,24 @@ const reported = (problems: string[]) => ({
 });
 
 async function run(
-  svc: Partial<SecurityCheckService>,
+  handlers: {
+    report?: (input: {
+      problems: string[];
+      update?: boolean;
+    }) => Promise<unknown>;
+  },
   args: string[],
   code = EXIT_SUCCESS,
 ) {
   await runCommand(
     buildReportCommand({
       ...okPreflightDeps(),
-      createSecurityCheckService: () => svc as SecurityCheckService,
+      buildTrpc: () =>
+        ({
+          securityChecks: {
+            report: { mutate: handlers.report },
+          },
+        }) as unknown as TrpcClient,
     }),
     args,
     code,
@@ -49,7 +58,7 @@ describe("dam security-check report", () => {
   // TEST_SCENARIO: the check found two problems; each `--problem` reaches the server as one title, in the order given, and the answer says an alert follows.
   it("sends one title for each problem", async () => {
     const report = vi.fn(async (input: { problems: string[] }) =>
-      ok(reported(input.problems)),
+      reported(input.problems),
     );
     const { stdout } = await run({ report }, [
       "--problem",
@@ -68,7 +77,7 @@ describe("dam security-check report", () => {
 
   // TEST_SCENARIO: the check found nothing, so the command sends an empty report, which is what clears an earlier alert.
   it("sends an empty report when nothing was found", async () => {
-    const report = vi.fn(async () => ok(reported([])));
+    const report = vi.fn(async () => reported([]));
     const { stdout } = await run({ report }, []);
     expect(report).toHaveBeenCalledWith({ problems: [] });
     expect(stdout).toContain("The alert is cleared");
@@ -77,7 +86,7 @@ describe("dam security-check report", () => {
   // TEST_SCENARIO: after a fix the assistant reports what is left of the same check, and the command says so to the server; without the flag it sends none.
   it("marks an update of the same check", async () => {
     const report = vi.fn(async (input: { problems: string[] }) =>
-      ok(reported(input.problems)),
+      reported(input.problems),
     );
     await run({ report }, ["--problem", "ci: full access", "--update"]);
     expect(report).toHaveBeenCalledWith({
@@ -101,17 +110,12 @@ describe("dam security-check report", () => {
   // TEST_SCENARIO: the person has the check turned off, so the server records nothing; the command says so and prints the answer as it came back in JSON.
   it("prints what the server answered, including nothing", async () => {
     expect(
-      (await run({ report: async () => ok(null) }, ["--problem", "x"])).stdout,
+      (await run({ report: async () => null }, ["--problem", "x"])).stdout,
     ).toContain("Nothing recorded");
     const answer = reported(["x"]);
     expect(
-      (
-        await run({ report: async () => ok(answer) }, [
-          "--problem",
-          "x",
-          "--json",
-        ])
-      ).stdout,
+      (await run({ report: async () => answer }, ["--problem", "x", "--json"]))
+        .stdout,
     ).toBe(`${JSON.stringify(answer)}\n`);
   });
 });

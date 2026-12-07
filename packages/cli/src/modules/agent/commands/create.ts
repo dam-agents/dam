@@ -1,14 +1,12 @@
 import { Command } from "commander";
 import { agentCreateInputSchema, PROVIDER_TEMPLATE_IDS } from "api-server-api";
 import { CONNECTION_ID_PREFIX } from "../../connection/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   defaultProviderLine,
   startsOnLines,
   type AgentView,
 } from "../domain/agent-view.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
-import type { TemplateService } from "../../template/index.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   classifyTrpcError,
@@ -16,7 +14,11 @@ import {
   trpcErrorCode,
 } from "../../shared/trpc/classify.js";
 import { parseOrExit } from "../../shared/parse-or-exit.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { listTemplates } from "../../template/commands/list.js";
 import { parseTimeout } from "../../shared/parse-timeout.js";
 import type { AgentService } from "../services/agent-service.js";
 import {
@@ -63,14 +65,12 @@ interface CreateOpts extends AvatarOpts {
   json?: boolean;
 }
 
-export function buildCreateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createTemplateService: (host: string) => TemplateService;
-  createTrpcClient: (host: string) => TrpcClient;
-  createKitService: (host: string) => KitService;
-}): Command {
+export function buildCreateCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+    createKitService: (host: string) => KitService;
+  },
+): Command {
   const collect = (val: string, prev: string[]) => [...prev, val];
   const cmd = new Command("create")
     .description(
@@ -278,7 +278,8 @@ async function runCreate(
       deps,
     );
 
-  const tmplResult = await deps.createTemplateService(host).list();
+  const trpc = deps.buildTrpc(host);
+  const tmplResult = await listTemplates(trpc);
   exitOnServiceError(tmplResult, host);
   if (
     template !== undefined &&
@@ -289,8 +290,6 @@ async function runCreate(
     );
     process.exit(EXIT_INVALID_INPUT);
   }
-
-  const trpc = deps.createTrpcClient(host);
   let providerConnectionId = opts.provider;
   if (
     providerConnectionId !== undefined &&
