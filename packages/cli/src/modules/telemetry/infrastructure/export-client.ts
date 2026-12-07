@@ -48,12 +48,13 @@ export function createExportClient(deps: {
         },
       );
       if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel();
         return {
           kind: "failed",
           status: res.status,
           reason:
             movedServerReason(deps.host, res.headers.get("location")) ??
-            res.statusText,
+            `redirect refused (HTTP ${String(res.status)})`,
         };
       }
       if (!res.ok) {

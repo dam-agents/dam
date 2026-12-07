@@ -203,3 +203,49 @@ describe("createExportClient on a moved server", () => {
     expect(asked).toEqual([]);
   });
 });
+
+describe("createExportClient on a redirect it cannot explain", () => {
+  // TEST_SCENARIO: the export is answered with a redirect inside this server's own origin, which is no move the CLI can name. It fails by its status instead of printing a page from another path as this server's telemetry.
+  it("refuses a relative redirect by its status", async () => {
+    const client = createExportClient({
+      host: "https://platform.example",
+      getToken: async () => "tok",
+      fetch: async () =>
+        new Response(null, { status: 307, headers: { location: "/next" } }),
+    });
+
+    const outcome = await client.run({
+      agentId: "agent-1",
+      signal: "logs",
+      sinceHours: 24,
+    });
+
+    expect(outcome).toEqual({
+      kind: "failed",
+      status: 307,
+      reason: "redirect refused (HTTP 307)",
+    });
+  });
+
+  // TEST_SCENARIO: the refused redirect's body is never read, so it is cancelled before the export fails, releasing the connection instead of holding it.
+  it("cancels the redirect's body", async () => {
+    let cancelled = false;
+    const client = createExportClient({
+      host: "https://platform.example",
+      getToken: async () => "tok",
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 307, headers: { location: "/next" } },
+        ),
+    });
+
+    await client.run({ agentId: "agent-1", signal: "logs", sinceHours: 24 });
+
+    expect(cancelled).toBe(true);
+  });
+});

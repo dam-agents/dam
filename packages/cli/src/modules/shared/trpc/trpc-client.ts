@@ -117,6 +117,7 @@ function wrapFetchWithServerGates(
   return (async (input, init) => {
     const response = await inner(input, { ...init, redirect: "manual" });
     if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
       const moved = movedServerReason(host, response.headers.get("location"));
       throw moved === null
         ? new RedirectRefusedAtTransportError(response.status)

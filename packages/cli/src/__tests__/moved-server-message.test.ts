@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: a server that answers an authenticated call with a redirect is reported to the user as a move. The new address is the server's own claim, so it is display text and never part of a command; an interactive user is told to run `dam auth login`, a `DAM_TOKEN` user to point the CLI at the new server and set a token for it; any other redirect is refused by its status and its target is never shown.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TokenProvider } from "../modules/auth/index.js";
 import { ok, type Result } from "../result.js";
 import { classifyTrpcError } from "../modules/shared/trpc/classify.js";
@@ -11,6 +11,10 @@ const HOST = "http://dam.localhost:4444";
 const tokenProvider: TokenProvider = {
   getValidAccessToken: async () => ok("AT-1"),
 };
+
+beforeEach(() => {
+  vi.stubEnv("DAM_TOKEN", undefined);
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();

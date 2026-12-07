@@ -265,6 +265,31 @@ describe("shared trpc-client adapter", () => {
   });
 });
 
+describe("the trpc client and a refused redirect", () => {
+  // TEST_SCENARIO: a redirect the CLI does not follow leaves a body nobody reads. It is cancelled before the call fails, so the connection is released instead of held open by an unused response.
+  it("cancels the redirect's body", async () => {
+    let cancelled = false;
+    const trpc = createTrpcClient({
+      host: HOST,
+      tokenProvider: fakeTokenProvider(async () => ok("AT-1")),
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 307, headers: { location: "/next" } },
+        ),
+    });
+
+    await expect(trpc.agents.list.query()).rejects.toThrow(
+      "redirect refused (HTTP 307)",
+    );
+    expect(cancelled).toBe(true);
+  });
+});
+
 describe("the trpc client and a redirect it cannot explain", () => {
   const tokenProvider: TokenProvider = {
     getValidAccessToken: async () => ok("AT-1"),
