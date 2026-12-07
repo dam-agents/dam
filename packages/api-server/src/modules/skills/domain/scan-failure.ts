@@ -38,7 +38,7 @@ const COPY: Record<ScanFailureCode, Omit<ScanFailure, "code">> = {
   source_too_large: {
     title: "This source is too large to scan",
     detail:
-      "The whole repository archive is read to scan a source, and this one is past a limit: 50 MB downloaded, 200 MB unpacked, 20,000 entries, or far more expanded than downloaded. Use a smaller repository.",
+      "The whole repository archive is read to scan a source, and this one is past a limit: 50 MB downloaded, 200 MB unpacked, 20,000 entries, 64 MB of SKILL.md in total, or far more expanded than downloaded. Use a smaller repository.",
   },
   other: {
     title: "Can't load skills from this source",

@@ -339,6 +339,59 @@ describe("scanPublicGithubArchive", () => {
     expect(admitted).toBe(20_000);
   });
 
+  // TEST_SCENARIO: a SKILL.md that is a symlink or a hardlink reads bytes of another file, so a bounded archive could name the same bytes as many times as it has manifests; such a manifest is refused instead.
+  it("refuses a SKILL.md that is a link", async () => {
+    const rootName = "acme-link-e94e714";
+    const root = path.join(fixtureRoot, rootName);
+    await fs.mkdir(path.join(root, "skills/linked"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "shared.md"),
+      "---\nname: shared\n---\nbody",
+    );
+    await fs.symlink(
+      "../../shared.md",
+      path.join(root, "skills/linked/SKILL.md"),
+    );
+    const tgz = path.join(fixtureRoot, `${rootName}.tgz`);
+    const tarred = spawnSync("tar", ["-czf", tgz, "-C", fixtureRoot, rootName]);
+    if (tarred.status !== 0) throw new Error(tarred.stderr?.toString());
+
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        await fs.readFile(tgz),
+        "https://codeload.github.com/acme/link/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+
+    await expect(
+      scanPublicGithubArchive("https://github.com/acme/link"),
+    ).rejects.toThrow(/SKILL.md is not a file of its own: skills\/linked/);
+  });
+
+  // TEST_SCENARIO: a manifest is read whole to report its name, so an archive of many largest-allowed manifests would make the scan hold more bytes than it unpacked; their declared sizes are counted and the source is refused past the total.
+  it("refuses manifests whose total passes the read budget", async () => {
+    vi.mocked(tar.x).mockImplementationOnce((async (opts: { cwd: string }) => {
+      const root = path.join(opts.cwd, "acme-many-manifests-e94e714");
+      for (let i = 0; i < 65; i++) {
+        const dir = path.join(root, "skills", `s${i}`);
+        await fs.mkdir(dir, { recursive: true });
+        const manifest = path.join(dir, "SKILL.md");
+        await fs.writeFile(manifest, `---\nname: s${i}\n---\n`);
+        await fs.truncate(manifest, 1024 * 1024);
+      }
+    }) as never);
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        await gunzipTar([tarEntry("f0", 0)]),
+        "https://codeload.github.com/acme/many-manifests/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+
+    await expect(
+      scanPublicGithubArchive("https://github.com/acme/many-manifests"),
+    ).rejects.toThrow(/SKILL.md files too large in total: more than 67108864/);
+  });
+
   // TEST_SCENARIO: an archive whose entries add up to more than the unpacked cap is refused from their declared sizes, before the bytes are written.
   it("refuses an archive that unpacks past the size cap", async () => {
     const rootName = "acme-blob-e94e714";
