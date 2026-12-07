@@ -77,10 +77,8 @@ export function createS3CredentialProbe(
             "the address carries a credential, which the platform does not send",
         };
       }
-      const refused = await refusedTargetReason(
-        target.hostname,
-        AbortSignal.timeout(timeoutMs),
-      );
+      const deadline = AbortSignal.timeout(timeoutMs);
+      const refused = await refusedTargetReason(target.hostname, deadline);
       if (refused !== null) {
         return { ok: false, reason: "unreachable", detail: refused };
       }
@@ -93,6 +91,7 @@ export function createS3CredentialProbe(
         lookup: connectLookup,
       });
       const client = new S3Client({
+        defaultsMode: "standard",
         endpoint: input.endpoint,
         region: input.region,
         forcePathStyle: true,
@@ -112,9 +111,13 @@ export function createS3CredentialProbe(
       });
       try {
         if (input.bucket) {
-          await client.send(new HeadBucketCommand({ Bucket: input.bucket }));
+          await client.send(new HeadBucketCommand({ Bucket: input.bucket }), {
+            abortSignal: deadline,
+          });
         } else {
-          await client.send(new ListBucketsCommand({}));
+          await client.send(new ListBucketsCommand({}), {
+            abortSignal: deadline,
+          });
         }
         return { ok: true };
       } catch (err) {

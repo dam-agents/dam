@@ -1,6 +1,6 @@
 // TEST_OVERVIEW: Integration setup talks to the addresses a person and a provider name. By default the api-server refuses a loopback, link-local, no-host, private or cluster address before it opens a connection, and a name it could not read in time, and it answers a redirect with an error instead of a second request, so the setup reaches the address it names and no other. The install's switch allows the private and cluster half for an install whose service sits in its own network.
 import crypto from "node:crypto";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import type { Connection } from "api-server-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -708,6 +708,130 @@ describe("S3 credential probe", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  // TEST_SCENARIO: an HTTPS S3 endpoint whose hostname answers public for preflight and loopback when the TLS socket opens is refused by the HTTPS agent's lookup before any TCP connection is opened.
+  it("refuses an HTTPS name that resolves to loopback at socket connect time", async () => {
+    let connected = 0;
+    const server = createTcpServer((socket) => {
+      connected += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    let reads = 0;
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [
+        reads++ === 0
+          ? { address: "203.0.113.9", family: 4 }
+          : { address: "127.0.0.1", family: 4 },
+      ],
+    });
+
+    try {
+      const outcome = await createS3CredentialProbe().probe({
+        endpoint: `https://s3.example:${port}`,
+        region: "us-east-1",
+        accessKeyId: "AKIAEXAMPLE",
+        secretAccessKey: "secret",
+      });
+
+      expect(outcome).toEqual({
+        ok: false,
+        reason: "unreachable",
+        detail: expect.stringContaining("loopback"),
+      });
+      expect(connected).toBe(0);
+      expect(reads).toBe(2);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  // TEST_SCENARIO: AWS_DEFAULTS_MODE=auto in the environment must not make S3Client query instance metadata during a probe, because defaultsMode is pinned to standard.
+  it("does not query instance metadata when AWS_DEFAULTS_MODE=auto is set", async () => {
+    const imdsHits: string[] = [];
+    const imds = createServer((req, res) => {
+      imdsHits.push(req.url ?? "");
+      res.writeHead(200);
+      res.end("us-east-1");
+    });
+    await new Promise<void>((resolve) => imds.listen(0, "127.0.0.1", resolve));
+    const imdsPort = (imds.address() as AddressInfo).port;
+    const prevMode = process.env.AWS_DEFAULTS_MODE;
+    const prevEndpoint = process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT;
+    const prevDisabled = process.env.AWS_EC2_METADATA_DISABLED;
+    process.env.AWS_DEFAULTS_MODE = "auto";
+    process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT = `http://127.0.0.1:${imdsPort}`;
+    delete process.env.AWS_EC2_METADATA_DISABLED;
+
+    let reads = 0;
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [
+        reads++ === 0
+          ? { address: "203.0.113.9", family: 4 }
+          : { address: "127.0.0.1", family: 4 },
+      ],
+    });
+
+    try {
+      await createS3CredentialProbe({ timeoutMs: 1000 }).probe({
+        endpoint: "https://s3.example:443",
+        region: "us-east-1",
+        accessKeyId: "AKIAEXAMPLE",
+        secretAccessKey: "secret",
+      });
+
+      expect(imdsHits).toEqual([]);
+    } finally {
+      if (prevMode === undefined) delete process.env.AWS_DEFAULTS_MODE;
+      else process.env.AWS_DEFAULTS_MODE = prevMode;
+      if (prevEndpoint === undefined)
+        delete process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT;
+      else process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT = prevEndpoint;
+      if (prevDisabled === undefined)
+        delete process.env.AWS_EC2_METADATA_DISABLED;
+      else process.env.AWS_EC2_METADATA_DISABLED = prevDisabled;
+      imds.closeAllConnections();
+      await new Promise<void>((resolve) => imds.close(() => resolve()));
+    }
+  });
+
+  // TEST_SCENARIO: one timeout deadline covers both preflight lookup and the S3 send call (for both ListBuckets and HeadBucket), so time spent in preflight comes out of the request's budget.
+  it.each([undefined, "my-bucket"])(
+    "shares one deadline across preflight and client.send (bucket=%s)",
+    async (bucket) => {
+      let reads = 0;
+      configureOutboundTargets({
+        allowPrivateTargets: false,
+        resolveHost: async () => {
+          if (reads++ === 0) {
+            await new Promise((r) => setTimeout(r, 180));
+            return [{ address: "203.0.113.9", family: 4 }];
+          }
+          await new Promise((r) => setTimeout(r, 180));
+          return [{ address: "127.0.0.1", family: 4 }];
+        },
+      });
+
+      const outcome = await createS3CredentialProbe({ timeoutMs: 250 }).probe({
+        endpoint: "https://s3.example:443",
+        region: "us-east-1",
+        ...(bucket ? { bucket } : {}),
+        accessKeyId: "AKIAEXAMPLE",
+        secretAccessKey: "secret",
+      });
+
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(outcome.reason).toBe("unreachable");
+        expect(outcome.detail).not.toContain("loopback");
+      }
+    },
+  );
 });
 
 describe("GitHub App engine outbound guard", () => {
