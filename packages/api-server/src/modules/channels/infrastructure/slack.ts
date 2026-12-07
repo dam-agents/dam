@@ -38,8 +38,10 @@ import {
   type AmbientPeerReply,
   type SlackTurnRoster,
   type SlackTurnWhisper,
+  type SlackWebLinks,
   postDeletedNotice,
   supersededTurnNote,
+  webAppBase,
 } from "./slack-turn-copy.js";
 import { match, P } from "ts-pattern";
 import type { SlackConversationStanding } from "../services/slack-workspace-probe.js";
@@ -231,11 +233,16 @@ import {
   checkChannelBlocks,
   countChannelBlocks,
   type AgentAction,
+  type ChannelBlock,
 } from "../domain/channel-blocks.js";
 import {
   assistantDmGreeting,
   linkButtonReply,
 } from "../domain/slack-onboarding.js";
+import {
+  slackHomeUnavailableView,
+  slackHomeView,
+} from "../domain/slack-home.js";
 import { mentionedCommand, parseSwitchArgs } from "./slack-mention-commands.js";
 import {
   agentContextBlock,
@@ -1764,6 +1771,18 @@ export type SlackWorkerDeps = {
    * it, because the sign-in finishes on whichever replica answers the browser. */
   pendingDmMessages?: TtlStore<SlackMentionEvent[]>;
   dmPairing?: SlackDmPairingPort;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Home tab's two reads: the account a link names
+   * for a Slack person in one workspace, so a link proven in another workspace
+   * never shows its owner's agents here, and that owner's agents as an id and a
+   * name — a projection, since the page needs nothing else and Slack is not where
+   * an agent's settings belong. */
+  slackOwnerIn: (
+    teamId: SlackWorkspace,
+    slackUserId: string,
+  ) => Promise<string | null>;
+  ownedAgentNames: (
+    ownerSub: string,
+  ) => Promise<{ id: string; name: string }[]>;
   setSlackChannelAmbient: (
     agentId: string,
     slackChannelId: string,
@@ -1861,6 +1880,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       PENDING_DM_TTL_MS,
     ),
     dmPairing,
+    slackOwnerIn,
+    ownedAgentNames,
     setSlackChannelAmbient,
     setSlackChannelHistory,
     agentsFor,
@@ -1886,6 +1907,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     untaggedNoteQuietMs = UNTAGGED_NOTE_QUIET_MS,
   } = deps;
   const brandShort = brand.short;
+  const webBase = webAppBase(uiBaseUrl);
   let gateway: SlackGateway | null = null;
 
   /* UNIT_BOUNDARY_DESCRIPTION: A DM the Bridge revoked admits no turn and takes
@@ -4513,6 +4535,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       roster: rosterCopy(args.roster, instanceName),
       owner,
       ownerRequests,
+      webLinks: webPages(),
       ...contractContext,
     });
     const guidance = await match(args)
@@ -6231,6 +6254,141 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .exhaustive();
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the web app's pages a Slack answer may send a
+   * person to, built on the one base URL the server knows, so nothing an agent
+   * holds has to name an address. */
+  function webPages(): SlackWebLinks {
+    return {
+      agents: `${webBase}/`,
+      settings: `${webBase}/settings`,
+      connections: `${webBase}/settings/connections`,
+      apiKeys: `${webBase}/settings/api-keys`,
+      agentPage: `${webBase}/sandboxes/`,
+    };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the app's own Home tab setting is this page's
+   * off-switch — an install without the tab refuses every publish — so the
+   * first refusal per workspace is noted and the rest are dropped, rather than
+   * one line per open. */
+  const homeOff = new Set<SlackWorkspace>();
+
+  /* UNIT_BOUNDARY_DESCRIPTION: one person's Home renders are drawn one at a
+   * time, in the order they were asked for, and a newer ask replaces one still
+   * waiting: a slow read can otherwise land after a newer open and put the old
+   * page back on the person's screen. */
+  const homeRenders = new Map<string, { wanted: number; running: boolean }>();
+
+  function paintHome(
+    teamId: SlackWorkspace,
+    slackUserId: string,
+    channel?: string,
+  ): Promise<void> {
+    const key = `${teamId}|${slackUserId}`;
+    const state = homeRenders.get(key) ?? { wanted: 0, running: false };
+    homeRenders.set(key, state);
+    state.wanted += 1;
+    if (state.running) return Promise.resolve();
+    state.running = true;
+    return (async () => {
+      try {
+        while (state.wanted > 0) {
+          state.wanted = 0;
+          await drawHome(teamId, slackUserId, channel);
+        }
+      } finally {
+        state.running = false;
+        if (state.wanted === 0) homeRenders.delete(key);
+      }
+    })();
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the DM a Get started button signs in to: the one
+   * Slack named on the open when it is an IM, else the one its own
+   * `conversations.open` returns. A linked viewer needs neither. */
+  async function getStartedChannel(
+    gw: SlackGateway,
+    teamId: SlackWorkspace,
+    slackUserId: string,
+    channel: string | undefined,
+  ): Promise<string> {
+    if (channel && isDirectMessageId(channel)) return channel;
+    const opened = await gw.openDirectMessage(slackUserId, teamId);
+    if (!isDirectMessageId(opened))
+      throw new Error("Slack returned no direct message with that person");
+    return opened;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: what the Home tab of one person shows, drawn on
+   * every open: the welcome that offers the same sign-in the DM does, or their
+   * agents and the web-app pages. The account is the one this workspace's link
+   * names — never a link proven elsewhere — and a lookup or link that failed
+   * draws the page that claims nothing rather than leaving the last account's
+   * list on the screen. */
+  async function drawHome(
+    teamId: SlackWorkspace,
+    slackUserId: string,
+    channel?: string,
+  ): Promise<void> {
+    const gw = await ensureGateway();
+    if (!gw || !slackUserId) return;
+    const pages = webPages();
+    const app = {
+      brandName: brand.name,
+      agentsUrl: pages.agents,
+      settingsUrl: pages.settings,
+      connectionsUrl: pages.connections,
+    };
+    let view: ChannelBlock;
+    try {
+      const ownerSub = await slackOwnerIn(teamId, slackUserId);
+      view = ownerSub
+        ? slackHomeView({
+            ...app,
+            linked: {
+              agents: (await ownedAgentNames(ownerSub)).map((agent) => ({
+                name: agent.name,
+                url: agentPageUrl(webBase, agent.id, "setup"),
+              })),
+            },
+          })
+        : slackHomeView({
+            ...app,
+            linked: null,
+            getStartedUrl: await authorizeUrl(
+              "onboard",
+              slackUserId,
+              await getStartedChannel(gw, teamId, slackUserId, channel),
+              teamId,
+            ),
+          });
+    } catch (err) {
+      getLogger().warn(
+        { teamId, userId: slackUserId, code: slackErrorCode(err) },
+        "slack.home.unavailable: showing the page that claims nothing",
+      );
+      view = slackHomeUnavailableView({ brandName: brand.name });
+    }
+    try {
+      await gw.publishHome({ teamId, userId: slackUserId, view });
+    } catch (err) {
+      if (slackErrorCode(err) === "not_enabled") {
+        if (!homeOff.has(teamId)) {
+          homeOff.add(teamId);
+          getLogger().debug(
+            { teamId },
+            "slack.home.off_in_slack_app: views.publish answered not_enabled",
+          );
+        }
+        return;
+      }
+      getLogger().warn(
+        { teamId, code: slackErrorCode(err) },
+        "slack.home.publish_failed",
+      );
+    }
+  }
+
   async function handleMessageAction(
     event: SlackMessageAction,
     replace: SlackReplaceMessage,
@@ -7931,6 +8089,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         brandName: brand.name,
         steered: false,
         several: batches.length > 1,
+        webLinks: webPages(),
       }),
       text: ownedThreadMessages(batches) + files.withheldNote,
       images: batch.flatMap((m) => m.images),
@@ -7950,6 +8109,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         brandName: brand.name,
         steered: true,
         several: batches.length > 1,
+        webLinks: webPages(),
       }),
       ownedThreadMessages(batches),
     ].join("\n\n");
@@ -9776,6 +9936,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         onBotJoinedChannel: handleBotJoinedChannel,
         onViewSubmission: handleViewSubmission,
         onMessageAction: handleMessageAction,
+        onHomeOpened: (event) =>
+          paintHome(event.teamId, event.userId, event.channel),
         onSessionStopped: handleSessionStopped,
       });
       if (!connected) {

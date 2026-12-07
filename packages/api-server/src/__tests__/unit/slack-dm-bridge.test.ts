@@ -412,6 +412,7 @@ function harness(opts: HarnessOptions = {}) {
       });
     },
     brandShort: "dam",
+    webUrlOf: (agentId) => `http://ui/chat/${agentId}`,
   };
 
   return {
@@ -592,7 +593,7 @@ describe("slack dm bridge connect", () => {
     expect(h.hellos[0]).toContain("Hi, I'm Dammy from dam.");
     expect(h.hellos[0]).toContain("I'll send you your Friday draft here");
     expect(h.hellos[0]).toContain(
-      "You can ask me about your results here. To change what I do, ask me in dam.",
+      "You can ask me about your results here. To change what I do, ask me in dam: [open dam](http://ui/chat/agent-1).",
     );
     expect(h.hellos[0]).toContain("Type `/dam unbind` here.");
     expect(h.announced).toEqual([`U0OWNER|${OWNER}`]);

@@ -177,6 +177,8 @@ import {
   greetingOutcome,
 } from "./modules/channels/services/slack-dm-bridge-service.js";
 import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
+import { ownerLinkedIn } from "./modules/channels/domain/slack-dm-bridge.js";
+import { webAppBase } from "./modules/channels/infrastructure/slack-turn-copy.js";
 import {
   findIdentityByExternalUser,
   findExternalUsersByIdentity,
@@ -2169,6 +2171,20 @@ export async function bootstrap() {
    * every unrelated binding stay, which is why nothing here deletes by
    * conversation alone. */
   const slackDmBridges = createSlackDmBridgesRepository(db);
+  /* UNIT_BOUNDARY_DESCRIPTION: the decision about who a Slack person is in one
+   * workspace that the Home tab reads, and only it: the link that names this
+   * workspace, or a legacy link that recorded none only while this install
+   * serves exactly one — otherwise nobody, because a link proven elsewhere is no
+   * evidence here. The install inventory is read only for a legacy link. */
+  const slackOwnerIn = async (
+    teamId: string,
+    slackUserId: string,
+  ): Promise<string | null> =>
+    ownerLinkedIn(
+      await identityLinkService.resolveLink("slack", slackUserId),
+      teamId,
+      listActiveSlackWorkspaces,
+    );
   const slackDmRevoker = createSlackDmRevoker({ bridges: slackDmBridges });
   const dmBridges: SlackDmBridgePort = {
     blocks: (agentId, teamId, dmChannelId) =>
@@ -2312,6 +2328,11 @@ export async function bootstrap() {
           PENDING_DM_TTL_MS,
         ),
         dmPairing: (input) => slackDm.pairOnInbound(input),
+        slackOwnerIn,
+        ownedAgentNames: async (ownerSub) =>
+          (await agentsRepo.list(ownerSub))
+            .filter((agent) => !agent.spec.environmentOf)
+            .map((agent) => ({ id: agent.id, name: agent.name })),
         setSlackChannelAmbient: setSlackChannelAmbient(db),
         setSlackChannelHistory: setSlackChannelHistory(db),
         agentsFor: (owner) => harnessAgentsServiceFor(owner),
@@ -2470,6 +2491,8 @@ export async function bootstrap() {
         }),
       ),
     brandShort: config.brand.short,
+    webUrlOf: (agentId) =>
+      `${webAppBase(config.uiBaseUrl)}/chat/${encodeURIComponent(agentId)}`,
   });
 
   const resourceAlerts = composeResourceAlerts({

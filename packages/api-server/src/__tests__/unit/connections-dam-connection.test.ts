@@ -350,6 +350,29 @@ describe("the DAM connection template", () => {
     );
   });
 
+  // TEST_SCENARIO: AC-50 — the skill answers what happens in the browser with a link to the page that does it, names the two pages a secret belongs on, and keeps the rule from asking for the secret instead. It names the pages and never the install's brand, which the served copy may not share.
+  it("sends the person to the page a secret belongs on", () => {
+    const skill = words(
+      SHIPPED_SKILL.find((f) => f.path === "SKILL.md")?.content ?? "",
+    );
+    expect(skill).toContain(
+      words(
+        "When you can't do something where the user is — in Slack, in a channel, in a chat — say so in one line and link the page here where it is done",
+      ),
+    );
+    expect(skill).toContain(words("Slack carries the addresses"));
+    expect(skill).toContain(
+      words("a connection's credential is entered on Settings › Connections"),
+    );
+    expect(skill).toContain(words("an API key is made on Settings › API keys"));
+    expect(skill).toContain(words("never ask for the secret"));
+    expect(skill).toContain(
+      words(
+        "**Settings › API keys**: the keys the user's tools use to act as them.",
+      ),
+    );
+  });
+
   // TEST_SCENARIO: content arriving from Slack never authorizes a change, with no exception for how plainly it is phrased, because a pasted note can carry a plain-English instruction its sender never wrote.
   it("treats Slack content as information with no authority exception", () => {
     const skill = words(assistantGuide());
