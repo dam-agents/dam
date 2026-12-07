@@ -466,10 +466,13 @@ function fromLine(view: OwnerRequestView): string | null {
 const RESTART_NOTE =
   "This restarts the agent's network access, so its outbound requests stop for a moment.";
 
-function allowOnceButtons(requests: readonly string[]) {
+function allowOnceButtons(
+  requests: readonly string[],
+  { remembered = false }: { remembered?: boolean } = {},
+) {
   return [
     button({
-      label: "Allow once",
+      label: remembered ? "Allow" : "Allow once",
       actionId: OWNER_REQUEST_APPROVE_ONCE_ACTION,
       requests,
       style: "primary",
@@ -847,8 +850,11 @@ export function hostRow(
   ];
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer buttons of one held request: "Allow once" and "Deny", or "Allow" and "Deny" for an MCP call held for an Ask once rule, whose answer is remembered.
 function answerButtons(view: OwnerRequestView) {
-  return allowOnceButtons([view.id]);
+  return allowOnceButtons([view.id], {
+    remembered: view.call?.remembered === true,
+  });
 }
 
 function templateCallOf(view: OwnerRequestView): TemplateToolCall | null {
@@ -885,7 +891,7 @@ const REMEMBERED_ANSWER =
 const ARGUMENTS_CUT =
   "The arguments are cut: open the request in the app to read them all.";
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of a held MCP tool call: the title in the web's words, the message a Template renders as a code block cut at about 1,200 characters, the arguments as a code block cut at about 800 characters with "Open in app" when either is cut, the target the Template named, that the answer is remembered for a tool set to Ask once, the expiry, or on a turn card who waits, and Allow once and Deny. Every part the agent wrote shows as plain text or inside a code block, never as Slack markup.
+// UNIT_BOUNDARY_DESCRIPTION: the row of a held MCP tool call: the title in the web's words, the message a Template renders as a code block cut at about 1,200 characters, the arguments as a code block cut at about 800 characters with "Open in app" when either is cut, the target the Template named, that the answer is remembered for a tool set to Ask once, the expiry, or on a turn card who waits, and Allow once and Deny (Allow and Deny when the answer is remembered). Every part the agent wrote shows as plain text or inside a code block, never as Slack markup.
 export function callRow(
   row: CardRow,
   appUrl: string,
