@@ -69,9 +69,10 @@ Turning Sentry off leaves the rules from the description in place; they no longe
 
 A rule a person set always wins: a write from the description skips any scope that holds a rule a person set, or one copied from the release before, and never deletes it.
 A write rewrites only the rules from the description: one it keeps with the same mode stays, with its remembered answer, even when only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted.
-A write from the description also sets both group rules, the read tools and every other tool, to ask once, from the description, with the reason "Not named by this agent's description: asked once.".
-So on an Agent with Sentry on, a tool the description does not name, a tool the server adds later included, asks once and then follows its remembered answer.
-A group rule a person set, or one copied from the release before, wins and is never overwritten; a new grant's starting access counts as its owner's, so only a grant with no rule of its own, such as one whose Connection's tool mode was just set, takes the description's group rules.
+A write from the description also sets both group rules, the read tools and every other tool, from the description, with the reason "Not named by this agent's description: asked once.".
+Each is ask once, or block where the Connection's own tool mode blocks that group, so the description never makes a group looser than the Connection: on a read-only Connection a tool that does not read stays blocked, and on an allow-all or needs-approval Connection both groups ask once.
+So on an Agent with Sentry on, a tool the description does not name, a tool the server adds later included, asks once and then follows its remembered answer, unless the Connection blocks it.
+A group rule a person set, or one copied from the release before, wins and is never overwritten, unless it still equals the grant's starting access, the rules stored when the grant was made from the Connection's tool mode: that one the description replaces, also when its owner chose the same value on purpose.
 An unchanged group rule keeps its row and its remembered answer when the description is written again, like any other unchanged rule.
 A person's save of the tool access keeps the rules from the description it leaves as they were, also one the save drops because it equals its group's or its tool's rule; a rule the save changes becomes that person's.
 

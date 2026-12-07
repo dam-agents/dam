@@ -426,7 +426,7 @@ export function serviceHarness(opts: {
         const stored = storedRowsOf(key);
         const filled = stored.length === 0;
         const origins = new Map(grantOrigins.get(key) ?? []);
-        const rewrite = descriptionRewriteOf(stored, rules);
+        const rewrite = descriptionRewriteOf(stored, rules, opts);
         const gone = new Set(rewrite.deleted.map((row) => row.id));
         dropAnswersOf(key, gone);
         for (const id of gone) origins.delete(id);

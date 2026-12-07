@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule a person set, a new grant's starting access included, wins. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
+// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access, which the description replaces. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
 import {
   afterAll,
   afterEach,
@@ -174,24 +174,28 @@ describe("the Sentry API's tool rules", () => {
     ).toBe(false);
   });
 
-  // TEST_SCENARIO: the onboarding writes four rules on a new grant, whose starting access is the owner's. They land as rules from the description, with its words, beside the tool access; the grant keeps the owner's group rules; the API's read shows the rules with their origin; and the security log names the write.
+  // TEST_SCENARIO: the onboarding writes four rules on a new grant, whose starting access is stored as the owner's rows. They land as rules from the description, with its words, beside the tool access; both group rules, still the starting access, become Ask once from the description; the API's read shows the rules with their origin; and the security log names the write.
   it("writes rules from the description", async () => {
     const log = vi.spyOn(securityLogModule, "securityLog");
     const w = await world();
-    const before = (await w.grant()).toolAccess!;
+    expect((await w.grant()).toolOrigins).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: { group: "write" }, origin: "user" }),
+      ]),
+    );
     const res = await w.put({ rules: DESCRIBED });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
-      written: 4,
+      written: 6,
       unchanged: 0,
-      removed: 0,
+      removed: 2,
       skipped: [],
     });
 
     const grant = await w.grant();
     expect(grant.toolAccess).toMatchObject({
-      read: before.read,
-      write: before.write,
+      read: "ask_once",
+      write: "ask_once",
       overrides: { issue_read: "allow", add_issue_comment: "block" },
       operations: { issue_write: { label: "allow", close: "block" } },
     });
@@ -204,8 +208,8 @@ describe("the Sentry API's tool rules", () => {
         }),
         expect.objectContaining({
           rule: { group: "write" },
-          origin: "user",
-          setBy: "owner",
+          origin: "description",
+          reason: UNNAMED_TOOLS_REASON,
         }),
       ]),
     );
@@ -259,7 +263,7 @@ describe("the Sentry API's tool rules", () => {
 
     const res = await w.put({ rules: DESCRIBED });
     expect(await res.json()).toMatchObject({
-      written: 3,
+      written: 5,
       skipped: [{ tool: "add_issue_comment", operation: null, origin: "user" }],
     });
     const grant = await w.grant();
@@ -285,7 +289,7 @@ describe("the Sentry API's tool rules", () => {
 
     expect(await (await w.put({ rules: asking })).json()).toMatchObject({
       written: 0,
-      unchanged: 4,
+      unchanged: 6,
       removed: 0,
     });
     const reworded = asking.map((rule) =>
@@ -296,7 +300,7 @@ describe("the Sentry API's tool rules", () => {
     expect(await (await w.put({ rules: reworded })).json()).toMatchObject({
       written: 0,
       reworded: 1,
-      unchanged: 3,
+      unchanged: 5,
     });
     expect((await w.grant()).toolAnswers).toHaveLength(1);
     expect(
@@ -317,7 +321,7 @@ describe("the Sentry API's tool rules", () => {
     });
   });
 
-  // TEST_SCENARIO: after the description's rules are in, the owner changes the close operation to Ask once in the tool access dialog, which sends the whole access back, normalized. That rule becomes the owner's; the others stay the description's, issue_read too, though its allow equals the read tools' rule and the save leaves it out.
+  // TEST_SCENARIO: after the description's rules are in, the owner changes the close operation to Ask always in the tool access dialog, which sends the whole access back, normalized. That rule becomes the owner's; the others stay the description's, issue_read too, though its allow equals the read tools' rule and the save leaves it out.
   it("keeps its rules through a person's save of another rule", async () => {
     const w = await world();
     await w.put({ rules: DESCRIBED });
@@ -327,7 +331,7 @@ describe("the Sentry API's tool rules", () => {
       connectionId: w.id,
       access: {
         ...access,
-        operations: { issue_write: { label: "allow", close: "ask_once" } },
+        operations: { issue_write: { label: "allow", close: "ask" } },
       },
     });
     const origins = (await w.grant()).toolOrigins ?? [];
@@ -418,8 +422,8 @@ describe("the Sentry API's tool rules", () => {
 });
 
 describe("the group rules a write from the description sets", () => {
-  // TEST_SCENARIO: a grant with no rule of its own, as after its Connection's tool mode changed. The first write sets both group rules to Ask once, from the description, with the short reason, beside the four rules it names.
-  it("sets both groups to Ask once on a first write", async () => {
+  // TEST_SCENARIO: a grant with no rule of its own on an allow-all Connection, as after its tool mode was set. The first write sets both group rules to Ask once, from the description, with the short reason, beside the four rules it names.
+  it("sets both groups to Ask once on an allow-all Connection", async () => {
     const w = await world();
     await w.h.svc.setToolMode({ id: w.id, mode: "allow-all" });
     expect((await w.grant()).toolOrigins ?? []).toEqual([]);
@@ -438,24 +442,41 @@ describe("the group rules a write from the description sets", () => {
       ).toMatchObject({ origin: "description", reason: UNNAMED_TOOLS_REASON });
   });
 
-  // TEST_SCENARIO: the owner set the read tools to Allow and every other tool to Block; the description's write keeps both group rules the owner's, and writes only the rules it names.
-  it("keeps an owner's group rules", async () => {
+  // TEST_SCENARIO: the owner set the read tools to Ask always and every other tool to Block, both other than the grant's starting access (Allow and Ask always); the description's write keeps both group rules the owner's, and writes only the rules it names.
+  it("keeps an owner's group rules that differ from the starting access", async () => {
     const w = await world();
     await w.h.svc.setGrantToolAccess({
       agentId: "agent-1",
       connectionId: w.id,
-      access: { read: "allow", write: "block", overrides: {} },
+      access: { read: "ask", write: "block", overrides: {} },
     });
     expect(await (await w.put({ rules: DESCRIBED })).json()).toMatchObject({
       written: 4,
       skipped: [],
     });
     const grant = await w.grant();
-    expect(grant.toolAccess).toMatchObject({ read: "allow", write: "block" });
+    expect(grant.toolAccess).toMatchObject({ read: "ask", write: "block" });
     expect(grant.toolOrigins?.filter((o) => "group" in o.rule)).toEqual([
       expect.objectContaining({ origin: "user", setBy: "owner" }),
       expect.objectContaining({ origin: "user", setBy: "owner" }),
     ]);
+  });
+
+  // TEST_SCENARIO: a read-only Connection blocks every tool that does not read. The description's group rule for those tools stays Block, never looser than the Connection, and the read tools ask once; a tool the server adds later stays blocked.
+  it("keeps a read-only Connection's write tools blocked", async () => {
+    for (const regrant of [false, true]) {
+      const w = await world();
+      await w.h.svc.setToolMode({ id: w.id, mode: "read-only" });
+      if (regrant) {
+        await w.h.svc.setAgentConnections("agent-1", []);
+        await w.h.svc.setAgentConnections("agent-1", [w.id]);
+      }
+      await w.put({ rules: DESCRIBED });
+      expect((await w.grant()).toolAccess).toMatchObject({
+        read: "ask_once",
+        write: "block",
+      });
+    }
   });
 
   // TEST_SCENARIO: after the first write, the description named every tool listed, and the server adds new_tool. Its call asks, naming the group rule to remember; once that rule remembers an allow, the next call goes through, decided by the chart's policy in a real OPA.

@@ -24,6 +24,7 @@ import {
   accessOfRows,
   answerRuleOf,
   descriptionRewriteOf,
+  type DescriptionGroups,
   effectiveModeOf,
   modeOfRows,
   rewriteOfRows,
@@ -193,12 +194,12 @@ export interface ConnectionsRepository {
     agentId: string,
     channels: readonly string[] | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. Both group rules are the description's Ask once unless a person set them, so a tool the description does not name asks once. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. Both group rules are the description's `groups` unless a person set them to something other than the grant's starting access, so a tool the description does not name asks once, or is blocked where the Connection blocks it. */
   writeDescriptionToolRules(
     connectionId: string,
     agentId: string,
     rules: readonly DescriptionToolRule[],
-    opts: { actor: string },
+    opts: { actor: string } & DescriptionGroups,
   ): Promise<DescriptionRulesWrite | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: where each tool rule of one Agent's grants came from. */
   listToolRuleOrigins(agentId: string): Promise<GrantToolRuleOriginRow[]>;
@@ -936,7 +937,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         const stored = await lockedGrantRows(tx, connectionId, agentId);
         if (stored === null) return null;
         const filled = stored.length === 0;
-        const rewrite = descriptionRewriteOf(stored, rules);
+        const rewrite = descriptionRewriteOf(stored, rules, opts);
         if (rewrite.deleted.length > 0)
           await tx.delete(toolRulesTable).where(
             inArray(
