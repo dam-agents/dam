@@ -185,34 +185,6 @@ describe("shared trpc-client adapter", () => {
   });
 
   /**
-   * TEST_SCENARIO: The configured server permanently redirects to a new
-   * host. fetch follows the redirect but drops the bearer header across
-   * origins, so the new host answers 401 to every call. The error names the
-   * new host instead of calling a fresh login an expired session.
-   */
-  it("names the new host when a cross-origin redirect drops the bearer", async () => {
-    const trpc = createTrpcClient({
-      host: "https://old.test/",
-      tokenProvider: fakeTokenProvider(async () => ok("AT-1")),
-      fetch: (async () =>
-        Object.defineProperties(
-          new Response(JSON.stringify({ error: "unauthorized" }), {
-            status: 401,
-            headers: { "content-type": "application/json" },
-          }),
-          {
-            redirected: { value: true },
-            url: { value: "https://new.test/api/trpc/agents.list" },
-          },
-        )) as unknown as typeof fetch,
-    });
-
-    await expect(trpc.agents.list.query()).rejects.toThrow(
-      "https://old.test/ moved to https://new.test/",
-    );
-  });
-
-  /**
    * TEST_SCENARIO: A gateway in front of the api-server answers an agent call
    * with an HTML error page. The client names the HTTP status instead of
    * throwing a JSON parse error such as "Unexpected token '<'".
@@ -235,40 +207,51 @@ describe("shared trpc-client adapter", () => {
     );
   });
 
-  // TEST_SCENARIO: a configured server answers a mutation with a redirect. The mutation carries what the user sent — a credential, an API key — so the request fails instead of replaying the body to the location the redirect names.
-  it.each([307, 308])(
-    "refuses a %i redirect on a mutation that carries a body",
-    async (status) => {
-      const asked: string[] = [];
-      const elsewhere = await listen((req, res) => {
-        asked.push(req.url ?? "");
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ result: { data: null } }));
-      });
-      const moved = await listen((_req, res) => {
-        res.writeHead(status, { location: `${elsewhere}/api/trpc` });
-        res.end();
-      });
-      const trpc = createTrpcClient({
-        host: moved,
-        tokenProvider: fakeTokenProvider(async () => ok("AT-1")),
-      });
-
-      await expect(
-        trpc.satellites.heartbeat.mutate({ satellite: "box", running: [] }),
-      ).rejects.toThrow();
-      expect(asked).toEqual([]);
-    },
-  );
-
-  // TEST_SCENARIO: a read carries no body, so it may follow a redirect and still name the server a user's install moved to, which is how `dam` tells a moved server apart from an expired session.
-  it("follows a redirect on a read, and names the moved server", async () => {
-    const elsewhere = await listen((_req, res) => {
-      res.writeHead(401, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "unauthorized" }));
+  async function movedPair(status: number) {
+    const asked: string[] = [];
+    const elsewhere = await listen((req, res) => {
+      asked.push(req.url ?? "");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ result: { data: null } }));
     });
     const moved = await listen((_req, res) => {
-      res.writeHead(307, { location: `${elsewhere}/api/trpc/agents.list` });
+      res.writeHead(status, { location: `${elsewhere}/api/trpc` });
+      res.end();
+    });
+    return {
+      asked,
+      trpc: createTrpcClient({
+        host: moved,
+        tokenProvider: fakeTokenProvider(async () => ok("AT-1")),
+      }),
+      reason: `${moved} moved to ${elsewhere}/; run \`dam auth login ${elsewhere}\``,
+    };
+  }
+
+  // TEST_SCENARIO: a configured server answers a mutation with a redirect. The mutation carries what the user sent — a credential, an API key — so the CLI never contacts the server the redirect names, and it says where the install moved and what to run there.
+  it("reports the move on a mutation without contacting the new server", async () => {
+    const { asked, trpc, reason } = await movedPair(307);
+
+    await expect(
+      trpc.satellites.heartbeat.mutate({ satellite: "box", running: [] }),
+    ).rejects.toThrow(reason);
+    expect(asked).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a read is redirected too, and one of them carries a request id in its query. The CLI reports the move instead of following it to the new server.
+  it("reports the move on a read without contacting the new server", async () => {
+    const { asked, trpc, reason } = await movedPair(302);
+
+    await expect(trpc.agents.list.query()).rejects.toThrow(reason);
+    expect(asked).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a plain http install answers with the https address it moved to. The CLI reports the move and the login for the new address, instead of a bare transport failure.
+  it("reports an http to https move with the login for the new address", async () => {
+    const moved = await listen((_req, res) => {
+      res.writeHead(301, {
+        location: "https://dam.example/api/trpc/agents.list",
+      });
       res.end();
     });
     const trpc = createTrpcClient({
@@ -277,7 +260,7 @@ describe("shared trpc-client adapter", () => {
     });
 
     await expect(trpc.agents.list.query()).rejects.toThrow(
-      `${moved} moved to ${elsewhere}/`,
+      `${moved} moved to https://dam.example/; run \`dam auth login https://dam.example\``,
     );
   });
 });
