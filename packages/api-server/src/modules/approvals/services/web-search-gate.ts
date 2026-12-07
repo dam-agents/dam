@@ -49,10 +49,11 @@ export interface WebSearchGateInput {
   body: ModelCallBody | undefined;
   sessionId: string | null | undefined;
   signal?: AbortSignal;
+  stillHeld?: () => Promise<boolean>;
 }
 
 export type WebSearchGateOutcome =
-  | { readonly pass: true }
+  | { readonly pass: true; readonly released: boolean }
   | { readonly pass: false; readonly response: WebSearchRefusal };
 
 export interface WebSearchGate {
@@ -65,7 +66,7 @@ export interface CreateWebSearchGateDeps extends WebSearchHoldDeps {
   platformSearch?: boolean;
 }
 
-const PASS: WebSearchGateOutcome = { pass: true };
+const PASS: WebSearchGateOutcome = { pass: true, released: false };
 
 function sha256(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
@@ -163,6 +164,7 @@ export function createWebSearchGate(
         via: input.via,
         sessionId: input.sessionId,
         ...(input.signal ? { signal: input.signal } : {}),
+        ...(input.stillHeld ? { stillHeld: input.stillHeld } : {}),
         log: (level, fields) => {
           log(level, input, fields);
         },
@@ -180,7 +182,9 @@ export function createWebSearchGate(
         }),
       });
       return match(outcome)
-        .with({ kind: "allow" }, () => PASS)
+        .with({ kind: "allow" }, ({ released }): WebSearchGateOutcome =>
+          released ? { pass: true, released: true } : PASS,
+        )
         .with({ kind: "refuse" }, ({ reason }) => refuse(reason))
         .with({ kind: "waiting" }, () => refuse("denied"))
         .exhaustive();

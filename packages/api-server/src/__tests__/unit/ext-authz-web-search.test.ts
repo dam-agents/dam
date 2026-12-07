@@ -9,7 +9,6 @@ import { modelCallBodyOf } from "../../apps/ext-authz/grpc.js";
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
-  noToolAccessLimit,
   noToolCallLabels,
 } from "../helpers/approvals-fakes.js";
 
@@ -65,6 +64,9 @@ interface WorldOptions {
   scheduled?: boolean;
   outlivesClient?: boolean;
   platformSearch?: boolean;
+  namedConnection?: string;
+  connections?: readonly string[];
+  revokeOnRuleMatch?: boolean;
   identity?: {
     ownerSub: string;
     agentId: string;
@@ -81,8 +83,28 @@ function world(options: WorldOptions = {}) {
   });
   const controlReads: string[] = [];
   const ruleReads: string[] = [];
+  const held = new Set(
+    options.connections ??
+      (options.namedConnection === undefined ? [] : [options.namedConnection]),
+  );
+  let unheldRead = false;
+  const ruleMatcher = {
+    match: async () => {
+      if (options.revokeOnRuleMatch) held.clear();
+      return allowEverything.match();
+    },
+  };
   const gate = createExtAuthzGate({
-    toolAccess: noToolAccessLimit,
+    toolAccess: {
+      check: async () => ({ kind: "pass" as const, connectionIds: [] }),
+      stillHeld: async ({ connectionIds }) => {
+        if (unheldRead) {
+          unheldRead = false;
+          return false;
+        }
+        return connectionIds.every((id) => held.has(id));
+      },
+    },
     toolCallLabels: noToolCallLabels,
     repo: repo.repo,
     bus: bus.bus,
@@ -92,7 +114,7 @@ function world(options: WorldOptions = {}) {
       resolve: async () =>
         options.identity ?? { ownerSub: "user-1", agentId: "agent-1" },
     },
-    ruleMatcher: allowEverything,
+    ruleMatcher,
     providerScopes: { covers: async () => true },
     holdSeconds: 30,
     spend: { checkCall: async () => ({ verdict: "allow" as const }) },
@@ -124,7 +146,11 @@ function world(options: WorldOptions = {}) {
         : { allowOnceOutlivesClient: async () => options.outlivesClient! }),
     }),
   });
-  const call = (body: ModelCallBody | undefined, path = "/v1/messages") =>
+  const call = (
+    body: ModelCallBody | undefined,
+    path = "/v1/messages",
+    connectionId = options.namedConnection,
+  ) =>
     gate.gateRequest({
       agentId: "agent-1",
       host: "llm.example.com",
@@ -133,6 +159,7 @@ function world(options: WorldOptions = {}) {
       method: "POST",
       path,
       body,
+      connectionId: connectionId ?? null,
       modelCall: { sessionId: "session-1" },
       spendCall: {
         callId: "call-1",
@@ -155,7 +182,18 @@ function world(options: WorldOptions = {}) {
       body,
       ...(metered ? { modelCall: { sessionId: null } } : {}),
     });
-  return { repo, bus, call, uncounted, controlReads, ruleReads };
+  return {
+    repo,
+    bus,
+    call,
+    uncounted,
+    controlReads,
+    ruleReads,
+    held,
+    unheldOnce: () => {
+      unheldRead = true;
+    },
+  };
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -277,6 +315,59 @@ describe("web search control at the gate", () => {
     expect(await inflight).toBe("allow");
   });
 
+  // TEST_SCENARIO: two searches of the same query wait on one answer, and each names a different Connection that carries its model call. The owner's approve once goes to the search whose Connection the Agent still holds: the other one must not spend it, and is refused.
+  it("leaves the shared search answer to the waiter whose Connection is still held", async () => {
+    const w = world({ connections: ["conn-a", "conn-b"] });
+    const revoked = w.call(searchBody("dam agents"), "/v1/messages", "conn-a");
+    await flushMicrotasks();
+    const sent = w.call(searchBody("dam agents"), "/v1/messages", "conn-b");
+    await flushMicrotasks();
+    expect(w.repo.rows).toHaveLength(1);
+
+    w.held.delete("conn-a");
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    expect(await sent).toBe("allow");
+    const refused = await revoked;
+    expect(refused).toMatchObject({ verdict: "refuse", basis: "web-search" });
+    expect(refusedText(refused)).toContain("holds no grant");
+  });
+
+  // TEST_SCENARIO: the search names the Connection that carries the model call, the owner approves it, and the grant is revoked while the egress rules are read. The approval must not send the call: no grant holds that Connection any more.
+  it("does not send an approved search whose Connection was revoked during the rule lookup", async () => {
+    const w = world({ namedConnection: "conn-1", revokeOnRuleMatch: true });
+    const inflight = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const decision = await inflight;
+    expect(decision).toMatchObject({ verdict: "refuse", basis: "tool-access" });
+    expect((decision as { response: { status: number } }).response.status).toBe(
+      503,
+    );
+  });
+
+  // TEST_SCENARIO: the owner approves one search, and the grant read that follows finds the Connection it names unheld, while the next read finds it held again. The search must not pass on an answer that another waiter spends, so the refusal of that read is final, and the answer stays for a search that still holds its Connection.
+  it("keeps a single-use release refused when one grant read found its Connection gone", async () => {
+    const w = world({ namedConnection: "conn-1" });
+    const inflight = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    expect(w.repo.rows).toHaveLength(1);
+
+    w.unheldOnce();
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    const decision = await inflight;
+    expect(decision).toMatchObject({ verdict: "refuse", basis: "web-search" });
+    expect(refusedText(decision)).toContain("holds no grant");
+    expect(row.deliveredAt).toBeNull();
+  });
+
   // TEST_SCENARIO: a denied search is answered as a failed search, so the agent keeps working, and the text says the owner denied it.
   it("answers a denied search with a failed search", async () => {
     const w = world();
@@ -353,6 +444,43 @@ describe("web search control at the gate", () => {
     await flushMicrotasks();
     expect(other.repo.inserts).toBe(1);
     expect(other.repo.rows[0]!.deliveredAt).toBeNull();
+  });
+
+  // TEST_SCENARIO: the search of a holder must carry the grant of the Connection it names. A retry that names a Connection the Agent holds no grant of is refused before it uses up an approve once left over by an earlier answer, so that answer stays for a retry that still holds its Connection.
+  it("does not let a retry without its Connection use a leftover approve once", async () => {
+    const w = world({ connections: ["conn-a"], outlivesClient: true });
+    w.repo.setInitial({
+      id: "approved-earlier",
+      type: "web_search",
+      agentId: "agent-1",
+      ownerSub: "user-1",
+      sessionId: null,
+      payload: {
+        kind: "web_search",
+        query: "dam agents",
+        key: `query:${createHash("sha256").update("dam agents").digest("hex")}`,
+      },
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 30_000),
+      resolvedAt: new Date(),
+      verdict: "allow_once",
+      decidedBy: "user-1",
+      status: "resolved",
+      deliveredAt: null,
+    });
+
+    const revoked = await w.call(
+      searchBody("dam agents"),
+      "/v1/messages",
+      "conn-b",
+    );
+    expect(revoked).toMatchObject({ verdict: "refuse", basis: "web-search" });
+    expect(refusedText(revoked)).toContain("holds no grant");
+    expect(w.repo.rows[0]!.deliveredAt).toBeNull();
+
+    expect(
+      await w.call(searchBody("dam agents"), "/v1/messages", "conn-a"),
+    ).toBe("allow");
   });
 
   // TEST_SCENARIO: a retry of the same search joins the approval already waiting, and a search for another query files one of its own.

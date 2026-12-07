@@ -78,7 +78,10 @@ describe("the hold of a platform search", () => {
   // TEST_SCENARIO: the agent's web search rule answers a platform search as it answers a Messages search, and files no approval.
   it("answers by the agent's web search rule", async () => {
     const allowed = world({ rule: "allow" });
-    expect(await allowed.search("dam agents")).toEqual({ kind: "allow" });
+    expect(await allowed.search("dam agents")).toEqual({
+      kind: "allow",
+      released: false,
+    });
     expect(allowed.repo.inserts).toBe(0);
 
     const denied = world({ rule: "deny" });
@@ -106,7 +109,7 @@ describe("the hold of a platform search", () => {
     expect(w.bus.publishes[0]!.payload).toContain("Web search: dam agents");
 
     w.answer("allow_once");
-    expect(await inflight).toEqual({ kind: "allow" });
+    expect(await inflight).toEqual({ kind: "allow", released: true });
   });
 
   // TEST_SCENARIO: the owner's deny refuses the waiting call with the reason the tool tells the agent.
@@ -150,7 +153,7 @@ describe("the hold of a platform search", () => {
     expect(w.repo.inserts).toBe(1);
 
     w.answer("allow_once");
-    expect(await second).toEqual({ kind: "allow" });
+    expect(await second).toEqual({ kind: "allow", released: true });
 
     void w.search("another query");
     await flushMicrotasks();
@@ -167,7 +170,10 @@ describe("the hold of a platform search", () => {
 
     w.answer("allow_once");
 
-    expect(await w.search("dam agents")).toEqual({ kind: "allow" });
+    expect(await w.search("dam agents")).toEqual({
+      kind: "allow",
+      released: true,
+    });
     expect(w.repo.inserts).toBe(1);
 
     void w.search("dam agents");
