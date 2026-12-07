@@ -68,13 +68,15 @@ export async function exchangeCodeForTokens(
 
   if (!res.ok) return { error: `token exchange failed with ${res.status}` };
 
-  const tokenData = (await res.json()) as {
-    access_token: string;
-  };
-
-  const payload = JSON.parse(
-    Buffer.from(tokenData.access_token.split(".")[1], "base64url").toString(),
-  ) as { sub: string; preferred_username?: string };
+  let payload: { sub: string; preferred_username?: string };
+  try {
+    const tokenData = (await res.json()) as { access_token: string };
+    payload = JSON.parse(
+      Buffer.from(tokenData.access_token.split(".")[1], "base64url").toString(),
+    ) as { sub: string; preferred_username?: string };
+  } catch {
+    return { error: "token exchange failed: unreadable response" };
+  }
 
   return {
     keycloakSub: payload.sub,
