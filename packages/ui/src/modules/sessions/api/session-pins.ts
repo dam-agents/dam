@@ -45,6 +45,13 @@ export function refetchSessionPins(): void {
   void queryClient.invalidateQueries({ queryKey: pinsKey() });
 }
 
+function refetchPinsAndTree(): void {
+  refetchSessionPins();
+  void queryClient.invalidateQueries({
+    queryKey: trpc.attention.treeForOwner.queryKey(),
+  });
+}
+
 async function patchPins(patch: (pins: SessionPin[]) => SessionPin[]) {
   await queryClient.cancelQueries({ queryKey: pinsKey() });
   queryClient.setQueryData(
@@ -80,7 +87,7 @@ export function useSessionPinActions(): {
     trpc.sessionPins.pin.mutationOptions({
       scope: SCOPE,
       onError: refetchSessionPins,
-      onSettled: refetchSessionPins,
+      onSettled: refetchPinsAndTree,
       meta: { errorToast: "Couldn't pin the session" },
     }),
   );
@@ -90,6 +97,7 @@ export function useSessionPinActions(): {
       onMutate: (key) =>
         patchPins((pins) => pins.filter((p) => !samePin(p, key))),
       onError: refetchSessionPins,
+      onSettled: refetchPinsAndTree,
       meta: { errorToast: "Couldn't unpin the session" },
     }),
   );

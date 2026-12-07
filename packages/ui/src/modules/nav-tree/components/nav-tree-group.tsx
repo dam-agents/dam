@@ -1,4 +1,4 @@
-import type { SessionPin, SessionView } from "api-server-api";
+import type { SessionView } from "api-server-api";
 
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
@@ -8,13 +8,21 @@ import { useSessionPinActions } from "../../sessions/api/session-pins.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
 import { useStartSession } from "../../sessions/hooks/use-start-session.js";
 import type { FoldState } from "../hooks/use-fold-state.js";
-import { type TreeRow, useGroupRows } from "../hooks/use-group-rows.js";
+import {
+  type GroupAlerts,
+  groupBadge,
+  groupSummary,
+} from "../lib/group-alerts.js";
+import type { GroupRows, TreeRow } from "../lib/group-rows.js";
 import { NavTreeGroupHeader } from "./nav-tree-group-header.js";
+import { NavTreeLine } from "./nav-tree-line.js";
+import { NavTreeMoreLine } from "./nav-tree-more-line.js";
 import { NavTreeRow } from "./nav-tree-row.js";
 
 interface Props {
   agent: AgentView;
-  pins: readonly SessionPin[];
+  rows: GroupRows;
+  alerts: GroupAlerts;
   fold: FoldState;
   stopped: string | null;
   orderReady: boolean;
@@ -27,12 +35,15 @@ interface Props {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: one Agent's group in the tree: its header, then,
- * unless folded, its pinned Sessions. Starting a new session or pinning one
- * unfolds the group, so what the person just did stays in sight.
+ * unless folded, its pinned Sessions, a divider, its recent Sessions and the
+ * "N more" line. Folded, one line under the header sums up what the rows
+ * would say, and a click on it unfolds the group. Starting a new session or
+ * pinning one unfolds the group, so what the person just did stays in sight.
  */
 export function NavTreeGroup({
   agent,
-  pins,
+  rows,
+  alerts,
   fold,
   stopped,
   orderReady,
@@ -42,13 +53,14 @@ export function NavTreeGroup({
   onRename,
   onNavigate,
 }: Props) {
-  const { pinned } = useGroupRows(agent, pins);
+  const { pinned, recent, more } = rows;
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const startSession = useStartSession();
   const openSession = useOpenSession();
   const pinActions = useSessionPinActions();
-  const hasRows = pinned.length > 0;
+  const hasRows = pinned.length + recent.length > 0;
   const folded = hasRows && fold.isFolded(agent.id);
+  const unfold = () => fold.setFolded(agent.id, false);
 
   const navigate = (go: () => void) => {
     go();
@@ -61,8 +73,19 @@ export function NavTreeGroup({
       return;
     }
     pinActions.pin(key, row.item);
-    fold.setFolded(agent.id, false);
+    unfold();
   };
+  const renderRow = (row: TreeRow) => (
+    <NavTreeRow
+      key={row.sessionId}
+      row={row}
+      onOpen={() =>
+        navigate(() => openSession(row.agentId, row.sessionId, row.item?.mode))
+      }
+      onTogglePin={() => togglePin(row)}
+      onRename={(session) => onRename(agent.id, session)}
+    />
+  );
 
   return (
     <section
@@ -76,13 +99,14 @@ export function NavTreeGroup({
         agent={agent}
         folded={folded}
         hasRows={hasRows}
+        badge={folded ? groupBadge(alerts) : null}
         stopped={stopped}
         orderReady={orderReady}
         stickyHeaderClassName={stickyHeaderClassName}
         onToggleFold={() => fold.setFolded(agent.id, !folded)}
         onNew={() =>
           navigate(() => {
-            fold.setFolded(agent.id, false);
+            unfold();
             startSession(agent.id);
           })
         }
@@ -93,22 +117,35 @@ export function NavTreeGroup({
         }
         actions={<SidebarAgentActions agent={agent} onNavigate={onNavigate} />}
       />
-      {!folded && hasRows && (
-        <div className="flex flex-col gap-px" data-testid="nav-tree-pinned">
-          {pinned.map((row) => (
-            <NavTreeRow
-              key={row.sessionId}
-              row={row}
-              onOpen={() =>
-                navigate(() =>
-                  openSession(row.agentId, row.sessionId, row.item?.mode),
-                )
-              }
-              onTogglePin={() => togglePin(row)}
-              onRename={(session) => onRename(agent.id, session)}
+      {folded ? (
+        <NavTreeLine
+          onClick={unfold}
+          aria-label={`Unfold ${agent.name}: ${groupSummary(alerts)}`}
+          data-testid="nav-tree-folded-summary"
+        >
+          <span className="min-w-0 truncate">{groupSummary(alerts)}</span>
+        </NavTreeLine>
+      ) : (
+        <>
+          {pinned.length > 0 && (
+            <div className="flex flex-col gap-px" data-testid="nav-tree-pinned">
+              {pinned.map(renderRow)}
+            </div>
+          )}
+          {pinned.length > 0 && recent.length > 0 && (
+            <div
+              aria-hidden
+              data-testid="nav-tree-divider"
+              className="my-1.5 mr-3 ml-[35px] h-px bg-border"
             />
-          ))}
-        </div>
+          )}
+          {recent.length > 0 && (
+            <div className="flex flex-col gap-px" data-testid="nav-tree-recent">
+              {recent.map(renderRow)}
+            </div>
+          )}
+          {more && <NavTreeMoreLine more={more} />}
+        </>
       )}
     </section>
   );

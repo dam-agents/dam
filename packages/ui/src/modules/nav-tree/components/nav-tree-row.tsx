@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { getUser } from "../../../auth.js";
 import { useSessionRowActions } from "../../sessions/hooks/use-session-row-actions.js";
 import { sessionTitleLabel } from "../../sessions/lib/session-title.js";
-import type { TreeRow } from "../hooks/use-group-rows.js";
+import type { TreeRow } from "../lib/group-rows.js";
 import { rowStateLabel } from "../lib/row-mark.js";
 import { treeRowSession } from "../lib/tree-row-session.js";
 import { NavTreeMark } from "./nav-tree-mark.js";
@@ -72,6 +72,9 @@ export function NavTreeRow({
           data-testid="nav-tree-row"
           data-session-id={row.sessionId}
           data-active={row.open ? "true" : "false"}
+          data-nav-tree-alert={
+            row.mark === "unread" || row.mark === "failed" ? "row" : undefined
+          }
           onClick={onOpen}
           className={cn(
             "group relative flex h-8 cursor-pointer items-center gap-2.5 rounded-lg pr-1 pl-[35px] transition-colors select-none",

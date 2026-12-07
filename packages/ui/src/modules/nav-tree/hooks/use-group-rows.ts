@@ -1,61 +1,49 @@
 import type { AttentionItem, SessionPin } from "api-server-api";
 import { useMemo } from "react";
 
-import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
 import { useAttention } from "../../home/api/queries.js";
-import { type RowMark, rowMark } from "../lib/row-mark.js";
-
-export interface TreeRow {
-  agentId: string;
-  sessionId: string;
-  item: AttentionItem | null;
-  pinned: boolean;
-  open: boolean;
-  mark: RowMark | null;
-}
+import { useAttentionTree } from "../api/queries.js";
+import { type GroupRows, groupRows } from "../lib/group-rows.js";
+import { useOpenSessionRow } from "./use-open-session-row.js";
 
 const NO_ITEMS: readonly AttentionItem[] = Object.freeze([]);
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the rows of one Agent's group in the tree: its
- * pinned Sessions in the person's own order, by `position`. A row reads the
- * attention record's current row for the Session, and the pin's own copy when
- * the record has none, so a pin needs no call to a sleeping Agent. A pin with
- * no row anywhere still shows, by its Session id.
+ * UNIT_BOUNDARY_DESCRIPTION: the rows of every Agent's group in the tree, by
+ * Agent id. Pinned rows come from the pins and the attention record, recent
+ * rows and the "N more" counts from `attention.treeForOwner`, so no row asks
+ * an Agent and a sleeping Agent stays asleep.
  */
 export function useGroupRows(
-  agent: AgentView,
+  agents: readonly AgentView[],
   pins: readonly SessionPin[],
-): { pinned: TreeRow[] } {
+): ReadonlyMap<string, GroupRows> {
   const items = useAttention().data?.items ?? NO_ITEMS;
-  const openSessionId = useStore((s) =>
-    s.view === "chat" && s.selectedAgent === agent.id ? s.sessionId : null,
-  );
-  const agentRunning = agent.state === "running";
+  const tree = useAttentionTree().data;
+  const open = useOpenSessionRow(tree, pins);
 
-  const pinned = useMemo(() => {
-    const listed = new Map(
-      items
-        .filter((item) => item.agentId === agent.id)
-        .map((item) => [item.sessionId, item] as const),
+  return useMemo(() => {
+    const listed = new Map<string, Map<string, AttentionItem>>();
+    for (const item of items) {
+      const own = listed.get(item.agentId) ?? new Map<string, AttentionItem>();
+      own.set(item.sessionId, item);
+      listed.set(item.agentId, own);
+    }
+    const treeByAgent = new Map(tree?.map((entry) => [entry.agentId, entry]));
+    return new Map(
+      agents.map((agent) => [
+        agent.id,
+        groupRows({
+          agentId: agent.id,
+          agentRunning: agent.state === "running",
+          pins,
+          listed: listed.get(agent.id) ?? new Map(),
+          tree: treeByAgent.get(agent.id),
+          openSessionId: open.agentId === agent.id ? open.sessionId : null,
+          openRow: open.row,
+        }),
+      ]),
     );
-    return pins
-      .filter((pin) => pin.agentId === agent.id)
-      .sort((a, b) => a.position - b.position)
-      .map((pin): TreeRow => {
-        const item = listed.get(pin.sessionId) ?? pin.item;
-        const open = pin.sessionId === openSessionId;
-        return {
-          agentId: pin.agentId,
-          sessionId: pin.sessionId,
-          item,
-          pinned: true,
-          open,
-          mark: rowMark(item, { agentRunning, open }),
-        };
-      });
-  }, [items, pins, agent.id, agentRunning, openSessionId]);
-
-  return { pinned };
+  }, [agents, pins, items, tree, open.agentId, open.sessionId, open.row]);
 }

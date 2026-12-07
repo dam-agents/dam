@@ -15,11 +15,14 @@ import { SharedAgentIcon } from "../../agents/components/shared-agent-icon.js";
 import { useOrderDrag } from "../../agents/hooks/use-order-drag.js";
 import { isSharedAgent } from "../../agents/lib/agent-editors.js";
 import type { OrderDrop } from "../../agents/lib/sidebar-order.js";
+import type { GroupBadge } from "../lib/group-alerts.js";
+import { NavTreeBadge } from "./nav-tree-badge.js";
 
 interface Props {
   agent: AgentView;
   folded: boolean;
   hasRows: boolean;
+  badge: GroupBadge | null;
   stopped: string | null;
   orderReady: boolean;
   stickyHeaderClassName: string;
@@ -34,15 +37,16 @@ interface Props {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the header of one Agent's group in the tree. A
  * click on the name or the arrow folds or unfolds the group, and an Agent with
- * no rows shows no arrow. The + starts a new session with the Agent, and the ⋮
- * holds the Agent's own actions. The header sticks to the top while its group
- * scrolls, and it carries the drag and Alt+Up and Alt+Down of the Agents'
- * manual order.
+ * no rows shows no arrow. A folded group's avatar carries its badge. The +
+ * starts a new session with the Agent, and the ⋮ holds the Agent's own
+ * actions. The header sticks to the top while its group scrolls, and it
+ * carries the drag and Alt+Up and Alt+Down of the Agents' manual order.
  */
 export function NavTreeGroupHeader({
   agent,
   folded,
   hasRows,
+  badge,
   stopped,
   orderReady,
   stickyHeaderClassName,
@@ -66,6 +70,7 @@ export function NavTreeGroupHeader({
       {...drag.dragProps}
       data-testid="nav-tree-group-header"
       data-agent-id={agent.id}
+      data-nav-tree-alert={badge?.kind === "count" ? "header" : undefined}
       className={cn(
         "group sticky top-0 z-raised flex items-center gap-1.5 py-1.5",
         stickyHeaderClassName,
@@ -89,12 +94,10 @@ export function NavTreeGroupHeader({
       ) : (
         <span aria-hidden className="size-5 shrink-0" />
       )}
-      <AgentAvatar
-        name={agent.name}
-        avatar={agent.avatar}
-        size={24}
-        className="shrink-0"
-      />
+      <span className="relative flex shrink-0">
+        <AgentAvatar name={agent.name} avatar={agent.avatar} size={24} />
+        {badge && <NavTreeBadge badge={badge} />}
+      </span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         {hasRows ? (
           <button

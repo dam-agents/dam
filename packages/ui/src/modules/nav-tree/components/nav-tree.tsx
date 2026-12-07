@@ -1,5 +1,5 @@
 import type { SessionView } from "api-server-api";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { SectionLabel } from "@/components/ui/section-label";
 
@@ -11,6 +11,8 @@ import { useSessionPins } from "../../sessions/api/session-pins.js";
 import { RenameSessionDialog } from "../../sessions/components/rename-session-dialog.js";
 import { useStoppedAgents } from "../../spend/hooks/use-stopped-agents.js";
 import { useFoldState } from "../hooks/use-fold-state.js";
+import { useGroupRows } from "../hooks/use-group-rows.js";
+import { groupAlerts, treeTotal } from "../lib/group-alerts.js";
 import { NavTreeGroup } from "./nav-tree-group.js";
 
 /**
@@ -19,6 +21,7 @@ import { NavTreeGroup } from "./nav-tree-group.js";
  * for each Agent the person owns, in their manual order. The tree has no agent
  * view, so it clears the one the sidebar may hold when it mounts. Every row
  * comes from the attention record and the pins, so the tree wakes no Agent.
+ * The section label carries the total of pinned and unread Sessions.
  */
 export function NavTree({
   stickyHeaderClassName,
@@ -32,6 +35,15 @@ export function NavTree({
   const { pins } = useSessionPins();
   const stopped = useStoppedAgents();
   const fold = useFoldState();
+  const groups = useGroupRows(agents, pins);
+  const alerts = useMemo(
+    () =>
+      new Map(
+        [...groups].map(([agentId, rows]) => [agentId, groupAlerts(rows)]),
+      ),
+    [groups],
+  );
+  const total = treeTotal([...alerts.values()]);
   const setSidebarAgent = useStore((s) => s.setSidebarAgent);
   const [renaming, setRenaming] = useState<{
     agentId: string;
@@ -47,24 +59,40 @@ export function NavTree({
   return (
     <nav aria-label="Agents and sessions" data-testid="nav-tree">
       <div className="mb-1 flex items-center justify-between pt-3 pr-1 pb-1 pl-3">
-        <SectionLabel>Agents</SectionLabel>
+        <span className="flex min-w-0 items-baseline gap-2">
+          <SectionLabel>Agents</SectionLabel>
+          {total && (
+            <span
+              data-testid="nav-tree-total"
+              className="truncate font-mono text-xs text-muted-foreground"
+            >
+              {total}
+            </span>
+          )}
+        </span>
         <CreateAgentMenu onChoose={onNavigate} />
       </div>
-      {agents.map((agent) => (
-        <NavTreeGroup
-          key={agent.id}
-          agent={agent}
-          pins={pins}
-          fold={fold}
-          stopped={stopped.get(agent.id) ?? null}
-          orderReady={orderActions.ready}
-          stickyHeaderClassName={stickyHeaderClassName}
-          onMove={(id, drop) => orderActions.moveAgent(agentIds, id, drop)}
-          onStep={(id, step) => orderActions.stepAgent(agentIds, id, step)}
-          onRename={(agentId, session) => setRenaming({ agentId, session })}
-          onNavigate={onNavigate}
-        />
-      ))}
+      {agents.map((agent) => {
+        const rows = groups.get(agent.id);
+        const groupAlert = alerts.get(agent.id);
+        if (!rows || !groupAlert) return null;
+        return (
+          <NavTreeGroup
+            key={agent.id}
+            agent={agent}
+            rows={rows}
+            alerts={groupAlert}
+            fold={fold}
+            stopped={stopped.get(agent.id) ?? null}
+            orderReady={orderActions.ready}
+            stickyHeaderClassName={stickyHeaderClassName}
+            onMove={(id, drop) => orderActions.moveAgent(agentIds, id, drop)}
+            onStep={(id, step) => orderActions.stepAgent(agentIds, id, step)}
+            onRename={(agentId, session) => setRenaming({ agentId, session })}
+            onNavigate={onNavigate}
+          />
+        );
+      })}
       {renaming && (
         <RenameSessionDialog
           agentId={renaming.agentId}
