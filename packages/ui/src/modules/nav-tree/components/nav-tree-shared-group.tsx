@@ -23,9 +23,9 @@ const noReorder = () => {};
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: one Shared Agent's group in the tree. It starts
- * folded, with no counts. Unfolding it reads the Agent's own
- * session list and wakes the Agent, the one place the tree wakes an Agent
- * without the person opening a Session. A disabled Agent, or one the person
+ * folded, with no counts. Unfolding it reads the Agent's own session list
+ * and wakes the Agent, as an own Agent's open "more" list does. A disabled
+ * Agent, or one the person
  * may not use sessions on, cannot unfold: its name opens its chat or its
  * settings, as the Shared with me row of today's nav does, and the person who
  * may not use sessions gets no +.

@@ -16,6 +16,8 @@ The `nav-tree` [Internal Feature](features.md) decides which nav the sidebar sho
 Off, the default, the sidebar shows today's nav.
 On, the tree takes the place of the Agents, Shared with me and Sessions sections.
 The collapsed sidebar's flyout and the mobile drawer follow the same switch.
+Until the switch is read on a page load, the browser uses the last value it read for the same user, so a user with the tree on sees no flash of today's nav.
+The server's value wins once it arrives.
 
 ### Today's nav
 
@@ -45,6 +47,7 @@ The tree shows each Agent's pins at the top of its group, in the user's order.
 The tree has one **group** for each Agent the user owns, in the user's manual order of Agents.
 Above the groups, the **Agents** label offers Create agent.
 A group's header holds the Agent's avatar and name, a + that starts a new Session, and the Agent's actions.
+An owned Agent with editors also shows the people icon, which opens its People settings; a Shared Agent's header has none, as in today's nav.
 A click on the name folds or unfolds the group.
 
 An unfolded group shows three parts:
@@ -55,10 +58,13 @@ An unfolded group shows three parts:
    The type does not matter: a Slack or scheduled Session shows once the user replies in it, and never before.
    The open Session shows as an extra row when it is neither pinned nor recent.
 3. The **"N more" line**: how many of the Agent's other Sessions the group does not show, and how many of those are unread or failed.
-   It shows dots while any of them works, and it shows also at "0 more", since it opens the rest.
+   It shows dots while any of them works and the Agent runs, and it shows also at "0 more", since it opens the rest.
+
+While the tree reads its rows, placeholders hold their place.
+When the read fails, each group says so in place of its rows and offers a retry, so a group that failed never looks like a group with no Sessions.
 
 A row is one line: its mark, its title and a ⋯ menu.
-The time shows on hover.
+The state and the time show on hover, to the right of the row, so they never cover the row's ⋯ menu.
 The menu offers Pin or Unpin, Rename, Export telemetry where the install has telemetry, and Delete.
 
 ### Marks and counts
@@ -76,7 +82,9 @@ Working counts every Session, whatever its type.
 A folded group shows one line instead of its rows: the pinned count, then how many are unread, failed or working.
 The line adds up the marks of the pinned and recent rows, and the unread and failed behind the "N more" line.
 The Agent's avatar looks the same folded and unfolded.
-When a marked row, or a folded group with unread or failed Sessions, is scrolled out of sight, a pill at that edge says how many there are and scrolls to the nearest.
+When an alert is scrolled out of sight, a pill at that edge says how many there are and scrolls to the nearest.
+An alert is an owned Agent's pinned or recent row that a folded group would count as unread or failed, or a folded group with unread or failed Sessions.
+A failed Session the user has seen since it failed is no alert, and neither is any row of a Shared Agent.
 
 Which groups are folded is a browser preference, kept for each user and each Agent.
 A group with no rows has nothing to fold.
@@ -109,6 +117,7 @@ A Shared Agent's group starts folded, with no counts.
 Unfolding it reads the Agent's own session list, which wakes the Agent.
 
 Unfolded, it shows the Agent Editor's own pins, which they reorder as on their own Agents.
+A pin whose Session is not in the part of the Agent's list read so far stays hidden until that part is read, as in today's nav.
 Then it shows the editor's own recent rows, by the editor's last prompt, and a "More" line with no counts.
 Its rows show failed and working marks, and never unread, since an Agent Editor has no read state on a Shared Agent ([home feed](home-feed.md#seen-unread-and-dismissed)).
 
@@ -118,13 +127,16 @@ A disabled Agent, or one the editor may not use Sessions on, does not unfold: it
 
 ### What wakes an Agent
 
-Nothing in the tree wakes an Agent, with two exceptions: opening a "more" list, and unfolding a Shared Agent.
+Showing the tree wakes no Agent.
+The open Session's extra row reads the Agent's own list only while the Agent is awake.
+Opening a "more" list and unfolding a Shared Agent wake the Agent.
+A row's Rename and Delete wake a sleeping Agent and run once it answers, as they do in today's nav.
 Opening or starting a Session wakes its Agent, as it does anywhere.
 
 ## Guarantees
 
 - With the tree off, the sidebar shows today's nav.
-- The tree wakes no Agent, except through an open "more" list or an unfolded Shared Agent.
+- Showing the tree wakes no Agent; only an open "more" list, an unfolded Shared Agent, a row's Rename or Delete, or opening a Session does.
 - An Agent's turn changes a mark or a count in the tree, never the order of its rows.
 - Recent rows follow the user's own last prompt, never anyone else's activity.
 - Pins keep the user's order inside each Agent, and a new pin goes last.

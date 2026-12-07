@@ -13,8 +13,9 @@ const countsAsFailed = (row: TreeRow) =>
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: what one Agent's group holds for the person,
- * for the places that stand in for its rows: the folded group's line and the
- * collapsed sidebar's dot. Every pinned and recent row counts by its own mark,
+ * for the places that stand in for its rows: the folded group's line, the
+ * collapsed sidebar's dot and the unread pills, which count the rows by the
+ * same rule. Every pinned and recent row counts by its own mark,
  * and the "N more" line adds its unread and failed. A failed row stops
  * counting once the person has seen it since it failed, as the server counts
  * the rows behind "N more".
@@ -29,6 +30,9 @@ export function groupAlerts({ pinned, recent, more }: GroupRows): GroupAlerts {
     working: rows.filter((row) => row.mark === "working").length,
   };
 }
+
+export const rowCountsAsAlert = (row: TreeRow) =>
+  row.mark === "unread" || countsAsFailed(row);
 
 export function hasUnreadOrFailed(alerts: GroupAlerts): boolean {
   return alerts.unread + alerts.failed > 0;

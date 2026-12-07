@@ -57,6 +57,13 @@ function withoutOpenRow(
   };
 }
 
+function withWorkingGate(
+  more: AttentionTreeCounts,
+  agentRunning: boolean,
+): AttentionTreeCounts {
+  return agentRunning ? more : { ...more, working: 0 };
+}
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the rows of one Agent's group in the tree. The
  * pinned Sessions come first, in the person's own order by `position`, each
@@ -64,6 +71,7 @@ function withoutOpenRow(
  * recent rows, in the order the server gives them, which is the owner's last
  * prompt, and never a pinned Session. The open Session joins at the end when
  * it is neither, and leaves the counts of the "N more" line, which counted it.
+ * The line counts working only while the Agent runs, as a row's mark does.
  */
 export function groupRows({
   agentId,
@@ -101,7 +109,7 @@ export function groupRows({
     .filter((item) => !pinnedIds.has(item.sessionId))
     .map((item) => row(item.sessionId, item, false));
 
-  let more = tree?.more ?? null;
+  let more = tree ? withWorkingGate(tree.more, agentRunning) : null;
   const showOpen =
     openRow !== null &&
     openRow.agentId === agentId &&

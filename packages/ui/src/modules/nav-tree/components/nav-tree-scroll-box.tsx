@@ -10,9 +10,10 @@ const PILL =
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the sidebar's scroll box while the tree shows.
- * When a row with an unread or failed mark, or a folded Agent with an unread
- * or failed Session, is scrolled out of sight, a pill at that edge says how
- * many, and a click on it brings the nearest one back.
+ * When a row that counts as unread or failed by the folded group's rule, or a
+ * folded Agent with an unread or failed Session, is scrolled out of sight, a
+ * pill at that edge says how many, and a click on it brings the nearest one
+ * back. A Shared Agent's rows never count.
  */
 export function NavTreeScrollBox({
   className,

@@ -3,10 +3,10 @@ import { cn } from "@/lib/utils";
 import { SidebarAgents } from "../../../agents/components/sidebar-agents.js";
 import { SidebarSharedAgents } from "../../../agents/components/sidebar-shared-agents.js";
 import { GettingStartedNavItem } from "../../../getting-started/components/getting-started-nav-item.js";
-import { useNavTreeEnabled } from "../../../nav-tree/api/queries.js";
 import { NavTree } from "../../../nav-tree/components/nav-tree.js";
 import { NavTreeScrollBox } from "../../../nav-tree/components/nav-tree-scroll-box.js";
 import { NavTreeShared } from "../../../nav-tree/components/nav-tree-shared.js";
+import { useNavTreeEnabled } from "../../../nav-tree/hooks/use-nav-tree-enabled.js";
 import { SidebarSessions } from "../../../sessions/components/sidebar-sessions.js";
 import {
   type SidebarDestination,

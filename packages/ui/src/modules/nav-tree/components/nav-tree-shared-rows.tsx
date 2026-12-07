@@ -1,8 +1,6 @@
 import type { SessionView } from "api-server-api";
 import { useState } from "react";
 
-import { Spinner } from "@/components/ui/spinner";
-
 import { getUser } from "../../../auth.js";
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
@@ -10,17 +8,17 @@ import {
   useSessionPinActions,
   useSessionPins,
 } from "../../sessions/api/session-pins.js";
-import { SessionListSkeleton } from "../../sessions/components/session-list-skeleton.js";
 import { useAgentSessionList } from "../../sessions/hooks/use-agent-session-list.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
 import { shownSessionId } from "../../sessions/lib/shown-session.js";
 import type { TreeRow } from "../lib/group-rows.js";
 import { sharedGroupRows } from "../lib/shared-group-rows.js";
 import { NavTreeDivider } from "./nav-tree-divider.js";
-import { NavTreeLine } from "./nav-tree-line.js";
+import { NavTreeFailedLine } from "./nav-tree-failed-line.js";
 import { NavTreeMore } from "./nav-tree-more.js";
 import { NavTreePinnedRows } from "./nav-tree-pinned-rows.js";
 import { NavTreeRow } from "./nav-tree-row.js";
+import { NavTreeRowsSkeleton } from "./nav-tree-skeleton.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the rows of an unfolded Shared Agent's group. It
@@ -51,17 +49,14 @@ export function NavTreeSharedRows({
     s.view === "chat" && s.selectedAgent === agentId ? shownSessionId(s) : null,
   );
 
-  if (list.loading && !list.failed) return <SessionListSkeleton />;
+  if (list.loading && !list.failed) return <NavTreeRowsSkeleton />;
   if (list.failed)
     return (
-      <NavTreeLine
-        onClick={() => void list.retry()}
-        disabled={list.retrying}
-        data-testid="nav-tree-shared-failed"
-      >
-        Couldn't load sessions. Retry
-        {list.retrying && <Spinner />}
-      </NavTreeLine>
+      <NavTreeFailedLine
+        retrying={list.retrying}
+        onRetry={() => void list.retry()}
+        testId="nav-tree-shared-failed"
+      />
     );
 
   const { pinned, recent } = sharedGroupRows({

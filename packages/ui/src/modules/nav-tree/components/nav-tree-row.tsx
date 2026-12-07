@@ -1,5 +1,5 @@
 import type { SessionView } from "api-server-api";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import {
   ContextMenu,
@@ -7,7 +7,6 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
-import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 import { getUser } from "../../../auth.js";
@@ -24,6 +23,7 @@ import {
 } from "./nav-tree-columns.js";
 import { NavTreeMark } from "./nav-tree-mark.js";
 import { NavTreeRowMenuItems } from "./nav-tree-row-menu-items.js";
+import { NavTreeRowTooltip } from "./nav-tree-row-tooltip.js";
 
 type RowInset = "tree" | "list" | "list-child";
 
@@ -37,14 +37,17 @@ const INSET: Record<RowInset, ReactNode> = {
  * UNIT_BOUNDARY_DESCRIPTION: one Session in the tree, on one line: its mark
  * under the Agent's avatar, its title under the Agent's name and its ⋯ menu
  * in the action column. In the "more" list a row has no fold column, and a
- * row inside a folded run starts under its parent's title. Hovering the title
- * tells the state and the time.
+ * row inside a folded run starts under its parent's title. Hovering the row
+ * tells the state and the time. A row marked as an alert feeds the tree's
+ * unread pills, and the row keeps its hover look while one of its menus is
+ * open.
  * The menu and the right-click menu are the same: Pin or Unpin, Rename,
  * Export telemetry where the install has telemetry, and Delete. Rename and
  * Delete run after the menu has closed, so the dialog they open keeps focus.
  */
 export function NavTreeRow({
   row,
+  alert = false,
   onOpen,
   onTogglePin,
   onRename,
@@ -53,6 +56,7 @@ export function NavTreeRow({
   className,
 }: {
   row: TreeRow;
+  alert?: boolean;
   onOpen: () => void;
   onTogglePin: () => void;
   onRename: (session: SessionView) => void;
@@ -62,6 +66,7 @@ export function NavTreeRow({
 }) {
   const mainRef = useRef<HTMLButtonElement>(null);
   const afterMenu = useRef<(() => void) | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const actions = useSessionRowActions(row.agentId, onRename);
   const session = treeRowSession(row, getUser()?.profile.sub ?? "");
   const title = row.item?.title ?? null;
@@ -88,29 +93,31 @@ export function NavTreeRow({
   };
 
   return (
-    <ContextMenu>
+    <ContextMenu onOpenChange={setMenuOpen}>
       <ContextMenuTrigger asChild>
-        <div
-          data-testid="nav-tree-row"
-          data-session-id={row.sessionId}
-          data-active={row.open ? "true" : "false"}
-          data-nav-tree-alert={
-            row.mark === "unread" || row.mark === "failed" ? "row" : undefined
-          }
-          onClick={onOpen}
-          className={cn(
-            TREE_LINE,
-            "group relative h-8 cursor-pointer transition-colors select-none",
-            "has-[[data-row-main]:focus-visible]:outline-2 has-[[data-row-main]:focus-visible]:-outline-offset-2 has-[[data-row-main]:focus-visible]:outline-accent",
-            row.open ? "bg-muted" : "hover:bg-muted/60",
-            className,
-          )}
-        >
-          {INSET[inset]}
-          <span className={AVATAR_COLUMN}>
-            <NavTreeMark mark={row.mark} />
-          </span>
-          <Tooltip content={rowStateLabel(row.mark, row.item)} side="right">
+        <NavTreeRowTooltip content={rowStateLabel(row.mark, row.item)}>
+          <div
+            data-testid="nav-tree-row"
+            data-session-id={row.sessionId}
+            data-active={row.open ? "true" : "false"}
+            data-nav-tree-alert={alert ? "row" : undefined}
+            onClick={onOpen}
+            className={cn(
+              TREE_LINE,
+              "group relative h-8 cursor-pointer transition-colors select-none",
+              "has-[[data-row-main]:focus-visible]:outline-2 has-[[data-row-main]:focus-visible]:-outline-offset-2 has-[[data-row-main]:focus-visible]:outline-accent",
+              row.open
+                ? "bg-muted"
+                : menuOpen
+                  ? "bg-muted/60"
+                  : "hover:bg-muted/60",
+              className,
+            )}
+          >
+            {INSET[inset]}
+            <span className={AVATAR_COLUMN}>
+              <NavTreeMark mark={row.mark} />
+            </span>
             <button
               ref={mainRef}
               type="button"
@@ -126,23 +133,24 @@ export function NavTreeRow({
             >
               {sessionTitleLabel({ title, sessionId: row.sessionId })}
             </button>
-          </Tooltip>
-          {aside}
-          <div className={ACTION_COLUMN}>
-            <RowActionsMenu
-              label="More actions"
-              testId="nav-tree-row-menu"
-              dense
-              stopPropagation
-              contentProps={{
-                onClick: (event) => event.stopPropagation(),
-                onCloseAutoFocus: runAfterMenu,
-              }}
-            >
-              <NavTreeRowMenuItems menu="dropdown" {...menu} />
-            </RowActionsMenu>
+            {aside}
+            <div className={ACTION_COLUMN}>
+              <RowActionsMenu
+                label="More actions"
+                testId="nav-tree-row-menu"
+                dense
+                stopPropagation
+                onOpenChange={setMenuOpen}
+                contentProps={{
+                  onClick: (event) => event.stopPropagation(),
+                  onCloseAutoFocus: runAfterMenu,
+                }}
+              >
+                <NavTreeRowMenuItems menu="dropdown" {...menu} />
+              </RowActionsMenu>
+            </div>
           </div>
-        </div>
+        </NavTreeRowTooltip>
       </ContextMenuTrigger>
       <ContextMenuContent onCloseAutoFocus={runAfterMenu}>
         <NavTreeRowMenuItems menu="context" {...menu} />

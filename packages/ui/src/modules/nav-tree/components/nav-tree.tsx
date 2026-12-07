@@ -5,6 +5,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
+import { useAgents } from "../../agents/api/queries.js";
 import { CreateAgentMenu } from "../../agents/components/create-agent-menu.js";
 import { useSidebarAgents } from "../../agents/hooks/use-sidebar-agents.js";
 import { useSidebarOrderActions } from "../../agents/hooks/use-sidebar-order-actions.js";
@@ -13,18 +14,21 @@ import { RenameSessionDialog } from "../../sessions/components/rename-session-di
 import { useStoppedAgents } from "../../spend/hooks/use-stopped-agents.js";
 import { useFoldState } from "../hooks/use-fold-state.js";
 import { useGroupRows } from "../hooks/use-group-rows.js";
+import { useTreeRead } from "../hooks/use-tree-read.js";
 import { groupAlerts } from "../lib/group-alerts.js";
 import { ACTION_COLUMN, TREE_LINE } from "./nav-tree-columns.js";
 import { NavTreeGroup } from "./nav-tree-group.js";
+import { NavTreeGroupsSkeleton } from "./nav-tree-skeleton.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the left nav tree, shown in place of the Agents
  * and Sessions sections while the `nav-tree` Internal Feature is on: one group
  * for each Agent the person owns, in their manual order. The tree has no agent
- * view, so it clears the one the sidebar may hold when it mounts. Every row
- * comes from the attention record and the pins, so the tree wakes no Agent;
- * only an open "more" list reads the Agent's own list, and one is open at a
- * time.
+ * view, so it clears the one the sidebar may hold when it mounts. The rows
+ * come from the attention record and the pins, which wake no Agent. The
+ * Agent's own list is read only by an open "more" list, one at a time, and,
+ * while the Agent is awake, by the open Session's extra row. Placeholders
+ * hold the layout while the Agents and the rows load.
  */
 export function NavTree({
   stickyHeaderClassName,
@@ -34,6 +38,8 @@ export function NavTree({
   onNavigate?: () => void;
 }) {
   const { agents } = useSidebarAgents();
+  const agentsLoading = useAgents().isPending;
+  const read = useTreeRead();
   const orderActions = useSidebarOrderActions();
   const { pins } = useSessionPins();
   const stopped = useStoppedAgents();
@@ -53,7 +59,11 @@ export function NavTree({
   const agentIds = agents.map((agent) => agent.id);
 
   return (
-    <nav aria-label="Agents and sessions" data-testid="nav-tree">
+    <nav
+      aria-label="Agents and sessions"
+      aria-busy={agentsLoading || read.state === "loading"}
+      data-testid="nav-tree"
+    >
       <div className={cn(TREE_LINE, "mb-1 pt-3 pb-1")}>
         <SectionLabel>Agents</SectionLabel>
         <span className="flex-1" />
@@ -61,6 +71,7 @@ export function NavTree({
           <CreateAgentMenu onChoose={onNavigate} />
         </span>
       </div>
+      {agentsLoading && <NavTreeGroupsSkeleton />}
       {agents.map((agent) => {
         const rows = groups.get(agent.id);
         if (!rows) return null;
@@ -69,6 +80,7 @@ export function NavTree({
             key={agent.id}
             agent={agent}
             rows={rows}
+            read={read}
             alerts={groupAlerts(rows)}
             fold={fold}
             stopped={stopped.get(agent.id) ?? null}

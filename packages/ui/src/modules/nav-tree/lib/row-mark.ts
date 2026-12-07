@@ -1,4 +1,5 @@
 import type { AttentionItem } from "api-server-api";
+import { match } from "ts-pattern";
 
 import { timeAgo } from "@/lib/format-time";
 
@@ -36,14 +37,10 @@ export function rowStateLabel(
 ): string | null {
   if (!item) return null;
   const ago = timeAgo(item.activityAt ?? item.createdAt, now);
-  switch (mark) {
-    case "failed":
-      return `Failed ${ago}`;
-    case "working":
-      return `Working, last activity ${ago}`;
-    case "unread":
-      return `Unread, finished ${ago}`;
-    case null:
-      return `Last activity ${ago}`;
-  }
+  return match(mark)
+    .with("failed", () => `Failed ${ago}`)
+    .with("working", () => `Working, last activity ${ago}`)
+    .with("unread", () => `Unread, finished ${ago}`)
+    .with(null, () => `Last activity ${ago}`)
+    .exhaustive();
 }

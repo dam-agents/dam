@@ -24,6 +24,8 @@ import {
   TREE_LINE,
 } from "./nav-tree-columns.js";
 
+const TOOLTIP_SIDE = "top";
+
 interface Props {
   agent: AgentView;
   folded: boolean;
@@ -47,9 +49,12 @@ interface Props {
  * no rows shows no arrow; a group that cannot unfold may give its name its own
  * action. A folded group with an unread or failed Session marks its header for
  * the tree's unread pills. The + starts a new session with the Agent, where
- * the person may, and the ⋮ holds the Agent's own actions. The header sticks to the top while its group scrolls, and an
- * own Agent's header carries the drag and Alt+Up and Alt+Down of the Agents'
- * manual order; a Shared Agent's takes no drop from it.
+ * the person may, and the ⋮ holds the Agent's own actions. Only an own Agent
+ * shared with editors shows the people icon, which opens its People settings.
+ * The header's hints open above it, so none covers the header's controls or
+ * the group's rows. The header sticks to the top while its group scrolls, and
+ * an own Agent's header carries the drag and Alt+Up and Alt+Down of the
+ * Agents' manual order; a Shared Agent's takes no drop from it.
  */
 export function NavTreeGroupHeader({
   agent,
@@ -89,20 +94,22 @@ export function NavTreeGroupHeader({
       )}
     >
       {hasRows ? (
-        <button
-          type="button"
-          onClick={onToggleFold}
-          aria-label={foldLabel}
-          aria-expanded={!folded}
-          data-testid="nav-tree-fold"
-          className={cn(
-            FOLD_COLUMN,
-            "h-5 rounded text-muted-foreground hover:text-foreground",
-            FOCUS_RING,
-          )}
-        >
-          <DisclosureChevron open={!folded} size={14} />
-        </button>
+        <Tooltip content={folded ? "Unfold" : "Fold"} side={TOOLTIP_SIDE}>
+          <button
+            type="button"
+            onClick={onToggleFold}
+            aria-label={foldLabel}
+            aria-expanded={!folded}
+            data-testid="nav-tree-fold"
+            className={cn(
+              FOLD_COLUMN,
+              "h-5 rounded text-muted-foreground hover:text-foreground",
+              FOCUS_RING,
+            )}
+          >
+            <DisclosureChevron open={!folded} size={14} />
+          </button>
+        </Tooltip>
       ) : (
         <span aria-hidden className={FOLD_COLUMN} />
       )}
@@ -155,7 +162,7 @@ export function NavTreeGroupHeader({
             {agent.name}
           </span>
         )}
-        {isSharedAgent(agent) && (
+        {isOwnAgent(agent) && isSharedAgent(agent) && (
           <SharedAgentIcon
             editors={agent.access.editors}
             onOpen={onOpenPeople}
@@ -163,7 +170,7 @@ export function NavTreeGroupHeader({
         )}
       </span>
       {stopped !== null && (
-        <Tooltip content={stopped}>
+        <Tooltip content={stopped} side={TOOLTIP_SIDE}>
           <span
             role="img"
             aria-label={stopped}
@@ -175,17 +182,18 @@ export function NavTreeGroupHeader({
         </Tooltip>
       )}
       {onNew && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          onClick={onNew}
-          aria-label={`New session with ${agent.name}`}
-          title="New session"
-          data-testid="nav-tree-new-session"
-          className="shrink-0 text-muted-foreground"
-        >
-          <Add size={16} />
-        </Button>
+        <Tooltip content="New session" side={TOOLTIP_SIDE}>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={onNew}
+            aria-label={`New session with ${agent.name}`}
+            data-testid="nav-tree-new-session"
+            className="shrink-0 text-muted-foreground"
+          >
+            <Add size={16} />
+          </Button>
+        </Tooltip>
       )}
       <div className={ACTION_COLUMN}>{actions}</div>
       <OrderDropIndicator at={drag.indicator} />

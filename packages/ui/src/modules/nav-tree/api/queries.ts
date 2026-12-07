@@ -1,13 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { trpc } from "../../../trpc.js";
-import { useFeatures } from "../../features/api/queries.js";
 
 const TREE_STALE_MS = 5_000;
-
-export function useNavTreeEnabled(): boolean {
-  return useFeatures().data?.["nav-tree"] ?? false;
-}
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the tree's read of the attention record: for each

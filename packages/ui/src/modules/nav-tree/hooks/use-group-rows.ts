@@ -12,8 +12,9 @@ const NO_ITEMS: readonly AttentionItem[] = Object.freeze([]);
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the rows of every Agent's group in the tree, by
  * Agent id. Pinned rows come from the pins and the attention record, recent
- * rows and the "N more" counts from `attention.treeForOwner`, so no row asks
- * an Agent and a sleeping Agent stays asleep.
+ * rows and the "N more" counts from `attention.treeForOwner`, so these rows
+ * ask no Agent and a sleeping Agent stays asleep. The open Session's extra
+ * row reads the Agent's own list only while the Agent is awake.
  */
 export function useGroupRows(
   agents: readonly AgentView[],

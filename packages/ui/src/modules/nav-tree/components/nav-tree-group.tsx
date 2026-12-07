@@ -1,4 +1,5 @@
 import type { SessionView } from "api-server-api";
+import { match } from "ts-pattern";
 
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
@@ -9,22 +10,27 @@ import { useSessionPinActions } from "../../sessions/api/session-pins.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
 import { useStartSession } from "../../sessions/hooks/use-start-session.js";
 import type { FoldState } from "../hooks/use-fold-state.js";
+import type { TreeRead } from "../hooks/use-tree-read.js";
 import {
   type GroupAlerts,
   groupSummary,
   hasUnreadOrFailed,
+  rowCountsAsAlert,
 } from "../lib/group-alerts.js";
 import type { GroupRows, TreeRow } from "../lib/group-rows.js";
 import { NavTreeDivider } from "./nav-tree-divider.js";
+import { NavTreeFailedLine } from "./nav-tree-failed-line.js";
 import { NavTreeGroupHeader } from "./nav-tree-group-header.js";
 import { NavTreeLine } from "./nav-tree-line.js";
 import { NavTreeMore } from "./nav-tree-more.js";
 import { NavTreePinnedRows } from "./nav-tree-pinned-rows.js";
 import { NavTreeRow } from "./nav-tree-row.js";
+import { NavTreeRowsSkeleton } from "./nav-tree-skeleton.js";
 
 interface Props {
   agent: AgentView;
   rows: GroupRows;
+  read: TreeRead;
   alerts: GroupAlerts;
   fold: FoldState;
   stopped: string | null;
@@ -45,10 +51,13 @@ interface Props {
  * would say, and a click on it unfolds the group. Starting a new session or
  * pinning one unfolds the group, so what the person just did stays in sight.
  * Opening the "more" list wakes the Agent, as opening its agent view does.
+ * While the tree reads its rows, placeholders hold their place; when the read
+ * failed, a line says so in place of the rows it could not read, and retries.
  */
 export function NavTreeGroup({
   agent,
   rows,
+  read,
   alerts,
   fold,
   stopped,
@@ -90,11 +99,30 @@ export function NavTreeGroup({
     <NavTreeRow
       key={row.sessionId}
       row={row}
+      alert={rowCountsAsAlert(row)}
       onOpen={() => openRow(row)}
       onTogglePin={() => togglePin(row)}
       onRename={(session) => onRename(agent.id, session)}
     />
   );
+
+  const readNote = match(read)
+    .with({ state: "loading" }, () => ({
+      unfolded: <NavTreeRowsSkeleton />,
+      folded: null,
+    }))
+    .with({ state: "failed" }, ({ retrying, retry }) => {
+      const line = (
+        <NavTreeFailedLine
+          retrying={retrying}
+          onRetry={retry}
+          testId="nav-tree-failed"
+        />
+      );
+      return { unfolded: line, folded: line };
+    })
+    .with({ state: "ready" }, () => ({ unfolded: null, folded: null }))
+    .exhaustive();
 
   return (
     <section
@@ -127,13 +155,15 @@ export function NavTreeGroup({
         actions={<SidebarAgentActions agent={agent} onNavigate={onNavigate} />}
       />
       {folded ? (
-        <NavTreeLine
-          onClick={unfold}
-          aria-label={`Unfold ${agent.name}: ${groupSummary(alerts)}`}
-          data-testid="nav-tree-folded-summary"
-        >
-          <span className="min-w-0 truncate">{groupSummary(alerts)}</span>
-        </NavTreeLine>
+        (readNote.folded ?? (
+          <NavTreeLine
+            onClick={unfold}
+            aria-label={`Unfold ${agent.name}: ${groupSummary(alerts)}`}
+            data-testid="nav-tree-folded-summary"
+          >
+            <span className="min-w-0 truncate">{groupSummary(alerts)}</span>
+          </NavTreeLine>
+        ))
       ) : (
         <>
           {pinned.length > 0 && (
@@ -149,6 +179,7 @@ export function NavTreeGroup({
               {recent.map(renderRow)}
             </div>
           )}
+          {readNote.unfolded}
           {more && (
             <NavTreeMore
               agent={agent}
