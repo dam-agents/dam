@@ -4,13 +4,24 @@ import {
   isIpLiteral,
   parseClusterEndpoint,
 } from "../domain/kubernetes-contributions.js";
+import { connectLookup, refusedTargetReason } from "./refused-target.js";
 
 const PROBE_TIMEOUT_MS = 5000;
 
-export async function probeClusterCa(host: string): Promise<ClusterCaProbe> {
+export async function probeClusterCa(
+  host: string,
+  refuse: (
+    host: string,
+    deadline: AbortSignal,
+  ) => Promise<string | null> = refusedTargetReason,
+): Promise<ClusterCaProbe> {
   const parsed = parseClusterEndpoint(host);
   const hostname = parsed.host;
   const port = parsed.port ?? 443;
+  const deadline = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+  const refused = await refuse(hostname, deadline);
+  if (refused !== null)
+    return { reachable: false, trusted: false, error: refused };
   return new Promise<ClusterCaProbe>((resolve) => {
     let settled = false;
     let tcpConnected = false;
@@ -26,6 +37,7 @@ export async function probeClusterCa(host: string): Promise<ClusterCaProbe> {
         host: hostname,
         port,
         servername: isIpLiteral(hostname) ? undefined : hostname,
+        lookup: connectLookup,
         timeout: PROBE_TIMEOUT_MS,
       },
       () => done({ reachable: true, trusted: true }),

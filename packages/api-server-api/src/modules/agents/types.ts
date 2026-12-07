@@ -400,6 +400,8 @@ export interface AgentsService {
   leave: (id: string) => Promise<LeaveAgentResult>;
   runtimeFleet: (agentIds?: readonly string[]) => Promise<RuntimeFleet>;
   get: (id: string) => Promise<Agent | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether this Agent is one this person holds, read without building the Agent: a caller who names another owner's Agent learns only that it is not theirs. */
+  isOwned: (id: string) => Promise<boolean>;
   backgroundWork: (id: string) => Promise<AgentBackgroundWork | null>;
   create: (input: AgentCreateInput) => Promise<Agent>;
   update: (input: AgentUpdateInput) => Promise<Agent | null>;

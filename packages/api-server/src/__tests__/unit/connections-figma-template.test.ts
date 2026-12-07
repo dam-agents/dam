@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
 import type { SecretRef } from "api-server-api";
 import { buildConnection } from "../../modules/connections/domain/build-connection.js";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -16,37 +17,43 @@ const MCP_URL = "https://mcp.figma.com/mcp";
 const AS = "https://api.figma.com";
 const CALLBACK = "https://platform.example.com/api/oauth/callback";
 
+/* UNIT_BOUNDARY_DESCRIPTION: the transport the setup reads answer with, so a spec names what each address answers without a socket and the connection step keeps its one seam. */
+function stubSetupFetch(
+  answer: (url: string, init?: RequestInit) => Response | Promise<Response>,
+): void {
+  configureOutboundTransport(async (target, init) =>
+    answer(String(target), init),
+  );
+}
+
 function figmaServer(): { registrations: Record<string, unknown>[] } {
   const registrations: Record<string, unknown>[] = [];
-  vi.stubGlobal(
-    "fetch",
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (
-        url === "https://mcp.figma.com/.well-known/oauth-protected-resource/mcp"
-      )
-        return Response.json({
-          resource: MCP_URL,
-          authorization_servers: [AS],
-          scopes_supported: ["mcp:connect"],
-        });
-      if (url === `${AS}/.well-known/oauth-authorization-server`)
-        return Response.json({
-          authorization_endpoint: "https://www.figma.com/oauth/mcp",
-          token_endpoint: `${AS}/v1/oauth/token`,
-          registration_endpoint: `${AS}/v1/oauth/mcp/register`,
-          scopes_supported: ["mcp:connect"],
-        });
-      if (url === `${AS}/v1/oauth/mcp/register` && init?.method === "POST") {
-        registrations.push(JSON.parse(String(init.body)));
-        return Response.json({
-          client_id: "figma-client",
-          client_secret: "figma-secret",
-        });
-      }
-      return new Response("not found", { status: 404 });
-    },
-  );
+  stubSetupFetch(async (input, init) => {
+    const url = String(input);
+    if (
+      url === "https://mcp.figma.com/.well-known/oauth-protected-resource/mcp"
+    )
+      return Response.json({
+        resource: MCP_URL,
+        authorization_servers: [AS],
+        scopes_supported: ["mcp:connect"],
+      });
+    if (url === `${AS}/.well-known/oauth-authorization-server`)
+      return Response.json({
+        authorization_endpoint: "https://www.figma.com/oauth/mcp",
+        token_endpoint: `${AS}/v1/oauth/token`,
+        registration_endpoint: `${AS}/v1/oauth/mcp/register`,
+        scopes_supported: ["mcp:connect"],
+      });
+    if (url === `${AS}/v1/oauth/mcp/register` && init?.method === "POST") {
+      registrations.push(JSON.parse(String(init.body)));
+      return Response.json({
+        client_id: "figma-client",
+        client_secret: "figma-secret",
+      });
+    }
+    return new Response("not found", { status: 404 });
+  });
   return { registrations };
 }
 
@@ -72,6 +79,7 @@ function build() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  configureOutboundTransport();
 });
 
 describe("Figma connection", () => {

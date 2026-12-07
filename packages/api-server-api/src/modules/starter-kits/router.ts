@@ -3,6 +3,7 @@ import { t } from "../../trpc.js";
 import {
   manageAgentsProcedure,
   readAgentProcedure,
+  requireWildcardBinding,
 } from "../../auth-procedures.js";
 import { toAgentView } from "../agents/view.js";
 import {
@@ -25,6 +26,7 @@ export const starterKitsRouter = t.router({
     }),
 
   inspect: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(starterKitInspectInputSchema)
     .query(({ ctx, input }) => ctx.starterKits.inspect(input.url)),
 
@@ -51,9 +53,12 @@ export const starterKitsRouter = t.router({
       return { ...result, agent: toAgentView(result.agent) };
     }),
 
-  updates: readAgentProcedure.query(({ ctx }) => ctx.starterKits.updates()),
+  updates: readAgentProcedure
+    .use(requireWildcardBinding)
+    .query(({ ctx }) => ctx.starterKits.updates()),
 
   updateChanges: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(kitUpdateAgentInputSchema)
     .query(({ ctx, input }) => ctx.starterKits.updateChanges(input.agentId)),
 

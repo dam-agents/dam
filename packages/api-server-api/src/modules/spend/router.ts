@@ -6,6 +6,7 @@ import {
   manageAgentsProcedure,
   operatorProcedure,
   readAgentProcedure,
+  requireWildcardBinding,
 } from "../../auth-procedures.js";
 import {
   spendBreakdownInputSchema,
@@ -76,6 +77,7 @@ export const spendRouter = t.router({
   metering: readAgentProcedure.query(({ ctx }) => ctx.spend.metering()),
 
   status: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(spendStatusInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
     .query(({ ctx, input }) => {

@@ -26,7 +26,9 @@ import {
 } from "./schemas.js";
 
 export const satellitesRouter = t.router({
-  list: readAgentProcedure.query(({ ctx }) => ctx.satellites.list()),
+  list: readAgentProcedure
+    .use(requireWildcardBinding)
+    .query(({ ctx }) => ctx.satellites.list()),
 
   jobs: readAgentProcedure
     .input(satelliteNameSchema)

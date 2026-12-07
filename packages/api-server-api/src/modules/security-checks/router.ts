@@ -12,7 +12,9 @@ import {
 } from "./schemas.js";
 
 export const securityChecksRouter = t.router({
-  level: readAgentProcedure.query(({ ctx }) => ctx.securityChecks.level()),
+  level: readAgentProcedure
+    .use(requireWildcardBinding)
+    .query(({ ctx }) => ctx.securityChecks.level()),
 
   /* UNIT_BOUNDARY_DESCRIPTION: a person's choice of how much their check does, made in the browser only: the top level lets the check run turns on their other Agents, so no key and no Agent may raise it for them. */
   setLevel: browserOnlyProcedure

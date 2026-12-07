@@ -441,6 +441,7 @@ import {
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
 import { damKeyPortFor } from "./modules/connections/domain/dam-connection.js";
+import { configureOutboundTargets } from "./modules/connections/infrastructure/refused-target.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
 import { sweepManagedConnections } from "./modules/connections/sagas/managed-connections.js";
@@ -492,6 +493,9 @@ export async function bootstrap() {
   configureLogger({
     level: config.logLevel,
     base: { appVersion: config.appVersion },
+  });
+  configureOutboundTargets({
+    allowPrivateTargets: config.connectionsOutboundAllowPrivateTargets,
   });
   getLogger().info("api-server starting");
 

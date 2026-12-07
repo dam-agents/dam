@@ -370,6 +370,10 @@ spec:
             - name: ACTIVITY_TRACKING_ENABLED
               value: "true"
             {{- end }}
+            {{- if .Values.connections.outbound.allowPrivateTargets }}
+            - name: CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS
+              value: "true"
+            {{- end }}
             - name: CASE_STUDIES_RETENTION_DAYS
               value: {{ .Values.apiServer.caseStudies.retentionDays | quote }}
             - name: CASE_STUDIES_TOMBSTONE_GRACE_DAYS
