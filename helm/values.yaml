@@ -798,8 +798,8 @@ createAgentNamespace: true
 # -- OpenShift-specific knobs. No-op on vanilla Kubernetes.
 openshift:
   # true = this cluster is OpenShift. The chart renders no SCC of its own, so
-  # this tells the chart to require the built-in SCCs `virtualization.runner.scc`
-  # and `virtualization.imageCache.scc` name (both mount hostPaths no
+  # this tells the chart to require the built-in SCC `virtualization.runner.scc`
+  # names (the runner and the node image cache both mount hostPaths no
   # restrictive SCC admits) and to run the node image cache as spc_t, so it can
   # label the directory it serves.
   enabled: false
@@ -840,8 +840,8 @@ postgres:
   # The role/database layout is applied by the idempotent SQL in
   # `postgres.yaml` (ConfigMap key `01-roles.sql`), run both on first PGDATA
   # init and by the post-install/post-upgrade migration Job
-  # (`postgres-migrate-roles.yaml`); the latter converges an existing
-  # single-superuser cluster with no manual SQL.
+  # (`postgres-migrate-roles.yaml`); the latter converges roles and grants on
+  # an existing cluster with no manual SQL.
   apiserverUser: platform_apiserver
   apiserverPassword: null
   keycloakUser: platform_keycloak
