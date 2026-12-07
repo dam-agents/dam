@@ -1,5 +1,5 @@
 import { TRPCClientError } from "@trpc/client";
-import type { Scope } from "api-server-api";
+import { isPermission, type Permission } from "api-server-api";
 import { type ApiClient, createApiClient } from "e2e-shared";
 import type { Person } from "./people.js";
 import type { World } from "./world.js";
@@ -17,8 +17,12 @@ export interface Outcome {
   message?: string;
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: a permission as a feature file names it, such as "schedules:manage", given to the API as a key's scope. The API contract knows only the scopes of ADR-070, so a name from the permission table of ADR-142 is cast here, and in no other place. The API refuses such a name until the redesign of ADR-141 to ADR-143 ships, so the Examples that name one are tagged @wip. */
-export const permission = (name: string): Scope => name as Scope;
+/** UNIT_BOUNDARY_DESCRIPTION: a permission as a feature file names it, such as "schedules:manage". A name the permission table does not have is a mistake in the feature file, so it stops the example rather than reach the API. */
+export function permission(name: string): Permission {
+  if (!isPermission(name))
+    throw new Error(`"${name}" is not a permission of the permission table`);
+  return name;
+}
 
 /** UNIT_BOUNDARY_DESCRIPTION: what the API says when it refuses to make a key that holds a permission no key of its kind may hold (ADR-143): one that an Agent may never hold, or one that only a person signed in may use. The Then steps read the wording from here only. */
 export const keyRefusal = {
@@ -27,23 +31,23 @@ export const keyRefusal = {
     `Only a person signed in may use "${name}"`,
 };
 
-/** UNIT_BOUNDARY_DESCRIPTION: makes a key of the person's, through the browser-only procedure a signed-in person uses, and revokes it when the example ends. */
+/** UNIT_BOUNDARY_DESCRIPTION: makes a key of the person's, through the browser-only procedure a signed-in person uses, and revokes it when the example ends. With an agent, the key acts as that agent and holds the permissions on it. */
 export async function makeKey(
   world: World,
   keys: Map<string, HeldKey>,
   person: Person,
   name: string,
-  scopes: Scope[],
-  agentIds: string[] | "*",
+  scopes: Permission[],
+  agentId?: string,
 ): Promise<void> {
   const { key, plaintext } = await person.api.apiKeys.create.mutate({
     name: world.unique(name),
     scopes,
-    agentIds,
+    ...(agentId === undefined ? {} : { agentId }),
   });
   keys.set(name, { id: key.id, api: createApiClient(plaintext) });
   world.undo.push(() => person.api.apiKeys.revoke.mutate({ id: key.id }));
-  world.note({ step: "key made", name, scopes, agentIds });
+  world.note({ step: "key made", name, scopes, agentId });
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: runs one call and keeps what it came to, a refusal included, for the Then that reads it. */

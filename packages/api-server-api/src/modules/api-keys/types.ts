@@ -1,29 +1,29 @@
 import type { z } from "zod";
-import type { apiKeyCreateInputSchema, scopeSchema } from "./schemas.js";
+import type { Permission } from "../access/index.js";
+import type { apiKeyCreateInputSchema } from "./schemas.js";
 
-export {
-  AGENT_SCOPES,
-  ALL_SCOPES,
-  CREDENTIAL_SCOPES,
-  SATELLITE_SCOPES,
-} from "./schemas.js";
+/* UNIT_BOUNDARY_DESCRIPTION: why the platform revoked a key itself: it was bound to several Agents, or to none, which no key may be since keys hold permissions. Shown on the API keys page so the owner knows to make a new one. */
+export type ApiKeyRevokedReason = "boundToSeveralAgents";
 
-export type Scope = z.infer<typeof scopeSchema>;
-
-type AgentBinding = readonly string[] | "*";
-
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A key as its owner reads it. A user's key holds
+ * one list, `scopes`, over all its user's roles reach. An Agent's key names
+ * its Agent and holds `scopes` on that Agent and `subAgentScopes` on its
+ * sub-agents. A key the platform revoked itself carries the reason.
+ */
 export interface ApiKeyView {
   id: string;
   name: string;
-  scopes: readonly Scope[];
-  agentIds: AgentBinding;
+  scopes: readonly Permission[];
   agentId?: string;
+  subAgentScopes?: readonly Permission[];
   expiresAt: string | null;
   createdAt: string;
   lastUsedAt: string | null;
+  revokedReason?: ApiKeyRevokedReason;
 }
 
-export type ApiKeyCreateInput = z.infer<typeof apiKeyCreateInputSchema>;
+export type ApiKeyCreateInput = z.input<typeof apiKeyCreateInputSchema>;
 
 export interface ApiKeyCreateResult {
   key: ApiKeyView;
@@ -32,7 +32,9 @@ export interface ApiKeyCreateResult {
 
 export interface ApiKeysService {
   list(): Promise<ApiKeyView[]>;
-  create(input: ApiKeyCreateInput): Promise<ApiKeyCreateResult>;
+  create(
+    input: z.output<typeof apiKeyCreateInputSchema>,
+  ): Promise<ApiKeyCreateResult>;
   revoke(id: string): Promise<void>;
 }
 

@@ -1,10 +1,11 @@
+import { ROLES } from "api-server-api";
 // TEST_OVERVIEW: A Connection's grants belong to the Agent that holds them and to that Agent's owner. A person signed in to the platform who names another owner's Agent reads nothing of it: the request answers that the Agent does not exist, and the Connection service is not asked.
 import { describe, expect, it, vi } from "vitest";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import {
   callerContext,
-  keyCaller,
+  agentKeyCaller,
   signedIn,
 } from "../helpers/caller-context.js";
 
@@ -92,7 +93,7 @@ describe("the connections of an agent a person does not own", () => {
     const connections = { getAgentConnections: vi.fn() };
     const ctx = callerContext(
       { connections },
-      keyCaller(["agents:read", "agents:manage"], ["agent-1"]),
+      agentKeyCaller("agent-1", ROLES.agent),
     );
     markTermsProven(ctx);
     await expect(

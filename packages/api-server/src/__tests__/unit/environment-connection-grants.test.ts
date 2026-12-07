@@ -1,16 +1,16 @@
 // TEST_OVERVIEW: An Environment holds no connections. A grant or removal on one is refused for every caller — an API key, which an agent or a script may hold, and the owner's own session alike — before the connections service is reached, so an Owning Agent cannot pass its own connections to the software it runs; the same callers still manage an ordinary agent's connections.
 import { describe, expect, it, vi } from "vitest";
-import type { Authenticated } from "api-server-api";
+import { KEY_PERMISSIONS, type Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import {
   callerContext,
-  keyCaller,
+  userKeyCaller,
   signedIn,
 } from "../helpers/caller-context.js";
 
 const owner = (keyId?: string): Authenticated =>
-  keyId ? keyCaller(["agents:manage", "agents:read"]) : signedIn();
+  keyId ? userKeyCaller(KEY_PERMISSIONS) : signedIn();
 
 function setup(user: Authenticated) {
   const connections = {

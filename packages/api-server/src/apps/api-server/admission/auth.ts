@@ -160,9 +160,7 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
       if (active === "inactive") throw new UnauthorizedError("owner inactive");
     }
 
-    const caller = callerOfKey(key);
-    if (!caller.ok) throw new UnauthorizedError(caller.error);
-    return { caller: caller.value, azp: "", roles: [] };
+    return { caller: callerOfKey(key), azp: "", roles: [] };
   }
 
   async function verify(token: string): Promise<VerifiedPrincipal> {

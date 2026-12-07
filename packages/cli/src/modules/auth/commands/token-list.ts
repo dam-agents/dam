@@ -39,12 +39,16 @@ export function buildTokenListCommand(deps: TokenListCommandDeps): Command {
           return;
         }
         for (const k of keys) {
-          const binding = k.agentIds === "*" ? "*" : k.agentIds.join(",");
+          const actsAs = `acts-as=${k.agentId ?? "you"}`;
+          const sub =
+            k.agentId === undefined
+              ? ""
+              : `\tsub-agents=[${(k.subAgentScopes ?? []).join(",")}]`;
           const exp = k.expiresAt ? `exp=${k.expiresAt}` : "exp=never";
           const last = k.lastUsedAt ? `last=${k.lastUsedAt}` : "last=never";
-          const owner = k.agentId ? `\tbelongs-to=${k.agentId}` : "";
+          const revoked = k.revokedReason ? `\trevoked=${k.revokedReason}` : "";
           process.stdout.write(
-            `${k.id}\t${k.name}\t[${k.scopes.join(",")}]\tagents=${binding}${owner}\t${exp}\t${last}\n`,
+            `${k.id}\t${k.name}\t${actsAs}\t[${k.scopes.join(",")}]${sub}\t${exp}\t${last}${revoked}\n`,
           );
         }
       } catch (err) {

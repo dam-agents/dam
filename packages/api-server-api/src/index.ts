@@ -1171,21 +1171,15 @@ export type {
   StartupItemsEventPayload,
 } from "agent-runtime-api";
 
-export {
-  AGENT_SCOPES,
-  ALL_SCOPES,
-  SATELLITE_SCOPES,
-  API_KEY_PREFIX,
-  CREDENTIAL_SCOPES,
-} from "./modules/api-keys/types.js";
+export { API_KEY_PREFIX } from "./modules/api-keys/types.js";
 export type {
   ApiKeyCreateInput,
   ApiKeyCreateResult,
+  ApiKeyRevokedReason,
   ApiKeyView,
   ApiKeysService,
-  Scope,
 } from "./modules/api-keys/types.js";
-export { scopeSchema } from "./modules/api-keys/schemas.js";
+export { apiKeyCreateInputSchema } from "./modules/api-keys/schemas.js";
 export {
   contentHashSchema,
   type KbPublishCompleteReport,

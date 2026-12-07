@@ -15,7 +15,6 @@ export type {
 } from "./services/owner-active-probe.js";
 export { isApiKeyToken } from "./domain/token.js";
 export {
-  AGENT_KEY_SCOPES,
   type AgentKeyRefusal,
   type IssuedAgentKey,
 } from "./services/agent-key-issuer.js";

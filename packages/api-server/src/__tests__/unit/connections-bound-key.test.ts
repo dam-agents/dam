@@ -1,23 +1,18 @@
 // TEST_OVERVIEW: An API key bound to one Agent proves that Agent, which holds no reach over the owner's Connections. With every credential scope a person's key has, it cannot list, create, delete or rotate the owner's Connections, and it cannot rotate the Connection that drives the install. Reading the grants of an Agent it is bound to still works, and an unrestricted key behaves as before.
 import { describe, expect, it, vi } from "vitest";
-import type { Authenticated, Scope } from "api-server-api";
+import { KEY_PERMISSIONS, ROLES, type Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import {
   callerContext,
-  keyCaller,
+  userKeyCaller,
+  agentKeyCaller,
   signedIn,
 } from "../helpers/caller-context.js";
 
-const SCOPES: Scope[] = [
-  "credentials:read",
-  "credentials:manage",
-  "agents:read",
-];
+const BOUND = agentKeyCaller("agent-1", ROLES.agent);
 
-const BOUND = keyCaller(SCOPES, ["agent-1"]);
-
-const UNRESTRICTED = keyCaller(SCOPES);
+const UNRESTRICTED = userKeyCaller(KEY_PERMISSIONS);
 
 function setup(user: Authenticated) {
   const connections = {

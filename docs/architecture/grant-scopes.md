@@ -48,8 +48,8 @@ Only the owner, signed in, clears the scope, with `dam connection scope`; the we
 The Agent then acts **as its owner**, with the Connection's own key.
 The agent the [assistant](assistant.md) creates acts as its owner from the start.
 
-Only the platform issues an Agent's key, when the scope is set.
-The owner sees it among their API keys, marked with the Agent's id, and can revoke it there.
+The platform issues this key when the scope is set.
+The owner sees it among their API keys, as a key that acts as the Agent, and can revoke it there.
 Clearing the scope, revoking the grant, or deleting the Agent or the Connection revokes it.
 
 ### GitHub
@@ -75,7 +75,7 @@ Widening never does.
 - A gateway gets one Secret for each granted Connection.
 - A derived credential is never a Connection of its own, and no owner grants one.
 - A scope exists only where the issuer of the credential enforces it.
-- Only the platform issues an Agent's key, and it belongs to that Agent alone.
+- Only the platform issues a grant's derived key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
 - An Agent's own key acts only inside the `agent` role.
 - A child never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.

@@ -2,8 +2,8 @@ import {
   accountableUser,
   type ApiContext,
   type Authenticated,
+  type Permission,
   type RequestAccess,
-  type Scope,
 } from "api-server-api";
 import type { MiddlewareHandler } from "hono";
 import { callerOfKey } from "../../apps/api-server/access/authenticated.js";
@@ -37,22 +37,33 @@ export function signedIn(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the caller a stored key proves, through the same translation authentication uses: an owner key, or one bound to one Agent, which proves that Agent. */
-export function keyCaller(
-  scopes: readonly Scope[],
-  agentIds: readonly string[] | "*" = "*",
+/* UNIT_BOUNDARY_DESCRIPTION: the caller a person's own key proves, through the translation authentication uses: that person, with the key's one list of permissions. */
+export function userKeyCaller(
+  scopes: readonly Permission[],
   ownerSub = "owner-1",
-  agentId?: string,
 ): Authenticated {
-  const proved = callerOfKey({
+  return callerOfKey({
     id: "key-1",
     ownerSub,
-    scopes,
-    agentIds,
-    ...(agentId === undefined ? {} : { agentId }),
+    holder: { kind: "user", scopes },
   });
-  if (!proved.ok) throw new Error(`the key proves no caller: ${proved.error}`);
-  return proved.value;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the caller a key made for an Agent proves: that Agent, inside its owner's account, with the key's list on itself and its list on its sub-agents. */
+export function agentKeyCaller(
+  agentId: string,
+  itself: readonly Permission[],
+  options: { subAgents?: readonly Permission[]; ownerSub?: string } = {},
+): Authenticated {
+  return callerOfKey({
+    id: "key-1",
+    ownerSub: options.ownerSub ?? "owner-1",
+    holder: {
+      kind: "agent",
+      agentId,
+      scopes: { itself, subAgents: options.subAgents ?? [] },
+    },
+  });
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the stored relationships a test's world holds: who owns each Agent (every Agent is the caller's own unless said otherwise; null for one that does not exist), each Agent's Editor List, and the records that name an Agent. */

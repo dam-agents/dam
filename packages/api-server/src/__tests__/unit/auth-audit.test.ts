@@ -69,9 +69,14 @@ function keyMiddleware(belongsTo: { agentId?: string }) {
         value: {
           id: "key-1",
           ownerSub: "owner-1",
-          scopes: ["agents:read"],
-          agentIds: ["agent-1"],
-          ...belongsTo,
+          holder:
+            belongsTo.agentId === undefined
+              ? { kind: "user" as const, scopes: ["agents:read" as const] }
+              : {
+                  kind: "agent" as const,
+                  agentId: belongsTo.agentId,
+                  scopes: { itself: ["agents:read" as const], subAgents: [] },
+                },
         },
       }),
     },
@@ -238,8 +243,8 @@ describe("auth middleware audit", () => {
     );
   });
 
-  // TEST_SCENARIO: an owner's own key bound to one Agent belongs to no Agent, yet proves that Agent, so the door lets it through as the Agent it is bound to.
-  it("lets through an owner's key that is bound to an Agent", async () => {
+  // TEST_SCENARIO: an owner's own key names no Agent, so the door lets it through as its owner.
+  it("lets through an owner's key as its owner", async () => {
     const { c, responses, vars } = fakeCtx({
       authorization: "Bearer pk_owner",
     });
@@ -251,7 +256,8 @@ describe("auth middleware audit", () => {
     expect(responses).toEqual([]);
     expect(reached).toEqual(["handler"]);
     expect(vars.caller).toMatchObject({
-      principal: { kind: "agent", id: "agent-1" },
+      principal: { kind: "user", id: "owner-1" },
+      credential: { kind: "userKey", id: "key-1" },
     });
   });
 

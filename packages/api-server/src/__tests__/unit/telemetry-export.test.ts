@@ -9,7 +9,7 @@ import {
   createClickhouseTelemetryReader,
   createTelemetryRoutes,
 } from "../../modules/telemetry/index.js";
-import { keyCaller, signedInRequest } from "../helpers/caller-context.js";
+import { userKeyCaller, signedInRequest } from "../helpers/caller-context.js";
 
 /**
  * TEST_OVERVIEW: the export answers with a stream of newline-delimited
@@ -103,7 +103,7 @@ function fakeStore(
 
 function appFor(store: Store) {
   const app = new Hono<{ Variables: ApiVariables }>();
-  app.use("*", signedInRequest(keyCaller(["agents:read"], "*", "u1")));
+  app.use("*", signedInRequest(userKeyCaller(["telemetry:read"], "u1")));
   app.route(
     "/",
     createTelemetryRoutes({

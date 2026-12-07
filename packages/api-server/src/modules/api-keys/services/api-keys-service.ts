@@ -1,15 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { emit, EventType } from "../../../events.js";
 import { TRPCError } from "@trpc/server";
-import type {
-  ApiKeyCreateInput,
-  ApiKeyCreateResult,
-  ApiKeysService,
-  ApiKeyView,
+import {
+  keyScopeRefusalMessage,
+  refuseAgentKeyScopes,
+  refuseUserKeyScopes,
+  type ApiKeyCreateResult,
+  type ApiKeyRevokedReason,
+  type ApiKeysService,
+  type ApiKeyView,
 } from "api-server-api";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
+import { permissionsOfStoredNames } from "./api-key-validator.js";
 
 const MAX_ACTIVE_KEYS_PER_OWNER = 50;
+
+const REVOKED_REASONS: ReadonlySet<string> = new Set<ApiKeyRevokedReason>([
+  "boundToSeveralAgents",
+]);
 
 interface ApiKeysServiceDeps {
   ownerSub: string;
@@ -25,15 +33,35 @@ function rowToView(r: ApiKeyRow): ApiKeyView {
   return {
     id: r.id,
     name: r.name,
-    scopes: r.scopes,
-    agentIds: r.agentIds === null ? "*" : r.agentIds,
-    ...(r.agentId === null ? {} : { agentId: r.agentId }),
+    scopes: permissionsOfStoredNames(r.scopes),
+    ...(r.agentId === null
+      ? {}
+      : {
+          agentId: r.agentId,
+          subAgentScopes: permissionsOfStoredNames(r.subAgentScopes),
+        }),
     expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
+    ...(r.revokedReason !== null && REVOKED_REASONS.has(r.revokedReason)
+      ? { revokedReason: r.revokedReason as ApiKeyRevokedReason }
+      : {}),
   };
 }
 
+function badRequest(message: string): TRPCError {
+  return new TRPCError({ code: "BAD_REQUEST", message });
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A signed-in person's own API keys: list, make and
+ * revoke. A key is made with only what it can ever use. A user's key names no
+ * permission only a person signed in may use. A key made for an Agent names
+ * one Agent the person owns, and in each of its two lists only what the
+ * `agent` and `parentAgent` roles include. Anything else is refused with the
+ * first permission out of place, so a key never stores a permission it could
+ * not use.
+ */
 export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
   return {
     async list() {
@@ -41,54 +69,43 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
       return rows.map(rowToView);
     },
 
-    async create(input: ApiKeyCreateInput): Promise<ApiKeyCreateResult> {
-      const existing = await deps.list(deps.ownerSub);
-      if (existing.length >= MAX_ACTIVE_KEYS_PER_OWNER) {
+    async create(input): Promise<ApiKeyCreateResult> {
+      const live = (await deps.list(deps.ownerSub)).filter(
+        (r) => r.revokedAt === null,
+      );
+      if (live.length >= MAX_ACTIVE_KEYS_PER_OWNER) {
         throw new TRPCError({
           code: "TOO_MANY_REQUESTS",
           message: `Maximum ${MAX_ACTIVE_KEYS_PER_OWNER} active API keys per owner. Revoke an unused one first.`,
         });
       }
 
-      if (input.scopes.includes("agents:manage") && input.agentIds !== "*") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "agents:manage keys must be unrestricted — remove the agent binding or drop agents:manage.",
-        });
-      }
-
-      if (input.scopes.includes("satellites:serve") && input.agentIds !== "*") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "satellites:serve keys must be unrestricted — a satellite runs work queued by any agent granted to it, so a binding would not hold. Remove the agent binding or drop satellites:serve.",
-        });
-      }
-
-      const agentIds: readonly string[] | null =
-        input.agentIds === "*" ? null : input.agentIds;
-
-      if (agentIds !== null) {
-        for (const id of agentIds) {
-          const owned = await deps.isAgentOwnedBy(id, deps.ownerSub);
-          if (!owned) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: `Agent ${id} does not exist or is not owned by you.`,
+      const agentId = input.agentId ?? null;
+      const subAgentScopes = input.subAgentScopes ?? [];
+      if (agentId === null && subAgentScopes.length > 0)
+        throw badRequest(
+          "Only a key made for an agent holds permissions on sub-agents.",
+        );
+      const refusal =
+        agentId === null
+          ? refuseUserKeyScopes(input.scopes)
+          : refuseAgentKeyScopes({
+              itself: input.scopes,
+              subAgents: subAgentScopes,
             });
-          }
-        }
-      }
+      if (refusal !== null) throw badRequest(keyScopeRefusalMessage(refusal));
+      if (
+        agentId !== null &&
+        !(await deps.isAgentOwnedBy(agentId, deps.ownerSub))
+      )
+        throw badRequest(
+          `Agent ${agentId} does not exist or is not owned by you.`,
+        );
 
       const expiresAt =
         input.expiresAt == null ? null : new Date(input.expiresAt);
-      if (expiresAt && expiresAt.getTime() <= Date.now()) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "expiresAt must be in the future.",
-        });
-      }
+      if (expiresAt && expiresAt.getTime() <= Date.now())
+        throw badRequest("expiresAt must be in the future.");
 
       const { token, hash } = deps.mintToken();
       const row = await deps.insert({
@@ -97,8 +114,8 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
         name: input.name,
         hash,
         scopes: input.scopes,
-        agentIds,
-        agentId: null,
+        agentId,
+        subAgentScopes: agentId === null ? null : subAgentScopes,
         expiresAt,
       });
 

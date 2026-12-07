@@ -1,11 +1,16 @@
 // TEST_OVERVIEW: who may set an agent's own scope on its grant. Only a person signed in as the connection's owner: an API key, and so an agent that holds the platform connection's key, is refused before the service runs, so an agent can never change its own access.
 import { describe, expect, it, vi } from "vitest";
-import type { Authenticated } from "api-server-api";
+import {
+  PLATFORM_AGENT_KEY_SCOPES,
+  KEY_PERMISSIONS,
+  type Authenticated,
+} from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import {
   callerContext,
-  keyCaller,
+  userKeyCaller,
+  agentKeyCaller,
   signedIn,
 } from "../helpers/caller-context.js";
 
@@ -32,13 +37,10 @@ describe("setting an agent's own scope", () => {
 
   // TEST_SCENARIO: the platform connection's own key holds every scope a person's key has. An agent that holds it is still refused, as is any API key and an agent's own key.
   it.each<[string, Authenticated]>([
-    [
-      "the platform connection's owner key",
-      keyCaller(["agents:manage", "credentials:manage"]),
-    ],
+    ["the platform connection's owner key", userKeyCaller(KEY_PERMISSIONS)],
     [
       "an agent's own key",
-      keyCaller(["agents:read"], "*", "owner-1", "agent-1"),
+      agentKeyCaller("agent-1", PLATFORM_AGENT_KEY_SCOPES.itself),
     ],
   ])("refuses %s", async (_name, user) => {
     const { caller, connections } = setup(user);

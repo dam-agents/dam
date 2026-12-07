@@ -21,9 +21,8 @@ A credential proves a principal:
 - A **sign-in** proves a user.
   It carries the user's email only when the identity provider marked it verified, so only a sign-in matches an [Editor List](agent-editors.md).
 - An **API key** a person made proves that person, with no email.
-- The key the platform issues to an Agent proves that Agent.
-  So does a key a person made for exactly one Agent.
-  A key made for several Agents, or for an empty list, proves nobody and is refused.
+- A key made for one Agent proves that Agent, inside its owner's account.
+  The platform issues one to an Agent, and a person may make one for an Agent they own.
 
 ### Resources
 
@@ -57,10 +56,20 @@ No stored relationship makes an Agent another's parent yet, so no Agent has the 
 ### API keys
 
 A key never adds to its principal; its scopes only narrow what the roles allow.
-Keys still store the five scopes they were made with.
-Each stored scope is read as the permissions it was enough for before, and never as a permission only a sign-in may use.
-A key made for one Agent holds on that Agent only what the `agent` role includes, and nothing on sub-agents.
-The key the platform issues to an Agent holds everything its roles give: `agent` on itself and `parentAgent` on its sub-agents.
+A key stores its scopes as permission names.
+A person's key holds one list, over everything its person's roles reach.
+An Agent's key holds two lists: one on its Agent, and one on that Agent's sub-agents.
+A key is made with only what it can ever use, or it is refused, naming the first permission out of place:
+
+- no key names a permission only a sign-in may use;
+- an Agent's key names one Agent its maker owns;
+- on that Agent, only what the `agent` role includes, and on its sub-agents only what the `parentAgent` role includes.
+
+The key the platform issues to an Agent stores no list: it is marked as holding everything its roles give, `agent` on itself and `parentAgent` on its sub-agents.
+Those lists are read from the role table on every call, so a permission added to a role reaches every such key without a migration.
+Only the platform marks a key so; a person's key and a key a person makes for an Agent never carry the mark.
+A stored name that is not a permission of the table allows nothing.
+Deleting an Agent revokes every key made for it.
 
 ### The enforcement point
 
@@ -112,7 +121,6 @@ So is every allowed change made through a role other than `owner`, naming the ro
 
 ## Known limits
 
-- Keys store their old five scopes until they store permissions; a key made for several Agents is refused until then.
 - No Agent has the `parentAgent` role until sub-agents are recorded as such.
 - A subscription is decided when it starts; it keeps running after a role is taken away until it is closed.
 - The usage and case-study inspectors and the Slack installer are gated by identity-provider roles, outside this model.
