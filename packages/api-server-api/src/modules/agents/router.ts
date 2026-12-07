@@ -28,7 +28,6 @@ import {
   agentUpdateInputSchema,
   agentSetCredentialInjectionInputSchema,
   agentSetEnvInputSchema,
-  agentSetSecretRefInputSchema,
   agentSetWhisperInputSchema,
   agentSetWebSearchControlInputSchema,
   agentSleepInputSchema,
@@ -160,11 +159,6 @@ export const agentsRouter = t.router({
   setEnv: manageAgentsProcedure
     .input(agentSetEnvInputSchema)
     .use(agentPermission("envVars", (input) => agentTarget(input.id)))
-    .mutation(({ ctx, input }) => updated(ctx, input)),
-
-  setSecretRef: manageAgentsProcedure
-    .input(agentSetSecretRefInputSchema)
-    .use(agentPermission("secretRef", (input) => agentTarget(input.id)))
     .mutation(({ ctx, input }) => updated(ctx, input)),
 
   setCredentialInjection: manageAgentsProcedure

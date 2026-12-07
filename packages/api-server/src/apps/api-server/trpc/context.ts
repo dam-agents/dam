@@ -678,8 +678,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       ownerCatalog: (agentId) => connections.modelCatalog(agentId),
       specHarness: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.harness,
-      isSettled: (agentId) =>
-        contributionsProgress.progress(agentId).then((p) => p.settled),
       hiddenHarnesses: async () => hiddenHarnessesFor(await features.flags()),
     });
     const scope = artifactScopeOf(user.agentIds);

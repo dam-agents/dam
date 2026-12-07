@@ -249,10 +249,6 @@ export const skillApplyBatchInputSchema = z
     },
   );
 
-export const skillListLocalInputSchema = z.object({
-  agentId: z.string().min(1),
-});
-
 export const skillStateInputSchema = z.object({
   agentId: z.string().min(1),
 });

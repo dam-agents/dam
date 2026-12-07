@@ -9,7 +9,6 @@ import { t } from "../../trpc.js";
 import {
   harnessConfigApplyInputSchema,
   harnessConfigDefaultForInputSchema,
-  harnessConfigSettledSchema,
   harnessConfigSnapshotInputSchema,
   harnessConfigSnapshotResultSchema,
   rememberSessionPairInputSchema,
@@ -30,15 +29,6 @@ export const harnessConfigRouter = t.router({
     .query(({ ctx, input }) => {
       checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.status(input.agentId);
-    }),
-
-  settled: readBoundAgentProcedure
-    .input(harnessConfigStatusInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .output(harnessConfigSettledSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.harnessConfig.settled(input.agentId);
     }),
 
   snapshot: readBoundAgentProcedure

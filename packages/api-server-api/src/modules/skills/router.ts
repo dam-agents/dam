@@ -21,7 +21,6 @@ import {
   skillGetContentInputSchema,
   skillInstallInputSchema,
   skillListInputSchema,
-  skillListLocalInputSchema,
   skillListResultSchema,
   skillListSourcesInputSchema,
   skillLocalFilesSchema,
@@ -165,15 +164,6 @@ export const skillsRouter = t.router({
     .use(agentPermission("skills", (input) => agentTarget(input.agentId)))
     .output(z.array(localSkillSchema))
     .mutation(({ ctx, input }) => ctx.skills.deleteLocal(input)),
-
-  listLocal: readBoundAgentProcedure
-    .input(skillListLocalInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .output(z.array(localSkillSchema))
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.skills.listLocal(input.agentId);
-    }),
 
   readLocal: readBoundAgentProcedure
     .input(skillReadLocalInputSchema)

@@ -61,7 +61,6 @@ export const ownedLogs = (f: TelemetryLogFilter): string =>
   [
     `${OWNER} IN {agentIds:Array(String)}`,
     ...windowClauses(f),
-    ...(f.traceId === undefined ? [] : ["TraceId = {traceId:String}"]),
     ...(f.sessionId === undefined
       ? []
       : ["LogAttributes['session.id'] = {sessionId:String}"]),
@@ -74,13 +73,6 @@ export const ownedLogs = (f: TelemetryLogFilter): string =>
    OR (Body = '${MODEL_CALL_BODY}'
      AND Timestamp >= parseDateTime64BestEffort({callsFromIso:String}, 9)
      AND Timestamp < parseDateTime64BestEffort({callsToIso:String}, 9)))`,
-        ]),
-    ...(f.event === undefined ? [] : ["Body = {event:String}"]),
-    ...(f.contains === undefined
-      ? []
-      : [
-          `(positionCaseInsensitiveUTF8(Body, {contains:String}) > 0
-   OR arrayExists(v -> positionCaseInsensitiveUTF8(v, {contains:String}) > 0, mapValues(LogAttributes)))`,
         ]),
   ].join("\n  AND ");
 
@@ -95,7 +87,6 @@ const windowParams = (agentIds: readonly string[], w: TelemetryWindow) => ({
 
 const logParams = (agentIds: readonly string[], f: TelemetryLogFilter) => ({
   ...windowParams(agentIds, f),
-  ...(f.traceId === undefined ? {} : { traceId: f.traceId }),
   ...(f.promptId === undefined ? {} : { promptId: f.promptId }),
   ...(f.routerCallsWithin === undefined
     ? {}
@@ -103,8 +94,6 @@ const logParams = (agentIds: readonly string[], f: TelemetryLogFilter) => ({
         callsFromIso: clampToDateTime64(f.routerCallsWithin.fromIso),
         callsToIso: clampToDateTime64(f.routerCallsWithin.toIso),
       }),
-  ...(f.event === undefined ? {} : { event: f.event }),
-  ...(f.contains === undefined ? {} : { contains: f.contains }),
 });
 
 const n = (v: unknown): number => Number(v ?? 0);

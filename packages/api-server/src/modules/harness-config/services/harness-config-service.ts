@@ -58,7 +58,6 @@ export function createHarnessConfigService(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: the owner's catalog for one agent's Connections, the same listing the picker offers, which says whether a model runs on the agent's own provider (D193B). */
   ownerCatalog: (agentId: string) => Promise<OwnerModelCatalogView>;
   specHarness: (agentId: string) => Promise<string | undefined>;
-  isSettled: (agentId: string) => Promise<boolean>;
   hiddenHarnesses: () => Promise<ReadonlySet<string>>;
   publishDefaults: PublishSessionDefaults;
   resolveProfile: ProfileResolver;
@@ -86,11 +85,6 @@ export function createHarnessConfigService(deps: {
         harnesses:
           harnessesOf(capabilities)?.filter((h) => !hidden.has(h.name)) ?? null,
       };
-    },
-
-    async settled(agentId) {
-      await requireOwned(agentId);
-      return { settled: await deps.isSettled(agentId) };
     },
 
     async snapshot(agentId, harness) {

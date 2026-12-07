@@ -108,7 +108,6 @@ export interface SkillsService {
   createLocal: (input: SkillCreateLocalInput) => Promise<LocalSkill[]>;
   deleteLocal: (input: SkillDeleteLocalInput) => Promise<LocalSkill[]>;
   readLocal: (input: SkillReadLocalInput) => Promise<SkillLocalFiles>;
-  listLocal: (agentId: string) => Promise<LocalSkill[]>;
   getState: (agentId: string) => Promise<SkillsState>;
   publish: (input: SkillPublishInput) => Promise<SkillPublishResult>;
 }

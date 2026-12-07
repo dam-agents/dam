@@ -51,7 +51,6 @@ export function composeHarnessConfigModule(deps: {
   getCapabilities: (agentId: string) => Promise<unknown>;
   ownerCatalog: (agentId: string) => Promise<OwnerModelCatalogView>;
   specHarness: (agentId: string) => Promise<string | undefined>;
-  isSettled: (agentId: string) => Promise<boolean>;
   resolveProfile: ProfileResolver;
   resolveProfileOn?: (executor: Db | DbTx) => ProfileResolver;
   boundary: RunBoundary;

@@ -49,20 +49,13 @@ describe("ownedLogs", () => {
   it("binds every caller-supplied filter as a query parameter", () => {
     // TEST_SCENARIO: nothing the caller sends may reach the SQL as text.
     const sql = ownedLogs({
-      traceId: "abc",
       sessionId: "s-1",
       promptId: "p-1",
-      event: "claude_code.api_request",
-      contains: "boom",
     });
-    expect(sql).toContain("TraceId = {traceId:String}");
     expect(sql).toContain("LogAttributes['session.id'] = {sessionId:String}");
     expect(sql).toContain("LogAttributes['prompt.id'] = {promptId:String}");
-    expect(sql).toContain("Body = {event:String}");
-    expect(sql).toContain("{contains:String}");
-    expect(sql).not.toContain("abc");
+    expect(sql).not.toContain("s-1");
     expect(sql).not.toContain("p-1");
-    expect(sql).not.toContain("boom");
   });
 
   // TEST_SCENARIO: a keyed turn reads the router's call records through bounds of their own, and those carry no padding, so a bound floored to the second drops the calls of the turn's last fraction of a second.
@@ -81,21 +74,5 @@ describe("ownedLogs", () => {
       "Timestamp < parseDateTime64BestEffort({callsToIso:String}, 9)",
     );
     expect(sql).not.toContain("parseDateTimeBestEffort({");
-  });
-
-  it("keeps the owner gate when a trace is named", () => {
-    /**
-     * TEST_SCENARIO: naming a trace id must not become a way to read someone
-     * else's records.
-     */
-    expect(ownedLogs({ traceId: "deadbeef" })).toContain(GATE);
-  });
-
-  it("searches the record body and its attribute values together", () => {
-    const sql = ownedLogs({ contains: "x" });
-    expect(sql).toContain(
-      "positionCaseInsensitiveUTF8(Body, {contains:String})",
-    );
-    expect(sql).toContain("mapValues(LogAttributes)");
   });
 });

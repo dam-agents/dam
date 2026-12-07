@@ -21,7 +21,7 @@ CLAUDE.md states the boundary near the top, covering all of:
 
 ## Channels (DAM platform)
 
-- Outbound: `mcp__platform-outbound__send_channel_message` with `channel: "slack"` or `"telegram"` (whichever connection was granted).
+- Outbound: `mcp__platform-outbound__post` with `channel: "slack"` or `"telegram"` (whichever connection was granted).
   Inbound messages arrive as sessions the agent replies to in the same channel.
 - **Responsive vs proactive.** Replying is always allowed.
   *Initiating* contact (nudges, reports, reminders, escalations) is **strictly opt-in**: a config key (e.g. `channel_notifications: enabled|disabled`), default and missing = `disabled`.

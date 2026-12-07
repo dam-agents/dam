@@ -455,7 +455,6 @@ export type {
   ArtifactUpdateInput,
   ArtifactSharingInput,
   FolderUpdateInput,
-  ArtifactUploadTicket,
   ArtifactLibraryService,
   ArtifactTouchService,
   ArtifactCallAgentApiInput,
@@ -1225,7 +1224,6 @@ export type {
   TelemetryTurnsQuery,
   TelemetryTurnQuery,
   TelemetryInvocationTurnsQuery,
-  TelemetryLogsQuery,
   TelemetryExportSignal,
   TurnSummary,
   TurnGrouping,
@@ -1236,7 +1234,6 @@ export type {
   TelemetryTurnsResult,
   TelemetryTurnResult,
   TelemetryInvocationTurnsResult,
-  TelemetryLogsResult,
 } from "./modules/telemetry/types.js";
 
 export {
