@@ -9250,7 +9250,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
    * stashed pre-sign-in DM, a re-entry after pairing — is no longer the live
    * message the person typed, so it arrives without the shape that marks one. */
   const replayed = (event: SlackMentionEvent): SlackMentionEvent => {
-    const { rawShape: _shape, ...rest } = event;
+    const { rawShape: _shape, revision: _revision, ...rest } = event;
     return rest;
   };
 
