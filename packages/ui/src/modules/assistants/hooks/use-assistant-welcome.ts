@@ -15,9 +15,11 @@ export function useAssistantWelcomeOpen(agentId: string | null): boolean {
  * UNIT_BOUNDARY_DESCRIPTION: The one answer the chat and the welcome share:
  * whether the welcome is open, whether it is ready to draw, and whether it has
  * the CurveBender step. It is ready once the assistant's provider list has
- * answered or has failed. Those queries do not retry, so a failure counts as no
- * shared CurveBender and gives the shorter welcome, and the chat is never left
- * with no welcome, no greeting and no provider prompt.
+ * answered or has failed. On the person's own agent that list is
+ * `connections.list`, which retries three times first, so a failing list leaves
+ * the chat blank for a few seconds. A failure then counts as no shared
+ * CurveBender and gives the shorter welcome, so the chat is never left with no
+ * welcome, no greeting and no provider prompt.
  */
 export function useAssistantWelcome(agentId: string | null): {
   open: boolean;
