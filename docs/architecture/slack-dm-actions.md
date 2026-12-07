@@ -51,14 +51,17 @@ The card is a platform post: no Agent Footer, no unfurling, and no read of it ev
 A button carries an opaque handle that authorizes nothing by itself.
 A click counts only when the authenticated Slack receiver delivers it, on a message surface.
 The clicking person must be the DM's own, on the very message the platform posted, in the proposal's workspace, before it expires.
-The click then re-proves everything the proposal proved, compares the create defaults the card showed against the ones that would apply, and takes the proposal in one atomic step.
-A Cancel, a later card for the same channel, an expiry, a second delivery and a Confirm all compete for that one step, and exactly one wins.
+The click then re-proves everything the proposal proved and compares the create plan the card showed against the one that would apply.
+A Cancel, a later card for the same channel, an expiry, a second delivery and a Create agent all compete for one recorded answer, and exactly one wins.
 
 The platform applies the confirmed change through the same owner-scoped service the web app uses, as the owner.
-It applies the plan the card showed: the harness, its model, the provider Connection and the Connection set.
-It reserves the new agent's identity before it creates anything, so work that was interrupted finishes that agent instead of making a namesake.
-The click's answer is recorded before any effect, and the platform finishes a recorded answer without another click if the replica holding it stops.
-A bind that is no longer allowed deletes the agent this operation just made, and one whose outcome nobody saw is left for that recovery rather than undone.
+It applies the plan the card showed: the profile it came from, the harness, its model and the provider Connection.
+It reserves the new agent's identity before it creates anything, so a second attempt finishes that agent instead of making a namesake.
+One transaction writes the channel binding and the outcome together.
+It re-reads the proposal, the identity link and the DM binding there, so a change that moved in between writes nothing.
+Nothing this feature creates is ever deleted.
+A change whose agent was created but could not be connected is reported as exactly that, with the link to the agent's page where its owner finishes it.
+A click whose replica stops before it finishes leaves its card as it is, and the next click or the offer's own expiry ends it the same way.
 
 ## Guarantees
 
@@ -67,7 +70,8 @@ A bind that is no longer allowed deletes the agent this operation just made, and
 - Nothing an agent proposes changes anything until the person presses Confirm on the platform's own card.
 - A card is answered only in the DM, workspace and message it was posted as, by the person the DM belongs to, while it is open.
 - One proposal applies at most once, however many times its button is delivered.
-- A change whose create defaults moved since the card was drawn is not applied.
+- A change whose create plan moved since the card was drawn is not applied.
+- A change that is applied is applied by one transaction that also writes the binding, and an agent it created is never deleted.
 - The name, purpose and channel are rendered literally and bounded, and the join notice carries none of the purpose.
 - A recognized credential in a proposed name or purpose is refused before it is stored or shown.
   The reply says to revoke it and links the page where Connections are managed.

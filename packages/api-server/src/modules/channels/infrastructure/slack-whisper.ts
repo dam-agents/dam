@@ -51,6 +51,11 @@ export function whisperRootState(
   botUserId: string | null,
 ): WhisperRootState {
   if (!root || !botUserId) return { state: "unknown" };
+  /* UNIT_BOUNDARY_DESCRIPTION: a root whose author Slack did not give, or one a
+   * bot posted, cannot be told from a platform post of another install, so it is
+   * unknown and never treated as a person's own message. */
+  if (typeof root.user !== "string" || root.botId !== undefined)
+    return { state: "unknown" };
   if (root.user !== botUserId) return { state: "ordinary" };
   if (root.metadata?.eventType !== WHISPER_SESSION_METADATA)
     return { state: "unknown" };

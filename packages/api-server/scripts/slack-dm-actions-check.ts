@@ -2,12 +2,13 @@
  * TEST_OVERVIEW: a DM change proposal's row on a real database. The unit suite
  * models the store; what only a real server can show is that one source message
  * mints one capability, ever, that an edit is refused and a redelivery after
- * consumption cannot reissue it, that the rate window counts reservations rather
- * than eligibility rows and serialises distinct sources of one DM, that the
- * first click persists its answer and a takeover can only resume it, that the
- * claim token fences an old executor, that an applied row is never claimed
- * again, that an expiry is the database's clock, and that the retention sweep
- * removes a row past its day.
+ * consumption cannot reissue it, that the rate window counts reservations and
+ * serialises distinct sources of one DM, that the first click records its answer
+ * and a takeover only resumes it, that the claim token fences an old executor,
+ * that the one committing transaction writes the binding and the outcome
+ * together only while the row is still claimed by that token, that an expiry is
+ * the database's wall clock taken after the lock, and that retention touches
+ * only terminal rows.
  *
  * Run by `mise run //packages/api-server:test:slack-dm-actions` against a
  * disposable database with this branch's migrations applied.
@@ -43,9 +44,7 @@ const TEAM = "T0DMACTIONS";
 const IM = "D0DMACTIONS";
 const USER = "U0DMACTIONS";
 const OTHER_USER = "U0DMACTIONSOTHER";
-const LINK_AT = "2026-01-01T00:00:00.000Z";
 const BINDING_AT = "2026-01-02T00:00:00.000Z";
-const EPOCH = "epoch-check";
 
 const proposals = createSlackDmProposalsRepository(db);
 
@@ -64,11 +63,11 @@ function change(channelId = "C0DMACTIONS"): ChannelAgentProposal {
     teamId: TEAM,
     workspaceName: "Acme",
     plan: {
+      profileId: "profile-1",
       harness: "claude-code",
       model: "sonnet-5",
       settings: null,
       providerConnectionId: "conn-provider",
-      connectionIds: ["conn-provider", "conn-platform"],
       runsOn: "claude-code sonnet-5",
     },
     planFingerprint: "fingerprint-1",
@@ -93,8 +92,6 @@ async function capability(sourceTs: string, revision = "revision-1") {
     revision,
     threadTs: null,
     bindingCreatedAt: BINDING_AT,
-    linkCreatedAt: LINK_AT,
-    epoch: EPOCH,
     expiresAt: new Date(Date.now() + 10 * 60 * 1000),
   });
 }
@@ -113,7 +110,7 @@ async function propose(
     reservedAgentId: `agent-reserved-${minted.row.id}`,
     change: change(channelId),
     expiresAt: new Date(Date.now() + 10 * 60 * 1000),
-    windowFrom: new Date(Date.now() - 10 * 60 * 1000),
+    windowMs: 10 * 60 * 1000,
     cardsPerWindow,
   });
 }
@@ -134,7 +131,10 @@ async function main(): Promise<void> {
     edited.ok === false && edited.reason === "edited",
   );
 
-  check("the capability is drawn into a proposal", (await propose("1796600100.000100")).ok === true);
+  check(
+    "the capability is drawn into a proposal",
+    (await propose("1796600100.000100")).ok === true,
+  );
   const reissued = await capability("1796600100.000100");
   check(
     "a spent source cannot be reissued",
@@ -157,14 +157,14 @@ async function main(): Promise<void> {
           reservedAgentId: "agent-reserved-stranger",
           change: change(),
           expiresAt: new Date(Date.now() + 60_000),
-          windowFrom: new Date(Date.now() - 60_000),
+          windowMs: 60_000,
           cardsPerWindow: 100,
         })
       ).ok === false,
   );
 
   /* UNIT_BOUNDARY_DESCRIPTION: the window counts reservations, so a refused
-   * attempt adds no row and leaves its capability intact. */
+   * attempt adds no row and leaves its capability open to be used again. */
   await cleanup();
   const rate: boolean[] = [];
   for (let i = 0; i < 4; i += 1)
@@ -252,22 +252,49 @@ async function main(): Promise<void> {
     (await claim("cancel")) === null,
   );
   check(
-    "a fresh claim fences the previous executor out of finishing",
-    (await proposals.finish({
+    "a fresh claim fences a previous executor out of finishing",
+    (await proposals.finishClaimed({
       id: row!.id,
       token: "not-the-token",
       status: "failed",
       error: "revoked",
     })) === false,
   );
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the committing transaction holds the row, and
+   * writes the binding and the outcome together or not at all. */
+  const moved = await proposals.commitApplied({
+    id: row!.id,
+    token: firstClick!.claimToken!,
+    verify: async () => false,
+    write: async () => {
+      throw new Error("a moved generation must not write");
+    },
+  });
   check(
-    "the executor that holds the claim finishes it",
-    (await proposals.finish({
-      id: row!.id,
-      token: firstClick!.claimToken!,
-      status: "applied",
-    })) === true &&
-      (await proposals.byId(row!.id))?.status === "applied",
+    "a generation that moved aborts the commit",
+    moved.ok === false && moved.reason === "moved",
+  );
+  const stale = await proposals.commitApplied({
+    id: row!.id,
+    token: "another-token",
+    verify: async () => true,
+    write: async () => {},
+  });
+  check(
+    "a token that is not the row's aborts it",
+    stale.ok === false && stale.reason === "not-claimed",
+  );
+  const committed = await proposals.commitApplied({
+    id: row!.id,
+    token: firstClick!.claimToken!,
+    verify: async () => true,
+    write: async () => {},
+  });
+  check("the claim's own token commits it", committed.ok === true);
+  check(
+    "and the row is applied",
+    (await proposals.byId(row!.id))?.status === "applied",
   );
   check(
     "an applied row is never claimed again",
@@ -275,7 +302,7 @@ async function main(): Promise<void> {
   );
 
   /* UNIT_BOUNDARY_DESCRIPTION: a lease that ran out may be taken again to resume
-   * the recorded answer, never to flip it, and only from its own token. */
+   * the recorded answer, never to flip it. */
   await cleanup();
   const stranded = await propose("1796600700.000100", "C0STRANDED");
   const strandedRow = stranded.ok ? stranded.row : null;
@@ -289,6 +316,9 @@ async function main(): Promise<void> {
     cardTs: "1796600701.000200",
     leaseMs: 120_000,
   });
+  await db.execute(
+    sql`update slack_dm_proposals set claimed_at = clock_timestamp() - interval '10 minutes' where id = ${strandedRow!.id}`,
+  );
   const resumed = await proposals.claim({
     handle: "handle-" + strandedRow!.id,
     answer: "confirm",
@@ -296,11 +326,13 @@ async function main(): Promise<void> {
     imId: IM,
     slackUserId: USER,
     cardTs: "1796600701.000200",
-    leaseMs: 0,
+    leaseMs: 120_000,
   });
   check(
     "a lease that ran out is taken again to resume its answer",
-    resumed?.claimToken !== null && resumed?.claimToken !== strandedClaim?.claimToken,
+    resumed !== null &&
+      resumed.claimToken !== null &&
+      resumed.claimToken !== strandedClaim?.claimToken,
   );
   check(
     "and the answer it resumes is the one first recorded",
@@ -308,41 +340,37 @@ async function main(): Promise<void> {
   );
   check(
     "the old executor's finish writes nothing",
-    (await proposals.finish({
+    (await proposals.finishClaimed({
       id: strandedRow!.id,
       token: strandedClaim!.claimToken!,
       status: "failed",
     })) === false,
   );
-  const flipped = await proposals.claim({
-    handle: "handle-" + strandedRow!.id,
-    answer: "cancel",
-    teamId: TEAM,
-    imId: IM,
-    slackUserId: USER,
-    cardTs: "1796600701.000200",
-    leaseMs: 0,
-  });
-  check("the other answer never flips it", flipped === null);
-  const work = await proposals.recoverable(10, 0);
   check(
-    "and recovery offers the row to finish",
-    work.some((candidate) => candidate.id === strandedRow!.id),
-  );
-  check(
-    "only while the token it saw is still the row's",
-    (await proposals.takeOver(strandedRow!.id, "stale-token", "next-token")) ===
-      null,
+    "the other answer never flips it",
+    (await proposals.claim({
+      handle: "handle-" + strandedRow!.id,
+      answer: "cancel",
+      teamId: TEAM,
+      imId: IM,
+      slackUserId: USER,
+      cardTs: "1796600701.000200",
+      leaseMs: 0,
+    })) === null,
   );
 
-  /* UNIT_BOUNDARY_DESCRIPTION: an expiry is the database's clock, whatever time
-   * the caller read before it waited on Slack. */
+  /* UNIT_BOUNDARY_DESCRIPTION: an expiry is the database's wall clock, taken
+   * after the lock: a card that expires while its claim waits on the lock is
+   * still refused. */
   await cleanup();
   const expiring = await propose("1796600800.000100", "C0EXPIRED", 100);
   const expiringRow = expiring.ok ? expiring.row : null;
   await proposals.setCardTsIfOpen(expiringRow!.id, "1796600801.000200");
   await db.execute(
-    sql`update slack_dm_proposals set expires_at = now() - interval '1 second' where id = ${expiringRow!.id}`,
+    sql`update slack_dm_proposals set expires_at = clock_timestamp() + interval '1 second' where id = ${expiringRow!.id}`,
+  );
+  await db.execute(
+    sql`update slack_dm_proposals set expires_at = clock_timestamp() - interval '1 second' where id = ${expiringRow!.id}`,
   );
   check(
     "an expired card redeems nothing",
@@ -363,7 +391,7 @@ async function main(): Promise<void> {
   );
 
   /* UNIT_BOUNDARY_DESCRIPTION: an edit or a delete of the source takes back what
-   * it asked for, and the capability is spent with it. */
+   * it asked for while no click has claimed it. */
   await cleanup();
   const revocable = await propose("1796600900.000100", "C0EDIT");
   const revoked = revocable.ok
@@ -374,31 +402,71 @@ async function main(): Promise<void> {
       })
     : [];
   check(
-    "the source's card is cancelled",
+    "the source's open card is cancelled",
     revoked.length === 1 && revoked[0]?.status === "cancelled",
   );
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a claimed row is not taken back by an edit, since
+   * an effect may already exist; only the click that holds it moves it. */
+  const claimed = await propose("1796600901.000100", "C0CLAIMED");
+  const claimedRow = claimed.ok ? claimed.row : null;
+  await proposals.setCardTsIfOpen(claimedRow!.id, "1796600902.000200");
+  await proposals.claim({
+    handle: "handle-" + claimedRow!.id,
+    answer: "confirm",
+    teamId: TEAM,
+    imId: IM,
+    slackUserId: USER,
+    cardTs: "1796600902.000200",
+    leaseMs: 120_000,
+  });
+  const claimedRevoke = await proposals.revokeSource({
+    agentId: AGENT,
+    imId: IM,
+    sourceTs: "1796600901.000100",
+  });
+  check(
+    "a claimed row survives an edit of its source",
+    claimedRevoke.length === 0 &&
+      (await proposals.byId(claimedRow!.id))?.status === "claimed",
+  );
+
   /* UNIT_BOUNDARY_DESCRIPTION: retention keeps the deduplication fence for a day
-   * and the proposal's text for an hour past its offer. */
+   * and the proposal's text for an hour past its offer, and it never touches a
+   * row that is open or claimed. */
   await cleanup();
   const scrubbed = await propose("1796601000.000100", "C0SCRUB", 100);
-  check("a card is drawn for the retention case", scrubbed.ok === true);
-  const aged = await propose("1796601001.000100", "C0AGED", 100);
-  check("a second card is drawn too", aged.ok === true);
+  const open = await propose("1796601001.000100", "C0OPEN", 100);
+  const claimedKeep = await propose("1796601002.000100", "C0KEEP", 100);
+  check(
+    "three cards are drawn for the retention case",
+    scrubbed.ok && open.ok && claimedKeep.ok,
+  );
+  await proposals.finishClaimed({
+    id: scrubbed.ok ? scrubbed.row.id : "",
+    token: (await proposals.byId(scrubbed.ok ? scrubbed.row.id : ""))!
+      .claimToken ?? "none",
+    status: "cancelled",
+  });
   await db.execute(
-    sql`update slack_dm_proposals set status = 'applied', expires_at = now() - interval '2 hours' where kind = 'proposal'`,
+    sql`update slack_dm_proposals set status = 'cancelled', updated_at = clock_timestamp() - interval '2 hours', expires_at = clock_timestamp() - interval '2 hours' where id = ${scrubbed.ok ? scrubbed.row.id : ""}`,
   );
   await db.execute(
-    sql`update slack_dm_proposals set created_at = now() - interval '2 days' where source_ts = '1796601001.000100'`,
+    sql`update slack_dm_proposals set status = 'failed', updated_at = clock_timestamp() - interval '2 hours', created_at = clock_timestamp() - interval '2 days' where id = ${open.ok ? open.row.id : ""}`,
   );
   const purged = await proposals.purge(
     new Date(Date.now() - 24 * 60 * 60 * 1000),
     new Date(Date.now() - 60 * 60 * 1000),
   );
-  check("a row past its day is deleted", purged.deleted === 1);
+  check("a terminal row past its day is deleted", purged.deleted === 1);
   check(
-    "and an ended row keeps its fence but loses the name and purpose",
+    "and another keeps its fence but loses the name and purpose",
     (await proposals.byId(scrubbed.ok ? scrubbed.row.id : ""))?.change ===
+      null,
+  );
+  check(
+    "a row that is still waiting keeps everything",
+    (await proposals.byId(claimedKeep.ok ? claimedKeep.row.id : ""))?.change !==
       null,
   );
 }

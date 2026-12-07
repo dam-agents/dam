@@ -43,9 +43,11 @@ export interface SlackMentionEvent {
   teamId: SlackWorkspace;
   channelType?: string;
   /* UNIT_BOUNDARY_DESCRIPTION: what the raw Slack event was, classified before
-   * its text was flattened; absent for an event the platform made itself, such
-   * as a card click or a replayed DM, which is never a fresh typed message. */
+   * its text was flattened, and the revision of that raw text. Both are absent
+   * for an event the platform made itself, such as a card click or a replayed
+   * DM, which is never a fresh typed message. */
   rawShape?: SlackDmRawShape;
+  revision?: string;
 }
 
 export interface SlackSlashCommand {
@@ -326,10 +328,10 @@ export interface SlackConversationInfo {
    * is evidence that it is not; anything else is null, which a caller that must
    * be sure reads as a refusal rather than as "not shared". */
   isShared: boolean | null;
-  /* UNIT_BOUNDARY_DESCRIPTION: archived conversations say so; one Slack leaves
-   * the marker off is treated as active, since the audience question above is
-   * the one that needs positive evidence. */
-  isArchived: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether Slack says the conversation is archived.
+   * Null is Slack not saying, which a caller that must be sure reads as unknown
+   * rather than as active. */
+  isArchived: boolean | null;
 }
 
 export type SlackConversationLookup =

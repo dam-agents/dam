@@ -4,7 +4,16 @@ import {
   DM_PROPOSAL_METADATA,
   dmProposalAnswerOf,
   rawShapeOf,
+  revisionOf,
 } from "../domain/slack-dm-actions.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the message's own text as Slack sent it, before
+ * anything is derived from blocks or attachments. The revision a capability
+ * carries is this text's, so an edit — or a re-send that reads differently —
+ * fails the click's re-read. */
+function rawTextOf(event: { text?: string }): string {
+  return typeof event.text === "string" ? event.text : "";
+}
 import { z } from "zod";
 import { formatError } from "../../../core/format-error.js";
 import { agentActionOf } from "../domain/channel-blocks.js";
@@ -514,7 +523,12 @@ export function createBoltSlackGateway(
           files: msg.files,
           teamId: workspace,
           channelType: msg.channel_type,
-          ...(msg.channel_type === "im" ? { rawShape: rawShapeOf(msg) } : {}),
+          ...(msg.channel_type === "im"
+            ? {
+                rawShape: rawShapeOf(msg),
+                revision: revisionOf(rawTextOf(msg)),
+              }
+            : {}),
         };
         if (msg.channel_type === "im") {
           if (sender.kind === "person") await handlers.onDirectMessage(payload);
@@ -617,15 +631,23 @@ export function createBoltSlackGateway(
             body.team?.id !== undefined &&
             context.teamId !== undefined &&
             body.team.id !== context.teamId;
+          const container = body.container;
+          const containerMismatch =
+            container !== undefined &&
+            ((container["type"] !== undefined &&
+              container["type"] !== "message") ||
+              (container["channel_id"] !== undefined &&
+                container["channel_id"] !== channel.id));
           if (
             action.type !== "button" ||
             !channel.id ||
             !context.teamId ||
             teamMismatch ||
+            containerMismatch ||
             typeof messageTs !== "string" ||
             messageTs === "" ||
             (containerTs !== undefined && containerTs !== messageTs) ||
-            body.container?.["is_ephemeral"] === true
+            container?.["is_ephemeral"] === true
           )
             return;
         }
@@ -1143,7 +1165,10 @@ export function createBoltSlackGateway(
           name: info.channel.name ?? null,
           directMessageUser: directMessageUserOf(info.channel),
           isShared: sharedReachOf(info.channel),
-          isArchived: info.channel.is_archived === true,
+          isArchived:
+            typeof info.channel.is_archived === "boolean"
+              ? info.channel.is_archived
+              : null,
         };
       } catch (err) {
         if (formatError(err).includes("channel_not_found"))

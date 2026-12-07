@@ -154,16 +154,17 @@ export function validateChannelAgentRequest(input: {
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the create plan the card promised, resolved from
- * the owner's defaults and applied by the create unchanged: the harness, model,
- * the provider Connection and every Connection the new agent is granted. Its
- * fingerprint is compared at the click, so a default that moved needs a new
- * card, and an unresolvable plan is no plan at all. */
+ * the owner's defaults without creating anything and applied by the create
+ * unchanged: the profile it came from, the harness, its model and settings, and
+ * the provider Connection the Agent is granted. Its fingerprint is compared at
+ * the click, so a default that moved needs a new card, and an unresolvable plan
+ * is no plan at all. */
 export interface DmCreatePlan {
+  profileId: string | null;
   harness: string;
   model: string;
   settings: Record<string, string> | null;
   providerConnectionId: string | null;
-  connectionIds: string[];
   runsOn: string;
 }
 
@@ -172,11 +173,11 @@ export function planFingerprint(plan: DmCreatePlan | null): string {
   return createHash("sha256")
     .update(
       JSON.stringify({
+        profileId: plan.profileId,
         harness: plan.harness,
         model: plan.model,
         settings: plan.settings,
         providerConnectionId: plan.providerConnectionId,
-        connectionIds: [...plan.connectionIds].sort(),
       }),
     )
     .digest("hex");
@@ -209,20 +210,18 @@ export function literalMrkdwn(text: string): string {
  * is the only field that renders no markup at all, so a name or purpose holding
  * `*`, `<` or `&` cannot format, link or mention anything. */
 function plainField(label: string, value: string) {
-  return {
-    type: "plain_text" as const,
-    text: `${label}\n${value}`,
-  };
+  return { type: "plain_text" as const, text: `${label}\n${value}` };
 }
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the card the platform posts in the owner's DM for
  * one create-an-agent proposal: the exact name, purpose and channel the create
- * would use, who will drive it and whose budget pays, the model the stored plan
- * runs on, and the two answers. Every variable is a `plain_text` field holding
- * the whole value it was validated as, so nothing in it can format, link or
- * mention, and none of it is shortened. The button value is the row's opaque
- * handle, a lookup key that authorizes nothing.
+ * would use, who will drive it and whose budget pays, the plan it runs on, and
+ * the two answers. Every variable is a `plain_text` field holding the whole value
+ * it was validated as, and the fallback text is literal too, so nothing in it can
+ * format, link or mention. The buttons say fixed short words and the name lives
+ * in the body. Their value is the row's opaque handle, a lookup key that
+ * authorizes nothing.
  */
 export function channelAgentProposalCard(
   proposal: ChannelAgentProposal,
@@ -235,12 +234,14 @@ export function channelAgentProposalCard(
   const audience =
     `Members of ${channel} will use this agent on your account and budget. ` +
     `It will run on ${proposal.plan.runsOn}.`;
-  const text = [
-    `Create the agent "${proposal.name}" for ${where}.`,
-    `Purpose: ${proposal.purpose || "none given"}.`,
-    audience,
-    "Press Confirm to create it, or Cancel to create nothing.",
-  ].join(" ");
+  const text = literalMrkdwn(
+    [
+      `Create the agent "${proposal.name}" for ${where}.`,
+      `Purpose: ${proposal.purpose || "none given"}.`,
+      audience,
+      "Choose Create agent to create it, or Cancel to create nothing.",
+    ].join(" "),
+  );
   return {
     text,
     blocks: [
@@ -265,24 +266,25 @@ export function channelAgentProposalCard(
           plainField("Runs on", proposal.plan.runsOn),
         ],
       },
-      { type: "section", text: { type: "mrkdwn", text: audience } },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: literalMrkdwn(audience) },
+      },
       {
         type: "actions",
         elements: [
           {
             type: "button",
             action_id: DM_PROPOSAL_CONFIRM_ACTION,
-            text: { type: "plain_text", text: "Confirm" },
+            text: { type: "plain_text", text: "Create agent" },
             style: "primary",
             value: handle,
-            accessibility_label: `Confirm: create the agent "${proposal.name}" and connect it to ${channel}`,
           },
           {
             type: "button",
             action_id: DM_PROPOSAL_CANCEL_ACTION,
             text: { type: "plain_text", text: "Cancel" },
             value: handle,
-            accessibility_label: `Cancel: create nothing and leave ${channel} unchanged`,
           },
         ],
       },
@@ -291,7 +293,7 @@ export function channelAgentProposalCard(
         elements: [
           {
             type: "plain_text",
-            text: "Nothing changes until you press Confirm. This offer expires in ten minutes.",
+            text: "Nothing changes until you choose Create agent. This offer expires in ten minutes.",
           },
         ],
       },
@@ -299,27 +301,31 @@ export function channelAgentProposalCard(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the card after an answer, with no button left on
- * it: what happened, in the same literal text. An outcome it could not confirm
- * says so rather than claiming that nothing was created. */
+/* UNIT_BOUNDARY_DESCRIPTION: the card after an answer, with no button left on it:
+ * what happened, in the same literal text. A change that was created but could
+ * not be connected says so and links the agent's page, where its owner finishes
+ * it; nothing is ever deleted and no outcome claims that nothing was created when
+ * an agent may exist. */
 export function channelAgentProposalOutcomeCard(outcome: {
-  answer: DmProposalAnswer | "failed" | "unknown";
+  answer: DmProposalAnswer | "failed" | "not-connected";
   name: string;
   channelName: string;
   reason: string | null;
+  agentUrl?: string | null;
 }): { text: string; blocks: ChannelBlock[] } {
   const name = `"${outcome.name}"`;
   const channel = `#${outcome.channelName}`;
+  const link = outcome.agentUrl ? ` Connect it: ${outcome.agentUrl}` : "";
   const headline =
     outcome.answer === "confirm"
       ? `Created the agent ${name} and connected it to ${channel}.`
       : outcome.answer === "cancel"
         ? `Cancelled. The agent ${name} was not created and ${channel} is unchanged.`
-        : outcome.answer === "unknown"
-          ? `This offer is still being finished, so nothing is promised yet. ${outcome.reason ?? ""}`.trim()
+        : outcome.answer === "not-connected"
+          ? `Created the agent ${name}, but it is not connected to ${channel}.${link}`
           : `Nothing was created. ${outcome.reason ?? "This offer no longer applies."}`;
   return {
-    text: headline,
+    text: literalMrkdwn(headline),
     blocks: [
       {
         type: "section",
@@ -332,9 +338,9 @@ export function channelAgentProposalOutcomeCard(outcome: {
 /* UNIT_BOUNDARY_DESCRIPTION: what a channel is told when an Agent joins it: the
  * agent's name as the person approved it, a mention of its owner that the
  * platform writes itself, and how to reach it. It carries nothing of the DM's
- * purpose, and the name is rendered literally so it cannot format or mention.
- * The line about a plain mention is true only when this agent is the
- * conversation's default, which the caller states by id. */
+ * purpose, the name stays literal so it cannot format or mention, and the line
+ * about a plain mention is true only when this agent is the conversation's
+ * default, which the caller states by id. */
 export function channelJoinNotice(args: {
   agentName: string;
   ownerSlackUserId: string;

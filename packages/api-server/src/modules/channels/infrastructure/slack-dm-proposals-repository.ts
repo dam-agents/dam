@@ -1,9 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   and,
-  desc,
   eq,
-  gte,
   isNull,
   lt,
   ne,
@@ -31,8 +29,6 @@ export interface SlackDmProposalRow {
   revision: string;
   threadTs: string | null;
   bindingCreatedAt: string;
-  linkCreatedAt: string;
-  epoch: string;
   cardTs: string | null;
   reservedAgentId: string | null;
   change: ChannelAgentProposal | null;
@@ -41,7 +37,7 @@ export interface SlackDmProposalRow {
   claimToken: string | null;
   claimedAt: Date | null;
   proposedAt: Date | null;
-  joinNotified: boolean;
+  notified: boolean;
   error: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -49,10 +45,10 @@ export interface SlackDmProposalRow {
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: one owner's, team's and DM's proposals, taken as a
- * transaction-scoped advisory lock before anything is read or written. Two
- * cards for the same DM therefore serialize: the rate window, the replacement
- * of an older card and the mint and revocation of one source's capability each
- * see what the other did. */
+ * transaction-scoped advisory lock before anything is read or written. Two cards
+ * for the same DM therefore serialize: the rate window, the replacement of an
+ * older card and the mint and revocation of one source's capability each see
+ * what the other did. */
 async function lockDm(tx: DbTx, key: string): Promise<void> {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`slack-dm-actions:${key}`}, 0))`,
@@ -67,12 +63,15 @@ export type ProposeOutcome =
   | { ok: true; row: SlackDmProposalRow; replaced: SlackDmProposalRow[] }
   | { ok: false; reason: "spent" | "rate-limit" };
 
+export type CommitOutcome =
+  | { ok: true }
+  | { ok: false; reason: "not-claimed" | "moved" | "write-failed" };
+
 export interface SlackDmProposalsRepository {
   /* UNIT_BOUNDARY_DESCRIPTION: the capability an eligible turn carries. One row
    * per source message, ever: a redelivery of the same message with the same
    * text gets the same live capability back, an edited one is refused, and one
-   * whose capability was already spent or expired is refused too, so a source
-   * can never be reissued. */
+   * whose capability was already spent or expired is refused too. */
   mintCapability(input: {
     ownerSub: string;
     agentId: string;
@@ -83,16 +82,13 @@ export interface SlackDmProposalsRepository {
     revision: string;
     threadTs: string | null;
     bindingCreatedAt: string;
-    linkCreatedAt: string;
-    epoch: string;
     expiresAt: Date;
   }): Promise<MintOutcome>;
   /* UNIT_BOUNDARY_DESCRIPTION: spends the capability and reserves the card, in
    * one transaction under the DM's lock: the window's reservations are counted
    * before anything is consumed, so a refusal leaves the capability intact and
    * adds no row; the card already open for the same channel is cancelled in the
-   * same step. `proposedAt` is when the reservation is made, which is what the
-   * window counts. */
+   * same step. Times come from the database after the lock is held. */
   propose(input: {
     id: string;
     agentId: string;
@@ -100,20 +96,19 @@ export interface SlackDmProposalsRepository {
     reservedAgentId: string;
     change: ChannelAgentProposal;
     expiresAt: Date;
-    windowFrom: Date;
+    windowMs: number;
     cardsPerWindow: number;
   }): Promise<ProposeOutcome>;
   /* UNIT_BOUNDARY_DESCRIPTION: records Slack's message time for the card only
-   * while the row is still open; false means a Cancel or a replacement got
-   * there first, and the card that was just posted must be retired. */
+   * while the row is still open; false means a Cancel or a replacement got there
+   * first, and the card that was just posted must be retired. */
   setCardTsIfOpen(id: string, cardTs: string): Promise<boolean>;
   byId(id: string): Promise<SlackDmProposalRow | null>;
   byHandle(handle: string): Promise<SlackDmProposalRow | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the one winner among a click, a Cancel, an
-   * expiry, a replacement and a takeover. The first click persists its answer;
-   * later clicks of the other answer change nothing; a lease that ran out may
-   * be taken again only to resume the answer already recorded, with a fresh
-   * claim token that fences the previous executor's finish. */
+   * expiry and a replacement. The first click persists its answer; a later click
+   * of the other answer changes nothing; a lease that ran out may be taken again
+   * only to resume the answer already recorded, with a fresh claim token. */
   claim(input: {
     handle: string;
     answer: DmProposalAnswer;
@@ -125,46 +120,43 @@ export interface SlackDmProposalsRepository {
   }): Promise<SlackDmProposalRow | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: finishes a claim this token holds; an executor
    * whose lease was taken over writes nothing. */
-  finish(input: {
+  finishClaimed(input: {
     id: string;
     token: string;
-    status: "applied" | "failed" | "cancelled";
+    status: "failed" | "cancelled";
     error?: string | null;
   }): Promise<boolean>;
-  markJoinNotified(id: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: a card that never reached Slack, so nothing can
-   * be clicked and no claim token exists to finish it with. */
-  abandon(id: string, error: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: rows past their own time end here, which is what
-   * makes an expiry the database's clock rather than a time some caller read
-   * before the Slack lookups it waited for. */
-  expireStale(): Promise<number>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the work a leader finishes without another
-   * click: claims whose executor is gone, applied rows whose join notice never
-   * went out, and rows past their time. */
-  recoverable(limit: number, leaseMs: number): Promise<SlackDmProposalRow[]>;
-  /* UNIT_BOUNDARY_DESCRIPTION: takes a stale claim over from the executor that
-   * held it, only while that executor's own token is still on the row, so two
-   * recoveries cannot both continue one claim. */
-  takeOver(
-    id: string,
-    previousToken: string,
-    token: string,
-  ): Promise<SlackDmProposalRow | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: bounded retention. A row past its day is gone,
-   * and a row that ended loses the name and purpose it stored an hour after its
-   * own time, so the proposal's text never outlives the offer it belonged to
-   * while the one-per-source fence keeps holding while it matters. */
-  purge(olderThan: Date, scrubEndedBefore: Date): Promise<{ deleted: number }>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one transaction that commits an applied
+   * change. It holds the row, requires it still claimed by this token, has the
+   * caller prove on this same transaction that the identity link and the IM
+   * binding are still the ones the card was drawn under, writes the binding and
+   * marks the row applied — or aborts and touches nothing. */
+  commitApplied(input: {
+    id: string;
+    token: string;
+    verify: (tx: DbTx) => Promise<boolean>;
+    write: (tx: DbTx) => Promise<void>;
+  }): Promise<CommitOutcome>;
+  /* UNIT_BOUNDARY_DESCRIPTION: marks the join notice before it is sent, for one
+   * successful create. False means it was already marked, so nothing is resent. */
+  markNotified(id: string): Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: an edit or a delete of the source message takes
-   * back what that message asked for, under the same lock as minting: its
-   * unused capability and any card still open. */
+   * back the offer it made, under the same lock as minting, while no click has
+   * claimed it. */
   revokeSource(input: {
     agentId: string;
     imId: string;
     sourceTs: string;
   }): Promise<SlackDmProposalRow[]>;
   expireTurn(id: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: rows past their own time end here, against the
+   * database's clock rather than a time some caller read before it waited. */
+  expireStale(): Promise<number>;
+  /* UNIT_BOUNDARY_DESCRIPTION: bounded retention. A terminal row loses the name
+   * and purpose it stored an hour after its offer and the row itself a day
+   * after; a row that is open or claimed is never touched, because its card or
+   * its click still means something. */
+  purge(olderThan: Date, scrubBefore: Date): Promise<{ deleted: number }>;
 }
 
 function toRow(row: typeof slackDmProposals.$inferSelect): SlackDmProposalRow {
@@ -181,8 +173,6 @@ function toRow(row: typeof slackDmProposals.$inferSelect): SlackDmProposalRow {
     revision: row.revision,
     threadTs: row.threadTs,
     bindingCreatedAt: row.bindingCreatedAt,
-    linkCreatedAt: row.linkCreatedAt,
-    epoch: row.epoch,
     cardTs: row.cardTs,
     reservedAgentId: row.reservedAgentId,
     change: (row.change as ChannelAgentProposal | null) ?? null,
@@ -194,7 +184,7 @@ function toRow(row: typeof slackDmProposals.$inferSelect): SlackDmProposalRow {
     claimToken: row.claimToken,
     claimedAt: row.claimedAt,
     proposedAt: row.proposedAt,
-    joinNotified: row.joinNotified,
+    notified: row.notified,
     error: row.error,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -206,7 +196,9 @@ function opaqueId(): string {
   return randomBytes(16).toString("hex");
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one row per change asked for in a Slack DM, from the capability that lets the assistant propose it to the outcome of the person's click. It exists because the click arrives long after the turn, on whichever replica the socket landed on: only a conditional update there can make one click win over a Cancel, an expiry or a replacement, and only a persisted decision can let recovery finish work whose click was already acknowledged.
+const TERMINAL = ["applied", "failed", "cancelled", "expired"] as const;
+
+// UNIT_BOUNDARY_DESCRIPTION: one row per change asked for in a Slack DM, from the capability that lets the assistant propose it to the outcome of the person's click. It exists because the click arrives long after the turn, on whichever replica the socket landed on: only a conditional update there can make one click win over a Cancel, an expiry or a replacement, and only one transaction can write the binding and the outcome together.
 export function createSlackDmProposalsRepository(
   db: Db,
 ): SlackDmProposalsRepository {
@@ -245,8 +237,7 @@ export function createSlackDmProposalsRepository(
         const live =
           existing.kind === "capability" &&
           existing.status === "open" &&
-          existing.epoch === input.epoch &&
-          existing.expiresAt > new Date();
+          existing.expiresAt.getTime() > Date.now();
         return live
           ? { ok: true as const, row: toRow(existing) }
           : { ok: false as const, reason: "reissued" as const };
@@ -266,8 +257,7 @@ export function createSlackDmProposalsRepository(
           !current ||
           current.kind !== "capability" ||
           current.status !== "open" ||
-          current.agentId !== input.agentId ||
-          current.expiresAt.getTime() <= Date.now()
+          current.agentId !== input.agentId
         )
           return { ok: false as const, reason: "spent" as const };
         await lockDm(
@@ -283,7 +273,7 @@ export function createSlackDmProposalsRepository(
               eq(slackDmProposals.teamId, current.teamId),
               eq(slackDmProposals.imId, current.imId),
               eq(slackDmProposals.kind, "proposal"),
-              gte(slackDmProposals.proposedAt, input.windowFrom),
+              sql`${slackDmProposals.proposedAt} > clock_timestamp() - make_interval(secs => ${input.windowMs / 1000})`,
             ),
           );
         if ((counted[0]?.n ?? 0) >= input.cardsPerWindow)
@@ -296,37 +286,39 @@ export function createSlackDmProposalsRepository(
             reservedAgentId: input.reservedAgentId,
             change: input.change,
             expiresAt: input.expiresAt,
-            proposedAt: new Date(),
-            updatedAt: new Date(),
+            proposedAt: sql`clock_timestamp()`,
+            updatedAt: sql`clock_timestamp()`,
           })
           .where(
             and(
               eq(slackDmProposals.id, input.id),
+              eq(slackDmProposals.agentId, input.agentId),
               eq(slackDmProposals.kind, "capability"),
               eq(slackDmProposals.status, "open"),
-              sql`${slackDmProposals.expiresAt} > now()`,
+              sql`${slackDmProposals.expiresAt} > clock_timestamp()`,
             ),
           )
           .returning();
-        if (!spent[0]) return { ok: false as const, reason: "spent" as const };
+        const row = spent[0];
+        if (!row) return { ok: false as const, reason: "spent" as const };
         const replaced = await tx
           .update(slackDmProposals)
-          .set({ status: "cancelled", updatedAt: new Date() })
+          .set({ status: "cancelled", updatedAt: sql`clock_timestamp()` })
           .where(
             and(
-              eq(slackDmProposals.ownerSub, current.ownerSub),
-              eq(slackDmProposals.teamId, current.teamId),
-              eq(slackDmProposals.imId, current.imId),
+              eq(slackDmProposals.ownerSub, row.ownerSub),
+              eq(slackDmProposals.teamId, row.teamId),
+              eq(slackDmProposals.imId, row.imId),
               eq(slackDmProposals.kind, "proposal"),
               eq(slackDmProposals.status, "open"),
-              ne(slackDmProposals.id, current.id),
+              ne(slackDmProposals.id, row.id),
               sql`${slackDmProposals.change}->>'channelId' = ${input.change.channelId}`,
             ),
           )
           .returning();
         return {
           ok: true as const,
-          row: toRow(spent[0]),
+          row: toRow(row),
           replaced: replaced.map(toRow),
         };
       });
@@ -335,7 +327,7 @@ export function createSlackDmProposalsRepository(
     async setCardTsIfOpen(id, cardTs) {
       const updated = await db
         .update(slackDmProposals)
-        .set({ cardTs, updatedAt: new Date() })
+        .set({ cardTs, updatedAt: sql`clock_timestamp()` })
         .where(
           and(
             eq(slackDmProposals.id, id),
@@ -374,8 +366,8 @@ export function createSlackDmProposalsRepository(
             decision: sql`coalesce(${slackDmProposals.decision}, ${input.answer})`,
             status: "claimed",
             claimToken: opaqueId(),
-            claimedAt: new Date(),
-            updatedAt: new Date(),
+            claimedAt: sql`clock_timestamp()`,
+            updatedAt: sql`clock_timestamp()`,
           })
           .where(
             and(
@@ -385,10 +377,7 @@ export function createSlackDmProposalsRepository(
                 eq(slackDmProposals.status, "open"),
                 and(
                   eq(slackDmProposals.status, "claimed"),
-                  lt(
-                    slackDmProposals.claimedAt,
-                    new Date(Date.now() - input.leaseMs),
-                  ),
+                  sql`${slackDmProposals.claimedAt} < clock_timestamp() - make_interval(secs => ${input.leaseMs / 1000})`,
                 ),
               ),
               or(
@@ -399,7 +388,7 @@ export function createSlackDmProposalsRepository(
               eq(slackDmProposals.imId, input.imId),
               eq(slackDmProposals.slackUserId, input.slackUserId),
               eq(slackDmProposals.cardTs, input.cardTs),
-              sql`${slackDmProposals.expiresAt} > now()`,
+              sql`${slackDmProposals.expiresAt} > clock_timestamp()`,
             ),
           )
           .returning();
@@ -407,13 +396,13 @@ export function createSlackDmProposalsRepository(
       });
     },
 
-    async finish({ id, token, status, error }) {
+    async finishClaimed({ id, token, status, error }) {
       const updated = await db
         .update(slackDmProposals)
         .set({
           status,
           ...(error !== undefined ? { error } : {}),
-          updatedAt: new Date(),
+          updatedAt: sql`clock_timestamp()`,
         })
         .where(
           and(
@@ -426,93 +415,51 @@ export function createSlackDmProposalsRepository(
       return updated.length > 0;
     },
 
-    async markJoinNotified(id) {
-      await db
-        .update(slackDmProposals)
-        .set({ joinNotified: true, updatedAt: new Date() })
-        .where(eq(slackDmProposals.id, id));
+    async commitApplied({ id, token, verify, write }) {
+      try {
+        return await db.transaction(async (tx) => {
+          const held = (
+            await tx
+              .select({ id: slackDmProposals.id })
+              .from(slackDmProposals)
+              .where(
+                and(
+                  eq(slackDmProposals.id, id),
+                  eq(slackDmProposals.status, "claimed"),
+                  eq(slackDmProposals.claimToken, token),
+                ),
+              )
+              .limit(1)
+              .for("update")
+          )[0];
+          if (!held)
+            return { ok: false as const, reason: "not-claimed" as const };
+          if (!(await verify(tx)))
+            return { ok: false as const, reason: "moved" as const };
+          await write(tx);
+          await tx
+            .update(slackDmProposals)
+            .set({ status: "applied", updatedAt: sql`clock_timestamp()` })
+            .where(eq(slackDmProposals.id, id));
+          return { ok: true as const };
+        });
+      } catch {
+        return { ok: false as const, reason: "write-failed" as const };
+      }
     },
 
-    async abandon(id, error) {
-      await db
+    async markNotified(id) {
+      const marked = await db
         .update(slackDmProposals)
-        .set({ status: "failed", error, updatedAt: new Date() })
-        .where(
-          and(eq(slackDmProposals.id, id), eq(slackDmProposals.status, "open")),
-        );
-    },
-
-    async expireStale() {
-      const expired = await db
-        .update(slackDmProposals)
-        .set({ status: "expired", updatedAt: new Date() })
-        .where(
-          and(
-            eq(slackDmProposals.status, "open"),
-            sql`${slackDmProposals.expiresAt} < now()`,
-          ),
-        )
-        .returning({ id: slackDmProposals.id });
-      return expired.length;
-    },
-
-    async recoverable(limit, leaseMs) {
-      const rows = await db
-        .select()
-        .from(slackDmProposals)
-        .where(
-          or(
-            and(
-              eq(slackDmProposals.status, "claimed"),
-              lt(slackDmProposals.claimedAt, new Date(Date.now() - leaseMs)),
-            ),
-            and(
-              eq(slackDmProposals.status, "applied"),
-              eq(slackDmProposals.joinNotified, false),
-            ),
-          ),
-        )
-        .orderBy(desc(slackDmProposals.updatedAt))
-        .limit(limit);
-      return rows.map(toRow);
-    },
-
-    async takeOver(id, previousToken, token) {
-      const updated = await db
-        .update(slackDmProposals)
-        .set({
-          claimToken: token,
-          claimedAt: new Date(),
-          updatedAt: new Date(),
-        })
+        .set({ notified: true, updatedAt: sql`clock_timestamp()` })
         .where(
           and(
             eq(slackDmProposals.id, id),
-            eq(slackDmProposals.status, "claimed"),
-            eq(slackDmProposals.claimToken, previousToken),
+            eq(slackDmProposals.notified, false),
           ),
         )
-        .returning();
-      return updated[0] ? toRow(updated[0]) : null;
-    },
-
-    async purge(olderThan, scrubEndedBefore) {
-      await db
-        .update(slackDmProposals)
-        .set({ change: null, handle: null })
-        .where(
-          and(
-            ne(slackDmProposals.kind, "capability"),
-            ne(slackDmProposals.status, "open"),
-            ne(slackDmProposals.status, "claimed"),
-            lt(slackDmProposals.expiresAt, scrubEndedBefore),
-          ),
-        );
-      const removed = await db
-        .delete(slackDmProposals)
-        .where(lt(slackDmProposals.createdAt, olderThan))
         .returning({ id: slackDmProposals.id });
-      return { deleted: removed.length };
+      return marked.length > 0;
     },
 
     async revokeSource({ agentId, imId, sourceTs }) {
@@ -520,16 +467,13 @@ export function createSlackDmProposalsRepository(
         await lockDm(tx, `${agentId}:${imId}:${sourceTs}`);
         const revoked = await tx
           .update(slackDmProposals)
-          .set({ status: "cancelled", updatedAt: new Date() })
+          .set({ status: "cancelled", updatedAt: sql`clock_timestamp()` })
           .where(
             and(
               eq(slackDmProposals.agentId, agentId),
               eq(slackDmProposals.imId, imId),
               eq(slackDmProposals.sourceTs, sourceTs),
-              or(
-                eq(slackDmProposals.status, "open"),
-                eq(slackDmProposals.status, "claimed"),
-              ),
+              eq(slackDmProposals.status, "open"),
             ),
           )
           .returning();
@@ -540,7 +484,7 @@ export function createSlackDmProposalsRepository(
     async expireTurn(id) {
       await db
         .update(slackDmProposals)
-        .set({ status: "expired", updatedAt: new Date() })
+        .set({ status: "expired", updatedAt: sql`clock_timestamp()` })
         .where(
           and(
             eq(slackDmProposals.id, id),
@@ -549,13 +493,56 @@ export function createSlackDmProposalsRepository(
           ),
         );
     },
+
+    async expireStale() {
+      const expired = await db
+        .update(slackDmProposals)
+        .set({ status: "expired", updatedAt: sql`clock_timestamp()` })
+        .where(
+          and(
+            eq(slackDmProposals.status, "open"),
+            sql`${slackDmProposals.expiresAt} < clock_timestamp()`,
+          ),
+        )
+        .returning({ id: slackDmProposals.id });
+      return expired.length;
+    },
+
+    async purge(olderThan, scrubBefore) {
+      await db
+        .update(slackDmProposals)
+        .set({ change: null, handle: null })
+        .where(
+          and(
+            or(
+              eq(slackDmProposals.status, TERMINAL[0]),
+              eq(slackDmProposals.status, TERMINAL[1]),
+              eq(slackDmProposals.status, TERMINAL[2]),
+              eq(slackDmProposals.status, TERMINAL[3]),
+            ),
+            sql`${slackDmProposals.change} is not null`,
+            lt(slackDmProposals.updatedAt, scrubBefore),
+          ),
+        );
+      const removed = await db
+        .delete(slackDmProposals)
+        .where(
+          and(
+            or(
+              eq(slackDmProposals.status, TERMINAL[0]),
+              eq(slackDmProposals.status, TERMINAL[1]),
+              eq(slackDmProposals.status, TERMINAL[2]),
+              eq(slackDmProposals.status, TERMINAL[3]),
+            ),
+            lt(slackDmProposals.createdAt, olderThan),
+          ),
+        )
+        .returning({ id: slackDmProposals.id });
+      return { deleted: removed.length };
+    },
   };
 }
 
 export function newProposalHandle(): string {
-  return opaqueId();
-}
-
-export function newClaimToken(): string {
   return opaqueId();
 }

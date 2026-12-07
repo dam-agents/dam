@@ -1,6 +1,7 @@
 import type { SlackOutboundRecord } from "api-server-api";
 import { FileTooLargeError } from "./slack-gateway.js";
 import { renderSlackPostText } from "./slack-post-text.js";
+import { revisionOf } from "../domain/slack-dm-actions.js";
 import type { SlackSender } from "./slack-sender.js";
 import type {
   SlackMessageAction,
@@ -36,7 +37,7 @@ export interface FakeSlackChannel {
   /* UNIT_BOUNDARY_DESCRIPTION: what Slack says about sharing and archiving;
    * absent is Slack not saying, which the platform reads as unknown. */
   isShared?: boolean | null;
-  isArchived?: boolean;
+  isArchived?: boolean | null;
   /* UNIT_BOUNDARY_DESCRIPTION: what Slack says about the bot's membership; a
    * spec leaves it out to model an answer Slack did not give. */
   memberKnown?: boolean;
@@ -46,6 +47,7 @@ export type FiredSlackEvent = Omit<SlackMentionEvent, "teamId" | "sender"> & {
   teamId?: string;
   sender?: SlackSender;
   rawShape?: SlackMentionEvent["rawShape"];
+  revision?: string;
 };
 
 function firedEvent(input: FiredSlackEvent): SlackMentionEvent | null {
@@ -59,6 +61,11 @@ function firedEvent(input: FiredSlackEvent): SlackMentionEvent | null {
     teamId: input.teamId ?? FAKE_WORKSPACE,
     rawShape:
       input.rawShape ?? (input.files?.length ? ("data" as const) : undefined),
+    revision:
+      input.revision ??
+      (input.rawShape === "data" || input.files?.length
+        ? undefined
+        : revisionOf(input.text)),
   };
 }
 export type FiredSlackEdit = Omit<
@@ -420,9 +427,22 @@ export function createFakeSlackGateway(): FakeSlackGateway {
       };
     },
 
+    /* UNIT_BOUNDARY_DESCRIPTION: the real read is `conversations.replies` with
+     * `latest=ts, inclusive, limit 1`, whose page carries the thread parent and
+     * the newest reply at or before the bound. The fake goes through that same
+     * paging when the history models threads, so a spec cannot pass on a map
+     * lookup that the real call would not answer the same way. */
     async getMessage(args) {
       const found = messagesByRef.get(`${args.channel}:${args.ts}`);
-      return found ? withOrigin(found) : null;
+      if (found) return withOrigin(found);
+      if (!modelsThreads || !args.threadTs) return null;
+      const page = threadPageOf(
+        history,
+        { threadTs: args.threadTs, latest: args.ts, inclusive: true, limit: 1 },
+        true,
+      );
+      const hit = page.messages.find((m) => m.ts === args.ts);
+      return hit?.ts ? withOrigin({ ...hit, ts: hit.ts }) : null;
     },
 
     async getChannelHistory(args) {
@@ -525,7 +545,8 @@ export function createFakeSlackGateway(): FakeSlackGateway {
             name: channel.name,
             directMessageUser: null,
             isShared: channel.isShared === undefined ? false : channel.isShared,
-            isArchived: channel.isArchived === true,
+            isArchived:
+              channel.isArchived === undefined ? false : channel.isArchived,
           }
         : channelId.startsWith("D-")
           ? {

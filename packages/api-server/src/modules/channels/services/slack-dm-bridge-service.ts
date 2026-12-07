@@ -616,9 +616,14 @@ export function createSlackDmBridgeService(
         slackUserId,
       );
       if (helloToken) {
-        const dmActions = deps.dmActionsOn
-          ? await deps.dmActionsOn(keycloakSub).catch(() => false)
-          : false;
+        /* UNIT_BOUNDARY_DESCRIPTION: the hello promises the DM offer only for
+         * the person's own assistant, which is the only agent the platform
+         * brokers changes for. */
+        const dmActions =
+          deps.dmActionsOn &&
+          (await deps.dmActionsOn(keycloakSub).catch(() => false)) &&
+          (await deps.assistantOf(keycloakSub).catch(() => null)) ===
+            input.agentId;
         const sent = await deps
           .postHello(
             input.agentId,

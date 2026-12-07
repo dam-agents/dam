@@ -76,7 +76,6 @@ function fakeSlackWorker(): SlackWorker {
       ok: false as const,
       error: "not available",
     })),
-    recoverDmActions: vi.fn(async () => {}),
   };
 }
 

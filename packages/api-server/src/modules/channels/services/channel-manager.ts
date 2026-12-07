@@ -183,10 +183,6 @@ export interface ChannelManager {
     purpose: string;
     channelId: string;
   }): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
-  /** UNIT_BOUNDARY_DESCRIPTION: what the leader finishes on a DM proposal
-   *  without another click: a claim whose executor is gone, a join notice a
-   *  successful create still owes, and rows past their retention. */
-  slackDmRecover(): Promise<void>;
   placeOwnerRequest(approvalId: string): Promise<{ placed: number }>;
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: the assistant just connected to a person's DM
@@ -267,10 +263,12 @@ const slackConversationLookupSchema = z.union([
     name: z.string().nullable(),
     directMessageUser: z.string().nullable(),
     /* UNIT_BOUNDARY_DESCRIPTION: the audience and archive facts cross the RPC
-     * field for field too: a follower that stripped them would answer a
-     * retrieval as if the conversation were unshared. */
-    isShared: z.boolean().nullable(),
-    isArchived: z.boolean(),
+     * field for field too, as optional: a follower that stripped them would
+     * answer a retrieval as if the conversation were unshared, and a leader of
+     * the previous release does not send them at all. A reader that must be sure
+     * treats a missing field as unknown, never as safe. */
+    isShared: z.boolean().nullable().optional(),
+    isArchived: z.boolean().nullable().optional(),
   }),
   z.object({ kind: z.literal("not-found") }),
   z.object({ kind: z.literal("no-credential") }),
@@ -667,7 +665,6 @@ const PROCEDURES = {
             error: "Slack is not connected here.",
           }),
   }),
-  slackDmRecover: slackVoid(z.tuple([]), (slack) => slack.recoverDmActions()),
   slackGrantedScopes: procedure({
     args: z.tuple([z.string()]),
     response: z.array(z.string()).nullable(),

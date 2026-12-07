@@ -1,5 +1,5 @@
 {
-  "id": "84e3574e-58b9-4f02-9cd8-b2d5a669297f",
+  "id": "a69ec2d6-55f8-4dfb-b060-0c0f6144328e",
   "prevId": "22fd3656-d5f7-4bf7-b662-84a723515a97",
   "version": "7",
   "dialect": "postgresql",
@@ -6862,18 +6862,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "link_created_at": {
-          "name": "link_created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "epoch": {
-          "name": "epoch",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "card_ts": {
           "name": "card_ts",
           "type": "text",
@@ -6923,8 +6911,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "join_notified": {
-          "name": "join_notified",
+        "notified": {
+          "name": "notified",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -7018,17 +7006,11 @@
           "method": "btree",
           "with": {}
         },
-        "slack_dm_proposals_work_idx": {
-          "name": "slack_dm_proposals_work_idx",
+        "slack_dm_proposals_created_idx": {
+          "name": "slack_dm_proposals_created_idx",
           "columns": [
             {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "claimed_at",
+              "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
