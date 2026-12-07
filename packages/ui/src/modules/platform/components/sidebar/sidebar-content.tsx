@@ -6,6 +6,7 @@ import { GettingStartedNavItem } from "../../../getting-started/components/getti
 import { useNavTreeEnabled } from "../../../nav-tree/api/queries.js";
 import { NavTree } from "../../../nav-tree/components/nav-tree.js";
 import { NavTreeScrollBox } from "../../../nav-tree/components/nav-tree-scroll-box.js";
+import { NavTreeShared } from "../../../nav-tree/components/nav-tree-shared.js";
 import { SidebarSessions } from "../../../sessions/components/sidebar-sessions.js";
 import {
   type SidebarDestination,
@@ -44,7 +45,7 @@ export function SidebarContent({
       {navTree ? (
         <NavTreeScrollBox className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           <NavTree stickyHeaderClassName={sticky} onNavigate={onNavigate} />
-          <SidebarSharedAgents
+          <NavTreeShared
             stickyHeaderClassName={sticky}
             onNavigate={onNavigate}
           />

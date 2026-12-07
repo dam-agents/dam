@@ -30,6 +30,9 @@ vi.mock("../../modules/platform/hooks/use-sidebar-destinations.js", () => ({
     secondary: [],
   }),
 }));
+vi.mock("../../modules/nav-tree/api/queries.js", () => ({
+  useNavTreeEnabled: () => false,
+}));
 vi.mock("../../modules/home/hooks/use-activity-sessions.js", () => ({
   useActivitySessions: () => ({ items: [] }),
 }));

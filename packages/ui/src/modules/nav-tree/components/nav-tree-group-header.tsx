@@ -9,11 +9,14 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 import type { AgentView } from "../../../types.js";
-import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import {
+  AgentAvatar,
+  avatarMood,
+} from "../../agents/components/avatar/agent-avatar.js";
 import { OrderDropIndicator } from "../../agents/components/order-drop-indicator.js";
 import { SharedAgentIcon } from "../../agents/components/shared-agent-icon.js";
 import { useOrderDrag } from "../../agents/hooks/use-order-drag.js";
-import { isSharedAgent } from "../../agents/lib/agent-editors.js";
+import { isOwnAgent, isSharedAgent } from "../../agents/lib/agent-editors.js";
 import type { OrderDrop } from "../../agents/lib/sidebar-order.js";
 import type { GroupBadge } from "../lib/group-alerts.js";
 import { NavTreeBadge } from "./nav-tree-badge.js";
@@ -27,7 +30,8 @@ interface Props {
   orderReady: boolean;
   stickyHeaderClassName: string;
   onToggleFold: () => void;
-  onNew: () => void;
+  onOpenName?: () => void;
+  onNew: (() => void) | null;
   onMove: (agentId: string, drop: OrderDrop) => void;
   onStep: (agentId: string, step: -1 | 1) => void;
   onOpenPeople: () => void;
@@ -37,10 +41,12 @@ interface Props {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the header of one Agent's group in the tree. A
  * click on the name or the arrow folds or unfolds the group, and an Agent with
- * no rows shows no arrow. A folded group's avatar carries its badge. The +
- * starts a new session with the Agent, and the ⋮ holds the Agent's own
- * actions. The header sticks to the top while its group scrolls, and it
- * carries the drag and Alt+Up and Alt+Down of the Agents' manual order.
+ * no rows shows no arrow; a group that cannot unfold may give its name its own
+ * action. A folded group's avatar carries its badge. The + starts a new
+ * session with the Agent, where the person may, and the ⋮ holds the Agent's
+ * own actions. The header sticks to the top while its group scrolls, and an
+ * own Agent's header carries the drag and Alt+Up and Alt+Down of the Agents'
+ * manual order; a Shared Agent's takes no drop from it.
  */
 export function NavTreeGroupHeader({
   agent,
@@ -51,6 +57,7 @@ export function NavTreeGroupHeader({
   orderReady,
   stickyHeaderClassName,
   onToggleFold,
+  onOpenName,
   onNew,
   onMove,
   onStep,
@@ -58,7 +65,7 @@ export function NavTreeGroupHeader({
   actions,
 }: Props) {
   const drag = useOrderDrag({
-    scope: "agents",
+    scope: isOwnAgent(agent) ? "agents" : "shared-agents",
     id: agent.id,
     ready: orderReady,
     onMove,
@@ -95,7 +102,12 @@ export function NavTreeGroupHeader({
         <span aria-hidden className="size-5 shrink-0" />
       )}
       <span className="relative flex shrink-0">
-        <AgentAvatar name={agent.name} avatar={agent.avatar} size={24} />
+        <AgentAvatar
+          name={agent.name}
+          avatar={agent.avatar}
+          mood={avatarMood(undefined, agent)}
+          size={24}
+        />
         {badge && <NavTreeBadge badge={badge} />}
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -115,6 +127,20 @@ export function NavTreeGroupHeader({
             )}
           >
             {agent.name}
+          </button>
+        ) : onOpenName ? (
+          <button
+            type="button"
+            onClick={onOpenName}
+            title={agent.name}
+            data-testid="nav-tree-group-name"
+            className={cn(
+              "line-clamp-2 min-w-0 rounded text-left text-sm font-medium break-words text-foreground",
+              FOCUS_RING,
+            )}
+          >
+            {agent.name}
+            {agent.disabled && <span className="sr-only"> (disabled)</span>}
           </button>
         ) : (
           <span
@@ -144,17 +170,19 @@ export function NavTreeGroupHeader({
           </span>
         </Tooltip>
       )}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        onClick={onNew}
-        aria-label={`New session with ${agent.name}`}
-        title="New session"
-        data-testid="nav-tree-new-session"
-        className="shrink-0 text-muted-foreground"
-      >
-        <Add size={16} />
-      </Button>
+      {onNew && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          onClick={onNew}
+          aria-label={`New session with ${agent.name}`}
+          title="New session"
+          data-testid="nav-tree-new-session"
+          className="shrink-0 text-muted-foreground"
+        >
+          <Add size={16} />
+        </Button>
+      )}
       <div className={cn("flex shrink-0 items-center", HOVER_ACTION)}>
         {actions}
       </div>
