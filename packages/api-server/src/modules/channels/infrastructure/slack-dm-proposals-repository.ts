@@ -3,7 +3,6 @@ import {
   and,
   desc,
   eq,
-  gt,
   gte,
   isNull,
   lt,
@@ -268,7 +267,7 @@ export function createSlackDmProposalsRepository(
           current.kind !== "capability" ||
           current.status !== "open" ||
           current.agentId !== input.agentId ||
-          current.expiresAt <= new Date()
+          current.expiresAt.getTime() <= Date.now()
         )
           return { ok: false as const, reason: "spent" as const };
         await lockDm(
@@ -305,7 +304,7 @@ export function createSlackDmProposalsRepository(
               eq(slackDmProposals.id, input.id),
               eq(slackDmProposals.kind, "capability"),
               eq(slackDmProposals.status, "open"),
-              gt(slackDmProposals.expiresAt, new Date()),
+              sql`${slackDmProposals.expiresAt} > now()`,
             ),
           )
           .returning();
@@ -400,7 +399,7 @@ export function createSlackDmProposalsRepository(
               eq(slackDmProposals.imId, input.imId),
               eq(slackDmProposals.slackUserId, input.slackUserId),
               eq(slackDmProposals.cardTs, input.cardTs),
-              gt(slackDmProposals.expiresAt, new Date()),
+              sql`${slackDmProposals.expiresAt} > now()`,
             ),
           )
           .returning();
@@ -450,7 +449,7 @@ export function createSlackDmProposalsRepository(
         .where(
           and(
             eq(slackDmProposals.status, "open"),
-            lt(slackDmProposals.expiresAt, new Date()),
+            sql`${slackDmProposals.expiresAt} < now()`,
           ),
         )
         .returning({ id: slackDmProposals.id });
