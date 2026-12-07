@@ -88,7 +88,7 @@ it("refetches the owner's notices and agent sessions on a schedules and an atten
   expect(agentSessions.calls()).toBe(3);
 });
 
-// TEST_SCENARIO: the live-event stream drops and re-subscribes, and the server answers a new subscription with a sync hint. That hint must refresh every family the stream carries — the agent list, harness config, approvals, egress rules, schedules, budgets, starter-kit updates, knowledge-base shares, artifacts, attention and getting started — because that is how the screen catches up on the events it missed while the connection was down, and no other trigger covers a family the hint forgets.
+// TEST_SCENARIO: the live-event stream drops and re-subscribes, and the server answers a new subscription with a sync hint. That hint must refresh every family the stream carries — the agent list, harness config, approvals, egress rules, schedules, budgets, starter-kit updates, artifacts, attention and getting started — because that is how the screen catches up on the events it missed while the connection was down, and no other trigger covers a family the hint forgets.
 it("refreshes every live family on a sync hint", async () => {
   const families: Record<string, QueryKey> = {
     "agent list": agentsKeys.listWithChannels(),
@@ -106,10 +106,6 @@ it("refreshes every live family on a sync hint", async () => {
     "owner schedules": trpc.schedules.listForOwner.queryKey(),
     "reserved budget": trpc.budgets.reserved.queryKey(),
     "starter-kit updates": trpc.starterKits.updates.queryKey(),
-    "knowledge-base share status": trpc.kbShares.status.queryKey({
-      agentId: "A",
-    }),
-    "knowledge-base shares": trpc.kbShares.list.queryKey(),
     "artifact library": trpc.artifactLibrary.list.queryKey({ agentId: "A" }),
     "artifact touches": trpc.artifactLibrary.touches.queryKey({
       agentId: "A",

@@ -266,11 +266,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
       namespace: config.namespace,
       store: artifacts,
       ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
-      workspace: {
-        agentHome: config.agentHome,
-        agentWorkDir: config.agentWorkDir,
-      },
-      objectStoreConfigured: Boolean(config.objectStorageEndpoint),
       publishLimits,
     });
 

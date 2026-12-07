@@ -423,11 +423,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       namespace: config.namespace,
       store: artifacts,
       ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
-      workspace: {
-        agentHome: config.agentHome,
-        agentWorkDir: config.agentWorkDir,
-      },
-      objectStoreConfigured: Boolean(config.objectStorageEndpoint),
       publishLimits: {
         perFileMaxBytes: config.kbSharePerFileMaxBytes,
         totalMaxBytes: config.kbShareTotalMaxBytes,

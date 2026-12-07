@@ -1,56 +1,37 @@
 import { TRPCError } from "@trpc/server";
-import { parseKbShareString } from "api-server-api";
 
 import { legacyShareRoots } from "../domain/legacy-roots.js";
 import type {
   Agent,
   AgentsService,
   KbShareCreateInput,
-  KbShareDefaults,
   KbShareRefreshInput,
-  KbShareResolveInput,
-  KbShareResolveResult,
   KbSharesService,
-  KbShareSetNameInput,
   KbShareStringResult,
   KbShareView,
-  KbShareWorkspaceListing,
 } from "api-server-api";
-import { isUniqueViolation } from "../../../core/db-errors.js";
 import { securityLog } from "../../../core/security-log.js";
 import {
   formatShareString,
-  kbShareRowId,
-  mintShareId,
   mintShareSecret,
-  secretsEqual,
   shareIdFromRowId,
 } from "../domain/share-string.js";
 import type { KbShareRow } from "../domain/types.js";
+
+export const KB_SHARE_CREATION_PAUSED_MESSAGE =
+  "knowledge base sharing is paused; no new shares can be created";
 
 export interface KbSharesServiceDeps {
   owner: string;
   agents: Pick<AgentsService, "get">;
   findActiveByAgent: (agentId: string) => Promise<KbShareRow | null>;
-  findActiveById: (rowId: string) => Promise<KbShareRow | null>;
   listActiveByOwner: (owner: string) => Promise<KbShareRow[]>;
-  insert: (row: {
-    id: string;
-    agentId: string;
-    owner: string;
-    secret: string;
-    publicName: string | null;
-    roots: readonly string[];
-  }) => Promise<KbShareRow>;
   updateSecret: (agentId: string, secret: string) => Promise<boolean>;
-  updatePublicName: (agentId: string, name: string) => Promise<boolean>;
   updateRoots: (agentId: string, roots: readonly string[]) => Promise<boolean>;
   revokeByAgent: (agentId: string) => Promise<KbShareRow | null>;
   purgeShareObjects: (row: KbShareRow) => Promise<void>;
   requestFlush: (agentId: string) => Promise<void>;
   unconfigurePod: (agentId: string) => Promise<void>;
-  listWorkspaceRoots: (agentId: string) => Promise<string[]>;
-  objectStoreConfigured: boolean;
   logActor?: "user" | "agent";
 }
 
@@ -136,56 +117,11 @@ export function createKbSharesService(
       return rows.map(rowToView);
     },
 
-    async defaults(agentId: string): Promise<KbShareDefaults> {
-      const agent = await requireOwnedKnowledgeBase(agentId);
-      const workspace: KbShareWorkspaceListing = await deps
-        .listWorkspaceRoots(agentId)
-        .then((roots): KbShareWorkspaceListing => ({ state: "listed", roots }))
-        .catch((): KbShareWorkspaceListing => ({ state: "unreachable" }));
-      return {
-        roots: rootsOf(agent),
-        workspace,
-      };
-    },
-
-    async create(input: KbShareCreateInput): Promise<KbShareView> {
-      const agent = await requireOwnedKnowledgeBase(input.agentId);
-      if (!deps.objectStoreConfigured) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message:
-            "no object store is configured on this deployment; knowledge base sharing is unavailable",
-        });
-      }
-      const existing = await deps.findActiveByAgent(input.agentId);
-      if (existing) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "this knowledge base is already shared",
-        });
-      }
-      let row: KbShareRow;
-      try {
-        row = await deps.insert({
-          id: kbShareRowId(mintShareId()),
-          agentId: input.agentId,
-          owner: deps.owner,
-          secret: mintShareSecret(),
-          publicName: agent.name,
-          roots: input.roots ?? rootsOf(agent),
-        });
-      } catch (err) {
-        if (isUniqueViolation(err)) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "this knowledge base is already shared",
-          });
-        }
-        throw err;
-      }
-      logShareAction("kb_share.created", input.agentId);
-      nudgePublish(input.agentId);
-      return rowToView(row);
+    async create(_input: KbShareCreateInput): Promise<KbShareView> {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: KB_SHARE_CREATION_PAUSED_MESSAGE,
+      });
     },
 
     async reveal(agentId: string): Promise<KbShareStringResult> {
@@ -227,26 +163,6 @@ export function createKbSharesService(
       nudgePublish(input.agentId);
       const row = await requireActiveShare(input.agentId);
       return rowToView(row);
-    },
-
-    async setName(input: KbShareSetNameInput): Promise<KbShareView> {
-      await requireActiveShare(input.agentId);
-      await deps.updatePublicName(input.agentId, input.name);
-      logShareAction("kb_share.renamed", input.agentId);
-      const row = await requireActiveShare(input.agentId);
-      return rowToView(row);
-    },
-
-    async resolveLink(
-      input: KbShareResolveInput,
-    ): Promise<KbShareResolveResult> {
-      const parsed = parseKbShareString(input.shareString);
-      if (!parsed) return { valid: false, name: null };
-      const row = await deps.findActiveById(kbShareRowId(parsed.shareId));
-      if (!row || !secretsEqual(row.secret, parsed.secret)) {
-        return { valid: false, name: null };
-      }
-      return { valid: true, name: row.publicName };
     },
   };
 }

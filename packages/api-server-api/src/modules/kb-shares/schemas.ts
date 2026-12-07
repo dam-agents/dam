@@ -22,17 +22,6 @@ export const kbShareCreateInputSchema = z.object({
 
 export const kbShareRefreshInputSchema = kbShareCreateInputSchema;
 
-const kbSharePublicNameSchema = z.string().trim().min(1).max(100);
-
-export const kbShareSetNameInputSchema = z.object({
-  agentId: z.string().min(1),
-  name: kbSharePublicNameSchema,
-});
-
-export const kbShareResolveInputSchema = z.object({
-  shareString: z.string().min(1).max(200),
-});
-
 const kbShareStringRegex = /^kbshare_([0-9a-f]{12})_([A-Za-z0-9_-]{43})$/;
 
 export function parseKbShareString(

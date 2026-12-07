@@ -426,16 +426,11 @@ export { requirementAccepts } from "./modules/starter-kits/types.js";
 export { resolveKitSchedulePrecheck } from "./modules/starter-kits/types.js";
 export type {
   KbShareCreateInput,
-  KbShareDefaults,
   KbSharePublishState,
   KbShareRefreshInput,
-  KbShareResolveInput,
-  KbShareResolveResult,
-  KbShareSetNameInput,
   KbShareStringResult,
   KbSharesService,
   KbShareView,
-  KbShareWorkspaceListing,
 } from "./modules/kb-shares/types.js";
 export {
   KB_SHARE_STRING_PREFIX,
