@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createClient as createClickHouseClient } from "@clickhouse/client";
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
 import { composeLoginTestimonialsModule } from "./modules/login-testimonials/index.js";
@@ -263,13 +264,13 @@ import {
 } from "./modules/usage/index.js";
 import { listAgentIdsByOwner } from "./modules/usage/infrastructure/agents-postgres-repository.js";
 import {
-  composeTelemetryReader,
+  createClickhouseTelemetryReader,
   createTelemetryRoutes,
 } from "./modules/telemetry/index.js";
 import { carriesInspectorRole } from "./modules/usage/infrastructure/actor-role-flags.js";
 import {
-  composeMetricsReader,
   createAgentTelemetry,
+  createClickhouseReader,
 } from "./modules/metrics/index.js";
 import { composeCaseStudiesModule } from "./modules/case-studies/index.js";
 import { composeAuditModule } from "./modules/audit/index.js";
@@ -1618,8 +1619,21 @@ export async function bootstrap() {
     retentionDays: config.caseStudiesRetentionDays,
     graceDays: config.caseStudiesTombstoneGraceDays,
   });
-  const metricsReader = composeMetricsReader(config);
-  const telemetryReader = composeTelemetryReader(config);
+  const clickhouseClient = config.clickhouseUrl
+    ? createClickHouseClient({
+        url: config.clickhouseUrl,
+        username: config.clickhouseUser,
+        password: config.clickhousePassword,
+        database: config.clickhouseDatabase,
+        max_open_connections: 20,
+      })
+    : null;
+  const metricsReader = clickhouseClient
+    ? createClickhouseReader(clickhouseClient)
+    : null;
+  const telemetryReader = clickhouseClient
+    ? createClickhouseTelemetryReader(clickhouseClient)
+    : null;
   const { converter: defaultConverter, helloSaga: defaultConversionSaga } =
     composeDefaultConverter({
       db,
@@ -3615,6 +3629,7 @@ export async function bootstrap() {
     await schedulesBoot.close();
     await redisBus.close();
     turnAttendance.close();
+    await clickhouseClient?.close().catch(() => {});
     await chatSdkState?.disconnect().catch(() => {});
     await sharedRedis.quit().catch(() => {});
     await sql.end();
