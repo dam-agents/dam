@@ -79,7 +79,7 @@ export function podField(name: string, jsonpath: string): string {
   return get("pod", name, jsonpath);
 }
 
-export function psql(query: string): string {
+function psql(query: string): string {
   return kubectl(
     "-n",
     RELEASE_NS,

@@ -5,7 +5,7 @@ import { baseUrl } from "./config.js";
 import type { Person } from "./people.js";
 
 /** UNIT_BOUNDARY_DESCRIPTION: one tab of an agent's browser, as the browser reports it to the panel. */
-export interface BrowserTab {
+interface BrowserTab {
   id: string;
   url: string;
   title: string;
@@ -20,7 +20,7 @@ export interface BrowserSnapshot {
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: what a call of the agent's browser control came to: its data, or the tRPC code and message it was refused with. */
-export interface ControlOutcome {
+interface ControlOutcome {
   data?: unknown;
   code?: string;
   message?: string;

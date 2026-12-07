@@ -1,7 +1,7 @@
 import type { HeldKey, Outcome } from "./keys.js";
 import type { Persona } from "./people.js";
 
-export interface ConnectionRecord {
+interface ConnectionRecord {
   owner: Persona;
   name: string;
   id: string;
@@ -11,7 +11,7 @@ export interface ConnectionRecord {
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: the variable a custom-header connection of the examples sets: one per connection name, so two connections never write one variable. */
-export function envNameOf(name: string): string {
+function envNameOf(name: string): string {
   return `ACCEPTANCE_${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
 }
 
@@ -38,14 +38,14 @@ export function customHeader(
   };
 }
 
-export interface SessionRecord {
+interface SessionRecord {
   owner: Persona;
   agent: string;
   title: string;
   id: string;
 }
 
-export interface AgentRecord {
+interface AgentRecord {
   owner: Persona;
   name: string;
   id: string;

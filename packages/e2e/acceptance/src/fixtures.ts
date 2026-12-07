@@ -33,6 +33,78 @@ const mockReplyEnv = "MOCK_DEFAULT_REPLY";
 const mockToolEnv = "MOCK_TOOL_CALL";
 const mockShellEnv = "MOCK_SHELL";
 
+async function setAndVerifyEnv(
+  world: World,
+  owner: Person,
+  agentId: string,
+  wanted: ReadonlyMap<string, string | null>,
+  agentName?: string,
+): Promise<void> {
+  const env = (await owner.api.agents.get.query({ id: agentId })).env ?? [];
+  await owner.api.agents.setEnv.mutate({
+    id: agentId,
+    env: [
+      ...env.filter((v) => !wanted.has(v.name)),
+      ...[...wanted]
+        .filter(([, value]) => value !== null)
+        .map(([envName, value]) => ({ name: envName, value: value! })),
+    ],
+  });
+  for (const [envName, value] of wanted)
+    await expect
+      .poll(
+        async () =>
+          (
+            await owner.api.e2e.getEnv
+              .query({ agentId, name: envName })
+              .catch(() => undefined)
+          )?.value ?? null,
+        {
+          timeout: 120_000,
+          intervals: [250, 500, 1_000],
+          message: `${owner.persona}'s agent never took ${envName}`,
+        },
+      )
+      .toBe(value);
+  for (const [envName, value] of wanted) {
+    const expected =
+      value === null ? `[env ${envName} unset]` : `[env ${envName}] ${value}`;
+    await expect
+      .poll(
+        async () => {
+          const turn = await promptWhenSettled(
+            agentId,
+            await owner.token(),
+            `__ENV__ ${envName}`,
+          ).catch(() => undefined);
+          if (turn === undefined) return "";
+          if (agentName !== undefined) {
+            world.opened(
+              owner.persona,
+              agentName,
+              `__ENV__ ${envName}`,
+              turn.sessionId,
+            );
+          } else {
+            world.made.push({
+              kind: "session",
+              owner: owner.persona,
+              id: turn.sessionId,
+              agentId,
+            });
+          }
+          return turn.reply.trim();
+        },
+        {
+          timeout: 120_000,
+          intervals: [2_000],
+          message: `${owner.persona}'s agent never ran with ${envName}`,
+        },
+      )
+      .toBe(expected);
+  }
+}
+
 interface Cast {
   person(persona: Persona): Promise<Person>;
   storageState(persona: Persona): Promise<string>;
@@ -517,60 +589,26 @@ export const test = base.extend<
           (await owner.api.agents.get.query({ id: record.id })).env ?? [];
         const previous =
           env.find((v) => v.name === mockShellEnv)?.value ?? null;
-        const shellIs = async (value: string | null) => {
-          const now =
-            (await owner.api.agents.get.query({ id: record.id })).env ?? [];
-          await owner.api.agents.setEnv.mutate({
-            id: record.id,
-            env: [
-              ...now.filter((v) => v.name !== mockShellEnv),
-              ...(value === null ? [] : [{ name: mockShellEnv, value }]),
-            ],
-          });
-          await expect
-            .poll(
-              async () =>
-                (
-                  await owner.api.e2e.getEnv
-                    .query({ agentId: record.id, name: mockShellEnv })
-                    .catch(() => undefined)
-                )?.value ?? null,
-              { timeout: 120_000, intervals: [250, 500, 1_000] },
-            )
-            .toBe(value);
-          const expected =
-            value === null
-              ? `[env ${mockShellEnv} unset]`
-              : `[env ${mockShellEnv}] ${value}`;
-          await expect
-            .poll(
-              async () => {
-                const turn = await promptWhenSettled(
-                  record.id,
-                  await owner.token(),
-                  `__ENV__ ${mockShellEnv}`,
-                ).catch(() => undefined);
-                if (turn === undefined) return "";
-                world.opened(
-                  record.owner,
-                  agent,
-                  `__ENV__ ${mockShellEnv}`,
-                  turn.sessionId,
-                );
-                return turn.reply.trim();
-              },
-              { timeout: 120_000, intervals: [2_000] },
-            )
-            .toBe(expected);
-        };
-        await shellIs(script);
+        await setAndVerifyEnv(
+          world,
+          owner,
+          record.id,
+          new Map([[mockShellEnv, script]]),
+          agent,
+        );
         const turn = await promptWhenSettled(
           record.id,
           await owner.token(),
           world.unique("open the tabs"),
         );
         world.opened(record.owner, agent, "open the tabs", turn.sessionId);
-        await shellIs(previous);
+        await setAndVerifyEnv(
+          world,
+          owner,
+          record.id,
+          new Map([[mockShellEnv, previous]]),
+          agent,
+        );
         let frontId = "";
         await expect
           .poll(
@@ -796,62 +834,7 @@ export const test = base.extend<
           ],
         ]);
         wanted.set(mockShellEnv, shell ?? null);
-        const env = (await owner.api.agents.get.query({ id })).env ?? [];
-        await owner.api.agents.setEnv.mutate({
-          id,
-          env: [
-            ...env.filter((v) => !wanted.has(v.name)),
-            ...[...wanted]
-              .filter(([, value]) => value !== null)
-              .map(([envName, value]) => ({ name: envName, value: value! })),
-          ],
-        });
-        for (const [envName, value] of wanted)
-          await expect
-            .poll(
-              async () =>
-                (
-                  await owner.api.e2e.getEnv
-                    .query({ agentId: id, name: envName })
-                    .catch(() => undefined)
-                )?.value ?? null,
-              {
-                timeout: 120_000,
-                intervals: [250, 500, 1_000],
-                message: `${persona}'s agent never took ${envName}`,
-              },
-            )
-            .toBe(value);
-        for (const [envName, value] of wanted) {
-          const expected =
-            value === null
-              ? `[env ${envName} unset]`
-              : `[env ${envName}] ${value}`;
-          await expect
-            .poll(
-              async () => {
-                const turn = await promptWhenSettled(
-                  id,
-                  await owner.token(),
-                  `__ENV__ ${envName}`,
-                ).catch(() => undefined);
-                if (turn === undefined) return "";
-                world.made.push({
-                  kind: "session",
-                  owner: persona,
-                  id: turn.sessionId,
-                  agentId: id,
-                });
-                return turn.reply.trim();
-              },
-              {
-                timeout: 120_000,
-                intervals: [2_000],
-                message: `${persona}'s agent never ran with ${envName}`,
-              },
-            )
-            .toBe(expected);
-        }
+        await setAndVerifyEnv(world, owner, id, wanted);
         world.agents.set(name, { owner: persona, name: unique, id });
         world.undo.unshift(async () => {
           for (const a of await waitingApprovals(owner, id))
