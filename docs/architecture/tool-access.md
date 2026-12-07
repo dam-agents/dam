@@ -27,6 +27,8 @@ The Connection still stores the tools it last read from the server.
 They, or the Template's own read list, decide which tools are read tools.
 Each stored tool keeps the description the server gives it, trimmed and cut to 2,000 characters, or none.
 A list read before descriptions were kept has none.
+Once after it starts, the api-server reads again, in the background and one at a time, the list of each Connection whose last read succeeded but stored no description.
+It reads as Refresh does, so a list read before descriptions were kept gains them.
 
 A grant that sets no access follows the Connection's **tool mode**: read only, needs approval, or allow all.
 A Connection with no mode of its own takes its Template's default.
