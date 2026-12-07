@@ -213,7 +213,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a tree is weighed by the blocks its inodes take, not by the lengths its files claim: a filesystem allocates a whole block for a file smaller than one, so the blocks a tree takes exceed the bytes it holds and the cache's budget, ceiling and disk reserve all count the disk. The tree's own directory counts, since an empty one is not free, and a hardlinked file counts once however many names reach it while a symlink costs only itself, so the link points at a file outside the tree that the walk would otherwise add. The hardlinked file holds more than a block's worth of bytes, so a filesystem that keeps small files inside their inodes still allocates for it, and a weight that counted lengths instead of blocks could not match it.
+    // TEST_SCENARIO: a tree is weighed by the blocks its inodes take, not by the lengths its files claim: a filesystem allocates a whole block for a file smaller than one, so the blocks a tree takes exceed the bytes it holds and the cache's budget, ceiling and disk reserve all count the disk. The tree's own directory is counted at the blocks it reports, which is some blocks on ext4 and none on tmpfs, and a hardlinked file counts once however many names reach it while a symlink costs only itself, so the link points at a file outside the tree that the walk would otherwise add. The hardlinked file holds more than a block's worth of bytes, so a filesystem that keeps small files inside their inodes still allocates for it, and a weight that counted lengths instead of blocks could not match it.
     #[test]
     fn a_tree_weighs_its_blocks_with_its_own_directory_and_a_hardlink_once() {
         let dir = TempDir::new("weigh");

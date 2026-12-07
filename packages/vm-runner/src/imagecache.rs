@@ -28,16 +28,21 @@ pub struct ImageCache {
     memory: Mutex<Memory>,
     measuring: Mutex<()>,
     fetching: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    // UNIT_BOUNDARY_DESCRIPTION: the bytes of the trees an eviction has renamed away and not yet deleted, for planning room: a fetch is admitted on what the filesystem reports free plus what these will give back.
+    // UNIT_BOUNDARY_DESCRIPTION: the bytes of the trees an eviction has renamed away and not yet deleted, credited only where an eviction plans room: admission counts what the filesystem reports free, so a fetch is refused until a pending deletion has finished and statvfs shows the bytes.
     reclaiming: Arc<AtomicU64>,
-    // UNIT_BOUNDARY_DESCRIPTION: how many trees an eviction has renamed away and not yet deleted, for the retry decision: a deletion under way gives back inodes whether or not its blocks weigh anything, and a tree of directories and empty files can weigh nothing on tmpfs.
+    // UNIT_BOUNDARY_DESCRIPTION: how many trees an eviction has renamed away and not yet deleted, for the retry decision: deleting a tree gives back inodes whether or not it frees a block.
     deletions: Arc<AtomicU64>,
+    // UNIT_BOUNDARY_DESCRIPTION: how many such deletions have finished since this cache opened, for the retry decision: one that finished during a pass frees inodes the pass's two figures both missed, so the filesystem is asked again rather than the fetch refused.
+    deleted: Arc<AtomicU64>,
     // UNIT_BOUNDARY_DESCRIPTION: where a test stands in the window an eviction holds between its held check and the rename that takes the tree away, so it can prove a hold arriving there is not acknowledged for a tree that goes. Nothing installs one in production.
     #[cfg(test)]
     retiring: Mutex<Option<Box<dyn Fn() + Send>>>,
     // UNIT_BOUNDARY_DESCRIPTION: where a test stands at the point a hold takes the memory lock, so it can prove the hold reached that lock before an eviction that renames a tree away resumes: a hold that checked a tree before the lock would be told about a tree that is still there.
     #[cfg(test)]
     at_hold: Mutex<Option<Box<dyn Fn() + Send>>>,
+    // UNIT_BOUNDARY_DESCRIPTION: where a test stands at the start of a pass that makes room for a fetch, after the pass has read what is pending and before it asks the filesystem, so it can prove a deletion finishing in that window is waited for rather than refused. Nothing installs one in production.
+    #[cfg(test)]
+    at_pass: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 pub const ROOTFS_DIR: &str = "rootfs";
@@ -218,10 +223,13 @@ impl ImageCache {
             fetching: Mutex::new(HashMap::new()),
             reclaiming: Arc::default(),
             deletions: Arc::default(),
+            deleted: Arc::default(),
             #[cfg(test)]
             retiring: Mutex::new(None),
             #[cfg(test)]
             at_hold: Mutex::new(None),
+            #[cfg(test)]
+            at_pass: Mutex::new(None),
         }
     }
 
@@ -604,7 +612,7 @@ impl ImageCache {
                 "image cache: refusing to fetch, the filesystem could not be asked about its room"
             );
             return Err(cache_full(format!(
-                "the filesystem holding the image cache could not be asked how much room it has, so the {}% of its inodes a fetch is admitted only above could not be verified, and nothing is admitted until it answers",
+                "the filesystem holding the image cache could not be asked how much room it has, so it could not be verified that at least {}% of its inodes were free at admission, and nothing is admitted until it answers",
                 self.config.min_free_percent
             )));
         };
@@ -617,7 +625,7 @@ impl ImageCache {
         )))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is inside what its budget and the ceiling leave, and until the filesystem has `need` to spare past its reserve and the fetches under way, counting trees still being deleted as gone; a disk already under its reserve is short of the gap too. Those targets are worked out once, before anything is deleted: the trees are weighed first, so what the cache holds is the figure the target moves from, and only then are the bytes a deletion has not yet given back and the filesystem's own snapshot read, so needing room is planned against the node as it is now and one pass takes what all of the targets need rather than one and then another. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate. A filesystem short of inodes refuses the fetch before anything is deleted for room that fetch may not get.
+    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is inside what its budget and the ceiling leave, and until the filesystem has `need` to spare past its reserve and the fetches under way, counting trees still being deleted as gone; a disk already under its reserve is short of the gap too. Those targets are worked out once, before anything is deleted: the trees are weighed first, so what the cache holds is the figure the target moves from, and only then are the bytes a deletion has not yet given back and the filesystem's own snapshot read, so needing room is planned against the node as it is now and one pass takes what all of the targets need rather than one and then another. A fetch that still does not fit is refused by admit. A pass that saw a deletion finish reads the filesystem again rather than refusing, since the inodes it freed are in neither figure the pass took. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate. A filesystem short of inodes refuses the fetch before anything is deleted for room that fetch may not get.
     fn make_room(&self, need: u64) -> anyhow::Result<Trim> {
         if self.config.budget <= 0 {
             return Ok(Trim::default());
@@ -668,7 +676,7 @@ impl ImageCache {
         )))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or an evicted tree was being deleted at any point of it, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the half of the budget it may take, and is refused as an image this cache cannot serve, before anything is evicted, when that half is under the least an unpack is taken to stream: no eviction could make such an image fit. It is refused only once nothing more can be evicted and no deletion is pending, and a refusal read before any eviction, such as a filesystem short of inodes, waits a pending deletion out the same way rather than starting one. A pending deletion is counted, not measured in bytes, because a tree of directories and empty files gives back inodes and no blocks at all.
+    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or an evicted tree was being deleted at any point of it, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the half of the budget it may take, and is refused as an image this cache cannot serve, before anything is evicted, when that half is under the least an unpack is taken to stream: no eviction could make such an image fit. It is refused only once nothing more can be evicted and no deletion is pending, and a refusal read before any eviction, such as a filesystem short of inodes, waits a pending deletion out the same way rather than starting one. A pending deletion is counted, not measured in bytes, because deleting a tree can free inodes without freeing a block.
     fn reserve(
         &self,
         need: u64,
@@ -693,7 +701,12 @@ impl ImageCache {
             need => need,
         };
         loop {
+            let deleted = self.deleted.load(Ordering::Relaxed);
             let deleting = self.deletions.load(Ordering::Relaxed) > 0;
+            #[cfg(test)]
+            if let Some(hook) = locked(&self.at_pass).take() {
+                hook();
+            }
             let mut evicted = false;
             let refused = match self.make_room(room_for) {
                 Ok(more) => {
@@ -708,7 +721,8 @@ impl ImageCache {
                 Err(refused) => refused,
             };
             let deleting = deleting || self.deletions.load(Ordering::Relaxed) > 0;
-            if !(evicted || deleting) || Instant::now() >= deadline {
+            let deleted = deleted != self.deleted.load(Ordering::Relaxed);
+            if !(evicted || deleting || deleted) || Instant::now() >= deadline {
                 return Err(refused);
             }
             if deleting {
@@ -1177,11 +1191,13 @@ impl ImageCache {
         if let Some(aside) = aside {
             let reclaiming = self.reclaiming.clone();
             let deletions = self.deletions.clone();
+            let deleted = self.deleted.clone();
             let size = victim.size;
             std::thread::spawn(move || {
                 drop(aside);
                 reclaiming.fetch_sub(size, Ordering::Relaxed);
                 deletions.fetch_sub(1, Ordering::Relaxed);
+                deleted.fetch_add(1, Ordering::Relaxed);
             });
         }
         true

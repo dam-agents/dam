@@ -1217,7 +1217,7 @@ fn a_fetch_short_of_inodes_is_refused_at_admission_too() {
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
-// TEST_SCENARIO: a deletion already under way gives its inodes back, so a fetch refused for inodes asks the filesystem again instead of refusing at once, and starts no eviction of its own. The deletion is counted rather than weighed: a tree of directories and empty files weighs no blocks at all, so a pending-bytes figure of zero still has a deletion to wait for. Nothing here waits on a clock: the deletion is still under way when the fetch is admitted, and the second read, which the test seeded with the inodes the deletion gives back, is what admits it.
+// TEST_SCENARIO: a deletion already under way gives its inodes back, so a fetch refused for inodes asks the filesystem again instead of refusing at once, and starts no eviction of its own. The deletion is counted rather than weighed, because deleting a tree can free inodes without freeing a block, so a pending-bytes figure of zero still has a deletion to wait for. Nothing here waits on a clock: the second read is the one the test seeded with the inodes the deletion gives back, and it is what admits the fetch.
 #[test]
 fn an_inode_refusal_waits_out_a_deletion_that_frees_no_bytes() {
     let f = Fixture::new("inodes-wait", PUBLIC_CRANE);
@@ -1264,6 +1264,38 @@ fn a_fetch_is_refused_when_the_filesystem_cannot_be_asked() {
             .expect("no share to keep, so nothing to ask the filesystem"),
     );
     assert_eq!(locked(&open.memory).in_flight, 0);
+}
+
+// TEST_SCENARIO: a deletion can start after a pass has read what is pending and finish before it reads that again, so both of its figures miss the inodes the deletion freed. A pass that saw a deletion finish asks the filesystem again instead of refusing, and the fetch is admitted on what it now reports. Nothing here waits on a clock: the deletion completes inside the pass that is refused for inodes, and the next read is the ample snapshot the test seeded.
+#[test]
+fn an_inode_refusal_retries_when_a_deletion_completed_during_the_pass() {
+    let f = Fixture::new("inodes-completed", PUBLIC_CRANE);
+    let cache = f.cache(|c| c.min_free_percent = 20);
+    let short = statvfs_of(1 << 40, 1 << 40, Some((10, 1024)));
+    let ample = statvfs_of(1 << 40, 1 << 40, Some((900, 1024)));
+    fetch::seed_statvfs(cache.dir(), vec![short, ample]);
+    {
+        let deleted = cache.deleted.clone();
+        *locked(&cache.at_pass) = Some(Box::new(move || {
+            deleted.fetch_add(1, Ordering::Relaxed);
+        }));
+    }
+
+    let deadline = Instant::now() + RESOLVE_DEADLINE;
+    let mut trim = Trim::default();
+    let reserved = cache
+        .reserve(UNPACK_MIN, deadline, &mut trim)
+        .expect("the inodes the deletion freed");
+    assert_eq!(locked(&cache.memory).in_flight, UNPACK_MIN);
+    drop(reserved);
+
+    assert_eq!(
+        fetch::statvfs_reads(cache.dir()),
+        3,
+        "the pass that saw a deletion finish did not ask the filesystem again"
+    );
+    assert!(trim.freed.is_empty(), "the fetch evicted a tree of its own");
+    assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
 // TEST_SCENARIO: two fetches admitted at the same moment must not both be counted against one room. With room under the ceiling for one of them, and then with room on the disk for one of them, two admissions racing each other let exactly one through; the second is admitted once the first gives its reservation back.
