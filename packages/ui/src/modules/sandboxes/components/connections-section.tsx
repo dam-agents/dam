@@ -1,7 +1,5 @@
 import { type ReactNode, useMemo, useState } from "react";
 
-import { SectionHeading } from "@/components/ui/section-heading";
-
 import { getBrand } from "../../../brand.js";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
@@ -34,7 +32,6 @@ interface Props {
   header: SectionHeaderSlot;
   leading?: ReactNode;
   onGoToChannels?: () => void;
-  panelHeading?: string;
 }
 
 export function ConnectionsSection({
@@ -43,7 +40,6 @@ export function ConnectionsSection({
   header,
   leading,
   onGoToChannels,
-  panelHeading,
 }: Props) {
   const {
     granted,
@@ -101,13 +97,6 @@ export function ConnectionsSection({
         </ConnectionAudienceNotice>
       )}
       {leading}
-      {panelHeading && (
-        <SectionHeading
-          label={panelHeading}
-          addLabel="Add connection"
-          onAdd={managesConnections ? () => setCatalogOpen(true) : undefined}
-        />
-      )}
       <GrantedConnectionsPanel
         readOnly={!managesConnections}
         groups={groups}
@@ -120,9 +109,6 @@ export function ConnectionsSection({
           setPreferred.mutate({ agentId, connectionId })
         }
         preferPending={setPreferred.isPending}
-        addRowHidden={panelHeading !== undefined}
-        flush={panelHeading !== undefined}
-        flat={panelHeading !== undefined}
         toolAccessFor={scopeAgent}
         extraGroups={
           managesConnections &&
@@ -156,7 +142,6 @@ export function ConnectionsSection({
           sharing={shareConfirm}
           satelliteGrant={satellites.grantControls}
           oauthReturnView={oauthReturnView}
-          singlePage={panelHeading !== undefined}
         />
       )}
     </>
