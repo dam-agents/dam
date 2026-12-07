@@ -340,6 +340,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         }));
 
       if (deps.platformAllowedAuthorities.includes(`${host}:${port}`)) {
+        if (await approvedHoldGone()) return unheldConnection();
         securityLog("info", "egress.decision", {
           category: "egress",
           actor: identity.ownerSub,
@@ -508,6 +509,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         shape: { type: "ext_authz", host, port: nonDefaultPort, method, path },
       });
       if (usedOnce) {
+        if (await unheldAfterWait("allow")) return unheldConnection();
         securityLog("info", "egress.decision", {
           category: "egress",
           actor: identity.ownerSub,
@@ -681,7 +683,6 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           ownerRoute: routed.route,
         });
       }
-      if (await unheldAfterWait(verdict)) return unheldConnection();
       if (verdict === "allow" && settledVerdict.singleUse) {
         const claimed = await deps.repo
           .consumeAllowOnce({ id: pendingId })
@@ -733,6 +734,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           };
         }
       }
+      if (await unheldAfterWait(verdict)) return unheldConnection();
       securityLog(verdict === "deny" ? "warn" : "info", "egress.decision", {
         category: "egress",
         actor: identity.ownerSub,
