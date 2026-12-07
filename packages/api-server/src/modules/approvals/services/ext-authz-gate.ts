@@ -282,6 +282,15 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           body,
           sessionId: modelCall.sessionId,
           signal,
+          ...(connectionId != null
+            ? {
+                stillHeld: () =>
+                  deps.toolAccess.stillHeld({
+                    agentId,
+                    connectionIds: [connectionId],
+                  }),
+              }
+            : {}),
         });
         if (!searched.pass)
           return {

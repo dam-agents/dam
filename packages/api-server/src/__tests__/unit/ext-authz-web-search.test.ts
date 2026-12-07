@@ -65,6 +65,7 @@ interface WorldOptions {
   outlivesClient?: boolean;
   platformSearch?: boolean;
   namedConnection?: string;
+  connections?: readonly string[];
   revokeOnRuleMatch?: boolean;
   identity?: {
     ownerSub: string;
@@ -83,7 +84,8 @@ function world(options: WorldOptions = {}) {
   const controlReads: string[] = [];
   const ruleReads: string[] = [];
   const held = new Set(
-    options.namedConnection === undefined ? [] : [options.namedConnection],
+    options.connections ??
+      (options.namedConnection === undefined ? [] : [options.namedConnection]),
   );
   const ruleMatcher = {
     match: async () => {
@@ -138,7 +140,11 @@ function world(options: WorldOptions = {}) {
         : { allowOnceOutlivesClient: async () => options.outlivesClient! }),
     }),
   });
-  const call = (body: ModelCallBody | undefined, path = "/v1/messages") =>
+  const call = (
+    body: ModelCallBody | undefined,
+    path = "/v1/messages",
+    connectionId = options.namedConnection,
+  ) =>
     gate.gateRequest({
       agentId: "agent-1",
       host: "llm.example.com",
@@ -147,7 +153,7 @@ function world(options: WorldOptions = {}) {
       method: "POST",
       path,
       body,
-      connectionId: options.namedConnection ?? null,
+      connectionId: connectionId ?? null,
       modelCall: { sessionId: "session-1" },
       spendCall: {
         callId: "call-1",
@@ -170,7 +176,7 @@ function world(options: WorldOptions = {}) {
       body,
       ...(metered ? { modelCall: { sessionId: null } } : {}),
     });
-  return { repo, bus, call, uncounted, controlReads, ruleReads };
+  return { repo, bus, call, uncounted, controlReads, ruleReads, held };
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -290,6 +296,27 @@ describe("web search control at the gate", () => {
     w.repo.resolve(row.id, "allow");
     w.bus.fire(`approval:${row.id}`, "");
     expect(await inflight).toBe("allow");
+  });
+
+  // TEST_SCENARIO: two searches of the same query wait on one answer, and each names a different Connection that carries its model call. The owner's approve once goes to the search whose Connection the Agent still holds: the other one must not spend it.
+  it("leaves the shared search answer to the waiter whose Connection is still held", async () => {
+    const w = world({ connections: ["conn-a", "conn-b"] });
+    const revoked = w.call(searchBody("dam agents"), "/v1/messages", "conn-a");
+    await flushMicrotasks();
+    const sent = w.call(searchBody("dam agents"), "/v1/messages", "conn-b");
+    await flushMicrotasks();
+    expect(w.repo.rows).toHaveLength(1);
+
+    w.held.delete("conn-a");
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    expect(await sent).toBe("allow");
+    expect(await revoked).toMatchObject({
+      verdict: "refuse",
+      basis: "tool-access",
+    });
   });
 
   // TEST_SCENARIO: the search names the Connection that carries the model call, the owner approves it, and the grant is revoked while the egress rules are read. The approval must not send the call: no grant holds that Connection any more.

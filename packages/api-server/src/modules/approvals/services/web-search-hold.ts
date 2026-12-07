@@ -67,6 +67,7 @@ export interface WebSearchHoldInput {
   sessionId: string | null | undefined;
   signal?: AbortSignal;
   platform?: { waitMs: number };
+  stillHeld?: () => Promise<boolean>;
   log: WebSearchHoldLog;
 }
 
@@ -296,17 +297,24 @@ export async function holdWebSearch(
   }
   const expired = settled.reason === "hold-expired";
   const singleUse = settled.verdict === "allow" && settled.singleUse;
-  const spent = singleUse
-    ? await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => undefined)
-    : undefined;
-  const lost = singleUse && spent == null;
-  log(settled.verdict === "deny" || lost ? "warn" : "info", {
-    decision: expired ? "expired" : lost ? "deny" : settled.verdict,
-    reason: !lost
-      ? settled.reason
-      : spent === undefined
-        ? "allow-once-unreadable"
-        : "allow-once-taken",
+  const unheld =
+    singleUse && input.stillHeld ? !(await input.stillHeld()) : false;
+  const spent =
+    singleUse && !unheld
+      ? await deps.repo
+          .consumeAllowOnce({ id: pendingId })
+          .catch(() => undefined)
+      : undefined;
+  const lost = singleUse && !unheld && spent == null;
+  log(settled.verdict === "deny" || lost || unheld ? "warn" : "info", {
+    decision: expired ? "expired" : lost || unheld ? "deny" : settled.verdict,
+    reason: unheld
+      ? "connection-unheld"
+      : !lost
+        ? settled.reason
+        : spent === undefined
+          ? "allow-once-unreadable"
+          : "allow-once-taken",
     correlationId: pendingId,
     detail: { basis: "hold", queryKnown, ...routeDetail },
   });

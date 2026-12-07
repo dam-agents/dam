@@ -49,6 +49,7 @@ export interface WebSearchGateInput {
   body: ModelCallBody | undefined;
   sessionId: string | null | undefined;
   signal?: AbortSignal;
+  stillHeld?: () => Promise<boolean>;
 }
 
 export type WebSearchGateOutcome =
@@ -163,6 +164,7 @@ export function createWebSearchGate(
         via: input.via,
         sessionId: input.sessionId,
         ...(input.signal ? { signal: input.signal } : {}),
+        ...(input.stillHeld ? { stillHeld: input.stillHeld } : {}),
         log: (level, fields) => {
           log(level, input, fields);
         },
