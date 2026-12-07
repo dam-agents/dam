@@ -203,6 +203,10 @@ export interface SlackDmBridgePorts {
     slackChannelId: string,
     text: string,
   ) => Promise<"sent" | "refused" | "unknown">;
+  /* UNIT_BOUNDARY_DESCRIPTION: the web app's page for an Agent, where its owner
+   * changes what it does — the page the DM's hello links instead of naming a
+   * place the person has to find. */
+  webUrlOf: (agentId: string) => string;
   brandShort: string;
 }
 
@@ -620,6 +624,7 @@ export function createSlackDmBridgeService(
             slackDmHello({
               agentName: agent.name,
               brandShort: deps.brandShort,
+              webUrl: deps.webUrlOf(input.agentId),
               purpose: input.purpose,
               isDefault: settled.binding.isDefault,
               otherAgentsBound,

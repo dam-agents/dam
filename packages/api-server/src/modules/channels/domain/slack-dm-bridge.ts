@@ -78,6 +78,25 @@ export function acceptDirectMessage(
 }
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: Who a Slack person is in one workspace, from the one
+ * link a Slack user can have: a link that names this workspace, or — only while
+ * this install serves exactly one workspace — a legacy link that recorded none.
+ * A link proven elsewhere is no evidence about this workspace, and an ambiguous
+ * legacy link names nobody, so neither ever shows what that account holds.
+ */
+export function ownerLinkedIn(
+  link: { keycloakSub: string; teamId: string | null } | null,
+  teamId: string,
+  activeWorkspaces: readonly string[],
+): string | null {
+  if (!link) return null;
+  if (link.teamId === teamId) return link.keycloakSub;
+  if (link.teamId !== null) return null;
+  const active = activeWorkspaces.filter((workspace) => workspace !== "");
+  return active.length === 1 && active[0] === teamId ? link.keycloakSub : null;
+}
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: What the Bridge needs granted before it promises
  * anything: it finds the person by mailbox, opens the DM, reads replies there
  * and writes the hello. An unknown grant set is not a grant — a workspace whose
@@ -110,18 +129,26 @@ export function missingRequiredScopes(
 export function slackDmHello(args: {
   agentName: string;
   brandShort: string;
+  webUrl: string;
   purpose?: string | undefined;
   isDefault: boolean;
   otherAgentsBound: boolean;
 }): string {
-  const { agentName, brandShort, purpose, isDefault, otherAgentsBound } = args;
+  const {
+    agentName,
+    brandShort,
+    purpose,
+    isDefault,
+    otherAgentsBound,
+    webUrl,
+  } = args;
   const unbind = otherAgentsBound
     ? `/${brandShort} unbind ${agentName}`
     : `/${brandShort} unbind`;
   return [
     `Hi, I'm ${agentName} from ${brandShort}.`,
     `I'll send you ${purpose && purpose.trim() ? purpose.trim() : "your results"} here, and you can message me here anytime.`,
-    `You can ask me about your results here. To change what I do, ask me in ${brandShort}.`,
+    `You can ask me about your results here. To change what I do, ask me in ${brandShort}: [open ${brandShort}](${webUrl}).`,
     `Not you, or want to stop? Type \`${unbind}\` here.`,
     ...(isDefault ? [] : [`Start a message with ${agentName} to reach me.`]),
   ].join(" ");

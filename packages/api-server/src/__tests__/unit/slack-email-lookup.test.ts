@@ -287,6 +287,7 @@ describe("the DM and the hello", () => {
     const alone = slackDmHello({
       agentName: "Dammy",
       brandShort: "dam",
+      webUrl: "http://ui/chat/agent-1",
       isDefault: true,
       otherAgentsBound: false,
     });
@@ -296,6 +297,7 @@ describe("the DM and the hello", () => {
     const shared = slackDmHello({
       agentName: "Dammy",
       brandShort: "dam",
+      webUrl: "http://ui/chat/agent-1",
       purpose: "your Friday draft",
       isDefault: false,
       otherAgentsBound: true,
@@ -303,7 +305,7 @@ describe("the DM and the hello", () => {
     expect(shared).toContain("Type `/dam unbind Dammy` here.");
     expect(shared).toContain("I'll send you your Friday draft here");
     expect(shared).toContain(
-      "You can ask me about your results here. To change what I do, ask me in dam.",
+      "You can ask me about your results here. To change what I do, ask me in dam: [open dam](http://ui/chat/agent-1).",
     );
     expect(shared).not.toContain("act on your");
     expect(shared).toContain("Start a message with Dammy to reach me.");

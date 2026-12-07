@@ -3,6 +3,8 @@ import { FileTooLargeError } from "./slack-gateway.js";
 import { renderSlackPostText } from "./slack-post-text.js";
 import type { SlackSender } from "./slack-sender.js";
 import type {
+  SlackBlock,
+  SlackHomeOpenedEvent,
   SlackMessageAction,
   SlackMessageReplacement,
   SlackViewSubmission,
@@ -111,6 +113,9 @@ export interface FakeSlackGateway extends SlackGateway {
   fireBotJoinedChannel(event: FiredSlackBotJoin): Promise<void>;
   fireViewSubmission(event: SlackViewSubmission): Promise<void>;
   fireMessageAction(event: FiredSlackMessageAction): Promise<void>;
+  fireHomeOpened(event: { teamId?: string; userId: string }): Promise<void>;
+  readHomeViews(): { teamId: string; userId: string; view: SlackBlock }[];
+  refuseHome(code: string | null): void;
   readCommandMessage(): SlackMessageReplacement | null;
   fireSessionStopped(event: FiredSlackSessionStop): Promise<void>;
   readOutbound(): SlackOutboundRecord[];
@@ -251,6 +256,8 @@ export function createFakeSlackGateway(): FakeSlackGateway {
   let grantedScopes: Set<string> | null = null;
   let botUserId: string | null = "U-BOT";
   const messageReactions = new Map<string, SlackMessageReaction[]>();
+  const homeViews: { teamId: string; userId: string; view: SlackBlock }[] = [];
+  let homeRefusal: string | null = null;
   const messagesByRef = new Map<string, SlackMessage & { ts: string }>();
   const withOrigin = <T extends SlackMessage>(message: T): T =>
     message.origin === undefined &&
@@ -310,6 +317,15 @@ export function createFakeSlackGateway(): FakeSlackGateway {
         ...(args.metadata ? { metadata: args.metadata } : {}),
       });
       return { ts };
+    },
+
+    async publishHome(args) {
+      if (homeRefusal) {
+        throw Object.assign(new Error(homeRefusal), {
+          data: { error: homeRefusal },
+        });
+      }
+      homeViews.push({ ...args });
     },
 
     async updateMessage(args) {
@@ -571,6 +587,22 @@ export function createFakeSlackGateway(): FakeSlackGateway {
 
     readCommandMessage() {
       return commandMessage;
+    },
+
+    async fireHomeOpened(input) {
+      const event: SlackHomeOpenedEvent = {
+        teamId: input.teamId ?? FAKE_WORKSPACE,
+        userId: input.userId,
+      };
+      await requireHandlers().onHomeOpened(event);
+    },
+
+    readHomeViews() {
+      return [...homeViews];
+    },
+
+    refuseHome(code) {
+      homeRefusal = code;
     },
 
     async fireSessionStopped(input) {

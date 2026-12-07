@@ -269,6 +269,11 @@ describe("a reply under a thread a session started", () => {
     expect(turn!.text).toContain(
       "it is not a message from the person you work with in this session",
     );
+    /* TEST_SCENARIO: AC-50 — a session started outside Slack is told the web
+     * app's pages here too, so a reply in a thread can still send the person to
+     * the page where a request is done. */
+    expect(turn!.text).toContain("http://ui/settings/connections");
+    expect(turn!.text).toContain("http://ui/settings/api-keys");
     expect(h.created).toEqual([]);
   });
 
