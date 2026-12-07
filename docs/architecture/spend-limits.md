@@ -43,6 +43,8 @@ The price comes from the first source that has one:
 - the provider's price list: IBM LiteLLM's own prices, which the api-server reads from the proxy, or Anthropic's list prices from a pinned copy of LiteLLM's public price list;
 - for IBM LiteLLM, the cost that LiteLLM put in its reply.
 
+Price refreshes from a proxy follow the outbound address and redirect rules on [Connections](connections.md#guarantees).
+
 A call that no source prices waits for its price ([Estimates](#estimates)).
 No call takes a price from a similar model.
 OpenAI and Bedrock have no public prices in DAM yet, so without an operator price a spend limit does not stop them.
