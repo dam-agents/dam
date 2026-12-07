@@ -116,7 +116,6 @@ export {
   skillDeleteLocalInputSchema,
   skillInstallInputSchema,
   skillPublishInputSchema,
-  skillListLocalInputSchema,
   skillReadLocalInputSchema,
   skillUninstallInputSchema,
 } from "./modules/skills/schemas.js";

@@ -130,6 +130,21 @@ export function createSessionMetadataStore(
     }
   }
 
+  function update(
+    sessionId: string,
+    fn: (
+      existing: SessionMetaEntry,
+      sessions: Record<string, SessionMetaEntry>,
+    ) => SessionMetaEntry | null,
+  ): void {
+    const { sessions, tombstones } = store.read();
+    const existing = sessions[sessionId];
+    if (!existing) return;
+    const next = fn(existing, sessions);
+    if (!next) return;
+    store.write({ tombstones, sessions: { ...sessions, [sessionId]: next } });
+  }
+
   return {
     get(sessionId) {
       return store.read().sessions[sessionId];
@@ -187,202 +202,124 @@ export function createSessionMetadataStore(
       });
     },
     recordActivity(sessionId) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing) return;
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: { ...existing, lastActivityAt: now() },
-        },
-      });
+      update(sessionId, (e) => ({ ...e, lastActivityAt: now() }));
     },
     recordSeen(sessionId) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing) return;
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: { ...existing, seenAt: now() },
-        },
-      });
+      update(sessionId, (e) => ({ ...e, seenAt: now() }));
     },
     startRun(sessionId) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing || existing.runStartedAt) return null;
-      const stamp = now();
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: {
-            ...existing,
-            runStartedAt: stamp,
-            runStarts: [...(existing.runStarts ?? []), stamp].slice(
-              -RUN_STARTS_CAP,
-            ),
-          },
-        },
+      let stamp: string | null = null;
+      update(sessionId, (e) => {
+        if (e.runStartedAt) return null;
+        stamp = now();
+        return {
+          ...e,
+          runStartedAt: stamp,
+          runStarts: [...(e.runStarts ?? []), stamp].slice(-RUN_STARTS_CAP),
+        };
       });
       return stamp;
     },
     finishRun(sessionId) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing?.runStartedAt) return;
-      const { runStartedAt, ...rest } = existing;
-      const measured = Date.parse(now()) - Date.parse(runStartedAt);
-      const elapsed = Number.isFinite(measured) ? measured : 0;
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: {
-            ...rest,
-            runTotalMs: (existing.runTotalMs ?? 0) + Math.max(0, elapsed),
-            runCount: (existing.runCount ?? 0) + 1,
-          },
-        },
+      update(sessionId, (e) => {
+        if (!e.runStartedAt) return null;
+        const { runStartedAt, ...rest } = e;
+        const measured = Date.parse(now()) - Date.parse(runStartedAt);
+        const elapsed = Number.isFinite(measured) ? measured : 0;
+        return {
+          ...rest,
+          runTotalMs: (e.runTotalMs ?? 0) + Math.max(0, elapsed),
+          runCount: (e.runCount ?? 0) + 1,
+        };
       });
     },
     runStartsOf(sessionId) {
       return [...(store.read().sessions[sessionId]?.runStarts ?? [])];
     },
     recordContinuation(sessionId, scheduleId) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing || existing.continuedScheduleIds?.includes(scheduleId))
-        return;
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: {
-            ...existing,
-            continuedScheduleIds: [
-              ...(existing.continuedScheduleIds ?? []),
-              scheduleId,
-            ].slice(-CONTINUED_SCHEDULES_CAP),
-          },
-        },
-      });
+      update(sessionId, (e) =>
+        e.continuedScheduleIds?.includes(scheduleId)
+          ? null
+          : {
+              ...e,
+              continuedScheduleIds: [
+                ...(e.continuedScheduleIds ?? []),
+                scheduleId,
+              ].slice(-CONTINUED_SCHEDULES_CAP),
+            },
+      );
     },
     recordSender(sessionId, entry) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing) return;
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: {
-            ...existing,
-            senders: [...(existing.senders ?? []), entry].slice(-SENDERS_CAP),
-            starter: existing.starter ?? entry.sender,
-          },
-        },
-      });
+      update(sessionId, (e) => ({
+        ...e,
+        senders: [...(e.senders ?? []), entry].slice(-SENDERS_CAP),
+        starter: e.starter ?? entry.sender,
+      }));
     },
     sendersOf(sessionId) {
       return [...(store.read().sessions[sessionId]?.senders ?? [])];
     },
     recordVerdict(sessionId, verdict) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing) return;
-      const others = (existing.verdicts ?? []).filter(
-        (v) => v.toolCallId !== verdict.toolCallId,
-      );
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: {
-            ...existing,
-            verdicts: [...others, verdict].slice(-VERDICTS_CAP),
-          },
-        },
-      });
+      update(sessionId, (e) => ({
+        ...e,
+        verdicts: [
+          ...(e.verdicts ?? []).filter(
+            (v) => v.toolCallId !== verdict.toolCallId,
+          ),
+          verdict,
+        ].slice(-VERDICTS_CAP),
+      }));
     },
     verdictsOf(sessionId) {
       return [...(store.read().sessions[sessionId]?.verdicts ?? [])];
     },
     recordCutToolCalls(sessionId, toolCallIds) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing || toolCallIds.length === 0) return;
-      const others = (existing.cutToolCalls ?? []).filter(
-        (id) => !toolCallIds.includes(id),
-      );
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: {
-            ...existing,
-            cutToolCalls: [...others, ...toolCallIds].slice(
-              -CUT_TOOL_CALLS_CAP,
-            ),
-          },
-        },
-      });
+      if (toolCallIds.length === 0) return;
+      update(sessionId, (e) => ({
+        ...e,
+        cutToolCalls: [
+          ...(e.cutToolCalls ?? []).filter((id) => !toolCallIds.includes(id)),
+          ...toolCallIds,
+        ].slice(-CUT_TOOL_CALLS_CAP),
+      }));
     },
     cutToolCallsOf(sessionId) {
       return [...(store.read().sessions[sessionId]?.cutToolCalls ?? [])];
     },
     copyAttribution(sessionId, fromSessionId, opts) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      const from = sessions[fromSessionId];
-      if (!existing || !from) return;
-      const starter: Sender | undefined = opts.starter
-        ? from.starter
-        : existing.starter;
-      store.write({
-        tombstones,
-        sessions: {
-          ...sessions,
-          [sessionId]: {
-            ...existing,
-            ...(from.senders !== undefined && { senders: from.senders }),
-            ...(from.verdicts !== undefined && { verdicts: from.verdicts }),
-            ...(from.cutToolCalls !== undefined && {
-              cutToolCalls: from.cutToolCalls,
-            }),
-            ...(starter !== undefined && { starter }),
-          },
-        },
+      update(sessionId, (e, sessions) => {
+        const from = sessions[fromSessionId];
+        if (!from) return null;
+        const starter: Sender | undefined = opts.starter
+          ? from.starter
+          : e.starter;
+        return {
+          ...e,
+          ...(from.senders !== undefined && { senders: from.senders }),
+          ...(from.verdicts !== undefined && { verdicts: from.verdicts }),
+          ...(from.cutToolCalls !== undefined && {
+            cutToolCalls: from.cutToolCalls,
+          }),
+          ...(starter !== undefined && { starter }),
+        };
       });
     },
     markUnstored(sessionId) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing || existing.unstored) return;
-      store.write({
-        tombstones,
-        sessions: { ...sessions, [sessionId]: { ...existing, unstored: true } },
-      });
+      update(sessionId, (e) => (e.unstored ? null : { ...e, unstored: true }));
     },
     clearFireEvent(sessionId) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (existing?.meta.fireEvent === undefined) return;
-      const { fireEvent: _fired, ...meta } = existing.meta;
-      store.write({
-        tombstones,
-        sessions: { ...sessions, [sessionId]: { ...existing, meta } },
+      update(sessionId, (e) => {
+        if (e.meta.fireEvent === undefined) return null;
+        const { fireEvent: _fired, ...meta } = e.meta;
+        return { ...e, meta };
       });
     },
     markStored(sessionId) {
-      const { sessions, tombstones } = store.read();
-      const existing = sessions[sessionId];
-      if (!existing?.unstored) return;
-      const { unstored: _stored, ...rest } = existing;
-      store.write({ tombstones, sessions: { ...sessions, [sessionId]: rest } });
+      update(sessionId, (e) => {
+        if (!e.unstored) return null;
+        const { unstored: _stored, ...rest } = e;
+        return rest;
+      });
     },
     all() {
       return store.read().sessions;

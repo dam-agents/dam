@@ -23,10 +23,7 @@ describe("agent-runtime compile cache", () => {
     copyFileSync(launcher, join(dist, "main.ts"));
     for (const [module, exported] of [
       ["modules/runtime-channel/manifest-paths.js", "harnessManifestPaths"],
-      [
-        "modules/acp/infrastructure/history-worker.js",
-        "prestartHistoryWorkers",
-      ],
+      ["modules/acp/infrastructure/module-worker.js", "prestartHistoryWorkers"],
     ]) {
       mkdirSync(join(dist, module, ".."), { recursive: true });
       writeFileSync(
