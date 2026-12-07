@@ -12,6 +12,7 @@ import type {
 } from "../domain/provider-key-probe.js";
 import { getLogger } from "../../../core/logger.js";
 import { stripControlChars } from "./github-identity.js";
+import { outboundFetch } from "./outbound-fetch.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -186,7 +187,7 @@ export function createProviderKeyProbe(
 ): ProviderKeyProbe {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const get: Get = (url, headers) =>
-    fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    outboundFetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
   async function accountOf(
     templateId: string,
     lookup: ProviderAccountLookup | undefined,

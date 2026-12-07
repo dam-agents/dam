@@ -1,9 +1,11 @@
 // TEST_OVERVIEW: the tool mode and the tool list of an MCP Connection. A Slack Account is read only unless the create names another mode, and its owner switches it with one verb. The Templates that make an MCP Connection list the modes they offer, so a client shows the picker only there. Every MCP Connection with a Secret offers all three modes, and its Secret tells the gateway to send request bodies on its MCP host to the check; one with no auth offers allow all alone. The api-server reads the server's tool list with the Connection's own credential, at create, when a new credential replaces the old one, and on refresh, and stores which tools read: the server's `readOnlyHint`, or the Template's own read list where it declares one. A list that fails never fails the create. When a call of a Slack Account that writes a message is held, the api-server names where the message goes with the Connection's own token: the channel, or the person of a direct message; any other call, or a Slack answer that is not ok, gets no name. The listing shows the mode on MCP Connections only, and an owner sets needs approval at create or later. Setting the mode clears the tool access of every grant of the Connection, so every Agent follows the mode again.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Connection, ToolMode } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import { toolAccessFor } from "../../modules/connections/domain/tool-access.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { createToolCallLabels } from "../../modules/connections/services/tool-call-labels.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import {
@@ -404,7 +406,8 @@ describe("the tool mode of other Connections", () => {
 
 describe("the target name of a held Slack call", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
   });
 
   const slackConnection = {
@@ -442,21 +445,22 @@ describe("the target name of a held Slack call", () => {
 
   function slackApi(answers: Record<string, unknown>) {
     const asked: { url: string; auth: string | null }[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const href = String(url);
-        asked.push({
-          url: href,
-          auth: new Headers(init?.headers).get("authorization"),
-        });
-        const answer = answers[href.replace("https://slack.com/api/", "")];
-        if (answer === undefined) throw new Error(`unexpected fetch ${href}`);
-        return new Response(JSON.stringify(answer), {
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    configureOutboundTransport(async (target, init) => {
+      const href = String(target);
+      asked.push({
+        url: href,
+        auth: new Headers(init?.headers).get("authorization"),
+      });
+      const answer = answers[href.replace("https://slack.com/api/", "")];
+      if (answer === undefined) throw new Error(`unexpected fetch ${href}`);
+      return new Response(JSON.stringify(answer), {
+        headers: { "content-type": "application/json" },
+      });
+    });
     return asked;
   }
 

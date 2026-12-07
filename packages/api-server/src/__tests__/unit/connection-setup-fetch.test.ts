@@ -3,8 +3,13 @@ import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  lookupGoogleAccount,
+  lookupSlackAccount,
+} from "../../modules/connections/infrastructure/account-lookups.js";
 import { probeClusterCa } from "../../modules/connections/infrastructure/cluster-ca-probe.js";
 import { createGitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
+import { resolveGitHubIdentity } from "../../modules/connections/infrastructure/github-identity.js";
 import {
   discoverMcpAuth,
   registerOAuthClient,
@@ -14,6 +19,7 @@ import {
   configureOutboundTransport,
   outboundFetch,
 } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { createProviderKeyProbe } from "../../modules/connections/infrastructure/provider-key-probe.js";
 import {
   configureOutboundTargets,
   connectLookup,
@@ -761,5 +767,69 @@ describe("GitHub App engine outbound guard", () => {
     });
 
     expect(inits[0]?.redirect).toBe("error");
+  });
+});
+
+describe("provider-key probe and account lookups", () => {
+  // TEST_SCENARIO: a provider key check sends the key (including Anthropic's x-api-key header); a redirect is refused instead of followed, and nothing fetches outside the guarded transport.
+  it("refuses redirects on provider-key probes", async () => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const { asked, inits } = stubFetch(() =>
+      redirect("https://203.0.113.11/v1/models"),
+    );
+
+    const outcome = await createProviderKeyProbe().probe(
+      "anthropic",
+      "sk-ant-secret",
+    );
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: "unverified",
+      detail: expect.stringContaining("redirect"),
+    });
+    expect(asked).toEqual(["https://api.anthropic.com/v1/models"]);
+    expect(inits[0]?.redirect).toBe("manual");
+  });
+
+  // TEST_SCENARIO: Slack and Google account lookups carry the OAuth bearer token, so a redirect is refused rather than followed.
+  it("refuses redirects on Slack and Google account lookups", async () => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const { asked, inits } = stubFetch(() =>
+      redirect("https://203.0.113.11/elsewhere"),
+    );
+
+    await expect(lookupSlackAccount("xoxp-secret")).rejects.toThrow(/redirect/);
+    await expect(lookupGoogleAccount("ya29.secret")).rejects.toThrow(
+      /redirect/,
+    );
+    expect(asked).toEqual([
+      "https://slack.com/api/auth.test",
+      "https://openidconnect.googleapis.com/v1/userinfo",
+    ]);
+    expect(inits.map((i) => i?.redirect)).toEqual(["manual", "manual"]);
+  });
+
+  // TEST_SCENARIO: the GitHub identity lookup carries the OAuth access token, so a redirect is refused rather than followed.
+  it("refuses redirects on GitHub identity lookup", async () => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const { asked, inits } = stubFetch(() =>
+      redirect("https://203.0.113.11/user"),
+    );
+
+    await expect(resolveGitHubIdentity("gho_secret")).rejects.toThrow(
+      /redirect/,
+    );
+    expect(asked).toEqual(["https://api.github.com/user"]);
+    expect(inits[0]?.redirect).toBe("manual");
   });
 });
