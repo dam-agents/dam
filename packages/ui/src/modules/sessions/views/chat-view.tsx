@@ -135,6 +135,7 @@ import {
   useProviderConnections,
 } from "../api/session-pair.js";
 import { AgentConnectingBadge } from "../components/agent-channel-badge.js";
+import { ApprovalsBellButton } from "../components/approvals-bell-button.js";
 import { BackgroundWorkIndicator } from "../components/background-work-indicator.js";
 import { ChatColumn } from "../components/chat-column.js";
 import { ChatInputArea } from "../components/chat-input-area.js";
@@ -159,15 +160,10 @@ import {
 import { SessionPairOutdatedNotice } from "../components/session-pair-outdated-notice.js";
 import { SessionPairPicker } from "../components/session-pair-picker.js";
 import { SetupInstructionsCard } from "../components/setup-instructions-card.js";
-import {
-  appSidePanelTabs,
-  SidePanelTabButtons,
-} from "../components/side-panel-bar.js";
 import { Terminal } from "../components/terminal.js";
 import { ThreadDivider } from "../components/thread-divider.js";
 import { useAcpSession } from "../hooks/use-acp-session.js";
 import { useAgentSettingsModal } from "../hooks/use-agent-settings-modal.js";
-import { useAppSidePanelTabs } from "../hooks/use-app-side-panel-tabs.js";
 import { useChatArtifactPrompt } from "../hooks/use-chat-artifact-prompt.js";
 import { useChatFormPrompt } from "../hooks/use-chat-form-prompt.js";
 import { useChatScroll } from "../hooks/use-chat-scroll.js";
@@ -194,26 +190,16 @@ import {
   sessionOpenWaitLabel,
 } from "../lib/agent-hold.js";
 import { rememberedDock } from "../lib/agent-panels.js";
-import {
-  classicAppTab,
-  classicDockToggle,
-  classicPanel,
-} from "../lib/classic-chat-layout.js";
+import { classicDockToggle } from "../lib/classic-chat-layout.js";
 import { composerBlock } from "../lib/composer-block.js";
 import { curveBenderNotice, sharedCurveBender } from "../lib/curve-bender.js";
 import { defaultKindOf } from "../lib/default-kind.js";
-import { dockKey } from "../lib/dock.js";
+import { dockKey, maximizableView } from "../lib/dock.js";
 import { draftKey } from "../lib/draft-key.js";
 import { EXAMPLE_PROMPTS } from "../lib/example-prompts.js";
 import { newLiveArrivals, noteArrivals } from "../lib/live-arrivals.js";
 import { sendPreparation } from "../lib/send-preparation.js";
 import { applySettingChanges } from "../lib/session-settings.js";
-import {
-  type DockedItems,
-  dockedItemTab,
-  hiddenSidePanelTabs,
-  maximizableView,
-} from "../lib/side-panel.js";
 import { primaryProfileOf, subagentProfileOf } from "../lib/subagent-choice.js";
 import {
   dividerLabel,
@@ -317,8 +303,9 @@ export function ChatView() {
   const processesEnabled = useProcessesEnabled() && !agentDisabled;
   useProcessesLiveUpdates(selectedAgent, processesEnabled);
   const goBack = useStore((s) => s.goBack);
-  const sidePanelTab = useStore((s) => s.sidePanelTab);
-  const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const approvalsOpen = useStore((s) => s.approvalsOpen);
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
+  const setSidePanelMaximized = useStore((s) => s.setSidePanelMaximized);
   const rememberAgentDock = useStore((s) => s.rememberAgentDock);
   const hasPendingPermission = useHasPendingPermission();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
@@ -805,6 +792,7 @@ export function ChatView() {
           dock.kind === "changes" ||
           dock.kind === "processes"
         ? dock.agentId === selectedAgent &&
+          (dock.kind !== "browser" || canOpenBrowser) &&
           (dock.kind !== "processes" || processesEnabled) &&
           (dock.kind !== "changes" || changesAvailable)
           ? dock
@@ -813,31 +801,12 @@ export function ChatView() {
           ? dock.driverAgentId === selectedAgent
             ? dock
             : null
-          : dock.kind === "process-output" && !processesEnabled
+          : dock.kind === "process-output" &&
+              (!processesEnabled || selectedAgent === null)
             ? null
             : dock;
-  const docked: DockedItems = {
-    file: shownDock?.kind === "file",
-    artifact: shownDock?.kind === "artifact",
-    processOutput:
-      shownDock?.kind === "process-output" && selectedAgent !== null,
-    changes: shownDock?.kind === "changes",
-    processes: shownDock?.kind === "processes",
-    browser: shownDock?.kind === "browser" && canOpenBrowser,
-    delegation: shownDock?.kind === "delegation",
-  };
-  const appTabs = useAppSidePanelTabs();
-  const hiddenTabs = hiddenSidePanelTabs({
-    agent: true,
-    artifacts: true,
-    canOpenBrowser,
-    changes: changesAvailable,
-    processesEnabled,
-  });
-  const dockedTab = dockedItemTab(docked);
-  const classicTab = classicAppTab(sidePanelTab, hiddenTabs);
-  const shownClassicPanel = classicPanel(dockedTab !== null);
-  const dockedItem = dockedTab && dockKey(shownDock);
+  const shownClassicPanel = shownDock !== null ? ("dock" as const) : null;
+  const dockedItem = dockKey(shownDock);
   const [phoneHiddenDock, setPhoneHiddenDock] = useState<string | null>(null);
   const dockHiddenOnPhone =
     phoneHiddenDock !== null && phoneHiddenDock === dockedItem;
@@ -845,12 +814,12 @@ export function ChatView() {
     setPhoneHiddenDock(null);
     if (selectedAgent)
       rememberAgentDock(selectedAgent, rememberedDock(shownDock));
-    if (classicTab !== null) setSidePanelTab(null);
+    if (approvalsOpen) setApprovalsOpen(false);
   };
   const classicToggle = (item: "browser" | "changes" | "processes") =>
     classicDockToggle({
-      docked: docked[item],
-      front: dockedTab === item,
+      docked: shownDock?.kind === item,
+      front: shownDock?.kind === item,
       panel: shownClassicPanel,
       hiddenOnPhone: dockHiddenOnPhone,
     });
@@ -1536,14 +1505,7 @@ export function ChatView() {
             </Button>
           ) : null
         }
-        activity={
-          <SidePanelTabButtons
-            tabs={appSidePanelTabs(hiddenTabs)}
-            active={classicTab}
-            onSelect={(tab) => setSidePanelTab(tab === classicTab ? null : tab)}
-            {...appTabs}
-          />
-        }
+        activity={<ApprovalsBellButton showActive />}
         notices={notices}
         agentId={selectedAgent}
         agentName={selectedAgentName}
@@ -1553,20 +1515,12 @@ export function ChatView() {
         panel={shownClassicPanel}
         dockHiddenOnPhone={dockHiddenOnPhone}
         dock={dockPanel}
-        maximizable={
-          shownClassicPanel === "dock"
-            ? maximizableView(
-                dockedTab,
-                true,
-                shownDock?.kind === "file" ? shownDock.path : null,
-                shownDock?.kind === "artifact" ? shownDock.id : null,
-              )
-            : null
-        }
+        maximizable={maximizableView(shownDock)}
         onClosePanel={() => {
           setPhoneHiddenDock(dockedItem);
           if (selectedAgent) rememberAgentDock(selectedAgent, undefined);
-          setSidePanelTab(null);
+          setApprovalsOpen(false);
+          setSidePanelMaximized(null);
           setMobileScreen("chat");
         }}
       >
