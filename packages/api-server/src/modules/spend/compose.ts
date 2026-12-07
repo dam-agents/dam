@@ -62,7 +62,6 @@ import {
   type AgentPayers,
   type ConnectionNames,
   type InvocationTasks,
-  type OwnedAgentAges,
   type SessionCategories,
   type SpendQuestionCloser,
 } from "./services/spend-service.js";
@@ -130,10 +129,8 @@ export function composeSpendSystem(deps: {
   connectionNames: ConnectionNames;
   agentNames: AgentNames;
   invocationTasks: InvocationTasks;
-  ownedAgents: OwnedAgentAges;
   sessions: SessionOwnership & SessionCategories;
   subAgents: SpawnedSubAgents;
-  telemetryStoreOn: boolean;
   pricedConnections: PricedConnections;
 }): SpendSystem {
   const ledger = createSpendLedger(deps.db);
@@ -286,9 +283,6 @@ export function composeSpendSystem(deps: {
           lastKnownNames.namesOf(owner.ownerSub, agentIds),
         invocationTasks: (agentIds) =>
           deps.invocationTasks.tasksOf(owner.ownerSub, agentIds),
-        ownedAgentCreatedBefore: (at) =>
-          deps.ownedAgents.anyCreatedBefore(owner.ownerSub, at),
-        telemetryStoreOn: deps.telemetryStoreOn,
         ...owner,
       }),
     ceilingsForOperator: createSpendCeilingsAdmin({

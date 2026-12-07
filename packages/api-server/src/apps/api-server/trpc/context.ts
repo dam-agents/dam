@@ -50,7 +50,6 @@ import { withWorkspaceNames } from "../../../modules/channels/domain/slack-chann
 import {
   createDisabledMetricsService,
   createMetricsService,
-  createSessionTypeSpend,
 } from "../../../modules/metrics/index.js";
 import {
   createDisabledTelemetryService,
@@ -62,7 +61,6 @@ import {
   composeInvocationsQueryForOwner,
   recordEgressAnswerAdapter,
   composeInvocationsControlForOwner,
-  isInvocationTargetName,
 } from "../../../modules/invocations/index.js";
 import {
   composeStarterKitsForOwner,
@@ -190,7 +188,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     subPseudonymizer,
     metricsReader,
     telemetryReader,
-    sessionDirectory,
     terms,
     isTermsAccepted,
     e2e,
@@ -689,25 +686,21 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       validateChoice: (agentId, pair, references) =>
         harnessConfig.validateChoice(agentId, pair, references),
     });
-    const listOwnedAgents = async (): Promise<
-      { id: string; name: string | null }[]
-    > => {
+    const listOwnedAgentIds = async (): Promise<string[]> => {
       const [live, registered] = await Promise.all([
         agents.list(),
         listRegisteredAgentIds(user.sub),
       ]);
-      const names = new Map(live.map((a) => [a.id, a.name]));
-      const scoped = scopeOwnedAgentIds({
-        liveIds: [...names.keys()],
+      return scopeOwnedAgentIds({
+        liveIds: live.map((a) => a.id),
         registeredIds: registered,
         granted: user.agentIds,
       });
-      return scoped.map((id) => ({ id, name: names.get(id) ?? null }));
     };
     const { caseStudies } = composeCaseStudiesForOwner({
       db,
       owner: user.sub,
-      listOwnedAgentIds: async () => (await listOwnedAgents()).map((a) => a.id),
+      listOwnedAgentIds,
       readArtifactText: async (artifactId) => {
         const artifact = await artifactLibrary.getContent(artifactId);
         if (!artifact || artifact.binary || artifact.tooLarge) return null;
@@ -717,18 +710,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const metrics = metricsReader
       ? createMetricsService({
           reader: metricsReader,
-          listOwnedAgents,
-          isInvocationTargetName,
-          connectionNames: async () =>
-            new Map(
-              (await connections.listConnections()).map((c) => [c.id, c.name]),
-            ),
-          sessionTypeSpend: createSessionTypeSpend({
-            readSpend: (agentIds, window) =>
-              metricsReader.spendBySession(agentIds, window),
-            categorizeSessions: (agentIds, sessionIds) =>
-              sessionDirectory.categorize(agentIds, sessionIds),
-          }),
+          listOwnedAgentIds,
         })
       : createDisabledMetricsService();
     const telemetry = telemetryReader

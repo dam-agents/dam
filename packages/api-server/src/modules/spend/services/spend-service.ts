@@ -34,7 +34,6 @@ import {
   type SpendCeiling,
   type SpendLimit,
 } from "../domain/limits.js";
-import { meteringNoticeEnd, meteringView } from "../domain/metering.js";
 import { foldTurns } from "../domain/turns.js";
 import type { SpendUnit } from "../domain/units.js";
 import type { SpendLedger } from "../infrastructure/spend-ledger.js";
@@ -67,10 +66,6 @@ export interface InvocationTasks {
   ): Promise<ReadonlyMap<string, { name: string; task: string }>>;
 }
 
-export interface OwnedAgentAges {
-  anyCreatedBefore(ownerSub: string, at: Date): Promise<boolean>;
-}
-
 export interface SessionCategories {
   categorize(
     agentIds: readonly string[],
@@ -98,8 +93,6 @@ export function createSpendService(deps: {
   invocationTasks(
     agentIds: readonly string[],
   ): Promise<ReadonlyMap<string, { name: string; task: string }>>;
-  ownedAgentCreatedBefore(at: Date): Promise<boolean>;
-  telemetryStoreOn: boolean;
   ownerSub: string;
   agentBinding: readonly string[] | "*";
 }): SpendService {
@@ -344,16 +337,11 @@ export function createSpendService(deps: {
     },
 
     async metering() {
-      const now = new Date();
       const startedAt = await deps.meteringStart();
-      const noticeOpen = now < meteringNoticeEnd(startedAt);
-      return meteringView({
-        startedAt,
-        now,
-        ownsAgentFromBeforeStart:
-          noticeOpen && (await deps.ownedAgentCreatedBefore(startedAt)),
-        telemetryStoreOn: deps.telemetryStoreOn,
-      });
+      return {
+        startedAt: startedAt.toISOString(),
+        startDay: utcDay(startedAt),
+      };
     },
 
     async status(input) {

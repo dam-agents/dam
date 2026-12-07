@@ -14,10 +14,6 @@ export function formatUsd(usd: number): string {
   return usd >= 0.01 ? `$${usd.toFixed(2)}` : `$${usd.toPrecision(2)}`;
 }
 
-export function formatUsdCents(usd: number): string {
-  return `$${usd.toFixed(2)}`;
-}
-
 export function formatAxisUsd(value: number, step: number): string {
   const decimals = step >= 1 ? 0 : step >= 0.01 ? 2 : 4;
   return `$${value.toFixed(decimals)}`;

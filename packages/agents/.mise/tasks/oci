@@ -55,10 +55,6 @@ reused() {
   .mise/tasks/image/pull "${d#REUSE }" "$(tar_of "$1")" "platform-$1:latest"
 }
 
-# A workload's own tools too big for CI's tools cache: k-search's venv is
-# gigabytes, so --warm leaves it out and its build installs it afresh.
-uncached=" k-search "
-
 cache="${XDG_CACHE_HOME:-$HOME/.cache}"
 state="$cache/platform-agent-oci"
 work="$state/build"
@@ -183,7 +179,7 @@ lock_mise() (
 warm_mise() (
   build_apt_base
   (stage_default && install_tools)
-  all=($(for a in $(all_images); do case "$uncached" in *" $a "*) ;; *) echo "$a" ;; esac; done))
+  all=($(all_images))
   stage_project "${all[@]}"
   cd "$stage"
   envs="${all[*]}"

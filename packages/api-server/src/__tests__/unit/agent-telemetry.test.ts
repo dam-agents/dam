@@ -72,9 +72,7 @@ function reader(
       ...(limit === undefined ? {} : { limit }),
     });
   const r: MetricsReader = {
-    tokenSpendByModel: async () => [],
-    tokenSpendByProvider: async () => [],
-    runtimeBySession: async () => [],
+    modelsRanBy: async () => [],
     contextPerCall: async (ids, window, limit) => {
       note(ids, window, limit);
       return rowsFor(limit) as never;
@@ -91,9 +89,6 @@ function reader(
       note(ids, window, limit);
       return rowsFor(limit) as never;
     },
-    spendByAgent: async () => [],
-    spendByDay: async () => [],
-    spendBySession: async () => [],
   };
   return { r, seen };
 }
