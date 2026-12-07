@@ -24,6 +24,7 @@ The eight tasks are:
 A task is done when the api-server sees the domain event the feature already emits.
 A click through the UI does not count by itself.
 So a task counts the same from the browser, the CLI or a starter kit, or when an Agent does it with its own tools.
+A Connection the platform makes for the person, the shared CurveBender or the DAM Connection, does not count as theirs.
 
 A task unlocks a random character among the ones still locked.
 The first Agent is the exception.

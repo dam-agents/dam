@@ -79,6 +79,7 @@ It is offered only to the owner of the Agent that failed.
 A person can ask their assistant about the platform itself.
 It answers from the `platform-docs` skill, which every agent image ships, from the platform's own source at the commit the image was built from ([agent-images](agent-images.md)).
 So an answer describes the release the agent runs, and needs no network.
+Asked what data a person may use, it points to the install's Terms of Use and states no rule of its own.
 
 A person can also ask why another of their agents failed, stopped answering, got slower or costs more.
 The assistant answers from the platform's own measurements, through the CLI, before it opens any transcript.
