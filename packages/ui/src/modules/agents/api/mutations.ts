@@ -2,24 +2,15 @@ import { useMutation } from "@tanstack/react-query";
 import type { AgentConnections, ConnectionView } from "api-server-api";
 import type { AvatarCharacter } from "api-server-api/avatar/svg";
 
-import { getErrorMessage } from "@/lib/errors";
-
 import { api } from "../../../api.js";
-import { emitToast } from "../../../lib/toast.js";
 import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
 import { trpc } from "../../../trpc.js";
-import type { AgentView, EgressPreset, EnvVar } from "../../../types.js";
+import type { AgentView, EgressPreset } from "../../../types.js";
 import {
   ACTS_AS_ITSELF_SCOPE,
   isDamConnection,
 } from "../../connections/lib/dam-connection.js";
-import {
-  type BundleEntry,
-  importBundle,
-  importRawBundle,
-} from "../../files/api/import-bundle.js";
-import { trackImport } from "../../files/track-import.js";
 import { askToRestartAfterSave } from "../../processes/lib/ask-restart-after-save.js";
 import { seedEmptySessionList } from "../../sessions/api/queries.js";
 import { AGENT_DELETED_NOTICE } from "../lib/deleted-agent.js";
@@ -39,33 +30,14 @@ const invalidatesAgentsAndBudget = {
 export interface CreateAgentInput {
   name: string;
   templateId?: string;
-  image?: string;
-  description?: string;
   avatar?: AvatarCharacter;
-  env?: EnvVar[];
-  appConnectionIds?: string[];
   egressPreset?: EgressPreset;
-  registryCredential?: { server: string; username: string; password: string };
-  requireConnectionAddress?: boolean;
-  gitRepo?: { url: string; ref?: string };
-  importEntries?: BundleEntry[];
-  importRawBundle?: File;
 }
 
 export function useCreateAgent() {
   return useMutation({
-    mutationFn: async ({
-      appConnectionIds,
-      egressPreset,
-      importEntries,
-      importRawBundle: rawBundle,
-      ...input
-    }: CreateAgentInput) => {
-      const agent = await api.agents.create.mutate({
-        ...input,
-        egressPreset,
-        connectionIds: appConnectionIds,
-      });
+    mutationFn: async (input: CreateAgentInput) => {
+      const agent = await api.agents.create.mutate(input);
       queryClient.setQueryData<{
         list: readonly AgentView[];
         shared: readonly AgentView[];
@@ -76,43 +48,7 @@ export function useCreateAgent() {
       );
       for (const queryKey of invalidatesAgentsAndBudget.invalidates)
         void queryClient.invalidateQueries({ queryKey });
-
-      let runImport: (() => Promise<unknown>) | undefined;
-      let importLabel = "";
-      if (rawBundle != null) {
-        importLabel = rawBundle.name;
-        runImport = () =>
-          importRawBundle({
-            agentId: agent.id,
-            bundle: rawBundle,
-          });
-      } else if (importEntries && importEntries.length > 0) {
-        const count = importEntries.length;
-        importLabel = `${count} file${count === 1 ? "" : "s"}`;
-        runImport = () =>
-          importBundle({
-            agentId: agent.id,
-            entries: importEntries,
-          });
-      } else {
-        seedEmptySessionList(agent.id, useStore.getState().sessionFilter);
-      }
-
-      if (runImport) {
-        try {
-          await trackImport(agent.id, runImport);
-          emitToast({
-            kind: "success",
-            message: `Imported ${importLabel} into ${input.name}`,
-          });
-        } catch (err) {
-          emitToast({
-            kind: "error",
-            message: `Agent created, but import failed: ${getErrorMessage(err)}`,
-          });
-        }
-      }
-
+      seedEmptySessionList(agent.id, useStore.getState().sessionFilter);
       return agent;
     },
     // UNIT_BOUNDARY_DESCRIPTION: no `invalidates` meta: the global onSuccess would hold the result until the agent list refetched, so the new agent is seeded into the list and the refetches run without being awaited.
