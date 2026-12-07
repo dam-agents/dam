@@ -119,17 +119,4 @@ describe("service error descriptions", () => {
       exitCode: EXIT_RUNTIME_FAILURE,
     });
   });
-
-  // TEST_SCENARIO: a moved install's reason already says which login to run, so the sentence a command prints names the new address once and adds no second hint.
-  it("prints a moved server's sentence with its own login, and no second hint", () => {
-    const reason =
-      "https://old.test moved to https://new.test/; run `dam auth login https://new.test`";
-
-    expect(
-      serviceErrorDescription({ kind: "auth-required", reason }, HOST),
-    ).toEqual({
-      stderr: `error: not authenticated: ${reason}\n`,
-      exitCode: EXIT_RUNTIME_FAILURE,
-    });
-  });
 });

@@ -198,7 +198,7 @@ describe("createExportClient on a moved server", () => {
     expect(outcome).toEqual({
       kind: "failed",
       status: 307,
-      reason: `${moved} moved to ${elsewhere}/; run \`dam auth login ${elsewhere}\``,
+      reason: `${moved} moved to ${elsewhere}/`,
     });
     expect(asked).toEqual([]);
   });

@@ -25,6 +25,22 @@ export class AuthRequiredAtTransportError extends Error {
   }
 }
 
+export class HostMovedAtTransportError extends Error {
+  readonly kind = "moved-server" as const;
+  constructor(reason: string) {
+    super(reason);
+    this.name = "HostMovedAtTransportError";
+  }
+}
+
+export class RedirectRefusedAtTransportError extends Error {
+  readonly kind = "redirect-refused" as const;
+  constructor(public readonly status: number) {
+    super(`redirect refused (HTTP ${String(status)})`);
+    this.name = "RedirectRefusedAtTransportError";
+  }
+}
+
 export class TermsStaleAtTransportError extends Error {
   readonly kind = "terms-stale" as const;
   constructor(public readonly host: string) {
@@ -102,7 +118,9 @@ function wrapFetchWithServerGates(
     const response = await inner(input, { ...init, redirect: "manual" });
     if (response.status >= 300 && response.status < 400) {
       const moved = movedServerReason(host, response.headers.get("location"));
-      if (moved !== null) throw new AuthRequiredAtTransportError(moved);
+      throw moved === null
+        ? new RedirectRefusedAtTransportError(response.status)
+        : new HostMovedAtTransportError(moved);
     }
     if (response.status === 502) {
       const body = (await response

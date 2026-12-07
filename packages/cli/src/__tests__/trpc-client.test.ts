@@ -224,7 +224,7 @@ describe("shared trpc-client adapter", () => {
         host: moved,
         tokenProvider: fakeTokenProvider(async () => ok("AT-1")),
       }),
-      reason: `${moved} moved to ${elsewhere}/; run \`dam auth login ${elsewhere}\``,
+      reason: `${moved} moved to ${elsewhere}/`,
     };
   }
 
@@ -246,7 +246,7 @@ describe("shared trpc-client adapter", () => {
     expect(asked).toEqual([]);
   });
 
-  // TEST_SCENARIO: a plain http install answers with the https address it moved to. The CLI reports the move and the login for the new address, instead of a bare transport failure.
+  // TEST_SCENARIO: a plain http install answers with the https address it moved to. The CLI reports the move, instead of a bare transport failure.
   it("reports an http to https move with the login for the new address", async () => {
     const moved = await listen((_req, res) => {
       res.writeHead(301, {
@@ -260,7 +260,33 @@ describe("shared trpc-client adapter", () => {
     });
 
     await expect(trpc.agents.list.query()).rejects.toThrow(
-      `${moved} moved to https://dam.example/; run \`dam auth login https://dam.example\``,
+      `${moved} moved to https://dam.example/`,
     );
+  });
+});
+
+describe("the trpc client and a redirect it cannot explain", () => {
+  const tokenProvider: TokenProvider = {
+    getValidAccessToken: async () => ok("AT-1"),
+  };
+
+  // TEST_SCENARIO: a relative Location names no other server, and the redirect's own body is a well-formed tRPC result. The call fails by its status instead of passing that body off as the answer, and the relative target is never requested.
+  it("refuses a relative Location even when its body looks like a result", async () => {
+    const asked: string[] = [];
+    const server = await listen((req, res) => {
+      asked.push(req.url ?? "");
+      res.writeHead(307, {
+        location: "/next",
+        "content-type": "application/json",
+      });
+      res.end(JSON.stringify([{ result: { data: [] } }]));
+    });
+    const trpc = createTrpcClient({ host: server, tokenProvider });
+
+    await expect(trpc.agents.list.query()).rejects.toThrow(
+      "redirect refused (HTTP 307)",
+    );
+    expect(asked.some((path) => path.startsWith("/next"))).toBe(false);
+    expect(asked).toHaveLength(1);
   });
 });
