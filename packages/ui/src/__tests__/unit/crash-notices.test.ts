@@ -241,10 +241,10 @@ describe("nextCrashNotices", () => {
       ],
     );
     expect(notices[1]).toEqual([
-      "Scout can't start: the server running your agents has no room left in its image cache. Tell an admin — it starts on its own once room frees up.",
+      "Scout can't start: the server running your agents has no room left in its image cache. Tell an admin — it retries only while the agent is still requested to run.",
     ]);
     expect(notices[2]).toEqual([
-      "Scout can't start: every port the server running your agents offers its machines is taken. It retries when a port becomes free. Deleting a machine that holds a port releases it.",
+      "Scout can't start: every port the server running your agents offers its machines is taken. It retries only while the agent is still requested to run. Deleting a machine that holds a port releases it.",
     ]);
   });
 

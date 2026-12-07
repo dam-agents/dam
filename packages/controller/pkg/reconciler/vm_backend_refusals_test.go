@@ -339,7 +339,7 @@ func stoppedPeers(node *fakeNode) []string {
 	return stopped
 }
 
-// TEST_SCENARIO: a full node cache and an exhausted port range are the node's shortages, not the owner's memory: the cache's room is freed by an eviction of the trees no machine runs, and a port by deleting the machine that holds it. A refusal for either is settled by the worker after the put that launched it, so the controller answers it as it answers any such refusal — no reclaim, no hibernation, no halt: the runner's reason and message reach the owner on the conditions, a machine that is still running keeps its tree and port, and the refusal is retried at the readiness poll. The memory refusal is the control: in the same fixture the peer's machine is stopped and its gateway scaled to zero.
+// TEST_SCENARIO: a full node cache and an exhausted port range are the node's shortages, not the owner's memory: the cache's room is freed by an eviction of the trees no machine runs, and a port by deleting the machine that holds it. A refusal for either is settled by the worker after the put that launched it, so the controller answers it as it answers any such refusal — no reclaim, no hibernation, no halt: the runner's reason and message reach the owner on the conditions, a machine that is still running keeps its tree and port, and the refusal is retried at the health poll, a minute on. The memory refusal is the control: in the same fixture the peer's machine is stopped and its gateway scaled to zero.
 func TestACacheOrPortShortageIsNotTheOwnersMemory(t *testing.T) {
 	ctx := context.Background()
 	t.Run("memory", func(t *testing.T) {
@@ -375,6 +375,7 @@ func TestACacheOrPortShortageIsNotTheOwnersMemory(t *testing.T) {
 				require.NoError(t, r.Reconcile(ctx, agent))
 
 				assert.Empty(t, stoppedPeers(node), "%s: an idle agent was stopped for a shortage its stopping does not free", tc.reason)
+				assert.Empty(t, stoppedMachines(node), "%s: a put asked a runner to stop a machine of this owner", tc.reason)
 				for _, peer := range []string{"idle-peer", "other-peer"} {
 					assert.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName(peer)),
 						"%s: the gateway of an idle agent stays up", tc.reason)

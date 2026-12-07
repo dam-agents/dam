@@ -61,7 +61,7 @@ pub fn cache_full(detail: impl std::fmt::Display) -> anyhow::Error {
     .into()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the runner's port range is used up by the owner's other machines. A stopped machine keeps the port its record names, so only a delete frees one: this carries a reason of its own rather than the memory one the controller reclaims for.
+// UNIT_BOUNDARY_DESCRIPTION: every port in this runner's range is allocated; stopping a machine keeps its port, deleting its record releases it. This carries a reason of its own rather than the memory one the controller reclaims for, since sleeping a machine releases no port.
 pub fn out_of_ports(detail: impl std::fmt::Display) -> anyhow::Error {
     Refusal {
         reason: REASON_OUT_OF_PORTS,
