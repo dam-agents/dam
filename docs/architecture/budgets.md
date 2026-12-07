@@ -70,7 +70,7 @@ The Agent then names what it waits for, and a wake waits rather than fails.
 A machine already running is never re-checked.
 A pool that falls is met by admission and reclaim, never by eviction.
 Creates are refused only for storage; a create the memory pool cannot start lands parked.
-A full node cache or taken port parks the start; nothing is hibernated for it.
+A cache or port refusal parks and hibernates nothing; the runner's sentence is published.
 
 ### Reclaiming room
 

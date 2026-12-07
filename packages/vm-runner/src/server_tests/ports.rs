@@ -23,12 +23,11 @@ async fn ports_are_unique_and_a_delete_waits_for_work_in_flight() {
     assert_eq!(h.settle("agent-a").await.state, STATE_ABSENT);
 
     *locked(&h.fake.start_delay) = Duration::from_millis(300);
-    let answered = h.server.put("agent-c", spec(true)).unwrap();
+    let retried = h.server.put("agent-c", spec(true)).unwrap();
     assert_eq!(
-        answered.reason, REASON_OUT_OF_PORTS,
-        "the refusal the attempt above settled was not answered before a new attempt started: {answered:?}"
+        retried.state, STATE_CREATING,
+        "the port went free but the put started no attempt: {retried:?}"
     );
-    h.server.put("agent-c", spec(true)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !h.fake.calls().iter().any(|c| c == "start agent-c") {
         assert!(

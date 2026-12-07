@@ -12,9 +12,8 @@ use tokio_util::task::TaskTracker;
 use crate::api::{
     CpuUsage, MachineSpec, MachineStatus, MachineUsage, MemoryUsage, RunnerImageCache,
     RunnerPressure, RunnerUsage, SeedResult, State, StorageUsage, REASON_AWAITING_ALLOCATION,
-    REASON_BOOT_FAILED, REASON_CACHE_FULL, REASON_COPYING_DISK, REASON_HOME_FULL,
-    REASON_OOM_KILLED, REASON_OUT_OF_CAPACITY, REASON_OUT_OF_PORTS, REASON_SECCOMP_KILLED,
-    REASON_STORAGE_FULL, STATE_RUNNING,
+    REASON_BOOT_FAILED, REASON_COPYING_DISK, REASON_HOME_FULL, REASON_OOM_KILLED,
+    REASON_OUT_OF_CAPACITY, REASON_SECCOMP_KILLED, REASON_STORAGE_FULL, STATE_RUNNING,
 };
 use crate::cache::{self, pinned_digest};
 use crate::capability::Verified;
@@ -95,8 +94,6 @@ pub struct Config {
 struct Failed {
     message: String,
     reason: &'static str,
-    // UNIT_BOUNDARY_DESCRIPTION: whether a put has already answered this refusal as it stands: one a put decided itself has, and one an action settled after its put answered has not. Such a refusal is answered by the next put rather than hidden behind a new attempt, and only once, so the retry that follows is a real one.
-    reported: bool,
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a boot the runner waits on until its guest first answers: when it was asked, by which action, the seed its spec expected the home to come from, and the stuck-boot note once the prober writes one. The prober refreshes the note once per SLOW_BOOT_AFTER and not on every probe, because each new message is a new status version and a status write on the Agent.
@@ -1099,7 +1096,7 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: takes the controller's desired spec for one machine and answers with its status. The spec replaces any spec not yet acted on. When the machine needs work and no worker is converging it, one is started and the answer reports its first action as the state. A spec that would boot a machine the runner's memory cannot hold is refused here and not stored, so nothing is created for it. While a seed is being uploaded the spec is stored and no worker is started, because a guest booted then would read half a seed; the controller's next ensure after the upload starts it. A refusal an action settled after the previous answer — a create or a reshape fetches and unpacks outside this call — is what this answer reports, once, rather than a new attempt started behind it that would answer the state of an attempt in flight.
+    // UNIT_BOUNDARY_DESCRIPTION: takes the controller's desired spec for one machine and answers with its status. The spec replaces any spec not yet acted on. When the machine needs work and no worker is converging it, one is started and the answer reports its first action as the state. A spec that would boot a machine the runner's memory cannot hold is refused here and not stored, so nothing is created for it. While a seed is being uploaded the spec is stored and no worker is started, because a guest booted then would read half a seed; the controller's next ensure after the upload starts it.
     pub fn put(
         self: &Arc<Self>,
         id: &str,
@@ -1172,19 +1169,6 @@ impl Server {
             if entry.converging || entry.seeding {
                 return Ok(status);
             }
-            // UNIT_BOUNDARY_DESCRIPTION: a refusal an action settled after the last put answered is what this put answers, rather than a new attempt started behind it: a create or a reshape fetches and unpacks outside this call, so its refusal lands after the answer that launched it, and a retry begun now would answer the state of an attempt in flight and hide the refusal from a controller that parks a start only while the machine reads stopped or absent. It is answered once, so the retry after it — the controller's parked tick — starts the machine again.
-            if let Some(failure) = entry.failure.as_mut() {
-                if boots
-                    && !failure.reported
-                    && matches!(
-                        failure.reason,
-                        REASON_STORAGE_FULL | REASON_CACHE_FULL | REASON_OUT_OF_PORTS
-                    )
-                {
-                    failure.reported = true;
-                    return Ok(status);
-                }
-            }
             let Some(action) = action else {
                 if entry.failure.take().is_some() {
                     self.bump(entry);
@@ -1225,7 +1209,6 @@ impl Server {
         entry.failure = Some(Failed {
             message: message.clone(),
             reason,
-            reported: true,
         });
         self.bump(entry);
         status.version = entry.version;
@@ -1628,11 +1611,7 @@ impl Server {
                 message = with_console(&message, &tail);
             }
             self.metrics.failed(action, reason);
-            Some(Failed {
-                message,
-                reason,
-                reported: false,
-            })
+            Some(Failed { message, reason })
         });
         {
             let mut machines = locked(&self.machines);

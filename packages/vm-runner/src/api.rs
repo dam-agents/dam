@@ -269,7 +269,7 @@ impl std::fmt::Display for State {
 pub const REASON_NOT_READY: &str = "MachineNotReady";
 // UNIT_BOUNDARY_DESCRIPTION: the owner's runner memory has no room for the machine: the one refusal the controller frees room for, by hibernating that owner's idle agents. Every other shortage of the runner's has a reason of its own, so nothing is put to sleep for a disk or a port.
 pub const REASON_OUT_OF_CAPACITY: &str = "MachineOutOfCapacity";
-// UNIT_BOUNDARY_DESCRIPTION: the node's image cache has no room for the image, by its ceiling or by the disk it keeps free: the node's shortage rather than the owner's, so its room is freed by an eviction of trees no running machine holds, no machine is hibernated for it, and a running machine is left on the tree it has.
+// UNIT_BOUNDARY_DESCRIPTION: the node's image cache has no room for the image, by its ceiling or by the disk it keeps free: the node's shortage rather than the owner's, so the controller does not hibernate an agent for it — an eviction frees the trees no running machine holds — and a running machine is left on the tree it has.
 pub const REASON_CACHE_FULL: &str = "MachineImageCacheFull";
 // UNIT_BOUNDARY_DESCRIPTION: every port of the runner's range is held by the owner's other machines: a stopped machine keeps the port its record names, so only deleting a machine frees one. It is neither the owner's memory nor a failure of the machine's.
 pub const REASON_OUT_OF_PORTS: &str = "MachineOutOfPorts";

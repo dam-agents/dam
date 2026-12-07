@@ -52,7 +52,7 @@ pub fn unusable(detail: impl std::fmt::Display) -> anyhow::Error {
     .into()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the node image cache has no room for the image. It is not the owner's memory, so it is refused under a reason of its own: a machine hibernated for it would free nothing, and one already running is left on the tree it holds.
+// UNIT_BOUNDARY_DESCRIPTION: the node image cache has no room for the image. It is not the owner's memory, so it is refused under a reason of its own: the controller does not hibernate an agent for cache space — an eviction frees the trees no machine runs — and a machine already running is left on the tree it holds.
 pub fn cache_full(detail: impl std::fmt::Display) -> anyhow::Error {
     Refusal {
         reason: REASON_CACHE_FULL,
@@ -61,7 +61,7 @@ pub fn cache_full(detail: impl std::fmt::Display) -> anyhow::Error {
     .into()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the runner's port range is used up by the owner's other machines. Sleeping a guest frees no port, so this carries a reason of its own rather than the memory one the controller reclaims for.
+// UNIT_BOUNDARY_DESCRIPTION: the runner's port range is used up by the owner's other machines. A stopped machine keeps the port its record names, so only a delete frees one: this carries a reason of its own rather than the memory one the controller reclaims for.
 pub fn out_of_ports(detail: impl std::fmt::Display) -> anyhow::Error {
     Refusal {
         reason: REASON_OUT_OF_PORTS,
@@ -772,7 +772,7 @@ mod tests {
         assert!(rootfs.join("kept").exists());
     }
 
-    // TEST_SCENARIO: the reason is what the controller matches on to decide what the person is told — an image to fix, a runner that is full, or a boot to retry. A typed failure keeps its own reason, even under added context, and anything untyped is a boot to retry. The typed failures' own wording reaches the Agent's status, so it is pinned too. A disk that filled is a capacity problem, however the pipe reported it. The three shortages are three reasons: the controller hibernates an idle agent only for the owner's memory, and a guest put to sleep frees neither the node's cache disk nor a port.
+    // TEST_SCENARIO: the reason is what the controller matches on to decide what the person is told — an image to fix, a runner that is full, or a boot to retry. A typed failure keeps its own reason, even under added context, and anything untyped is a boot to retry. The typed failures' own wording reaches the Agent's status, so it is pinned too. A disk that filled is a capacity problem, however the pipe reported it. The three shortages are three reasons: the controller hibernates an idle agent for the owner's memory alone, and never for cache space, while a port is freed only by deleting a machine.
     #[test]
     fn failures_are_reported_under_the_reason_the_controller_matches() {
         assert_eq!(IMAGE_UNUSABLE, "the image cannot be run");

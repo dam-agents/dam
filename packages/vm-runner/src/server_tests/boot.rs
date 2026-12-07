@@ -425,43 +425,6 @@ impl Images for NoRoomFor {
     }
 }
 
-// TEST_SCENARIO: a create fetches and unpacks outside the put that launched it, so its refusal settles after that put has answered. The next put answers the refusal as it stands, without starting another attempt behind it: a retry begun there answers "creating", and the controller parks a start refused for room only while the machine reads stopped or absent, so the refusal would never reach it. The put after that one starts the machine again, which is the retry a parked Agent makes.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_settled_refusal_is_answered_once_before_the_next_attempt() {
-    let h = Harness::with("settled-refusal", |c| {
-        let dir = c
-            .state_dir
-            .parent()
-            .expect("the harness directory")
-            .to_path_buf();
-        let cache = node_cache_in(&dir, c.image_budget);
-        c.images = Some(Arc::new(NoRoomFor {
-            cache,
-            reference: "quay.io/x/vm:1",
-        }));
-    });
-    let launched = h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(launched.state, STATE_CREATING, "{launched:?}");
-    let settled = h.settle("m1").await;
-    assert_eq!(settled.state, STATE_ABSENT, "{settled:?}");
-    assert_eq!(settled.reason, REASON_CACHE_FULL, "{settled:?}");
-
-    let answered = h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(answered.state, STATE_ABSENT, "{answered:?}");
-    assert_eq!(answered.reason, REASON_CACHE_FULL, "{answered:?}");
-    assert!(
-        h.fake.calls().is_empty(),
-        "a machine was made for a refusal already settled: {:?}",
-        h.fake.calls()
-    );
-
-    let retried = h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(
-        retried.state, STATE_CREATING,
-        "the put after the refusal answered once started no attempt: {retried:?}"
-    );
-}
-
 // TEST_SCENARIO: a delete that arrives while a boot is running waits for it, then removes the machine; the spec stored behind the boot is dropped rather than carried out on a machine that is gone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_delete_waits_for_the_action_in_flight_and_drops_the_spec_behind_it() {

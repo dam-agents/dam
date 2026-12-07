@@ -138,7 +138,7 @@ const (
 const (
 	ReasonNotReady      = "MachineNotReady"
 	ReasonOutOfCapacity = "MachineOutOfCapacity"
-	// UNIT_BOUNDARY_DESCRIPTION: the node's image cache has no room for the machine's image: the node's shortage rather than the owner's memory, so nothing is hibernated for it, and a machine that is running is left on the tree it holds. The cache's room is freed by an eviction of the trees no running machine holds.
+	// UNIT_BOUNDARY_DESCRIPTION: the node's image cache has no room for the machine's image: the node's shortage rather than the owner's memory, so the controller does not hibernate an agent for it, and a machine that is running is left on the tree it holds. An eviction frees the cache's room, from the trees no running machine holds.
 	ReasonImageCacheFull = "MachineImageCacheFull"
 	// UNIT_BOUNDARY_DESCRIPTION: every port the runner offers is held by the owner's other machines: a stopped machine keeps the port its record names, so only deleting a machine frees one. That frees none of the owner's memory, so no agent is hibernated for it.
 	ReasonOutOfPorts = "MachineOutOfPorts"
