@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { agentCreateInputSchema, PROVIDER_TEMPLATE_IDS } from "api-server-api";
-import { CONNECTION_ID_PREFIX } from "../../connection/index.js";
+import { CONNECTION_ID_PREFIX } from "../../connection/domain/connection-ref.js";
 import {
   defaultProviderLine,
   startsOnLines,
@@ -32,7 +32,7 @@ import {
 } from "./create-helpers.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import { runCreateFromKit } from "./create-from-kit.js";
-import { KIT_REF_HELP, type KitService } from "../../kit/index.js";
+import { KIT_REF_HELP } from "../../kit/commands/show.js";
 import {
   addAvatarOptions,
   avatarFromFlagsOrExit,
@@ -68,7 +68,6 @@ interface CreateOpts extends AvatarOpts {
 export function buildCreateCommand(
   deps: TrpcCommandDeps & {
     createAgentService: (host: string) => AgentService;
-    createKitService: (host: string) => KitService;
   },
 ): Command {
   const collect = (val: string, prev: string[]) => [...prev, val];

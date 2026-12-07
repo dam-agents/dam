@@ -68,9 +68,6 @@ function setup(connections: ConnectionView[] = [provider]) {
       runtimeFleet: vi.fn(),
       kept: vi.fn(),
     }),
-    createKitService: () => {
-      throw new Error("no kit in a plain create");
-    },
   });
 
   const run = (args: string[], exitCode: number) =>

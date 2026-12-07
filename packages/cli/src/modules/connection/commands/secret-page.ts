@@ -5,8 +5,9 @@ import type {
 } from "api-server-api";
 import type { BrowserOpener } from "../../auth/index.js";
 import { EXIT_RUNTIME_FAILURE } from "../../shared/exit-codes.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -27,15 +28,17 @@ export interface SecretPageResult {
 }
 
 export async function enterSecretOnPage(args: {
-  svc: ConnectionService;
+  trpc: TrpcClient;
   host: string;
   browserOpener: BrowserOpener;
   input: ConnectionRequestSecretInput;
   noBrowser: boolean;
   timeoutSeconds: number;
 }): Promise<SecretPageResult> {
-  const { svc, host } = args;
-  const ticketRes = await svc.requestSecret(args.input);
+  const { trpc, host } = args;
+  const ticketRes = await trpcCall(() =>
+    trpc.connections.requestSecret.mutate(args.input),
+  );
   exitOnServiceError(ticketRes, host);
   const { requestId, url } = ticketRes.value;
 
@@ -55,7 +58,9 @@ export async function enterSecretOnPage(args: {
 
   const deadline = Date.now() + args.timeoutSeconds * 1000;
   while (true) {
-    const res = await svc.secretRequestStatus(requestId);
+    const res = await trpcCall(() =>
+      trpc.connections.secretRequestStatus.query({ requestId }),
+    );
     exitOnServiceError(res, host);
     const state = res.value;
     switch (state.status) {

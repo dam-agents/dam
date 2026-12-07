@@ -1,17 +1,15 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
 import { resolveSourceRef, sourceKind } from "../domain/source-ref.js";
-import type { SkillsService } from "../services/skills-service.js";
 
-export function buildSourceRemoveCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createSkillsService: (host: string) => SkillsService;
-}): Command {
+export function buildSourceRemoveCommand(deps: TrpcCommandDeps): Command {
   return new Command("remove")
     .description("Remove a skill source (installed skills remain)")
     .argument("<source>", "source id or git URL (from `dam skill source list`)")
@@ -40,8 +38,8 @@ export function buildSourceRemoveCommand(deps: {
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
 
-        const svc = deps.createSkillsService(host);
-        const sources = await svc.listSources();
+        const trpc = deps.buildTrpc(host);
+        const sources = await trpcCall(() => trpc.skills.sources.list.query());
         exitOnServiceError(sources, host);
         const source = resolveSourceRef(sources.value, ref);
         if (!source) {
@@ -77,7 +75,9 @@ export function buildSourceRemoveCommand(deps: {
           if (!proceed) exitCancelled({ json: opts.json });
         }
 
-        const result = await svc.removeSource(source.id);
+        const result = await trpcCall(async () => {
+          await trpc.skills.sources.delete.mutate({ id: source.id });
+        });
         exitOnServiceError(result, host);
 
         if (opts.json) {

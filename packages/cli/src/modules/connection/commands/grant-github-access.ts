@@ -2,7 +2,9 @@ import type { ConnectionView, GrantScope } from "api-server-api";
 
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import {
@@ -15,8 +17,8 @@ import {
   scopeOf,
 } from "../domain/github-scope.js";
 import { grantAsView } from "../domain/github-grant.js";
-import type { ConnectionService } from "../services/connection-service.js";
 import { readBackWarning } from "./connect-account.js";
+import { readAgentGrants } from "./resolve-agent-connections.js";
 
 const words = (raw: string | undefined): string[] =>
   (raw ?? "").split(/[\s,]+/).filter(Boolean);
@@ -37,7 +39,7 @@ function permissionsOf(
 /** UNIT_BOUNDARY_DESCRIPTION: shows or sets what one Agent reaches through a GitHub sign-in or App installation: the scope on that Agent's grant. The scope flags and their checks are the ones a connection's scope takes. An Agent that does not hold the account is given it with the scope in one step. Full access is named with --full-access, and for an Agent that does not hold the account yet it is given by a plain grant. The server lets only a signed-in owner set a scope. */
 export async function scopeGrantGithubAccess(deps: {
   createAgentService: (host: string) => AgentService;
-  svc: ConnectionService;
+  trpc: TrpcClient;
   host: string;
   connection: ConnectionView;
   kind: ScopeKind;
@@ -46,14 +48,14 @@ export async function scopeGrantGithubAccess(deps: {
   fullAccess: boolean;
   json: boolean;
 }): Promise<never> {
-  const { svc, host, connection, kind, flags, fullAccess, json } = deps;
+  const { trpc, host, connection, kind, flags, fullAccess, json } = deps;
   const agent = await resolveAgentOrExit(
     deps.createAgentService(host),
     deps.agentRef,
     host,
   );
   const stored = async (): Promise<GrantScope | null | undefined> => {
-    const grants = await svc.agentGrants(agent.id);
+    const grants = await readAgentGrants(trpc, agent.id);
     exitOnServiceError(grants, host);
     const grant = grants.value.find((g) => g.connectionId === connection.id);
     return grant === undefined ? undefined : (grant.scope ?? null);
@@ -79,7 +81,11 @@ export async function scopeGrantGithubAccess(deps: {
     if (fullAccess) {
       sent = null;
     } else if (kind === "github-user-token") {
-      const probe = await svc.probeGitHubUserToken(connection.id);
+      const probe = await trpcCall(() =>
+        trpc.connections.probeGitHubUserTokenForConnection.mutate({
+          connectionId: connection.id,
+        }),
+      );
       exitOnServiceError(probe, host);
       const resolved = resolveUserTokenScope(probe.value, current, flags);
       if (!resolved.ok || resolved.value.targetId === undefined) {
@@ -126,10 +132,12 @@ export async function scopeGrantGithubAccess(deps: {
         },
       };
     }
-    const res = await svc.setGrantScope({
-      agentId: agent.id,
-      connectionId: connection.id,
-      scope: sent,
+    const res = await trpcCall(async () => {
+      await trpc.connections.setGrantScope.mutate({
+        agentId: agent.id,
+        connectionId: connection.id,
+        scope: sent,
+      });
     });
     exitOnServiceError(res, host);
     const read = await stored();

@@ -68,12 +68,15 @@ export function classifyTrpcError(
   });
 }
 
-export async function trpcCall<T>(
+export async function trpcCall<T, const E = never>(
   fn: () => Promise<T>,
-): Promise<Result<T, TransportError | AuthRequiredError>> {
+  mapError?: (e: unknown, code: string | undefined) => E | undefined,
+): Promise<Result<T, TransportError | AuthRequiredError | E>> {
   try {
     return ok(await fn());
   } catch (e) {
+    const mapped = mapError?.(e, trpcErrorCode(e));
+    if (mapped !== undefined) return err(mapped);
     return classifyTrpcError(e);
   }
 }

@@ -1,25 +1,23 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import {
   resolveConnectionRef,
   unresolvedConnectionRef,
 } from "../domain/connection-ref.js";
 import { credentialCheckSummary } from "../domain/credential-check.js";
-import type { ConnectionService } from "../services/connection-service.js";
 
-export function buildTestCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildTestCommand(deps: TrpcCommandDeps): Command {
   return new Command("test")
     .description("Check a connection's stored credential again")
     .argument(
@@ -49,9 +47,9 @@ export function buildTestCommand(deps: {
     )
     .action(async (ref: string, opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createConnectionService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const listed = await svc.list();
+      const listed = await trpcCall(() => trpc.connections.list.query());
       exitOnServiceError(listed, host);
       const match = resolveConnectionRef(listed.value, ref);
       if (!match) {
@@ -59,7 +57,9 @@ export function buildTestCommand(deps: {
         process.exit(EXIT_INVALID_INPUT);
       }
 
-      const res = await svc.checkCredential(match.id);
+      const res = await trpcCall(() =>
+        trpc.connections.checkCredential.mutate({ id: match.id }),
+      );
       exitOnServiceError(res, host);
       const check = res.value;
       if (!check) {

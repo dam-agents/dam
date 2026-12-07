@@ -1,6 +1,8 @@
 import type { ConnectionView, StarterKitView } from "api-server-api";
-import { resolveConnectionRef } from "../../connection/index.js";
+import { resolveConnectionRef } from "../../connection/domain/connection-ref.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { printServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
@@ -10,7 +12,6 @@ import {
   templateIndex,
   type TemplateIndex,
 } from "../domain/kit-plan.js";
-import type { KitService } from "../services/kit-service.js";
 
 export interface KitFlags {
   commit?: string;
@@ -81,15 +82,15 @@ export function checkKitFlagsOrExit(
  * nothing, or a GitHub sign-in no agent is granted, exits with an error.
  */
 export async function kitGrantsOrExit(
-  kits: KitService,
+  trpc: TrpcClient,
   kit: StarterKitView,
   refs: readonly string[],
   host: string,
   held: readonly string[] = [],
 ): Promise<KitGrants> {
   const [templatesRes, ownedRes] = await Promise.all([
-    kits.connectionTemplates(),
-    kits.connections(),
+    trpcCall(() => trpc.connections.listTemplates.query()),
+    trpcCall(() => trpc.connections.list.query()),
   ]);
   const templates = templateIndex(templatesRes.ok ? templatesRes.value : []);
   const owned = ownedRes.ok ? ownedRes.value : null;

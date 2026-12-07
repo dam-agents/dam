@@ -2,18 +2,19 @@ import { Command } from "commander";
 import { ChannelType } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import type { ChannelService } from "../services/channel-service.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 
-export function buildSlackDisconnectCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createChannelService: (host: string) => ChannelService;
-}): Command {
+export function buildSlackDisconnectCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("disconnect")
     .description(
       "Unbind a Slack channel from an Agent. Idempotent — a not-connected agent exits 0.",
@@ -64,8 +65,15 @@ export function buildSlackDisconnectCommand(deps: {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const svc = deps.createChannelService(host);
-        const res = await svc.disconnectSlack(agent.id, channelId);
+        const res = await trpcCall(
+          async () =>
+            (
+              await deps.buildTrpc(host).agents.disconnectSlack.mutate({
+                id: agent.id,
+                ...(channelId ? { slackChannelId: channelId } : {}),
+              })
+            ).channels,
+        );
         exitOnServiceError(res, host);
 
         if (opts.json) {

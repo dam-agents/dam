@@ -11,11 +11,11 @@ import { buildListCommand } from "../modules/connection/commands/list.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
 import { buildToolsCommand } from "../modules/connection/commands/tools.js";
 import type { AgentGrant } from "../modules/connection/domain/default-account.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
 import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
 import {
   app,
   captureOutput,
+  type ConnectionStubs,
   deps,
   ok,
   output,
@@ -96,17 +96,18 @@ const grant = (
 
 const service = (
   grants: readonly AgentGrant[],
-  over: Partial<ConnectionService> = {},
+  over: ConnectionStubs = {},
 ) => ({
   list: async () => ok([slackAccount, openMcp, app]),
   ...over,
-  agentGrants: vi.fn<ConnectionService["agentGrants"]>(async () => ok(grants)),
+  agentGrants: vi.fn<NonNullable<ConnectionStubs["agentGrants"]>>(async () =>
+    ok(grants),
+  ),
   setGrantToolAccess: vi.fn(async () => ok(undefined)),
   setToolMode: vi.fn(async () => ok(undefined)),
 });
 
-const scope = (svc: Partial<ConnectionService>) =>
-  buildScopeCommand(deps(svc, agents));
+const scope = (svc: ConnectionStubs) => buildScopeCommand(deps(svc, agents));
 
 describe("dam connection scope --agent", () => {
   /** TEST_SCENARIO: the owner lets one Agent ask before it writes to Slack and add reactions freely. Only that Agent's grant is sent, the read rule it had stays, and the Connection-wide mode is not touched. */
@@ -422,9 +423,7 @@ describe("dam connection tools --agent", () => {
 describe("dam connection grant of an MCP connection", () => {
   /** TEST_SCENARIO: a new grant starts with the access the server gives it, read only for a Slack Account, so the grant prints it right away instead of leaving the owner to guess. */
   it("prints what the agent starts with", async () => {
-    const svc = service([], {
-      grant: async () => ok(["conn-slack"]),
-    });
+    const svc = service([]);
     svc.agentGrants.mockResolvedValue(ok([grant("conn-slack", READ_ONLY)]));
     const out = await run(buildGrantCommand(deps(svc, agents)), [
       "standup",
@@ -441,7 +440,7 @@ describe("dam connection grant of an MCP connection", () => {
 
   /** TEST_SCENARIO: --json carries the starting access of each MCP connection granted in the call, keyed by connection id. */
   it("carries the starting access in --json", async () => {
-    const svc = service([], { grant: async () => ok(["conn-slack"]) });
+    const svc = service([]);
     svc.agentGrants.mockResolvedValue(ok([grant("conn-slack", READ_ONLY)]));
     const out = await run(buildGrantCommand(deps(svc, agents)), [
       "standup",

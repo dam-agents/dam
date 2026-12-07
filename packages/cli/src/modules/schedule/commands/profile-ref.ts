@@ -1,4 +1,5 @@
 import { EXIT_INVALID_INPUT } from "../../shared/exit-codes.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: a schedule names a profile by name or id on the
@@ -6,17 +7,15 @@ import { EXIT_INVALID_INPUT } from "../../shared/exit-codes.js";
  * is refused here, before anything is written.
  */
 export async function profileOrExit(
-  deps: {
-    findProfile: (
-      host: string,
-      ref: string,
-    ) => Promise<{ id: string; name: string } | null>;
-  },
+  deps: { buildTrpc: (host: string) => TrpcClient },
   host: string,
   ref: string | undefined,
 ): Promise<string | null> {
   if (ref === undefined) return null;
-  const profile = await deps.findProfile(host, ref);
+  const profile =
+    (await deps.buildTrpc(host).profiles.list.query()).find(
+      (p) => p.id === ref || p.name === ref,
+    ) ?? null;
   if (!profile) {
     process.stderr.write(`error: unknown profile: ${ref}\n`);
     process.exit(EXIT_INVALID_INPUT);
