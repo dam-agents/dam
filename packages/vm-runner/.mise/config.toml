@@ -25,6 +25,17 @@ run = "./.mise/prune-target"
 description = "Run this package's checks"
 depends = [":check:*"]
 
+# Sandbox fields ride on the declaration, not a file header, so the script sits
+# beside the other helpers it calls. Its fixture is temporary files only.
+[tasks."check:runtime-id"]
+description = "The runtime id names the disk template's recipe as well as the pins"
+run = "./.mise/check-runtime-id"
+sources = [".mise/runtime-id", ".mise/check-runtime-id", ".mise/make-storage-template", "smolvm.pin", "smolvm.patch", "libkrun.patch", "libkrunfw.patch"]
+outputs = []
+cache.enabled = true
+deny_net = true
+deny_write = true
+
 [tasks.fix]
 description = "Apply this package's fixes"
 depends = [":fix:*"]
