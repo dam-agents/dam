@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::api::MachineSpec;
@@ -36,7 +37,7 @@ pub const IMAGE_DIGEST_FILE: &str = "image-digest";
 // UNIT_BOUNDARY_DESCRIPTION: the VM runtime the machine's running VMM booted, written at each start. A runner release may bring another runtime than the one that started a machine still running, and a machine on another runtime is managed on the assumption that the two are compatible, with any failure ending in a reboot onto the runner's own (see Server::foreign).
 pub const RUNTIME_FILE: &str = "runtime";
 
-// UNIT_BOUNDARY_DESCRIPTION: where the loader records the signal that ended a VMM it reaped, one file per pid, so the runner that adopted a machine across a hand-off still learns how it died: after its own process exits, the machine's VMMs are the loader's children and only the loader can read their status.
+// UNIT_BOUNDARY_DESCRIPTION: where the loader records the signal that ended a VMM it reaped, one file per pid, so the runner that adopted a machine across a hand-off still learns how it died: after its own process exits, the machine's VMMs are the loader's children and only the loader can read their status. It shares the machine directory root and its name is a valid machine id, so the inventory tells it from a machine of the same name by what is inside it.
 pub const EXIT_RECORDS: &str = "vmm-exits";
 
 pub fn runtime(state_dir: &Path, id: &str) -> Option<String> {
@@ -81,6 +82,8 @@ pub fn require_machine_dir(state_dir: &Path, id: &str) -> anyhow::Result<PathBuf
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the machines this runner has state for, which is the answer to what it is running — not a list it keeps, because it is restarted and the machines are not. A state directory that does not exist yet is no machines rather than an error, since that is a runner that has not made one.
+// UNIT_BOUNDARY_DESCRIPTION: an entry it cannot read is skipped rather than failing the answer, and what that costs is the machine it misses: a shutdown leaves it running, startup does not republish its port so nothing reaches it, admission counts none of its memory, and usage does not list it. Failing instead would cost every machine on the runner, which is why only the allocator, whose answer decides which port a new machine gets, cannot take the gap and reads the directory itself.
+// UNIT_BOUNDARY_DESCRIPTION: the loader's records share this root under a name that is a valid machine id, so that name is a machine only when it holds what makes one: a directory with no share, no port and no spec is the loader's bookkeeping and is left out. A machine created under that name keeps its state there and is listed like any other.
 pub fn machine_ids(state_dir: &Path) -> std::io::Result<BTreeSet<String>> {
     let entries = match fs::read_dir(state_dir) {
         Ok(entries) => entries,
@@ -92,7 +95,21 @@ pub fn machine_ids(state_dir: &Path) -> std::io::Result<BTreeSet<String>> {
         .filter(|entry| entry.file_type().map(|k| k.is_dir()).unwrap_or(false))
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| is_machine_id(name))
+        .filter(|name| name != EXIT_RECORDS || holds_machine_state(state_dir, name))
         .collect())
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a directory holds a machine rather than the loader's records: the share a machine is set up around, the port it is published on, or the spec it was created from. A records directory has none of the three — what it writes is named by pid — and a machine has its share before anything else is written to it. Only a lookup the kernel answers with NotFound is an absence; a lookup that failed for any other reason says nothing about what is there, and is taken for state, because leaving a real machine out of the inventory costs its adoption and its memory.
+fn holds_machine_state(state_dir: &Path, id: &str) -> bool {
+    let Some(dir) = machine_dir(state_dir, id) else {
+        return false;
+    };
+    [crate::share::SHARE_DIR, PORT_FILE, SPEC_FILE]
+        .iter()
+        .any(|name| match fs::metadata(dir.join(name)) {
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+            Ok(_) => true,
+        })
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the spec a machine was created with, or nothing — unreadable, unparseable and untrustworthy are one answer here, because every caller does the same thing with them. The image is checked on the way out rather than only on the way in: this file is read back by a later process, and a reference that could name a path outside the cache is refused however it got there.
@@ -146,18 +163,55 @@ pub fn write_spec(state_dir: &Path, id: &str, spec: &MachineSpec) -> anyhow::Res
     Ok(())
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the port a machine is published on, or zero for one that has none. Zero rather than an error because every caller treats an unreadable port as a machine that has not been given one, and the allocator counts on that to leave it free.
+// UNIT_BOUNDARY_DESCRIPTION: the port a machine is published on, or zero when this cannot name it. Zero for a file that cannot be read as well, and what that costs is not recovered: a running machine can lose its port file after it was written, and then a status reports its port as zero, a reshape leaves the listener it already has alone, and a runner restart can publish none, since it reads the same file. The allocator is the one caller that must not take that answer and asks `assigned_port` instead.
 pub fn port(state_dir: &Path, id: &str) -> u16 {
-    let Some(dir) = machine_dir(state_dir, id) else {
-        return 0;
-    };
-    fs::read_to_string(dir.join(PORT_FILE))
-        .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .unwrap_or(0)
+    assigned_port(state_dir, id).unwrap_or(0)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: gives a machine a port from the runner's range and writes it down, or returns the one it already has. Which ports are taken is read from the other machines' files rather than from memory, for the same reason as everything else here: the runner is restarted and they are not, and one that allocated from an empty memory would publish two machines on one port.
+// UNIT_BOUNDARY_DESCRIPTION: the same answer with a machine that has no port kept apart from one whose port this cannot name: a port file that cannot be read, or that names no usable port, is an error, and the allocator must not take it for a free port, since that machine is published on one. A missing file is answered as no port at all, which allocation takes for a machine that has none — the state a create is in before it allocates, and the state of a machine that lost the file it was given.
+// UNIT_BOUNDARY_DESCRIPTION: a port is usable when it is not zero and the guest's port fits above it: the machine is published at its port plus the loopback offset, which a corrupt value can push past the last port there is.
+pub fn assigned_port(state_dir: &Path, id: &str) -> anyhow::Result<u16> {
+    let dir = require_machine_dir(state_dir, id)?;
+    let text = match fs::read_to_string(dir.join(PORT_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => {
+            let what = format!("reading machine {id}'s port");
+            return Err(anyhow::Error::new(e).context(what));
+        }
+    };
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|port: &u16| {
+            *port != 0 && port.checked_add(crate::forward::LOOPBACK_OFFSET).is_some()
+        })
+        .ok_or_else(|| anyhow::anyhow!("machine {id}'s port file names no usable port"))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the ports the machines in the state directory are published on, read for the allocator. It is strict where `machine_ids` is not: an entry it cannot read, or cannot tell is a directory, fails the whole answer, because every machine missing from it is a port the caller would hand out a second time. A machine whose port file is missing contributes zero, which allocation takes for unassigned.
+fn ports_in_use(state_dir: &Path) -> anyhow::Result<BTreeSet<u16>> {
+    let entries = match fs::read_dir(state_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(e) => return Err(e).with_context(|| "listing the machines' ports"),
+    };
+    let mut taken = BTreeSet::new();
+    for entry in entries {
+        let entry = entry.with_context(|| "listing the machines' ports")?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| is_machine_id(name)) else {
+            continue;
+        };
+        taken.insert(assigned_port(state_dir, name)?);
+    }
+    Ok(taken)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: gives a machine a port from the runner's range and writes it down, or returns the one it already has. Which ports are taken is read from the other machines' files rather than from memory, for the same reason as everything else here: the runner is restarted and they are not, and one that allocated from an empty memory would publish two machines on one port. That read fails rather than answering with the machines it happened to see — through `ports_in_use`, which is strict where `machine_ids` is not — because a machine left out of it is a port given out twice; the same goes for a machine whose port file cannot be read or names no usable port, which is a port it cannot rule out.
 // UNIT_BOUNDARY_DESCRIPTION: the caller must hold a lock across this, and this function cannot check that it does. Reading which ports are taken and writing the chosen one are two steps, so two allocations that interleave choose the same free port and both write it — two machines published on one port, and the second one unreachable. The server holds its ports lock around the whole call, and nothing else calls it.
 // UNIT_BOUNDARY_DESCRIPTION: the machine's directory has to exist already — `ensure` writes the share first, and that is what creates it. Creating it here instead would let a caller that never set the machine up leave a directory behind that `machine_ids` reads as a machine and the allocator counts, holding a port for something that does not exist.
 pub fn allocate_port(
@@ -165,15 +219,11 @@ pub fn allocate_port(
     id: &str,
     range: std::ops::RangeInclusive<u16>,
 ) -> anyhow::Result<u16> {
-    if let existing @ 1.. = port(state_dir, id) {
+    if let existing @ 1.. = assigned_port(state_dir, id)? {
         return Ok(existing);
     }
     let dir = require_machine_dir(state_dir, id)?;
-    let taken: BTreeSet<u16> = machine_ids(state_dir)
-        .unwrap_or_default()
-        .iter()
-        .map(|other| port(state_dir, other))
-        .collect();
+    let taken = ports_in_use(state_dir)?;
     let free = range
         .into_iter()
         .find(|candidate| !taken.contains(candidate))
@@ -428,6 +478,24 @@ mod tests {
             "and the allocation invented the machine's directory"
         );
         assert!(machine_ids(dir.path()).unwrap().is_empty());
+    }
+
+    // TEST_SCENARIO: a directory counts as a machine when its state is there, and a lookup that failed is not evidence that it is not: only NotFound says so. Read the other way, a share this cannot inspect would hide a machine from adoption, from admission and from every machine the runner stops, so it is answered as present.
+    #[test]
+    fn a_machine_whose_state_cannot_be_inspected_is_still_a_machine() {
+        let dir = TempDir::new("state");
+        let state = dir.path();
+        let exits = state.join(EXIT_RECORDS);
+        fs::create_dir_all(&exits).unwrap();
+        fs::write(exits.join("4242"), "1\n9").unwrap();
+        // TEST_SCENARIO: a lookup no metadata call can resolve: the share points at itself
+        std::os::unix::fs::symlink(crate::share::SHARE_DIR, exits.join(crate::share::SHARE_DIR))
+            .unwrap();
+
+        assert!(
+            machine_ids(state).unwrap().contains(EXIT_RECORDS),
+            "a machine whose state could not be inspected was left out of the inventory"
+        );
     }
 
     // TEST_SCENARIO: a runner reads its machines off the disk, so whatever else is in the state directory must not read as one. That includes the names it would itself refuse, which is what stops a stray directory becoming a machine nothing can address.

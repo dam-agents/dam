@@ -165,3 +165,51 @@ async fn a_restarted_runner_republishes_its_ports() {
     assert!(again.forwarder.is_published("m1"));
     again.close().await;
 }
+
+// TEST_SCENARIO: the allocator reads which ports are taken from the machines' files, so a port file it cannot trust is a port it cannot rule out. Zero parses and names no port at all; taken for a free one, it hands a published machine's port to a sibling, written down before anything binds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_file_naming_no_port_fails_allocation() {
+    assert_allocation_refused_over("port-zero", "0").await;
+}
+
+// TEST_SCENARIO: the same for a value too large to be one: a machine's guest port sits at its published port plus the loopback offset, and a value that pushes past the last port there is no more usable than zero, while reading it as taken would hide the port the machine really holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_with_no_room_for_the_loopback_offset_fails_allocation() {
+    assert_allocation_refused_over("port-overflow", "65000").await;
+}
+
+async fn assert_allocation_refused_over(harness: &str, unusable: &str) {
+    let h = Harness::new(harness);
+    h.server.put("agent-a", spec(true)).unwrap();
+    h.settle("agent-a").await;
+    assert!(h.server.forwarder.is_published("agent-a"));
+    fs::write(
+        h.dir
+            .join("machines")
+            .join("agent-a")
+            .join(crate::state::PORT_FILE),
+        unusable,
+    )
+    .unwrap();
+    let chosen = h
+        .dir
+        .join("machines")
+        .join("agent-b")
+        .join(crate::state::PORT_FILE);
+
+    h.server.put("agent-b", spec(true)).unwrap();
+    let refused = h.settle("agent-b").await;
+    assert_eq!(refused.reason, REASON_BOOT_FAILED, "{refused:?}");
+    assert!(
+        refused.message.contains("names no usable port"),
+        "the allocation failed for another reason: {refused:?}"
+    );
+    assert!(
+        !h.server.forwarder.is_published("agent-b"),
+        "a machine was published on a port the runner could not rule out"
+    );
+    assert!(
+        !chosen.exists(),
+        "the allocation wrote down a port it chose without reading every one taken"
+    );
+}
