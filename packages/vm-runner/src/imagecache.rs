@@ -32,6 +32,9 @@ pub struct ImageCache {
     // UNIT_BOUNDARY_DESCRIPTION: where a test stands in the window an eviction holds between its held check and the rename that takes the tree away, so it can prove a hold arriving there is not acknowledged for a tree that goes. Nothing installs one in production.
     #[cfg(test)]
     retiring: Mutex<Option<Box<dyn Fn() + Send>>>,
+    // UNIT_BOUNDARY_DESCRIPTION: where a test stands at the point a hold takes the memory lock, so it can prove the hold reached that lock before an eviction that renames a tree away resumes: a hold that checked a tree before the lock would be told about a tree that is still there.
+    #[cfg(test)]
+    at_hold: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 pub const ROOTFS_DIR: &str = "rootfs";
@@ -213,6 +216,8 @@ impl ImageCache {
             reclaiming: Arc::default(),
             #[cfg(test)]
             retiring: Mutex::new(None),
+            #[cfg(test)]
+            at_hold: Mutex::new(None),
         }
     }
 
@@ -789,38 +794,45 @@ impl ImageCache {
             public,
             "image unpacked into the cache"
         );
-        self.install(scratch, cached, &origin)?;
+        let installed = self.install(scratch, cached, &origin)?;
         let mut memory = locked(&self.memory);
         if boot.is_some() {
             memory.unflushed.push(cached.to_path_buf());
         }
-        memory.entries.insert(
-            cached.to_path_buf(),
-            Entry {
-                path: cached.to_path_buf(),
-                size,
-                modified: SystemTime::now(),
-            },
-        );
+        let weighed = Entry {
+            path: cached.to_path_buf(),
+            size,
+            modified: SystemTime::now(),
+        };
+        if installed {
+            memory.entries.insert(cached.to_path_buf(), weighed);
+        } else {
+            memory
+                .entries
+                .entry(cached.to_path_buf())
+                .or_insert(weighed);
+        }
         if public {
             memory.public.insert(digest.to_string(), Instant::now());
         }
         Ok(prepared.launch.clone())
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: renames a finished scratch tree into place. The one writer holds the entry's fetch gate, so what is already there is one of three things. Nothing: the rename is the whole of it. A complete tree of this host's platform, which a caller that had to prove its access fetched again: that tree stays, the fetched copy is dropped, and the caller's repository joins its origins. Anything else — a tree with no launch record, or one unpacked for another platform — is one no machine on this host can be booting, so it is moved aside whole and deleted, and the rename is tried again. A stale tree is never left in place to be served as the new one.
-    fn install(&self, scratch: Scratch, entry: &Path, origin: &Origin) -> anyhow::Result<()> {
+    // UNIT_BOUNDARY_DESCRIPTION: renames a finished scratch tree into place. The one writer holds the entry's fetch gate, so what is already there is one of three things. Nothing: the rename is the whole of it. A complete tree of this host's platform, which a caller that had to prove its access fetched again: that tree stays, the fetched copy is dropped, and the caller's repository joins its origins. Anything else — a tree with no launch record, or one unpacked for another platform — is one no machine on this host can be booting, so it is moved aside whole and deleted, and the rename is tried again. A stale tree is never left in place to be served as the new one. It says whether the tree under the entry is the fetched copy, which the caller weighs in, or the one that was already there, whose weight is the one to keep: a caller that proved its access elsewhere gets its repository joined to that tree, and the copy it unpacked is dropped.
+    fn install(&self, scratch: Scratch, entry: &Path, origin: &Origin) -> anyhow::Result<bool> {
         for _ in 0..2 {
             match fs::rename(scratch.path(), entry) {
                 Ok(()) => {
                     sync_dir(&self.config.dir).map_err(|e| written(e, "the cache directory"))?;
-                    return Ok(());
+                    return Ok(true);
                 }
                 Err(e) if matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENOTEMPTY)) => {}
                 Err(e) => return Err(written(e, "the new entry")),
             }
             match self.cached(entry)? {
-                Some((_, existing)) => return self.add_origins(entry, existing, origin),
+                Some((_, existing)) => {
+                    return self.add_origins(entry, existing, origin).map(|()| false)
+                }
                 None => {
                     tracing::warn!(entry = %entry.display(), "image cache: replacing a tree that is incomplete or of another platform");
                     let aside = self
@@ -899,6 +911,12 @@ impl ImageCache {
             "a hold names {} digests, more than the {HOLDS_PER_CALL} one call may",
             digests.len()
         );
+        #[cfg(test)]
+        {
+            if let Some(hook) = &*locked(&self.at_hold) {
+                hook();
+            }
+        }
         let mut memory = locked(&self.memory);
         let mut present = Vec::new();
         let mut gone = Vec::new();

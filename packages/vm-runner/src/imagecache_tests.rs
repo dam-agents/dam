@@ -290,7 +290,7 @@ fn a_hold_is_bounded_by_what_the_cache_holds() {
     assert!(cache.hold(&flood).is_err());
 }
 
-// TEST_SCENARIO: a hold is what tells eviction a tree is in use, so a hold recorded for a tree an eviction then renames away would keep neither: the tree goes and the caller is told its machine's image is safe. A retirement that goes through therefore acknowledges no hold taken while it ran. The hold is taken from inside the retirement, between its held check and its rename, and it reports whether the memory lock was taken when it arrived there: the retirement holds that lock across the window, so a hold that reached the window is blocked, and a hold that was not blocked was racing a retirement that had let the lock go. The retirement waits for the hold to reach the window before it renames, and a hold that never gets there fails the test.
+// TEST_SCENARIO: a hold is what tells eviction a tree is in use, so a hold recorded for a tree an eviction then renames away would keep neither: the tree goes and the caller is told its machine's image is safe. A retirement that goes through therefore acknowledges no hold taken while it ran. The hold is taken from inside the retirement, between its held check and its rename, and it reports from the point at which it takes the memory lock: the retirement holds that lock across the window, so the hold cannot have read any tree before it gets there, and a hold that found the lock free was racing a retirement that had let it go. The retirement waits for the hold to reach that point before it renames, and a hold that never gets there fails the test.
 #[test]
 fn a_retirement_never_goes_through_over_a_hold() {
     let f = Fixture::new("hold-retire", PUBLIC_CRANE);
@@ -305,31 +305,38 @@ fn a_retirement_never_goes_through_over_a_hold() {
 
     let (go, waiting) = std::sync::mpsc::channel::<()>();
     let (attempted, arrived) = std::sync::mpsc::channel::<()>();
+    let contended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (holding_cache, attempted, contended) =
+            (Arc::clone(&cache), attempted, Arc::clone(&contended));
+        let hook = Box::new(move || {
+            contended.store(holding_cache.memory.try_lock().is_err(), Ordering::Relaxed);
+            attempted.send(()).unwrap();
+        });
+        *locked(&cache.at_hold) = Some(hook);
+    }
     let holding = {
         let (cache, digest) = (cache.clone(), digest.clone());
         std::thread::spawn(move || {
             waiting.recv().unwrap();
-            let blocked = cache.memory.try_lock().is_err();
-            attempted.send(()).unwrap();
-            let held = cache.hold(&[digest].into()).is_ok();
-            (blocked, held)
+            cache.hold(&[digest].into()).is_ok()
         })
     };
     *locked(&cache.retiring) = Some(Box::new(move || {
         go.send(()).unwrap();
         arrived
             .recv_timeout(Duration::from_secs(30))
-            .expect("the hold never reached the window the retirement holds open");
+            .expect("the hold never reached the lock the retirement holds open");
     }));
 
     let retired = {
         locked(&cache.memory).holds.clear();
         cache.remove(&victim)
     };
-    let (blocked, acknowledged) = holding.join().unwrap();
+    let acknowledged = holding.join().unwrap();
     assert!(
-        blocked,
-        "the retirement held no lock where a hold arrives, so the two did not contend"
+        contended.load(Ordering::Relaxed),
+        "the hold took its lock with no retirement holding it, so the two did not contend"
     );
     assert!(
         !(retired && acknowledged),
@@ -866,6 +873,34 @@ fn a_tree_that_lost_its_rootfs_is_weighed_by_what_is_left_of_it() {
             .map(|weighed| weighed.size),
         Some(crate::cache::dir_size(&entry)),
         "the repaired tree was published at the old tree's weight"
+    );
+}
+
+// TEST_SCENARIO: a caller that proves its access through another repository joins that repository to the entry's origins, and the tree that stays is the one already there: the copy this fetch unpacked is dropped, so what the cache charges the entry is the retained tree's weight, not the weight of a copy nothing boots. A repository that answers a digest with a smaller tree than the one it claims must not weigh in a tree it never installed.
+#[test]
+fn an_origin_merge_keeps_the_retained_trees_weight() {
+    let f = Fixture::new("origin-weighed", ORIGIN_CRANE);
+    let cache = f.cache(|c| c.budget = 64 << 20);
+    let digest = resolved(cache.resolve(IMAGE, &[CREDENTIAL.to_string()])).digest;
+    let entry = cache.digest_entry(&digest);
+    weigh(&cache, &digest, 7 << 20);
+
+    let proven = cache.resolve(&format!("mirror.io/x/vm@{digest}"), &[OTHER.to_string()]);
+    assert!(proven.fetched.is_some_and(|fetched| fetched.ok));
+    assert!(
+        read_origin(&entry)
+            .unwrap()
+            .repositories
+            .contains("mirror.io/x/vm"),
+        "the merged tree kept no record of the repository that proved its access"
+    );
+    assert_eq!(
+        locked(&cache.memory)
+            .entries
+            .get(&entry)
+            .map(|weighed| weighed.size),
+        Some(7 << 20),
+        "a merged entry was charged for the copy the fetch dropped"
     );
 }
 
