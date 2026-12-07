@@ -818,7 +818,7 @@ impl ImageCache {
         Ok(prepared.launch.clone())
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: renames a finished scratch tree into place. The one writer holds the entry's fetch gate, so what is already there is one of four things. Nothing: the rename is the whole of it. A complete tree of this host's platform, which a caller that had to prove its access fetched again: that tree stays, the fetched copy is dropped, and the caller's repository joins its origins. A tree this cache published, its origin beside it, whose `rootfs` is still there and whose launch record is gone: that record is written back in place and the fetched copy dropped, since the tree is that digest's own and a machine may be booting it, and replacing it would change the inode platform-init names the image by and free files under the machine. Anything else — a tree with no launch record the cache never published, or one unpacked for another platform — is one no machine on this host can be booting, so it is moved aside whole and deleted, and the rename is tried again. A stale tree is never left in place to be served as the new one. It says whether the tree under the entry is the fetched copy, which the caller weighs in, or the one that was already there, whose weight is the one to keep: a caller that proved its access elsewhere gets its repository joined to that tree, and the copy it unpacked is dropped.
+    // UNIT_BOUNDARY_DESCRIPTION: renames a finished scratch tree into place. The one writer holds the entry's fetch gate, so what is already there is one of three things. Nothing: the rename is the whole of it. A complete tree of this host's platform, which a caller that had to prove its access fetched again: that tree stays, the fetched copy is dropped, and the caller's repository joins its origins. Anything else — a tree with no launch record, or one unpacked for another platform — is one no machine on this host can be booting, so it is moved aside whole and deleted, and the rename is tried again. A stale tree is never left in place to be served as the new one. It says whether the tree under the entry is the fetched copy, which the caller weighs in, or the one that was already there, whose weight is the one to keep: a caller that proved its access elsewhere gets its repository joined to that tree, and the copy it unpacked is dropped.
     fn install(&self, scratch: Scratch, entry: &Path, origin: &Origin) -> anyhow::Result<bool> {
         for _ in 0..2 {
             match fs::rename(scratch.path(), entry) {
@@ -834,10 +834,6 @@ impl ImageCache {
                     return self.add_origins(entry, existing, origin).map(|()| false)
                 }
                 None => {
-                    if self.restore_launch(&scratch, entry)? {
-                        tracing::info!(entry = %entry.display(), "image cache: a tree that kept its rootfs was given back the launch record it lost");
-                        return Ok(false);
-                    }
                     tracing::warn!(entry = %entry.display(), "image cache: replacing a tree that is incomplete or of another platform");
                     let aside = self
                         .discard(entry)
@@ -851,42 +847,6 @@ impl ImageCache {
             "{} could not be put in place: the directory kept one there",
             entry.display()
         ))
-    }
-
-    // UNIT_BOUNDARY_DESCRIPTION: gives back the launch record of an entry this cache published and whose `rootfs` survives — the one thing a repair of it is for. The origin beside the tree is what says the cache unpacked it, so the tree is the digest's own and its files are the ones a machine boots: replacing it would change the inode platform-init names the image by and free files under a running machine. Nothing is restored for a tree without that origin, for one of another platform or of a boot this host no longer runs, or for one whose `rootfs` is gone: those are the trees no machine on this host boots, and they are replaced, on everything it shares with `cached`.
-    fn restore_launch(&self, scratch: &Scratch, entry: &Path) -> anyhow::Result<bool> {
-        if !entry.join(ROOTFS_DIR).is_dir() || !entry.join(ORIGIN_FILE).is_file() {
-            return Ok(false);
-        }
-        let unparsable = |e: &anyhow::Error| e.downcast_ref::<serde_json::Error>().is_some();
-        let origin = match read_origin(entry) {
-            Ok(origin) => origin,
-            Err(e) if unparsable(&e) => return Ok(false),
-            Err(e) => return Err(e),
-        };
-        if !origin.platform.is_empty() && origin.platform != host_platform() {
-            return Ok(false);
-        }
-        if origin.unflushed.is_some() && origin.unflushed != boot_id() {
-            return Ok(false);
-        }
-        match read_launch(entry) {
-            Ok(None) => {}
-            Ok(Some(_)) => return Ok(false),
-            Err(e) if unparsable(&e) => {}
-            Err(e) => return Err(e),
-        }
-        let next = entry.join(format!("{LAUNCH_FILE}.new"));
-        files::write(
-            &next,
-            &fs::read(scratch.path().join(LAUNCH_FILE))
-                .map_err(|e| written(e, "the launch record"))?,
-            0o644,
-        )
-        .map_err(|e| written(e, "the launch record"))?;
-        fs::rename(&next, entry.join(LAUNCH_FILE)).map_err(|e| written(e, "the launch record"))?;
-        sync_dir(entry).map_err(|e| written(e, "the launch record"))?;
-        Ok(true)
     }
 
     fn add_origins(&self, entry: &Path, existing: Origin, fetched: &Origin) -> anyhow::Result<()> {
