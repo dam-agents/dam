@@ -388,6 +388,72 @@ func TestCollectingTheUsageSecretForgetsWhatItHeld(t *testing.T) {
 	assert.False(t, remembered)
 }
 
+// TEST_SCENARIO: a Secret someone else created under the runner usage Secret's name is refused by the writer and must survive runner teardown, while a marked runner usage Secret is deleted with UID and resourceVersion preconditions.
+func TestRunnerTeardownLeavesAForeignSecretAtTheUsageNameAlone(t *testing.T) {
+	t.Run("foreign Secret survives", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, node, _ := setupVMReconciler(t, agent)
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		_, err := secrets.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      usageName,
+				Namespace: "test-agents",
+				Labels:    map[string]string{envoyOwnerLabel: testOwner},
+			},
+			Data: map[string][]byte{"mine": []byte("keep")},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		require.NoError(t, r.Reconcile(ctx, agent))
+		leaveRunnerUnused(t, r, node)
+		r.ReconcileOrphanMachines(ctx)
+
+		assert.False(t, runnerDeploymentExists(t, r, testOwner))
+		kept, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err, "a foreign Secret at the usage name must survive runner teardown")
+		assert.Equal(t, "keep", string(kept.Data["mine"]))
+		assert.Empty(t, kept.Labels[vmRunnerUsageLabel])
+	})
+
+	t.Run("marked usage Secret is deleted with preconditions", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, node, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "usage-secret-uid"
+		usage.ResourceVersion = "42"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		var deletePreconditions *metav1.Preconditions
+		r.client.(*fake.Clientset).PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			del := action.(k8stesting.DeleteAction)
+			if del.GetName() == usageName {
+				deletePreconditions = del.GetDeleteOptions().Preconditions
+			}
+			return false, nil, nil
+		})
+
+		leaveRunnerUnused(t, r, node)
+		r.ReconcileOrphanMachines(ctx)
+
+		_, err = secrets.Get(ctx, usageName, metav1.GetOptions{})
+		assert.True(t, k8serrors.IsNotFound(err))
+		require.NotNil(t, deletePreconditions)
+		require.NotNil(t, deletePreconditions.UID)
+		require.NotNil(t, deletePreconditions.ResourceVersion)
+		assert.Equal(t, "usage-secret-uid", string(*deletePreconditions.UID))
+		assert.Equal(t, "42", *deletePreconditions.ResourceVersion)
+	})
+}
+
 // TEST_SCENARIO: a claim already on its way out is being removed by someone else, and a second report of it would only confuse the operator who started that removal. It is not announced.
 func TestAClaimOnItsWayOutIsNotAnnounced(t *testing.T) {
 	ctx := context.Background()

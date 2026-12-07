@@ -1169,7 +1169,18 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 			return r.client.CoreV1().Secrets(ns).Delete(ctx, r.runnerTLSName(owner), opts)
 		}},
 		{"v1", "Secret", r.runnerUsageName(owner), reasonRunnerObjectLeftBehind, func() error {
-			return r.client.CoreV1().Secrets(ns).Delete(ctx, r.runnerUsageName(owner), opts)
+			secrets := r.client.CoreV1().Secrets(ns)
+			usage, err := secrets.Get(ctx, r.runnerUsageName(owner), metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if usage.Labels[vmRunnerUsageLabel] != "true" {
+				return nil
+			}
+			uid, rv := usage.UID, usage.ResourceVersion
+			return secrets.Delete(ctx, usage.Name, metav1.DeleteOptions{
+				Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv},
+			})
 		}},
 		{"v1", "Service", name, reasonRunnerObjectLeftBehind, func() error { return r.client.CoreV1().Services(ns).Delete(ctx, name, opts) }},
 		{"networking.k8s.io/v1", "NetworkPolicy", name + "-ingress", reasonRunnerObjectLeftBehind, func() error {
