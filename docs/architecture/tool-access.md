@@ -30,9 +30,25 @@ Setting the mode clears each grant's own access, so all Agents follow the mode.
 
 Some tools do several things through their arguments: GitHub's `issue_write` closes, reopens, assigns, relabels, edits or creates an issue.
 Such a tool is decided per **operation**, so an owner can let an Agent relabel issues and block closing them.
-The api-server reads a call's operations from the shape of its arguments only, in one place (`operationsOfCall` in `api-server-api`): which arguments are present, and the words `method` and `state` that choose what the tool does, never what an issue says.
+The api-server reads a call's operations from the shape of its arguments only (`operationsOfCall` in `api-server-api`): which arguments are present, and whether an argument such as `method` or `state` holds one of a few words that choose what the tool does, never what an issue says.
 A call that does several operations yields all of them, and a shape nothing knows is the **unknown operation**.
-Adding a tool's operations is a change in that one place, which also gives the tool access screen and the CLI their list.
+
+A tool's operations are data, not code: `tool-operations.json` in `api-server-api`, keyed by tool name, checked against the `ToolOperationsDefinition` schema when the api-server, the UI or the CLI loads it.
+Each tool lists its operations, in the order the tool access screen shows them, and each operation the condition on the call's arguments under which the call does it:
+
+- `{ "present": "labels" }`: the argument is present, whatever its value;
+- `{ "equals": { "argument": "state", "words": ["closed"] } }`: the argument's value is one of the words, trimmed and in any letter case;
+- `{ "all": [...] }`, `{ "any": [...] }` and `{ "not": ... }`: all, any or none of other conditions.
+
+A call does every operation whose condition holds.
+A call of a tool with operations that matches none is the unknown operation, and so is a call that matches the tool's optional `unknown` condition, such as a `state` with a word the tool does not have.
+A tool not in the data does one thing and yields no operations.
+A value is only ever compared with the words its condition lists, and the answer holds only operation names, so no other argument value is read or kept.
+Argument names and words are written trimmed and in lower case, and no operation is named `unknown`.
+
+GitHub's `issue_write` creates an issue with `method: create`, and with `method: update` closes or reopens it from `state`, and assigns, relabels or edits it from the arguments present; an update with none of them edits.
+To add a tool, add its entry to the file: the gate, the tool access screen and the CLI all read the same data, with no code change.
+A Connection's Template could later carry operations for its server in the same format, read by the same `readToolOperations`.
 
 An operation with its own rule takes it, and an operation without one follows its tool's rule.
 The unknown operation has no rule of its own: it takes the stricter of its tool's rule and the rule for every other tool, as a tool the server adds later does.
