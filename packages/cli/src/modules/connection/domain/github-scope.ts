@@ -291,45 +291,10 @@ export interface AppScopeInput {
   permissions?: string;
 }
 
-export interface SentScope extends AppScopeInput {
-  fullAccess?: boolean;
-  targetId?: number;
-}
-
 export function limitsAppScope(input: AppScopeInput): boolean {
   return [input.repositories, input.repositoryIds, input.permissions].some(
     (v) => v !== undefined && split(v).length > 0,
   );
-}
-
-export function sentReach(sent: SentScope): boolean {
-  return (
-    sent.fullAccess === true ||
-    sent.targetId !== undefined ||
-    limitsAppScope(sent)
-  );
-}
-
-export function scopeOfSent(sent: SentScope): ConnectionScope {
-  if (sent.fullAccess) return { restricted: false, fullAccess: true };
-  const repositoryIds = split(sent.repositoryIds ?? "").map(Number);
-  const repositories = split(sent.repositories ?? "");
-  const permissions = Object.fromEntries(
-    split(sent.permissions ?? "").map((pair) => {
-      const [name = "", level = ""] = pair.split(":");
-      return [name, level];
-    }),
-  );
-  return {
-    restricted: true,
-    ...(sent.targetId !== undefined ? { accountId: sent.targetId } : {}),
-    ...(repositoryIds.length > 0
-      ? { repositoryIds }
-      : repositories.length > 0
-        ? { repositories }
-        : {}),
-    ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
-  };
 }
 
 export function resolveAppScope(
