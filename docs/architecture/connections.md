@@ -86,8 +86,8 @@ The gateway strips the address or replaces the placeholder with the real credent
 Adding a second Connection never changes the address of the first.
 
 An Agent can **require naming**, and a new Agent does unless its create or kit says otherwise.
-Every gateway adds a credential only to a request that names its Connection, whatever that setting says.
-Other requests go upstream with the credential they already carry.
+Every gateway adds a Connection credential only to a request that names its Connection, whatever that setting says.
+Connection injectors leave every other request alone.
 This suits an agent whose tools, containers or browser call those hosts with their own credentials.
 
 When an Agent holds several Connections in one group, one is the **default account**.
@@ -134,7 +134,7 @@ A custom MCP server with no auth has no Secret, so every tool is allowed.
 - A rotation keeps the Connection's identity, Contributions and grants.
 - A secret-entry link works only for the user who asked for it, and no reader gets the secret back.
 - An agent's own secret request reaches only hosts its template presets.
-- An unaddressed request where two Connections compete never gets a guessed credential: it fails, or carries none of the agent's.
+- An unaddressed request where two Connections compete never gets a guessed credential: no Connection credential is added.
 - A new grant never starts looser than its Connection's tool mode.
 - Only the Connection's owner sets a grant's tool access, and every change is written to the security log.
 - The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
