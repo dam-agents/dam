@@ -13,10 +13,10 @@ A Session is a chat, a terminal or a shell, and the UI, the CLI and the channels
 agent-runtime holds one harness process, a **Harness Lease**, per harness and per set of process-scoped [session settings](harness-config.md#the-session-pair-and-its-settings).
 Every Session of that harness with those settings shares it, whatever model each turn runs on.
 Each frame reaches its lease by Session id, so channels attach concurrently.
-The runtime keeps each Session's harness, model and settings in its session metadata, so a load after a restart routes back to the same lease.
+The runtime keeps each Session's harness, model and settings, so a load after a restart routes back to the same lease.
 
 A lease outlives connections.
-The default harness's lease starts with the runtime, any other on the first frame for it, and a lease that held no Session for a while shuts down.
+A lease that held no Session for a while shuts down.
 A provider env change restarts the leases, and a model catalog change only the leases whose models changed.
 Each restart waits until the work allows it ([agent-processes](agent-processes.md#restarts-wait-for-kept-work)).
 
@@ -27,7 +27,7 @@ A model change applies to the next turn, and a setting change moves the next tur
 A Session is either **on the default** of its kind (chat, channel or scheduled) or on its **own choice**.
 Before each turn of a Session on the default, the runtime applies the newest default of that kind, when it runs on the Session's harness.
 
-A run never stops for lack of a model: the runtime resolves one through one ordered rule.
+A run never stops for lack of a model: the runtime resolves one in this order.
 The Session's own model serves while its provider is still granted.
 Else the kind's default serves, else a model from the catalog of the granted providers.
 A prompt that nothing can serve waits briefly, since a provider may still arrive after a boot, and is then refused for lack of a provider.
@@ -53,7 +53,7 @@ A user can take an earlier message of an idle chat Session, edit it, and **rewin
 On a harness with a session-cut provider, a rewind cuts in place and resets the Session under the same id.
 Otherwise the harness copies the Session up to that message; a rewind gives the copy the original's place and deletes the original, while a fork keeps both.
 Files the agent changed stay changed.
-A **take-back** rewinds with no edit: pressing Escape in an empty input takes back the newest message the agent has not answered, and its text returns to the input.
+A **take-back** rewinds with no edit: it takes back the newest message the agent has not answered, and its text returns to the input.
 The runtime refuses all of these while a turn, a queued prompt or an agent request is pending, and for Sessions a Schedule or a channel holds.
 
 A **follow-up chat** is a chat Session that starts from a finished sub-agent's prompt and result, which the harness gets once.
@@ -67,7 +67,7 @@ A **follow-up chat** is a chat Session that starts from a finished sub-agent's p
 
 A Session runs one turn at a time, and the runtime's prompt scheduler is the only place a prompt waits.
 A prompt the Session cannot take yet is **queued**, and started the moment it can.
-The scheduler reports each prompt's fate to its sender: **accepted**, **queued**, **started**, or **steered** (steps 3 to 7).
+The scheduler reports each prompt's fate to its sender: **accepted**, **queued**, **started**, or **steered**.
 The queue belongs to the conversation, not to the connection that sent it: every viewer sees it and can edit or remove a prompt until it starts.
 A prompt never waits for a reader, so an accepted prompt runs, and its answer lands in the log, after its sender leaves.
 
@@ -98,7 +98,7 @@ A prompt refused while another turn runs leaves the mark alone.
 
 ### Messages between Sessions
 
-An agent can send a message from one of its Sessions into another, such as from a Slack thread into the Session working on that change.
+An agent can send a message from one of its Sessions into another.
 It reaches only the calling agent's own Sessions, and travels as an [event](runtime-delivery.md).
 A message that fails or expires comes back to its sender as a notice.
 
