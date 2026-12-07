@@ -251,16 +251,20 @@ fn a_hold_cannot_drop_what_another_holds() {
     assert!(cache.digest_entry(&held).exists());
 }
 
-// TEST_SCENARIO: any runner of the install on a node may hold over that install's socket, so what a hold makes the service remember is bounded: a digest with no entry on disk is not held at all, and a call naming more digests than any runner's machines could boot is refused whole.
+// TEST_SCENARIO: any runner of the install on a node may hold over that install's socket, so what a hold makes the service remember is bounded: a digest with no tree on disk is not held at all, and a call naming more digests than any runner's machines could boot is refused whole. A call that names a digest whose tree is gone fails, and still holds every digest it could, since a runner that lost one image must not lose the holds of the machines it still runs.
 #[test]
 fn a_hold_is_bounded_by_what_the_cache_holds() {
     let f = Fixture::new("hold-bounded", PUBLIC_CRANE);
     let cache = f.cache(|_| {});
     let present = digest_of(&cache, IMAGE);
     let absent = format!("sha256:{}", "e".repeat(64));
-    cache
+    let refused = cache
         .hold(&[present.clone(), absent.clone()].into())
-        .unwrap();
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains(&absent),
+        "a hold of a digest with no tree did not say which: {refused}"
+    );
     let holds = locked(&cache.memory).holds.clone();
     assert!(holds.contains_key(&present));
     assert!(
@@ -268,10 +272,61 @@ fn a_hold_is_bounded_by_what_the_cache_holds() {
         "a digest with no entry was held"
     );
 
+    let incomplete = format!("sha256:{}", "f".repeat(64));
+    fs::create_dir_all(cache.digest_entry(&incomplete)).unwrap();
+    assert!(
+        cache.hold(&[incomplete.clone()].into()).is_err(),
+        "a directory with no tree in it was held"
+    );
+
     let flood: BTreeSet<String> = (0..=HOLDS_PER_CALL)
         .map(|i| format!("sha256:{i:064x}"))
         .collect();
     assert!(cache.hold(&flood).is_err());
+}
+
+// TEST_SCENARIO: a hold is what tells eviction a tree is in use, so a hold recorded for a tree an eviction then renames away would keep neither: the tree goes and the caller is told its machine's image is safe. A retirement that goes through therefore acknowledges no hold taken while it ran, and the hold is started from inside the retirement, between its held check and its rename, so only the lock the two share can keep them apart: a hold that could run at all finishes at once, so waiting a moment for one is what shows it was held back.
+#[test]
+fn a_retirement_never_goes_through_over_a_hold() {
+    let f = Fixture::new("hold-retire", PUBLIC_CRANE);
+    let cache = Arc::new(f.cache(|c| c.hold_lease = Duration::from_secs(600)));
+    let digest = digest_of(&cache, IMAGE);
+    let entry = cache.digest_entry(&digest);
+    let victim = Entry {
+        path: entry.clone(),
+        size: crate::cache::dir_size(&entry),
+        modified: SystemTime::now(),
+    };
+
+    let (go, waiting) = std::sync::mpsc::channel::<()>();
+    let (outcome, outcomes) = std::sync::mpsc::channel::<bool>();
+    let holding = {
+        let (cache, digest) = (cache.clone(), digest.clone());
+        std::thread::spawn(move || {
+            waiting.recv().unwrap();
+            let held = cache.hold(&[digest].into()).is_ok();
+            let _ = outcome.send(held);
+            held
+        })
+    };
+    *locked(&cache.retiring) = Some(Box::new(move || {
+        go.send(()).unwrap();
+        let _ = outcomes.recv_timeout(Duration::from_secs(2));
+    }));
+
+    let retired = {
+        locked(&cache.memory).holds.clear();
+        cache.remove(&victim)
+    };
+    let acknowledged = holding.join().unwrap();
+    assert!(
+        !(retired && acknowledged),
+        "a hold was acknowledged for a tree the retirement then took"
+    );
+    assert!(
+        retired || acknowledged,
+        "neither the hold nor the retirement went through"
+    );
 }
 
 // TEST_SCENARIO: a hold or a resolve must never wait on the walk that weighs the cache's trees, which on a full node cache reads every file of every image. The walk runs outside the memory lock, so a hold made while one is running returns at once.
@@ -623,7 +678,10 @@ async fn a_runner_reaches_the_service_over_its_socket() {
         let reach = client.reach();
         let ok = client.resolve(IMAGE, &[CREDENTIAL.to_string()]);
         let refused = client.resolve(IMAGE, &[]);
-        let held = client.hold(&[format!("sha256:{}", "f".repeat(64))].into());
+        let held = match &ok.resolved {
+            Ok(resolved) => client.hold(&[resolved.digest.clone()].into()),
+            Err(_) => Ok(()),
+        };
         (ok, refused, held, reach)
     })
     .await
@@ -757,6 +815,16 @@ fn a_fetch_replaces_an_incomplete_tree_under_its_name() {
     let lookup = cache.resolve(&format!("quay.io/x/vm@{truncated}"), &[]);
     assert!(lookup.fetched.is_some_and(|f| f.ok));
     assert!(read_launch(&entry).unwrap().is_some());
+
+    let rootless = resolved(cache.resolve(IMAGE, &[])).digest;
+    let entry = cache.digest_entry(&rootless);
+    fs::remove_dir_all(entry.join(ROOTFS_DIR)).unwrap();
+    let lookup = cache.resolve(IMAGE, &[]);
+    assert!(
+        lookup.fetched.is_some_and(|f| f.ok),
+        "a tree with no rootfs was served"
+    );
+    assert!(entry.join(ROOTFS_DIR).join("hello").exists());
 }
 
 // TEST_SCENARIO: anyone can name a digest under a registry of their own that answers every manifest read. A private tree must not be served, or marked public, because a caller's own repository claims to hold its digest: access is checked against the repositories the tree was fetched from. A caller naming the digest elsewhere proves its access by fetching the digest from there, which a registry that lacks the bytes cannot answer; one that holds them joins the tree's origins, so that caller reuses the tree from then on without fetching it again.
@@ -929,18 +997,18 @@ fn two_fetches_at_once_do_not_share_one_room() {
     race(&disk, free / 10 * 6);
 }
 
-// TEST_SCENARIO: an image whose manifest cannot be read has no size to reserve, so it takes what is left under the ceiling, and its unpack is capped there: the ceiling holds without refusing an image that fits. One that unpacks past what is left is stopped, leaves no tree, and is refused as the node's capacity problem, not as a broken image; one that fits boots.
+// TEST_SCENARIO: an image whose manifest cannot be read has no size to reserve, so it takes what is left under the ceiling, and its unpack is capped there: the ceiling holds without refusing an image that fits. One that unpacks past what is left is stopped, leaves no tree, and is refused as the node's capacity problem, not as a broken image, because less room than half its budget allows is what stopped it; one that fits boots.
 #[test]
 fn an_image_of_unknown_size_takes_what_is_left_under_the_ceiling() {
     let f = Fixture::new("unknown-size", PUBLIC_CRANE);
     fs::write(f.dir.path().join("manifest"), "not a manifest").unwrap();
     let cache = f.cache(|c| {
-        c.budget = 64 << 20;
-        c.fetch_ceiling = node_fetch_ceiling(64 << 20);
+        c.budget = 128 << 20;
+        c.fetch_ceiling = node_fetch_ceiling(128 << 20);
     });
     let held = format!("sha256:{}", "e".repeat(64));
-    fs::create_dir_all(cache.digest_entry(&held)).unwrap();
-    weigh(&cache, &held, 60 << 20);
+    fs::create_dir_all(cache.digest_entry(&held).join(ROOTFS_DIR)).unwrap();
+    weigh(&cache, &held, 160 << 20);
     cache.hold(&[held].into()).unwrap();
 
     fs::write(f.dir.path().join("inflate"), (40u64 << 20).to_string()).unwrap();
@@ -958,6 +1026,102 @@ fn an_image_of_unknown_size_takes_what_is_left_under_the_ceiling() {
 
     fs::write(f.dir.path().join("inflate"), (8u64 << 20).to_string()).unwrap();
     assert!(cache.resolve("quay.io/x/small:1", &[]).resolved.is_ok());
+}
+
+// TEST_SCENARIO: an image whose size cannot be read has no measured need, and taking the whole budget for it would evict every tree nobody holds and count the node's disk against every other fetch, for an image that may be small. It makes room for half the budget and reserves that, so trees already inside the budget stay where they are and other fetches are not refused on its behalf.
+#[test]
+fn an_image_of_unknown_size_makes_room_for_half_the_budget() {
+    const UNIT: u64 = 1 << 20;
+    let f = Fixture::new("unknown-size-room", PUBLIC_CRANE);
+    fs::write(f.dir.path().join("manifest"), "not a manifest").unwrap();
+    fs::write(f.dir.path().join("hold-export"), "").unwrap();
+    let cache = Arc::new(f.cache(|c| c.budget = 64 * UNIT as i64));
+    let older = format!("sha256:{}", "a".repeat(64));
+    let newer = format!("sha256:{}", "b".repeat(64));
+    weigh(&cache, &older, 16 * UNIT);
+    weigh(&cache, &newer, 16 * UNIT);
+
+    let fetching = {
+        let cache = cache.clone();
+        std::thread::spawn(move || cache.resolve("quay.io/x/unknown:1", &[]))
+    };
+    let started = Instant::now();
+    while f.calls("export") == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no fetch began"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        locked(&cache.memory).in_flight,
+        32 * UNIT,
+        "an image of unknown size reserved more than half the budget"
+    );
+    let entries = locked(&cache.memory).entries.clone();
+    assert!(
+        entries.contains_key(&cache.digest_entry(&older))
+            && entries.contains_key(&cache.digest_entry(&newer)),
+        "a fetch of unknown size evicted a tree that fit beside it"
+    );
+
+    fs::remove_file(f.dir.path().join("hold-export")).unwrap();
+    assert!(fetching.join().unwrap().resolved.is_ok());
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+}
+
+// TEST_SCENARIO: half a budget smaller than the least an unpack is taken to stream leaves no room an eviction could make for an image whose size cannot be read, so the fetch is refused as an image this cache cannot serve, before anything is evicted, rather than admitted with its cap rounded up past what the budget leaves. It downloads nothing.
+#[test]
+fn an_image_of_no_known_size_is_refused_before_anything_is_evicted() {
+    let f = Fixture::new("unknown-size-floor", PUBLIC_CRANE);
+    fs::write(f.dir.path().join("manifest"), "not a manifest").unwrap();
+    let cache = f.cache(|c| c.budget = (UNPACK_MIN + UNPACK_MIN / 2) as i64);
+    let unheld = format!("sha256:{}", "a".repeat(64));
+    weigh(&cache, &unheld, UNPACK_MIN);
+
+    let refused = cache.resolve("quay.io/x/unknown:1", &[]);
+    let error = refused.resolved.unwrap_err();
+    assert_eq!(
+        failure_reason(&error),
+        REASON_IMAGE_UNAVAILABLE,
+        "{error:#}"
+    );
+    assert!(refused.fetched.is_none(), "a fetch with no room was begun");
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+    assert_eq!(scratch_trees(&cache), 0);
+    assert!(
+        locked(&cache.memory)
+            .entries
+            .contains_key(&cache.digest_entry(&unheld)),
+        "a tree that fit was evicted for a fetch that was then refused"
+    );
+}
+
+// TEST_SCENARIO: an image whose size cannot be read and unpacks past half the budget is a hard limit of the cache, not the node's pressure: with room to spare it is refused as an image the cache cannot serve, so nothing promises a retry or a hibernation over room that evicting every tree could not give.
+#[test]
+fn an_image_of_no_known_size_past_half_the_budget_is_an_image_problem() {
+    const UNIT: u64 = 1 << 20;
+    let f = Fixture::new("unknown-size-cap", PUBLIC_CRANE);
+    fs::write(f.dir.path().join("manifest"), "not a manifest").unwrap();
+    fs::write(f.dir.path().join("inflate"), (40 * UNIT).to_string()).unwrap();
+    let cache = f.cache(|c| c.budget = 64 * UNIT as i64);
+
+    let error = cache
+        .resolve("quay.io/x/large:1", &[])
+        .resolved
+        .unwrap_err();
+    assert_eq!(
+        failure_reason(&error),
+        REASON_IMAGE_UNAVAILABLE,
+        "{error:#}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("more than {} bytes", 32 * UNIT)),
+        "{error:#}"
+    );
+    assert_eq!(scratch_trees(&cache), 0);
 }
 
 // TEST_SCENARIO: an evicted tree is deleted on a thread of its own, and statvfs already reports the part of it that is gone, so counting the whole tree as free as well would lend the same bytes to two fetches. A fetch that fits only if the tree still being deleted is counted again is refused.
