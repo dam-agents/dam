@@ -101,7 +101,7 @@ export function createSlackTokenRotation(creds: {
     } catch {
       return { ok: false, credentialDead: false, error: "grant-failed" };
     }
-    if (body === null || typeof body !== "object")
+    if (body === null)
       throw new Error("the Slack grant answer was not an object");
     if (!body.ok) {
       const refusal = recognizedSlackRefusal(body.error);

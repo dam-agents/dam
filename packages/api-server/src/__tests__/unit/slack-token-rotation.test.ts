@@ -85,10 +85,21 @@ describe("a Slack token grant", () => {
     });
   });
 
-  // TEST_SCENARIO: the answer is JSON but names no fields at all, so nothing says what Slack decided. The call fails rather than reporting a refusal, because a refusal holds the caller off for minutes.
-  it("fails a grant whose answer is not an object", async () => {
+  // TEST_SCENARIO: the answer is JSON null, so nothing says what Slack decided. The call fails rather than reporting a refusal, because a refusal holds the caller off for minutes.
+  it("fails a grant whose answer is null", async () => {
     await expect(slackAnswering("null").refresh("xoxe-1-old")).rejects.toThrow(
       "the Slack grant answer was not an object",
     );
+  });
+
+  // TEST_SCENARIO: the answer is JSON false, which names no refusal either. It stays an ordinary refusal, which the caller treats as Slack saying no.
+  it("reads a grant whose answer is a primitive as a refusal", async () => {
+    const result = await slackAnswering("false").exchange("xoxp-long");
+
+    expect(result).toEqual({
+      ok: false,
+      credentialDead: false,
+      error: "unknown",
+    });
   });
 });
