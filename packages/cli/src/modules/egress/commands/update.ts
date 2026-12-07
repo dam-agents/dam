@@ -75,52 +75,41 @@ export function buildUpdateCommand(deps: {
         const egress = deps.createEgressService(host);
         const current = await egress.get(id);
         if (!current.ok) {
-          const failure = current.error;
-          if (failure.kind === "rule-not-found") {
+          if (current.error.kind === "rule-not-found") {
             process.stderr.write(
-              `error: network access rule not found: ${failure.id}\n`,
+              `error: network access rule not found: ${current.error.id}\n`,
             );
             process.exit(EXIT_RULE_NOT_FOUND);
-          } else if (failure.kind === "rule-lookup-unsupported") {
-            if (!opts.yes) {
-              process.stderr.write(
-                "error: this server is too old to report whether this change restarts the network gateway; re-run with --yes to apply it anyway\n",
-              );
-              process.exit(EXIT_INVALID_INPUT);
-            }
-          } else {
-            printServiceError(failure, host);
-            process.exit(EXIT_RUNTIME_FAILURE);
           }
+          printServiceError(current.error, host);
+          process.exit(EXIT_RUNTIME_FAILURE);
         }
 
-        if (current.ok) {
-          const rule = current.value;
-          const siblings = await egress.listForAgent(rule.agentId);
-          exitOnServiceError(siblings, host);
-          const impact = gatewayRestartImpact({
-            current: siblings.value,
-            removeIds: [id],
-            adds: [
-              {
-                host: rule.host,
-                ...(rule.port ? { port: rule.port } : {}),
-                method: opts.method ?? rule.method,
-                pathPattern: opts.path ?? rule.pathPattern,
-                source: "manual",
-              },
-            ],
-          });
-          if (impact.willRestart && !opts.yes) {
-            if (!process.stdin.isTTY) {
-              process.stderr.write(
-                "error: this change restarts the network gateway; pass --yes on non-interactive stdin\n",
-              );
-              process.exit(EXIT_INVALID_INPUT);
-            }
-            process.stderr.write(gatewayRestartNotice(impact));
-            if (!(await confirm("Continue?"))) exitCancelled(opts);
+        const rule = current.value;
+        const siblings = await egress.listForAgent(rule.agentId);
+        exitOnServiceError(siblings, host);
+        const impact = gatewayRestartImpact({
+          current: siblings.value,
+          removeIds: [id],
+          adds: [
+            {
+              host: rule.host,
+              ...(rule.port ? { port: rule.port } : {}),
+              method: opts.method ?? rule.method,
+              pathPattern: opts.path ?? rule.pathPattern,
+              source: "manual",
+            },
+          ],
+        });
+        if (impact.willRestart && !opts.yes) {
+          if (!process.stdin.isTTY) {
+            process.stderr.write(
+              "error: this change restarts the network gateway; pass --yes on non-interactive stdin\n",
+            );
+            process.exit(EXIT_INVALID_INPUT);
           }
+          process.stderr.write(gatewayRestartNotice(impact));
+          if (!(await confirm("Continue?"))) exitCancelled(opts);
         }
 
         const result = await egress.update({

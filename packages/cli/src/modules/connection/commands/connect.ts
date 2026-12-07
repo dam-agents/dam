@@ -426,38 +426,27 @@ export function buildConnectCommand(deps: {
           noBrowser: opts.browser === false,
           timeoutSeconds,
         });
-        if (entered.kind === "saved") {
-          await emitCreated({
-            svc,
-            json,
-            github,
-            name,
-            id: entered.connectionId,
-            authKind: template.authKind,
-            presetsApplied: presetNames,
-            ...(entered.check ? { check: entered.check } : {}),
-            ...(entered.granted !== undefined
-              ? { granted: entered.granted }
-              : {}),
-          });
-          process.exit(EXIT_SUCCESS);
-        }
-        process.stderr.write(
-          "note: this server has no secret-entry page; asking here instead\n",
-        );
-        const typed = await promptMissing(
-          template,
-          secretInputsOf(template),
+        await emitCreated({
+          svc,
           json,
-        );
-        Object.assign(payload, typed);
+          github,
+          name,
+          id: entered.connectionId,
+          authKind: template.authKind,
+          presetsApplied: presetNames,
+          ...(entered.check ? { check: entered.check } : {}),
+          ...(entered.granted !== undefined
+            ? { granted: entered.granted }
+            : {}),
+        });
+        process.exit(EXIT_SUCCESS);
       }
 
       const createRes = await svc.createConnection(payload);
       exitOnServiceError(createRes, host);
       const { id } = createRes.value;
 
-      if (!json && !secretOnPage && presetNames.length > 0) {
+      if (!json && presetNames.length > 0) {
         const fields = presetsApplied.map((i) => labelFor(i.name)).join(", ");
         process.stderr.write(
           `Using preset values (${fields}). Pass ${flagListFor(presetsApplied)} to use your own.\n`,
@@ -793,13 +782,6 @@ function missesOnlyThePageSecret(
     pageFields.every((f) => names.has(f)) &&
     missing.every((i) => pageFields.includes(i.name))
   );
-}
-
-function secretInputsOf(
-  template: ConnectionTemplateView,
-): ConnectionTemplateInput[] {
-  const pageFields = PAGE_SECRET_FIELDS[template.authKind] ?? [];
-  return template.inputs.filter((i) => pageFields.includes(i.name));
 }
 
 const PAGE_PLACEHOLDER = "entered-on-the-page";

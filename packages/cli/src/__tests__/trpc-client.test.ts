@@ -79,17 +79,24 @@ describe("shared trpc-client adapter", () => {
         capacity: 0,
         waitMs: 0,
       }),
-      trpc.satellites.claim.mutate({
+      trpc.satellites.claimFenced.mutate({
         satellite: "box",
         capacity: 1,
         waitMs: 0,
+        incarnation: "22222222-2222-4222-8222-222222222222",
       }),
       trpc.satellites.heartbeat.mutate({ satellite: "box", running: [] }),
     ]);
 
-    expect(paths.filter((p) => p === "satellites.claim")).toHaveLength(2);
+    expect(paths.filter((p) => p === "satellites.claim")).toHaveLength(1);
+    expect(paths.filter((p) => p === "satellites.claimFenced")).toHaveLength(1);
     expect(
-      paths.some((p) => p.includes(",") && p.includes("satellites.claim")),
+      paths.some(
+        (p) =>
+          p.includes(",") &&
+          (p.includes("satellites.claim") ||
+            p.includes("satellites.claimFenced")),
+      ),
     ).toBe(false);
   });
 
