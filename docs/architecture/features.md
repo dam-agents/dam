@@ -1,6 +1,6 @@
 # Features
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 A **feature** is a per-user switch for a pre-release surface.
 It lets a person try a surface before it is part of the product.
@@ -31,7 +31,7 @@ The internal features today:
 - network approvals in the chat ([security-and-credentials](security-and-credentials.md));
 - one-time tasks in the schedule form ([schedules](schedules.md));
 - the assistant's security check ([assistant](assistant.md#the-security-check));
-- the left nav tree, one group of pinned and recent Sessions for each Agent ([home-feed](home-feed.md#the-sidebar)).
+- the left nav tree, one group of pinned and recent Sessions for each Agent ([sidebar](sidebar.md#the-tree)).
 
 ### Life of a feature
 

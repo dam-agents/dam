@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -81,6 +81,8 @@ Live hints for the Agent reach its editors too, so it appears in or leaves their
 
 The owner's sidebar marks a Shared Agent with a people icon, and the agent's **People** settings edit the list, under a warning of what an editor can see and do.
 An editor finds the Agent under **Shared with me**, with a Shared badge and its owner's name.
+In the sidebar's tree, a Shared Agent's group starts folded, and unfolding it wakes the Agent ([sidebar](sidebar.md#shared-agents-in-the-tree)).
+Unfolded, it shows the editor's own pins and recent Sessions, with failed and working marks and no unread marks or counts.
 Their page is the owner's, with every control they lack permission for hidden or disabled.
 A section they hold no permission in, such as People, Connections or Channels, carries a lock and says whom to ask.
 
@@ -117,6 +119,7 @@ An editor may pick one of the owner's profiles for the Agent, but never saves, r
 - [channels](channels.md): Shared Access, which is not editing.
 - [sessions](sessions.md): where a Session keeps its Senders.
 - [home-feed](home-feed.md): why read state stays the owner's.
+- [sidebar](sidebar.md): what an editor sees of a Shared Agent in the tree.
 - [environments](environments.md): how an editor opens and shares Environments.
 - [profiles](profiles.md): the owner's profiles an editor may pick.
 - [logging](logging.md): the audit records.

@@ -70,6 +70,9 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
   *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack* while the install leaves that a switch.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
+- **Left nav tree** — the internal feature `nav-tree`, off by default, labelled *Left nav tree* on the Internal features page.
+  On, the sidebar's Agents, Shared with me and Sessions sections give way to one tree: a group for each agent with its pinned sessions, the last sessions the person wrote in, and an "N more" line; the collapsed rail has one *Agents* flyout instead of two.
+  The journeys and helpers test the default nav, so a test leaves the switch off unless the tree is what it checks.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.

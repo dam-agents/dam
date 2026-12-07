@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
@@ -12,7 +12,7 @@ A Session is a chat, a terminal or a shell, and the UI, the CLI and the channels
 
 agent-runtime holds one harness process, a **Harness Lease**, per harness and per set of process-scoped [session settings](harness-config.md#the-session-pair-and-its-settings).
 Every Session of that harness with those settings shares it, whatever model each turn runs on.
-A lease router sends each frame to its lease by the Session id the frame carries, so channels attach concurrently.
+Each frame reaches its lease by Session id, so channels attach concurrently.
 The runtime keeps each Session's harness, model and settings in its session metadata, so a load after a restart routes back to the same lease.
 
 A lease outlives connections.
@@ -31,7 +31,6 @@ A run never stops for lack of a model: the runtime resolves one through one orde
 The Session's own model serves while its provider is still granted.
 Else the kind's default serves, else a model from the catalog of the granted providers.
 A prompt that nothing can serve waits briefly, since a provider may still arrive after a boot, and is then refused for lack of a provider.
-A model never changes in the middle of a turn.
 
 ### The Session log
 
@@ -45,6 +44,8 @@ It may also declare a **session-cut provider**, which cuts a stored conversation
 The runtime also keeps who did what in a Session, for [Agent Editors](agent-editors.md).
 The api-server's relay stamps each prompt with its **Sender**, and the runtime records it with the prompt; the harness never sees it.
 The first Sender is the Session's **Session Starter**.
+The session list reports when each Sender last sent a prompt.
+A search of the list by name keeps the Sessions whose title contains the text.
 
 ### Rewind, fork and take-back
 
@@ -74,26 +75,30 @@ A harness that can **steer** takes a prompt into the turn it is running.
 The steer waits for a **steer point**, right after the agent's tool calls finish, so no reply is cut off.
 Prompts waiting together go as one batch, and a turn that ends first starts them as the next turn.
 A steer keeps its prompts in the queue as **steering**, and nobody can change them.
-A harness steers either **natively** or by **interrupt and continue**.
-The second cancels the turn at a steer point and sends the messages as a continued prompt, still one turn to every client.
+A harness steers **natively**, or by **interrupt and continue**, which cancels the turn at a steer point and sends the messages as one continued turn.
 Scheduled fires, Invocation outcomes and CLI runs always queue.
 
 ### The runtime decides delivery
 
-Watching for content cannot tell "waiting behind a running turn" from "never arrived", so the runtime reports delivery and a client fails a prompt only on evidence.
+A client fails a prompt only on evidence the runtime reports, since a prompt waiting behind a turn looks like one that never arrived.
 A prompt with no acceptance within a short wait never arrived, and the chat says so.
 A queued prompt is never failed for waiting, however long the turn ahead runs.
 A prompt the scheduler drops is recorded as **undelivered** in a durable record on the machine, and every load hands it back to send again or delete.
-Recovery is always a send the user starts, because an automatic resend cannot know whether the agent saw the prompt and could run it twice.
+An automatic resend could run a prompt twice, so recovery is always a send the user starts.
 
 An agent that is alive but stuck emits nothing, like one thinking hard, so silence after acceptance fails nothing.
 The chat states the silence instead: how long nothing came, and what the agent is waiting on.
+
+### Failed turns
+
+A Session is **failed** when its last turn ended with an error: the harness failed, died or refused the prompt, or no model could serve it.
+A cancelled turn is not failed.
+The mark clears when the next turn starts, not when someone opens the Session.
 
 ### Messages between Sessions
 
 An agent can send a message from one of its Sessions into another, such as from a Slack thread into the Session working on that change.
 It reaches only the calling agent's own Sessions, and travels as an [event](runtime-delivery.md).
-The platform resolves the sending Session itself rather than trusting the caller.
 A message that fails or expires comes back to its sender as a notice.
 
 ### Surviving a crash
@@ -116,9 +121,7 @@ A **shell** Session runs the agent user's login shell instead, with the env a te
 Only the agent's owner may open a terminal or a shell.
 There is no shared log: reattaching while the terminal lives replays its scrollback, and the harness's own store is the only durable record.
 A detached terminal is reaped once its harness has gone quiet and no reported background work runs, so a running build survives switching away.
-A viewer whose connection drops reconnects by itself, but never wakes the agent or resets the Session.
-
-SSH connections carry no Session at all; they matter here only because an open one keeps the agent awake ([agent-lifecycle](agent-lifecycle.md#hibernate)).
+A viewer whose connection drops reconnects by itself.
 
 ## Guarantees
 

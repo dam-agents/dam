@@ -1,11 +1,11 @@
 # Home feed
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 Home answers one question: what has happened since you last looked, and what still needs you.
 It is the first surface a user sees, and the only one that spans every Agent they own, including the ones that are asleep.
 Two surfaces read it.
-The sidebar's **Sessions** section lists the newest Sessions of every Agent.
+The [sidebar](sidebar.md) lists the Sessions of every Agent.
 The **approvals bell** lists what waits on the user's decision, and opens Approvals as a drawer over the page.
 
 ## How it works
@@ -32,6 +32,7 @@ Waking every Agent to render a list would defeat hibernation for the one surface
 
 The record holds one row per Session, filed under the owner who should see it.
 A row carries enough to render a card and to decide whether it is unread, such as when the Session was last active and last seen.
+It also says whether the Session's last turn failed, and when the owner last sent a prompt in it ([sessions](sessions.md#failed-turns)).
 
 **The Agent remains the only source of truth for which Sessions exist.**
 The record is a notification ledger, not a session store, and nothing reads it to decide whether a Session is real.
@@ -59,19 +60,9 @@ When it writes, it sends the owner's open tabs an invalidation hint, and they re
 
 ### The sidebar
 
-The sidebar has one list of Sessions and two views of it.
-In **All agents**, the default, the Agents section lists every Agent and the Sessions section lists the record's rows for every Agent the user owns.
-A click on an Agent opens its **agent view**: the Sessions section lists only that Agent's own list, and opening the view wakes a sleeping Agent.
-
-The Agents are in one manual order the user sets, kept per user on the server.
-**Shared with me** lists the Shared Agents of an [Agent Editor](agent-editors.md), whose Sessions show only in their agent view.
-
-Sessions are listed by last activity, newest first.
-A row shows its title in bold while it is unread, and a dot while an approval waits on the user.
-
-A user can **pin** a Session to keep it in reach, in a Pinned section above the list.
-Pins are kept per user on the server.
-A pinned row comes from the record, so it needs no call to a sleeping Agent.
+The [sidebar](sidebar.md) reads the record, so its lists of Sessions need no call to a sleeping Agent.
+Its tree reads one more view of the record: for each owned Agent, the Sessions the owner wrote in last, and counts of the rest.
+Pins, and what each of the sidebar's two navs shows, are on that page.
 
 ### The bell's other cards
 
@@ -132,7 +123,7 @@ The owner is stored as their real identity, not a pseudonym, because the feed na
 ## Guarantees
 
 - The Agent decides which Sessions exist; the record, the order and the pins never do.
-- Home's cards never wake a sleeping Agent.
+- Home's cards never wake a sleeping Agent, and no read of the record does.
 - Dismissing an approval hides it from the bell without resolving it, marking anything read, or touching running work.
 - Read state is per Session and the owner's: an Agent Editor reading a Session leaves it unread for the owner.
 - An Agent Editor gets no Home feed items or unread marks for a Shared Agent.
@@ -153,4 +144,5 @@ Turning the Agent's session report into a push would make cost track events, but
 - [tool-approval](tool-approval.md): where tool approvals come from.
 - [security-and-credentials](security-and-credentials.md): network approvals.
 - [agent-editors](agent-editors.md): Shared Agents and Agent Permissions.
+- [sidebar](sidebar.md): the lists of Sessions that read the record, and pins.
 - [getting-started](getting-started.md): the checklist in the sidebar footer.
