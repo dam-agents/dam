@@ -641,7 +641,14 @@ export function createBoltSlackGateway(
       });
 
       bolt.error(async (error) => {
-        process.stderr.write(`[slack] Bolt error: ${error}\n`);
+        const refusal = slackRefusal(error);
+        process.stderr.write(
+          `[slack] Bolt reported an error${
+            refusal !== null && DEAD_CREDENTIAL.has(refusal)
+              ? `, ${refusal}`
+              : ""
+          }\n`,
+        );
       });
 
       app = bolt;

@@ -145,6 +145,27 @@ export interface TelegramWorker extends ChannelWorker {
   editPost(agentId: string, edit: PostEdit): Promise<ChannelSendResult>;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: Telegram's own description of a refusal names the
+ * chat, the message or the token it refused, so a failed call reports one of
+ * the adapter's codes in this platform's words. A failure with no such code is
+ * one this platform has no name for. */
+const TELEGRAM_REFUSAL_COPY: Record<string, string> = {
+  AUTH_FAILED: "the bot's token was refused",
+  PERMISSION_DENIED: "the bot may not post in this chat",
+  NOT_FOUND: "the chat or message was not found",
+  VALIDATION_ERROR: "the request was refused",
+  RATE_LIMITED: "the bot is being rate limited",
+  NETWORK_ERROR: "the Bot API could not be reached",
+};
+
+function telegramRefusal(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return (
+    (typeof code === "string" ? TELEGRAM_REFUSAL_COPY[code] : null) ??
+    "the request failed"
+  );
+}
+
 async function isTelegramChatAdmin(
   botToken: string,
   chatId: string,
@@ -1185,7 +1206,7 @@ export function createTelegramWorker(deps: {
       } catch (err) {
         if (!bot && adapter) await adapter.stopPolling().catch(() => {});
         process.stderr.write(
-          `[telegram] failed to start platform bot: ${err instanceof Error ? err.message : String(err)}\n`,
+          `[telegram] failed to start platform bot: ${telegramRefusal(err)}\n`,
         );
         throw err;
       }
@@ -1256,7 +1277,9 @@ export function createTelegramWorker(deps: {
             options,
           );
         } catch (err) {
-          return { error: err instanceof Error ? err.message : String(err) };
+          return {
+            error: `Telegram did not send the post: ${telegramRefusal(err)}.`,
+          };
         }
       }
 
@@ -1278,7 +1301,9 @@ export function createTelegramWorker(deps: {
           options,
         );
       } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err) };
+        return {
+          error: `Telegram did not send the post: ${telegramRefusal(err)}.`,
+        };
       }
     },
 
@@ -1332,7 +1357,9 @@ export function createTelegramWorker(deps: {
         notePost(agentId, conversationId);
         return { ok: true as const, conversationId, ts: messageId };
       } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err) };
+        return {
+          error: `Telegram did not change the post: ${telegramRefusal(err)}.`,
+        };
       }
     },
 
