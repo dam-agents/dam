@@ -92,7 +92,6 @@ type AgentReconciler struct {
 	resizeRefused         sync.Map
 	steppedSince          sync.Map
 	allocationWaits       sync.Map
-	vmDiskGrows           sync.Map
 	vmPools               sync.Map
 	usageSecrets          sync.Map
 	resizeNotices         sync.Map
@@ -122,8 +121,6 @@ type AgentReconciler struct {
 	// UNIT_BOUNDARY_DESCRIPTION: how many wide owner gateway renders this reconciler made, which no production code reads: a refused owner's reconciles are counted here, because a suppressed warning alone does not show that the render is gone.
 	ownerGatewayWideRenders atomic.Int64
 	ownerGatewayAnswered    sync.Map
-	// UNIT_BOUNDARY_DESCRIPTION: the revision a member's listener carries under the previous two-volume layout, which hashes differently because its credential root does. Readiness and cutover accept either, so a retained old-layout pod is not called stale while it serves; only a canonical answer ever authorises a repair, because the two layouts are separate publications and the canonical one is no receipt for the other.
-	ownerGatewayLegacyRevisions sync.Map
 	// UNIT_BOUNDARY_DESCRIPTION: the arrival epoch the revision the owner last published for an agent encodes. Recorded with the revision and adopted with it, so a probe answer can be matched to the epoch it is evidence about.
 	ownerGatewayEpochs sync.Map
 	ownerGatewayOffers sync.Map
@@ -131,10 +128,9 @@ type AgentReconciler struct {
 	ownerGatewayBudget int
 	ownerProbeClient   *http.Client
 
-	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as when its deletes started finding nothing, and an owner gateway's previous-layout files (by gateway name). Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
-	ownGatewayGone              sync.Map
-	ownerGatewayGone            sync.Map
-	legacyOwnerGatewayFilesGone sync.Map
+	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as when its deletes started finding nothing. Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
+	ownGatewayGone   sync.Map
+	ownerGatewayGone sync.Map
 }
 
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, cfg *config.Config) *AgentReconciler {
@@ -207,12 +203,6 @@ func (r *AgentReconciler) assertStoreAbsorbed(ctx context.Context) error {
 		return nil
 	}
 	return r.absorbed(ctx)
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: AssertStoreAbsorbed is the gate the passes outside a reconcile call before
-// UNIT_BOUNDARY_DESCRIPTION: they collect anything.
-func (r *AgentReconciler) AssertStoreAbsorbed(ctx context.Context) error {
-	return r.assertStoreAbsorbed(ctx)
 }
 
 func (r *AgentReconciler) updateStatus(ctx context.Context, name string, mutate func(*apiv1.AgentStatus)) error {
@@ -980,16 +970,13 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	r.vmRunning.Delete(name)
 	r.vmAnswers.Delete(name)
 	r.allocationWaits.Delete(name)
-	r.vmDiskGrows.Delete(name)
 	r.notReadyPolls.Delete(name)
 	r.vmStartClocks.Delete(name)
 	r.ownerGatewayRevisions.Delete(name)
 	r.ownerGatewayAnswered.Delete(name)
-	r.ownerGatewayLegacyRevisions.Delete(name)
 	r.ownerGatewayEpochs.Delete(name)
 	r.ownGatewayGone.Delete(name)
 	r.ownerGatewayGone.Delete(owner)
-	r.legacyOwnerGatewayFilesGone.Delete(ownerGatewayName(r.config.ReleaseName, owner))
 
 	r.clearParkedRetry(name)
 	r.memoryWaitWrites.Delete(name)

@@ -189,11 +189,13 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	env["NO_PROXY"] += "," + vmGuestLocalCIDRs
 	env["no_proxy"] = env["NO_PROXY"]
 
-	legacyGiB, err := resolveVMDiskGiB(spec, defaults)
+	storageGiB, err := resolveVMDiskGiB(spec, defaults)
 	if err != nil {
 		return vmrunner.MachineStatus{}, false, err
 	}
-	storageGiB := r.machineDiskGiB(ctx, runner, owner, agent.Name, legacyGiB)
+	if pool, err := r.runnerStorageCeiling(ctx, owner); err == nil {
+		storageGiB = max(int(pool.Value()>>30), 1)
+	}
 
 	// UNIT_BOUNDARY_DESCRIPTION: only a start reads the leaf certificate and the pull auths, so only a start waits for them: a leaf that is not issuing or a pull Secret that cannot be read otherwise leaves a machine running under a stop request that the runner can carry out without either.
 	if running {
@@ -273,9 +275,6 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 			// UNIT_BOUNDARY_DESCRIPTION: a start the runner admitted changes what the owner holds, and the request it is sized from has to be the answer after that: sized from the read taken before the ensure, the next pass would ask for the whole demand again and the wave after it would step back down, resizing the pod on every admission.
 			demand = sized
 		}
-	}
-	if err == nil && st.DiskGiB > 0 {
-		r.vmDiskGrows.Store(name, true)
 	}
 	if r.config.VM.Runner.HostAddress == "" {
 		switch {
@@ -1121,28 +1120,7 @@ func (r *AgentReconciler) setMachineError(ctx context.Context, agent *apiv1.Agen
 	return r.setError(ctx, agent.Name, msg)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a vm agent has no disk size of its own: every disk is sparse and may grow to the owner's whole storage pool, so the claim's use is the owner's real use, which the runner's storage guard watches. A machine the runner does not hold yet is created at the pool, since every runner release creates a disk at the size it is asked for. An existing machine whose runner reports no disk size may be on an older release, which would restart a running machine to grow its disk, so it keeps the size the Agent's spec gives it: a new pool reboots no agent. So does a machine whose pool cannot be read, which the claim reports. The answer is remembered, and an ensure that reports a disk size marks the runner as one that grows disks, so the status is read once per machine.
-func (r *AgentReconciler) machineDiskGiB(ctx context.Context, runner *vmrunner.Client, owner, name string, legacyGiB int) int {
-	grows, known := r.vmDiskGrows.Load(name)
-	if !known {
-		st, err := runner.Status(ctx, name)
-		if err != nil {
-			return legacyGiB
-		}
-		grows = st.State == vmrunner.StateAbsent || st.DiskGiB > 0
-		r.vmDiskGrows.Store(name, grows)
-	}
-	if grows != true {
-		return legacyGiB
-	}
-	pool, err := r.runnerStorageCeiling(ctx, owner)
-	if err != nil {
-		return legacyGiB
-	}
-	return max(int(pool.Value()>>30), 1)
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a machine's storage is one disk holding one path, and that is the whole model. On a runner that grows a disk at the next start, the size worked out here only names the disk an older runner keeps (machineDiskGiB); the path rule holds on every runner. The size is one quantity, rounded once, and the path is not configurable: HOME is fixed, every template in the chart persists it and nothing else, and a machine's root lasts only until an image of another root generation boots. A mount that asks for anything else outside HOME is refused rather than dropped, because an agent whose work is silently discarded looks healthy until it stops. A size a persisted mount declares raises the disk rather than being dropped, since a spec that asks for 50Gi must not quietly get the chart's 10Gi. Several of them take the largest and not the sum, because they are all nested inside the one path a machine keeps and a sum would size the disk for capacity no single mount could have claimed.
+// UNIT_BOUNDARY_DESCRIPTION: a machine's storage is one disk holding one path, and that is the whole model. The size worked out here is the fallback when the owner's storage pool cannot be read; the path rule holds on every reconcile. The size is one quantity, rounded once, and the path is not configurable: HOME is fixed, every template in the chart persists it and nothing else, and a machine's root lasts only until an image of another root generation boots. A mount that asks for anything else outside HOME is refused rather than dropped, because an agent whose work is silently discarded looks healthy until it stops. A size a persisted mount declares raises the disk rather than being dropped, since a spec that asks for 50Gi must not quietly get the chart's 10Gi. Several of them take the largest and not the sum, because they are all nested inside the one path a machine keeps and a sum would size the disk for capacity no single mount could have claimed.
 func resolveVMDiskGiB(spec *apiv1.AgentSpec, defaults config.HarnessTemplateDefaults) (int, error) {
 	for _, m := range resolveSpecMounts(spec, defaults) {
 		if m.Persist && m.Path != agentHomeDir && !strings.HasPrefix(m.Path, agentHomeDir+"/") {
