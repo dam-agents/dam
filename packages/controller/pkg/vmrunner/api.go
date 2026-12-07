@@ -71,9 +71,7 @@ type MachineSpec struct {
 
 // UNIT_BOUNDARY_DESCRIPTION: a seed as the runner answers its upload: the
 // UNIT_BOUNDARY_DESCRIPTION: bytes it stored and their SHA-256 in lowercase
-// UNIT_BOUNDARY_DESCRIPTION: hex. vm-seed writes the answer it verified as
-// UNIT_BOUNDARY_DESCRIPTION: the copy Job's termination message, which is how
-// UNIT_BOUNDARY_DESCRIPTION: the controller learns the seed to expect.
+// UNIT_BOUNDARY_DESCRIPTION: hex.
 type SeedResult struct {
 	Bytes  uint64 `json:"bytes"`
 	SHA256 string `json:"sha256"`
@@ -219,6 +217,3 @@ const (
 	HeldReboot   = "reboot"
 	HeldFailed   = "failed"
 )
-
-// UNIT_BOUNDARY_DESCRIPTION: vm-seed's exit code for a copy that a fresh attempt cannot change — a home past a walk limit, or larger than the machine's disk.
-const SeedExitPermanent = 3

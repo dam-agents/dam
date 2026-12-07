@@ -30,9 +30,6 @@ struct Args {
     // UNIT_BOUNDARY_DESCRIPTION: bytes the node's cached images may occupy, reported in the runner's metrics; the service, not the runner, evicts to it.
     #[arg(long = "image-budget-bytes", default_value_t = 0)]
     image_budget_bytes: i64,
-    // UNIT_BOUNDARY_DESCRIPTION: retired and ignored: the node's harness tools directory. A hand-off starts a new release with the args the pod was created with, so a pod a controller from before the retirement rendered still passes it.
-    #[arg(long = "tools-dir", default_value = "", hide = true)]
-    _tools_dir: String,
     // UNIT_BOUNDARY_DESCRIPTION: the smolvm release's launcher. The runner drives smolvm as a library and forks no CLI, but the release is still where the libraries the VMM loads, the guest agent's root filesystem and the disk templates live — all beside this path, as the release's own launcher script finds them.
     #[arg(long, default_value = "/opt/smolvm/smolvm")]
     smolvm: PathBuf,
@@ -722,15 +719,6 @@ mod tests {
         assert!(!args.nested_virtualization);
     }
 
-    // TEST_SCENARIO: a pod that a controller from before the retirement of the node's harness tools rendered passes `--tools-dir`, and a hand-off starts the new release with those args. The runner must still start from them, or every hand-off onto it from such a pod fails.
-    #[test]
-    fn a_runner_handed_the_retired_tools_dir_still_starts() {
-        let mut argv = base_argv();
-        argv.push("--tools-dir=/var/lib/platform/tools".to_string());
-        Args::try_parse_from(&argv)
-            .unwrap_or_else(|e| panic!("the pod's arguments {argv:?} are rejected: {e}"));
-    }
-
     // TEST_SCENARIO: a flag nobody passes runs on its default, and a default is a second copy of a value its owner already holds — the port range the controller opens in the runner's NetworkPolicy, the path the image installs platform-init at. So every flag is set by the image or by the controller, and a new flag fails here until one of them sets it.
     #[test]
     fn every_flag_is_set_by_the_image_or_the_controller() {
@@ -745,7 +733,7 @@ mod tests {
         for flag in command
             .get_arguments()
             .filter_map(|arg| arg.get_long())
-            .filter(|flag| !matches!(*flag, "help" | "version" | "tools-dir"))
+            .filter(|flag| !matches!(*flag, "help" | "version"))
         {
             assert!(
                 passed.contains(&flag),
