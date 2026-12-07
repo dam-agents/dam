@@ -462,36 +462,12 @@ func hibernationOverride(agent *unstructured.Unstructured) *metav1.Duration {
 // UNIT_BOUNDARY_DESCRIPTION: the most of a status the controller reads: a few booleans and counts, and the background work an Agent reports, bounded upstream at 64 items of a few hundred characters each per Session. Everything past this is a guest talking past the question, and reading it would be the guest's memory to spend in the controller. KNOWN CEILING: an Agent that kept hundreds of tasks at once reports a larger status, and is then read as running rather than as idle — which keeps it up, never stops it.
 const idleStatusBodyLimit = 1 << 20
 
-// UNIT_BOUNDARY_DESCRIPTION: the probe's transport disables transparent decompression so the read budget bounds wire bytes rather than what a compressed stream inflates to, and clones http.DefaultTransport lazily so test harnesses that wrap http.DefaultTransport in TestMain are inherited.
-var (
-	idleProbeTransportOnce sync.Once
-	idleProbeTransport     http.RoundTripper
-)
-
-func getIdleProbeTransport() http.RoundTripper {
-	idleProbeTransportOnce.Do(func() {
-		if base, ok := http.DefaultTransport.(*http.Transport); ok {
-			t := base.Clone()
-			t.DisableCompression = true
-			idleProbeTransport = t
-			return
-		}
-		idleProbeTransport = http.DefaultTransport
-	})
-	return idleProbeTransport
-}
-
-func hasUnexpectedContentEncoding(h http.Header) bool {
-	for _, v := range h.Values("Content-Encoding") {
-		for _, tok := range strings.Split(v, ",") {
-			enc := strings.TrimSpace(tok)
-			if enc != "" && !strings.EqualFold(enc, "identity") {
-				return true
-			}
-		}
-	}
-	return false
-}
+// UNIT_BOUNDARY_DESCRIPTION: the probe's transport disables transparent decompression so the read budget bounds wire bytes rather than what a compressed stream inflates to, and clones http.DefaultTransport lazily so TestMain's guard is inherited.
+var idleProbeTransport = sync.OnceValue(func() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableCompression = true
+	return t
+})
 
 // UNIT_BOUNDARY_DESCRIPTION: reports whether the agent's `/api/status` says `idle`, and whether it answered at all within three seconds. A runner roll takes a silence as idle, so a stuck guest does not hold up the roll that would replace it; the idle checker asks twice, since a working guest that misses one probe is not an idle one; and a reclaim does not take it at all, since a guest saturated by a long turn is silent too.
 func agentIdleStatus(ctx context.Context, namespace, agentName string) (idle, answered bool) {
@@ -501,7 +477,7 @@ func agentIdleStatus(ctx context.Context, namespace, agentName string) (idle, an
 func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
 	client := &http.Client{
 		Timeout:   3 * time.Second,
-		Transport: telemetry.WrapProbeTransport(getIdleProbeTransport()),
+		Transport: telemetry.WrapProbeTransport(idleProbeTransport()),
 		/* UNIT_BOUNDARY_DESCRIPTION: an answer about the guest's state is the one this address gives: a redirect would let the guest hand the question to another service, and the address it hands it to answer instead. */
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -521,7 +497,7 @@ func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return false, false
 	}
-	if resp.Uncompressed || hasUnexpectedContentEncoding(resp.Header) {
+	if resp.Uncompressed || len(resp.Header.Values("Content-Encoding")) > 0 {
 		return false, true
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, idleStatusBodyLimit+1))
@@ -536,7 +512,7 @@ func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
 		Idle bool `json:"idle"`
 	}
 	if err := json.Unmarshal(body, &status); err != nil {
-		// UNIT_BOUNDARY_DESCRIPTION: the guest answered 200 and ended its response, so it was up when asked: a roll that treats silence as idle must not reboot a working Agent on malformed JSON.
+		// UNIT_BOUNDARY_DESCRIPTION: the guest answered 2xx and ended its response, so it was up when asked: a roll that treats silence as idle must not reboot a working Agent on malformed JSON.
 		return false, true
 	}
 	return status.Idle, true

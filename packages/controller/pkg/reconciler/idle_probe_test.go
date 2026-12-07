@@ -116,7 +116,7 @@ func TestIdleProbe_ClonesDefaultTransportAfterTestMain(t *testing.T) {
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	require.True(t, ok)
 
-	probeTransport, ok := getIdleProbeTransport().(*http.Transport)
+	probeTransport, ok := idleProbeTransport().(*http.Transport)
 	require.True(t, ok)
 
 	assert.True(t, probeTransport.DisableCompression)

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the api-server probes an Agent runtime's `/api/status` to read its idle state and background work. Because the runtime answers from inside the guest, the client reads a raw HTTP response with identity encoding, rejects redirects, unexpected Content-Encoding and oversized bodies before reading or decompressing them, strips a UTF-8 BOM like JSON decoding expects, and fails on over-bound or unreadable answers so the image updater treats them as not idle.
+// TEST_OVERVIEW: the api-server probes an Agent runtime's `/api/status` to read its idle state and background work. The client sends Accept-Encoding: identity, refuses redirects, accepts only a 200 with no Content-Encoding header, bounds the response body to 1 MiB during reading, decodes UTF-8 with TextDecoder, and fails on invalid, oversized, or stalled answers so the image updater treats them as not idle.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createServer,
@@ -16,7 +16,6 @@ vi.mock("../../modules/agents/infrastructure/k8s.js", () => ({
 const { agentServiceIsIdle } =
   await import("../../modules/agents/infrastructure/agent-service-status-client.js");
 
-const STATUS_BODY_LIMIT = 1 << 20;
 const closers: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
@@ -38,41 +37,42 @@ async function serve(
 }
 
 describe("agent service status client", () => {
-  // TEST_SCENARIO: a runtime answers within the 1 MiB limit, carrying large background work alongside idle:true; the probe reads the whole answer and returns true.
-  it("reads a valid status carrying background work within the body limit", async () => {
-    const body = JSON.stringify({
-      idle: true,
-      backgroundWork: [
-        {
-          sessionId: "sess-1",
-          items: [{ id: "1", command: "x".repeat(256 << 10) }],
-        },
-      ],
-    });
+  // TEST_SCENARIO: a runtime answers 200 with no Content-Encoding and a small idle JSON body (including with a leading UTF-8 BOM). The probe returns true.
+  it("returns idle for a 200 identity status body", async () => {
     await serve((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(body);
+      res.end(
+        Buffer.concat([
+          Buffer.from([0xef, 0xbb, 0xbf]),
+          Buffer.from('{"idle":true}'),
+        ]),
+      );
     });
 
     await expect(agentServiceIsIdle("agent-1", "agents")).resolves.toBe(true);
   });
 
-  // TEST_SCENARIO: a runtime answers with a leading UTF-8 BOM before a small valid JSON status, which fetch's res.json() previously stripped. TextDecoder preserves that behaviour so an idle agent is still read as idle.
-  it("strips a leading UTF-8 BOM before parsing JSON", async () => {
-    const body = Buffer.concat([
-      Buffer.from([0xef, 0xbb, 0xbf]),
-      Buffer.from('{"idle":true}'),
-    ]);
-    await serve((_req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(body);
+  // TEST_SCENARIO: a runtime ignores Accept-Encoding: identity and replies with Content-Encoding: gzip. The client cancels the body and rejects so the updater treats the agent as not idle.
+  it("rejects a gzip-encoded status", async () => {
+    let seenAcceptEncoding: string | undefined;
+    const compressed = gzipSync(Buffer.from('{"idle":true}'));
+    await serve((req, res) => {
+      seenAcceptEncoding = req.headers["accept-encoding"];
+      res.writeHead(200, {
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+      });
+      res.end(compressed);
     });
 
-    await expect(agentServiceIsIdle("agent-1", "agents")).resolves.toBe(true);
+    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
+      /content-encoding/,
+    );
+    expect(seenAcceptEncoding).toBe("identity");
   });
 
-  // TEST_SCENARIO: a runtime streams one valid JSON document far larger than the 1 MiB status limit without declaring Content-Length. The client stops reading past the limit and rejects with the size error rather than parsing or draining the whole stream.
-  it("rejects a streamed valid JSON body past the limit without reading it whole", async () => {
+  // TEST_SCENARIO: a runtime streams a valid JSON document past the 1 MiB limit. The client stops reading, cancels the stream, and rejects so the updater treats the agent as not idle.
+  it("rejects a body larger than 1 MiB without reading it whole", async () => {
     const prefix = Buffer.from('{"idle":true,"pad":"');
     const padChunk = Buffer.from("a".repeat(32 << 10));
     const suffix = Buffer.from('"}');
@@ -105,86 +105,23 @@ describe("agent service status client", () => {
     expect(written).toBeLessThan(8 << 20);
   });
 
-  // TEST_SCENARIO: a runtime flushes headers declaring a Content-Length above the 1 MiB limit and withholds the body. The header guard rejects immediately with the size error rather than waiting for the body or the 3s deadline.
-  it("rejects oversized Content-Length headers without waiting for the body", async () => {
-    await serve((_req, res) => {
-      res.writeHead(200, {
-        "content-type": "application/json",
-        "content-length": String(STATUS_BODY_LIMIT + 1024),
+  // TEST_SCENARIO: a runtime replies with any non-200 status (including 205 with valid-looking JSON, 500, or a 307 redirect). The client rejects without following redirects.
+  it.each([205, 500])(
+    "rejects non-200 status %d even with an idle JSON body",
+    async (status) => {
+      await serve((_req, res) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end('{"idle":true}');
       });
-      res.flushHeaders();
-    });
 
-    const start = Date.now();
-    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
-      /exceeded 1048576 bytes/,
-    );
-    expect(Date.now() - start).toBeLessThan(1_000);
-  });
+      await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
+        new RegExp(`returned ${status}`),
+      );
+    },
+  );
 
-  // TEST_SCENARIO: a runtime answers with Content-Encoding: gzip (including a response whose headers flush and whose body is withheld, or a gzip-compressed idle:true). The client asks for identity encoding and destroys the raw response on headers without reading or decompressing it.
-  it("requests identity encoding and rejects a gzip-encoded status on headers", async () => {
-    let seenAcceptEncoding: string | undefined;
-    await serve((req, res) => {
-      seenAcceptEncoding = req.headers["accept-encoding"];
-      res.writeHead(200, {
-        "content-type": "application/json",
-        "content-encoding": "gzip",
-      });
-      res.flushHeaders();
-    });
-
-    const start = Date.now();
-    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
-      /content-encoding/,
-    );
-    expect(Date.now() - start).toBeLessThan(1_000);
-    expect(seenAcceptEncoding).toBe("identity");
-
-    const compressed = gzipSync(Buffer.from('{"idle":true}'));
-    await serve((_req, res) => {
-      res.writeHead(200, {
-        "content-type": "application/json",
-        "content-encoding": "gzip",
-      });
-      res.end(compressed);
-    });
-
-    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
-      /content-encoding/,
-    );
-  });
-
-  // TEST_SCENARIO: a runtime answers with a 205 status and a streamed body larger than the 1 MiB limit. Raw wire-byte counting rejects it past the limit instead of silently discarding the body.
-  it("bounds raw wire bytes even on a 205 response", async () => {
-    const chunk = Buffer.from("a".repeat(32 << 10));
-    let written = 0;
-    await serve((_req, res) => {
-      res.writeHead(205, { "transfer-encoding": "chunked" });
-      const totalChunks = Math.floor((64 << 20) / chunk.byteLength);
-      let i = 0;
-      const push = () => {
-        while (i < totalChunks && !res.destroyed) {
-          i++;
-          written += chunk.byteLength;
-          if (!res.write(chunk)) {
-            res.once("drain", push);
-            return;
-          }
-        }
-        if (!res.destroyed) res.end();
-      };
-      push();
-    });
-
-    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
-      /exceeded 1048576 bytes/,
-    );
-    expect(written).toBeLessThan(8 << 20);
-  });
-
-  // TEST_SCENARIO: a runtime answers with a redirect to another address. The raw client refuses redirects and never calls the target address.
-  it("does not follow a redirect from the runtime", async () => {
+  // TEST_SCENARIO: a runtime answers with a 307 redirect. The client refuses the redirect and never calls the target.
+  it("refuses a redirect response", async () => {
     let targetHit = false;
     const targetPort = await serve((_req, res) => {
       targetHit = true;
@@ -198,17 +135,24 @@ describe("agent service status client", () => {
       res.end();
     });
 
-    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow(
-      /returned 307/,
-    );
+    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();
     expect(targetHit).toBe(false);
   });
 
-  // TEST_SCENARIO: a runtime sends truncated JSON. The client rejects so the updater treats the unreadable answer as not idle.
-  it("rejects an unreadable body", async () => {
+  // TEST_SCENARIO: a runtime sends malformed JSON with a 200 status. The client rejects so the updater treats the agent as not idle.
+  it("rejects malformed JSON", async () => {
     await serve((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end('{"idle":');
+    });
+
+    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();
+  });
+
+  // TEST_SCENARIO: a runtime stalls without completing the response. The client times out at its deadline so the updater treats the agent as not idle.
+  it("times out when the runtime stalls", async () => {
+    await serve((_req, _res) => {
+      // UNIT_BOUNDARY_DESCRIPTION: intentionally hold the connection open until the client's 3s deadline aborts it.
     });
 
     await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();

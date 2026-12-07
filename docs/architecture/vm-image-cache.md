@@ -29,7 +29,7 @@ On OpenShift the service labels the directory for confined runners; [`etc/opensh
 
 A create resolves its reference to a digest and boots the tree under it.
 Two tags of one image share a tree, and a mutable tag is never frozen at its first name.
-A pinned digest is never resolved, and a failed tag lookup boots the tag's last digest.
+A pinned digest is never resolved, and a failed tag lookup falls back to the last known digest, if any.
 A machine records the digest it booted, so its runner knows which tree it holds after a tag moves.
 Every read names the node's platform, so a tag resolves to its image, not a multi-arch index.
 
