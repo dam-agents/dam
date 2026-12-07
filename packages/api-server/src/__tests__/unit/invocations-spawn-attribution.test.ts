@@ -1,12 +1,9 @@
 import { describe, expect, test } from "vitest";
 
-import {
-  createInvocationsService,
-  UnresolvableDriverError,
-} from "../../modules/invocations/services/invocations-service.js";
+import { UnresolvableDriverError } from "../../modules/invocations/services/invocations-service.js";
 import {
   fakeInvocationsRepo,
-  fakeOwnerQuestions,
+  stubInvocationsService,
 } from "../helpers/invocations-repo.js";
 
 interface Recorder {
@@ -27,8 +24,7 @@ function makeService(opts: {
       rec.deleted.push(id);
     },
   });
-  const service = createInvocationsService({
-    owner: "owner-1",
+  const service = stubInvocationsService({
     repo,
     agents: {
       create: async (input: Record<string, unknown>) => {
@@ -38,21 +34,10 @@ function makeService(opts: {
       delete: async () => {},
     } as never,
     driverResolution: { resolveRoot: opts.resolveRoot },
-    reaper: { reap: async () => {} },
-    stopper: {
-      stop: async () => ({ stopped: false }),
-      running: async () => false,
-    },
-    reportedReap: { afterReport: () => {} },
-    questions: fakeOwnerQuestions(),
-    cancel: { settled: async () => true },
     runtimeMutator: {
       bump: async () => 0,
       enqueueAfterCommit: async () => {},
     } as never,
-    wakeAgent: async () => {},
-    readHarnessConfigSupport: async () => null,
-    scriptOutputsAvailable: true,
   });
   return { rec, service };
 }

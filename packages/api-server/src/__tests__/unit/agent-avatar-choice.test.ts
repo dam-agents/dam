@@ -1,100 +1,11 @@
 // TEST_OVERVIEW: an owner picks one of the fixed avatar characters for an agent at create or later in its settings, or clears the choice. The choice travels on the Agent's spec, so the UI and Slack show the same character, and renaming the agent keeps it. An agent with no choice shows the character picked from its owner and name, and a rename stores that character so the avatar stays.
 import { avatarCharacter } from "api-server-api/avatar/svg";
 import { agentUpdateInputSchema, toAgentView } from "api-server-api";
-import { describe, expect, it, vi } from "vitest";
-import { createAgentsService } from "../../modules/agents/services/agents-service.js";
-import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
+import { describe, expect, it } from "vitest";
+import { stubAgentsService } from "../helpers/agents-service-stub.js";
 
-type AgentsDeps = Parameters<typeof createAgentsService>[0];
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
-
-function setup(stored: { avatar?: string } = {}) {
-  const patchSpec = vi.fn(
-    async (
-      id: string,
-      owner: string | undefined,
-      patch: Record<string, unknown>,
-    ) =>
-      parseInfraAgent({
-        metadata: {
-          name: id,
-          labels: { "agent-platform.ai/owner": owner ?? "owner-1" },
-        },
-        spec: {
-          name: "test-agent",
-          image: "example.com/agent:latest",
-          ...patch,
-        },
-      }),
-  );
-  const persist = vi.fn(
-    async (spec: Record<string, unknown>, owner: string, id: string) =>
-      parseInfraAgent({
-        metadata: { name: id, labels: { "agent-platform.ai/owner": owner } },
-        spec,
-      }),
-  );
-  const agents = createAgentsService({
-    owner: "owner-1",
-    actor: "owner-1",
-    repo: unused<AgentsDeps["repo"]>({
-      list: async () => [],
-      get: async (id) =>
-        parseInfraAgent({
-          metadata: {
-            name: id,
-            labels: { "agent-platform.ai/owner": "owner-1" },
-          },
-          spec: {
-            name: "test-agent",
-            image: "example.com/agent:latest",
-            ...stored,
-          },
-        }),
-      create: persist,
-      updateSpec: patchSpec,
-    }),
-    agentEnvRepo: unused<AgentsDeps["agentEnvRepo"]>({
-      replace: async () => {},
-      list: async () => [],
-    }),
-    registrySecretPort: unused(),
-    secretRefs: unused(),
-    agentDefaultLimits: { cpu: "1", memory: "1Gi" },
-    agentIdleTimeoutMinutes: 5,
-    cleanupHooks: [],
-    readTemplateSpec: async () => null,
-    runtimeMutator: unused<AgentsDeps["runtimeMutator"]>({
-      bump: async () => 1,
-      enqueueAfterCommit: async () => {},
-    }),
-    contributionsProgress: unused(),
-    agentServiceStatus: unused(),
-    listChannelsByOwner: async () => new Map(),
-    listChannelsByAgent: async () => [],
-    deleteChannelByType: async () => {},
-    deleteSlackChannelByAgent: async () => false,
-    forgetSlackThreads: async () => 0,
-    forgetAllSlackThreads: async () => {},
-    unitOfWork: unused(),
-    channelsTxRepo: unused(),
-    resolveSlackWorkspace: async () => ({ kind: "unknown" }),
-    findSlackBindings: async () => [],
-    onboardingChecklists: { readMany: async () => new Map() },
-    editors: unused<AgentsDeps["editors"]>(),
-    editorEmail: null,
-    resolveUserEmail: async () => null,
-  });
-  return { agents, persist, patchSpec };
-}
+const setup = (stored: { avatar?: string } = {}) =>
+  stubAgentsService(() => stored);
 
 const create = { name: "test-agent", image: "example.com/agent:latest" };
 
