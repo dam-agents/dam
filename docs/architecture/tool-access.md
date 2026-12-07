@@ -62,6 +62,8 @@ The dialog shows the Agent's description once, at the top, read-only, under "Thi
 Each tool and operation row has a fifth choice beside the four modes, "Default", which names what the row follows now, such as "Default (Ask once)": the group's Default for a tool, the tool's rule for an operation.
 A row with no rule of its own has Default selected, such as a tool the server added after the rules were set; choosing it removes the row's own rule, and Save stores none.
 A group's control has only the four modes.
+A tool or an operation that does not only read and runs without asking, by its own Allow or a Default that follows Allow, shows a warning, "Can change things without asking"; the Default of the tools that post or change set to Allow shows "Tools without their own rule can change things without asking".
+The dialog has no summary of the access in its footer, and an Agent's Connections list shows none on the Connection's row: the warnings on the rows say which tools run without asking.
 A rule a person set shows "Changed by you", or the email of who changed it, and when it last changed, in the viewer's locale, such as "Changed by you · last changed Dec 7, 3:27 PM"; a group's shows beside its Default, and a rule from the description or copied from the release before shows none.
 
 The onboarding writes through an API of the api-server's own, `/internal/sentry`, served on a port the api-server's Service publishes and no ingress routes to, so it is reachable in the cluster only.
@@ -73,9 +75,10 @@ Turning Sentry off leaves the rules from the description in place; they no longe
 
 A rule a person set always wins: a write from the description skips any scope that holds a rule a person set, or one copied from the release before, and never deletes it.
 A write rewrites only the rules from the description: one it keeps with the same mode stays, with its remembered answer, even when only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted.
-A write from the description also sets both group rules, the read tools and every other tool, from the description, with the reason "Not named by this agent's description: asked once.".
-Each is ask once, or block where the Connection's own tool mode blocks that group, so the description never makes a group looser than the Connection: on a read-only Connection a tool that does not read stays blocked, and on an allow-all or needs-approval Connection both groups ask once.
-So on an Agent with Sentry on, a tool the description does not name, a tool the server adds later included, asks once and then follows its remembered answer, unless the Connection blocks it.
+A write from the description also sets both group rules, the read tools and every other tool, from the description, each with a short reason such as "Not named by this agent's description: allowed.".
+The read tools are allowed, as every tool mode allows them; every other tool asks once ("… asked once."), or is blocked where the Connection's own tool mode blocks it ("… blocked."), so the description never makes a group looser than the Connection: on a read-only Connection a tool that does not read stays blocked, and on an allow-all or needs-approval Connection it asks once.
+So on an Agent with Sentry on, a read tool the description does not name is allowed, and any other, a tool the server adds later included, asks once and then follows its remembered answer, unless the Connection blocks it.
+A group rule a person set still equal to the grant's starting access is always written again as the description's, even where its mode is the same, so it carries the description's reason and no "Changed by" mark.
 A group rule a person set, or one copied from the release before, wins and is never overwritten, unless it still equals the grant's starting access, the rules stored when the grant was made from the Connection's tool mode: that one the description replaces, also when its owner chose the same value on purpose.
 An unchanged group rule keeps its row and its remembered answer when the description is written again, like any other unchanged rule.
 A person's save of the tool access keeps the rules from the description it leaves as they were, also one the save drops because it equals its group's or its tool's rule; a rule the save changes becomes that person's.

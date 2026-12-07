@@ -26,13 +26,11 @@ import {
   useSetGrantToolAccess,
 } from "../api/mutations.js";
 import {
-  accessSummary,
   answerRuleKey,
   sameAccess,
   TOOL_GROUP_TITLE,
 } from "../lib/grant-tool-access.js";
 import { mutationMessage } from "../lib/mutation-message.js";
-import { AccessSummaryBadge } from "./access-summary-label.js";
 import { AgentDescription } from "./agent-description.js";
 import { ToolListStatus } from "./tool-list-status.js";
 import {
@@ -59,7 +57,7 @@ interface Props {
 const NO_ANSWERS: readonly GrantToolAnswer[] = [];
 const NO_ORIGINS: readonly GrantToolOrigin[] = [];
 
-// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner sets what one Agent may do with the tools of one MCP connection: a rule for the tools that read and one for the tools that post or change, each the default for its tools without their own rule, and a tool that differs from its group as an exception. Each rule is Allow, Ask always, Ask once or Block; a rule a person set says who changed it and when, and may reset to the description's rule, and Default on a tool or an operation removes its own rule (see the group); an Ask once rule shows its remembered answer, who gave it and when, with Ask again, which forgets the answer at once, apart from Save. A tool the server adds later follows the second group. At the top, the Agent's description, read-only, for reference, and the rules of the whole Agent of the Agent's own policy and of the company security policy, the Agent's policy's first; a tool or an operation a policy rule covers shows a lock with the rule in its tooltip, beside the Agent's own rule, which stays the owner's to change. Save changes this Agent's grant only, never another Agent's, and forgets the answer of every rule whose mode it changes.
+// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner sets what one Agent may do with the tools of one MCP connection: a rule for the tools that read and one for the tools that post or change, each the default for its tools without their own rule, and a tool that differs from its group as an exception. Each rule is Allow, Ask always, Ask once or Block; a rule a person set says who changed it and when, and may reset to the description's rule, and Default on a tool or an operation removes its own rule (see the group); an Ask once rule shows its remembered answer, who gave it and when, with Ask again, which forgets the answer at once, apart from Save. A tool the server adds later follows the second group. At the top, the Agent's description, read-only, for reference, and the rules of the whole Agent of its own policy ("Agent policy · only testers · “…”") above the company security policy's; a tool or an operation a rule of either policy covers, where it matters, shows a lock with the rules in its tooltip, the Agent's policy's first, beside the Agent's own rule, which stays the owner's to change. Save changes this Agent's grant only, never another Agent's, and forgets the answer of every rule whose mode it changes.
 export function GrantToolAccessDialog({
   agent,
   connection,
@@ -206,12 +204,6 @@ export function GrantToolAccessDialog({
         )}
       </DialogBody>
       <DialogActions
-        leading={
-          <AccessSummaryBadge
-            summary={accessSummary(draft, tools)}
-            testId="grant-tool-access-summary"
-          />
-        }
         onCancel={onClose}
         cancelDisabled={save.isPending}
         label="Save"

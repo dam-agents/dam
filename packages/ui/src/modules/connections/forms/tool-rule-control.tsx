@@ -85,7 +85,7 @@ export function ToolRuleControl({
           value={item.value}
           data-testid={testId && `${testId}-${item.value}`}
           className={cn(
-            "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground ring-offset-background transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            "inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-sm font-medium text-muted-foreground ring-offset-background transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             "data-[state=checked]:text-foreground",
             !quiet &&
               "data-[state=checked]:bg-card data-[state=checked]:ring-1 data-[state=checked]:ring-border",

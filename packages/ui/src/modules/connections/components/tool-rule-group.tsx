@@ -34,6 +34,7 @@ import { OwnerRuleMark } from "./owner-rule-mark.js";
 import { RememberedAnswer } from "./remembered-answer.js";
 import type { RuleReset } from "./rule-reset.js";
 import { ToolRuleRow } from "./tool-rule-row.js";
+import { UNASKED_DEFAULT, UnaskedMark } from "./unasked-mark.js";
 
 function ownRulesLine(withOwn: number, of: number): string | null {
   if (withOwn === 0) return null;
@@ -144,7 +145,7 @@ function answerNode(
   ) : null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule, captioned "Default", for tools without their own rule, such as tools the server adds later, and named "Default for tools that read" or "Default for tools that post or change", how many tools it holds and how many of them have their own rule, with who changed a rule a person set and when, and the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own control, whose fifth choice, Default, follows the group; a rule a person set shows who changed it and when, and may reset to the description's (see `resetOf`). A tool that does several things through its arguments lists its operations under it, each the same way. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A tool or an operation a company rule covers, of the whole Agent included, shows a lock beside its control; a group holding a tool a company rule names opens at once.
+// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule, captioned "Default", for tools without their own rule, such as tools the server adds later, and named "Default for tools that read" or "Default for tools that post or change", how many tools it holds and how many of them have their own rule, a warning when the Default of the tools that post or change is Allow, with who changed a rule a person set and when, and the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own control, whose fifth choice, Default, follows the group; a rule a person set shows who changed it and when, and may reset to the description's (see `resetOf`). A tool that does several things through its arguments lists its operations under it, each the same way. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A tool or an operation a company rule covers, of the whole Agent included, shows a lock beside its control; a group holding a tool a company rule names opens at once.
 export function ToolRuleGroup({
   group,
   access,
@@ -235,18 +236,26 @@ export function ToolRuleGroup({
             for tools without their own rule, such as tools the server adds
             later
           </span>
-          <ToolRuleControl
-            value={access[group]}
-            onChange={(rule) =>
-              onChange(withGroupRule(access, group, rule, tools))
-            }
-            label={defaultLabel}
-            testId={`tool-group-${group}-rule`}
-          />
+          <span className="flex items-center gap-2">
+            {group === "write" && access.write === "allow" && (
+              <UnaskedMark
+                label={UNASKED_DEFAULT}
+                testId={`tool-group-${group}-unasked`}
+              />
+            )}
+            <ToolRuleControl
+              value={access[group]}
+              onChange={(rule) =>
+                onChange(withGroupRule(access, group, rule, tools))
+              }
+              label={defaultLabel}
+              testId={`tool-group-${group}-rule`}
+            />
+          </span>
         </div>
       </div>
       {open && groupTools.length > 0 && (
-        <ul className="divide-y divide-border-hairline border-t border-border-hairline px-3">
+        <ul className="divide-y divide-border-hairline border-t border-border-hairline px-2">
           {groupTools.map(({ name, listed }) => (
             <ToolRuleRow
               key={name}
@@ -255,6 +264,7 @@ export function ToolRuleGroup({
               rule={toolRuleOf(access, name, tools)}
               exception={exceptionNames.has(name)}
               own={overrideOf(access, name) !== undefined}
+              changes={group === "write"}
               onChange={(rule) =>
                 onChange(withToolRule(access, name, rule, tools))
               }
