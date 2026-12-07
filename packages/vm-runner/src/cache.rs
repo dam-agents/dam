@@ -243,10 +243,13 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a walk that cannot read part of a tree has counted only the part it could, and a weight is what a finished tree is charged: it reports what it could not read rather than letting the tree be charged at less than it takes. An image may hold a directory a person cannot read.
+    // TEST_SCENARIO: a walk that cannot read part of a tree has counted only the part it could, and a weight is what a finished tree is charged: it reports what it could not read rather than letting the tree be charged at less than it takes. An image may hold a directory a person cannot read; the tree is made unreadable by its mode, so the test holds only where the mode keeps this process out.
     #[test]
     fn a_tree_the_walk_cannot_finish_reports_it() {
         use std::os::unix::fs::PermissionsExt;
+        if !crate::testdir::mode_keeps_out_the_process() {
+            return;
+        }
         let dir = TempDir::new("weigh-refused");
         let tree = dir.path().join("tree");
         let hidden = tree.join("hidden");

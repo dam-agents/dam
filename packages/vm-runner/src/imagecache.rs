@@ -35,12 +35,6 @@ pub struct ImageCache {
     // UNIT_BOUNDARY_DESCRIPTION: where a test stands at the point a hold takes the memory lock, so it can prove the hold reached that lock before an eviction that renames a tree away resumes: a hold that checked a tree before the lock would be told about a tree that is still there.
     #[cfg(test)]
     at_hold: Mutex<Option<Box<dyn Fn() + Send>>>,
-    // UNIT_BOUNDARY_DESCRIPTION: what a test has the filesystem report about its room, as the kernel reports it: one raw snapshot, read for bytes and inodes exactly as a real one is. Nothing sets one in production.
-    #[cfg(test)]
-    statvfs: Mutex<Option<libc::statvfs>>,
-    // UNIT_BOUNDARY_DESCRIPTION: how many times this cache asked the filesystem about its room, so a test can prove admission asks once. Nothing reads it in production.
-    #[cfg(test)]
-    statvfs_calls: AtomicU64,
 }
 
 pub const ROOTFS_DIR: &str = "rootfs";
@@ -224,10 +218,6 @@ impl ImageCache {
             retiring: Mutex::new(None),
             #[cfg(test)]
             at_hold: Mutex::new(None),
-            #[cfg(test)]
-            statvfs: Mutex::new(None),
-            #[cfg(test)]
-            statvfs_calls: AtomicU64::new(0),
         }
     }
 
@@ -599,29 +589,31 @@ impl ImageCache {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: what statvfs reports of the cache's filesystem — its bytes free, its size, and its inodes — with the share of its bytes a fetch must leave free. It is the one snapshot admission reads both shortages from. An evicted tree still being deleted is not in the free figure until it is gone: statvfs already reports the part of it that is gone, so adding all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation against this, though what it has written is already out of the free figure, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
-    fn disk(&self) -> Option<(fetch::Space, u64)> {
-        #[cfg(test)]
-        self.statvfs_calls.fetch_add(1, Ordering::Relaxed);
-        #[cfg(test)]
-        let seeded = {
-            let seeded = locked(&self.statvfs);
-            seeded.as_ref().map(fetch::Space::from_statvfs)
+    // UNIT_BOUNDARY_DESCRIPTION: what statvfs reports of the cache's filesystem — its bytes free, its size, and its inodes — with the share of its bytes a fetch must leave free, or a refusal when it cannot be asked while there is a share to keep: a filesystem that answers nothing cannot show that it has that share of its inodes free, so no fetch is admitted on it, and the refusal is one the caller retries as it does any other lack of room. With no share to keep there is nothing to ask about, and the bytes go unchecked as they always did. It is the one snapshot a fetch reads both shortages from. An evicted tree still being deleted is not in the free figure until it is gone: statvfs already reports the part of it that is gone, so adding all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation against this, though what it has written is already out of the free figure, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
+    fn disk(&self) -> anyhow::Result<Option<(fetch::Space, u64)>> {
+        let Some(space) = fetch::disk_space(&self.config.dir) else {
+            if self.config.min_free_percent == 0 {
+                return Ok(None);
+            }
+            tracing::warn!(
+                min_free_percent = self.config.min_free_percent,
+                "image cache: refusing to fetch, the filesystem could not be asked about its room"
+            );
+            return Err(cache_full(format!(
+                "the filesystem holding the image cache could not be asked how much room it has, and a fetch must leave {}% of its inodes free there, so nothing is admitted until it answers",
+                self.config.min_free_percent
+            )));
         };
-        #[cfg(test)]
-        let space = seeded.or_else(|| fetch::disk_space(&self.config.dir))?;
-        #[cfg(not(test))]
-        let space = fetch::disk_space(&self.config.dir)?;
-        Some((
+        Ok(Some((
             space,
             space
                 .size
                 .div_ceil(100)
                 .saturating_mul(self.config.min_free_percent),
-        ))
+        )))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is `need` inside its budget, and further while the fetches under way leave less than `need` under the ceiling, and then until the filesystem has `need` to spare past its reserve and the fetches under way, counting trees still being deleted as gone; a disk already under its reserve is short of the gap too. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate. One snapshot of the filesystem answers for both its bytes and its inodes, and it is read before the first eviction: a filesystem short of inodes refuses the fetch before anything is deleted for room that fetch may not get.
+    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is inside what its budget and the ceiling leave, and until the filesystem has `need` to spare past its reserve and the fetches under way, counting trees still being deleted as gone; a disk already under its reserve is short of the gap too. Those targets are worked out from one snapshot of the filesystem taken before anything is deleted, so a figure the eviction frees is not counted twice or left out, and one pass takes what all of them need rather than one target and then another. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate. A filesystem short of inodes refuses the fetch before anything is deleted for room that fetch may not get.
     fn make_room(&self, need: u64) -> anyhow::Result<Trim> {
         if self.config.budget <= 0 {
             return Ok(Trim::default());
@@ -632,24 +624,22 @@ impl ImageCache {
             let under = ceiling.saturating_sub(need).saturating_sub(in_flight);
             budget = budget.min(i64::try_from(under).unwrap_or(i64::MAX));
         }
-        let space = self.disk();
+        let space = self.disk()?;
         if let Some((space, _)) = space {
             self.check_inodes(&space)?;
         }
-        let mut trim = self.evict_to(None, budget.max(1));
         let deleting = self.reclaiming.load(Ordering::Relaxed);
-        if let Some(short) = space.and_then(|(space, reserve)| {
+        let short = space.and_then(|(space, reserve)| {
             reserve
                 .saturating_add(in_flight)
                 .saturating_add(need)
                 .checked_sub(space.free.saturating_add(deleting))
-        }) {
+        });
+        if let Some(short) = short {
             let used = self.used();
-            let more = self.evict_to(None, used.saturating_sub(short).max(1) as i64);
-            trim.freed.extend(more.freed);
-            trim.used = more.used;
+            budget = budget.min(used.saturating_sub(short).max(1) as i64);
         }
-        Ok(trim)
+        Ok(self.evict_to(None, budget.max(1)))
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: refuses a fetch while fewer than `min_free_percent` of the filesystem's inodes are free, where it counts them: a lack of capacity, since nothing the cache evicts is chosen for its inodes. It reads the share and not a reserve of it, so the inodes a fetch's own unpack will take are not kept back for it.
@@ -673,7 +663,7 @@ impl ImageCache {
         )))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or an evicted tree was being deleted at any point of it, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the half of the budget it may take, and is refused as an image this cache cannot serve, before anything is evicted, when that half is under the least an unpack is taken to stream: no eviction could make such an image fit. It is refused only once nothing more can be evicted and nothing is still being deleted.
+    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or an evicted tree was being deleted at any point of it, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the half of the budget it may take, and is refused as an image this cache cannot serve, before anything is evicted, when that half is under the least an unpack is taken to stream: no eviction could make such an image fit. It is refused only once nothing more can be evicted and nothing is still being deleted, and a refusal read before any eviction, such as a filesystem short of inodes, waits that deletion out the same way rather than starting one.
     fn reserve(
         &self,
         need: u64,
@@ -699,7 +689,16 @@ impl ImageCache {
         };
         loop {
             let deleting = self.reclaiming.load(Ordering::Relaxed) > 0;
-            let more = self.make_room(room_for)?;
+            let more = match self.make_room(room_for) {
+                Ok(more) => more,
+                Err(refused) => {
+                    if !deleting || Instant::now() >= deadline {
+                        return Err(refused);
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+            };
             let evicted = !more.freed.is_empty();
             trim.freed.extend(more.freed);
             trim.used = more.used;
@@ -729,7 +728,7 @@ impl ImageCache {
         let mut memory = locked(&self.memory);
         let in_flight = memory.in_flight;
         let used: u64 = memory.entries.values().map(|e| e.size).sum();
-        let space = self.disk();
+        let space = self.disk()?;
         let room = space
             .map(|(space, reserve)| space.free.saturating_sub(reserve).saturating_sub(in_flight));
         if let Some((space, _)) = space {
@@ -1056,7 +1055,7 @@ impl ImageCache {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: weighs every entry already in the directory, once, the first time the cache needs its size. The trees are walked outside the memory lock, so a hold or a resolve never waits on the walk; an entry written since opening was weighed as it was written and keeps that weight. A tree the walk cannot finish leaves the scan incomplete: nothing is admitted on a figure that leaves a tree out, and the next call walks them all again. The walk is tried twice because an eviction renames a tree away while it runs, which that walk reads as a tree it cannot weigh; a second failure is the answer.
+    // UNIT_BOUNDARY_DESCRIPTION: weighs every entry already in the directory, once, the first time the cache needs its size. The trees are walked outside the memory lock, so a hold or a resolve never waits on the walk; an entry written since opening was weighed as it was written and keeps that weight. A tree whose walk fails leaves the scan incomplete and is not recorded as weighed at nothing: the caller gets the error and the next call walks the trees again. The walk is tried twice because an eviction renames a tree away while it runs, which that walk reads as a tree it cannot weigh; a second failure is the answer.
     fn measure(&self) -> anyhow::Result<()> {
         if locked(&self.memory).measured {
             return Ok(());

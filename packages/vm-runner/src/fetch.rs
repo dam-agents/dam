@@ -403,7 +403,22 @@ pub struct Space {
     pub inodes: Option<(u64, u64)>,
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the snapshots a test has the filesystem report for one directory, in place of the kernel's answers: the first is answered until the test seeds a next one, so a test can change what a second read sees, and `reads` is how many were asked for. A directory nothing is seeded for is read from the kernel, so tests that seed share nothing. Nothing seeds one in production.
+#[cfg(test)]
+static SEEDED: std::sync::Mutex<Option<Vec<Seeded>>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+struct Seeded {
+    dir: PathBuf,
+    snapshots: Vec<libc::statvfs>,
+    reads: usize,
+}
+
 pub fn disk_space(dir: &Path) -> Option<Space> {
+    #[cfg(test)]
+    if let Some(space) = seeded(dir) {
+        return Some(space);
+    }
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs is plain old data, and all-zero bytes are a valid value of it.
@@ -413,9 +428,45 @@ pub fn disk_space(dir: &Path) -> Option<Space> {
     (rc == 0).then(|| Space::from_statvfs(&stat))
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: what `dir` had seeded for it and how often it has now been read, or nothing when the test reads the kernel's answer.
+#[cfg(test)]
+fn seeded(dir: &Path) -> Option<Space> {
+    let mut seeded = crate::locked(&SEEDED);
+    let seeded = seeded
+        .as_mut()?
+        .iter_mut()
+        .find(|seeded| seeded.dir == dir)?;
+    let stat = &seeded.snapshots[seeded.reads.min(seeded.snapshots.len() - 1)];
+    let space = Space::from_statvfs(stat);
+    seeded.reads += 1;
+    Some(space)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: has the filesystem answer `dir` with these snapshots in turn, the last one for every read past them.
+#[cfg(test)]
+pub(crate) fn seed_statvfs(dir: &Path, snapshots: Vec<libc::statvfs>) {
+    let mut seeded = crate::locked(&SEEDED);
+    let seeded = seeded.get_or_insert_with(Vec::new);
+    seeded.retain(|seeded| seeded.dir != dir);
+    seeded.push(Seeded {
+        dir: dir.to_path_buf(),
+        snapshots,
+        reads: 0,
+    });
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how many times `dir` was read.
+#[cfg(test)]
+pub(crate) fn statvfs_reads(dir: &Path) -> usize {
+    crate::locked(&SEEDED)
+        .as_ref()
+        .and_then(|seeded| seeded.iter().find(|seeded| seeded.dir == dir))
+        .map_or(0, |seeded| seeded.reads)
+}
+
 impl Space {
     // UNIT_BOUNDARY_DESCRIPTION: the room one statvfs snapshot reports, in bytes and in inodes. A filesystem that keeps no inode count reports 0 of both, as btrfs does, and is asked about neither: a fetch reads nothing about inodes there rather than reading it as full.
-    pub fn from_statvfs(stat: &libc::statvfs) -> Space {
+    pub(crate) fn from_statvfs(stat: &libc::statvfs) -> Space {
         #[allow(clippy::unnecessary_cast)]
         Space {
             free: (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64),

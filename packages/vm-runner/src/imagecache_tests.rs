@@ -884,10 +884,13 @@ fn a_tree_that_lost_its_rootfs_is_weighed_by_what_is_left_of_it() {
     );
 }
 
-// TEST_SCENARIO: a repair weighs the stale tree it is about to replace, and a walk of it that cannot finish reports rather than weighing it at nothing: the replacement has not been installed, so the weight the cache already has for the entry stays, and a failed repair does not leave the tree it kept counted at zero.
+// TEST_SCENARIO: a repair weighs the stale tree it is about to replace, and a walk of it that cannot finish reports rather than weighing it at nothing: the replacement has not been installed, so the weight the cache already has for the entry stays, and a failed repair does not leave the tree it kept counted at zero. The tree is made unreadable by its mode, so the test holds only where the mode keeps this process out.
 #[test]
 fn a_repair_that_cannot_weigh_the_stale_tree_keeps_its_weight() {
     use std::os::unix::fs::PermissionsExt;
+    if !crate::testdir::mode_keeps_out_the_process() {
+        return;
+    }
     let f = Fixture::new("repair-unweighed", PUBLIC_CRANE);
     let cache = f.cache(|c| c.budget = 64 << 20);
     let digest = digest_of(&cache, IMAGE);
@@ -914,10 +917,13 @@ fn a_repair_that_cannot_weigh_the_stale_tree_keeps_its_weight() {
     );
 }
 
-// TEST_SCENARIO: a tree the cache cannot weigh is not a tree of no weight, and the cache cannot say what it holds until every tree is weighed: a scan that leaves one out refuses admission instead of charging it at nothing, and it is not recorded as done, so the next admission walks the trees again and weighs one a person has made readable in between.
+// TEST_SCENARIO: a tree the cache cannot weigh is not a tree of no weight, and the cache cannot say what it holds until every tree is weighed: a scan that leaves one out refuses admission instead of charging it at nothing, and it is not recorded as done, so the next admission walks the trees again and weighs one a person has made readable in between. The tree is made unreadable by its mode, so the test holds only where the mode keeps this process out.
 #[test]
 fn a_scan_that_cannot_weigh_a_tree_refuses_admission_until_it_can() {
     use std::os::unix::fs::PermissionsExt;
+    if !crate::testdir::mode_keeps_out_the_process() {
+        return;
+    }
     let f = Fixture::new("weigh-scan", PUBLIC_CRANE);
     let cache = f.cache(|_| {});
     let digest = format!("sha256:{}", "a".repeat(64));
@@ -1105,21 +1111,20 @@ fn a_fetch_must_leave_the_reserve_free() {
     let space = statvfs_of(FREE, SIZE, Some((1 << 20, 1 << 20)));
     let need = FREE / 2;
     let open = f.cache(|_| {});
-    *locked(&open.statvfs) = Some(space);
+    fetch::seed_statvfs(open.dir(), vec![space]);
     drop(open.admit(need).expect("a fetch that fits with no reserve"));
 
     let percent = (FREE - need) * 100 / SIZE + 2;
     let cache = f.cache(|c| c.min_free_percent = percent);
-    *locked(&cache.statvfs) = Some(space);
     let refused = cache.admit(need).map(drop).unwrap_err();
     assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
-// TEST_SCENARIO: a node's filesystem runs out of inodes long before it runs out of bytes, and a tree of small files takes one inode for each: a fetch is refused while fewer than the cache's share of the filesystem's inodes are free, as a capacity problem. The share is the same one the bytes get, so it sits above the kubelet's inode threshold, and it is compared without rounding: 205 free of 1024 is above a fifth and is admitted, 204 is not. It evicts nothing of its own, because no tree is weighed in inodes and an inode shortage is not the cache's doing, and it is read before the first eviction, so a cache over its budget deletes nothing for a fetch it then refuses. Both shortages come from one question to the filesystem, which admission asks once. The test hands the cache raw snapshots, which it reads for bytes and inodes the way it reads the kernel's, and a filesystem that keeps no inode count, as btrfs reports 0 of both, is skipped.
+// TEST_SCENARIO: a node's filesystem runs out of inodes long before it runs out of bytes, and a tree of small files takes one inode for each: a fetch is refused while fewer than the cache's share of the filesystem's inodes are free, as a capacity problem, and it is refused before anything is evicted, so a cache over its budget does not delete a tree for a fetch it then refuses. The share is the same one the bytes get, so it sits above the kubelet's inode threshold. The test hands the filesystem its raw snapshots, which the cache reads for bytes and inodes the way it reads the kernel's, and one read is all it takes to refuse.
 #[test]
-fn a_fetch_short_of_inodes_is_refused_and_evicts_nothing_for_it() {
-    let f = Fixture::new("inodes", PUBLIC_CRANE);
+fn a_fetch_short_of_inodes_is_refused_before_anything_is_evicted() {
+    let f = Fixture::new("inodes-before", PUBLIC_CRANE);
     let cache = f.cache(|c| {
         c.budget = 1 << 20;
         c.min_free_percent = 20;
@@ -1127,8 +1132,11 @@ fn a_fetch_short_of_inodes_is_refused_and_evicts_nothing_for_it() {
     let phantom = format!("sha256:{}", "a".repeat(64));
     fs::create_dir_all(cache.digest_entry(&phantom).join(ROOTFS_DIR)).unwrap();
     weigh(&cache, &phantom, 2 << 20);
+    fetch::seed_statvfs(
+        cache.dir(),
+        vec![statvfs_of(1 << 40, 1 << 40, Some((204, 1024)))],
+    );
 
-    *locked(&cache.statvfs) = Some(statvfs_of(1 << 40, 1 << 40, Some((204, 1024))));
     let deadline = Instant::now() + RESOLVE_DEADLINE;
     let mut trim = Trim::default();
     let refused = cache
@@ -1147,26 +1155,114 @@ fn a_fetch_short_of_inodes_is_refused_and_evicts_nothing_for_it() {
         "a tree that fit was evicted for an inode shortage"
     );
     assert_eq!(locked(&cache.memory).in_flight, 0);
+    assert_eq!(
+        fetch::statvfs_reads(cache.dir()),
+        1,
+        "the shortage was refused without reading the filesystem once"
+    );
+}
 
-    *locked(&cache.statvfs) = Some(statvfs_of(1 << 40, 1 << 40, Some((205, 1024))));
-    let asks = cache.statvfs_calls.load(Ordering::Relaxed);
+// TEST_SCENARIO: admission asks the filesystem itself, after making room has read it, so a fetch is refused for inodes there too when the room to make is the budget's and not the filesystem's. The inode share is compared without rounding — 205 free of 1024 is above a fifth and is admitted, 204 is not — and a filesystem that keeps no inode count, as btrfs reports 0 of both, is skipped rather than read as full. Each read is counted where the filesystem answers it: one for making room, one for admitting.
+#[test]
+fn a_fetch_short_of_inodes_is_refused_at_admission_too() {
+    let f = Fixture::new("inodes-at-admission", PUBLIC_CRANE);
+    let cache = f.cache(|c| c.min_free_percent = 20);
+    let ample = statvfs_of(1 << 40, 1 << 40, Some((900, 1024)));
+    fetch::seed_statvfs(
+        cache.dir(),
+        vec![ample, statvfs_of(1 << 40, 1 << 40, Some((204, 1024)))],
+    );
+
+    let deadline = Instant::now() + RESOLVE_DEADLINE;
+    let mut trim = Trim::default();
+    let refused = cache
+        .reserve(UNPACK_MIN, deadline, &mut trim)
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+    assert_eq!(
+        fetch::statvfs_reads(cache.dir()),
+        2,
+        "making room and admitting each read the filesystem once"
+    );
+
+    fetch::seed_statvfs(
+        cache.dir(),
+        vec![statvfs_of(1 << 40, 1 << 40, Some((205, 1024)))],
+    );
+    let mut trim = Trim::default();
     drop(
         cache
-            .admit(UNPACK_MIN)
+            .reserve(UNPACK_MIN, deadline, &mut trim)
             .expect("one inode above the share admits the fetch"),
     );
-    assert_eq!(
-        cache.statvfs_calls.load(Ordering::Relaxed) - asks,
-        1,
-        "admission asked the filesystem about its room more than once"
-    );
+    assert_eq!(locked(&cache.memory).in_flight, 0);
 
-    *locked(&cache.statvfs) = Some(statvfs_of(1 << 40, 1 << 40, None));
+    fetch::seed_statvfs(cache.dir(), vec![statvfs_of(1 << 40, 1 << 40, None)]);
+    let mut trim = Trim::default();
     drop(
         cache
-            .admit(UNPACK_MIN)
+            .reserve(UNPACK_MIN, deadline, &mut trim)
             .expect("a filesystem that keeps no inode count admits the fetch"),
     );
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+}
+
+// TEST_SCENARIO: a deletion already under way gives its inodes back, so a fetch refused for inodes waits for it rather than failing at once: it is refused only once nothing is being deleted, and it starts no eviction of its own. The filesystem is read again after the wait and answers with the inodes the deletion freed.
+#[test]
+fn an_inode_refusal_waits_out_a_deletion_in_progress() {
+    let f = Fixture::new("inodes-wait", PUBLIC_CRANE);
+    let cache = Arc::new(f.cache(|c| c.min_free_percent = 20));
+    let short = statvfs_of(1 << 40, 1 << 40, Some((10, 1024)));
+    let ample = statvfs_of(1 << 40, 1 << 40, Some((900, 1024)));
+    fetch::seed_statvfs(cache.dir(), vec![short, short, ample]);
+    cache.reclaiming.store(1, Ordering::Relaxed);
+    let finishing = {
+        let cache = Arc::clone(&cache);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            cache.reclaiming.store(0, Ordering::Relaxed);
+        })
+    };
+
+    let started = Instant::now();
+    let deadline = Instant::now() + RESOLVE_DEADLINE;
+    let mut trim = Trim::default();
+    let reserved = cache
+        .reserve(UNPACK_MIN, deadline, &mut trim)
+        .expect("the inodes the deletion gave back");
+    finishing.join().unwrap();
+    drop(reserved);
+
+    assert!(
+        started.elapsed() >= Duration::from_millis(100),
+        "the refusal did not wait for the deletion in progress"
+    );
+    assert!(
+        trim.freed.is_empty(),
+        "the fetch evicted a tree of its own while it waited"
+    );
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+}
+
+// TEST_SCENARIO: a fetch must leave a share of the filesystem's inodes free, and a filesystem that cannot be asked about its room cannot show the share is there: with `minFreePercent` set, the fetch is refused as out of capacity rather than admitted unchecked, and no reservation is taken. With no share to keep there is nothing to ask about, and the same cache admits the fetch, as it always did with the bytes unchecked.
+#[test]
+fn a_fetch_is_refused_when_the_filesystem_cannot_be_asked() {
+    let f = Fixture::new("unaskable", PUBLIC_CRANE);
+    let cache = f.cache(|c| c.min_free_percent = 20);
+    fs::remove_dir_all(cache.dir()).unwrap();
+    let refused = cache.admit(UNPACK_MIN).map(drop).unwrap_err();
+    assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+
+    let open = f.cache(|_| {});
+    fs::remove_dir_all(open.dir()).unwrap();
+    drop(
+        open.admit(UNPACK_MIN)
+            .expect("no share to keep, so nothing to ask the filesystem"),
+    );
+    assert_eq!(locked(&open.memory).in_flight, 0);
 }
 
 // TEST_SCENARIO: two fetches admitted at the same moment must not both be counted against one room. With room under the ceiling for one of them, and then with room on the disk for one of them, two admissions racing each other let exactly one through; the second is admitted once the first gives its reservation back.
@@ -1352,6 +1448,39 @@ fn space_still_being_deleted_is_not_lent_to_a_fetch() {
     cache.reclaiming.store(free, Ordering::Relaxed);
     let refused = cache.admit(free + free / 2).map(drop).unwrap_err();
     assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
+}
+
+// TEST_SCENARIO: making room takes one target for the budget, the ceiling and the filesystem's own room, worked out from one snapshot before anything is deleted: a pass that instead evicted for the budget and then worked out the disk's shortfall again would count the bytes it had just freed as none, and take another tree for room the fetch already had. Three unheld trees of equal weight, a fetch of two, and a filesystem reporting nothing free: two trees are enough, and a third must stay.
+#[test]
+fn make_room_takes_one_target_for_the_budget_and_the_disk() {
+    const TREE: u64 = 8 << 20;
+    let f = Fixture::new("one-target", PUBLIC_CRANE);
+    let cache = f.cache(|c| c.budget = (TREE * 4) as i64);
+    fetch::seed_statvfs(
+        cache.dir(),
+        vec![statvfs_of(0, 1 << 40, Some((1 << 20, 1 << 20)))],
+    );
+    for name in ['a', 'b', 'c'] {
+        weigh(
+            &cache,
+            &format!("sha256:{}", name.to_string().repeat(64)),
+            TREE,
+        );
+    }
+
+    let trim = cache
+        .make_room(TREE * 2)
+        .expect("the filesystem answers about its room");
+    assert_eq!(
+        trim.freed.len(),
+        2,
+        "the pass took a tree for room the fetch already had"
+    );
+    assert_eq!(
+        trim.freed.iter().sum::<u64>(),
+        TREE * 2,
+        "the pass freed more than the room the disk was short of"
+    );
 }
 
 // TEST_SCENARIO: a disk that the reserve and the fetches under way already overdraw is short of the whole way back, not only of the next fetch's own size, so eviction before that fetch takes unheld trees for both. With reservations past what statvfs reports free, making room for a fetch evicts the tree that covers the fetch and the newer one that covers the gap.

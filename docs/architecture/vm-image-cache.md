@@ -58,13 +58,13 @@ An image that unpacks past that half is an image problem.
 One that unpacks past a cap the room left cut down is a lack of room on the node.
 
 Held trees can keep the cache over its budget, and its **ceiling** is half again that.
-Admission counts the trees, the fetches under way and a fetch's estimated bytes, not its blocks.
-A finished tree's blocks are charged unrechecked at install, so small files finish above it.
-It must leave that share of the filesystem free for the fetches under way, whose bytes are reserved, and of its inodes where it counts them.
-They are checked, not reserved: an unpack may spend them, and a shortage evicts nothing.
+Admission counts the trees, fetches under way and a fetch's estimated bytes, not its blocks.
+A finished tree's blocks are charged unrechecked at install, so small files can finish above it.
+It must also leave `imageCache.minFreePercent` of the filesystem free for the fetches under way, as their reserved bytes.
+Free inodes need only meet that percentage at admission: checked, not reserved, an unpack can spend them, and a shortage evicts nothing.
 Keep `imageCache.minFreePercent` above the kubelet's free-space and inode thresholds.
 Evicting pods frees nothing the cache wrote.
-A tree still being deleted is not free space: a fetch that needs it waits, and admission counts only what is free.
+A tree still being deleted is not free space: a fetch that needs it waits, and admission counts what is free.
 Checks and the reservation happen at once: two fetches never share room.
 The bounds weigh blocks: a tree's own directory counts, a hardlink once, nothing followed.
 A fetch failing a check, with nothing to evict, is refused out of capacity before download.
