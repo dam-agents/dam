@@ -1642,7 +1642,6 @@ export function createConnectionsService(deps: {
     }
     let grantedNew: string[] = [];
 
-    let applied: string[] = [];
     try {
       await issueScopedKeys(
         agentId,
@@ -1665,7 +1664,6 @@ export function createConnectionsService(deps: {
         const deduped = Array.from(
           new Set(desiredFrom(current.map((c) => c.connectionId))),
         );
-        applied = deduped;
         for (const id of deduped) {
           if (!ownerById.has(id)) {
             securityLog("warn", "authz.owner_mismatch", {
@@ -1795,7 +1793,7 @@ export function createConnectionsService(deps: {
     }
     await releaseUnnamed(agentId, touched);
     await reissueSharedTokens(agentId, issued, ownedById, opts.scopes);
-    await mirrorToChildren(agentId, applied);
+    await mirrorToChildren(agentId);
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: after a set of grants is written, or fails, the derived credential of each Connection it touched goes unless a grant names it: the Agent's own key unless its grant of that Connection names one, and every token of a GitHub sign-in or installation that no grant names. It reads the grants as they are, so it holds whichever step the set reached. */
@@ -1853,14 +1851,11 @@ export function createConnectionsService(deps: {
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent. The platform Connection reaches the child with the child's own scope whichever way the parent holds it, so a parent that acts as its owner never passes that on, and a child that held the owner's key from an earlier release is narrowed by its parent's next change. A set never takes a scope away. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
-  async function mirrorToChildren(
-    agentId: string,
-    set: readonly string[],
-  ): Promise<void> {
+  async function mirrorToChildren(agentId: string): Promise<void> {
     if (!deps.mirroredChildren) return;
-    const scopes = await scopesForChild(
-      await deps.repo.listAgentGrants(agentId),
-    );
+    const grants = await deps.repo.listAgentGrants(agentId);
+    const set = grants.map((grant) => grant.connectionId);
+    const scopes = await scopesForChild(grants);
     for (const child of await deps.mirroredChildren(agentId)) {
       try {
         await applyGrants(child, () => [...set], { scopes });
