@@ -17,14 +17,25 @@ import { unused } from "../helpers/connections-service.js";
 
 const UI = "https://platform.example.com";
 
-function app(popup: boolean) {
+function app(popup: boolean, park?: OAuthEngine["park"]) {
   const engine = unused<OAuthEngine>({
     peek: (async () => ({
       ctx: { connectionId: "conn-1", ownerId: "owner-1", popup },
     })) as unknown as OAuthEngine["peek"],
+    ...(park ? { park } : {}),
   });
   const routes = createOAuthRoutes(
-    unused<OAuthCallbackDeps>({ uiBaseUrl: UI, brandName: "Test", engine }),
+    unused<OAuthCallbackDeps>({
+      uiBaseUrl: UI,
+      brandName: "Test",
+      db: {} as never,
+      engine,
+      githubAppEngine: {} as never,
+      templates: {} as never,
+      secretStore: {} as never,
+      runtimeMutator: {} as never,
+      mcpToolLister: {} as never,
+    }),
   );
   return new Hono().route("/api/oauth", routes);
 }
@@ -56,6 +67,28 @@ describe("OAuth popup callback page", () => {
     const html = await popup.text();
     const fullPage = await app(false).request(
       "/api/oauth/callback?error=provider-marker&state=s1",
+    );
+
+    expect(html).not.toContain("provider-marker");
+    expect(html).toContain('"message":"The sign-in did not finish."');
+    expect(fullPage.headers.get("location")).not.toContain("provider-marker");
+    expect(fullPage.headers.get("location")).toContain(
+      "message=The+sign-in+did+not+finish.",
+    );
+  });
+
+  // TEST_SCENARIO: parking the authorization code fails while the code is stored, and the failure's own text can name what the provider sent. Both channels answer the fixed completion failure instead.
+  it("answers a failed completion with its own copy", async () => {
+    const park = (async () => {
+      throw new Error("provider-marker in a parked code");
+    }) as unknown as OAuthEngine["park"];
+
+    const popup = await app(true, park).request(
+      "/api/oauth/callback?code=abc&state=s1",
+    );
+    const html = await popup.text();
+    const fullPage = await app(false, park).request(
+      "/api/oauth/callback?code=abc&state=s1",
     );
 
     expect(html).not.toContain("provider-marker");

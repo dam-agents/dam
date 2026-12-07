@@ -114,9 +114,8 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
     try {
       const result = await flow.completeOAuth(state, code);
       return respondSuccess(result.ticket, result.connectionId);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      return respondError(msg);
+    } catch {
+      return respondError("The sign-in did not finish.");
     }
   });
 
