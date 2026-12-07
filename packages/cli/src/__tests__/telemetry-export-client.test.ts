@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   createExportClient,
@@ -139,5 +141,111 @@ describe("createExportClient", () => {
 
     expect(called).toBe(false);
     expect(outcome.kind === "failed" && outcome.status).toBe(401);
+  });
+});
+
+const closers: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+});
+
+async function listen(
+  handle: (
+    req: import("node:http").IncomingMessage,
+    res: import("node:http").ServerResponse,
+  ) => void,
+): Promise<string> {
+  const server: Server = createServer((req, res) => {
+    req.on("data", () => {});
+    req.on("end", () => handle(req, res));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  closers.push(() => {
+    server.closeAllConnections();
+    return new Promise<void>((r) => server.close(() => r()));
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+describe("createExportClient on a moved server", () => {
+  // TEST_SCENARIO: the configured server answers the export with a redirect. The export carries the user's bearer, and the other origin's 200 would be printed as this server's telemetry, so the client reports the move and never contacts the other origin.
+  it("reports the move instead of following it", async () => {
+    const asked: string[] = [];
+    const elsewhere = await listen((req, res) => {
+      asked.push(req.url ?? "");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{}\n");
+    });
+    const moved = await listen((_req, res) => {
+      res.writeHead(307, {
+        location: `${elsewhere}/api/telemetry/export?agentId=agent-1`,
+      });
+      res.end();
+    });
+    const client = createExportClient({
+      host: moved,
+      getToken: async () => "tok",
+    });
+
+    const outcome = await client.run({
+      agentId: "agent-1",
+      sessionId: "sess-1",
+      signal: "logs",
+      sinceHours: 24,
+    });
+
+    expect(outcome).toEqual({
+      kind: "failed",
+      status: 307,
+      reason: `${moved} moved to ${elsewhere}/`,
+    });
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("createExportClient on a redirect it cannot explain", () => {
+  // TEST_SCENARIO: the export is answered with a redirect inside this server's own origin, which is no move the CLI can name. It fails by its status instead of printing a page from another path as this server's telemetry.
+  it("refuses a relative redirect by its status", async () => {
+    const client = createExportClient({
+      host: "https://platform.example",
+      getToken: async () => "tok",
+      fetch: async () =>
+        new Response(null, { status: 307, headers: { location: "/next" } }),
+    });
+
+    const outcome = await client.run({
+      agentId: "agent-1",
+      signal: "logs",
+      sinceHours: 24,
+    });
+
+    expect(outcome).toEqual({
+      kind: "failed",
+      status: 307,
+      reason: "redirect refused (HTTP 307)",
+    });
+  });
+
+  // TEST_SCENARIO: the refused redirect's body is never read, so it is cancelled before the export fails, releasing the connection instead of holding it.
+  it("cancels the redirect's body", async () => {
+    let cancelled = false;
+    const client = createExportClient({
+      host: "https://platform.example",
+      getToken: async () => "tok",
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 307, headers: { location: "/next" } },
+        ),
+    });
+
+    await client.run({ agentId: "agent-1", signal: "logs", sinceHours: 24 });
+
+    expect(cancelled).toBe(true);
   });
 });

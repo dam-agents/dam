@@ -93,6 +93,7 @@ async function revokeToken(token: string): Promise<string | null> {
     const res = await fetch("https://slack.com/api/auth.revoke", {
       method: "POST",
       signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
+      redirect: "error",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
         authorization: `Bearer ${token}`,

@@ -302,6 +302,36 @@ describe("acp-runtime: env changes", () => {
   });
 
   /**
+   * TEST_SCENARIO: On a real WebSocket, `channel.close` starts the close
+   * handshake and `onClose` fires asynchronously later. A prompt already in
+   * flight can reach `onMessage` during that window, before `detach` runs.
+   * Teardown drops channel membership synchronously, so the runtime drops the
+   * late prompt and stays idle even while `onClose` is still pending, and
+   * stays idle once `onClose` fires.
+   */
+  it("should drop a prompt that arrives after a recycle closes the socket before onClose fires", () => {
+    const world = createWorld();
+    const client = world.connect({ deferClose: true });
+    client.send(frames.newSession(1));
+    world.harness().replyTo("session/new", { sessionId: SESSION });
+
+    world.runtime.refreshEnv({ force: false });
+    expect(client.isOpen()).toBe(false);
+
+    client.send(frames.prompt(2, SESSION, "sent before onClose fired"));
+
+    expect(world.runtime.status().idle).toBe(true);
+    client.finishClose();
+    expect(world.runtime.status().idle).toBe(true);
+
+    world.connect().send(frames.initialize(3));
+    world.harness().replyTo("initialize", { agentCapabilities: {} });
+    world.runtime.refreshEnv({ force: false });
+    expect(world.harnessCount()).toBe(2);
+    expect(world.harness().killed()).toBe(true);
+  });
+
+  /**
    * TEST_SCENARIO: Several harnesses can share one client socket, and another
    * harness's recycle closes it. A frame that still arrives for this harness
    * belongs to work this harness runs, so it is handled: only a connection

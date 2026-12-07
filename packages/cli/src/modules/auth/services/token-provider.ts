@@ -24,6 +24,7 @@ export interface SavedTokenProvider {
 export interface HostMetadataResolver {
   resolve(
     host: HostUrl,
+    issuer: string,
   ): Promise<
     Result<
       { tokenEndpoint: string },
@@ -58,7 +59,7 @@ export function createTokenProvider(
       return ok(hostAuth.accessToken);
     }
 
-    const metaResult = await deps.hostMetadata.resolve(host);
+    const metaResult = await deps.hostMetadata.resolve(host, hostAuth.issuer);
     if (!metaResult.ok) return err(metaResult.error);
 
     const refreshResult = await deps.tokenEndpointClient.refresh({

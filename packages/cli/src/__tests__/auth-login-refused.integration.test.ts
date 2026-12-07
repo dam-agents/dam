@@ -38,6 +38,7 @@ async function startRefusingIdp(): Promise<Fixture> {
         });
       case "/realms/platform/.well-known/openid-configuration":
         return json(res, 200, {
+          issuer: `${url}/realms/platform`,
           token_endpoint: `${url}/token`,
           revocation_endpoint: `${url}/revoke`,
           device_authorization_endpoint: `${url}/device`,

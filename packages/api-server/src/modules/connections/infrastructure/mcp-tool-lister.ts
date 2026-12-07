@@ -9,6 +9,7 @@ import type {
   McpToolLister,
   McpToolListOutcome,
 } from "../domain/tool-access.js";
+import { outboundFetch } from "./outbound-fetch.js";
 
 const TIMEOUT_MS = 15_000;
 const MAX_TOOLS = 1000;
@@ -42,7 +43,7 @@ function reasonOf(err: unknown, deadline: AbortSignal): string {
     : "the tool list could not be read";
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP server from the api-server, as an MCP client, with the credential the caller hands over in `headers`. It pages through `nextCursor` up to 1000 tools and gives up after 15 s in all. A tool is `readOnly` only when the server sets `readOnlyHint` to true. A redirect is followed only on the same origin, so the credential never leaves for another host. Every failure comes back as a short reason the owner can read, never as a throw.
+// UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP server from the api-server, as an MCP client, with the credential the caller hands over in `headers`. It pages through `nextCursor` up to 1000 tools and gives up after 15 s in all. A tool is `readOnly` only when the server sets `readOnlyHint` to true. Every request goes through the outbound target policy and refuses redirects. Every failure comes back as a short reason the owner can read, never as a throw.
 export function createMcpToolLister(): McpToolLister {
   return {
     async list(url, headers): Promise<McpToolListOutcome> {
@@ -50,7 +51,7 @@ export function createMcpToolLister(): McpToolLister {
       const transport = new StreamableHTTPClientTransport(url, {
         requestInit: { headers },
         fetch: (input, init) =>
-          fetch(input, {
+          outboundFetch(input, {
             ...init,
             signal: init?.signal
               ? AbortSignal.any([init.signal, deadline])

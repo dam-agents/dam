@@ -11,6 +11,8 @@ import {
   lookupGoogleAccount,
   lookupSlackAccount,
 } from "../../modules/connections/infrastructure/account-lookups.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { recordAccountLabel } from "../../modules/connections/services/account-label.js";
 import { configureLogger } from "../../core/logger.js";
 
@@ -74,31 +76,40 @@ function slackFetch(opts: { userInfoOk: boolean }) {
   });
 }
 
+function stubTransport(answer: (url: URL) => Promise<Response>) {
+  configureOutboundTargets({
+    allowPrivateTargets: false,
+    resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+  configureOutboundTransport((target) => answer(target));
+}
+
 describe("connection account label", () => {
   beforeEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
   });
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
   });
 
   // TEST_SCENARIO: a Slack Account connection names the person and the workspace, because one install can serve several workspaces.
   it("names a Slack account by person and workspace", async () => {
-    vi.stubGlobal("fetch", slackFetch({ userInfoOk: true }));
+    stubTransport(slackFetch({ userInfoOk: true }));
     expect(await lookupSlackAccount("xoxp-token")).toBe("Jan Jeliga (Acme)");
   });
 
   // TEST_SCENARIO: when the profile cannot be read, the Slack handle from auth.test still says whose account it is.
   it("falls back to the Slack handle when the profile is unreadable", async () => {
-    vi.stubGlobal("fetch", slackFetch({ userInfoOk: false }));
+    stubTransport(slackFetch({ userInfoOk: false }));
     expect(await lookupSlackAccount("xoxp-token")).toBe("jan (Acme)");
   });
 
   // TEST_SCENARIO: a Slack host names the person and the workspace with strings it controls, and the label is stored and shown on every row that lists the Connection, so a hostile label is stripped of control bytes and capped.
   it("strips control bytes and caps a hostile Slack label", async () => {
     const hostile = `\u001b[31m${"n".repeat(5000)}`;
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async (url: string | URL) =>
         String(url).endsWith("/auth.test")
           ? json({ ok: true, user: "jan", user_id: "U123", team: hostile })
@@ -112,8 +123,7 @@ describe("connection account label", () => {
 
   // TEST_SCENARIO: a Google service connection is named by the account's email from the OpenID userinfo endpoint.
   it("names a Google account by its email", async () => {
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async () => json({ email: "jan@example.com", sub: "1" })),
     );
     expect(await lookupGoogleAccount("ya29.token")).toBe("jan@example.com");
@@ -121,8 +131,7 @@ describe("connection account label", () => {
 
   // TEST_SCENARIO: the OpenID userinfo endpoint can answer with a hostile email, and the label is stored and shown, so it is stripped of control bytes and capped like every other provider label.
   it("strips control bytes and caps a hostile Google email", async () => {
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async () =>
         json({ email: `\u001b[31m${"e".repeat(5000)}@example.com` }),
       ),
@@ -134,7 +143,7 @@ describe("connection account label", () => {
 
   // TEST_SCENARIO: the label lands on the Connection as a platform-derived input and is what the view reads back.
   it("records the label on the connection", async () => {
-    vi.stubGlobal("fetch", slackFetch({ userInfoOk: true }));
+    stubTransport(slackFetch({ userInfoOk: true }));
     const { repo, merged } = fakeRepo();
     const conn = connection("slack");
 
@@ -150,7 +159,7 @@ describe("connection account label", () => {
   // TEST_SCENARIO: a template that has no way to ask whose account it is never calls out and stays unlabelled.
   it("leaves a template without a lookup alone", async () => {
     const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    stubTransport(fetchMock);
     const { repo, merged } = fakeRepo();
 
     expect(
@@ -165,8 +174,7 @@ describe("connection account label", () => {
 
   // TEST_SCENARIO: a provider refusing the lookup costs only the label, so connecting never fails because of it.
   it("swallows a failed lookup", async () => {
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async () => json({ ok: false, error: "invalid_auth" })),
     );
     const { repo, merged } = fakeRepo();
@@ -182,8 +190,7 @@ describe("connection account label", () => {
 
   // TEST_SCENARIO: a re-consent may hand the connection someone else's credential, so a lookup that fails then drops the old person's name instead of keeping it.
   it("clears a previous label when the new lookup fails", async () => {
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async () => new Response("rate limited", { status: 429 })),
     );
     const { repo, merged } = fakeRepo();

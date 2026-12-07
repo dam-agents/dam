@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { BOB_HOST, IBM_LITELLM_HOST } from "api-server-api";
 
 import { configureLogger } from "../../core/logger.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { createProviderKeyProbe } from "../../modules/connections/infrastructure/provider-key-probe.js";
 
 /**
@@ -23,7 +25,12 @@ type Route = (headers: Record<string, string>) => Response;
 
 function stubFetch(routes: Record<string, Route>) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+  configureOutboundTargets({
+    allowPrivateTargets: false,
+    resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+  configureOutboundTransport(async (target, init) => {
+    const url = String(target);
     const headers = init?.headers as Record<string, string>;
     calls.push({ url, headers });
     const route = routes[url];
@@ -41,7 +48,8 @@ const ANTHROPIC_PROFILE = "https://api.anthropic.com/api/oauth/profile";
 
 describe("provider key probe account", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
     logLines.length = 0;
   });
 

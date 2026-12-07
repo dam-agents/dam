@@ -1,5 +1,6 @@
 import { BOB_HOST } from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
+import { outboundFetch } from "./outbound-fetch.js";
 import {
   bobBalance,
   bobProfileSchema,
@@ -11,7 +12,7 @@ import {
 const LOOKUP_TIMEOUT_MS = 10_000;
 
 function get(url: string, headers: Record<string, string>): Promise<Response> {
-  return fetch(url, {
+  return outboundFetch(url, {
     signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
     headers,
   });

@@ -12,6 +12,7 @@ import {
 } from "api-server-api";
 import type { AppRouter as AgentRuntimeAppRouter } from "agent-runtime-api";
 import type { TokenProvider } from "../../auth/index.js";
+import { movedServerReason } from "../moved-server.js";
 
 export type TrpcClient = TRPCClient<AppRouter>;
 export type AgentTrpcClient = TRPCClient<AgentRuntimeAppRouter>;
@@ -21,6 +22,22 @@ export class AuthRequiredAtTransportError extends Error {
   constructor(reason: string) {
     super(reason);
     this.name = "AuthRequiredAtTransportError";
+  }
+}
+
+export class HostMovedAtTransportError extends Error {
+  readonly kind = "moved-server" as const;
+  constructor(reason: string) {
+    super(reason);
+    this.name = "HostMovedAtTransportError";
+  }
+}
+
+export class RedirectRefusedAtTransportError extends Error {
+  readonly kind = "redirect-refused" as const;
+  constructor(public readonly status: number) {
+    super(`redirect refused (HTTP ${String(status)})`);
+    this.name = "RedirectRefusedAtTransportError";
   }
 }
 
@@ -98,7 +115,14 @@ function wrapFetchWithServerGates(
 ): typeof fetch {
   const inner = baseFetch ?? fetch;
   return (async (input, init) => {
-    const response = await inner(input, init);
+    const response = await inner(input, { ...init, redirect: "manual" });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      const moved = movedServerReason(host, response.headers.get("location"));
+      throw moved === null
+        ? new RedirectRefusedAtTransportError(response.status)
+        : new HostMovedAtTransportError(moved);
+    }
     if (response.status === 502) {
       const body = (await response
         .clone()
@@ -128,12 +152,7 @@ function wrapFetchWithServerGates(
       if (body.error === "terms_stale")
         throw new TermsStaleAtTransportError(host);
       if (body.error === "unauthorized")
-        throw new AuthRequiredAtTransportError(
-          response.redirected &&
-            new URL(response.url).origin !== new URL(host).origin
-            ? `${host} moved to ${new URL(response.url).origin}/`
-            : `session expired for ${host}`,
-        );
+        throw new AuthRequiredAtTransportError(`session expired for ${host}`);
       if (body.error === "forbidden")
         throw new ForbiddenAtTransportError(
           typeof body.message === "string" ? body.message : "",

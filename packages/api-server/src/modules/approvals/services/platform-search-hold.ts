@@ -21,7 +21,7 @@ export interface PlatformSearchHoldInput {
 }
 
 export type PlatformSearchHoldOutcome =
-  | { readonly kind: "allow" }
+  | { readonly kind: "allow"; readonly released: boolean }
   | {
       readonly kind: "refuse";
       readonly reason: WebSearchRefusalReason;

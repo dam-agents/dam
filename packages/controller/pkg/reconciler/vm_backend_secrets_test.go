@@ -131,11 +131,40 @@ func TestAMachinesSecretsAreReadInTwoRounds(t *testing.T) {
 	r.client = slowSecretsClient{r.client.(*fake.Clientset), delay}
 
 	started := time.Now()
-	_, reached, err := r.reconcileVMAgent(ctx, agent, agentOwnerRef(agent), "10.96.42.42", true)
+	_, reached, _, err := r.reconcileVMAgent(ctx, agent, agentOwnerRef(agent), "10.96.42.42", true)
 	elapsed := time.Since(started)
 
 	require.NoError(t, err)
 	assert.True(t, reached)
 	assert.Equal(t, "MITM-CA", node.spec("my-agent").CACert)
 	assert.Less(t, elapsed, 3*delay, "the Secrets were read in more than two rounds")
+}
+
+// TEST_SCENARIO: a sleeping agent whose owner's runner is scaled to zero still validates its secretRef and publishes Reconciled=False/ReconcileError on a refusal, without waking the runner.
+func TestASleepingVMAgentWithScaledDownRunnerStillRefusesUnownedSecretRef(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	agent.Spec.SecretRef = "theirs"
+	agent.Annotations[annStopRequested] = time.Now().UTC().Format(time.RFC3339)
+	r, _, _ := setupVMReconciler(t, agent)
+	envSecret(t, r, "theirs", map[string]string{envoyOwnerLabel: "someone-else"})
+	scaleRunnerToZero(t, r)
+
+	err := r.Reconcile(ctx, agent)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "secretRef theirs")
+	assert.Equal(t, int32(0), runnerReplicas(t, r), "refusing a sleeping agent's secretRef must not wake the runner")
+
+	got, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
+	var reconciled map[string]any
+	for _, c := range conds {
+		if m, ok := c.(map[string]any); ok && m["type"] == apiv1.ConditionReconciled {
+			reconciled = m
+		}
+	}
+	require.NotNil(t, reconciled)
+	assert.Equal(t, "False", reconciled["status"])
+	assert.Equal(t, "ReconcileError", reconciled["reason"])
 }

@@ -2210,8 +2210,11 @@ controller:
   # cannot carry the agent into the cluster, the node, or the cloud metadata
   # endpoint. A gateway reaches the public internet minus 10/8, 172.16/12,
   # 192.168/16, 100.64/10, 127/8, 169.254/16, 0/8 (and ::1, fc00::/7,
-  # fe80::/10), plus the platform's own pods it dials (api-server, harness
-  # waypoint, object store, telemetry collector) and the cluster DNS pods.
+  # fe80::/10, plus those IPv4 ranges under the well-known NAT64 prefix
+  # 64:ff9b::/96; an install with a network-specific NAT64 prefix must enforce
+  # private and metadata exclusions at its translator), plus the platform's own
+  # pods it dials (api-server, harness waypoint, object store, telemetry
+  # collector) and the cluster DNS pods.
   gatewayEgress:
     # Private ranges a gateway may also reach — enterprise services agents
     # call through their gateway: an internal Git host, an in-house API, a

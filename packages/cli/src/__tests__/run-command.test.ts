@@ -5,7 +5,7 @@ import type {
   RunOutcome,
   RunService,
 } from "../modules/chat/services/run-service.js";
-import { ok } from "../result.js";
+import { err, ok } from "../result.js";
 
 /**
  * TEST_OVERVIEW: What `dam run` prints (#5716). Every run names its session
@@ -121,5 +121,70 @@ describe("dam run output", () => {
       status: "pending",
       sessionId: "sess-1",
     });
+  });
+});
+
+async function failingRun(
+  error: { kind: "auth-required"; reason: string; moved?: boolean },
+  args: string[] = [],
+): Promise<{ stderr: string; exitCode: number }> {
+  let stderr = "";
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    stderr += String(chunk);
+    return true;
+  });
+  const runService: RunService = {
+    run: vi.fn<RunService["run"]>(() => Promise.resolve(err(error))),
+    get: vi.fn(),
+    cancel: vi.fn(),
+  };
+  await buildRunCommand({ runService }).parseAsync(
+    ["my-agent", "-p", "Howdy!", ...args],
+    { from: "user" },
+  );
+  return { stderr, exitCode: Number(process.exitCode ?? 0) };
+}
+
+describe("dam run on a moved server", () => {
+  beforeEach(() => {
+    process.exitCode = undefined;
+    vi.stubEnv("DAM_TOKEN", undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  // TEST_SCENARIO: the agent lookup is answered with a redirect to a new install, and the user holds a DAM_TOKEN instead of a saved sign-in. Nothing rejected the token, so the sentence names the new server and a token for it rather than an interactive login.
+  it("sends a DAM_TOKEN user to a token for the new server", async () => {
+    vi.stubEnv("DAM_TOKEN", "env-token");
+
+    const { stderr } = await failingRun({
+      kind: "auth-required",
+      reason: "http://dam.example moved to https://new.example/",
+      moved: true,
+    });
+
+    expect(stderr).toBe(
+      "error: not authenticated: http://dam.example moved to https://new.example/; point the CLI at the new server and set `DAM_TOKEN` to a token for it\n",
+    );
+    expect(stderr).not.toContain("dam auth login");
+  });
+
+  // TEST_SCENARIO: the run named its server with --server, so signing in to the configured default would not fix it. The sentence asks for the override again with the new address, which it shows as text.
+  it("asks for the --server override again, with the new address", async () => {
+    const { stderr } = await failingRun(
+      {
+        kind: "auth-required",
+        reason: "http://dam.example moved to https://new.example/",
+        moved: true,
+      },
+      ["--server", "http://dam.example"],
+    );
+
+    expect(stderr).toBe(
+      "error: not authenticated: http://dam.example moved to https://new.example/; repeat `--server` with that address to sign in there\n",
+    );
   });
 });

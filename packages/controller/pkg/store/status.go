@@ -92,13 +92,13 @@ func (s *Store) PatchAgent(ctx context.Context, name string, ann map[string]*str
 	patches := make([]patch, 0, len(ann))
 	for key, value := range ann {
 		switch key {
-		case annMachineUp, annMachineDown, annMemoryWaitUntil:
+		case apiv1.AnnMachineUp, apiv1.AnnMachineDown, apiv1.AnnMemoryWaitUntil:
 			at, err := stampTime(value)
 			if err != nil {
 				return fmt.Errorf("%s on agent %s: %w", key, name, err)
 			}
 			patches = append(patches, patch{column: columnOf(key), value: at})
-		case annRunnerOOMKill, annRunnerOOMDone:
+		case apiv1.AnnRunnerOOMKill, apiv1.AnnRunnerOOMDone:
 			patches = append(patches, patch{column: columnOf(key), value: value})
 		default:
 			return fmt.Errorf("agent %s: %s is not a controller-written annotation", name, key)
@@ -133,13 +133,13 @@ func (s *Store) PatchAgent(ctx context.Context, name string, ann map[string]*str
 
 func columnOf(key string) string {
 	switch key {
-	case annMachineUp:
+	case apiv1.AnnMachineUp:
 		return "machine_up_at"
-	case annMachineDown:
+	case apiv1.AnnMachineDown:
 		return "machine_down_at"
-	case annMemoryWaitUntil:
+	case apiv1.AnnMemoryWaitUntil:
 		return "memory_wait_until"
-	case annRunnerOOMKill:
+	case apiv1.AnnRunnerOOMKill:
 		return "runner_oom_kill_id"
 	default:
 		return "runner_oom_recovered_id"
@@ -168,7 +168,7 @@ func (s *Store) StampReclaim(ctx context.Context, name, stamp, revision string) 
 	}
 	at, err := time.Parse(time.RFC3339Nano, stamp)
 	if err != nil {
-		return fmt.Errorf("stamping %s on agent %s: %w", annReclaimedAt, name, err)
+		return fmt.Errorf("stamping %s on agent %s: %w", apiv1.AnnReclaimedAt, name, err)
 	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE control.agent_signals
@@ -176,13 +176,13 @@ func (s *Store) StampReclaim(ctx context.Context, name, stamp, revision string) 
 		 WHERE agent_id = $1 AND version = $3 AND last_activity_token IS NOT NULL`,
 		name, at, version)
 	if err != nil {
-		return fmt.Errorf("stamping %s on agent %s: %w", annReclaimedAt, name, err)
+		return fmt.Errorf("stamping %s on agent %s: %w", apiv1.AnnReclaimedAt, name, err)
 	}
 	if tag.RowsAffected() == 0 {
 		var exists bool
 		if err := s.pool.QueryRow(ctx,
 			"SELECT EXISTS (SELECT 1 FROM control.agent_signals WHERE agent_id = $1)", name).Scan(&exists); err != nil {
-			return fmt.Errorf("stamping %s on agent %s: %w", annReclaimedAt, name, err)
+			return fmt.Errorf("stamping %s on agent %s: %w", apiv1.AnnReclaimedAt, name, err)
 		}
 		if !exists {
 			return apierrors.NewNotFound(agentsResource, name)

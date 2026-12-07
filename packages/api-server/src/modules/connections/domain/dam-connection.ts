@@ -27,6 +27,8 @@ export const DAM_TOKEN_ENV = "DAM_TOKEN";
 export const DAM_KEY_INPUT = "apiKeyId";
 /* UNIT_BOUNDARY_DESCRIPTION: when the owner's Agents that existed before every Agent held the platform Connection were given it, each as itself. Once set, an Agent whose owner took the Connection away is not given it again. */
 export const PLATFORM_DEFAULTS_INPUT = "agentsDefaultedAt";
+/* UNIT_BOUNDARY_DESCRIPTION: when the owner's children that took the platform Connection from their parent with the owner's access were narrowed to their own scope. Apart from PLATFORM_DEFAULTS_INPUT, because an owner's Agents were given the Connection before children were narrowed. */
+export const PLATFORM_CHILDREN_NARROWED_INPUT = "childrenNarrowedAt";
 
 const DAM_API_PATH = "/api/";
 const DAM_EGRESS_PATH = "/api/*";

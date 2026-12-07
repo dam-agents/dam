@@ -28,6 +28,7 @@ import type { AgentService } from "../services/agent-service.js";
 import type { AgentView } from "../domain/agent-view.js";
 import { errorReason, validateAgentName } from "./create-helpers.js";
 import { formatTransportError } from "../../shared/trpc/print.js";
+import { authRejectionLines } from "../../shared/auth-message.js";
 import { parseOrExit } from "../../shared/parse-or-exit.js";
 import { promptSecret } from "../../shared/prompt-secret.js";
 import {
@@ -172,7 +173,10 @@ async function runCreate(
   if (!tmplResult.ok) {
     if (tmplResult.error.kind === "auth-required") {
       cancel(
-        `not authenticated: ${tmplResult.error.reason}\nhint: run \`dam auth login\` first`,
+        authRejectionLines(tmplResult.error.reason, {
+          moved: tmplResult.error.moved === true,
+          serverOverride: opts.server !== undefined,
+        }),
       );
     } else {
       cancel(formatTransportError(tmplResult.error.reason, host));

@@ -341,7 +341,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	timer := newReconcileTimer(ctx, "agent", name)
 	defer timer.done()
 
-	owner := agent.Labels["agent-platform.ai/owner"]
+	owner := agent.Labels[envoyOwnerLabel]
 
 	// UNIT_BOUNDARY_DESCRIPTION: a store that cannot answer is no basis for a decision that stops, moves or deletes anything. The reconcile retries instead, so a database outage leaves every machine exactly as it was.
 	if err := r.backendHealthy(); err != nil {
@@ -450,7 +450,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			if err != nil {
 				return fmt.Errorf("reading gateway service: %v", err)
 			}
-			if liveGatewaySvc, err = ensureGatewayService(ctx, r.client, desired, "agent", name, r.anchors); err != nil {
+			if liveGatewaySvc, err = ensureGatewayService(ctx, r.client, desired, r.anchors); err != nil {
 				return fmt.Errorf("ensuring gateway service: %v", err)
 			}
 			return nil
@@ -547,13 +547,10 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	}
 	var machine vmrunner.MachineStatus
 	var runnerReached bool
-	if _, refusal, err := r.renderedSpec(ctx, agent); err == nil {
-		secretRefused = refusal
-	}
 	machineRuns := running
 	pairAtRest := false
 	if !running && !hardStop {
-		if machineRuns, err = r.pairAwake(ctx, name); err != nil {
+		if machineRuns, err = r.gatewayDesiredUp(ctx, name); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("reading gateway statefulset: %v", err))
 		}
 		// UNIT_BOUNDARY_DESCRIPTION: a gateway kept up for a start waiting for the node is no awake pair once the wake has lapsed: nobody waits for that start, and asking for it here would boot a machine nobody wants the moment the node grants. The pair is taken down before the runner is asked anything, so the machine is asked to stay stopped.
@@ -565,7 +562,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		}
 		pairAtRest = !machineRuns
 	}
-	machine, runnerReached, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, machineRuns)
+	machine, runnerReached, secretRefused, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, machineRuns)
 	if stderrors.Is(err, errLeafSecretPending) || stderrors.Is(err, errRunnerTLSPending) {
 		r.publishCertificateWait(ctx, agent, err)
 		return fmt.Errorf("agent %s: %w, requeuing", name, err)
@@ -748,25 +745,11 @@ func (r *AgentReconciler) publishKeptUpReadiness(ctx context.Context, agent *api
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
-	awake, err := r.pairAwake(ctx, agent.Name)
+	awake, err := r.gatewayDesiredUp(ctx, agent.Name)
 	if err != nil || !awake {
 		return false, err
 	}
 	return true, r.publishVMReadiness(ctx, agent, machine, runnerReached)
-}
-
-func (r *AgentReconciler) pairAwake(ctx context.Context, name string) (bool, error) {
-	if up, ok, err := r.servedDesiredUp(ctx, name); err != nil || ok {
-		return up, err
-	}
-	ss, err := r.client.AppsV1().StatefulSets(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
-	if errors.IsNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0, nil
 }
 func (r *AgentReconciler) publishReadinessOf(ctx context.Context, agent *apiv1.Agent, agentReady bool, agentFailReason, agentFailMsg string, restartsObserved bool, agentRestarts int32, agentRestartReason string, also ...func(*apiv1.AgentStatus)) error {
 	name := agent.Name
@@ -1323,23 +1306,14 @@ func (r *AgentReconciler) applyCertificate(ctx context.Context, desired *Certifi
 }
 
 func (r *AgentReconciler) applyUnstructured(ctx context.Context, gvr schema.GroupVersionResource, desired *unstructured.Unstructured) error {
-	cli := r.dynamic.Resource(gvr).Namespace(desired.GetNamespace())
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing, err := cli.Get(ctx, desired.GetName(), metav1.GetOptions{})
-		if errors.IsNotFound(err) {
-			_, err = cli.Create(ctx, desired, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
+	_, err := applyResource(ctx, unstructuredClient{r.dynamic.Resource(gvr).Namespace(desired.GetNamespace())}, desired.GetName(), desired, func(existing *unstructured.Unstructured) (*unstructured.Unstructured, bool, error) {
 		if unstructuredCurrent(existing, desired) {
-			return nil
+			return nil, false, nil
 		}
 		desired.SetResourceVersion(existing.GetResourceVersion())
-		_, err = cli.Update(ctx, desired, metav1.UpdateOptions{})
-		return err
+		return desired, true, nil
 	})
+	return err
 }
 
 func unstructuredCurrent(existing, desired *unstructured.Unstructured) bool {
@@ -1356,25 +1330,17 @@ func unstructuredCurrent(existing, desired *unstructured.Unstructured) bool {
 }
 
 func (r *AgentReconciler) applyConfigMap(ctx context.Context, desired *corev1.ConfigMap) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing, err := r.client.CoreV1().ConfigMaps(desired.Namespace).Get(ctx, desired.Name, metav1.GetOptions{})
-		if errors.IsNotFound(err) {
-			_, err = r.client.CoreV1().ConfigMaps(desired.Namespace).Create(ctx, desired, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
+	_, err := applyResource(ctx, r.client.CoreV1().ConfigMaps(desired.Namespace), desired.Name, desired, func(existing *corev1.ConfigMap) (*corev1.ConfigMap, bool, error) {
 		if maps.Equal(existing.Data, desired.Data) && maps.Equal(existing.Labels, desired.Labels) &&
 			equality.Semantic.DeepEqual(existing.OwnerReferences, desired.OwnerReferences) {
-			return nil
+			return nil, false, nil
 		}
 		existing.Data = desired.Data
 		existing.OwnerReferences = desired.OwnerReferences
 		existing.Labels = desired.Labels
-		_, err = r.client.CoreV1().ConfigMaps(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
-		return err
+		return existing, true, nil
 	})
+	return err
 }
 
 func concurrently(steps ...func() error) error {

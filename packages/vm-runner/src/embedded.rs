@@ -1667,7 +1667,7 @@ mod tests {
         assert!(!vm_data_dir("m1").join("storage.qcow2").exists());
     }
 
-    // TEST_SCENARIO: smolvm formats a storage disk at every start that lacks its format marker, by copying its template over it, and a first boot whose resize failed leaves the marker unwritten, as a Mac without resize2fs does for every disk below the template's size. So a machine whose disk already holds a filesystem, and no marker, is started here: after the runner has prepared it, the format smolvm's start runs must leave the agent's home on it, and leave a fresh machine's disk, which the create made btrfs, btrfs.
+    // TEST_SCENARIO: smolvm formats a storage disk that lacks its format marker, by copying its template over it or by running mkfs.ext4 on it, and either erases the home the disk holds; a start of an earlier runner image runs that format on every start. This runner's create writes the marker, so two machines whose markers went missing are prepared here, one whose disk carries only an ext4 signature at the offsets holds_filesystem probes — its primary btrfs magic cleared, so it reads as a legacy ext4 disk there — and one whose disk the create made btrfs: the runner must put the markers back before an earlier image's format runs, so that format leaves the agent's home on the ext4 disk, and leaves the btrfs disk btrfs.
     #[test]
     fn a_start_never_copies_the_template_over_a_disk_that_holds_a_filesystem() {
         use std::os::unix::fs::FileExt;
@@ -1715,11 +1715,23 @@ mod tests {
                 .unwrap();
         }
         ext4(&storage_disk_path("used"), b"HOMEDATA");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(storage_disk_path("used"))
+            .unwrap()
+            .write_all_at(&[0; 8], 0x10040)
+            .unwrap();
         let proc_root = home.path.join("proc");
         fs::create_dir_all(&proc_root).unwrap();
 
         for id in ["used", "fresh"] {
+            let marker = storage_disk_path(id).with_extension("formatted");
+            fs::remove_file(&marker).unwrap();
             clear_for_start(id, &proc_root, &vm_data_dir(id), Vec::new(), VMM_EXIT_WAIT).unwrap();
+            assert!(
+                marker.exists(),
+                "the runner must put back the marker an earlier image's format reads"
+            );
             StorageDisk::open_or_create_at(&storage_disk_path(id), 20)
                 .unwrap()
                 .ensure_formatted()

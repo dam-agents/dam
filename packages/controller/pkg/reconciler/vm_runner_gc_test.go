@@ -388,6 +388,308 @@ func TestCollectingTheUsageSecretForgetsWhatItHeld(t *testing.T) {
 	assert.False(t, remembered)
 }
 
+// TEST_SCENARIO: a Secret someone else created under the runner usage Secret's name is refused by the writer and must survive both runner teardown and the leftover sweep, even if it carries the runner's component labels, while a marked runner usage Secret is deleted with UID and resourceVersion preconditions in both paths.
+func TestRunnerTeardownLeavesAForeignSecretAtTheUsageNameAlone(t *testing.T) {
+	t.Run("foreign Secret survives teardown and leftover sweep", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, node, _ := setupVMReconciler(t, agent)
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		_, err := secrets.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      usageName,
+				Namespace: "test-agents",
+				Labels:    vmRunnerLabels(testOwner, r.config.ReleaseName),
+			},
+			Data: map[string][]byte{"mine": []byte("keep")},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		require.NoError(t, r.Reconcile(ctx, agent))
+		leaveRunnerUnused(t, r, node)
+		r.ReconcileOrphanMachines(ctx)
+		removeRunnerPodObjects(t, r, testOwner)
+		r.ReconcileOrphanRunnerLeftovers(ctx)
+
+		assert.False(t, runnerDeploymentExists(t, r, testOwner))
+		kept, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err, "a foreign Secret at the usage name must survive teardown and leftover sweep")
+		assert.Equal(t, "keep", string(kept.Data["mine"]))
+		assert.Empty(t, kept.Labels[vmRunnerUsageLabel])
+	})
+
+	t.Run("marked usage Secret is deleted with preconditions", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, node, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "usage-secret-uid"
+		usage.ResourceVersion = "42"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		var deletePreconditions *metav1.Preconditions
+		r.client.(*fake.Clientset).PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			del := action.(k8stesting.DeleteAction)
+			if del.GetName() == usageName {
+				deletePreconditions = del.GetDeleteOptions().Preconditions
+			}
+			return false, nil, nil
+		})
+
+		leaveRunnerUnused(t, r, node)
+		r.ReconcileOrphanMachines(ctx)
+
+		_, err = secrets.Get(ctx, usageName, metav1.GetOptions{})
+		assert.True(t, k8serrors.IsNotFound(err))
+		require.NotNil(t, deletePreconditions)
+		require.NotNil(t, deletePreconditions.UID)
+		require.NotNil(t, deletePreconditions.ResourceVersion)
+		assert.Equal(t, "usage-secret-uid", string(*deletePreconditions.UID))
+		assert.Equal(t, "42", *deletePreconditions.ResourceVersion)
+	})
+
+	t.Run("leftover sweep deletes marked usage Secret with preconditions", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, _, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "leftover-usage-uid"
+		usage.ResourceVersion = "77"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		var deletePreconditions *metav1.Preconditions
+		r.client.(*fake.Clientset).PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			del := action.(k8stesting.DeleteAction)
+			if del.GetName() == usageName {
+				deletePreconditions = del.GetDeleteOptions().Preconditions
+			}
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+		r.ReconcileOrphanRunnerLeftovers(ctx)
+
+		_, err = secrets.Get(ctx, usageName, metav1.GetOptions{})
+		assert.True(t, k8serrors.IsNotFound(err))
+		require.NotNil(t, deletePreconditions)
+		require.NotNil(t, deletePreconditions.UID)
+		require.NotNil(t, deletePreconditions.ResourceVersion)
+		assert.Equal(t, "leftover-usage-uid", string(*deletePreconditions.UID))
+		assert.Equal(t, "77", *deletePreconditions.ResourceVersion)
+	})
+
+	t.Run("leftover sweep skips manual-removal Event on precondition conflict", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, _, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "leftover-conflict-uid"
+		usage.ResourceVersion = "1"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		conflicted := false
+		cs := r.client.(*fake.Clientset)
+		cs.PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			del := action.(k8stesting.DeleteAction)
+			if del.GetName() != usageName || conflicted {
+				return false, nil, nil
+			}
+			conflicted = true
+			cur := usage.DeepCopy()
+			delete(cur.Labels, vmRunnerUsageLabel)
+			cur.ResourceVersion = "2"
+			require.NoError(t, cs.Tracker().Update(corev1.SchemeGroupVersion.WithResource("secrets"), cur, "test-agents"))
+			return true, nil, k8serrors.NewConflict(corev1.Resource("secrets"), usageName, stderrors.New("precondition failed"))
+		})
+
+		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+		r.ReconcileOrphanRunnerLeftovers(ctx)
+
+		assert.True(t, conflicted)
+		kept, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Empty(t, kept.Labels[vmRunnerUsageLabel])
+		assert.Empty(t, eventsOn(t, r, usageName), "a precondition conflict must not post manual-removal guidance")
+
+		r.ReconcileOrphanRunnerLeftovers(ctx)
+		_, err = secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Empty(t, eventsOn(t, r, usageName))
+	})
+
+	t.Run("teardown skips manual-removal Event on precondition conflict", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, node, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "teardown-conflict-uid"
+		usage.ResourceVersion = "1"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		conflicted := false
+		cs := r.client.(*fake.Clientset)
+		cs.PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			del := action.(k8stesting.DeleteAction)
+			if del.GetName() != usageName || conflicted {
+				return false, nil, nil
+			}
+			conflicted = true
+			cur := usage.DeepCopy()
+			delete(cur.Labels, vmRunnerUsageLabel)
+			cur.ResourceVersion = "2"
+			require.NoError(t, cs.Tracker().Update(corev1.SchemeGroupVersion.WithResource("secrets"), cur, "test-agents"))
+			return true, nil, k8serrors.NewConflict(corev1.Resource("secrets"), usageName, stderrors.New("precondition failed"))
+		})
+
+		leaveRunnerUnused(t, r, node)
+		r.ReconcileOrphanMachines(ctx)
+
+		assert.True(t, conflicted)
+		kept, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Empty(t, kept.Labels[vmRunnerUsageLabel])
+		assert.Empty(t, eventsOn(t, r, usageName), "a precondition conflict during teardown must not post manual-removal guidance")
+	})
+
+	t.Run("genuine delete failure on marked usage Secret still emits Event", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, _, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "genuine-failure-uid"
+		usage.ResourceVersion = "1"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		r.client.(*fake.Clientset).PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if action.(k8stesting.DeleteAction).GetName() == usageName {
+				return true, nil, k8serrors.NewInternalError(stderrors.New("cannot delete secret"))
+			}
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+		r.ReconcileOrphanRunnerLeftovers(ctx)
+
+		events := eventsOn(t, r, usageName)
+		require.Len(t, events, 1)
+		assert.Equal(t, reasonRunnerObjectLeftBehind, events[0].Reason)
+	})
+
+	t.Run("leftover sweep skips Event when delete times out and unmarked replacement takes the name", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, _, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "old-usage-uid"
+		usage.ResourceVersion = "1"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		timedOut := false
+		cs := r.client.(*fake.Clientset)
+		cs.PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if action.(k8stesting.DeleteAction).GetName() != usageName || timedOut {
+				return false, nil, nil
+			}
+			timedOut = true
+			replacement := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:            usageName,
+					Namespace:       "test-agents",
+					UID:             "replacement-uid",
+					ResourceVersion: "2",
+					Labels:          map[string]string{envoyOwnerLabel: testOwner},
+				},
+				Data: map[string][]byte{"mine": []byte("keep")},
+			}
+			require.NoError(t, cs.Tracker().Update(corev1.SchemeGroupVersion.WithResource("secrets"), replacement, "test-agents"))
+			return true, nil, k8serrors.NewTimeoutError("delete timed out", 0)
+		})
+
+		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+		r.ReconcileOrphanRunnerLeftovers(ctx)
+
+		assert.True(t, timedOut)
+		kept, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "replacement-uid", string(kept.UID))
+		assert.Empty(t, eventsOn(t, r, usageName), "an unmarked replacement after a delete timeout must not get a removal Event")
+	})
+
+	t.Run("teardown skips Event when ownership GET times out", func(t *testing.T) {
+		ctx := context.Background()
+		agent := vmAgentCR()
+		r, node, _ := setupVMReconciler(t, agent)
+		require.NoError(t, r.Reconcile(ctx, agent))
+
+		secrets := r.client.CoreV1().Secrets("test-agents")
+		usageName := r.runnerUsageName(testOwner)
+		usage, err := secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		usage.UID = "usage-get-timeout-uid"
+		usage.ResourceVersion = "1"
+		_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		getTimedOut := false
+		r.client.(*fake.Clientset).PrependReactor("get", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if action.(k8stesting.GetAction).GetName() != usageName || getTimedOut {
+				return false, nil, nil
+			}
+			getTimedOut = true
+			return true, nil, k8serrors.NewTimeoutError("get timed out", 0)
+		})
+
+		leaveRunnerUnused(t, r, node)
+		r.ReconcileOrphanMachines(ctx)
+
+		assert.True(t, getTimedOut)
+		_, err = secrets.Get(ctx, usageName, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Empty(t, eventsOn(t, r, usageName), "a timed-out ownership GET with no delete attempted must not post a leftover Event")
+	})
+}
+
 // TEST_SCENARIO: a claim already on its way out is being removed by someone else, and a second report of it would only confuse the operator who started that removal. It is not announced.
 func TestAClaimOnItsWayOutIsNotAnnounced(t *testing.T) {
 	ctx := context.Background()

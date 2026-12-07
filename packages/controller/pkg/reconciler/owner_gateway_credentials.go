@@ -9,7 +9,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -74,26 +73,22 @@ func buildOwnerLeafCertificate(owner string, cfg *config.Config, agents []ownerL
 
 // UNIT_BOUNDARY_DESCRIPTION: writes the owner gateway's files only when what it mounts changed, and logs counts, never a value. Its content hash is an annotation over the credential keys alone, which is what a pod's credential sync is nudged by, so a listener change never asks for one.
 func (r *AgentReconciler) applyOwnerGatewayFiles(ctx context.Context, desired *corev1.Secret) error {
-	cli := r.client.CoreV1().Secrets(desired.Namespace)
-	existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})
-	if k8serrors.IsNotFound(err) {
-		if _, err = cli.Create(ctx, desired, metav1.CreateOptions{}); err != nil {
-			return err
+	change, err := applyResource(ctx, r.client.CoreV1().Secrets(desired.Namespace), desired.Name, desired, func(existing *corev1.Secret) (*corev1.Secret, bool, error) {
+		// UNIT_BOUNDARY_DESCRIPTION: the annotations are part of what this object means: the repair state lives in one of them, so a write that changes only that must still reach the cluster, or the state adopted in memory would be a state the Secret never carried.
+		if equality.Semantic.DeepEqual(existing.Data, desired.Data) && maps.Equal(existing.Labels, desired.Labels) && maps.Equal(existing.Annotations, desired.Annotations) {
+			return nil, false, nil
 		}
-		slog.Info("owner gateway: wrote its files", "secret", desired.Name, "keys", len(desired.Data))
-		return nil
-	}
+		desired.ResourceVersion = existing.ResourceVersion
+		return desired, true, nil
+	})
 	if err != nil {
 		return err
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: the annotations are part of what this object means: the repair state lives in one of them, so a write that changes only that must still reach the cluster, or the state adopted in memory would be a state the Secret never carried.
-	if equality.Semantic.DeepEqual(existing.Data, desired.Data) && maps.Equal(existing.Labels, desired.Labels) && maps.Equal(existing.Annotations, desired.Annotations) {
-		return nil
+	switch change {
+	case resourceCreated:
+		slog.Info("owner gateway: wrote its files", "secret", desired.Name, "keys", len(desired.Data))
+	case resourceUpdated:
+		slog.Info("owner gateway: rewrote its files", "secret", desired.Name, "keys", len(desired.Data))
 	}
-	desired.ResourceVersion = existing.ResourceVersion
-	if _, err = cli.Update(ctx, desired, metav1.UpdateOptions{}); err != nil {
-		return err
-	}
-	slog.Info("owner gateway: rewrote its files", "secret", desired.Name, "keys", len(desired.Data))
 	return nil
 }

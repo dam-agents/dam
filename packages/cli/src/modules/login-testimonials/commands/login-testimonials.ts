@@ -33,7 +33,7 @@ interface Deps extends TrpcCommandDeps {
   tokenProvider: TokenProvider;
 }
 
-async function uploadPhoto(
+export async function uploadPhoto(
   host: string,
   tokenProvider: TokenProvider,
   image: Blob,
@@ -42,6 +42,7 @@ async function uploadPhoto(
   if (!token.ok) throw new Error(`not logged in to ${host}`);
   const res = await fetch(`${host}/api/avatars`, {
     method: "POST",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${token.value}`,
       "Content-Type": image.type,
