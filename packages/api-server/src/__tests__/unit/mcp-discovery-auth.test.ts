@@ -247,4 +247,28 @@ describe("discoverMcpAuth", () => {
     expect((failure as Error).message).not.toContain("user:");
     expect(urls).toEqual([]);
   });
+
+  // TEST_SCENARIO: authorization server metadata naming an authorization, token, or registration endpoint with embedded user info is rejected so those credentials are never persisted or used.
+  it.each([
+    ["authorization_endpoint", "https://u:p@auth.example.com/authorize"],
+    ["token_endpoint", "https://u:p@auth.example.com/token"],
+    ["registration_endpoint", "https://u:p@auth.example.com/register"],
+  ])(
+    "ignores authorization-server metadata whose %s carries embedded credentials",
+    async (field, badUrl) => {
+      const { impl } = fetchStub({
+        "https://mcp.example.com/.well-known/oauth-protected-resource/mcp": {
+          authorization_servers: [AS],
+        },
+        [`${AS}/.well-known/oauth-authorization-server`]: {
+          ...AS_METADATA,
+          [field]: badUrl,
+        },
+      });
+
+      expect(
+        await discoverMcpAuth(new URL("https://mcp.example.com/mcp"), impl),
+      ).toBeNull();
+    },
+  );
 });

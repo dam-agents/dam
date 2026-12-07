@@ -43,10 +43,14 @@ describe("connectionCreateInputSchema gateway-bound fields", () => {
     "foo*.example.com",
     "*example.com",
     "https://*",
+    "https://user:secret-pass@api.example.com",
+    "user:secret-pass@api.example.com",
   ])("refuses host %s", (host) => {
-    expect(issues({ ...header, host })).toEqual([
+    const errs = issues({ ...header, host });
+    expect(errs).toEqual([
       expect.stringMatching(/host must be a DNS hostname/),
     ]);
+    expect(errs.join(" ")).not.toContain("secret-pass");
   });
 
   it.each(["Bad Header:", "X Bad:Hdr", ":authority", "X-Key\r\n"])(
@@ -118,5 +122,13 @@ describe("connectionCreateInputSchema gateway-bound fields", () => {
     expect(issues({ ...cc, host: "*" })).toHaveLength(1);
     expect(issues({ ...cc, headerName: "Bad Header:" })).toHaveLength(1);
     expect(issues({ ...cc, valueFormat: "Bearer" })).toHaveLength(1);
+    const ccIssuerErrs = issues({
+      ...cc,
+      issuerUrl: "https://user:secret-issuer@auth.example.com",
+    });
+    expect(ccIssuerErrs).toEqual([
+      expect.stringMatching(/embedded credentials/i),
+    ]);
+    expect(ccIssuerErrs.join(" ")).not.toContain("secret-issuer");
   });
 });

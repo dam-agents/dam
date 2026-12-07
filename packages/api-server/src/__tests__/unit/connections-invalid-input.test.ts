@@ -77,6 +77,50 @@ describe("connection create with an invalid input", () => {
       message: expect.stringMatching(/is not a bucket name/),
     });
   });
+
+  // TEST_SCENARIO: a malformed S3 endpoint string is refused as BAD_REQUEST without quoting the raw input back in the error message.
+  it("refuses a malformed S3 endpoint without echoing the raw input", async () => {
+    const svc = createConnectionsService({
+      parentOf: noConnectionsParent,
+      mcpToolLister: fakeMcpToolLister(),
+      harnesses: { default: "claude-code", harnesses: [] },
+      ownerId: "owner",
+      templates: createConnectionTemplateRegistry(buildCatalog()),
+      repo: unused(),
+      secretStore: unused<SecretStore>({
+        storeId: "test",
+        mintRef: (meta) => ({ storeId: "test", path: meta.purpose, field: "" }),
+      }),
+      fanOut: unused(),
+      oauthFlow: unused(),
+      oauthEngine: unused(),
+      githubAppEngine: unused(),
+      s3CredentialProbe: unused(),
+      providerBalance: unused(),
+      credentialProbe: unused(),
+      providerKeyProbe: unused(),
+      oauthCallbackUrl: "https://example.com/callback",
+      brandName: "Test",
+      connectionLock: (_key, fn) => fn(),
+      isOwnedAgent: async () => true,
+      resolveKbShare: unused(),
+    });
+    const marker = "S3_RAW_SECRET_MARKER_441";
+    const err = await svc
+      .createFromTemplate({
+        templateId: "s3-compatible",
+        name: "bad-s3",
+        authKind: "sigv4",
+        endpoint: `not a url ${marker}`,
+        accessKeyId: "AKIA",
+        secretAccessKey: "secret",
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TRPCError);
+    expect((err as TRPCError).code).toBe("BAD_REQUEST");
+    expect((err as TRPCError).message).toContain("https://");
+    expect((err as TRPCError).message).not.toContain(marker);
+  });
 });
 
 describe("env var name input", () => {

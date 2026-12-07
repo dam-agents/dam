@@ -24,7 +24,7 @@ export function parseS3Endpoint(raw: string): S3Endpoint {
     url = new URL(trimmed);
   } catch {
     throw new Error(
-      `"${trimmed}" is not a URL. The endpoint must be an https:// URL such as ${S3_ENDPOINT_EXAMPLE}.`,
+      `The endpoint is not a valid URL. It must be an https:// URL such as ${S3_ENDPOINT_EXAMPLE}.`,
     );
   }
   if (url.protocol !== "https:") {

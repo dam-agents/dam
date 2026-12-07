@@ -106,16 +106,36 @@ function wellKnownCandidates(asUrl: string): string[] {
   ];
 }
 
+function isCleanHttpUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  try {
+    const url = new URL(raw);
+    return (
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      url.username === "" &&
+      url.password === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function fetchAuthServerMetadata(
   asUrl: string,
   fetchImpl: OutboundFetch,
 ): Promise<Omit<DiscoveredMcpAuth, "resource" | "scopes" | "source"> | null> {
+  if (!isCleanHttpUrl(asUrl)) return null;
   for (const url of wellKnownCandidates(asUrl)) {
     try {
       const res = await fetchImpl(url, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) continue;
       const data = (await res.json()) as AuthServerMetadata;
-      if (data.authorization_endpoint && data.token_endpoint) {
+      if (
+        isCleanHttpUrl(data.authorization_endpoint) &&
+        isCleanHttpUrl(data.token_endpoint) &&
+        (data.registration_endpoint === undefined ||
+          isCleanHttpUrl(data.registration_endpoint))
+      ) {
         return {
           authorizationEndpoint: data.authorization_endpoint,
           tokenEndpoint: data.token_endpoint,
@@ -141,12 +161,13 @@ export async function discoverIssuerMetadata(
   issuerUrl: string,
   fetchImpl: OutboundFetch = outboundFetch,
 ): Promise<DiscoveredIssuerMetadata | null> {
+  if (!isCleanHttpUrl(issuerUrl)) return null;
   for (const url of wellKnownCandidates(issuerUrl)) {
     try {
       const res = await fetchImpl(url, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) continue;
       const data = (await res.json()) as AuthServerMetadata;
-      if (data.token_endpoint) {
+      if (isCleanHttpUrl(data.token_endpoint)) {
         return {
           tokenEndpoint: data.token_endpoint,
           ...(data.grant_types_supported
@@ -167,6 +188,7 @@ export async function discoverIssuerFromResourceHost(
   origin: string,
   fetchImpl: OutboundFetch = outboundFetch,
 ): Promise<DiscoveredIssuer | null> {
+  if (!isCleanHttpUrl(origin)) return null;
   try {
     const res = await fetchImpl(
       `${origin.replace(/\/$/, "")}/.well-known/oauth-protected-resource`,

@@ -244,4 +244,94 @@ describe("MCP URL credential rejection and redaction", () => {
       "secret-query-marker",
     );
   });
+
+  // TEST_SCENARIO: a non-http(s) URL such as blob:https://user:secret@host/id has a non-null origin and holds the inner URL in its pathname; redaction must never echo its pathname.
+  it("does not echo a blob URL pathname on failure", async () => {
+    configureOutboundTransport(
+      async () => new Response("not found", { status: 404 }),
+    );
+    const failure = await buildConnection(
+      mcpOAuthTemplate(),
+      {
+        templateId: "custom-mcp-oauth",
+        authKind: "oauth",
+        name: "blob-mcp",
+        url: "blob:https://user:secret-blob-pw@mcp.example.com/uuid",
+      },
+      mintRef,
+      "https://platform.example.com/api/oauth/callback",
+      "Test",
+    ).catch((err: Error) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).not.toContain("secret-blob-pw");
+    expect((failure as Error).message).not.toContain("user:");
+  });
+
+  // TEST_SCENARIO: a host input carrying embedded user info is refused before persistence, and a host input with scheme, path or query is recorded in its normalized host[:port] form.
+  it("refuses credential-bearing host inputs and records the normalized host", async () => {
+    const rows = new Map<string, Connection>();
+    const secrets = new Map<string, Record<string, string>>();
+    const svc = createConnectionsService({
+      parentOf: noConnectionsParent,
+      mcpToolLister: fakeMcpToolLister(),
+      harnesses: { default: "claude-code", harnesses: [] },
+      ownerId: "owner",
+      templates: createConnectionTemplateRegistry(buildCatalog()),
+      repo: unused<ConnectionsRepository>({
+        insert: async (c) => void rows.set(c.id, c),
+        get: async (id) => rows.get(id) ?? null,
+        listByOwner: async () => [...rows.values()],
+      }),
+      secretStore: unused<SecretStore>({
+        storeId: "test",
+        mintRef: (meta) => ({
+          storeId: "test",
+          path: meta.purpose,
+          field: "",
+        }),
+        put: async (ref, fields) => void secrets.set(ref.path, fields),
+      }),
+      fanOut: unused(),
+      oauthFlow: unused(),
+      oauthEngine: unused(),
+      githubAppEngine: unused(),
+      s3CredentialProbe: unused(),
+      providerBalance: unused(),
+      credentialProbe: { probe: async () => ({ status: "passed" }) },
+      providerKeyProbe: { probe: async () => ({ ok: true, unchecked: true }) },
+      oauthCallbackUrl: "https://platform.example.com/api/oauth/callback",
+      brandName: "Test",
+      connectionLock: (_key, fn) => fn(),
+      isOwnedAgent: async () => true,
+      resolveKbShare: unused(),
+    });
+
+    const badHost = await svc
+      .createFromTemplate({
+        templateId: "custom-header",
+        name: "bad-host",
+        authKind: "header",
+        host: "https://host-user:host-secret-pw@api.example.com",
+        headerName: "Authorization",
+        value: "tok",
+      })
+      .catch((err: Error) => err);
+
+    expect(badHost).toBeInstanceOf(Error);
+    expect((badHost as Error).message).toMatch(/embedded credentials/i);
+    expect((badHost as Error).message).not.toContain("host-secret-pw");
+    expect(rows.size).toBe(0);
+    expect(secrets.size).toBe(0);
+
+    const id = await svc.createFromTemplate({
+      templateId: "custom-header",
+      name: "norm-host",
+      authKind: "header",
+      host: "https://api.example.com:8443/some/path?token=1",
+      headerName: "Authorization",
+      value: "tok",
+    });
+    expect(rows.get(id)?.inputs["host"]).toBe("api.example.com:8443");
+  });
 });

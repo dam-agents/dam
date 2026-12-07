@@ -15,14 +15,18 @@ export const connectionHostSchema = z
   .refine((raw) => {
     const trimmed = raw.trim();
     try {
-      return isGatewayHostname(
-        new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`)
-          .hostname,
+      const url = new URL(
+        trimmed.includes("://") ? trimmed : `https://${trimmed}`,
+      );
+      return (
+        url.username === "" &&
+        url.password === "" &&
+        isGatewayHostname(url.hostname)
       );
     } catch {
       return false;
     }
-  }, "host must be a DNS hostname or a *.wildcard such as *.example.com, optionally with https:// and a port");
+  }, "host must be a DNS hostname or a *.wildcard such as *.example.com, optionally with https:// and a port, and no embedded credentials");
 
 const hasUrlCredentials = (raw: string): boolean => {
   try {
@@ -204,7 +208,14 @@ const clientCredentialsCreateInput = z.object({
   ...commonFields,
   authKind: z.literal("client-credentials"),
   host: connectionHostSchema.optional(),
-  issuerUrl: z.string().url().optional(),
+  issuerUrl: z
+    .string()
+    .url()
+    .refine(
+      (url) => !hasUrlCredentials(url),
+      "URL must not contain embedded credentials",
+    )
+    .optional(),
   clientId: z.string().min(1).optional(),
   clientSecret: z.string().min(1).optional(),
   scopes: z.string().optional(),

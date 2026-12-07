@@ -72,6 +72,7 @@ import {
   gitHubAppApiBase,
   normalizePrivateKeyPem,
 } from "../domain/build-connection.js";
+import { parseClusterEndpoint } from "../domain/kubernetes-contributions.js";
 import {
   grantAccessOf,
   isMcpConnection,
@@ -4485,6 +4486,11 @@ function recordedInputsOf(input: {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
     if (UNRECORDED_KEYS.includes(k)) continue;
+    if (k === "host" && typeof v === "string" && v.trim() !== "") {
+      const { host, port } = parseClusterEndpoint(v);
+      out[k] = port ? `${host}:${port}` : host;
+      continue;
+    }
     out[k] = v;
   }
   return out;
