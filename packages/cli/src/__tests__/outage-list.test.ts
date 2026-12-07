@@ -2,7 +2,6 @@
 import { expect, it, vi } from "vitest";
 import type { OutageAlertNotice, ProviderStatusView } from "api-server-api";
 import { buildListCommand } from "../modules/outage/commands/list.js";
-import { createOutageService } from "../modules/outage/services/outage-service.js";
 import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
 import {
   EXIT_RUNTIME_FAILURE,
@@ -23,7 +22,7 @@ const parse = (trpc: TrpcClient, args: string[], code: number) =>
   runCommand(
     buildListCommand({
       ...okPreflightDeps(),
-      createOutageService: () => createOutageService({ trpc }),
+      buildTrpc: () => trpc,
     }),
     args,
     code,

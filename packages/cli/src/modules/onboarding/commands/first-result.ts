@@ -1,21 +1,19 @@
 import { Command } from "commander";
 import { firstResultKindSchema } from "api-server-api";
 
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { printable } from "../../shared/printable.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { OnboardingService } from "../services/onboarding-service.js";
 
 const KINDS = firstResultKindSchema.options;
 
-export function buildFirstResultCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createOnboardingService: (host: string) => OnboardingService;
-}): Command {
+export function buildFirstResultCommand(deps: TrpcCommandDeps): Command {
   return new Command("first-result")
     .description(
       `Record the person's first result — ${KINDS.join(", ")} — once; a later call is a no-op answered with the first one`,
@@ -43,11 +41,12 @@ export function buildFirstResultCommand(deps: {
           process.exit(EXIT_INVALID_INPUT);
         }
         const host = await resolveActiveHost(deps, opts.server);
-        const service = deps.createOnboardingService(host);
-        const result = await service.recordFirstResult({
-          kind: parsed.data,
-          ...(opts.ref === undefined ? {} : { ref: opts.ref }),
-        });
+        const result = await trpcCall(() =>
+          deps.buildTrpc(host).assistants.recordFirstResult.mutate({
+            kind: parsed.data,
+            ...(opts.ref === undefined ? {} : { ref: opts.ref }),
+          }),
+        );
         exitOnServiceError(result, host);
         const first = result.value;
         if (opts.json)

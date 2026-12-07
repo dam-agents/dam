@@ -8,19 +8,17 @@ import {
   type UserBudgetPage,
   type UserBudgetUser,
 } from "api-server-api";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { BudgetService } from "../services/budget-service.js";
 
-interface BudgetDeps {
-  compatService: CompatService;
-  configService: ConfigService;
-  createBudgetService: (host: string) => BudgetService;
-}
+type BudgetDeps = TrpcCommandDeps;
 
 interface BudgetOptions {
   user?: string;
@@ -144,14 +142,16 @@ function buildListCommand(deps: BudgetDeps): Command {
         fail(`--limit is from 1 to ${USER_BUDGETS_PAGE_MAX}`);
       }
       const host = await resolveActiveHost(deps, opts.server);
-      const page = await deps.createBudgetService(host).list({
-        sort: sort.data,
-        ...(opts.find ? { query: opts.find } : {}),
-        ...(limit !== undefined ? { limit } : {}),
-        ...(opts.offset !== undefined
-          ? { offset: countOf(opts.offset, "offset") }
-          : {}),
-      });
+      const page = await trpcCall(() =>
+        deps.buildTrpc(host).budgets.users.list.query({
+          sort: sort.data,
+          ...(opts.find ? { query: opts.find } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+          ...(opts.offset !== undefined
+            ? { offset: countOf(opts.offset, "offset") }
+            : {}),
+        }),
+      );
       exitOnServiceError(page, host);
       return writeStdoutAndExit(
         opts.json ? `${JSON.stringify(page.value)}\n` : renderPage(page.value),
@@ -192,7 +192,9 @@ function buildSetCommand(deps: BudgetDeps): Command {
         fail(input.error.issues[0]?.message ?? "invalid budget");
       }
       const host = await resolveActiveHost(deps, opts.server);
-      const saved = await deps.createBudgetService(host).set(input.data);
+      const saved = await trpcCall(() =>
+        deps.buildTrpc(host).budgets.users.set.mutate(input.data),
+      );
       exitOnServiceError(saved, host);
       const entry = saved.value;
       if (opts.json) {
@@ -220,7 +222,9 @@ function buildClearCommand(deps: BudgetDeps): Command {
     .action(async (opts: BudgetOptions) => {
       const user = userOf(opts.user);
       const host = await resolveActiveHost(deps, opts.server);
-      const result = await deps.createBudgetService(host).remove({ user });
+      const result = await trpcCall(() =>
+        deps.buildTrpc(host).budgets.users.remove.mutate({ user }),
+      );
       exitOnServiceError(result, host);
       if (opts.json) {
         return writeStdoutAndExit(
