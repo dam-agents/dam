@@ -71,6 +71,10 @@ describe("an address integration setup may not reach, whatever the install allow
     "http://[::ffff:169.254.169.254]/latest/meta-data",
     "http://169.254.169.254/latest/meta-data",
     "http://0.0.0.0:8080/mcp",
+    "http://[64:ff9b::7f00:1]/mcp",
+    "http://[64:ff9b::127.0.0.1]/mcp",
+    "http://[64:ff9b::a9fe:a9fe]/latest/meta-data",
+    "http://[64:ff9b::]/mcp",
   ])("is never fetched with the switch off: %s", async (url) => {
     const { asked } = stubFetch(ok);
 
@@ -80,7 +84,7 @@ describe("an address integration setup may not reach, whatever the install allow
     expect(asked).toEqual([]);
   });
 
-  // TEST_SCENARIO: the install allows private targets for its own network, but its own loopback, its link-local space and the metadata addresses stay out of reach, including metadata addresses inside shared-address and IPv6 unique-local ranges.
+  // TEST_SCENARIO: the install allows private targets for its own network, but its own loopback, its link-local space and the metadata addresses stay out of reach, including metadata addresses inside shared-address and IPv6 unique-local ranges and NAT64 forms.
   it.each([
     "http://127.0.0.1:3000/mcp",
     "http://169.254.169.254/latest/meta-data",
@@ -88,6 +92,8 @@ describe("an address integration setup may not reach, whatever the install allow
     "http://100.100.100.200/latest/meta-data",
     "http://[::ffff:100.100.100.200]/latest/meta-data",
     "http://[fd00:ec2::254]/latest/meta-data",
+    "http://[64:ff9b::7f00:1]/mcp",
+    "http://[64:ff9b::]/mcp",
     "http://[64:ff9b::a9fe:a9fe]/latest/meta-data",
     "http://[64:ff9b::6464:64c8]/latest/meta-data",
   ])("is never fetched with the switch on: %s", async (url) => {
@@ -95,7 +101,7 @@ describe("an address integration setup may not reach, whatever the install allow
     const { asked } = stubFetch(ok);
 
     await expect(outboundFetch(url)).rejects.toThrow(
-      /loopback|link-local|cloud metadata/,
+      /loopback|link-local|names no host|cloud metadata/,
     );
     expect(asked).toEqual([]);
   });
@@ -187,13 +193,18 @@ describe("an address integration setup may not reach, whatever the install allow
 });
 
 describe("a private or cluster address, with the install's switch off", () => {
-  // TEST_SCENARIO: an install connects hosted services, so an address inside its own network is not where setup goes: RFC 1918, shared address space, IPv6 unique-local, and the metadata address some clouds serve there.
+  // TEST_SCENARIO: an install connects hosted services, so an address inside its own network is not where setup goes: RFC 1918, shared address space, IPv6 unique-local, and NAT64 forms of those IPv4 ranges.
   it.each([
     "http://10.0.0.5:8080/mcp",
     "http://172.16.4.4:8080/mcp",
     "http://192.168.1.10:8080/mcp",
     "http://100.64.0.7:8080/mcp",
     "http://[fd00::1]:8080/mcp",
+    "http://[64:ff9b::10.0.0.5]:8080/mcp",
+    "http://[64:ff9b::a00:5]:8080/mcp",
+    "http://[64:ff9b::ac10:404]:8080/mcp",
+    "http://[64:ff9b::c0a8:10a]:8080/mcp",
+    "http://[64:ff9b::6440:7]:8080/mcp",
   ])("is never fetched: %s", async (url) => {
     const { asked } = stubFetch(ok);
 
@@ -225,11 +236,13 @@ describe("a private or cluster address, with the install's switch off", () => {
 });
 
 describe("a private or cluster address, with the install's switch on", () => {
-  // TEST_SCENARIO: the install runs the service a Connection names inside its own network, so the private and cluster half is reachable.
+  // TEST_SCENARIO: the install runs the service a Connection names inside its own network, so the private and cluster half is reachable, including NAT64 forms of private IPv4 ranges.
   it.each([
     "http://10.0.0.5:8080/mcp",
     "http://100.64.0.7:8080/mcp",
     "http://[fd00::1]:8080/mcp",
+    "http://[64:ff9b::a00:5]:8080/mcp",
+    "http://[64:ff9b::6440:7]:8080/mcp",
   ])("is fetched: %s", async (url) => {
     configureOutboundTargets({ allowPrivateTargets: true });
     const { asked } = stubFetch(ok);
@@ -363,14 +376,18 @@ describe("a refusal from an endpoint", () => {
 });
 
 describe("an address integration setup may reach", () => {
-  // TEST_SCENARIO: a public address is fetched once and its answer is returned as it is.
-  it("is fetched and its answer returned", async () => {
+  // TEST_SCENARIO: a public address, including its NAT64 form, is fetched once and its answer is returned as it is.
+  it.each([
+    "https://203.0.113.9/mcp",
+    "http://[64:ff9b::cb00:7109]/mcp",
+    "http://[64:ff9b::203.0.113.9]/mcp",
+  ])("is fetched and its answer returned: %s", async (url) => {
     const { asked } = stubFetch(ok);
 
-    const res = await outboundFetch("https://203.0.113.9/mcp");
+    const res = await outboundFetch(url);
 
     expect(res.status).toBe(200);
-    expect(asked).toEqual(["https://203.0.113.9/mcp"]);
+    expect(asked).toEqual([new URL(url).toString()]);
   });
 });
 

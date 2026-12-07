@@ -17,8 +17,9 @@ const CLOUD_METADATA = new BlockList();
 CLOUD_METADATA.addAddress("169.254.169.254", "ipv4");
 CLOUD_METADATA.addAddress("100.100.100.200", "ipv4");
 CLOUD_METADATA.addAddress("fd00:ec2::254", "ipv6");
-CLOUD_METADATA.addAddress("64:ff9b::a9fe:a9fe", "ipv6");
-CLOUD_METADATA.addAddress("64:ff9b::6464:64c8", "ipv6");
+
+const NAT64 = new BlockList();
+NAT64.addSubnet("64:ff9b::", 96, "ipv6");
 
 const PRIVATE = new BlockList();
 PRIVATE.addSubnet("10.0.0.0", 8, "ipv4");
@@ -160,10 +161,33 @@ function isClusterName(host: string): boolean {
   );
 }
 
+function nat64EmbeddedIpv4(address: string): string {
+  const lastColon = address.lastIndexOf(":");
+  const tail = lastColon >= 0 ? address.slice(lastColon + 1) : "";
+  if (tail.includes(".")) return tail;
+  const [leftRaw, rightRaw] = address.split("::");
+  const left = leftRaw ? leftRaw.split(":") : [];
+  const right =
+    rightRaw !== undefined ? (rightRaw ? rightRaw.split(":") : []) : [];
+  const groups =
+    rightRaw !== undefined
+      ? [
+          ...left,
+          ...Array<string>(8 - left.length - right.length).fill("0"),
+          ...right,
+        ]
+      : left;
+  const hi = parseInt(groups[6]!, 16);
+  const lo = parseInt(groups[7]!, 16);
+  return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+}
+
 function addressReason(
   address: string,
   family: "ipv4" | "ipv6",
 ): string | null {
+  if (family === "ipv6" && NAT64.check(address, "ipv6"))
+    return addressReason(nat64EmbeddedIpv4(address), "ipv4");
   if (LOOPBACK.check(address, family))
     return "the address is a loopback address, and the platform does not connect to one";
   if (LINK_LOCAL.check(address, family))
