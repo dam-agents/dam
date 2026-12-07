@@ -121,6 +121,7 @@ function harness(): Harness {
     listForOwner: async () => [],
     listForOwnerPage: async () => [],
     listForOwnerAgent: async () => [],
+    listForOwnerTree: async () => [],
     listForOwnerSessions: async () => [],
     upsertRecord: async (row) => {
       if (failWrite) {

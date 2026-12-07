@@ -20,6 +20,10 @@ export const attentionRouter = t.router({
     .use(requireWildcardBinding)
     .query(({ ctx }) => ctx.attention.listForOwner()),
 
+  treeForOwner: readOwnerProcedure
+    .use(requireWildcardBinding)
+    .query(({ ctx }) => ctx.attention.treeForOwner()),
+
   listForOwnerPage: readOwnerProcedure
     .use(requireWildcardBinding)
     .input(attentionListForOwnerPageInputSchema)

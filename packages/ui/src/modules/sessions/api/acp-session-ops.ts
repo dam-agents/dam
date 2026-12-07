@@ -93,6 +93,8 @@ function toSessionViewFromApi(agentId: string, s: Session): SessionView {
     ...(s.follows !== undefined && { follows: s.follows }),
     ...(s.repositories?.length ? { repositories: s.repositories } : {}),
     ...(s.startedBy !== undefined && { startedBy: s.startedBy }),
+    ...(s.failed && { failed: true }),
+    ...(s.lastPrompts !== undefined && { lastPrompts: s.lastPrompts }),
   };
 }
 

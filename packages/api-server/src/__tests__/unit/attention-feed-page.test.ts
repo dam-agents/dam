@@ -30,6 +30,8 @@ const row = (
   activityAt,
   seenAt: null,
   working: false,
+  failed: false,
+  promptedAt: null,
 });
 
 function service(ownerSub = "owner-1") {
@@ -47,6 +49,8 @@ function service(ownerSub = "owner-1") {
       ownerSub,
       ownsApproval: async () => false,
       ownsAgent: async () => false,
+      ownedAgentIds: async () => [],
+      pinnedKeys: async () => new Set(),
       defaultModelNotices: async () => [],
       outageAlerts: async () => [],
       costReviews: async () => [],

@@ -79,6 +79,8 @@ export interface SessionView {
   follows?: "chat" | "channel" | "scheduled" | null;
   repositories?: SessionRepository[];
   startedBy?: Sender;
+  failed?: boolean;
+  lastPrompts?: readonly { sub: string; at: string }[];
 }
 
 export {

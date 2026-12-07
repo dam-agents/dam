@@ -17,6 +17,7 @@ import {
 } from "api-server-api";
 import { useMemo, useSyncExternalStore } from "react";
 
+import { getUser } from "../../../auth.js";
 import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
 import { trpc } from "../../../trpc.js";
@@ -374,7 +375,10 @@ export function listedSessionRunning(
     );
 }
 
-export function provisionalSessionView(item: AttentionItem): SessionView {
+export function provisionalSessionView(
+  item: AttentionItem,
+  ownerSub: string,
+): SessionView {
   return {
     sessionId: item.sessionId,
     agentId: item.agentId,
@@ -389,10 +393,17 @@ export function provisionalSessionView(item: AttentionItem): SessionView {
     running: item.working,
     seenAt: item.seenAt,
     ...(item.startedBy !== undefined && { startedBy: item.startedBy }),
+    ...(item.failed && { failed: true }),
+    ...(item.promptedAt !== null && {
+      lastPrompts: [{ sub: ownerSub, at: item.promptedAt }],
+    }),
   };
 }
 
-export function attentionItemOfSession(session: SessionView): AttentionItem {
+export function attentionItemOfSession(
+  session: SessionView,
+  ownerSub: string,
+): AttentionItem {
   return {
     agentId: session.agentId,
     sessionId: session.sessionId,
@@ -406,6 +417,10 @@ export function attentionItemOfSession(session: SessionView): AttentionItem {
     activityAt: session.updatedAt ?? null,
     seenAt: session.seenAt ?? null,
     working: session.running ?? false,
+    failed: session.failed ?? false,
+    promptedAt:
+      session.lastPrompts?.find((prompt) => prompt.sub === ownerSub)?.at ??
+      null,
     ...(session.startedBy !== undefined && { startedBy: session.startedBy }),
   };
 }
@@ -421,12 +436,14 @@ export function useProvisionalSessions(
     staleTime: 5_000,
     retry: false,
   });
+  const viewerSub = getUser()?.profile.sub ?? "";
   return useMemo(
     () =>
       enabled
-        ? (data?.map(provisionalSessionView) ?? (isError ? [] : undefined))
+        ? (data?.map((item) => provisionalSessionView(item, viewerSub)) ??
+          (isError ? [] : undefined))
         : undefined,
-    [data, isError, enabled],
+    [data, isError, enabled, viewerSub],
   );
 }
 

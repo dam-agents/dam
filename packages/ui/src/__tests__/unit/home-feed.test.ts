@@ -34,6 +34,8 @@ function session(overrides: Partial<AttentionItem> = {}): AttentionItem {
     activityAt: null,
     seenAt: null,
     working: false,
+    failed: false,
+    promptedAt: null,
     ...overrides,
   };
 }

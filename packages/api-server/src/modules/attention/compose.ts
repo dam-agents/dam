@@ -29,6 +29,8 @@ export function composeAttentionService(deps: {
   ownerSub: string;
   ownsApproval: (approvalId: string) => Promise<boolean>;
   ownsAgent: (agentId: string) => Promise<boolean>;
+  ownedAgentIds: () => Promise<string[]>;
+  pinnedKeys: () => Promise<ReadonlySet<string>>;
   defaultModelNotices: () => Promise<DefaultModelNotice[]>;
   outageAlerts: () => Promise<OutageAlertNotice[]>;
   costReviews: () => Promise<CostReviewOffer[]>;
@@ -40,6 +42,8 @@ export function composeAttentionService(deps: {
     ownerSub: deps.ownerSub,
     ownsApproval: deps.ownsApproval,
     ownsAgent: deps.ownsAgent,
+    ownedAgentIds: deps.ownedAgentIds,
+    pinnedKeys: deps.pinnedKeys,
     defaultModelNotices: deps.defaultModelNotices,
     outageAlerts: deps.outageAlerts,
     costReviews: deps.costReviews,

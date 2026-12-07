@@ -627,6 +627,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         (await createApprovalsRepository(db).getPending(approvalId))
           ?.ownerSub === user.sub,
       ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, user.sub),
+      ownedAgentIds: async () =>
+        (await agentsRepo.list(user.sub)).map((agent) => agent.id),
+      pinnedKeys: () => sessionPins.pinnedKeysOf(user.sub),
       defaultModelNotices: async () =>
         createDefaultModelNoticeReader(
           db,

@@ -813,6 +813,8 @@ export type {
   AttentionListCursor,
   AttentionService,
   AttentionSessionPage,
+  AttentionTreeAgent,
+  AttentionTreeCounts,
   DefaultModelNotice,
   DismissedEntry,
   OutageAlertAffectedBy,
