@@ -1,4 +1,4 @@
-export { composeMetricsReader } from "./compose.js";
+export { createClickhouseReader } from "./infrastructure/clickhouse-reader.js";
 export {
   createSessionTypeSpend,
   type SessionTypeSpend,
