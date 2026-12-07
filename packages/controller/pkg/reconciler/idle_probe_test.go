@@ -1,6 +1,8 @@
 package reconciler
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TEST_OVERVIEW: the busy probe is the controller's only read of a guest's own word about whether it is idle, and a reclaim or a hibernation acts on that word. So it takes an answer only from a request that succeeded, and only as much of it as a status is.
@@ -96,6 +99,57 @@ func TestIdleProbe_TakesABrokenAnswerAsRunning(t *testing.T) {
 
 	assert.True(t, answered)
 	assert.False(t, idle)
+}
+
+// TEST_SCENARIO: the guest answers with a gzip-encoded body, whether tiny or huge once inflated. The probe asks for identity encoding, never decompresses the wire bytes, and treats the unexpected Content-Encoding as a running Agent so decoded size never matters.
+func TestIdleProbe_TreatsAGzipEncodedAnswerAsRunning(t *testing.T) {
+	var small bytes.Buffer
+	gz := gzip.NewWriter(&small)
+	_, err := gz.Write([]byte(`{"idle":true}`))
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+
+	var seenAcceptEncoding atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		seenAcceptEncoding.Store(req.Header.Get("Accept-Encoding"))
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(small.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+
+	idle, answered := readIdleStatus(context.Background(), srv.URL+"/api/status")
+
+	assert.Equal(t, "identity", seenAcceptEncoding.Load(), "the probe requests identity encoding so transport compression stays off")
+	assert.True(t, answered, "a guest answering with an unexpected Content-Encoding was running when asked")
+	assert.False(t, idle, "a gzip-encoded answer is never decompressed and taken for idle")
+
+	var written atomic.Int64
+	bomb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		gw := gzip.NewWriter(w)
+		chunk := bytes.Repeat([]byte("a"), 64<<10)
+		for i := 0; i < (64<<20)/len(chunk); i++ {
+			n, writeErr := gw.Write(chunk)
+			written.Add(int64(n))
+			if writeErr != nil {
+				return
+			}
+			if flusher, ok := w.(http.Flusher); ok {
+				_ = gw.Flush()
+				flusher.Flush()
+			}
+		}
+		_ = gw.Close()
+	}))
+	t.Cleanup(bomb.Close)
+
+	idle, answered = readIdleStatus(context.Background(), bomb.URL+"/api/status")
+
+	assert.True(t, answered)
+	assert.False(t, idle)
+	assert.Less(t, written.Load(), int64(8<<20), "the probe rejects the Content-Encoding header without reading or inflating the stream")
 }
 
 func idleProbeAnswering(t *testing.T, status int, body string) (idle, answered bool) {
