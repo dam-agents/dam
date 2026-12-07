@@ -3,9 +3,15 @@
 Last verified: 2026-12-07
 
 A person can ask their assistant, in their own direct message with the app, to change something of theirs.
-The assistant only proposes.
-The platform posts the exact change as a card in that DM, and applies it only when the person presses Confirm there.
+The assistant only proposes: the platform posts the exact change as a card in that DM, and applies it only when the person presses Confirm there.
 This page owns the rule for what may act from Slack, the eligible message, and the card.
+
+## Enabling it
+
+The feature is **off on every install** until an operator names a mode for it, which is meant for dev and test installs.
+Enabling it for real people waits for two changes of their own.
+The platform's agents stop acting with their owner's credential, and the owner's instruction file becomes one the platform alone edits.
+Until both land, the self-writes under [the agent's judgement](#the-agents-judgement) stand as they do today.
 
 ## How it works
 
@@ -49,9 +55,10 @@ The click then re-proves everything the proposal proved, compares the create def
 A Cancel, a later card for the same channel, an expiry, a second delivery and a Confirm all compete for that one step, and exactly one wins.
 
 The platform applies the confirmed change through the same owner-scoped service the web app uses, as the owner.
-It reserves the new agent's identity before it creates anything.
-So a crash between creating and binding resumes that agent instead of making a namesake.
-A bind that is no longer allowed deletes the agent this operation just made.
+It applies the plan the card showed: the harness, its model, the provider Connection and the Connection set.
+It reserves the new agent's identity before it creates anything, so work that was interrupted finishes that agent instead of making a namesake.
+The click's answer is recorded before any effect, and the platform finishes a recorded answer without another click if the replica holding it stops.
+A bind that is no longer allowed deletes the agent this operation just made, and one whose outcome nobody saw is left for that recovery rather than undone.
 
 ## Guarantees
 
@@ -74,11 +81,13 @@ A bind that is no longer allowed deletes the agent this operation just made.
   A message with no envelope at all can still carry pasted text that reads like an instruction, so the turn's contract calls it material and the click remains the authority.
 - Whether to propose at all, and how to word the purpose it proposes, is the agent's decision.
 - An agent's own instruction file, its schedules and its skills follow its owner's instructions and its judgement on a Slack turn.
-  The platform does not write them on that turn, and nothing here makes an agent obey a message it should refuse.
+  The platform writes none of them on that turn, and nothing here makes an agent obey a message it should refuse.
+  This is why enabling the feature for real people waits for the instruction file to become the platform's own.
 
 ### Depends on setup
 
-- The feature's mode: the chart keeps it off, and an install enables it only where it is safe to try.
+- The feature's mode: the chart keeps it off, and so does the api-server for an install that names no mode for it.
+  An install enables it only where it is safe to try, and a person's own switch applies only where it leaves the feature to them.
 - **Trusted workspaces** for the DM Bridge, which is what proves the person's Slack account.
 - The app being in the channel the person names; without it the reply asks them to invite it first.
 - An agent that reaches the platform's tools at all, which every agent of the install does.

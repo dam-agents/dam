@@ -1,6 +1,6 @@
 # Slack
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 This page says how an Agent behaves in Slack beyond a single turn.
 It covers threads a Session starts, the channel history it may read, edits, the slash command menu, the DM Bridge, companion apps of other installs, and token rotation.

@@ -34,6 +34,30 @@ export function whisperSessionMetadata(
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what the root of a thread is, in three states.
+ * `whisper` is the platform's own whisper post, read whole. `ordinary` is a
+ * person's own message, which is what a request in a DM thread needs. Everything
+ * else is `unknown`: no root at all, a bot identity Slack did not give (so a
+ * platform post cannot be told from a person's), or a platform post whose
+ * payload is not what this release writes. Unknown is never treated as trust.
+ */
+export type WhisperRootState =
+  | { state: "whisper"; session: WhisperSession }
+  | { state: "ordinary" }
+  | { state: "unknown" };
+
+export function whisperRootState(
+  root: SlackMessage | null,
+  botUserId: string | null,
+): WhisperRootState {
+  if (!root || !botUserId) return { state: "unknown" };
+  if (root.user !== botUserId) return { state: "ordinary" };
+  if (root.metadata?.eventType !== WHISPER_SESSION_METADATA)
+    return { state: "unknown" };
+  const session = parseWhisperSession(root, botUserId);
+  return session ? { state: "whisper", session } : { state: "unknown" };
+}
+
 export function parseWhisperSession(
   root: SlackMessage,
   botUserId: string | null,

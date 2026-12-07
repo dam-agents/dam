@@ -1,5 +1,5 @@
 {
-  "id": "f2eb6d6a-22b6-47d1-857d-c47e62aa385f",
+  "id": "84e3574e-58b9-4f02-9cd8-b2d5a669297f",
   "prevId": "22fd3656-d5f7-4bf7-b662-84a723515a97",
   "version": "7",
   "dialect": "postgresql",
@@ -6844,6 +6844,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "revision": {
+          "name": "revision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "thread_ts": {
           "name": "thread_ts",
           "type": "text",
@@ -6852,6 +6858,18 @@
         },
         "binding_created_at": {
           "name": "binding_created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "link_created_at": {
+          "name": "link_created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "epoch": {
+          "name": "epoch",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -6881,11 +6899,36 @@
           "notNull": true,
           "default": "'open'"
         },
-        "result_agent_id": {
-          "name": "result_agent_id",
+        "decision": {
+          "name": "decision",
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "claim_token": {
+          "name": "claim_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "proposed_at": {
+          "name": "proposed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "join_notified": {
+          "name": "join_notified",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "error": {
           "name": "error",
@@ -6900,26 +6943,59 @@
           "notNull": true,
           "default": "now()"
         },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {
+        "slack_dm_proposals_source_idx": {
+          "name": "slack_dm_proposals_source_idx",
+          "columns": [
+            {
+              "expression": "agent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "im_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "slack_dm_proposals_open_idx": {
           "name": "slack_dm_proposals_open_idx",
           "columns": [
             {
               "expression": "owner_sub",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "team_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -6942,23 +7018,17 @@
           "method": "btree",
           "with": {}
         },
-        "slack_dm_proposals_source_idx": {
-          "name": "slack_dm_proposals_source_idx",
+        "slack_dm_proposals_work_idx": {
+          "name": "slack_dm_proposals_work_idx",
           "columns": [
             {
-              "expression": "agent_id",
+              "expression": "status",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             },
             {
-              "expression": "im_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_ts",
+              "expression": "claimed_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

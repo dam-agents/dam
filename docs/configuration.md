@@ -190,8 +190,9 @@ Owner requests in Slack, where a request that needs the owner's answer reaches t
 `features.slack-owner-requests: off` keeps it off for everyone, with the behavior from before; `on` gives it to everyone and hides the switch, so it is not the way to release it to everyone.
 
 A change asked for in the Slack DM, where the person's assistant proposes creating an agent for a channel and the platform applies it only when they confirm it there, is the experimental feature `slack-dm-actions` ([changes asked for in the Slack DM](architecture/slack-dm-actions.md)).
-The chart keeps it `off` whatever `featureDefault` says, and an install that sets it `user` or `on` exposes it, so set it that way on a dev or test install only.
-A person turns it on in Settings › Experimental features once their install allows it.
+The chart keeps it `off` whatever `featureDefault` says, and the api-server keeps it off for an install that names no mode for it, so only an install that sets it `user` or `on` exposes it.
+Set it that way on a dev or test install only: enabling it for real people waits for the platform's agents to stop acting with their owner's credential, and for the owner's instruction file to become one the platform alone edits.
+Where the install leaves the feature to people, each person turns it on in Settings › Experimental features.
 
 ### Connecting a workspace
 

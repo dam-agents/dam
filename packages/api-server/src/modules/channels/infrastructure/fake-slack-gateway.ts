@@ -11,6 +11,7 @@ import type {
   SlackGatewayHandlers,
   SlackMentionEvent,
   SlackMessage,
+  SlackMessageDeletedEvent,
   SlackMessageEditedEvent,
   SlackMessageReaction,
   SlackPostMessage,
@@ -35,7 +36,10 @@ export interface FakeSlackChannel {
   /* UNIT_BOUNDARY_DESCRIPTION: what Slack says about sharing and archiving;
    * absent is Slack not saying, which the platform reads as unknown. */
   isShared?: boolean | null;
-  isArchived?: boolean | null;
+  isArchived?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: what Slack says about the bot's membership; a
+   * spec leaves it out to model an answer Slack did not give. */
+  memberKnown?: boolean;
 }
 
 export type FiredSlackEvent = Omit<SlackMentionEvent, "teamId" | "sender"> & {
@@ -88,6 +92,11 @@ function firedEdit(input: FiredSlackEdit): SlackMessageEditedEvent | null {
   };
 }
 
+export type FiredSlackMessageDeleted = Omit<
+  SlackMessageDeletedEvent,
+  "teamId"
+> & { teamId?: string };
+
 export type FiredSlackCommand = Omit<
   SlackSlashCommand,
   "teamId" | "triggerId"
@@ -119,6 +128,7 @@ export interface FakeSlackGateway extends SlackGateway {
   fireMessage(event: FiredSlackEvent): Promise<void>;
   fireDirectMessage(event: FiredSlackEvent): Promise<void>;
   fireMessageEdited(event: FiredSlackEdit): Promise<void>;
+  fireMessageDeleted(event: FiredSlackMessageDeleted): Promise<void>;
   fireCommand(command: FiredSlackCommand): Promise<string>;
   fireBotJoinedChannel(event: FiredSlackBotJoin): Promise<void>;
   fireViewSubmission(event: SlackViewSubmission): Promise<void>;
@@ -508,13 +518,14 @@ export function createFakeSlackGateway(): FakeSlackGateway {
       return channel
         ? {
             kind: "found",
-            isMember: channel.botIsMember,
+            isMember:
+              channel.memberKnown === false ? null : channel.botIsMember,
             isDirectMessage: channel.isGroupDirectMessage ?? false,
             isGroupDirectMessage: channel.isGroupDirectMessage ?? false,
             name: channel.name,
             directMessageUser: null,
-            isShared: channel.isShared ?? null,
-            isArchived: channel.isArchived ?? null,
+            isShared: channel.isShared === undefined ? false : channel.isShared,
+            isArchived: channel.isArchived === true,
           }
         : channelId.startsWith("D-")
           ? {
@@ -578,6 +589,13 @@ export function createFakeSlackGateway(): FakeSlackGateway {
     async fireMessage(input) {
       const event = firedEvent(input);
       if (event) await requireHandlers().onMessage(event);
+    },
+
+    async fireMessageDeleted(input) {
+      await requireHandlers().onMessageDeleted({
+        ...input,
+        teamId: input.teamId ?? FAKE_WORKSPACE,
+      });
     },
 
     async fireMessageEdited(input) {

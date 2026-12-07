@@ -1,6 +1,6 @@
 # Features
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 A **feature** is a per-user switch for a pre-release surface.
 It lets a person try a surface before it is part of the product.

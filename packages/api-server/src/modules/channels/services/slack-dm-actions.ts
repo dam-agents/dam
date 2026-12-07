@@ -1,29 +1,33 @@
 import { randomBytes } from "node:crypto";
-import { agentNameSchema } from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
 import { securityLog } from "../../../core/security-log.js";
+import { acceptDirectMessage } from "../domain/slack-dm-bridge.js";
 import {
   channelAgentProposalCard,
   channelAgentProposalOutcomeCard,
   DM_PROPOSAL_METADATA,
-  DM_PROPOSAL_NAME_MAX,
-  DM_PROPOSAL_PURPOSE_MAX,
-  looksLikeCredential,
+  planFingerprint,
+  revisionOf,
+  validateChannelAgentRequest,
   type ChannelAgentProposal,
+  type DmCreatePlan,
   type DmProposalAnswer,
 } from "../domain/slack-dm-actions.js";
-import { acceptDirectMessage } from "../domain/slack-dm-bridge.js";
-import type { SlackGateway } from "../infrastructure/slack-gateway.js";
+import type {
+  SlackConversationLookup,
+  SlackGateway,
+} from "../infrastructure/slack-gateway.js";
 import {
+  newClaimToken,
   newProposalHandle,
   type SlackDmProposalRow,
   type SlackDmProposalsRepository,
 } from "../infrastructure/slack-dm-proposals-repository.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: how long a card may be answered and how long the
- * capability lives before the turn ends. Both are ten minutes, the window the
- * security review fixed: long enough for a person to read the card, short
- * enough that a stale offer cannot be clicked after the context changed. */
+ * capability lives before the turn ends: the window the security review fixed.
+ * Long enough for a person to read the card, short enough that a stale offer
+ * cannot be clicked after the context changed. */
 const OFFER_TTL_MS = 10 * 60 * 1000;
 
 /* UNIT_BOUNDARY_DESCRIPTION: the anti-flooding window: at most three cards per
@@ -31,78 +35,121 @@ const OFFER_TTL_MS = 10 * 60 * 1000;
 const CARD_WINDOW_MS = 10 * 60 * 1000;
 const CARDS_PER_WINDOW = 3;
 
-/* UNIT_BOUNDARY_DESCRIPTION: how long a claim may sit before another delivery
- * of the same click may take it again. A claim is written before the create, so
- * a replica that dies mid-way leaves one behind; taking it again resumes the
- * same reserved agent instead of creating a second. */
+/* UNIT_BOUNDARY_DESCRIPTION: how long a claim may sit before recovery resumes
+ * it. A claim is written before any effect, so a replica that dies leaves one
+ * behind; resuming it finishes the same reserved agent instead of a second. */
 const CLAIM_LEASE_MS = 2 * 60 * 1000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: bounded retention. A row keeps its deduplication
+ * fence for a day and loses the name and purpose it stored an hour after its
+ * offer ended; the audit line names ids and outcome codes only. */
+const ROW_TTL_MS = 24 * 60 * 60 * 1000;
+const SCRUB_AFTER_MS = 60 * 60 * 1000;
+
+const RECOVERY_BATCH = 20;
+
+export type DmActionRefusal =
+  | "off"
+  | "not-assistant"
+  | "link"
+  | "binding"
+  | "bridge-closed"
+  | "terms"
+  | "conversation"
+  | "channel"
+  | "source"
+  | "epoch";
+
+export interface DmAuthorization {
+  approve(input: {
+    ownerSub: string;
+    agentId: string;
+    teamId: string;
+    imId: string;
+    slackUserId: string;
+    bindingCreatedAt: string;
+    linkCreatedAt: string;
+    sourceTs: string;
+    revision: string;
+    threadTs: string | null;
+    channelId?: string;
+  }): Promise<{ ok: true } | { ok: false; reason: DmActionRefusal }>;
+}
 
 export interface SlackDmActionsPorts {
   proposals: SlackDmProposalsRepository;
   gateway: () => Promise<SlackGateway | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the process that mints capabilities and the
+   * answer whether it still leads. A capability from another process is
+   * refused, so a failover cannot be outlived. */
+  epoch: string;
+  isLeader: () => boolean;
   /* UNIT_BOUNDARY_DESCRIPTION: the install's mode and the owner's switch, the
    * one answer that gates the tool, the card and the click. */
   isOn: (ownerSub: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: the provisioning record, never a name, says
    * which Agent is the owner's assistant. */
   assistantOf: (ownerSub: string) => Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Bridge's own fresh proof that the signed-in
-   * account is this Slack person in this workspace, re-read at both ends. */
-  ownsSlackAccount: (
-    ownerSub: string,
-    teamId: string,
-    slackUserId: string,
-  ) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: the live identity link of exactly this person in
-   * exactly this workspace; a team-less or other-workspace link is no proof. */
-  linkInTeam: (
+   * exactly this workspace, with the generation a relink moves. */
+  linkOf: (
     ownerSub: string,
     teamId: string,
     slackUserId: string,
-  ) => Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: when the assistant's binding to this DM was
-   * made, the fence a rebind or a reconnect moves. */
-  bindingCreatedAt: (
+  ) => Promise<{ createdAt: string } | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the assistant's binding to this DM and its
+   * generation, only while it is live and not post-only. */
+  bindingOf: (
     agentId: string,
     teamId: string,
     imId: string,
-  ) => Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the create defaults as they stand now, with a
-   * fingerprint the card's promise is compared against at the click. */
-  defaults: (
-    ownerSub: string,
-  ) => Promise<{ fingerprint: string; runsOn: string | null }>;
-  workspaceName: (teamId: string) => Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: where a person manages Connections, the page a
-   * refused credential is pointed at. */
-  connectionsUrl: string;
+  ) => Promise<{ createdAt: string } | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the DM Bridge's record for this
+   * destination is closed, which admits nothing to or from the agent there. */
+  bridgeClosed: (
+    agentId: string,
+    teamId: string,
+    imId: string,
+  ) => Promise<boolean>;
+  termsAccepted: (ownerSub: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the owner's create defaults as they stand now,
+   * which the create applies unchanged and the click compares. */
+  planOf: (ownerSub: string) => Promise<DmCreatePlan | null>;
   createAgent: (input: {
     ownerSub: string;
     agentId: string;
     name: string;
     purpose: string;
+    plan: DmCreatePlan;
   }) => Promise<{ ok: true } | { ok: false; reason: string }>;
   /* UNIT_BOUNDARY_DESCRIPTION: binds the created Agent to the channel in the
-   * pinned workspace the card named, applying no mode the card did not show.
-   * `revoked` is the channel or the person no longer qualifying, which undoes
-   * the create; any other failure leaves the Agent and reports itself. */
+   * pinned workspace, re-running the same authorization inside the binding's own
+   * transaction and lock. `refused` is a definite no from that check; `unknown`
+   * is an outcome nobody saw, which is left for recovery rather than undone. */
   bindChannel: (input: {
     ownerSub: string;
     agentId: string;
     teamId: string;
     channelId: string;
     slackUserId: string;
-  }) => Promise<{ ok: true } | { ok: false; reason: "revoked" | "failed" }>;
-  deleteAgent: (ownerSub: string, agentId: string) => Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the join notice in the channel: the agent's
-   * name, the owner's tag and the usage line, never the purpose or the DM's
-   * words. */
+    approve: () => Promise<
+      { ok: true } | { ok: false; reason: DmActionRefusal }
+    >;
+  }) => Promise<{ ok: true } | { ok: false; outcome: "refused" | "unknown" }>;
+  deleteAgent: (ownerSub: string, agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the join notice in the channel — the agent's
+   * name, the owner's mention and the usage line — and whether Slack took it. */
   announceJoin: (input: {
+    ownerSub: string;
     agentId: string;
     teamId: string;
     channelId: string;
     slackUserId: string;
-  }) => Promise<void>;
+  }) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  workspaceName: (teamId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: where a person manages Connections, the page a
+   * refused credential is pointed at. */
+  connectionsUrl: string;
 }
 
 export interface SlackDmActions {
@@ -115,12 +162,13 @@ export interface SlackDmActions {
     imId: string;
     slackUserId: string;
     sourceTs: string;
+    revision: string;
     threadTs: string | null;
   }): Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the proposal tool's one entry: validates the
-   * closed input, spends the capability, checks the channel with the pinned
-   * workspace's bot token, posts the card and records its message. The answer is
-   * the text the tool returns to the model. */
+   * closed input against the literal value, spends the capability, checks the
+   * channel with the pinned workspace's bot token, posts the card and records
+   * its message. The answer is the text the tool returns to the model. */
   propose(input: {
     agentId: string;
     capability: string;
@@ -128,10 +176,9 @@ export interface SlackDmActions {
     purpose: string;
     channelId: string;
   }): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
-  /* UNIT_BOUNDARY_DESCRIPTION: one click on a card: cancel needs no apply, and
-   * confirm re-proves everything before the platform creates and binds, so a
-   * changed channel, link, binding or default applies nothing. */
-  redeem(input: {
+  /* UNIT_BOUNDARY_DESCRIPTION: one click: it persists the answer and runs the
+   * chosen work. A second click of the other answer changes nothing. */
+  answer(input: {
     handle: string;
     teamId: string;
     imId: string;
@@ -139,8 +186,11 @@ export interface SlackDmActions {
     cardTs: string;
     answer: DmProposalAnswer;
   }): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: an edit or a delete of the message a card was
-   * proposed from cancels that card and spends its unused capability. */
+  /* UNIT_BOUNDARY_DESCRIPTION: what the leader finishes without another click:
+   * a claim whose executor is gone resumes the answer it already recorded, an
+   * applied row posts the join notice it still owes, and rows past their time
+   * end. Also the retention sweep. */
+  recover(): Promise<void>;
   revokeSource(input: {
     agentId: string;
     imId: string;
@@ -162,6 +212,10 @@ const FAILURE_COPY: Record<string, string> = {
     "The agent could not be created. Try again, or use the web app.",
   "bind-failed":
     "The agent was created but the channel could not be connected. Try again.",
+  "channel-changed":
+    "The channel changed since this card was drawn, so ask me again to see the new one.",
+  "source-changed":
+    "The message this came from changed or was deleted, so ask me again.",
 };
 
 function newReservedAgentId(): string {
@@ -184,7 +238,7 @@ export function createSlackDmActions(
   > {
     const gw = await ports.gateway();
     if (!gw) return { ok: false, refusal: "unavailable" };
-    let info;
+    let info: SlackConversationLookup;
     try {
       info = await gw.getConversationInfo(input.channelId, input.teamId);
     } catch {
@@ -193,8 +247,12 @@ export function createSlackDmActions(
     if (info.kind !== "found") return { ok: false, refusal: "unavailable" };
     if (info.isDirectMessage || info.isGroupDirectMessage)
       return { ok: false, refusal: "not-a-channel" };
+    /* UNIT_BOUNDARY_DESCRIPTION: positive evidence only. A conversation Slack
+     * does not describe as unshared, unarchived and one the bot is in is not
+     * offered: unknown is a refusal, and it is not "invite the app". */
     if (info.isShared !== false || info.isArchived !== false)
       return { ok: false, refusal: "not-a-channel" };
+    if (info.isMember === null) return { ok: false, refusal: "unavailable" };
     if (!info.isMember) return { ok: false, refusal: "bot-absent" };
     const members = await gw
       .listConversationMembers(input.channelId, input.teamId)
@@ -203,6 +261,80 @@ export function createSlackDmActions(
     if (!members.includes(input.slackUserId))
       return { ok: false, refusal: "user-absent" };
     return { ok: true, channelName: info.name ?? input.channelId };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the one live authorization the proposal and the
+   * commit both use. It re-reads the owner's switch, the assistant record, the
+   * identity link and its generation, the DM binding and its generation, the
+   * Bridge's closure, the account's Terms, the message still reading as it did
+   * and — when a channel is named — the audience it will have. */
+  async function approve(
+    input: Parameters<DmAuthorization["approve"]>[0],
+  ): Promise<{ ok: true } | { ok: false; reason: DmActionRefusal }> {
+    if (!(await ports.isOn(input.ownerSub).catch(() => false)))
+      return { ok: false, reason: "off" };
+    if (
+      (await ports.assistantOf(input.ownerSub).catch(() => null)) !==
+      input.agentId
+    )
+      return { ok: false, reason: "not-assistant" };
+    const link = await ports
+      .linkOf(input.ownerSub, input.teamId, input.slackUserId)
+      .catch(() => null);
+    if (!link || link.createdAt !== input.linkCreatedAt)
+      return { ok: false, reason: "link" };
+    const binding = await ports
+      .bindingOf(input.agentId, input.teamId, input.imId)
+      .catch(() => null);
+    if (!binding || binding.createdAt !== input.bindingCreatedAt)
+      return { ok: false, reason: "binding" };
+    if (
+      await ports
+        .bridgeClosed(input.agentId, input.teamId, input.imId)
+        .catch(() => true)
+    )
+      return { ok: false, reason: "bridge-closed" };
+    if (!(await ports.termsAccepted(input.ownerSub).catch(() => false)))
+      return { ok: false, reason: "terms" };
+    const gw = await ports.gateway();
+    if (!gw) return { ok: false, reason: "conversation" };
+    const conversation = await gw
+      .getConversationInfo(input.imId, input.teamId)
+      .catch(() => null);
+    if (
+      !conversation ||
+      conversation.kind !== "found" ||
+      acceptDirectMessage(conversation, input.slackUserId) !== null
+    )
+      return { ok: false, reason: "conversation" };
+    if (!(await sourceMatches(input))) return { ok: false, reason: "source" };
+    if (input.channelId !== undefined) {
+      const channel = await channelCheck({
+        teamId: input.teamId,
+        slackUserId: input.slackUserId,
+        channelId: input.channelId,
+      });
+      if (!channel.ok) return { ok: false, reason: "channel" };
+    }
+    return { ok: true };
+  }
+
+  async function sourceMatches(
+    input: Parameters<DmAuthorization["approve"]>[0],
+  ): Promise<boolean> {
+    const gw = await ports.gateway();
+    if (!gw) return false;
+    const message = await gw
+      .getMessage({
+        channel: input.imId,
+        ts: input.sourceTs,
+        ...(input.threadTs ? { threadTs: input.threadTs } : {}),
+        teamId: input.teamId,
+      })
+      .catch(() => null);
+    return (
+      message !== null && revisionOf(message.text ?? "") === input.revision
+    );
   }
 
   function audit(
@@ -254,117 +386,283 @@ export function createSlackDmActions(
         metadata: { eventType: DM_PROPOSAL_METADATA, payload: {} },
         teamId: row.teamId,
       })
-      .catch((err: unknown) =>
+      .catch(() =>
         getLogger().warn(
-          { proposalId: row.id, reason: String(err) },
-          "slack.dm_actions.card_update_failed",
+          { proposalId: row.id },
+          "slack.dm_action.card_update_failed",
         ),
       );
   }
 
-  async function revokeSources(
-    rows: readonly SlackDmProposalRow[],
+  async function announce(row: SlackDmProposalRow): Promise<void> {
+    if (!row.change || row.joinNotified) return;
+    const posted = await ports
+      .announceJoin({
+        ownerSub: row.ownerSub,
+        agentId: row.reservedAgentId ?? "",
+        teamId: row.teamId,
+        channelId: row.change.channelId,
+        slackUserId: row.slackUserId,
+      })
+      .catch(() => ({ ok: false as const, reason: "unknown" }));
+    if (!posted.ok) {
+      getLogger().warn(
+        { proposalId: row.id, reason: posted.reason },
+        "slack.dm_action.join_notice_failed",
+      );
+      return;
+    }
+    await ports.proposals.markJoinNotified(row.id);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: only an agent this operation created, is still
+   * unbound and nobody used is deleted; anything else is reported and left. */
+  async function undoCreate(row: SlackDmProposalRow): Promise<boolean> {
+    if (!row.reservedAgentId) return true;
+    return ports
+      .deleteAgent(row.ownerSub, row.reservedAgentId)
+      .catch(() => false);
+  }
+
+  async function fail(
+    row: SlackDmProposalRow,
+    token: string,
+    reason: string,
   ): Promise<void> {
-    for (const row of rows)
-      if (row.change)
-        await redraw(row, {
-          answer: "cancel",
-          name: row.change.name,
-          channelName: row.change.channelName,
-          reason: null,
-        });
+    const finished = await ports.proposals.finish({
+      id: row.id,
+      token,
+      status: "failed",
+      error: reason,
+    });
+    if (!finished) return;
+    await redraw(row, {
+      answer: "failed",
+      name: row.change?.name ?? "",
+      channelName: row.change?.channelName ?? "",
+      reason: FAILURE_COPY[reason] ?? null,
+    });
+    audit("channel.dm_action.refused", {
+      ownerSub: row.ownerSub,
+      agentId: row.agentId,
+      slackUserId: row.slackUserId,
+      teamId: row.teamId,
+      imId: row.imId,
+      proposalId: row.id,
+      outcome: reason,
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the work one recorded answer owns, run by the
+   * click that recorded it or by recovery after a lease ran out. Every effect is
+   * idempotent — the reserved agent is created, the binding is upserted, the
+   * notice is marked once posted — so resuming is safe, and the claim token
+   * fences this executor's own finish against a takeover. */
+  async function execute(
+    row: SlackDmProposalRow,
+    token: string,
+  ): Promise<void> {
+    const change = row.change;
+    if (!change || !row.reservedAgentId) {
+      await fail(row, token, "revoked");
+      return;
+    }
+    if (row.decision === "cancel") {
+      const finished = await ports.proposals.finish({
+        id: row.id,
+        token,
+        status: "cancelled",
+      });
+      if (!finished) return;
+      await redraw(row, {
+        answer: "cancel",
+        name: change.name,
+        channelName: change.channelName,
+        reason: null,
+      });
+      audit("channel.dm_action.cancelled", {
+        ownerSub: row.ownerSub,
+        agentId: row.agentId,
+        slackUserId: row.slackUserId,
+        teamId: row.teamId,
+        imId: row.imId,
+        proposalId: row.id,
+        outcome: "cancelled",
+      });
+      return;
+    }
+    const authorized = await approve({
+      ownerSub: row.ownerSub,
+      agentId: row.agentId,
+      teamId: row.teamId,
+      imId: row.imId,
+      slackUserId: row.slackUserId,
+      bindingCreatedAt: row.bindingCreatedAt,
+      linkCreatedAt: row.linkCreatedAt,
+      sourceTs: row.sourceTs,
+      revision: row.revision,
+      threadTs: row.threadTs,
+      channelId: change.channelId,
+    });
+    if (!authorized.ok) {
+      await undoCreate(row);
+      await fail(
+        row,
+        token,
+        authorized.reason === "channel"
+          ? "channel-changed"
+          : authorized.reason === "source"
+            ? "source-changed"
+            : "revoked",
+      );
+      return;
+    }
+    const plan = await ports.planOf(row.ownerSub).catch(() => null);
+    if (!plan || planFingerprint(plan) !== change.planFingerprint) {
+      await undoCreate(row);
+      await fail(row, token, "changed");
+      return;
+    }
+    const created = await ports
+      .createAgent({
+        ownerSub: row.ownerSub,
+        agentId: row.reservedAgentId,
+        name: change.name,
+        purpose: change.purpose,
+        plan,
+      })
+      .catch(() => ({ ok: false as const, reason: "create-failed" }));
+    if (!created.ok) {
+      await fail(row, token, "create-failed");
+      return;
+    }
+    const bound = await ports
+      .bindChannel({
+        ownerSub: row.ownerSub,
+        agentId: row.reservedAgentId,
+        teamId: row.teamId,
+        channelId: change.channelId,
+        slackUserId: row.slackUserId,
+        approve: () =>
+          approve({
+            ownerSub: row.ownerSub,
+            agentId: row.agentId,
+            teamId: row.teamId,
+            imId: row.imId,
+            slackUserId: row.slackUserId,
+            bindingCreatedAt: row.bindingCreatedAt,
+            linkCreatedAt: row.linkCreatedAt,
+            sourceTs: row.sourceTs,
+            revision: row.revision,
+            threadTs: row.threadTs,
+            channelId: change.channelId,
+          }),
+      })
+      .catch(() => ({ ok: false as const, outcome: "unknown" as const }));
+    if (!bound.ok) {
+      if (bound.outcome === "refused") {
+        const undone = await undoCreate(row);
+        await fail(row, token, undone ? "revoked" : "bind-failed");
+        return;
+      }
+      /* UNIT_BOUNDARY_DESCRIPTION: nobody saw what the bind did, so nothing is
+       * undone and nothing is promised. The row stays claimed, and recovery
+       * reads the channel back and finishes it: an agent that was created is
+       * resumed, never duplicated. */
+      getLogger().warn(
+        { proposalId: row.id },
+        "slack.dm_action.bind_outcome_unknown",
+      );
+      return;
+    }
+    const finished = await ports.proposals.finish({
+      id: row.id,
+      token,
+      status: "applied",
+    });
+    if (!finished) return;
+    await redraw(row, {
+      answer: "confirm",
+      name: change.name,
+      channelName: change.channelName,
+      reason: null,
+    });
+    await announce({ ...row, joinNotified: false });
+    audit("channel.dm_action.applied", {
+      ownerSub: row.ownerSub,
+      agentId: row.agentId,
+      slackUserId: row.slackUserId,
+      teamId: row.teamId,
+      imId: row.imId,
+      proposalId: row.id,
+      outcome: "applied",
+    });
   }
 
   return {
     async mintCapability(input) {
+      if (!ports.isLeader()) return null;
       if (!(await ports.isOn(input.ownerSub).catch(() => false))) return null;
-      if ((await ports.assistantOf(input.ownerSub)) !== input.agentId)
-        return null;
-      /* UNIT_BOUNDARY_DESCRIPTION: the same three proofs the click re-reads: a
-       * live identity link of exactly this person in this workspace, the
-       * Bridge's fresh mailbox proof, and a conversation Slack still reports as
-       * the 1:1 DM with that person. */
       if (
-        !(await ports
-          .linkInTeam(input.ownerSub, input.teamId, input.slackUserId)
-          .catch(() => false)) ||
-        !(await ports
-          .ownsSlackAccount(input.ownerSub, input.teamId, input.slackUserId)
-          .catch(() => false))
+        (await ports.assistantOf(input.ownerSub).catch(() => null)) !==
+        input.agentId
       )
         return null;
-      const gw = await ports.gateway();
-      if (!gw) return null;
-      const conversation = await gw
-        .getConversationInfo(input.imId, input.teamId)
+      const link = await ports
+        .linkOf(input.ownerSub, input.teamId, input.slackUserId)
         .catch(() => null);
-      if (
-        !conversation ||
-        conversation.kind !== "found" ||
-        acceptDirectMessage(conversation, input.slackUserId) !== null
-      )
-        return null;
-      const bindingCreatedAt = await ports
-        .bindingCreatedAt(input.agentId, input.teamId, input.imId)
+      if (!link) return null;
+      const binding = await ports
+        .bindingOf(input.agentId, input.teamId, input.imId)
         .catch(() => null);
-      if (!bindingCreatedAt) return null;
-      const row = await ports.proposals.mintCapability({
-        ...input,
-        bindingCreatedAt,
-        expiresAt: new Date(Date.now() + OFFER_TTL_MS),
-      });
-      return row.id;
+      if (!binding) return null;
+      const minted = await ports.proposals
+        .mintCapability({
+          ...input,
+          bindingCreatedAt: binding.createdAt,
+          linkCreatedAt: link.createdAt,
+          epoch: ports.epoch,
+          expiresAt: new Date(Date.now() + OFFER_TTL_MS),
+        })
+        .catch(() => null);
+      return minted?.ok ? minted.row.id : null;
     },
 
     async propose(input) {
-      const now = new Date();
       const row = await ports.proposals.byId(input.capability);
       if (
         !row ||
         row.kind !== "capability" ||
         row.status !== "open" ||
         row.agentId !== input.agentId ||
-        row.expiresAt <= now
+        row.epoch !== ports.epoch ||
+        !ports.isLeader() ||
+        row.expiresAt <= new Date()
       )
         return {
           ok: false,
           error:
             "That offer is no longer open. Tell them to send the request in a new message.",
         };
-      if (!(await ports.isOn(row.ownerSub).catch(() => false)))
-        return {
-          ok: false,
-          error: "This is not available here. Point them to the web app.",
+      const validated = validateChannelAgentRequest(input);
+      if (!validated.ok) {
+        const copy: Record<typeof validated.reason, string> = {
+          name: "That name cannot be used. Ask for another.",
+          "name-too-long": "That name is too long. Ask for a shorter one.",
+          "purpose-too-long":
+            "That purpose is too long. Ask for a shorter one.",
+          channel: "That is not a channel id. Ask which channel they mean.",
+          credential: `That looks like a credential, so nothing was stored or shown. Tell them you will not use it, that they should revoke it, and link ${ports.connectionsUrl}.`,
         };
-      const name = input.name.trim();
-      if (!agentNameSchema.safeParse(name).success || name.length === 0)
-        return {
-          ok: false,
-          error: "That name cannot be used. Ask for another.",
-        };
-      if (name.length > DM_PROPOSAL_NAME_MAX)
-        return {
-          ok: false,
-          error: `That name is too long: keep it to ${DM_PROPOSAL_NAME_MAX} characters.`,
-        };
-      const purpose = input.purpose.trim().slice(0, DM_PROPOSAL_PURPOSE_MAX);
-      if (looksLikeCredential(name) || looksLikeCredential(purpose))
-        return {
-          ok: false,
-          error: `That looks like a credential, so nothing was stored or shown. Tell them you will not use it, that they should revoke it, and link ${ports.connectionsUrl}.`,
-        };
-      if (!/^[CG][A-Z0-9]{2,}$/i.test(input.channelId))
-        return {
-          ok: false,
-          error: "That is not a channel. Ask which channel.",
-        };
-      const check = await channelCheck({
+        return { ok: false, error: copy[validated.reason] };
+      }
+      const change = await channelCheck({
         teamId: row.teamId,
         slackUserId: row.slackUserId,
-        channelId: input.channelId,
+        channelId: validated.value.channelId,
       });
-      if (!check.ok) {
-        const copy: Record<typeof check.refusal, string> = {
+      if (!change.ok) {
+        const copy: Record<typeof change.refusal, string> = {
           "not-a-channel":
             "An agent cannot be created for that conversation. Say so and offer the web app.",
           unavailable:
@@ -374,47 +672,53 @@ export function createSlackDmActions(
           "user-absent":
             "They are not a member of that channel, so no agent can be created for it there. Say so.",
         };
-        return { ok: false, error: copy[check.refusal] };
+        return { ok: false, error: copy[change.refusal] };
       }
-      if (
-        !(await ports
-          .ownsSlackAccount(row.ownerSub, row.teamId, row.slackUserId)
-          .catch(() => false)) ||
-        !(await ports
-          .linkInTeam(row.ownerSub, row.teamId, row.slackUserId)
-          .catch(() => false)) ||
-        (await ports
-          .bindingCreatedAt(row.agentId, row.teamId, row.imId)
-          .catch(() => null)) !== row.bindingCreatedAt
-      )
+      const authorized = await approve({
+        ownerSub: row.ownerSub,
+        agentId: row.agentId,
+        teamId: row.teamId,
+        imId: row.imId,
+        slackUserId: row.slackUserId,
+        bindingCreatedAt: row.bindingCreatedAt,
+        linkCreatedAt: row.linkCreatedAt,
+        sourceTs: row.sourceTs,
+        revision: row.revision,
+        threadTs: row.threadTs,
+        channelId: validated.value.channelId,
+      });
+      if (!authorized.ok)
         return {
           ok: false,
           error:
             "This DM no longer proves who they are here, so nothing was proposed. Point them to the web app.",
         };
-      const defaults = await ports
-        .defaults(row.ownerSub)
-        .catch(() => ({ fingerprint: "", runsOn: null }));
-      const change: ChannelAgentProposal = {
-        name,
-        purpose,
-        channelId: input.channelId,
-        channelName: check.channelName,
+      const plan = await ports.planOf(row.ownerSub).catch(() => null);
+      if (!plan)
+        return {
+          ok: false,
+          error:
+            "Your default for new agents could not be read, so nothing was proposed. Tell them to try again, or use the web app.",
+        };
+      const proposal: ChannelAgentProposal = {
+        name: validated.value.name,
+        purpose: validated.value.purpose,
+        channelId: validated.value.channelId,
+        channelName: change.channelName,
         teamId: row.teamId,
         workspaceName: await ports.workspaceName(row.teamId).catch(() => null),
-        runsOn: defaults.runsOn,
-        defaults: defaults.fingerprint,
+        plan,
+        planFingerprint: planFingerprint(plan),
       };
-      const reservedAgentId = newReservedAgentId();
+      const now = Date.now();
       const consumed = await ports.proposals.propose({
         id: row.id,
         agentId: input.agentId,
         handle: newProposalHandle(),
-        reservedAgentId,
-        change,
-        expiresAt: new Date(now.getTime() + OFFER_TTL_MS),
-        now,
-        windowFrom: new Date(now.getTime() - CARD_WINDOW_MS),
+        reservedAgentId: newReservedAgentId(),
+        change: proposal,
+        expiresAt: new Date(now + OFFER_TTL_MS),
+        windowFrom: new Date(now - CARD_WINDOW_MS),
         cardsPerWindow: CARDS_PER_WINDOW,
       });
       if (!consumed.ok)
@@ -425,14 +729,21 @@ export function createSlackDmActions(
               ? "Too many offers in this DM just now. Tell them to try again in a few minutes."
               : "That offer was already used. Ask them to send the request in a new message.",
         };
-      await revokeSources(consumed.replaced);
+      for (const replaced of consumed.replaced)
+        if (replaced.change)
+          await redraw(replaced, {
+            answer: "cancel",
+            name: replaced.change.name,
+            channelName: replaced.change.channelName,
+            reason: null,
+          });
       const gw = await ports.gateway();
       if (!gw)
         return {
           ok: false,
           error: "Slack is not connected here, so nothing was proposed.",
         };
-      const card = channelAgentProposalCard(change, consumed.row.handle!);
+      const card = channelAgentProposalCard(proposal, consumed.row.handle!);
       let posted: { ts: string } | null;
       try {
         posted = await gw.postMessage({
@@ -445,26 +756,31 @@ export function createSlackDmActions(
           unfurlLinks: false,
           unfurlMedia: false,
         });
-      } catch (err) {
-        getLogger().warn(
-          { proposalId: consumed.row.id, reason: String(err) },
-          "slack.dm_actions.card_post_failed",
-        );
+      } catch {
         posted = null;
       }
       if (!posted) {
-        await ports.proposals.finish({
-          id: consumed.row.id,
-          status: "failed",
-          error: "card-post-failed",
-        });
+        await ports.proposals.abandon(consumed.row.id, "card-post-failed");
         return {
           ok: false,
           error:
             "The card could not be posted, so nothing is waiting for a click.",
         };
       }
-      await ports.proposals.setCardTs(consumed.row.id, posted.ts);
+      const stillOpen = await ports.proposals.setCardTsIfOpen(
+        consumed.row.id,
+        posted.ts,
+      );
+      if (!stillOpen)
+        await redraw(
+          { ...consumed.row, cardTs: posted.ts },
+          {
+            answer: "cancel",
+            name: proposal.name,
+            channelName: proposal.channelName,
+            reason: null,
+          },
+        );
       audit("channel.dm_action.proposed", {
         ownerSub: consumed.row.ownerSub,
         agentId: consumed.row.agentId,
@@ -480,130 +796,58 @@ export function createSlackDmActions(
       };
     },
 
-    async redeem(input) {
-      const now = new Date();
-      const known = await ports.proposals.byHandle(input.handle);
-      if (!known || (known.status !== "open" && known.status !== "claimed"))
-        return;
-      if (!(await ports.isOn(known.ownerSub).catch(() => false))) return;
-      const row = await ports.proposals.claim({
+    async answer(input) {
+      if (!ports.isLeader()) return;
+      const claimed = await ports.proposals.claim({
         handle: input.handle,
+        answer: input.answer,
         teamId: input.teamId,
         imId: input.imId,
         slackUserId: input.slackUserId,
         cardTs: input.cardTs,
-        now,
-        staleClaimBefore: new Date(now.getTime() - CLAIM_LEASE_MS),
+        leaseMs: CLAIM_LEASE_MS,
       });
-      if (!row || !row.change) return;
-      const base = {
-        ownerSub: row.ownerSub,
-        agentId: row.agentId,
-        slackUserId: row.slackUserId,
-        teamId: row.teamId,
-        imId: row.imId,
-        proposalId: row.id,
-      };
-      const cancel = async (reason: string) => {
-        await ports.proposals.finish({
-          id: row.id,
-          status: "failed",
-          error: reason,
-        });
-        await redraw(row, {
-          answer: "failed",
-          name: row.change!.name,
-          channelName: row.change!.channelName,
-          reason: FAILURE_COPY[reason] ?? null,
-        });
-        audit("channel.dm_action.refused", { ...base, outcome: reason });
-      };
-      if (input.answer === "cancel") {
-        await ports.proposals.finish({ id: row.id, status: "cancelled" });
-        await redraw(row, {
-          answer: "cancel",
-          name: row.change.name,
-          channelName: row.change.channelName,
-          reason: null,
-        });
-        audit("channel.dm_action.cancelled", { ...base, outcome: "cancelled" });
-        return;
-      }
-      if (
-        !(await ports
-          .ownsSlackAccount(row.ownerSub, row.teamId, row.slackUserId)
-          .catch(() => false)) ||
-        !(await ports
-          .linkInTeam(row.ownerSub, row.teamId, row.slackUserId)
-          .catch(() => false)) ||
-        (await ports
-          .bindingCreatedAt(row.agentId, row.teamId, row.imId)
-          .catch(() => null)) !== row.bindingCreatedAt
-      )
-        return cancel("revoked");
-      const check = await channelCheck({
-        teamId: row.teamId,
-        slackUserId: row.slackUserId,
-        channelId: row.change.channelId,
-      });
-      if (!check.ok) return cancel("revoked");
-      const defaults = await ports
-        .defaults(row.ownerSub)
-        .catch(() => ({ fingerprint: "", runsOn: null }));
-      if (defaults.fingerprint !== row.change.defaults)
-        return cancel("changed");
-      const created = await ports
-        .createAgent({
-          ownerSub: row.ownerSub,
-          agentId: row.reservedAgentId!,
-          name: row.change.name,
-          purpose: row.change.purpose,
-        })
-        .catch(() => ({ ok: false as const, reason: "create-failed" }));
-      if (!created.ok)
-        return cancel(
-          created.reason === "name-taken" ? "name-taken" : "create-failed",
+      if (!claimed || !claimed.claimToken) return;
+      await execute(claimed, claimed.claimToken);
+    },
+
+    async recover() {
+      if (!ports.isLeader()) return;
+      await ports.proposals
+        .purge(
+          new Date(Date.now() - ROW_TTL_MS),
+          new Date(Date.now() - SCRUB_AFTER_MS),
+        )
+        .catch(() => ({ deleted: 0 }));
+      await ports.proposals.expireStale().catch(() => 0);
+      for (const row of await ports.proposals
+        .recoverable(RECOVERY_BATCH, CLAIM_LEASE_MS)
+        .catch(() => [])) {
+        if (row.status === "applied") {
+          await announce(row);
+          continue;
+        }
+        if (!row.claimToken) continue;
+        const takenOver = await ports.proposals.takeOver(
+          row.id,
+          row.claimToken,
+          newClaimToken(),
         );
-      const bound = await ports
-        .bindChannel({
-          ownerSub: row.ownerSub,
-          agentId: row.reservedAgentId!,
-          teamId: row.teamId,
-          channelId: row.change.channelId,
-          slackUserId: row.slackUserId,
-        })
-        .catch(() => ({ ok: false as const, reason: "failed" as const }));
-      if (!bound.ok) {
-        await ports
-          .deleteAgent(row.ownerSub, row.reservedAgentId!)
-          .catch(() => {});
-        return cancel(bound.reason === "revoked" ? "revoked" : "bind-failed");
+        if (!takenOver?.claimToken) continue;
+        await execute(takenOver, takenOver.claimToken);
       }
-      await ports.proposals.finish({
-        id: row.id,
-        status: "applied",
-        resultAgentId: row.reservedAgentId,
-      });
-      await redraw(row, {
-        answer: "confirm",
-        name: row.change.name,
-        channelName: row.change.channelName,
-        reason: null,
-      });
-      await ports
-        .announceJoin({
-          agentId: row.reservedAgentId!,
-          teamId: row.teamId,
-          channelId: row.change.channelId,
-          slackUserId: row.slackUserId,
-        })
-        .catch(() => {});
-      audit("channel.dm_action.applied", { ...base, outcome: "applied" });
     },
 
     async revokeSource(input) {
-      const cancelled = await ports.proposals.revokeSource(input);
-      await revokeSources(cancelled);
+      const revoked = await ports.proposals.revokeSource(input);
+      for (const row of revoked)
+        if (row.change && row.cardTs)
+          await redraw(row, {
+            answer: "cancel",
+            name: row.change.name,
+            channelName: row.change.channelName,
+            reason: null,
+          });
     },
 
     async expireTurn(capability) {

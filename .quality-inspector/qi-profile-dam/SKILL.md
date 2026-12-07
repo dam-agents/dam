@@ -68,7 +68,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Artifact** — a work product an agent or user publishes, shareable by link.
 - **Settings** — API keys, providers, connections, appearance, usage, schedules, about.
 - **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
-  *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack* while the install leaves that a switch.
+  *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack*, and *Changes from the Slack DM* when the install exposes that one, each only while the install leaves it a switch, so on an install that pins the feature the switch is not there at all.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.

@@ -23,7 +23,7 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `AgentEditorsChanged` | _elsewhere_ | agents |
 | `AgentRestarted` | _elsewhere_ | agents |
 | `AgentWoken` | _elsewhere_ | agents |
-| `SlackConnected` | `slack_channel_bound` | agents |
+| `SlackConnected` | `slack_channel_bound` | bootstrap, agents |
 | `SlackDisconnected` | _elsewhere_ | agents, channels |
 | `TelegramChatBound` | _elsewhere_ | agents |
 | `TelegramChatUnbound` | _elsewhere_ | agents, channels |

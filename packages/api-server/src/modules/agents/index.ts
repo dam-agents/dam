@@ -21,7 +21,6 @@ export type {
   OnboardingChecklistReader,
   RuntimeProgressPort,
 } from "./services/agents-service.js";
-export { slackConnectNotice } from "./services/agents-service.js";
 export {
   createAgentsRepository,
   type AgentsRepository,

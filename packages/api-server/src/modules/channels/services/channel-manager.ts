@@ -183,6 +183,10 @@ export interface ChannelManager {
     purpose: string;
     channelId: string;
   }): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+  /** UNIT_BOUNDARY_DESCRIPTION: what the leader finishes on a DM proposal
+   *  without another click: a claim whose executor is gone, a join notice a
+   *  successful create still owes, and rows past their retention. */
+  slackDmRecover(): Promise<void>;
   placeOwnerRequest(approvalId: string): Promise<{ placed: number }>;
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: the assistant just connected to a person's DM
@@ -236,6 +240,19 @@ export interface ChannelManager {
 
 const TRANSPORT_RETRY_MS = 60_000;
 
+/* UNIT_BOUNDARY_DESCRIPTION: the proposal call as it crosses the RPC, one object
+ * and not five positional strings, so a caller and the worker cannot disagree
+ * about the order: the leader forwards it as it arrived and a follower parses
+ * the same shape. The bounds are the input's own, before any rendering. */
+const slackDmProposeInput = z.object({
+  agentId: z.string().min(1).max(200),
+  capability: z.string().min(1).max(128),
+  name: z.string().min(1).max(400),
+  purpose: z.string().max(2000),
+  channelId: z.string().min(1).max(64),
+});
+export type SlackDmProposeInput = z.infer<typeof slackDmProposeInput>;
+
 const forInstance = z.tuple([z.string(), z.enum(ChannelType)]);
 const slackConversationRefSchema = z.object({
   channelId: z.string(),
@@ -244,11 +261,16 @@ const slackConversationRefSchema = z.object({
 const slackConversationLookupSchema = z.union([
   z.object({
     kind: z.literal("found"),
-    isMember: z.boolean(),
+    isMember: z.boolean().nullable(),
     isDirectMessage: z.boolean(),
     isGroupDirectMessage: z.boolean(),
     name: z.string().nullable(),
     directMessageUser: z.string().nullable(),
+    /* UNIT_BOUNDARY_DESCRIPTION: the audience and archive facts cross the RPC
+     * field for field too: a follower that stripped them would answer a
+     * retrieval as if the conversation were unshared. */
+    isShared: z.boolean().nullable(),
+    isArchived: z.boolean(),
   }),
   z.object({ kind: z.literal("not-found") }),
   z.object({ kind: z.literal("no-credential") }),
@@ -632,32 +654,20 @@ const PROCEDURES = {
         : Promise.resolve({ kind: "no-credential" as const }),
   }),
   slackDmPropose: procedure({
-    args: z.tuple([z.string(), z.string(), z.string(), z.string(), z.string()]),
+    args: z.tuple([slackDmProposeInput]),
     response: z.union([
       z.object({ ok: z.literal(true), text: z.string() }),
       z.object({ ok: z.literal(false), error: z.string() }),
     ]),
-    run: (
-      ctx,
-      agentId: string,
-      capability: string,
-      name: string,
-      purpose: string,
-      channelId: string,
-    ) =>
+    run: (ctx, input: SlackDmProposeInput) =>
       ctx.slackWorker
-        ? ctx.slackWorker.proposeChannelAgent({
-            agentId,
-            capability,
-            name,
-            purpose,
-            channelId,
-          })
+        ? ctx.slackWorker.proposeChannelAgent(input)
         : Promise.resolve({
             ok: false as const,
             error: "Slack is not connected here.",
           }),
   }),
+  slackDmRecover: slackVoid(z.tuple([]), (slack) => slack.recoverDmActions()),
   slackGrantedScopes: procedure({
     args: z.tuple([z.string()]),
     response: z.array(z.string()).nullable(),

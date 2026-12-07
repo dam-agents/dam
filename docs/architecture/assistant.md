@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-12-03
+Last verified: 2026-12-07
 
 The **assistant** is the Agent the platform gives every person, under the install brand's assistant name.
 It is an ordinary [Agent](agent-lifecycle.md), made through the ordinary create, and its owner may rename it, change its model, give it editors, bind it to a channel or delete it.

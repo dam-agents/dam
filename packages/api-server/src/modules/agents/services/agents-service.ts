@@ -407,10 +407,7 @@ type ConversationDefaultReader = (
   slackChannelId: string,
 ) => Promise<ConversationDefault>;
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a conversation is told when an Agent joins it:
- * its name, the owner's tag and how to reach it, and nothing about why it was
- * created. */
-export function slackConnectNotice(notice: {
+function slackConnectNotice(notice: {
   agentName: string;
   slackChannelId: string;
   connectedBy: string;

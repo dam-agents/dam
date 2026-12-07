@@ -78,6 +78,13 @@ export interface SlackMessageEditedEvent {
   files?: SlackImageFile[];
 }
 
+export interface SlackMessageDeletedEvent {
+  channel: string;
+  channelType?: string;
+  ts: string;
+  teamId: SlackWorkspace;
+}
+
 export type SlackAck = (response?: {
   text: string;
   blocks?: SlackBlock[];
@@ -167,6 +174,10 @@ export interface SlackGatewayHandlers {
   onMessage: (event: SlackChannelMessageEvent) => Promise<void>;
   onDirectMessage: (event: SlackChannelMessageEvent) => Promise<void>;
   onMessageEdited: (event: SlackMessageEditedEvent) => Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: a message someone deleted. Slack sends it on the
+   * message subscription this app already holds for DMs, so nothing here needs
+   * a new scope or a manifest change. */
+  onMessageDeleted: (event: SlackMessageDeletedEvent) => Promise<void>;
   onBotJoinedChannel: (event: SlackBotJoinedChannelEvent) => Promise<void>;
   onViewSubmission: (event: SlackViewSubmission) => Promise<void>;
   onMessageAction: (
@@ -302,17 +313,23 @@ export interface SlackChannelInfo {
 }
 
 export interface SlackConversationInfo {
-  isMember: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the bot is in the conversation; null is
+   * Slack not saying, which a caller that must be sure reads as unknown rather
+   * than as "invite the app". */
+  isMember: boolean | null;
   isDirectMessage: boolean;
   isGroupDirectMessage: boolean;
   name: string | null;
   directMessageUser: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: whether Slack says this conversation is shared
-   * with another organization, and whether it is archived. An install with the
-   * scopes gets a boolean; one Slack gives no answer for gets null, which a
-   * caller that must be sure reads as a refusal rather than as "not shared". */
+   * with another organization. Only `false`, said by Slack's own summary flag,
+   * is evidence that it is not; anything else is null, which a caller that must
+   * be sure reads as a refusal rather than as "not shared". */
   isShared: boolean | null;
-  isArchived: boolean | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: archived conversations say so; one Slack leaves
+   * the marker off is treated as active, since the audience question above is
+   * the one that needs positive evidence. */
+  isArchived: boolean;
 }
 
 export type SlackConversationLookup =

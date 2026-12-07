@@ -2112,35 +2112,59 @@ export const slackDmProposals = pgTable(
     imId: text("im_id").notNull(),
     slackUserId: text("slack_user_id").notNull(),
     sourceTs: text("source_ts").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: what the source message said when the
+     * capability was minted, so an edit invalidates it and a click proves the
+     * message still reads the same. */
+    revision: text("revision").notNull(),
     threadTs: text("thread_ts"),
-    /* UNIT_BOUNDARY_DESCRIPTION: the IM binding's own creation time, so a
-     * reconnect or rebind leaves an older card unable to redeem. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the generation of the IM binding and of the
+     * identity link the request was proven against; a rebind or a relink moves
+     * them and leaves an older card unable to redeem. */
     bindingCreatedAt: text("binding_created_at").notNull(),
+    linkCreatedAt: text("link_created_at").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: the process that minted the capability. A
+     * capability from another process — a lost leader, a restarted replica — is
+     * refused, so a failover cannot be outlived within the ten minutes. */
+    epoch: text("epoch").notNull(),
     cardTs: text("card_ts"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the id reserved for the agent before anything
+     * is created, so a resumed create finishes that agent, never a namesake. */
     reservedAgentId: text("reserved_agent_id"),
     change: jsonb("change"),
     status: text("status").notNull().default("open"),
-    resultAgentId: text("result_agent_id"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the answer the first click gave, persisted
+     * before any effect. A lease takeover resumes it and can never flip it. */
+    decision: text("decision"),
+    claimToken: text("claim_token"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    /* UNIT_BOUNDARY_DESCRIPTION: when the card was reserved, which is what the
+     * per-DM rate window counts: not when its eligibility row was made. */
+    proposedAt: timestamp("proposed_at", { withTimezone: true }),
+    joinNotified: boolean("join_notified").notNull().default(false),
     error: text("error"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
   (table) => [
-    index("slack_dm_proposals_open_idx").on(
-      table.ownerSub,
-      table.imId,
-      table.status,
-    ),
-    index("slack_dm_proposals_source_idx").on(
+    /* UNIT_BOUNDARY_DESCRIPTION: one row per source message, ever, so a
+     * redelivery cannot mint a second capability after the first was spent. */
+    uniqueIndex("slack_dm_proposals_source_idx").on(
       table.agentId,
       table.imId,
       table.sourceTs,
     ),
+    index("slack_dm_proposals_open_idx").on(
+      table.ownerSub,
+      table.teamId,
+      table.imId,
+      table.status,
+    ),
+    index("slack_dm_proposals_work_idx").on(table.status, table.claimedAt),
   ],
 );
 

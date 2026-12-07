@@ -53,6 +53,21 @@ const installFeatureModeSchema = z.preprocess(
 const DORMANT_FEATURES: ReadonlySet<FeatureId> = new Set<FeatureId>([
   "slack-dm-actions",
 ]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: one feature's mode, from what the chart named for
+ * it and the chart's default. An internal feature is always `user`, a dormant
+ * one is `off` until an install names it, and any other experimental feature
+ * takes the default. */
+export function installFeatureMode(
+  id: FeatureId,
+  named: Readonly<Record<string, FeatureMode>>,
+  fallback: FeatureMode,
+): FeatureMode {
+  if (FEATURES[id].level === "internal") return "user";
+  const explicit = named[id];
+  if (explicit !== undefined) return explicit;
+  return DORMANT_FEATURES.has(id) ? "off" : fallback;
+}
 const featureModesSchema = z
   .object({
     named: z
@@ -80,9 +95,7 @@ const featureModesSchema = z
     return Object.fromEntries(
       featureIdSchema.options.map((id) => [
         id,
-        FEATURES[id].level === "internal"
-          ? "user"
-          : (named[id] ?? (DORMANT_FEATURES.has(id) ? "off" : fallback)),
+        installFeatureMode(id, named, fallback),
       ]),
     ) as Record<FeatureId, FeatureMode>;
   });

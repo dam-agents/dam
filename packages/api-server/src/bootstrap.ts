@@ -10,10 +10,13 @@ import {
   agentCostReviews,
   agentEnv,
   agentInheritance,
+  and,
   assistantSchedules,
   channels,
   controlAgents,
   createDb,
+  eq,
+  identityLinks,
   inArray,
   invocations,
   runMigrations,
@@ -21,6 +24,7 @@ import {
   sidebarAgentOrder,
   slackOwnedThreads as slackOwnedThreadsTable,
   spendLimits,
+  sql as drizzleSql,
   telegramConversations,
   webSearchRules,
 } from "db";
@@ -32,6 +36,7 @@ import {
 import {
   ChannelType,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+  type AgentCreateInput,
 } from "api-server-api";
 import {
   createAgentInformer,
@@ -119,7 +124,6 @@ import {
   setSlackChannelHistory,
   setSlackChannelDefault,
   createAgentSweep,
-  slackConnectNotice,
   createImageUpdate,
   createIdleOverrideSweep,
   agentServiceIsIdle,
@@ -184,6 +188,10 @@ import {
 } from "./modules/agents/infrastructure/channel-bindings-repository.js";
 import { createSlackDmProposalsRepository } from "./modules/channels/infrastructure/slack-dm-proposals-repository.js";
 import type { SlackDmActionsPorts } from "./modules/channels/services/slack-dm-actions.js";
+import {
+  channelJoinNotice,
+  type DmCreatePlan,
+} from "./modules/channels/domain/slack-dm-actions.js";
 import {
   findIdentityByExternalUser,
   findExternalUsersByIdentity,
@@ -285,6 +293,7 @@ import { carriesInspectorRole } from "./modules/usage/infrastructure/actor-role-
 import { composeCaseStudiesModule } from "./modules/case-studies/index.js";
 import { composeAuditModule } from "./modules/audit/index.js";
 import { composeLiveEventsModule } from "./modules/live-events/index.js";
+import { emit, EventType } from "./events.js";
 import { composeE2eModule } from "./modules/e2e/compose.js";
 import { composeTermsModule } from "./modules/terms/index.js";
 import { agentsInstallSettings, loadConfig } from "./config.js";
@@ -507,6 +516,7 @@ import {
   composeProfileResolverOn,
   composeProfilesForOwner,
 } from "./modules/profiles/index.js";
+import { composeStartPair } from "./modules/harness-config/index.js";
 import {
   composeSatellitesModule,
   createOutcomeDelivery,
@@ -2204,22 +2214,87 @@ export async function bootstrap() {
     return (await agentsRepo.get(row.agentId, sub)) ? row.agentId : null;
   };
   const slackDmProposals = createSlackDmProposalsRepository(db);
+  /* UNIT_BOUNDARY_DESCRIPTION: this process's own name for itself as the one that
+   * mints capabilities. It changes on a restart and a failover, so a capability
+   * minted before it is refused afterwards rather than outliving its leader. */
+  const slackDmEpoch = randomUUID();
+  /* UNIT_BOUNDARY_DESCRIPTION: the owner's create defaults resolved once into
+   * the plan the card promises: the harness, its model and settings, the
+   * provider Connection and the Connection set the create will grant. The
+   * create applies this plan as it stands, so what the person reads is what
+   * they get; the platform's own Connection is named here rather than left to
+   * the create's default. */
+  const slackDmPlanOf = async (
+    ownerSub: string,
+  ): Promise<DmCreatePlan | null> => {
+    const profiles = composeProfilesForOwner({
+      db,
+      subPseudonymizer,
+      owner: ownerSub,
+      agentBinding: "*",
+      catalog: harnessCatalog,
+      sharedCurveBender: config.curveBenderDeployment !== null,
+      republish: async () => null,
+      settingsProblem: async () => null,
+    });
+    const chosen = await profiles.newAgentDefault().catch(() => null);
+    if (!chosen) return null;
+    const platform = await connectionGrantProvisioner(
+      connectionsServiceFor(ownerSub),
+      harnessCatalog,
+    )
+      .platformConnection()
+      .catch(() => null);
+    const connectionIds = [
+      ...new Set([
+        ...(chosen.connectionId ? [chosen.connectionId] : []),
+        ...(platform ? [platform] : []),
+      ]),
+    ];
+    return {
+      harness: chosen.harness,
+      model: chosen.model,
+      settings: null,
+      providerConnectionId: chosen.connectionId ?? null,
+      connectionIds,
+      runsOn: [chosen.harness, chosen.model].filter(Boolean).join(" "),
+    };
+  };
   const slackDmActionsPorts: Omit<SlackDmActionsPorts, "gateway"> = {
     proposals: slackDmProposals,
+    epoch: slackDmEpoch,
+    isLeader: () => leaderLease.isRunning("channels"),
     isOn: slackDmActionsOnFor,
     assistantOf: assistantOfOwner,
-    ownsSlackAccount: (ownerSub, teamId, slackUserId) =>
-      slackDm.ownsSlackAccount(ownerSub, { teamId, slackUserId }),
-    linkInTeam: async (ownerSub, teamId, slackUserId) => {
-      const links = await identityLinkService.externalLinksOf(
-        "slack",
-        ownerSub,
-      );
-      return links.some(
-        (link) => link.externalUserId === slackUserId && link.teamId === teamId,
-      );
+    /* UNIT_BOUNDARY_DESCRIPTION: the same proof the DM Bridge makes, read fresh
+     * with the link row's own generation: the person's verified mailbox finds
+     * exactly this Slack member in a trusted workspace, and the link is theirs
+     * in this team. A relink moves the generation, which retires an older card. */
+    linkOf: async (ownerSub, teamId, slackUserId) => {
+      if (
+        !(await slackDm
+          .ownsSlackAccount(ownerSub, { teamId, slackUserId })
+          .catch(() => false))
+      )
+        return null;
+      const link = await findIdentityByExternalUser(db)("slack", slackUserId);
+      if (!link || link.keycloakSub !== ownerSub) return null;
+      const row = (
+        await db
+          .select()
+          .from(identityLinks)
+          .where(
+            and(
+              eq(identityLinks.provider, "slack"),
+              eq(identityLinks.externalUserId, slackUserId),
+            ),
+          )
+          .limit(1)
+      )[0];
+      if (!row || row.teamId !== teamId) return null;
+      return { createdAt: row.createdAt.toISOString() };
     },
-    bindingCreatedAt: async (agentId, teamId, imId) => {
+    bindingOf: async (agentId, teamId, imId) => {
       const rows = await findSlackBindingsByChannelId(db)(imId);
       const row = rows.find(
         (binding) =>
@@ -2227,111 +2302,157 @@ export async function bootstrap() {
           binding.teamId === teamId &&
           !binding.postOnly,
       );
-      return row ? row.createdAt.toISOString() : null;
+      return row ? { createdAt: row.createdAt.toISOString() } : null;
     },
-    defaults: async (ownerSub) => {
-      const chosen = await composeProfilesForOwner({
-        db,
-        subPseudonymizer,
-        owner: ownerSub,
-        agentBinding: "*",
-        catalog: harnessCatalog,
-        sharedCurveBender: config.curveBenderDeployment !== null,
-        republish: async () => null,
-        settingsProblem: async () => null,
-      }).newAgentDefault();
-      return {
-        fingerprint: JSON.stringify(
-          chosen
-            ? {
-                name: chosen.name,
-                harness: chosen.harness,
-                model: chosen.model,
-                connectionId: chosen.connectionId,
-              }
-            : null,
-        ),
-        runsOn: chosen
-          ? [chosen.harness, chosen.model].filter(Boolean).join(" ")
-          : null,
-      };
-    },
+    bridgeClosed: (agentId, teamId, imId) =>
+      slackDmBridges.blocked(agentId, teamId, imId).catch(() => true),
+    termsAccepted: isTermsAccepted,
+    planOf: slackDmPlanOf,
     workspaceName: async (teamId) =>
       (await listSlackInstalls(db)()).find(
         (install) => install.teamId === teamId,
       )?.teamName ?? null,
     connectionsUrl: `${config.uiBaseUrl}/connections`,
-    createAgent: async ({ ownerSub, agentId, name, purpose }) => {
+    createAgent: async ({ ownerSub, agentId, name, purpose, plan }) => {
       try {
-        await harnessAgentsServiceFor(ownerSub).create({
-          id: agentId,
-          name,
-          description: purpose,
-        });
+        const existing = await agentsRepo.get(agentId, ownerSub);
+        if (!existing) {
+          await harnessAgentsServiceFor(ownerSub).create({
+            id: agentId,
+            name,
+            description: purpose,
+            harness: plan.harness as AgentCreateInput["harness"],
+            model: plan.model,
+            ...(plan.settings ? { settings: plan.settings } : {}),
+            ...(plan.providerConnectionId
+              ? { providerConnectionId: plan.providerConnectionId }
+              : {}),
+            connectionIds: plan.connectionIds,
+            noDefaultProvider: true,
+          });
+        }
+        /* UNIT_BOUNDARY_DESCRIPTION: the profile the plan named is bound to the
+         * Agent the plan created, as the web app binds the default for new
+         * agents, so its chat runs on what the card promised rather than on what
+         * the install's default would have given it. */
+        const chosen = await composeProfilesForOwner({
+          db,
+          subPseudonymizer,
+          owner: ownerSub,
+          agentBinding: "*",
+          catalog: harnessCatalog,
+          sharedCurveBender: config.curveBenderDeployment !== null,
+          republish: async () => null,
+          settingsProblem: async () => null,
+        }).newAgentDefault();
+        await chosen?.bind(agentId).catch(() => null);
         return { ok: true as const };
-      } catch (err) {
-        getLogger().warn(
-          { agentId, reason: formatError(err) },
-          "slack.dm_action.create_failed",
-        );
+      } catch {
+        getLogger().warn({ agentId }, "slack.dm_action.create_failed");
         return { ok: false as const, reason: "create-failed" };
       }
     },
-    bindChannel: async ({ ownerSub, agentId, teamId, channelId }) => {
+    /* UNIT_BOUNDARY_DESCRIPTION: the binding is written under one transaction
+     * and one advisory lock, after the same authorization runs inside it: a
+     * revocation that lands while the create was in flight is seen here, and the
+     * write is refused rather than applied to a channel or a person that no
+     * longer qualifies. */
+    bindChannel: async ({ ownerSub, agentId, teamId, channelId, approve }) => {
+      let outcome:
+        { ok: true } | { ok: false; outcome: "refused" | "unknown" } = {
+        ok: false,
+        outcome: "unknown",
+      };
       try {
         await db.transaction(async (tx) => {
+          await tx.execute(
+            drizzleSql`select pg_advisory_xact_lock(hashtextextended(${`slack-dm-bind:${teamId}:${channelId}:${agentId}`}, 0))`,
+          );
+          const allowed = await approve();
+          if (!allowed.ok) {
+            outcome = { ok: false, outcome: "refused" };
+            return;
+          }
           await upsertChannelTx(tx, ownerSub, agentId, {
             type: ChannelType.Slack,
             slackChannelId: channelId,
             teamId,
           });
           await claimSlackDefaultIfVacantTx(tx, ownerSub, agentId, channelId);
+          outcome = { ok: true };
         });
-        return { ok: true as const };
-      } catch (err) {
+      } catch {
         getLogger().warn(
-          { agentId, reason: formatError(err) },
+          { agentId, slackChannelId: channelId },
           "slack.dm_action.bind_failed",
         );
-        return { ok: false as const, reason: "failed" as const };
+        return { ok: false, outcome: "unknown" };
+      }
+      if (outcome.ok)
+        emit({
+          type: EventType.SlackConnected,
+          agentId,
+          slackChannelId: channelId,
+          ownerSub,
+        });
+      return outcome;
+    },
+    /* UNIT_BOUNDARY_DESCRIPTION: the cleanup deletes only the agent this
+     * operation reserved, and only while it is still unbound, so nothing a
+     * person has begun to use is taken away; a refusal it could not complete is
+     * reported rather than claimed as done. */
+    deleteAgent: async (ownerSub, agentId) => {
+      try {
+        const bindings = await findSlackChannelsByAgent(db)(agentId);
+        if (bindings.length > 0) return true;
+        await harnessAgentsServiceFor(ownerSub).delete(agentId);
+        return true;
+      } catch {
+        getLogger().warn({ agentId }, "slack.dm_action.cleanup_failed");
+        return false;
       }
     },
-    deleteAgent: async (ownerSub, agentId) => {
-      await harnessAgentsServiceFor(ownerSub)
-        .delete(agentId)
-        .catch((err: unknown) =>
-          getLogger().warn(
-            { agentId, reason: formatError(err) },
-            "slack.dm_action.cleanup_failed",
-          ),
-        );
-    },
-    announceJoin: async ({ agentId, teamId, channelId, slackUserId }) => {
-      const agent = await agentsRepo.get(agentId);
-      if (!agent) return;
+    announceJoin: async ({
+      ownerSub,
+      agentId,
+      teamId,
+      channelId,
+      slackUserId,
+    }) => {
+      const agent = await agentsRepo.get(agentId, ownerSub);
+      if (!agent) return { ok: false as const, reason: "agent-gone" };
       const bindings = await findSlackBindingsByChannelId(db)(channelId);
+      const own = bindings.find((binding) => binding.agentId === agentId);
       const named = bindings.find((binding) => binding.isDefault);
-      const defaultName = named
-        ? ((await agentsRepo.get(named.agentId))?.name ?? null)
+      const defaultAgentName = named
+        ? named.agentId === agentId
+          ? agent.name
+          : ((await agentsRepo.get(named.agentId))?.name ?? null)
         : null;
-      await channelManager.postMessage(
-        agentId,
-        ChannelType.Slack,
-        slackConnectNotice({
-          agentName: agent.name,
-          slackChannelId: channelId,
-          connectedBy: slackUserId,
-          conversationDefault: named
-            ? { isDefault: true }
-            : { isDefault: false, defaultName },
-          brand: config.brand,
-        }),
-        { conversationId: channelId },
-      );
+      const text = channelJoinNotice({
+        agentName: agent.name,
+        ownerSlackUserId: slackUserId,
+        isDefault: own?.isDefault === true,
+        defaultAgentName,
+        brand: { name: config.brand.name, short: config.brand.short },
+      });
+      const posted = await channelManager
+        .postMessage(agentId, ChannelType.Slack, text, {
+          conversationId: channelId,
+        })
+        .catch(() => ({ error: "post-failed" }) as const);
+      if ("error" in posted) {
+        getLogger().warn(
+          { agentId, teamId, slackChannelId: channelId },
+          "slack.dm_action.join_notice_failed",
+        );
+        return { ok: false as const, reason: "post-failed" };
+      }
       getLogger().info(
         { agentId, teamId, slackChannelId: channelId },
-        "slack.dm_action.join_announced",
+        "slack.dm_action.join_notice_posted",
       );
+      return { ok: true as const };
     },
   };
 
@@ -2469,6 +2590,7 @@ export async function bootstrap() {
         ),
         dmPairing: (input) => slackDm.pairOnInbound(input),
         dmActions: slackDmActionsPorts,
+        dmActionsAvailable: slackDmActionsMode !== "off",
         setSlackChannelAmbient: setSlackChannelAmbient(db),
         setSlackChannelHistory: setSlackChannelHistory(db),
         agentsFor: (owner) => harnessAgentsServiceFor(owner),
@@ -2625,6 +2747,13 @@ export async function bootstrap() {
     brandShort: config.brand.short,
     dmActionsOn: slackDmActionsOnFor,
   });
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a DM change whose click was acknowledged but whose
+   * executor died is finished here, by the leader, without another click; the
+   * same tick sweeps what expired and what outlived its retention. */
+  await periodicJobs.register("slack-dm-actions-recovery", 30_000, () =>
+    channelManager.slackDmRecover(),
+  );
 
   const resourceAlerts = composeResourceAlerts({
     db,
@@ -3221,6 +3350,10 @@ export async function bootstrap() {
   const wakeAgentFor = async (agentId: string) => {
     await agentsRepo.wakeIfHibernated(agentId);
   };
+  /* UNIT_BOUNDARY_DESCRIPTION: the owner's agents as the platform drives them,
+   * on the same defaults for new agents the web app applies: a create it runs
+   * resolves the owner's default profile and can set the model a new Agent
+   * starts on, which a create without them could not. */
   const harnessAgentsServiceFor = (
     owner: string,
     as?: { actor: string; actorKind: "user" | "system" },
@@ -3228,6 +3361,23 @@ export async function bootstrap() {
     composeAgentsModule({
       ...as,
       api,
+      newAgentDefault: () =>
+        composeProfilesForOwner({
+          db,
+          subPseudonymizer,
+          owner,
+          agentBinding: "*",
+          catalog: harnessCatalog,
+          sharedCurveBender: config.curveBenderDeployment !== null,
+          republish: async () => null,
+          settingsProblem: async () => null,
+        }).newAgentDefault(),
+      startPair: composeStartPair({
+        db,
+        subPseudonymizer,
+        owner,
+        ownerCatalog: () => connectionsServiceFor(owner).modelCatalog(),
+      }),
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
       storageGate: composeStorageGate({ k8s: k8sClient, owner }),
       resolveSlackWorkspace,

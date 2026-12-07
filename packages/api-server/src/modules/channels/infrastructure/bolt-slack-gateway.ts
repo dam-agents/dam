@@ -2,6 +2,7 @@ import { App, SocketModeReceiver } from "@slack/bolt";
 import { OWNER_REQUEST_METADATA } from "../domain/owner-request-cards.js";
 import {
   DM_PROPOSAL_METADATA,
+  dmProposalAnswerOf,
   rawShapeOf,
 } from "../domain/slack-dm-actions.js";
 import { z } from "zod";
@@ -193,7 +194,7 @@ function sharedReachOf(channel: {
     channel.is_pending_ext_shared,
   ];
   if (markers.some((marker) => marker === true)) return true;
-  return markers.some((marker) => marker === false) ? false : null;
+  return channel.is_shared === false ? false : null;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: a card the platform posted stays out of every read
@@ -468,6 +469,21 @@ export function createBoltSlackGateway(
         };
         const workspace = msg.team ?? context.teamId ?? NO_WORKSPACE;
         const self = await selfOf(workspace, context.botUserId);
+        if (msg.subtype === "message_deleted") {
+          const deleted = event as {
+            deleted_ts?: string;
+            previous_message?: { ts?: string };
+          };
+          const ts = deleted.deleted_ts ?? deleted.previous_message?.ts;
+          if (!ts) return;
+          await handlers.onMessageDeleted({
+            channel: msg.channel,
+            ts,
+            teamId: workspace,
+            ...(msg.channel_type ? { channelType: msg.channel_type } : {}),
+          });
+          return;
+        }
         if (msg.subtype === "message_changed") {
           const changed = event as SlackMessageChanged;
           const edit = classifySlackEdit(changed, self);
@@ -498,7 +514,7 @@ export function createBoltSlackGateway(
           files: msg.files,
           teamId: workspace,
           channelType: msg.channel_type,
-          rawShape: rawShapeOf(msg),
+          ...(msg.channel_type === "im" ? { rawShape: rawShapeOf(msg) } : {}),
         };
         if (msg.channel_type === "im") {
           if (sender.kind === "person") await handlers.onDirectMessage(payload);
@@ -590,6 +606,29 @@ export function createBoltSlackGateway(
         if (body.type !== "block_actions" || !body.channel) return;
         const channel = body.channel;
         if (!("action_id" in action)) return;
+        /* UNIT_BOUNDARY_DESCRIPTION: a platform card's click must be what it
+         * looks like before anything is normalized: an ordinary button on a
+         * message, with the workspace, the message and the container all naming
+         * the same thing. A payload that contradicts itself enters nothing. */
+        if (dmProposalAnswerOf(action.action_id) !== null) {
+          const messageTs = body.message?.ts;
+          const containerTs = body.container?.["message_ts"];
+          const teamMismatch =
+            body.team?.id !== undefined &&
+            context.teamId !== undefined &&
+            body.team.id !== context.teamId;
+          if (
+            action.type !== "button" ||
+            !channel.id ||
+            !context.teamId ||
+            teamMismatch ||
+            typeof messageTs !== "string" ||
+            messageTs === "" ||
+            (containerTs !== undefined && containerTs !== messageTs) ||
+            body.container?.["is_ephemeral"] === true
+          )
+            return;
+        }
         if (
           action.type !== "button" &&
           action.type !== "overflow" &&
@@ -1094,16 +1133,17 @@ export function createBoltSlackGateway(
         const isDirectMessage = !!info.channel.is_im || !!info.channel.is_mpim;
         return {
           kind: "found",
-          isMember: isDirectMessage || !!info.channel.is_member,
+          isMember: isDirectMessage
+            ? true
+            : typeof info.channel.is_member === "boolean"
+              ? info.channel.is_member
+              : null,
           isDirectMessage,
           isGroupDirectMessage: !!info.channel.is_mpim,
           name: info.channel.name ?? null,
           directMessageUser: directMessageUserOf(info.channel),
           isShared: sharedReachOf(info.channel),
-          isArchived:
-            typeof info.channel.is_archived === "boolean"
-              ? info.channel.is_archived
-              : null,
+          isArchived: info.channel.is_archived === true,
         };
       } catch (err) {
         if (formatError(err).includes("channel_not_found"))
