@@ -118,6 +118,31 @@ async function main(): Promise<void> {
     JSON.stringify(prior?.toolAccess),
   );
 
+  const goneTarget = await repo
+    .grantSet(AGENT, {
+      grants: [{ connectionId: "conn-two", toolAccess: ACCESS }],
+      rescopes: [
+        {
+          connectionId: "conn-one",
+          scope: OTHER_SCOPE,
+          derivedKey: "other-key",
+        },
+      ],
+    })
+    .then(
+      () => null,
+      (err: unknown) => err,
+    );
+  check(
+    "a rescope with no grant to change fails the set",
+    goneTarget instanceof Error,
+    goneTarget instanceof Error ? undefined : "the set was written",
+  );
+  check(
+    "the insert of that set is not there",
+    !(await granted()).includes("conn-two"),
+  );
+
   await repo.grantSet(AGENT, {
     grants: [{ connectionId: "conn-two", toolAccess: ACCESS }],
     rescopes: [

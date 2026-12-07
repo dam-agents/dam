@@ -392,8 +392,8 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
                 : {}),
             })),
           );
-        for (const rescope of rescopes)
-          await tx
+        for (const rescope of rescopes) {
+          const updated = await tx
             .update(connectionGrantsTable)
             .set({ scope: rescope.scope, derivedKey: rescope.derivedKey })
             .where(
@@ -401,7 +401,13 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
                 eq(connectionGrantsTable.connectionId, rescope.connectionId),
                 eq(connectionGrantsTable.agentId, agentId),
               ),
+            )
+            .returning({ connectionId: connectionGrantsTable.connectionId });
+          if (updated.length !== 1)
+            throw new Error(
+              `the grant of ${rescope.connectionId} to ${agentId} is gone`,
             );
+        }
       });
     },
 
