@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
@@ -70,14 +71,20 @@ export async function walkSkillFiles(root: string): Promise<string[]> {
   return out;
 }
 
-export async function hashSkillDir(absDir: string): Promise<string> {
+export async function hashSkillDir(
+  absDir: string,
+  charge: (bytes: number) => void = () => {},
+): Promise<string> {
   const files = (await walkSkillFiles(absDir)).sort();
   const h = createHash("sha256");
   for (const abs of files) {
     const rel = path.relative(absDir, abs);
     h.update(rel);
     h.update(Buffer.from([0]));
-    h.update(await fs.readFile(abs));
+    for await (const chunk of createReadStream(abs)) {
+      charge(chunk.byteLength);
+      h.update(chunk);
+    }
     h.update(Buffer.from([0]));
   }
   return h.digest("hex");

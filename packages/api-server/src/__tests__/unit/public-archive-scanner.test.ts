@@ -88,6 +88,10 @@ describe("scanPublicGithubArchive", () => {
       await fs.mkdir(path.dirname(abs), { recursive: true });
       await fs.writeFile(abs, content);
     }
+    return tarballOf(rootName);
+  }
+
+  async function tarballOf(rootName: string): Promise<Buffer> {
     const tgz = path.join(fixtureRoot, `${rootName}.tgz`);
     const res = spawnSync("tar", ["-czf", tgz, "-C", fixtureRoot, rootName]);
     if (res.status !== 0) throw new Error(res.stderr?.toString());
@@ -339,8 +343,8 @@ describe("scanPublicGithubArchive", () => {
     expect(admitted).toBe(20_000);
   });
 
-  // TEST_SCENARIO: a SKILL.md that is a symlink or a hardlink reads bytes of another file, so a bounded archive could name the same bytes as many times as it has manifests; such a manifest is refused instead.
-  it("refuses a SKILL.md that is a link", async () => {
+  // TEST_SCENARIO: a SKILL.md that is a symbolic link reads bytes of another file; such a manifest is refused instead of read.
+  it("refuses a SKILL.md that is a symbolic link", async () => {
     const rootName = "acme-link-e94e714";
     const root = path.join(fixtureRoot, rootName);
     await fs.mkdir(path.join(root, "skills/linked"), { recursive: true });
@@ -352,44 +356,143 @@ describe("scanPublicGithubArchive", () => {
       "../../shared.md",
       path.join(root, "skills/linked/SKILL.md"),
     );
-    const tgz = path.join(fixtureRoot, `${rootName}.tgz`);
-    const tarred = spawnSync("tar", ["-czf", tgz, "-C", fixtureRoot, rootName]);
-    if (tarred.status !== 0) throw new Error(tarred.stderr?.toString());
 
     fetchMock.mockResolvedValueOnce(
       makeResponse(
-        await fs.readFile(tgz),
+        await tarballOf(rootName),
         "https://codeload.github.com/acme/link/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
       ),
     );
 
     await expect(
       scanPublicGithubArchive("https://github.com/acme/link"),
-    ).rejects.toThrow(/SKILL.md is not a file of its own: skills\/linked/);
+    ).rejects.toThrow(/SKILL.md is not a regular file: skills\/linked/);
   });
 
-  // TEST_SCENARIO: a manifest is read whole to report its name, so an archive of many largest-allowed manifests would make the scan hold more bytes than it unpacked; their declared sizes are counted and the source is refused past the total.
-  it("refuses manifests whose total passes the read budget", async () => {
-    vi.mocked(tar.x).mockImplementationOnce((async (opts: { cwd: string }) => {
-      const root = path.join(opts.cwd, "acme-many-manifests-e94e714");
-      for (let i = 0; i < 65; i++) {
-        const dir = path.join(root, "skills", `s${i}`);
-        await fs.mkdir(dir, { recursive: true });
-        const manifest = path.join(dir, "SKILL.md");
-        await fs.writeFile(manifest, `---\nname: s${i}\n---\n`);
-        await fs.truncate(manifest, 1024 * 1024);
-      }
-    }) as never);
+  // TEST_SCENARIO: a hard-linked manifest names the bytes of another file, so reading it costs no unpacked bytes of its own; the extractor is told to write no hard link at all.
+  it("refuses an archive whose SKILL.md is a hard link", async () => {
+    const rootName = "acme-hardlink-e94e714";
+    const root = path.join(fixtureRoot, rootName);
+    await fs.mkdir(path.join(root, "skills/linked"), { recursive: true });
+    const shared = path.join(root, "shared.md");
+    await fs.writeFile(shared, "---\nname: shared\n---\nbody");
+    await fs.link(shared, path.join(root, "skills/linked/SKILL.md"));
+
     fetchMock.mockResolvedValueOnce(
       makeResponse(
-        await gunzipTar([tarEntry("f0", 0)]),
-        "https://codeload.github.com/acme/many-manifests/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+        await tarballOf(rootName),
+        "https://codeload.github.com/acme/hardlink/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
       ),
     );
 
     await expect(
-      scanPublicGithubArchive("https://github.com/acme/many-manifests"),
-    ).rejects.toThrow(/SKILL.md files too large in total: more than 67108864/);
+      scanPublicGithubArchive("https://github.com/acme/hardlink"),
+    ).rejects.toThrow(/tarball has a hard link/);
+  });
+
+  // TEST_SCENARIO: any hard link in the archive costs one write and reads twice, wherever it sits, so one anywhere in the tree refuses the source.
+  it("refuses a hard link outside the skills", async () => {
+    const rootName = "acme-hardlink-tree-e94e714";
+    const root = path.join(fixtureRoot, rootName);
+    await fs.mkdir(path.join(root, "skills/ok"), { recursive: true });
+    await fs.mkdir(path.join(root, "data"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "skills/ok/SKILL.md"),
+      "---\nname: ok\n---\nbody",
+    );
+    const first = path.join(root, "data/a.bin");
+    await fs.writeFile(first, "x".repeat(64));
+    await fs.link(first, path.join(root, "data/b.bin"));
+
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        await tarballOf(rootName),
+        "https://codeload.github.com/acme/hardlink-tree/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+
+    await expect(
+      scanPublicGithubArchive("https://github.com/acme/hardlink-tree"),
+    ).rejects.toThrow(/tarball has a hard link/);
+  });
+
+  // TEST_SCENARIO: every manifest is checked before the first hash, so a linked manifest is named even when an earlier skill's files would have spent the whole read budget.
+  it("refuses a linked manifest before it hashes a skill", async () => {
+    const rootName = "acme-linked-late-e94e714";
+    const root = path.join(fixtureRoot, rootName);
+    await fs.mkdir(path.join(root, "skills/a-big"), { recursive: true });
+    await fs.mkdir(path.join(root, "skills/z-linked"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "skills/a-big/SKILL.md"),
+      "---\nname: a-big\n---\nbody",
+    );
+    await fs.writeFile(
+      path.join(root, "skills/a-big/blob.bin"),
+      "x".repeat(400),
+    );
+    await fs.writeFile(path.join(root, "shared.md"), "---\nname: shared\n");
+    await fs.symlink(
+      "../../shared.md",
+      path.join(root, "skills/z-linked/SKILL.md"),
+    );
+
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        await tarballOf(rootName),
+        "https://codeload.github.com/acme/linked-late/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+
+    await expect(
+      scanPublicGithubArchive(
+        "https://github.com/acme/linked-late",
+        undefined,
+        "HEAD",
+        20_000,
+        300,
+      ),
+    ).rejects.toThrow(/SKILL.md is not a regular file: skills\/z-linked/);
+  });
+
+  // TEST_SCENARIO: a source path that is both a skill and a parent of skills hashes the child's files twice; every byte the hash pass reads is charged, so a second pass over the same files refuses the source.
+  it("charges the hash pass against the read budget", async () => {
+    const rootName = "acme-nested-e94e714";
+    const root = path.join(fixtureRoot, rootName);
+    for (const dir of ["skills/bundle", "skills/bundle/inner"])
+      await fs.mkdir(path.join(root, dir), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "skills/bundle/SKILL.md"),
+      "---\nname: bundle\n---\nbody",
+    );
+    await fs.writeFile(
+      path.join(root, "skills/bundle/blob.bin"),
+      "x".repeat(500),
+    );
+    await fs.writeFile(
+      path.join(root, "skills/bundle/inner/SKILL.md"),
+      "---\nname: inner\n---\nbody",
+    );
+    await fs.writeFile(
+      path.join(root, "skills/bundle/inner/data.bin"),
+      "x".repeat(400),
+    );
+
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(
+        await tarballOf(rootName),
+        "https://codeload.github.com/acme/nested/tar.gz/e94e714a8c27b0196448e018935dabbb38c3bdf8",
+      ),
+    );
+
+    await expect(
+      scanPublicGithubArchive(
+        "https://github.com/acme/nested",
+        "skills/bundle",
+        "HEAD",
+        20_000,
+        1000,
+      ),
+    ).rejects.toThrow(/scan reads more than 1000 bytes/);
   });
 
   // TEST_SCENARIO: an archive whose entries add up to more than the unpacked cap is refused from their declared sizes, before the bytes are written.

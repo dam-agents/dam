@@ -27,6 +27,13 @@ export class PublicArchiveTooLargeError extends Error {
   }
 }
 
+export class PublicArchiveLinkError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PublicArchiveLinkError";
+  }
+}
+
 export class SkillSourcePathError extends Error {
   constructor(
     readonly reason: SourcePathReason,
@@ -44,7 +51,6 @@ export const MAX_TARBALL_ENTRIES = 20_000;
 const MAX_DECOMPRESSION_RATIO = 100;
 const MAX_ARCHIVE_READ_BYTES = 1024 * 1024;
 const MAX_SKILL_MD_BYTES = 1024 * 1024;
-const MAX_SKILL_MD_BYTES_TOTAL = 64 * 1024 * 1024;
 
 // UNIT_BOUNDARY_DESCRIPTION: a response body read chunk by chunk and refused once it passes `maxBytes`, so a body of any size costs at most the cap: the read stops, the connection is cancelled, and the caller reads the message that names the limit.
 async function* boundedChunks(
@@ -77,6 +83,7 @@ export async function scanPublicGithubArchive(
   subPath?: string,
   ref = "HEAD",
   maxEntries = MAX_TARBALL_ENTRIES,
+  maxReadBytes = MAX_UNPACKED_BYTES,
 ): Promise<Skill[]> {
   const host = parseGithubRepo(gitUrl);
   if (!host)
@@ -131,14 +138,21 @@ export async function scanPublicGithubArchive(
     let entries = 0;
     let unpacked = 0;
     let overLimit: PublicArchiveTooLargeError | null = null;
+    let linked: PublicArchiveLinkError | null = null;
     try {
       await tar.x({
         file: tgz,
         cwd: tmp,
         maxDecompressionRatio: MAX_DECOMPRESSION_RATIO,
         maxReadSize: MAX_ARCHIVE_READ_BYTES,
-        filter: (_entryPath, entry) => {
+        filter: (entryPath, entry) => {
           if (overLimit !== null) return false;
+          if ("type" in entry && entry.type === "Link") {
+            linked = new PublicArchiveLinkError(
+              `tarball has a hard link: ${entryPath}`,
+            );
+            return false;
+          }
           entries += 1;
           unpacked += entry.size;
           if (entries > maxEntries)
@@ -153,6 +167,7 @@ export async function scanPublicGithubArchive(
         },
       });
     } catch (err) {
+      if (linked !== null) throw linked;
       if (overLimit !== null) throw overLimit;
       if (err instanceof Error && /decompression ratio/i.test(err.message))
         throw new PublicArchiveTooLargeError(
@@ -160,6 +175,7 @@ export async function scanPublicGithubArchive(
         );
       throw err;
     }
+    if (linked !== null) throw linked;
     if (overLimit !== null) throw overLimit;
     await fs.rm(tgz);
 
@@ -175,26 +191,33 @@ export async function scanPublicGithubArchive(
       throw new SkillSourcePathError(found.kind, found.subPath, version);
     }
     const skillDirs = found.dirs;
-    const scanned: Skill[] = [];
-    let manifestBytes = 0;
+    let readBytes = 0;
+    const charge = (bytes: number): void => {
+      readBytes += bytes;
+      if (readBytes > maxReadBytes)
+        throw new PublicArchiveTooLargeError(
+          `scan reads more than ${maxReadBytes} bytes`,
+        );
+    };
     for (const rel of skillDirs) {
-      const absDir = path.join(repoDir, rel);
-      const manifest = path.join(absDir, "SKILL.md");
+      const manifest = path.join(repoDir, rel, "SKILL.md");
       const stat = await fs.lstat(manifest);
-      if (!stat.isFile() || stat.nlink > 1)
-        throw new Error(`SKILL.md is not a file of its own: ${rel}`);
+      if (!stat.isFile())
+        throw new PublicArchiveLinkError(
+          `SKILL.md is not a regular file: ${rel}`,
+        );
       if (stat.size > MAX_SKILL_MD_BYTES)
         throw new PublicArchiveTooLargeError(
           `SKILL.md too large: more than ${MAX_SKILL_MD_BYTES} bytes`,
         );
-      manifestBytes += stat.size;
-      if (manifestBytes > MAX_SKILL_MD_BYTES_TOTAL)
-        throw new PublicArchiveTooLargeError(
-          `SKILL.md files too large in total: more than ${MAX_SKILL_MD_BYTES_TOTAL} bytes`,
-        );
-      const content = await fs.readFile(manifest, "utf8");
+      charge(stat.size);
+    }
+    const scanned: Skill[] = [];
+    for (const rel of skillDirs) {
+      const absDir = path.join(repoDir, rel);
+      const content = await fs.readFile(path.join(absDir, "SKILL.md"), "utf8");
       const fm = parseFrontmatter(content);
-      const contentHash = await hashSkillDir(absDir);
+      const contentHash = await hashSkillDir(absDir, charge);
       scanned.push({
         source: gitUrl,
         name: fm.name?.trim() || path.basename(rel),

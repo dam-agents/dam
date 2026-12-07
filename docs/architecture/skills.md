@@ -1,6 +1,6 @@
 # Skills
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 A **skill** is a directory with a `SKILL.md` manifest, which names and describes it, and the files beside it.
 DAM does not interpret skills: it carries them from external git repositories to the agent's disk, where the harness reads them.
@@ -90,6 +90,8 @@ Any other source is scanned by the agent, which reaches the repository through i
 The scan that answers also says whether the repository is public.
 Scans are cached for a short time; a credentialed scan is cached per agent, because each agent holds its own grants.
 Every failure comes back as one of a closed set of named reasons, such as a missing GitHub Connection or a repository outside the grant.
+A scan of a public archive refuses a link: a hard-link entry is not unpacked, and a `SKILL.md` that is a symbolic link is not read.
+It also bounds everything it reads, the manifests and the files it hashes, to the same limit as the unpacked archive.
 
 A preview of a skill reads its one `SKILL.md` at the commit the list showed.
 
