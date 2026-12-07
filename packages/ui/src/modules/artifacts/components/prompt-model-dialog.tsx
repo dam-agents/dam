@@ -16,7 +16,10 @@ import {
 import { Button } from "@/components/ui/button";
 
 import { useStore } from "../../../store.js";
-import { useHarnessConfigStatus } from "../../agents/api/harness-config.js";
+import {
+  useHarnessConfigStatus,
+  useResolvedHarnessConfig,
+} from "../../agents/api/harness-config.js";
 import { useSessionDefaults } from "../../sessions/api/session-pair.js";
 import { SessionPairPicker } from "../../sessions/components/session-pair-picker.js";
 import { nextSlots } from "../../sessions/lib/subagent-choice.js";
@@ -35,6 +38,7 @@ export function PromptModelDialog({
 }) {
   const { data: saved } = useArtifactPromptChoice(artifact.id);
   const { data: status } = useHarnessConfigStatus(agentId);
+  const { hasRun } = useResolvedHarnessConfig(agentId);
   const defaults = useSessionDefaults(agentId).data;
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const setChoice = useSetArtifactPromptChoice();
@@ -82,6 +86,10 @@ export function PromptModelDialog({
                 carried={status?.harnesses ?? []}
                 defaultHarness={status?.defaultHarness ?? ""}
                 routed={status?.modelRouter ?? false}
+                hasRun={
+                  status !== undefined &&
+                  (hasRun || (status.harnesses?.length ?? 0) > 0)
+                }
                 row
                 onConnectProviders={() =>
                   openAgentSettings(agentId, "providers")

@@ -41,6 +41,7 @@ import {
 import {
   useHarnessConfigCurrent,
   useHarnessConfigStatus,
+  useResolvedHarnessConfig,
 } from "../../agents/api/harness-config.js";
 import {
   useAgent,
@@ -69,7 +70,6 @@ import {
 import { ContributionGapNotice } from "../../agents/components/contribution-gap-notice.js";
 import { DefaultModelNotice } from "../../agents/components/default-model-notice.js";
 import { GatewayFailureBadge } from "../../agents/components/gateway-failure-badge.js";
-import { RuntimeOutdatedNotice } from "../../agents/components/runtime-outdated-notice.js";
 import { UnsupportedContributionsBadge } from "../../agents/components/unsupported-contributions-badge.js";
 import { WorkspaceFailureNotice } from "../../agents/components/workspace-failure-notice.js";
 import { useAgentReachability } from "../../agents/hooks/use-agent-reachability.js";
@@ -257,7 +257,6 @@ export function ChatView() {
   const agentView = useAgent(selectedAgent);
   /* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent's machine is stopped and nothing starts it, so its chat offers nothing that reads from or connects to the machine — the file tree, the browser, the processes, Git Changes, a docked file or process output, and the ways to open a session elsewhere — while what the platform holds, its artifacts and settings, stays. A section or dock left open shows again once it is enabled. */
   const agentDisabled = agentView?.disabled === true;
-  const runtimeOutdated = agentView?.features.liveUpdates === false;
   const agentDisplay = agentView
     ? resolveAgentDisplay(agentView, restartingIds, slowStartIds)
     : null;
@@ -384,6 +383,7 @@ export function ChatView() {
   const { data: harnessCurrent } = useHarnessConfigCurrent(selectedAgent);
   const harnessStatusQuery = useHarnessConfigStatus(selectedAgent);
   const harnessStatus = harnessStatusQuery.data;
+  const { hasRun } = useResolvedHarnessConfig(selectedAgent);
   const sessionTemplateId = useSessionTemplateId(selectedAgent, sessionId);
   const {
     choice,
@@ -399,6 +399,7 @@ export function ChatView() {
     status: harnessStatus,
     statusPending: harnessStatusQuery.isPending,
     operable: agentOperable,
+    hasRun,
     session: currentSession,
   });
   const providers = useProviderConnections(selectedAgent);
@@ -605,6 +606,7 @@ export function ChatView() {
       const agentId = selectedAgent;
       if (!agentId) return;
       const plan = sendPreparation({
+        routed: routed === true,
         session: sessionId
           ? {
               harness: sendHarness ?? "",
@@ -634,6 +636,7 @@ export function ChatView() {
     },
     [
       selectedAgent,
+      routed,
       sessionId,
       currentSession,
       sendHarness,
@@ -930,7 +933,6 @@ export function ChatView() {
 
   const notices = (
     <>
-      {runtimeOutdated && <RuntimeOutdatedNotice agentId={selectedAgent} />}
       <ContributionGapNotice agentId={selectedAgent} />
       <WorkspaceFailureNotice agentId={selectedAgent} />
     </>

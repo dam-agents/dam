@@ -1,4 +1,4 @@
-import { ChevronDown } from "@carbon/icons-react";
+import { ChevronDown, WarningAltFilled } from "@carbon/icons-react";
 import { modelConstraintsFor } from "agent-runtime-api";
 import { internalModel } from "api-server-api";
 import type { ReactNode } from "react";
@@ -33,11 +33,13 @@ export interface Choice {
 export function ModelSettingsPanel({
   agentId,
   disabled = false,
+  modelReadOnly = false,
   headerAction,
   draft,
 }: {
   agentId: string | null;
   disabled?: boolean;
+  modelReadOnly?: boolean;
   headerAction?: ReactNode;
   draft: {
     valueOf: (field: string) => string | null;
@@ -72,6 +74,28 @@ export function ModelSettingsPanel({
   };
 
   const groups = catalog.options.map((group) => {
+    if (group.id === "model" && modelReadOnly) {
+      const cur = valueOf(group.id) ?? group.default ?? null;
+      return (
+        <OptionField key={group.id} title={group.name}>
+          <p
+            role="status"
+            className="flex items-center gap-1.5 text-sm text-muted-foreground"
+          >
+            <WarningAltFilled
+              size={14}
+              className="shrink-0 text-warning"
+              aria-hidden
+            />
+            <span>
+              {cur
+                ? `${cur} · Update this agent's image to change models.`
+                : "Update this agent's image to change models."}
+            </span>
+          </p>
+        </OptionField>
+      );
+    }
     const source =
       group.id === "model" && current?.availableModels?.length
         ? current.availableModels

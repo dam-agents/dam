@@ -16,12 +16,14 @@ import type { HarnessConfigSnapshotRepo } from "../infrastructure/snapshot-repo.
 import { harnessFits } from "../../templates/index.js";
 import { NoDefaultModelError } from "../domain/no-default-model.js";
 import {
-  legacyModelName,
   qualifiedPairModel,
   runSubagentSettings,
   sameModelName,
 } from "../domain/session-pair.js";
-import { harnessesOf, sessionModelChoices } from "./harness-config-service.js";
+import {
+  harnessesOf,
+  sessionModelSupported,
+} from "./harness-config-service.js";
 
 export interface SessionChoices {
   harness?: string;
@@ -40,6 +42,7 @@ export type SessionChoicesValidator = (
   agentId: string,
   choices: SessionChoices,
   fire?: FiredPair,
+  opts?: { firing?: boolean },
 ) => Promise<string | undefined>;
 
 /**
@@ -69,31 +72,6 @@ export function createSessionChoicesValidator(deps: {
     | undefined
   >;
 }): SessionChoicesValidator {
-  /**
-   * UNIT_BOUNDARY_DESCRIPTION: Old runtime path: remove when agents.runtimeFleet.outdated is empty on prod.
-   * A schedule names no harness or settings, and its model must be one of
-   * the listed choices.
-   */
-  const legacyChoices = async (
-    agentId: string,
-    capabilities: unknown,
-    choices: SessionChoices,
-  ): Promise<string | undefined> => {
-    if (choices.harness !== undefined || choices.settings !== undefined)
-      return "this agent's runtime takes no harness or settings for a schedule; update its image first";
-    if (choices.model === undefined) return undefined;
-    const listed = harnessesOf(capabilities)
-      ? []
-      : sessionModelChoices(
-          capabilities,
-          (await deps.snapshotRepo.read(agentId))?.availableModels ?? null,
-        );
-    if (listed === null)
-      return "this agent's harness cannot run a session on a chosen model; leave the model unset";
-    if (listed.length > 0 && legacyModelName(choices.model, listed) === null)
-      return `unknown model "${choices.model}"; choose one of: ${listed.join(", ")}`;
-    return undefined;
-  };
   /**
    * UNIT_BOUNDARY_DESCRIPTION: one harness process reaches either the Model
    * Router or a provider it runs natively (Bedrock), so a model-valued
@@ -179,10 +157,27 @@ export function createSessionChoicesValidator(deps: {
       : undefined;
   };
 
-  return async (agentId, choices, fired) => {
+  return async (agentId, choices, fired, opts) => {
     const capabilities = await deps.getCapabilities(agentId);
-    if (!routesByModelName(capabilities))
-      return legacyChoices(agentId, capabilities, choices);
+    if (!routesByModelName(capabilities)) {
+      if (opts?.firing) {
+        if (choices.model === undefined) return undefined;
+        if (qualifiedPairModel(choices.model) !== null)
+          return "update this agent's image to change models";
+        if (!sessionModelSupported(capabilities))
+          return "this agent's harness cannot run a session on a chosen model; leave the model unset";
+        return undefined;
+      }
+      if (
+        choices.harness !== undefined ||
+        choices.model !== undefined ||
+        choices.settings !== undefined
+      )
+        return capabilities != null
+          ? "update this agent's image to change models"
+          : "start this agent once before choosing a model";
+      return undefined;
+    }
     const carried = harnessesOf(capabilities) ?? [];
     const harness =
       choices.harness ??

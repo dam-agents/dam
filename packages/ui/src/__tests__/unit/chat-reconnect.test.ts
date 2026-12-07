@@ -59,10 +59,7 @@ for (const [path, names] of [
     "../../modules/agents/components/workspace-failure-notice.js",
     ["WorkspaceFailureNotice"],
   ],
-  [
-    "../../modules/agents/components/runtime-outdated-notice.js",
-    ["RuntimeOutdatedNotice"],
-  ],
+
   [
     "../../modules/agents/components/gateway-failure-badge.js",
     ["GatewayFailureBadge"],
@@ -349,7 +346,6 @@ vi.doMock("../../modules/agents/api/queries.js", async (importOriginal) => ({
   }),
   useAgents: () => ({ data: { list: [], shared: [] } }),
   useAgentRunState: () => fake.state,
-  useAgentLacksLiveUpdates: () => false,
   useAgentDisplayName: () => "Code Guardian",
 }));
 mockModule("../../modules/agents/api/skills.js", {
@@ -358,6 +354,14 @@ mockModule("../../modules/agents/api/skills.js", {
 mockModule("../../modules/agents/api/harness-config.js", {
   useHarnessConfigCurrent: () => ({ data: undefined }),
   useHarnessConfigStatus: () => ({ data: undefined, isPending: false }),
+  useResolvedHarnessConfig: () => ({
+    values: null,
+    origin: "none",
+    capturedAt: null,
+    hasRun: false,
+    modelsPaired: false,
+    pending: false,
+  }),
 });
 vi.doMock("../../modules/sessions/api/queries.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),

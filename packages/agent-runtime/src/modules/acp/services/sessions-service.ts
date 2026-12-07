@@ -91,7 +91,6 @@ async function readHarnessListing(
 
 export interface RuntimeSessionsService extends SessionsService {
   adoptHarnessTitle(sessionId: string): Promise<void>;
-  adoptHarnessTitles(): Promise<void>;
 }
 
 async function readHarnessPages(
@@ -315,77 +314,6 @@ export function createSessionsService(deps: {
       } finally {
         caller?.close();
         adopting.delete(sessionId);
-      }
-    },
-
-    /**
-     * UNIT_BOUNDARY_DESCRIPTION: a Session made by a runtime before the Model
-     * Router keeps no title on the platform, and an older runtime wrote
-     * neither `title` nor `customTitle`, so the list shows it untitled after
-     * the upgrade. At boot the runtime asks each harness once for its own
-     * listing and keeps the title it gives, skipping Sessions that already
-     * have one. The ceiling: the scan runs at every boot while any untitled
-     * entry remains — one the harness no longer lists never clears — and it
-     * starts that harness once per boot.
-     */
-    async adoptHarnessTitles() {
-      const untitled = new Map<string, Set<string>>();
-      for (const [sessionId, entry] of Object.entries(
-        deps.sessionMetadata.all(),
-      )) {
-        if (
-          entry.meta.title ||
-          entry.meta.customTitle ||
-          deps.sessionMetadata.isTombstoned(sessionId)
-        )
-          continue;
-        const harness = entry.meta.harness ?? deps.defaultHarness;
-        if (harness === undefined) continue;
-        const ids = untitled.get(harness) ?? new Set<string>();
-        ids.add(sessionId);
-        untitled.set(harness, ids);
-      }
-      if (untitled.size === 0) return;
-      let caller: InProcessCaller | undefined;
-      try {
-        caller = deps.openCaller();
-        await caller.request("initialize", {
-          protocolVersion: 1,
-          clientCapabilities: { fs: {} },
-          clientInfo: { name: "platform-sessions", version: "1.0.0" },
-        });
-        let kept = false;
-        for (const [harness, ids] of untitled) {
-          try {
-            await readHarnessPages(caller, harness, (sessions) => {
-              for (const { sessionId, title } of sessions) {
-                if (!ids.delete(sessionId)) continue;
-                const fresh = deps.sessionMetadata.get(sessionId);
-                if (!fresh || fresh.meta.title || fresh.meta.customTitle)
-                  continue;
-                const line = firstLine(title);
-                if (!line) continue;
-                deps.sessionMetadata.set(sessionId, {
-                  ...fresh.meta,
-                  title: line,
-                });
-                kept = true;
-              }
-              return ids.size > 0;
-            });
-          } catch (error) {
-            deps.log(
-              `session titles: the ${harness} listing could not be read: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
-        if (kept) deps.changes.announce();
-      } catch (error) {
-        deps.log(
-          `session titles: the harness listings could not be read: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      } finally {
-        caller?.close();
       }
     },
 
