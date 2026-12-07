@@ -22,8 +22,8 @@ import {
 } from "../../lib/backend.js";
 import {
   AGENT_NS,
+  kubeconfig,
   kubectl,
-  kubectlLarge,
   kubectlOrEmpty,
   podField,
   RELEASE,
@@ -225,17 +225,27 @@ function rebootLines(image: string): Map<string, number> | undefined {
   const selector = `app.kubernetes.io/instance=${RELEASE},app.kubernetes.io/component=controller`;
   let out: string;
   try {
-    out = kubectlLarge(
-      "-n",
-      RELEASE_NS,
-      "logs",
-      "-l",
-      selector,
-      "-c",
-      "controller",
-      "--prefix=true",
-      "--tail=-1",
-    );
+    out = execFileSync(
+      "kubectl",
+      [
+        "--kubeconfig",
+        kubeconfig(),
+        "-n",
+        RELEASE_NS,
+        "logs",
+        "-l",
+        selector,
+        "-c",
+        "controller",
+        "--prefix=true",
+        "--tail=-1",
+      ],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    ).trim();
   } catch (cause) {
     console.log(`[e2e] the controller log read failed: ${String(cause)}`);
     return undefined;

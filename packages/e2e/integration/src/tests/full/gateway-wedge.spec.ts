@@ -5,19 +5,102 @@ import { createApiClient } from "../../lib/api-client.js";
 import { acceptTerms, getAccessToken } from "../../lib/auth.js";
 import {
   AGENT_NS,
-  agentConditionStatus,
-  deleteAgentRow,
   kubectl,
-  podEvents,
+  kubectlOrEmpty,
   podField,
   podIsReady,
-  scaleController,
-  statefulSetField,
+  RELEASE,
+  RELEASE_NS,
 } from "../../lib/cluster.js";
 import { harnessName } from "../../lib/fixtures.js";
 
 const agentName = "e2e-gateway-wedge";
 const deadSecret = "platform-conn-deleted";
+
+function statefulSetField(name: string, jsonpath: string): string {
+  return kubectlOrEmpty(
+    "-n",
+    AGENT_NS,
+    "get",
+    "sts",
+    name,
+    "-o",
+    `jsonpath={${jsonpath}}`,
+  );
+}
+
+function agentConditionStatus(agent: string, type: string): string {
+  return kubectl(
+    "-n",
+    RELEASE_NS,
+    "exec",
+    "platform-postgres-0",
+    "--",
+    "psql",
+    "-U",
+    "platform",
+    "-d",
+    "platform",
+    "-tAc",
+    `select status from control.agent_conditions where agent_id = '${agent}' and type = '${type}'`,
+  ).trim();
+}
+
+function podEvents(name: string): string {
+  return kubectlOrEmpty(
+    "-n",
+    AGENT_NS,
+    "get",
+    "events",
+    "--field-selector",
+    `involvedObject.name=${name}`,
+    "-o",
+    "custom-columns=REASON:.reason,MSG:.message",
+    "--no-headers",
+  );
+}
+
+function deleteAgentRow(name: string): void {
+  kubectlOrEmpty(
+    "-n",
+    RELEASE_NS,
+    "exec",
+    "platform-postgres-0",
+    "--",
+    "psql",
+    "-U",
+    "platform",
+    "-d",
+    "platform",
+    "-c",
+    `delete from control.agents where id = '${name}'`,
+  );
+}
+
+function scaleController(replicas: 0 | 1): void {
+  const selector = `app.kubernetes.io/instance=${RELEASE},app.kubernetes.io/component=controller`;
+  kubectl(
+    "-n",
+    RELEASE_NS,
+    "scale",
+    "deploy",
+    "-l",
+    selector,
+    `--replicas=${replicas}`,
+  );
+  if (replicas === 0) {
+    kubectlOrEmpty(
+      "-n",
+      RELEASE_NS,
+      "wait",
+      "--for=delete",
+      "pod",
+      "-l",
+      selector,
+      "--timeout=60s",
+    );
+  }
+}
 
 test("a gateway wedged on a deleted credential Secret heals itself (#2817)", async () => {
   test.setTimeout(900_000);

@@ -60,7 +60,7 @@ And in the pull request's body:
 - **Any start a public interface can make.** A Given is a state, set up the fastest way through the web UI, the API or the CLI, never a seeded table or an edited config map.
 - **An outcome a user or a client can see.** Text or state in the web UI, an answer of the API or the CLI, a message in Slack, an issue or a pull request on GitHub.
   Pods, database rows, logs and environment variables are no outcome; the pull request's own tests check them.
-- **The surface, when it matters.** Every Example runs through the API; mark one `@ui` or `@cli` when the behaviour lives on that surface too.
+- **The surface, when it matters.** Every Example runs through the API; mark one `@ui` when the behaviour lives on that surface too.
 - **Measurable.** Give a time limit for anything that takes time ("within five minutes"); "works", "faster" and "as expected" give no verdict.
 - **No instructions to the tester.** Every line describes the product.
 

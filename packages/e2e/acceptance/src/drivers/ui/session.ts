@@ -1,6 +1,5 @@
 import { expect } from "@playwright/test";
-
-import { signInThroughTheBrowser, submitSignInForm } from "../../auth.js";
+import { signInViaUi, submitKeycloakLoginForm } from "e2e-shared";
 import { baseUrl } from "../../config.js";
 import type { SessionDriver } from "../driver.js";
 import type { Pages } from "./pages.js";
@@ -13,11 +12,9 @@ const termsButton = { name: /I accept the Terms of Use/ };
 export function uiSession(pages: Pages): SessionDriver {
   return {
     async signIn(person) {
-      await signInThroughTheBrowser(
-        await pages.fresh(person),
-        person.account,
-        person.acceptedTerms,
-      );
+      await signInViaUi(await pages.fresh(person), person.account, {
+        acceptTerms: person.acceptedTerms,
+      });
     },
     async expectAskedForTerms(person) {
       const page = await pages.of(person);
@@ -42,7 +39,7 @@ export function uiSession(pages: Pages): SessionDriver {
       const page = await pages.fresh(person);
       await page.goto(`${baseUrl}${path}`);
       await expect(page.locator("#kc-form-login")).toBeVisible();
-      await submitSignInForm(page, person.account);
+      await submitKeycloakLoginForm(page, person.account);
     },
     async expectAt(person, path) {
       const page = await pages.of(person);

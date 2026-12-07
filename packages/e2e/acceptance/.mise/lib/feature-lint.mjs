@@ -6,8 +6,8 @@ import { AstBuilder, GherkinClassicTokenMatcher, Parser } from "@cucumber/gherki
 import { IdGenerator } from "@cucumber/messages";
 
 // UNIT_BOUNDARY_DESCRIPTION: @todo marks a Rule, or a whole capability, that has no examples yet. @skip, which playwright-bdd makes a skipped test, marks a scenario that cannot run where the suite runs.
-export const allowedTags = new Set(["@ui", "@cli", "@api", "@wip", "@skip", "@real-model", "@journey", "@todo"]);
-export const surfaceTags = new Set(["@ui", "@cli", "@api"]);
+export const allowedTags = new Set(["@ui", "@api", "@wip", "@skip", "@real-model", "@journey", "@todo"]);
+export const surfaceTags = new Set(["@ui", "@api"]);
 export const screenWords =
   /\b(click(s|ed|ing)?|tap(s|ped|ping)?|press(es|ed|ing)?|buttons?|fields?|textbox(es)?|dropdowns?|checkbox(es)?|hover(s|ed|ing)?|scroll(s|ed|ing)?|modals?|dialogs?|sidebars?|menus?|icons?)\b/i;
 
@@ -76,7 +76,7 @@ export function lintFeature(source, isJourney, names = new Map(), file = "featur
     else names.set(node.name, `${file}:${node.location.line}`);
     words(node, `${node.name} ${node.description ?? ""}`, `the ${what}'s name`);
     if (isJourney && !all.some((t) => surfaceTags.has(t)))
-      at(node, "a journey names its surfaces: @ui, @cli or @api");
+      at(node, "a journey names its surfaces: @ui or @api");
     const steps = kinds(node.steps);
     if (steps.length > profile.maxSteps)
       at(node, `${steps.length} steps; an ${what} has at most ${profile.maxSteps}`);
