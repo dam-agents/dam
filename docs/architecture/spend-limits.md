@@ -46,9 +46,9 @@ The meter also copies the session, the harness and the call id that the [Model R
 The stamp comes from the machine, so it serves display only; the gateway removes it before the provider, on every chain.
 The meter also removes the request's compression offer, because a compressed reply cannot be read as it passes.
 It notes the path without the query and without a Connection address prefix, the API dialect of the path, and whether the path is billable.
-Billable paths are the model calls: Anthropic Messages, OpenAI Chat Completions, legacy Completions, Responses and Embeddings, and the Bedrock invoke and converse calls, streamed or not.
-Model lists, token counting and account paths are free, and the gateway sends no record for them.
-Other paid paths, such as batch jobs and the later read of a background Responses result, are not metered, so a spend limit does not see their spend.
+The recognized paths are the model calls: Anthropic Messages, OpenAI Chat Completions, legacy Completions, Responses and Embeddings, and the Bedrock invoke and converse calls, streamed or not.
+Free are a `GET`, `HEAD`, `OPTIONS` or `DELETE`, which is how model lists and account reads arrive, a token count (a path ending `/count_tokens`, `/input_tokens` or `/count-tokens`) and a cancellation (a path ending `/cancel`); the gateway sends no record for them, and a limit never refuses them.
+Every other request on a metered chain is billable, with the dialect `unrecognized` where its path is not a recognized one, so a limit sees a new endpoint's spend and estimates a batch's, and a `POST` to an account path is metered and refused at a limit like a model call.
 
 **On the reply.** The meter reads the reply as it passes, chunk by chunk, and does not buffer or change it.
 It chooses the format by the reply's content type, because a streamed request can get a JSON reply: an event stream, a JSON body, or the Bedrock binary event stream with its encoded payloads.

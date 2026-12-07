@@ -93,6 +93,20 @@ func mountedKeysOf(t *testing.T, ss *appsv1.StatefulSet, secretName string) []st
 	return nil
 }
 
+// TEST_SCENARIO: the proxy holds every Agent's credentials, and its own configuration is rendered from hosts a user names. So it runs in a shape that cannot gain privilege: no capability, no privilege escalation, the runtime's own seccomp profile, and a read-only root.
+func TestBuildGatewayStatefulSet_TheProxyCannotGainPrivilege(t *testing.T) {
+	ss := BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	envoy := ss.Spec.Template.Spec.Containers[0]
+
+	require.NotNil(t, envoy.SecurityContext)
+	assert.Equal(t, []corev1.Capability{"ALL"}, envoy.SecurityContext.Capabilities.Drop)
+	assert.False(t, *envoy.SecurityContext.AllowPrivilegeEscalation)
+	assert.True(t, *envoy.SecurityContext.RunAsNonRoot)
+	assert.True(t, *envoy.SecurityContext.ReadOnlyRootFilesystem)
+	require.NotNil(t, envoy.SecurityContext.SeccompProfile)
+	assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, envoy.SecurityContext.SeccompProfile.Type)
+}
+
 func TestBuildGatewayStatefulSet_Hibernated(t *testing.T) {
 	ss := BuildGatewayStatefulSet("my-instance", testOwner, true, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	assert.Equal(t, int32(0), *ss.Spec.Replicas, "gateway scales with the agent")

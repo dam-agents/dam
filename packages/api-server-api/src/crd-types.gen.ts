@@ -98,11 +98,13 @@ export interface AgentSpecCR {
   imagePullPolicy?: string;
   /**
    * ImagePullSecretRef names a kubernetes.io/dockerconfigjson Secret the
-   * kubelet uses to pull the agent image from a private registry. Unlike
-   * SecretRef it is never projected into the agent container — only the
-   * kubelet consumes it at pod creation, so an ephemeral executor pod can pull
-   * with it without ever seeing it. When set it takes precedence over the
-   * install-wide default pull secret, which is retained as a fallback.
+   * controller reads to fetch the agent image from a private registry. The
+   * image cache does the fetch for the runner, so the credential never enters
+   * the machine. Unlike SecretRef it is never projected into the agent's
+   * environment. When set it takes precedence over the install-wide default
+   * pull secrets, which are retained as a fallback. It is used only for a
+   * Secret carrying this Agent's owner label, or with no owner label, which
+   * marks the install's own.
    */
   imagePullSecretRef?: string;
   /**
@@ -171,12 +173,12 @@ export interface AgentSpecCR {
     [k: string]: string;
   };
   /**
-   * RequireConnectionAddress makes the agent's gateway inject a Connection's
-   * credential only into a request that names that Connection, by its token
-   * placeholder or its path prefix. Every other request goes upstream with
-   * the credential it already carries. For an agent that runs a nested
-   * platform, whose own gateways send credentials the outer gateway must
-   * not replace.
+   * RequireConnectionAddress tells the platform to offer the agent a browser
+   * panel, which only such an agent has. It does not change what the gateway
+   * injects: a Connection's credential is added only to a request that names
+   * that Connection, by its token placeholder or its path prefix, on every
+   * agent, so a request that names none goes upstream with the credential it
+   * already carries.
    */
   requireConnectionAddress?: boolean;
   /**

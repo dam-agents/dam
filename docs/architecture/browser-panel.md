@@ -121,8 +121,8 @@ sequenceDiagram
   S-->>UI: video, sound; pointer and keys back
 ```
 
-- **Offered only on agents that require named connections.** The user may open any web address — a loopback dev server, or an external page to sign in — so with ambient injection the user would be browsing as the agent's accounts.
-  With named connections only, unaddressed browser traffic carries no credential of the agent's.
+- **Offered only on agents that require named connections.** The user may open any web address — a loopback dev server, or an external page to sign in — so the panel is offered only where the agent's guest names its Connections.
+  Unaddressed browser traffic carries no credential of the agent's, on every agent.
   Both halves refuse any other agent: the stream relay checks the agent's definition at the api-server, and the runtime refuses the control procedures unless the controller told it the agent requires named connections (`PLATFORM_REQUIRE_CONNECTION_ADDRESS`, always set, after the agent's own secret, so the owner's environment cannot claim it).
 - **The control** is the runtime's `browser` tRPC procedures, on the same agent tRPC connection the UI uses for files and sessions: `browser.watch`, a subscription that keeps the browser up while a panel watches and reports its state, and the toolbar's mutations.
   One supervisor in agent-runtime serves every panel.

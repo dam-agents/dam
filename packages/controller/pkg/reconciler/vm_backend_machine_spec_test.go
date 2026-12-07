@@ -24,18 +24,23 @@ import (
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
-// TEST_SCENARIO: a private image on the vm backend is fetched by the runner, not by the kubelet, so the pull Secrets a pod would list have to reach the runner. They are the Agent's own imagePullSecretRef first and the install default after it, one document each, so the runner can fall back from a stale Agent credential to the default for the same registry as the kubelet would. They travel on the machine spec and nowhere else: not in the guest's environment.
+// TEST_SCENARIO: a private image on the vm backend is fetched by the runner, not by the kubelet, so the pull Secrets a pod would list have to reach the runner. They are the Agent's own imagePullSecretRef first and the install default after it, one document each, so the runner can fall back from a stale Agent credential to the default for the same registry as the kubelet would. They travel on the machine spec and nowhere else: not in the guest's environment. The Agent's own Secret is the one the api-server writes for its private-registry credential, so it carries the owner label.
 func TestAVMAgentsPullSecretsReachTheRunnerInPodOrder(t *testing.T) {
 	agent := vmAgentCR()
 	agent.Spec.ImagePullSecretRef = "my-agent-pull"
 	r, node, _ := setupVMReconciler(t, agent)
 	r.config.AgentBase.ImagePullSecrets = []string{"install-pull"}
-	for name, body := range map[string]string{
-		"my-agent-pull": `{"auths":{"quay.io":{"auth":"YWdlbnQ="}}}`,
-		"install-pull":  `{"auths":{"quay.io":{"auth":"ZGVmYXVsdA=="}}}`,
+	for _, pull := range []struct {
+		name   string
+		labels map[string]string
+		auth   string
+	}{
+		{"my-agent-pull", map[string]string{envoyOwnerLabel: testOwner}, "YWdlbnQ="},
+		{"install-pull", nil, "ZGVmYXVsdA=="},
 	} {
+		body := `{"auths":{"registry.example.com":{"auth":"` + pull.auth + `"}}}`
 		_, err := r.client.CoreV1().Secrets("test-agents").Create(context.Background(), &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-agents"},
+			ObjectMeta: metav1.ObjectMeta{Name: pull.name, Namespace: "test-agents", Labels: pull.labels},
 			Type:       corev1.SecretTypeDockerConfigJson,
 			Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(body)},
 		}, metav1.CreateOptions{})
@@ -50,6 +55,60 @@ func TestAVMAgentsPullSecretsReachTheRunnerInPodOrder(t *testing.T) {
 	assert.Contains(t, spec.PullAuths[1], "ZGVmYXVsdA==", "and the default for the same registry is kept to fall back to")
 	for k, v := range spec.Env {
 		assert.NotContains(t, v, "YWdlbnQ=", "the credential is not in the guest's environment (%s)", k)
+	}
+}
+
+// TEST_SCENARIO: every owner's Agents, their runners and their credentials share one namespace, so an imagePullSecretRef can name a Secret another owner holds. A Secret with no owner label is the install's own — the chart renders one per harness template — and one carrying the Agent's owner label is what the api-server writes for a private-registry credential; both are used first. A Secret carrying another owner's label is not: the machine fetches with the install's default instead, and a stop still reaches the runner.
+func TestAVMAgentUsesOnlyItsOwnersPullSecret(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		labels  map[string]string
+		refused bool
+	}{
+		{"install declared, no owner label", nil, false},
+		{"the Agent's owner label", map[string]string{envoyOwnerLabel: testOwner}, false},
+		{"another owner's label", map[string]string{envoyOwnerLabel: "owner-2"}, true},
+		{"an empty owner label", map[string]string{envoyOwnerLabel: ""}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := vmAgentCR()
+			agent.Spec.ImagePullSecretRef = "agent-pull"
+			r, node, _ := setupVMReconciler(t, agent)
+			r.config.AgentBase.ImagePullSecrets = []string{"install-pull"}
+			for _, pull := range []struct {
+				name   string
+				labels map[string]string
+				auth   string
+			}{
+				{"agent-pull", tc.labels, "YWdlbnQ="},
+				{"install-pull", nil, "ZGVmYXVsdA=="},
+			} {
+				body := `{"auths":{"registry.example.com":{"auth":"` + pull.auth + `"}}}`
+				_, err := r.client.CoreV1().Secrets("test-agents").Create(context.Background(), &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: pull.name, Namespace: "test-agents", Labels: pull.labels},
+					Type:       corev1.SecretTypeDockerConfigJson,
+					Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(body)},
+				}, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+
+			require.NoError(t, r.Reconcile(context.Background(), agent))
+
+			spec := node.spec("my-agent")
+			if !tc.refused {
+				require.Len(t, spec.PullAuths, 2)
+				assert.Contains(t, spec.PullAuths[0], "YWdlbnQ=", "the Agent's own Secret is tried first")
+				assert.Contains(t, spec.PullAuths[1], "ZGVmYXVsdA==")
+				return
+			}
+			require.Len(t, spec.PullAuths, 1, "only the install's default reaches the runner")
+			assert.Contains(t, spec.PullAuths[0], "ZGVmYXVsdA==")
+			assert.NotContains(t, spec.PullAuths[0], "YWdlbnQ=")
+
+			agent.Annotations[annStopRequested] = time.Now().UTC().Format(time.RFC3339)
+			require.NoError(t, r.Reconcile(context.Background(), agent))
+			assert.False(t, node.spec("my-agent").Running, "a Secret left out does not keep the machine from stopping")
+		})
 	}
 }
 
@@ -328,6 +387,57 @@ func TestTheUsageSecretHoldsACapabilityAndNeverTheToken(t *testing.T) {
 	for _, v := range usage.Data {
 		assert.NotContains(t, string(v), string(token.Data["token"]))
 	}
+}
+
+// TEST_SCENARIO: a usage Secret written before the runner's labels is still the runner's, by the label the api-server selects it by. A write that changes its data stamps the rest of the runner's labels with it, so the platform's capability never sits in a Secret a secretRef would accept.
+func TestTheUsageSecretTakesTheRunnersLabelsWithItsData(t *testing.T) {
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	ctx := context.Background()
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	name := r.runnerUsageName(testOwner)
+	_, err := secrets.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{
+			envoyOwnerLabel:    testOwner,
+			vmRunnerUsageLabel: "true",
+		}},
+		Data: map[string][]byte{"capability": []byte("stale")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+	labels[vmRunnerUsageLabel] = "true"
+	require.NoError(t, r.writeRunnerUsageSecret(ctx, name, r.config.Namespace, labels, map[string][]byte{
+		"url":        []byte("https://runner:31000"),
+		"ca.crt":     []byte("ca"),
+		"capability": []byte("cap"),
+	}, nil))
+
+	again, err := secrets.Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, vmRunnerComponent, again.Labels["app.kubernetes.io/component"])
+	assert.Equal(t, "cap", string(again.Data["capability"]))
+}
+
+// TEST_SCENARIO: a Secret that a person created under the usage Secret's name is theirs: the controller neither takes its data nor stamps it with the runner's labels, and it reports the name it could not take.
+func TestAUsageNameAnotherSecretHoldsIsLeftAlone(t *testing.T) {
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	ctx := context.Background()
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	name := r.runnerUsageName(testOwner)
+	_, err := secrets.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{envoyOwnerLabel: testOwner}},
+		Data:       map[string][]byte{"mine": []byte("keep")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+	labels[vmRunnerUsageLabel] = "true"
+	require.Error(t, r.writeRunnerUsageSecret(ctx, name, r.config.Namespace, labels, map[string][]byte{"capability": []byte("cap")}, nil))
+
+	again, err := secrets.Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "keep", string(again.Data["mine"]))
+	assert.Empty(t, again.Labels["app.kubernetes.io/component"])
 }
 
 // TEST_SCENARIO: the default template's mounts — HOME persisted, /tmp not — are what every shipped template and starter kit declares, and they are exactly what a machine already does: HOME on the disk, everything else discarded with the root at the next stop. So the common case reconciles with nothing to decide.
