@@ -4,7 +4,11 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 // UNIT_BOUNDARY_DESCRIPTION: how this runner writes a file another process will be judged by — a machine's spec, its published port, the CA a guest must trust, the entrypoint it execs. Three things `fs::write` does not do. The file is replaced whole: the body goes to a new file beside it, which is renamed over the old one, so a runner killed mid-write leaves the old file or the new one and never a truncated one — a spec cut short reads back as no spec, and the next start would boot the machine from an image and size it never had. It reports a write that failed late, which `fs::write` never does: it drops the handle, and a dropped handle discards whatever the close would have said. `sync_all` is what reports it here rather than the close, because Rust's close returns nothing to check, and the directory is synced after the rename, so the new name is on the disk too. And it states the mode rather than taking the process umask, so the file lands the same way whatever umask the runner was started with.
-pub fn write(path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
+pub fn write_with(
+    path: &Path,
+    mode: u32,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
@@ -12,13 +16,13 @@ pub fn write(path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name"))?;
-    let staged = unique_sibling(dir, &name.to_string_lossy(), mode)?;
+    let (staged, mut file) = unique_sibling(dir, &name.to_string_lossy(), mode)?;
     let written = (|| {
-        let mut file = fs::OpenOptions::new().write(true).open(&staged)?;
-        file.write_all(body)?;
+        write(&mut file)?;
         // UNIT_BOUNDARY_DESCRIPTION: the mode given to the open is masked by the umask, so it is set on the open file as well as asked for.
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.sync_all()?;
+        drop(file);
         fs::rename(&staged, path)
     })();
     if written.is_err() {
@@ -28,8 +32,12 @@ pub fn write(path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 
+pub fn write(path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
+    write_with(path, mode, |file| file.write_all(body))
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a new, empty file beside `name` that nothing else has, dot-prefixed so nothing that lists the directory takes it for the file it will replace.
-fn unique_sibling(dir: &Path, name: &str, mode: u32) -> io::Result<PathBuf> {
+fn unique_sibling(dir: &Path, name: &str, mode: u32) -> io::Result<(PathBuf, fs::File)> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     for _ in 0..100 {
@@ -44,7 +52,7 @@ fn unique_sibling(dir: &Path, name: &str, mode: u32) -> io::Result<PathBuf> {
             .mode(mode)
             .open(&path)
         {
-            Ok(_) => return Ok(path),
+            Ok(file) => return Ok((path, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }

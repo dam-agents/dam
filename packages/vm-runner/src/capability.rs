@@ -40,7 +40,7 @@ pub fn looks_like(bearer: &str) -> bool {
 #[cfg(test)]
 pub fn mint(key: &[u8; 32], machine: &str, nonce: &str, expires: u64) -> String {
     let mac = hmac_sha256(key, message(machine, nonce, expires).as_bytes());
-    format!("{PREFIX}.{nonce}.{expires}.{}", hex(&mac))
+    format!("{PREFIX}.{nonce}.{expires}.{}", hex::encode(mac))
 }
 
 pub fn verify(key: &[u8; 32], bearer: &str, machine: &str, now: u64) -> Result<Verified, Refusal> {
@@ -54,6 +54,10 @@ pub fn verify(key: &[u8; 32], bearer: &str, machine: &str, now: u64) -> Result<V
     ) else {
         return Err(Refusal::Invalid);
     };
+    let is_lower_hex = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
     let well_formed = nonce.len() == NONCE_HEX
         && is_lower_hex(nonce)
         && mac.len() == MAC_HEX
@@ -63,7 +67,7 @@ pub fn verify(key: &[u8; 32], bearer: &str, machine: &str, now: u64) -> Result<V
     let Some(expires) = well_formed.then(|| expires.parse::<u64>().ok()).flatten() else {
         return Err(Refusal::Invalid);
     };
-    let want = hex(&hmac_sha256(
+    let want = hex::encode(hmac_sha256(
         key,
         message(machine, nonce, expires).as_bytes(),
     ));
@@ -87,7 +91,7 @@ const USAGE_SCOPE: &[u8] = b"usage";
 
 pub fn mint_usage(token: &[u8]) -> String {
     let mac = hmac_sha256(&hmac_sha256(token, USAGE_KEY_LABEL), USAGE_SCOPE);
-    format!("{USAGE_PREFIX}.{}", hex(&mac))
+    format!("{USAGE_PREFIX}.{}", hex::encode(mac))
 }
 
 pub fn verify_usage(token: &[u8], bearer: &str) -> bool {
@@ -97,20 +101,11 @@ pub fn verify_usage(token: &[u8], bearer: &str) -> bool {
 
 // UNIT_BOUNDARY_DESCRIPTION: the first 16 hex characters of the capability's SHA-256. The controller logs the same one when it mints, so the upload a runner accepted can be tied to the Job it was minted for without either log holding the capability.
 pub fn fingerprint(bearer: &str) -> String {
-    hex(&Sha256::digest(bearer.as_bytes()))[..16].to_string()
+    hex::encode(Sha256::digest(bearer.as_bytes()))[..16].to_string()
 }
 
 fn message(machine: &str, nonce: &str, expires: u64) -> String {
     format!("{machine}|{SCOPE}|{nonce}|{expires}")
-}
-
-fn is_lower_hex(s: &str) -> bool {
-    s.bytes()
-        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: HMAC-SHA256 as RFC 2104 defines it, over the sha2 crate the runner already links, rather than a new dependency for twenty lines. Pinned to RFC 4231's test vectors below.
@@ -141,7 +136,7 @@ pub(crate) fn fresh_nonce() -> String {
     std::fs::File::open("/dev/urandom")
         .and_then(|mut random| random.read_exact(&mut bytes))
         .unwrap();
-    hex(&bytes)
+    hex::encode(bytes)
 }
 
 #[cfg(test)]
@@ -152,11 +147,11 @@ mod tests {
     #[test]
     fn the_mac_is_hmac_sha256() {
         assert_eq!(
-            hex(&hmac_sha256(&[0x0b; 20], b"Hi There")),
+            hex::encode(hmac_sha256(&[0x0b; 20], b"Hi There")),
             "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
         );
         assert_eq!(
-            hex(&hmac_sha256(
+            hex::encode(hmac_sha256(
                 &[0xaa; 131],
                 b"Test Using Larger Than Block-Size Key - Hash Key First"
             )),
