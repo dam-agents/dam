@@ -161,6 +161,21 @@ describe("agent service status client", () => {
     expect(targetHit).toBe(false);
   });
 
+  // TEST_SCENARIO: a runtime answers 200 with an invalid UTF-8 byte inside another string alongside "idle":true. Fatal UTF-8 decoding rejects it so the updater treats the agent as not idle.
+  it("rejects invalid UTF-8 bytes even alongside idle:true", async () => {
+    const body = Buffer.concat([
+      Buffer.from('{"idle":true,"note":"'),
+      Buffer.from([0xff]),
+      Buffer.from('"}'),
+    ]);
+    await serve((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(body);
+    });
+
+    await expect(agentServiceIsIdle("agent-1", "agents")).rejects.toThrow();
+  });
+
   // TEST_SCENARIO: a runtime sends malformed JSON with a 200 status. The client rejects so the updater treats the agent as not idle.
   it("rejects malformed JSON", async () => {
     await serve((_req, res) => {

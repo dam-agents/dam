@@ -59,7 +59,8 @@ One that unpacks past a cap the room left cut down is a lack of room on the node
 Held trees can keep the cache over its budget, but never past its **ceiling**, half again the budget.
 A fetch is admitted only when the trees it holds, the fetches under way and the new tree fit under it.
 It must also leave `imageCache.minFreePercent` of the node's filesystem free, counting the fetches under way.
-The share sits above the kubelet's free-space eviction threshold, because evicting pods frees nothing the cache wrote.
+Set `imageCache.minFreePercent` above the kubelet's free-space eviction threshold.
+Evicting pods frees nothing the cache wrote.
 A tree still being deleted is not free space yet.
 A fetch that needs it waits for the delete, and admission counts only what the filesystem reports free.
 Both checks and the reservation happen at once, so two fetches never count the same room.
@@ -109,7 +110,7 @@ A reference that would turn into an entry's name is refused, since it would bypa
 - The service is the install's only pod that fetches.
   Its egress policy admits the public internet without the cluster's private ranges, the cluster DNS pods, and the in-cluster registry an install names in `imageCache.peers`.
   A mirror outside the cluster on an address the policy excludes needs its range in `imageCache.egressCidrs`.
-- The service drops every capability except restoring owners and modes, skips `/dev`, and refuses entries outside the tree.
+- The service retains only the capabilities needed to unpack the image, including writing into read-only directories, skips `/dev`, and refuses entries outside the tree.
 - A tree keeps its setuid binaries, because a guest boots it as root on its own kernel, but the node directory is closed to every host uid but root.
 - Nothing gates what a runner reads on the node.
   Any runner of the install, and any guest that escapes into one, reads every tree in the cache it mounts, other owners' private images included.

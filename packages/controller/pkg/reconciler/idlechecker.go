@@ -1,6 +1,7 @@
 package reconciler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -508,17 +510,15 @@ func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
 		// UNIT_BOUNDARY_DESCRIPTION: the answer began and then broke, so the guest was up when it was asked: a roll that reads a silence as idle reboots a working Agent on this, so a broken answer is a running one.
 		return false, true
 	}
-	if len(body) > idleStatusBodyLimit {
+	if len(body) > idleStatusBodyLimit || !utf8.Valid(body) {
 		return false, true
 	}
-	var status struct {
-		Idle bool `json:"idle"`
-	}
+	var status map[string]json.RawMessage
 	if err := json.Unmarshal(body, &status); err != nil {
 		// UNIT_BOUNDARY_DESCRIPTION: the guest answered 200 and ended its response, so it was up when asked: a roll that treats silence as idle must not reboot a working Agent on malformed JSON.
 		return false, true
 	}
-	return status.Idle, true
+	return bytes.Equal(bytes.TrimSpace(status["idle"]), []byte("true")), true
 }
 
 func (c *IdleChecker) hibernate(ctx context.Context, owner, name string) error {

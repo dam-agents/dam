@@ -117,6 +117,29 @@ func TestIdleProbe_TreatsPartialContentAsRunning(t *testing.T) {
 	assert.False(t, idle)
 }
 
+// TEST_SCENARIO: the guest answers 200 with invalid UTF-8 bytes inside another field alongside "idle":true. The probe rejects invalid UTF-8 as answered and running rather than idle.
+func TestIdleProbe_RejectsInvalidUTF8AsRunning(t *testing.T) {
+	body := append(append([]byte(`{"idle":true,"note":"`), 0xff), []byte(`"}`)...)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+
+	idle, answered := readIdleStatus(context.Background(), srv.URL+"/api/status")
+
+	assert.True(t, answered)
+	assert.False(t, idle)
+}
+
+// TEST_SCENARIO: the guest sends "idle":false alongside a different-cased "IDLE":true key. Only the exact lowercase "idle" key counts, so the probe reports running rather than idle.
+func TestIdleProbe_MatchesOnlyTheExactIdleKey(t *testing.T) {
+	idle, answered := idleProbeAnswering(t, http.StatusOK, `{"idle":false,"IDLE":true}`)
+
+	assert.True(t, answered)
+	assert.False(t, idle)
+}
+
 // TEST_SCENARIO: the guest answers 200 with complete HTTP framing but malformed JSON. Because the guest answered at all, a roll that treats silence as idle must read this as running rather than unanswered.
 func TestIdleProbe_TakesMalformedJSONAnswerAsRunning(t *testing.T) {
 	idle, answered := idleProbeAnswering(t, http.StatusOK, `{"idle":`)

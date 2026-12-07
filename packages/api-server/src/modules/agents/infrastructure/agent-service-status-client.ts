@@ -57,7 +57,9 @@ async function readBoundedText(res: UndiciResponse): Promise<string> {
     reader.releaseLock();
     if (!finished) await body.cancel().catch(() => {});
   }
-  return new TextDecoder("utf-8").decode(Buffer.concat(chunks, total));
+  return new TextDecoder("utf-8", { fatal: true }).decode(
+    Buffer.concat(chunks, total),
+  );
 }
 
 async function readStatus(
