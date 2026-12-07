@@ -716,16 +716,6 @@ virtualization:
     # `runner.releaseHostPath`'s per-install subdirectory, which the release
     # stager prunes.
     hostPath: ""
-    # The directory a previous release served, kept alive while the runners
-    # that release gave their mounts are still rolling out: the rollout waits
-    # out a busy owner's turn (`runner.rollout.idleWait`, a day by default), and
-    # until it reaches a runner, that runner dials the socket in the old
-    # directory. Setting this runs a second cache service over that directory,
-    # which preloads nothing; remove it once every runner has rolled. It has to
-    # be the whole host directory the previous release served, and to hold this
-    # install's new cache directory neither directly nor from above — so the
-    # new root is normally a sibling of it, not the same one.
-    legacyPath: ""
     budget: 20Gi
     # The share of the cache directory's filesystem, in percent, that a fetch
     # must leave free, counting the fetches under way. The kubelet evicts pods

@@ -433,9 +433,9 @@ node_kubelet_root_write() {
 }
 
 # node_dir_roots <values file>... -- <helm flag>...: the node directories an
-# install's values hand the VM runners (image cache, its legacy path, runner
-# releases), one per line: the values files merged in order, and a --set or
-# --set-string of one of those keys over them, as helm takes them.
+# install's values hand the VM runners (image cache, runner releases), one per
+# line: the values files merged in order, and a --set or --set-string of one of
+# those keys over them, as helm takes them.
 node_dir_roots() {
   local files=() flag key value
   local -A dirs=()
@@ -444,7 +444,6 @@ node_dir_roots() {
   while IFS='=' read -r key value; do dirs[$key]="$value"; done < <(
     yq eval-all '. as $l ireduce ({}; . * $l) | .virtualization as $v | [
         "imageCache.hostPath=" + ($v.imageCache.hostPath // ""),
-        "imageCache.legacyPath=" + ($v.imageCache.legacyPath // ""),
         "runner.releaseHostPath=" + ($v.runner.releaseHostPath // "")] | .[]' "${files[@]}")
   for flag in "$@"; do
     flag="${flag#--set=}"; flag="${flag#--set-string=}"
