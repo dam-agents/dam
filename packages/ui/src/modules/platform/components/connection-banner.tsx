@@ -3,7 +3,10 @@ import { useSyncExternalStore } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 
-import { getApiHealthSnapshot, subscribeApiHealth } from "../lib/api-health.js";
+import {
+  getApiHealthSnapshot,
+  subscribeApiHealth,
+} from "../../../lib/api-health.js";
 
 export function ConnectionBanner() {
   const status = useSyncExternalStore(subscribeApiHealth, getApiHealthSnapshot);

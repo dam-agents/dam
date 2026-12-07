@@ -1,13 +1,10 @@
 import { useState } from "react";
 
 import { useRootDriver } from "../../agents/hooks/use-root-driver.js";
-import { AgentSpendLimitCard } from "../../spend/components/agent-spend-limit-card.js";
-import { MeasuredUsage } from "../../spend/components/measured-usage.js";
-import { subAgentOwnCalls } from "../../spend/lib/copy.js";
-import {
-  DEFAULT_PERIOD,
-  type SpendPeriod,
-} from "../../spend/lib/spend-period.js";
+import { subAgentOwnCalls } from "../lib/copy.js";
+import { DEFAULT_PERIOD, type SpendPeriod } from "../lib/spend-period.js";
+import { AgentSpendLimitCard } from "./agent-spend-limit-card.js";
+import { MeasuredUsage } from "./measured-usage.js";
 
 export function SandboxUsageSection({ agentId }: { agentId: string }) {
   const root = useRootDriver(agentId);

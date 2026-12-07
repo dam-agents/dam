@@ -54,7 +54,7 @@ function dirtyChat() {
   const uninstall = installBrowserHistory();
   useStore.setState({ dialog: null });
   useStore.getState().setDock({ kind: "artifact", id: "art-1" });
-  useStore.getState().setOpenArtifactDirty(true);
+  useStore.getState().setDockDirty(true);
   return uninstall;
 }
 
@@ -100,7 +100,7 @@ describe("browser history with an unsaved edit outside a chat", () => {
     env.history.state = "in-app";
     const uninstall = installBrowserHistory();
     useStore.setState({ dialog: null });
-    useStore.getState().setOpenArtifactDirty(true);
+    useStore.getState().setDockDirty(true);
     env.history.pushState.mockClear();
     env.popTo("/artifacts");
     expect(useStore.getState().dialog?.open).toBe(true);
@@ -123,7 +123,7 @@ describe("browser history with an unsaved edit outside a chat", () => {
     const uninstall = installBrowserHistory();
     useStore.setState({ dialog: null });
     useStore.getState().setDock({ kind: "artifact", id: "art-1" });
-    useStore.getState().setOpenArtifactDirty(true);
+    useStore.getState().setDockDirty(true);
     env.popTo("/artifacts");
     expect(useStore.getState().dialog).toBeNull();
     expect(useStore.getState().view).toBe("artifacts");

@@ -1,6 +1,12 @@
 import type { DragEvent as ReactDragEvent } from "react";
 import { useMemo } from "react";
 
+import {
+  dragSourceHandlers,
+  dropTargetHandlers,
+  readDragPayload,
+} from "@/hooks/use-row-drag";
+
 export const MOVE_MIME = "application/x-platform-move";
 
 export interface DragSource {
@@ -16,74 +22,43 @@ interface RowDragCallbacks {
   onMove: (targetDir: string, source: DragSource) => void;
 }
 
-function hasFiles(e: ReactDragEvent): boolean {
-  return !!e.dataTransfer?.types?.includes("Files");
-}
-
-function hasMove(e: ReactDragEvent): boolean {
-  return !!e.dataTransfer?.types?.includes(MOVE_MIME);
-}
+const isDragSource = (v: unknown): v is DragSource =>
+  !!v &&
+  typeof v === "object" &&
+  typeof (v as DragSource).path === "string" &&
+  ((v as DragSource).type === "file" || (v as DragSource).type === "dir");
 
 export function readMoveSource(e: ReactDragEvent): DragSource | null {
-  const raw = e.dataTransfer?.getData(MOVE_MIME);
-  if (!raw) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      typeof (parsed as DragSource).path === "string" &&
-      ((parsed as DragSource).type === "file" ||
-        (parsed as DragSource).type === "dir")
-    )
-      return parsed as DragSource;
-  } catch {}
-  return null;
+  return readDragPayload(e, MOVE_MIME, isDragSource);
 }
 
 export function useFileRowDrag(
   targetDir: string,
   { path, type }: DragSource,
-  callbacks: RowDragCallbacks,
+  { onEnter, onLeave, onEnd, onDrop, onMove }: RowDragCallbacks,
 ) {
-  const { onEnter, onLeave, onEnd, onDrop, onMove } = callbacks;
   return useMemo(
     () => ({
-      draggable: true,
-      onDragStart: (e: ReactDragEvent) => {
-        e.dataTransfer.setData(MOVE_MIME, JSON.stringify({ path, type }));
-        e.dataTransfer.effectAllowed = "move";
-      },
-      onDragEnd: () => onEnd(),
-      onDragEnter: (e: ReactDragEvent) => {
-        if (!hasFiles(e) && !hasMove(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onEnter(targetDir);
-      },
-      onDragOver: (e: ReactDragEvent) => {
-        if (!hasFiles(e) && !hasMove(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = hasMove(e) ? "move" : "copy";
-      },
-      onDragLeave: (e: ReactDragEvent) => {
-        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-        onLeave(targetDir);
-      },
-      onDrop: (e: ReactDragEvent) => {
-        const moved = readMoveSource(e);
-        if (moved) {
+      ...dragSourceHandlers(MOVE_MIME, { path, type }, onEnd),
+      ...dropTargetHandlers({
+        mime: MOVE_MIME,
+        acceptFiles: true,
+        onEnter: () => onEnter(targetDir),
+        onLeave: () => onLeave(targetDir),
+        onDrop: (e) => {
+          const moved = readMoveSource(e);
+          if (moved) {
+            e.preventDefault();
+            e.stopPropagation();
+            onMove(targetDir, moved);
+            return;
+          }
+          if (!e.dataTransfer?.files?.length) return;
           e.preventDefault();
           e.stopPropagation();
-          onMove(targetDir, moved);
-          return;
-        }
-        if (!e.dataTransfer?.files?.length) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onDrop(targetDir, e.dataTransfer.files);
-      },
+          onDrop(targetDir, e.dataTransfer.files);
+        },
+      }),
     }),
     [targetDir, path, type, onEnter, onLeave, onEnd, onDrop, onMove],
   );

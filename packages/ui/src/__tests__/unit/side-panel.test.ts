@@ -100,29 +100,29 @@ describe("a docked item's draft", () => {
   it("TEST_SCENARIO: the panel holds one docked item, so the draft the previous one kept is dropped when another opens", () => {
     const store = panelStore();
     store.getState().setDock({ kind: "file", path: "/a.md" }, { edit: true });
-    expect(store.getState().openFileDirty).toBe(false);
-    expect(store.getState().openFileEdit).toBe(true);
+    expect(store.getState().dockDirty).toBe(false);
+    expect(store.getState().dockEdit).toBe(true);
 
     store.getState().setDock({ kind: "file", path: "/a.md" });
-    store.getState().setOpenFileDirty(true);
+    store.getState().setDockDirty(true);
     store.getState().setDock({ kind: "artifact", id: "art-1" });
-    expect(store.getState().openFileDirty).toBe(false);
-    expect(store.getState().openFileEdit).toBe(false);
+    expect(store.getState().dockDirty).toBe(false);
+    expect(store.getState().dockEdit).toBe(false);
 
-    store.getState().setOpenArtifactEdit(true);
-    store.getState().setOpenArtifactDirty(true);
+    store.getState().setDockEdit(true);
+    store.getState().setDockDirty(true);
     store.getState().setDock({ kind: "process-output", key: "proc-1" });
-    expect(store.getState().openArtifactDirty).toBe(false);
-    expect(store.getState().openArtifactEdit).toBe(false);
+    expect(store.getState().dockDirty).toBe(false);
+    expect(store.getState().dockEdit).toBe(false);
   });
 
   it("TEST_SCENARIO: reopening the artifact the panel already holds keeps its unsaved draft", () => {
     const store = panelStore();
     store.getState().setDock({ kind: "artifact", id: "art-1" });
-    store.getState().setOpenArtifactDirty(true);
+    store.getState().setDockDirty(true);
     store.getState().setDock({ kind: "artifact", id: "art-1" }, { edit: true });
-    expect(store.getState().openArtifactDirty).toBe(true);
-    expect(store.getState().openArtifactEdit).toBe(true);
+    expect(store.getState().dockDirty).toBe(true);
+    expect(store.getState().dockEdit).toBe(true);
   });
 });
 

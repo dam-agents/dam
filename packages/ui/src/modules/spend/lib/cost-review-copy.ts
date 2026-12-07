@@ -4,7 +4,7 @@ import {
   MICROS_PER_UNIT,
 } from "api-server-api";
 
-import { formatSpent } from "../../spend/lib/format.js";
+import { formatSpent } from "./format.js";
 
 export const DISMISSED_HINT = `The offer comes back in ${String(COST_REVIEW_LATER_DAYS)} days if the agent still qualifies. You can ask an agent for a cost review in its chat at any time.`;
 

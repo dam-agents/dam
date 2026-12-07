@@ -1,11 +1,10 @@
 import { useCallback } from "react";
 
-import { useDockDraftGuard } from "../../../hooks/use-dock-draft-guard.js";
 import { useStore } from "../../../store.js";
 
 export function useToggleChanges() {
   const setDock = useStore((s) => s.setDock);
-  const confirmDiscard = useDockDraftGuard();
+  const confirmDiscard = useStore((s) => s.confirmDockDiscard);
 
   return useCallback(
     async (agentId: string | null) => {

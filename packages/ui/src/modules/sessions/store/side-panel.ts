@@ -9,8 +9,12 @@ export interface SidePanelSlice {
   sidePanelTab: SidePanelTab | null;
   sidePanelMaximized: string | null;
   dock: Dock | null;
+  dockDirty: boolean;
+  dockEdit: boolean;
   setSidePanelTab: (tab: SidePanelTab | null) => void;
   setSidePanelMaximized: (view: string | null) => void;
+  setDockDirty: (dirty: boolean) => void;
+  setDockEdit: (edit: boolean) => void;
   setDock: (dock: Dock | null, opts?: { edit?: boolean }) => void;
 }
 
@@ -23,6 +27,8 @@ export const createSidePanelSlice: StateCreator<
   sidePanelTab: null,
   sidePanelMaximized: null,
   dock: null,
+  dockDirty: false,
+  dockEdit: false,
   setSidePanelTab: (tab) =>
     set(
       tab === null
@@ -30,6 +36,8 @@ export const createSidePanelSlice: StateCreator<
         : { sidePanelTab: tab },
     ),
   setSidePanelMaximized: (view) => set({ sidePanelMaximized: view }),
+  setDockDirty: (dockDirty) => set({ dockDirty }),
+  setDockEdit: (dockEdit) => set({ dockEdit }),
   /* UNIT_BOUNDARY_DESCRIPTION: what the docked slot shows is what the Agent's chat remembers for next time: an Agent's own panel, opened by the person or by a fresh browser link, or nothing once an item or an empty slot takes its place. Leaving a chat empties the slot without this setter, so it forgets nothing. */
   setDock: (dock, opts) => {
     const agentId =
@@ -39,21 +47,18 @@ export const createSidePanelSlice: StateCreator<
           ? get().selectedAgent
           : null;
     if (agentId) get().rememberAgentDock(agentId, rememberedDock(dock));
-    set((state) => ({
-      dock,
-      sidePanelTab: dock ? dockTab[dock.kind] : state.sidePanelTab,
-      sidePanelMaximized:
-        dockKey(dock) === dockKey(state.dock) ? state.sidePanelMaximized : null,
-      openFileDirty: false,
-      openFileEdit: dock?.kind === "file" ? (opts?.edit ?? false) : false,
-      openArtifactDirty:
-        dock?.kind === "artifact" &&
-        state.dock?.kind === "artifact" &&
-        dock.id === state.dock.id
-          ? state.openArtifactDirty
-          : false,
-      openArtifactEdit:
-        dock?.kind === "artifact" ? (opts?.edit ?? false) : false,
-    }));
+    set((state) => {
+      const sameDock = dockKey(dock) === dockKey(state.dock);
+      return {
+        dock,
+        sidePanelTab: dock ? dockTab[dock.kind] : state.sidePanelTab,
+        sidePanelMaximized: sameDock ? state.sidePanelMaximized : null,
+        dockDirty: sameDock && dock !== null ? state.dockDirty : false,
+        dockEdit:
+          dock?.kind === "file" || dock?.kind === "artifact"
+            ? (opts?.edit ?? false)
+            : false,
+      };
+    });
   },
 });

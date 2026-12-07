@@ -1,11 +1,16 @@
+import type { SpendBreakdown } from "api-server-api";
+
 import { cn } from "@/lib/utils";
 
 import { NEUTRAL_LIGHT_FILL } from "../../budgets/lib/pool-colors.js";
-import { formatAxisUsd, formatUsd } from "../lib/format.js";
+import { bucketTitle } from "../lib/copy.js";
+import { spendBuckets } from "../lib/day-buckets.js";
+import { formatAxisUsd, formatUsd, microsToUsd } from "../lib/format.js";
+import type { DayRange } from "../lib/utc-day.js";
 
 export const CHART_HEIGHT_CLASS = "h-[240px]";
 
-export interface ChartColumn {
+interface ChartColumn {
   day: string;
   costUsd: number;
   planUsd?: number;
@@ -63,7 +68,33 @@ function DayColumn({ column, top }: { column: ChartColumn; top: number }) {
   );
 }
 
-export function SpendByDayChart({ days }: { days: ChartColumn[] }) {
+interface Props {
+  range: DayRange;
+  byDay: SpendBreakdown["byDay"];
+  startDay: string;
+  today: string;
+  showPlanUse: boolean;
+}
+
+export function MeasuredDayChart({
+  range,
+  byDay,
+  startDay,
+  today,
+  showPlanUse,
+}: Props) {
+  const days: ChartColumn[] = spendBuckets({
+    range,
+    byDay,
+    startDay,
+    today,
+  }).map((bucket) => ({
+    day: bucket.key,
+    costUsd: microsToUsd(bucket.paidMicros),
+    planUsd: showPlanUse ? microsToUsd(bucket.planMicros) : 0,
+    title: bucketTitle(bucket, showPlanUse),
+    axisLabel: bucket.axisLabel,
+  }));
   const max = days.reduce(
     (m, d) => Math.max(m, d.costUsd + (d.planUsd ?? 0)),
     0,

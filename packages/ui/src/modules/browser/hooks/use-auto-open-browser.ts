@@ -1,6 +1,5 @@
 import { useCallback, useEffect } from "react";
 
-import { useDockDraftGuard } from "../../../hooks/use-dock-draft-guard.js";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { type BrowserLink, mayAutoOpen } from "../lib/browser-link.js";
@@ -25,7 +24,7 @@ export function useBrowserAvailable(): {
  */
 export function useOpenBrowser() {
   const setOpenBrowser = useStore((s) => s.setOpenBrowser);
-  const confirmDiscard = useDockDraftGuard();
+  const confirmDiscard = useStore((s) => s.confirmDockDiscard);
   return useCallback(
     async (agentId: string, url?: string) => {
       if (!(await confirmDiscard())) return;
@@ -43,7 +42,7 @@ export function useOpenBrowser() {
  */
 export function useAutoOpenBrowser(link: BrowserLink | null) {
   const setOpenBrowser = useStore((s) => s.setOpenBrowser);
-  const draftOpen = useStore((s) => s.openArtifactDirty || s.openFileDirty);
+  const draftOpen = useStore((s) => s.dockDirty);
   const { agentId, available } = useBrowserAvailable();
   const key = link ? `${link.url}@${link.at}` : null;
 
