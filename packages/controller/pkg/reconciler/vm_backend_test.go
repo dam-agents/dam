@@ -453,20 +453,6 @@ func runnerTLSSecret() *corev1.Secret {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the reason on the agent's PodReady condition, as an operator reads it.
-func podReadyReason(t *testing.T, r *AgentReconciler) string {
-	t.Helper()
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	reason := ""
-	for _, c := range conds {
-		if m, ok := c.(map[string]interface{}); ok && m["type"] == apiv1.ConditionAgentPodReady {
-			reason, _ = m["reason"].(string)
-		}
-	}
-	return reason
-}
 func readyRunnerDeployment() *appsv1.Deployment {
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{

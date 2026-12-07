@@ -73,10 +73,7 @@ func TestAStartWaitingForTheNodesMemoryIsRetriedAtOnceAndHibernatesNothing(t *te
 		r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 		for _, peer := range []string{"idle-peer", "other-peer"} {
 			peerVMAgent(t, r, peer, "4Gi", "20Gi", true)
-			_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, peer, "application/merge-patch+json",
-				[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}}}`),
-				metav1.PatchOptions{})
-			require.NoError(t, err)
+			patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 			r.noteMachineUse(peer, measured(700))
 		}
 		// TEST_SCENARIO: a refused start holds nothing, which is what the runner reports for the machine it did not start.
@@ -129,10 +126,7 @@ func TestAStartWaitingOnADeferredResizeFreesWhatTheNodeDidGrant(t *testing.T) {
 	r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 	for _, peer := range []string{"idle-peer", "other-peer"} {
 		peerVMAgent(t, r, peer, "4Gi", "20Gi", true)
-		_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, peer, "application/merge-patch+json",
-			[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}}}`),
-			metav1.PatchOptions{})
-		require.NoError(t, err)
+		patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 		r.noteMachineUse(peer, measured(700))
 	}
 	runnerPod(t, r, "9Gi", "16Gi")
@@ -185,10 +179,7 @@ func TestReclaimForAWaitingStartDoesNotCountTheOtherWaiter(t *testing.T) {
 	r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 	for _, peer := range []string{"idle-peer", "other-peer"} {
 		peerVMAgent(t, r, peer, "4Gi", "20Gi", true)
-		_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, peer, "application/merge-patch+json",
-			[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}}}`),
-			metav1.PatchOptions{})
-		require.NoError(t, err)
+		patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 	}
 	// TEST_SCENARIO: one idle machine is up and holding memory; the second waiter reached this same wait first and its machine is stopped, holding nothing while it waits.
 	r.noteMachineUse("idle-peer", measured(700))
@@ -288,8 +279,7 @@ func TestAStorageRefusalParksOnlyAStartThatHoldsNothing(t *testing.T) {
 				"a refused start holds no gateway, and a machine that is up keeps the one it proxies")
 			assert.Equal(t, tc.parked, slices.Contains(r.ParkedForRetry(), "my-agent"),
 				"only a start is retried at the parked tick")
-			live, err := loadAgent(t, r, "my-agent")
-			require.NoError(t, err)
+			live := getAgent(t, r, "my-agent")
 			cond := apimeta.FindStatusCondition(live.Status.Conditions, apiv1.ConditionAgentPodReady)
 			require.NotNil(t, cond)
 			assert.Equal(t, metav1.ConditionFalse, cond.Status)
@@ -318,10 +308,7 @@ func ownerWithTwoIdlePeers(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Ag
 		ss.Labels = map[string]string{LabelAgent: peer}
 		_, err = r.client.AppsV1().StatefulSets("test-agents").Update(ctx, ss, metav1.UpdateOptions{})
 		require.NoError(t, err)
-		_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, peer, "application/merge-patch+json",
-			[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}}}`),
-			metav1.PatchOptions{})
-		require.NoError(t, err)
+		patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 		node.set(peer, vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 		r.noteMachineUse(peer, measured(700))
 	}
@@ -383,8 +370,7 @@ func TestACacheOrPortShortageIsNotTheOwnersMemory(t *testing.T) {
 				assert.NotContains(t, r.ParkedForRetry(), "my-agent", "%s: a refusal that arrives behind an attempt is not parked", tc.reason)
 				assert.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName("my-agent")),
 					"%s: the agent keeps the gateway it has", tc.reason)
-				live, err := loadAgent(t, r, "my-agent")
-				require.NoError(t, err)
+				live := getAgent(t, r, "my-agent")
 				assert.Empty(t, live.Annotations[annMemoryWaitUntil], "no memory wait is started for it")
 				cond := apimeta.FindStatusCondition(live.Status.Conditions, apiv1.ConditionAgentPodReady)
 				require.NotNil(t, cond)
@@ -413,8 +399,7 @@ func TestAParkedStorageRefusalNeverStartsTheGateway(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	parked, err := loadAgent(t, r, "my-agent")
-	require.NoError(t, err)
+	parked := getAgent(t, r, "my-agent")
 	require.NoError(t, r.Reconcile(ctx, parked))
 
 	assert.NotContains(t, scaled, int32(1), "the gateway is never scaled up between two passes of a parked refusal")
@@ -427,7 +412,7 @@ func hibernateTheAgent(t *testing.T, agent *apiv1.Agent) {
 	if agent.Annotations == nil {
 		agent.Annotations = map[string]string{}
 	}
-	agent.Annotations[annLastActivity] = time.Now().UTC().Add(-90 * time.Minute).Format(time.RFC3339)
+	agent.Annotations[annLastActivity] = rfc3339Ago(90 * time.Minute)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the gateway StatefulSet at the given replica count, as the idle checker leaves it when it sleeps the pair.
@@ -473,10 +458,7 @@ func TestACacheRefusalNamesTheNodeDirectoryTheRunnerMounts(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	obj, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	got, err := FromCacheObject[apiv1.Agent](obj)
-	require.NoError(t, err)
+	got := getAgent(t, r, "my-agent")
 	cond := apimeta.FindStatusCondition(got.Status.Conditions, apiv1.ConditionAgentPodReady)
 	require.NotNil(t, cond)
 	assert.Equal(t, vmrunner.ReasonImageCacheUnreachable, cond.Reason)
@@ -497,10 +479,7 @@ func TestAFullHomeInsideAGuestIsPublishedAsAFullHomeVolume(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	obj, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	got, err := FromCacheObject[apiv1.Agent](obj)
-	require.NoError(t, err)
+	got := getAgent(t, r, "my-agent")
 	cond := apimeta.FindStatusCondition(got.Status.Conditions, apiv1.ConditionAgentPodReady)
 	require.NotNil(t, cond)
 	assert.Equal(t, apiv1.ReasonHomeVolumeFull, cond.Reason)
@@ -532,17 +511,11 @@ func TestTheKillIsDatedByTheKillAndNotByTheReconcile(t *testing.T) {
 	killTheRunnerForMemory(t, r, killed)
 
 	read := func() *metav1.Condition {
-		obj, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
-		require.NoError(t, err)
-		got, err := FromCacheObject[apiv1.Agent](obj)
-		require.NoError(t, err)
+		got := getAgent(t, r, agent.Name)
 		return apimeta.FindStatusCondition(got.Status.Conditions, apiv1.ConditionAgentPodReady)
 	}
 	publish := func() {
-		obj, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
-		require.NoError(t, err)
-		read, err := FromCacheObject[apiv1.Agent](obj)
-		require.NoError(t, err)
+		read := getAgent(t, r, agent.Name)
 		require.NoError(t, r.publishVMReadiness(ctx, read,
 			vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonOutOfCapacity, Message: "room for one of two machines"}, true))
 	}
@@ -605,9 +578,7 @@ func TestAWaitingStartDoesNotFreeRoomWhileTheReducedAskIsInFlight(t *testing.T) 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
 	for _, peer := range []string{"idle-peer", "peer-b"} {
-		untouched, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, peer, metav1.GetOptions{})
-		require.NoError(t, err)
-		assert.Empty(t, untouched.GetAnnotations()[annReclaimedAt],
+		assert.Empty(t, getAgent(t, r, peer).Annotations[annReclaimedAt],
 			"%s was hibernated for room the node is being asked for with the smaller request", peer)
 	}
 	assert.WithinDuration(t, time.Now(), steppedGraceStartedAt(t, r), time.Minute,
@@ -630,10 +601,7 @@ func TestASoleWaiterWaitsOutTheGraceLikeAnyOther(t *testing.T) {
 	clusterResizesPods(r, true)
 	r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 	peerVMAgent(t, r, "idle-peer", "4Gi", "20Gi", true)
-	_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, "idle-peer", "application/merge-patch+json",
-		[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}}}`),
-		metav1.PatchOptions{})
-	require.NoError(t, err)
+	patchAgentAnn(t, r, "idle-peer", map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 	r.noteMachineUse("idle-peer", measured(2304))
 	// TEST_SCENARIO: the agent being reconciled is the owner's only start waiting for the node, and the pod carries the whole demand the node has deferred at a grant of 2560 MiB.
 	runnerPod(t, r, "1Gi", "16Gi")
@@ -652,17 +620,13 @@ func TestASoleWaiterWaitsOutTheGraceLikeAnyOther(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	untouched, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "idle-peer", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Empty(t, untouched.GetAnnotations()[annReclaimedAt],
+	assert.Empty(t, getAgent(t, r, "idle-peer").Annotations[annReclaimedAt],
 		"the owner's only waiter is still a waiter, so the idle machine is not hibernated while the smaller ask is on its way")
 
 	// TEST_SCENARIO: the same ask has now been with the node for longer than a grace and it has still not granted it, so the idle machine is the only room left.
 	expireTheStepDownGrace(t, r, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	reclaimed, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "idle-peer", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.NotEmpty(t, reclaimed.GetAnnotations()[annReclaimedAt],
+	assert.NotEmpty(t, getAgent(t, r, "idle-peer").Annotations[annReclaimedAt],
 		"once this ask has had its grace, the grant is exhausted and the idle machine frees it")
 }
 
@@ -761,9 +725,7 @@ func TestACompletedStepDownClearsItsGraceThroughTheReconcile(t *testing.T) {
 	require.Equal(t, firstAsk, laterAsk, "the same request on the same pod, which the key alone cannot tell from the spent episode")
 	assert.True(t, r.reclaimWaitsForTheReducedAsk(testOwner),
 		"this ask is fresh, so the idle machine is left alone while the node evaluates it")
-	untouched, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "idle-peer", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Empty(t, untouched.GetAnnotations()[annReclaimedAt],
+	assert.Empty(t, getAgent(t, r, "idle-peer").Annotations[annReclaimedAt],
 		"the idle machine survives the first pass of the new ask")
 }
 
@@ -788,10 +750,7 @@ func TestAStoppedAgentsReconcileDoesNotRestartAnotherStartsGrace(t *testing.T) {
 	// TEST_SCENARIO: a third agent of the owner was admitted before and has been idle past its hibernation timeout, so it is stopped and holds nothing.
 	peerVMAgent(t, r, "sleeping", "4Gi", "20Gi", false)
 	r.vmAnswers.Store("sleeping", "")
-	_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, "sleeping", "application/merge-patch+json",
-		[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Hour).Format(time.RFC3339)+`"}}}`),
-		metav1.PatchOptions{})
-	require.NoError(t, err)
+	patchAgentAnn(t, r, "sleeping", map[string]any{annLastActivity: rfc3339Ago(10 * time.Hour)})
 
 	// TEST_SCENARIO: the waiting start's own reconcile records the real minimal ask.
 	require.NoError(t, r.Reconcile(ctx, agent))
@@ -800,11 +759,10 @@ func TestAStoppedAgentsReconcileDoesNotRestartAnotherStartsGrace(t *testing.T) {
 	startedAt := steppedGraceStartedAt(t, r)
 
 	// TEST_SCENARIO: the stopped agent reconciles, and the request the node is sent does not change.
-	sleeping, err := loadAgent(t, r, "sleeping")
-	require.NoError(t, err)
+	sleeping := getAgent(t, r, "sleeping")
 	leaf := leafSecret()
 	leaf.Name = EnvoyLeafSecretName("sleeping")
-	_, err = r.client.CoreV1().Secrets("test-agents").Create(ctx, leaf, metav1.CreateOptions{})
+	_, err := r.client.CoreV1().Secrets("test-agents").Create(ctx, leaf, metav1.CreateOptions{})
 	require.NoError(t, err)
 	before := runnerPodRequest(t, r)
 	require.NoError(t, r.Reconcile(ctx, sleeping))
@@ -818,16 +776,6 @@ func TestAStoppedAgentsReconcileDoesNotRestartAnotherStartsGrace(t *testing.T) {
 	r.steppedSince.Store(testOwner, steppedAskTimestamp{ask: waitingAsk, at: time.Now().Add(-2 * steppedGrantGrace)})
 	assert.False(t, r.reclaimWaitsForTheReducedAsk(testOwner),
 		"the real ask's grace is spent, so the reclaim is no longer held off")
-}
-
-// TEST_SCENARIO: one of the owner's agents as it is stored, which is what a reconcile is handed.
-func loadAgent(t *testing.T, r *AgentReconciler, name string) (*apiv1.Agent, error) {
-	t.Helper()
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), name, metav1.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return FromCacheObject[apiv1.Agent](u)
 }
 
 // TEST_SCENARIO: the ask the owner's grace is recorded against.
@@ -895,9 +843,7 @@ func TestTheReclaimRunsOnceTheReducedAskIsExhausted(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	reclaimed, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "idle-peer", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.NotEmpty(t, reclaimed.GetAnnotations()[annReclaimedAt],
+	assert.NotEmpty(t, getAgent(t, r, "idle-peer").Annotations[annReclaimedAt],
 		"the reduced ask is exhausted and an idle machine is the only room left")
 }
 
@@ -947,10 +893,7 @@ func deferredResizeOnNode(t *testing.T, stepped bool) (context.Context, *AgentRe
 	r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 	for _, peer := range []string{"idle-peer", "peer-b"} {
 		peerVMAgent(t, r, peer, "4Gi", "20Gi", true)
-		_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, peer, "application/merge-patch+json",
-			[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}}}`),
-			metav1.PatchOptions{})
-		require.NoError(t, err)
+		patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 	}
 	r.noteMachineUse("idle-peer", measured(2304))
 	r.vmAnswers.Store("peer-b", vmrunner.ReasonAwaitingAllocation)

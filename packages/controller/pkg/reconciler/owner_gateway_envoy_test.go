@@ -62,10 +62,8 @@ func TestRenderOwnerGateway_NamesNeverCollide(t *testing.T) {
 	for _, c := range resourcesOf(t, got.CDS) {
 		clusterNames[c["name"].(string)]++
 	}
-	var boot map[string]any
-	require.NoError(t, yaml.Unmarshal([]byte(got.Bootstrap), &boot))
-	for _, c := range boot["static_resources"].(map[string]any)["clusters"].([]any) {
-		clusterNames[c.(map[string]any)["name"].(string)]++
+	for _, c := range bootstrapClusters(t, mustParseBootstrap(t, got.Bootstrap)) {
+		clusterNames[c["name"].(string)]++
 	}
 	for _, m := range []map[string]int{listenerNames, clusterNames, statPrefixes} {
 		for name, n := range m {
