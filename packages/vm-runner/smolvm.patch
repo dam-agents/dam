@@ -54,7 +54,7 @@ index f8a8a68..2c7630c 100644
          argv.push(std::ptr::null());
  
 diff --git i/src/agent/manager.rs w/src/agent/manager.rs
-index bf5b27c..5ee5606 100644
+index bf5b27c..ae23a2a 100644
 --- i/src/agent/manager.rs
 +++ w/src/agent/manager.rs
 @@ -183,6 +183,9 @@ fn open_overlay_disk_for_manager(
@@ -82,7 +82,7 @@ index bf5b27c..5ee5606 100644
 +    );
 +}
 +
-+/// UNIT_BOUNDARY_DESCRIPTION: formats the overlay disk an attached embedder made, and never the storage disk, which an embedder formats when it creates the machine: a format here would rewrite the whole disk with smolvm's template whenever the marker lookup missed, over the home it holds. The launch's disks are prepared in this one place, so the storage disk is named here though it is not read, and a format that fails is a warning, since the boot that follows is what decides.
++/// UNIT_BOUNDARY_DESCRIPTION: formats the overlay disk an attached embedder made, and never the storage disk, which an embedder formats when it creates the machine. A missing format marker can erase a disk's home, by copying smolvm's template over the disk or by running mkfs.ext4 on it, so the launch's disks are prepared in this one place and the storage disk is named here though it is not read. A format that fails is a warning, since the boot that follows is what decides.
 +fn format_launch_disks(
 +    _storage_disk: &StorageDisk,
 +    overlay_disk: &OverlayDisk,
@@ -188,11 +188,11 @@ index bf5b27c..5ee5606 100644
      #[test]
      fn egress_flow_summary_round_trips_through_its_file_and_goes_stale() {
          use super::*;
-@@ -6839,6 +6873,63 @@ mod tests {
+@@ -6839,6 +6873,71 @@ mod tests {
          assert_eq!(manager.inner.lock().state, AgentState::Stopped);
      }
  
-+    // TEST_SCENARIO: a launch formats the overlay disk an attached embedder made and never the storage disk, which its embedder formatted when it created the machine: a storage disk whose marker a lookup missed keeps every byte it holds, with and without an overlay attached, and an overlay is formatted only when it is attached. These are the test's own templates, so a format here cannot pass unnoticed on a host with neither its own template nor mkfs.ext4.
++    // TEST_SCENARIO: a launch formats the overlay disk an attached embedder made and never the storage disk, which its embedder formatted when it created the machine: a storage disk whose marker a lookup missed keeps every byte it holds, with and without an overlay attached, an overlay is formatted only when it is attached, and an attached one is formatted even when the storage disk beside it is not there to be looked up. These are the test's own templates, so a format here cannot pass unnoticed on a host with neither its own template nor mkfs.ext4.
 +    #[test]
 +    fn a_launch_formats_only_the_overlay_disk_it_made() {
 +        use crate::storage::{DiskType, Overlay, Storage};
@@ -215,36 +215,44 @@ index bf5b27c..5ee5606 100644
 +                .unwrap();
 +            head
 +        };
-+        for attach_overlay in [false, true] {
-+            let dir = temp.path().join(format!("launch-{attach_overlay}"));
++        for (attach_overlay, storage_there) in [(false, true), (true, true), (true, false)] {
++            let dir = temp
++                .path()
++                .join(format!("launch-{attach_overlay}-{storage_there}"));
 +            std::fs::create_dir(&dir).unwrap();
 +            let storage_path = dir.join("storage.raw");
-+            let storage = StorageDisk::open_or_create_at(&storage_path, 1).unwrap();
-+            std::fs::OpenOptions::new()
-+                .write(true)
-+                .open(&storage_path)
-+                .unwrap()
-+                .write_all(home)
-+                .unwrap();
-+            assert!(
-+                !storage_path.with_extension("formatted").exists(),
-+                "the marker the format lookup reads is missing"
-+            );
++            let storage = if storage_there {
++                let storage = StorageDisk::open_or_create_at(&storage_path, 1).unwrap();
++                std::fs::OpenOptions::new()
++                    .write(true)
++                    .open(&storage_path)
++                    .unwrap()
++                    .write_all(home)
++                    .unwrap();
++                assert!(
++                    !storage_path.with_extension("formatted").exists(),
++                    "the marker the format lookup reads is missing"
++                );
++                storage
++            } else {
++                StorageDisk::absent_at(&storage_path)
++            };
 +            let overlay_path = dir.join("overlay.raw");
 +            let overlay = OverlayDisk::open_or_create_at(&overlay_path, 1).unwrap();
 +
 +            super::format_launch_disks(&storage, &overlay, attach_overlay);
 +
-+            assert_eq!(
-+                read(&storage_path, home.len()),
-+                &home[..],
-+                "a launch must leave a storage disk it did not format as it found it"
-+            );
-+            let overlay_head = read(&overlay_path, 16);
-+            let templated = overlay_head == *b"a disk template\0";
++            if storage_there {
++                assert_eq!(
++                    read(&storage_path, home.len()),
++                    &home[..],
++                    "a launch must leave a storage disk it did not format as it found it"
++                );
++            }
++            let templated = read(&overlay_path, 16) == *b"a disk template\0";
 +            assert_eq!(
 +                templated, attach_overlay,
-+                "an overlay is formatted when it is attached, and only then"
++                "an overlay is formatted when it is attached, and only then, whatever the storage disk beside it reads as"
 +            );
 +        }
 +    }

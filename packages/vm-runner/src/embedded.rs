@@ -1554,7 +1554,7 @@ mod tests {
         assert!(!vm_data_dir("m1").join("storage.qcow2").exists());
     }
 
-    // TEST_SCENARIO: smolvm formats a storage disk that lacks its format marker by copying its template over it, and a start of an earlier runner image runs that format on every start. This runner's create writes the marker, so a machine whose marker went missing is prepared here: the runner must put the marker back before an earlier image's format runs, so that format leaves the agent's home on the disk, and leaves a fresh machine's disk, which the create made btrfs, btrfs.
+    // TEST_SCENARIO: smolvm formats a storage disk that lacks its format marker, by copying its template over it or by running mkfs.ext4 on it, and either erases the home the disk holds; a start of an earlier runner image runs that format on every start. This runner's create writes the marker, so two machines whose markers went missing are prepared here, one whose disk holds a legacy ext4 filesystem — its btrfs superblock overwritten, so only the ext4 one names a filesystem — and one whose disk the create made btrfs: the runner must put the markers back before an earlier image's format runs, so that format leaves the agent's home on the ext4 disk, and leaves the btrfs disk btrfs.
     #[test]
     fn a_start_never_copies_the_template_over_a_disk_that_holds_a_filesystem() {
         use std::os::unix::fs::FileExt;
@@ -1602,6 +1602,12 @@ mod tests {
                 .unwrap();
         }
         ext4(&storage_disk_path("used"), b"HOMEDATA");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(storage_disk_path("used"))
+            .unwrap()
+            .write_all_at(&[0; 8], 0x10040)
+            .unwrap();
         let proc_root = home.path.join("proc");
         fs::create_dir_all(&proc_root).unwrap();
 
