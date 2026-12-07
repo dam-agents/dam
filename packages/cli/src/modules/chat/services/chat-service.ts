@@ -2,8 +2,15 @@ import type { SessionView } from "api-server-api";
 import { err, ok, type Result } from "../../../result.js";
 import type { CompatService, ConfigService } from "../../cli/index.js";
 import type { TokenProvider } from "../../auth/index.js";
-import type { AgentService } from "../../agent/index.js";
-import { createBootstrap, type BootstrapError } from "./bootstrap.js";
+import {
+  resolveAgent,
+  type AgentService,
+  type ResolveError,
+} from "../../agent/index.js";
+import {
+  checkActiveHost,
+  type PreflightError,
+} from "../../shared/preflight.js";
 import type { SessionsPort, TerminalStrategy } from "./sessions-service.js";
 import {
   connectTerminalBridge,
@@ -13,6 +20,41 @@ import {
 } from "../infrastructure/terminal-bridge.js";
 import { terminalPath } from "../domain/terminal-path.js";
 import { wsUrl } from "../../shared/ws-url.js";
+
+export type BootstrapError = PreflightError | ResolveError;
+
+export interface BootstrapContext {
+  host: string;
+  token: string;
+  agentId: string;
+}
+
+export interface BootstrapDeps {
+  compatService: CompatService;
+  configService: ConfigService;
+  tokenProvider: TokenProvider;
+  createAgentService: (host: string) => AgentService;
+}
+
+export async function bootstrapAgent(
+  deps: BootstrapDeps,
+  agentRef: string,
+  serverFlag?: string,
+): Promise<Result<BootstrapContext, BootstrapError>> {
+  const host = await checkActiveHost(deps, serverFlag);
+  if (!host.ok) return host;
+
+  const resolved = await resolveAgent(
+    deps.createAgentService(host.value),
+    agentRef,
+  );
+  if (!resolved.ok) return resolved;
+
+  const tok = await deps.tokenProvider.getValidAccessToken(host.value);
+  if (!tok.ok) return err({ kind: "auth-required", reason: tok.error.kind });
+
+  return ok({ host: host.value, token: tok.value, agentId: resolved.value.id });
+}
 
 export type ChatError =
   | BootstrapError
@@ -48,9 +90,8 @@ export function createChatService(deps: {
   confirmModeSwitch: () => Promise<boolean>;
   isTty: boolean;
 }): ChatService {
-  const bare = createBootstrap(deps);
   async function bootstrap(agentRef: string, serverFlag?: string) {
-    const ctx = await bare(agentRef, serverFlag);
+    const ctx = await bootstrapAgent(deps, agentRef, serverFlag);
     if (!ctx.ok) return ctx;
     return ok({
       ...ctx.value,

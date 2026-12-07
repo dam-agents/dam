@@ -1,3 +1,4 @@
+import { err, ok, type Result } from "../../result.js";
 import { createBackoff, type BackoffOptions } from "./backoff.js";
 import type {
   CompatService,
@@ -9,7 +10,15 @@ import type {
 import { upgradeAdvice } from "../cli/infrastructure/npm-installer.js";
 import { SERVER_ENV_VAR } from "../cli/index.js";
 import { EXIT_BELOW_FLOOR, EXIT_RUNTIME_FAILURE } from "./exit-codes.js";
+import { sleep } from "./poll.js";
+import type { ErrorDescription } from "./trpc/print.js";
 import type { TrpcClient } from "./trpc/trpc-client.js";
+
+export type PreflightError =
+  | MissingConfigError
+  | MalformedConfigError
+  | ProbeError
+  | { kind: "below-floor"; localCli: string; serverMinClient: string };
 
 export interface TrpcCommandDeps {
   compatService: CompatService;
@@ -20,6 +29,50 @@ export interface TrpcCommandDeps {
 export interface ProbeRetry {
   onWait: (reason: string, delayMs: number) => void;
   backoff?: BackoffOptions;
+}
+
+export async function checkActiveHost(
+  deps: { compatService: CompatService; configService: ConfigService },
+  server: string | undefined,
+  retry?: ProbeRetry,
+): Promise<Result<string, PreflightError>> {
+  const cfg = await deps.configService.getResolved({
+    flag: server ? { server } : undefined,
+  });
+  if (!cfg.ok) return err(cfg.error);
+  const host = cfg.value.server;
+
+  const backoff =
+    retry === undefined ? undefined : createBackoff(retry.backoff);
+  for (;;) {
+    const compat = await deps.compatService.check({ flag: { server: host } });
+    if (compat.ok) {
+      if (compat.value.kind === "below-floor") {
+        return err({
+          kind: "below-floor",
+          localCli: compat.value.localCli,
+          serverMinClient: compat.value.serverMinClient,
+        });
+      }
+      if (compat.value.kind === "behind-current") {
+        process.stderr.write(
+          `warning: CLI ${compat.value.localCli} is behind the server's recommended CLI ${compat.value.serverRecommendedClient}; ${upgradeAdvice(compat.value.serverRecommendedClient)}\n`,
+        );
+      }
+      return ok(host);
+    }
+    if (
+      retry !== undefined &&
+      backoff !== undefined &&
+      transient(compat.error)
+    ) {
+      const delay = backoff.next();
+      retry.onWait(compat.error.message, delay);
+      await sleep(delay);
+      continue;
+    }
+    return err(compat.error);
+  }
 }
 
 /**
@@ -37,41 +90,11 @@ export async function resolveActiveHost(
   server: string | undefined,
   retry?: ProbeRetry,
 ): Promise<string> {
-  const backoff =
-    retry === undefined ? undefined : createBackoff(retry.backoff);
-  for (;;) {
-    const compat = await deps.compatService.check({
-      flag: server ? { server } : undefined,
-    });
-    if (compat.ok) {
-      if (compat.value.kind === "below-floor") {
-        process.stderr.write(
-          `error: CLI ${compat.value.localCli} is below the server's minimum required version ${compat.value.serverMinClient}; upgrade and retry\n`,
-        );
-        process.exit(EXIT_BELOW_FLOOR);
-      }
-      if (compat.value.kind === "behind-current") {
-        process.stderr.write(
-          `warning: CLI ${compat.value.localCli} is behind the server's recommended CLI ${compat.value.serverRecommendedClient}; ${upgradeAdvice(compat.value.serverRecommendedClient)}\n`,
-        );
-      }
-      break;
-    }
-    if (
-      retry !== undefined &&
-      backoff !== undefined &&
-      transient(compat.error)
-    ) {
-      const delay = backoff.next();
-      retry.onWait(compat.error.message, delay);
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      continue;
-    }
-    printCompatError(compat.error);
-    process.exit(EXIT_RUNTIME_FAILURE);
-  }
-
-  return resolveHostFromConfig(deps, server);
+  const res = await checkActiveHost(deps, server, retry);
+  if (res.ok) return res.value;
+  const { stderr, exitCode } = describePreflightError(res.error);
+  process.stderr.write(stderr);
+  process.exit(exitCode);
 }
 
 function transient(
@@ -90,26 +113,34 @@ export async function resolveHostFromConfig(
     flag: server ? { server } : undefined,
   });
   if (!cfg.ok) {
-    printCompatError(cfg.error);
-    process.exit(EXIT_RUNTIME_FAILURE);
+    const { stderr, exitCode } = describePreflightError(cfg.error);
+    process.stderr.write(stderr);
+    process.exit(exitCode);
   }
   return cfg.value.server;
 }
 
-function printCompatError(
-  e: MissingConfigError | MalformedConfigError | ProbeError,
-): void {
+export function describePreflightError(e: PreflightError): ErrorDescription {
   switch (e.kind) {
     case "missing-config":
-      process.stderr.write(
-        `error: no server configured; run \`dam config set server <url>\` or set \`${SERVER_ENV_VAR}\`\n`,
-      );
-      return;
+      return {
+        stderr: `error: no server configured; run \`dam config set server <url>\` or set \`${SERVER_ENV_VAR}\`\n`,
+        exitCode: EXIT_RUNTIME_FAILURE,
+      };
     case "malformed-config":
-      process.stderr.write(`error: ${e.reason}\n`);
-      return;
+      return {
+        stderr: `error: ${e.reason}\n`,
+        exitCode: EXIT_RUNTIME_FAILURE,
+      };
     case "probe-error":
-      process.stderr.write(`error: cannot reach server: ${e.message}\n`);
-      return;
+      return {
+        stderr: `error: cannot reach server: ${e.message}\n`,
+        exitCode: EXIT_RUNTIME_FAILURE,
+      };
+    case "below-floor":
+      return {
+        stderr: `error: CLI ${e.localCli} is below the server's minimum required version ${e.serverMinClient}; upgrade and retry\n`,
+        exitCode: EXIT_BELOW_FLOOR,
+      };
   }
 }

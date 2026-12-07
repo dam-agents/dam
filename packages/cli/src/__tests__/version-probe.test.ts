@@ -127,6 +127,36 @@ describe("HttpVersionProbe", () => {
     }
   });
 
+  // TEST_SCENARIO: a server returning shell metacharacters or build-metadata injection in any version field fails the probe before the value can be printed or placed in upgrade advice.
+  it.each([
+    { serverVersion: "0.4.0-rc.1;id" },
+    { serverVersion: "1.0.0", minClientVersion: "0.4.0+$(id)" },
+    { serverVersion: "1.0.0", recommendedClientVersion: "0.4.0-rc.1;id" },
+    { serverVersion: "1.0.0", recommendedClientVersion: "0.4.0+$(id)" },
+  ])(
+    "rejects non-strict version strings in /api/version (%j)",
+    async (body) => {
+      stubFetch(
+        async () => new Response(JSON.stringify(body), { status: 200 }),
+      );
+
+      const r = await createHttpVersionProbe().probe("http://api.example");
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error.code).toBe("malformed-response");
+    },
+  );
+
+  // TEST_SCENARIO: valid v-prefixed and +build semver strings remain accepted by /api/version.
+  it.each([
+    { serverVersion: "1.0.0+build.7" },
+    { serverVersion: "v0.4.0", minClientVersion: "0.4.0+build.7" },
+  ])("accepts safe semver variants in /api/version (%j)", async (body) => {
+    stubFetch(async () => new Response(JSON.stringify(body), { status: 200 }));
+
+    const r = await createHttpVersionProbe().probe("http://api.example");
+    expect(r).toEqual({ ok: true, value: body });
+  });
+
   it("absent minClientVersion → Ok with undefined floor", async () => {
     stubFetch(
       async () =>

@@ -20,7 +20,7 @@ import {
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { pollUntil } from "../../shared/poll.js";
+import { parseTimeout } from "../../shared/parse-timeout.js";
 import {
   resolveActiveHost,
   type TrpcCommandDeps,
@@ -55,9 +55,11 @@ import {
   readBackFailure,
   validateName,
 } from "./connect-account.js";
-import { enterSecretOnPage, PAGE_SECRET_FIELDS } from "./secret-page.js";
-
-const POLL_INTERVAL_MS = 2000;
+import {
+  authorizeConnectionOAuth,
+  enterSecretOnPage,
+  PAGE_SECRET_FIELDS,
+} from "./secret-page.js";
 const DEFAULT_TIMEOUT_SECONDS = 300;
 const SECRETS_GROUP = "Secrets (for scripts; agents leave these out):";
 const GIVE_TO_AGENT =
@@ -305,7 +307,11 @@ export function buildConnectCommand(
     .action(async (providerOrUrl: string | undefined, opts: ConnectOpts) => {
       const json = opts.json ?? false;
 
-      const timeoutSeconds = parseTimeout(opts.timeout);
+      const timeoutSeconds = parseTimeout(
+        opts.timeout,
+        DEFAULT_TIMEOUT_SECONDS,
+        { integer: true },
+      );
       if (timeoutSeconds === null) {
         process.stderr.write("error: --timeout must be a positive integer\n");
         process.exit(EXIT_INVALID_INPUT);
@@ -480,40 +486,17 @@ export function buildConnectCommand(
         process.exit(EXIT_SUCCESS);
       }
 
-      const oauthRes = await trpcCall(() =>
-        trpc.connections.startOAuth.mutate({ connectionId: id }),
-      );
-      exitOnServiceError(oauthRes, host);
-      const { authUrl } = oauthRes.value;
-
       const noBrowser = opts.browser === false;
-      if (noBrowser) {
-        process.stderr.write(`Open this URL to authorize:\n  ${authUrl}\n`);
-      } else {
-        const opened = await deps.browserOpener.open(authUrl);
-        if (!opened.ok) {
-          process.stderr.write(
-            `Couldn't open a browser. Open this URL to authorize:\n  ${authUrl}\n`,
-          );
-        }
-      }
-      process.stderr.write("Waiting for authorization…\n");
-
-      const active = await pollUntil(
-        () => trpcCall(() => trpc.connections.get.query({ id })),
-        {
-          timeoutSeconds,
-          intervalMs: POLL_INTERVAL_MS,
-          until: (res) => res.ok && res.value?.status === "active",
-        },
-      );
-      if (!active) {
-        process.stderr.write(
-          `error: couldn't confirm the connection finished within ${timeoutSeconds}s; ` +
-            "it may still complete — check `dam connection list`\n",
-        );
-        process.exit(EXIT_RUNTIME_FAILURE);
-      }
+      const authUrl = await authorizeConnectionOAuth({
+        trpc,
+        host,
+        connectionId: id,
+        browserOpener: deps.browserOpener,
+        noBrowser,
+        timeoutSeconds,
+        until: (c) => c.status === "active",
+        actionLabel: "connection",
+      });
 
       if (!github) {
         emitSuccess({
@@ -1083,12 +1066,6 @@ function emitSuccess(args: {
   }
   const warning = credentialCheckWarning(args.name, args.check);
   if (warning && !args.json) process.stderr.write(warning);
-}
-
-function parseTimeout(raw: string | undefined): number | null {
-  if (raw === undefined) return DEFAULT_TIMEOUT_SECONDS;
-  const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 function slugifyTemplateName(templateName: string): string {

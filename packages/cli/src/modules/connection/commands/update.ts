@@ -10,6 +10,7 @@ import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import type { BrowserOpener } from "../../auth/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
+import { parseTimeout } from "../../shared/parse-timeout.js";
 import {
   resolveActiveHost,
   type TrpcCommandDeps,
@@ -121,7 +122,15 @@ export function buildUpdateCommand(
         "  dam connection reauth <id-or-name>\n",
     )
     .action(async (ref: string, opts: UpdateOptions) => {
-      const timeoutSeconds = parseTimeout(opts.timeout);
+      const timeoutSeconds = parseTimeout(
+        opts.timeout,
+        DEFAULT_TIMEOUT_SECONDS,
+        { integer: true },
+      );
+      if (timeoutSeconds === null) {
+        process.stderr.write("error: --timeout must be a positive integer\n");
+        process.exit(EXIT_INVALID_INPUT);
+      }
       const host = await resolveActiveHost(deps, opts.server);
 
       const trpc = deps.buildTrpc(host);
@@ -216,14 +225,6 @@ function emitUpdated(
   if (warning && !opts.json) process.stderr.write(warning);
 }
 
-function parseTimeout(raw: string | undefined): number {
-  if (raw === undefined) return DEFAULT_TIMEOUT_SECONDS;
-  const n = Number(raw);
-  if (Number.isInteger(n) && n > 0) return n;
-  process.stderr.write("error: --timeout must be a positive integer\n");
-  process.exit(EXIT_INVALID_INPUT);
-}
-
 async function collectValue(
   match: ConnectionView,
   label: string,
@@ -243,10 +244,7 @@ async function collectValue(
   );
   if (match.authKind === "github-app") {
     process.stderr.write(
-      "note: a PEM key can't be typed at the prompt — " +
-        (opts.prompt
-          ? "drop --prompt to paste it on a DAM web page instead\n"
-          : "this server has no page for it; pass the key with --value in your own terminal\n"),
+      "note: a PEM key can't be typed at the prompt — drop --prompt to paste it on a DAM web page instead\n",
     );
   }
   const entered = await promptSecret(`${label} for ${match.name}`);

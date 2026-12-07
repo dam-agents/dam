@@ -179,4 +179,56 @@ describe("dam ping (integration)", () => {
     expect(r.exitCode).toBe(0);
     expect(r.stdout.trim()).toBe("ok — server 1.0.0");
   });
+
+  // TEST_SCENARIO: safe v-prefixed and +build semver strings work end-to-end through /api/version into ping and below-floor exits, while injected payloads are rejected at the probe.
+  it("accepts safe +build serverVersion on ping", async () => {
+    fixture.setResponse({
+      body: { serverVersion: "1.0.0+build.7", minClientVersion: "0.0.0" },
+    });
+    await configureServer(fixture.url);
+
+    const r = await runDam(["ping"], {
+      HOME: home,
+      PATH: process.env.PATH ?? "",
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.trim()).toBe("ok — server 1.0.0+build.7");
+  });
+
+  it.each(["v99.0.0", "99.0.0+build.7"])(
+    "exits 3 (below-floor) when minClientVersion is %s",
+    async (minClientVersion) => {
+      fixture.setResponse({
+        body: { serverVersion: "1.0.0", minClientVersion },
+      });
+      await configureServer(fixture.url);
+
+      const r = await spawnDam(["ping"], {
+        HOME: home,
+        PATH: process.env.PATH ?? "",
+      });
+      expect(r.exitCode).toBe(3);
+      expect(r.stderr).toContain(
+        `below the server's minimum required version ${minClientVersion}`,
+      );
+    },
+  );
+
+  it.each(["99.0.0+$(id)", "99.0.0-rc.1;id"])(
+    "rejects injected recommendedClientVersion %s at the probe",
+    async (recommendedClientVersion) => {
+      fixture.setResponse({
+        body: { serverVersion: "1.0.0", recommendedClientVersion },
+      });
+      await configureServer(fixture.url);
+
+      const r = await runDam(["ping"], {
+        HOME: home,
+        PATH: process.env.PATH ?? "",
+      });
+      expect(r.exitCode).not.toBe(0);
+      expect(r.stderr).not.toContain("npm install");
+      expect(r.stderr).not.toContain(recommendedClientVersion);
+    },
+  );
 });
