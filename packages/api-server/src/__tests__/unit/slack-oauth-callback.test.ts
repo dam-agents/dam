@@ -317,7 +317,9 @@ describe("slack oauth callback — the confirm page", () => {
     );
 
     expect(cancelled.status).toBe(400);
-    expect(await cancelled.text()).toContain("The sign-in was cancelled");
+    expect(await cancelled.text()).toContain(
+      "The sign-in was cancelled. Run the command again in Slack.",
+    );
     expect(unusual.status).toBe(400);
     const page = await unusual.text();
     expect(page).not.toContain("provider-marker");
