@@ -1,4 +1,8 @@
-import type { GrantToolAccess, ToolRule } from "api-server-api";
+import type {
+  GrantToolAccess,
+  ToolOperationNames,
+  ToolRule,
+} from "api-server-api";
 import { useState } from "react";
 import { match } from "ts-pattern";
 
@@ -45,6 +49,7 @@ interface Props {
   group: ToolGroup;
   access: GrantToolAccess;
   tools: ListedTools;
+  operations: ToolOperationNames;
   onChange: (next: GrantToolAccess) => void;
   defaultOpen?: boolean;
 }
@@ -54,13 +59,14 @@ export function ToolRuleGroup({
   group,
   access,
   tools,
+  operations,
   onChange,
   defaultOpen = false,
 }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const title = TOOL_GROUP_TITLE[group];
   const groupTools = toolsOfGroup(access, tools, group);
-  const exceptions = exceptionsOf(access, group, tools);
+  const exceptions = exceptionsOf(access, group, tools, operations);
   const exceptionNames = new Set(exceptions.map((e) => e.name));
   const line = exceptionsLine(exceptions);
   return (
@@ -113,7 +119,7 @@ export function ToolRuleGroup({
                 onChange(withToolRule(access, name, rule, tools))
               }
               onReset={() => onChange(withoutException(access, name))}
-              operations={operationsOf(access, name, tools)}
+              operations={operationsOf(access, name, tools, operations)}
               onOperationChange={(operation, rule) =>
                 onChange(
                   withOperationRule(access, name, operation, rule, tools),

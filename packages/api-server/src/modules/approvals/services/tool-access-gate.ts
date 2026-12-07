@@ -1,4 +1,4 @@
-import { operationsOfCall, type ToolRule } from "api-server-api";
+import type { ToolRule } from "api-server-api";
 import { securityLog } from "../../../core/security-log.js";
 import { readGatewayBody, type GatewayBody } from "../domain/check-body.js";
 import {
@@ -37,7 +37,7 @@ export type ToolAccessChannelStep =
       } | null;
     };
 
-// UNIT_BOUNDARY_DESCRIPTION: what limits the tool calls of one request. The fields name the Connection a refusal names when it is about no single tool. `channelLimited` says a channel limit limits the request, which also refuses its resources and prompts requests. `channelStep` is the channel limit's check of one call. `deciders` are the Connections to ask the tool-access policy about for the Agent's tool rules (null: every grant on the host), none when the policy sees no grant of the Agent there. `rank` answers a grant's place among those that decide the request, for a tie. `subject` answers one of the Agent's Connections whose grants decide the request, by id, or null. `attributed` answers the Connection a call with a rule goes to.
+// UNIT_BOUNDARY_DESCRIPTION: what limits the tool calls of one request. The fields name the Connection a refusal names when it is about no single tool. `channelLimited` says a channel limit limits the request, which also refuses its resources and prompts requests. `channelStep` is the channel limit's check of one call. `deciders` are the Connections to ask the tool-access policy about for the Agent's tool rules (null: every grant on the host), none when the policy sees no grant of the Agent there. `rank` answers a grant's place among those that decide the request, for a tie. `subject` answers one of the Agent's Connections whose grants decide the request, by id, or null. `attributed` answers the Connection a call with a rule goes to. `operationsOfCall` reads the operations of one call from its arguments as those Connections read them, each with its Template's own operations over the shipped ones.
 export interface ToolAccessRules extends ToolAccessConnection {
   readonly channelLimited: boolean;
   channelStep(tool: string, args: unknown): ToolAccessChannelStep;
@@ -48,9 +48,10 @@ export interface ToolAccessRules extends ToolAccessConnection {
     deciding: ToolAccessConnection,
   ): ToolAccessConnection;
   rank(connectionId: string): number;
+  operationsOfCall(tool: string, args: unknown): readonly string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, the tool, and the operations the call does as `operationsOfCall` reads them from its arguments (none for a tool that does one thing). People are a later part of the input, sent empty. */
+/* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, the tool, and the operations the call does as the Connections that decide it read them from its arguments (`ToolAccessRules.operationsOfCall`; none for a tool that does one thing). People are a later part of the input, sent empty. */
 export interface ToolAccessQuery {
   readonly agent: string;
   readonly connection: string | null;
@@ -372,7 +373,7 @@ export function createToolAccessGate(deps: {
 
     const named = calls.flatMap((call) => {
       if (call.name === null) return [];
-      const operations = operationsOfCall(call.name, call.arguments);
+      const operations = limit.operationsOfCall(call.name, call.arguments);
       return [
         {
           ...call,

@@ -1,5 +1,6 @@
 // TEST_OVERVIEW: The tool access of one Agent on one MCP connection, as the web app reads and edits it. A tool follows its group, the tools that read or the tools that post or change, unless it has its own rule; a tool the stored list does not name is in the second group. The summary names a common setting ("Read only", "Asks before writing", "Allows everything", "Blocks everything") and counts the tools of any other, and its tone warns where a tool that does not read runs without asking. Setting a group or a tool keeps only the tools that differ from their group as exceptions. A tool that does several things through its arguments has operations, each following its tool unless it has its own rule, kept only while it differs from its tool's.
 import type { ConnectionTool, GrantToolAccess } from "api-server-api";
+import { shippedToolOperationsWith } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -17,6 +18,8 @@ import {
   withToolRule,
   writesWithoutAsking,
 } from "../../modules/connections/lib/grant-tool-access.js";
+
+const SHIPPED = shippedToolOperationsWith().names;
 
 const SLACK_TOOLS: readonly ConnectionTool[] = [
   ...[
@@ -193,7 +196,7 @@ describe("changing an Agent's access", () => {
       SLACK_TOOLS,
     );
     expect(allowed.overrides).toEqual({ slack_add_reaction: "allow" });
-    expect(exceptionsOf(allowed, "write", SLACK_TOOLS)).toEqual([
+    expect(exceptionsOf(allowed, "write", SLACK_TOOLS, SHIPPED)).toEqual([
       { name: "slack_add_reaction", rule: "allow" },
     ]);
     expect(
@@ -256,7 +259,7 @@ describe("a tool rule the tool list does not show", () => {
       text: "1 writes without asking · 7 blocked",
       tone: "writes",
     });
-    expect(exceptionsOf(dropped, "write", SLACK_TOOLS)).toEqual([
+    expect(exceptionsOf(dropped, "write", SLACK_TOOLS, SHIPPED)).toEqual([
       { name: "slack_delete_message", rule: "allow" },
     ]);
     expect(
@@ -280,7 +283,7 @@ describe("a tool named like a property every object has", () => {
     const plain = access("allow", "ask");
     expect(toolRuleOf(plain, "toString", tools)).toBe("allow");
     expect(toolRuleOf(plain, "constructor", tools)).toBe("ask");
-    expect(exceptionsOf(plain, "write", tools)).toEqual([]);
+    expect(exceptionsOf(plain, "write", tools, SHIPPED)).toEqual([]);
     expect(accessSummary(plain, tools)).toEqual({
       text: "Asks before writing",
       tone: "asks",
@@ -304,7 +307,7 @@ describe("the operations of a tool", () => {
       ...access("allow", "ask"),
       operations: { issue_write: { close: "block" } },
     };
-    expect(operationsOf(a, "issue_write", TOOLS)).toEqual([
+    expect(operationsOf(a, "issue_write", TOOLS, SHIPPED)).toEqual([
       { name: "close", rule: "block", exception: true },
       { name: "reopen", rule: "ask", exception: false },
       { name: "assign", rule: "ask", exception: false },
@@ -312,7 +315,7 @@ describe("the operations of a tool", () => {
       { name: "edit", rule: "ask", exception: false },
       { name: "create", rule: "ask", exception: false },
     ]);
-    expect(operationsOf(a, "issue_read", TOOLS)).toEqual([]);
+    expect(operationsOf(a, "issue_read", TOOLS, SHIPPED)).toEqual([]);
   });
 
   // TEST_SCENARIO: an operation's rule is kept only while it differs from its tool's: setting it to the tool's rule, resetting it, or moving the tool to the operation's rule drops it, and the access is the same as one with no operations at all.
@@ -353,7 +356,7 @@ describe("the operations of a tool", () => {
     );
     expect(writesWithoutAsking(a, TOOLS)).toBe(true);
     expect(writesWithoutAsking(access("allow", "block"), TOOLS)).toBe(false);
-    expect(exceptionsOf(a, "write", TOOLS)).toEqual([
+    expect(exceptionsOf(a, "write", TOOLS, SHIPPED)).toEqual([
       { name: "issue_write label", rule: "allow" },
     ]);
   });

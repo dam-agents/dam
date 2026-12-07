@@ -7,9 +7,13 @@ import {
 
 export { UNKNOWN_OPERATION } from "./tool-operations-format.js";
 
+/* UNIT_BOUNDARY_DESCRIPTION: the operations of each tool by name, as a client reads them for one Connection: a tool it does not name does one thing. Read it with `operationNamesOf`, which never reads a name an object has from its prototype. */
+export type ToolOperationNames = Readonly<Record<string, readonly string[]>>;
+
 export interface ToolOperations {
   operationsOfTool(tool: string): readonly string[];
   operationsOfCall(tool: string, args: unknown): string[];
+  readonly names: ToolOperationNames;
 }
 
 interface OperationsOfOneTool {
@@ -54,7 +58,7 @@ function holds(
   return !holds(condition.not, args);
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the operations of each tool and of each call of it, read from tool operations written as data (`ToolOperationsDefinition`). A call's operations come from the shape of its arguments only: which arguments are present, and whether an argument's value is one of the words its tool lists, such as `method` and `state` of GitHub's `issue_write`. No other value is read, and none is kept: the answer holds only operation names from the data. A call does every operation whose condition holds, so one call can do several and each is decided. A call of a tool with operations that matches none, or matches the tool's unknown condition, is the unknown operation, which the rule for every other tool decides. A tool not in the data does one thing, yields none, and is decided as the whole tool. Keys and words are read in any letter case, as a server may match them either way; the body reader already refuses two keys that differ only in case. A Connection's Template could carry operations for its server in the same format, read through this same function. */
+/* UNIT_BOUNDARY_DESCRIPTION: the operations of each tool and of each call of it, read from tool operations written as data (`ToolOperationsDefinition`). A call's operations come from the shape of its arguments only: which arguments are present, and whether an argument's value is one of the words its tool lists, such as `method` and `state` of GitHub's `issue_write`. No other value is read, and none is kept: the answer holds only operation names from the data. A call does every operation whose condition holds, so one call can do several and each is decided. A call of a tool with operations that matches none, or matches the tool's unknown condition, is the unknown operation, which the rule for every other tool decides. A tool not in the data does one thing, yields none, and is decided as the whole tool. Keys and words are read in any letter case, as a server may match them either way; the body reader already refuses two keys that differ only in case. A Connection's Template carries operations for its server in the same format, read through `shippedToolOperationsWith`. */
 export function readToolOperations(definition: unknown): ToolOperations {
   const tools = new Map<string, OperationsOfOneTool>(
     Object.entries(ToolOperationsDefinition.parse(definition)).map(
@@ -69,6 +73,9 @@ export function readToolOperations(definition: unknown): ToolOperations {
     ),
   );
   return {
+    names: Object.freeze(
+      Object.fromEntries([...tools].map(([tool, { names }]) => [tool, names])),
+    ),
     operationsOfTool: (tool) => tools.get(tool)?.names ?? [],
     operationsOfCall: (tool, args) => {
       const known = tools.get(tool);
@@ -84,14 +91,26 @@ export function readToolOperations(definition: unknown): ToolOperations {
   };
 }
 
-const SHIPPED = readToolOperations(shipped);
+const SHIPPED_DEFINITION = ToolOperationsDefinition.parse(shipped);
+const SHIPPED = readToolOperations(SHIPPED_DEFINITION);
 
-/* UNIT_BOUNDARY_DESCRIPTION: the operations a tool does through its arguments, as `tool-operations.json` lists them, in the order the tool access screen shows them, or none for a tool that does one thing. A tool rule can be set for each of them. The unknown operation is not one of them: no rule names it. */
-export function operationsOfTool(tool: string): readonly string[] {
-  return SHIPPED.operationsOfTool(tool);
+/* UNIT_BOUNDARY_DESCRIPTION: the operations of one Connection's tools: those `tool-operations.json` ships, with the Template's own definition, in the same format, over them. A tool the Template defines takes the Template's operations in place of the shipped ones; every other tool keeps what ships. With no definition of its own, as for a custom MCP server, a Connection gets the shipped operations alone. A definition the format refuses throws. */
+export function shippedToolOperationsWith(own?: unknown): ToolOperations {
+  if (own === undefined) return SHIPPED;
+  return readToolOperations(
+    Object.fromEntries([
+      ...Object.entries(SHIPPED_DEFINITION),
+      ...Object.entries(ToolOperationsDefinition.parse(own)),
+    ]),
+  );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the operations one MCP tool call does, as `tool-operations.json` defines them for its tool (see `readToolOperations`). What an issue says is never read. Adding a tool's operations is a change to that file alone. */
-export function operationsOfCall(tool: string, args: unknown): string[] {
-  return SHIPPED.operationsOfCall(tool, args);
+/* UNIT_BOUNDARY_DESCRIPTION: the operations one tool does in the names a client read for its Connection (`ToolOperations.names`), or none for a tool they do not name. A tool named like a property every object has, such as `constructor`, is a tool like any other. */
+export function operationNamesOf(
+  names: ToolOperationNames,
+  tool: string,
+): readonly string[] {
+  return Object.prototype.hasOwnProperty.call(names, tool)
+    ? (names[tool] ?? [])
+    : [];
 }

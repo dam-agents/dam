@@ -1,10 +1,8 @@
 // TEST_OVERVIEW: the operations of an MCP tool call, which the gate's tool-access step sends to the policy, read from the shape of the call's arguments only. GitHub's `issue_write` creates an issue, or with `method: update` closes, reopens, assigns, relabels or edits it; a call that does several yields all of them, a shape nothing knows is the unknown operation, and a tool that does one thing yields none. What an issue says never changes the answer.
 import { describe, expect, it } from "vitest";
-import {
-  operationsOfCall,
-  operationsOfTool,
-  UNKNOWN_OPERATION,
-} from "api-server-api";
+import { shippedToolOperationsWith, UNKNOWN_OPERATION } from "api-server-api";
+
+const { operationsOfCall, operationsOfTool } = shippedToolOperationsWith();
 
 const update = (args: Record<string, unknown>) =>
   operationsOfCall("issue_write", {

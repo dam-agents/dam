@@ -664,11 +664,14 @@ export {
 
 export {
   UNKNOWN_OPERATION,
-  operationsOfCall,
-  operationsOfTool,
+  operationNamesOf,
   readToolOperations,
+  shippedToolOperationsWith,
 } from "./modules/connections/tool-operations.js";
-export type { ToolOperations } from "./modules/connections/tool-operations.js";
+export type {
+  ToolOperationNames,
+  ToolOperations,
+} from "./modules/connections/tool-operations.js";
 export { ToolOperationsDefinition } from "./modules/connections/tool-operations-format.js";
 export type { ToolOperationCondition } from "./modules/connections/tool-operations-format.js";
 export { defaultAccountGroups } from "./modules/connections/default-accounts.js";

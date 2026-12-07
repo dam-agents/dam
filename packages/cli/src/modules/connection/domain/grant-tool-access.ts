@@ -1,8 +1,9 @@
 import {
-  operationsOfTool,
+  operationNamesOf,
   toolRuleSchema,
   type ConnectionTool,
   type GrantToolAccess,
+  type ToolOperationNames,
   type ToolRule,
 } from "api-server-api";
 import { err, ok, type Result } from "../../../result.js";
@@ -49,7 +50,7 @@ function operationKey(ref: ToolOperationRef): string {
   return `${ref.tool}.${ref.operation}`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: reads `<tool>.<operation>` into the tool and one of the operations it does through its arguments, such as issue_write.close, or says why it names none: a tool that does one thing has no operations, and a tool that has them names which.
+// UNIT_BOUNDARY_DESCRIPTION: reads `<tool>.<operation>` into a tool and an operation, such as issue_write.close. Which operations a tool has is the Connection's to say, so `unknownOperationOf` checks them once the Connection is read.
 function parseOperationRef(
   flag: string,
   raw: string,
@@ -59,16 +60,28 @@ function parseOperationRef(
   const operation = dot > 0 ? raw.slice(dot + 1).trim() : "";
   if (tool === "" || operation === "")
     return err(`${flag} takes ${OPERATION_HINT}, not '${raw}'`);
-  const known = operationsOfTool(tool);
-  if (known.length === 0)
-    return err(
-      `${flag}: ${tool} has no operations; give it a rule with --tool`,
-    );
-  if (!known.includes(operation))
-    return err(
-      `${flag}: ${tool} has no operation '${operation}'; its operations are ${known.join(", ")}`,
-    );
   return ok({ tool, operation });
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: says why a change names an operation the Connection does not read from its tool's calls, or null when each operation it names is one of them. The operations are the Connection's own (`ConnectionToolAccess.operations`), its Template's over the shipped ones: a tool that does one thing has none, and a tool that has them names which.
+export function unknownOperationOf(
+  change: ToolAccessChange,
+  operations: ToolOperationNames,
+): string | null {
+  const named = [
+    ...(change.operations ?? []).map((ref) => ["--operation", ref] as const),
+    ...(change.resetOperations ?? []).map(
+      (ref) => ["--reset-operation", ref] as const,
+    ),
+  ];
+  for (const [flag, { tool, operation }] of named) {
+    const known = operationNamesOf(operations, tool);
+    if (known.length === 0)
+      return `${flag}: ${tool} has no operations; give it a rule with --tool`;
+    if (!known.includes(operation))
+      return `${flag}: ${tool} has no operation '${operation}'; its operations are ${known.join(", ")}`;
+  }
+  return null;
 }
 
 function parseOperationFlags(
@@ -127,7 +140,7 @@ function parseToolFlag(raw: string): Result<[string, ToolRule], string> {
   return ok([name, rule]);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: reads the flags that change one Agent's tool access on an MCP Connection into one change, before the CLI asks the server anything. It answers null when no such flag was given, so the command only shows the access. A tool given twice, or given a rule and a reset at once, is refused, because the two flags would say different things.
+// UNIT_BOUNDARY_DESCRIPTION: reads the flags that change one Agent's tool access on an MCP Connection into one change, before the CLI asks the server anything; whether the Connection has the operations it names is checked once the Connection is read (`unknownOperationOf`). It answers null when no such flag was given, so the command only shows the access. A tool given twice, or given a rule and a reset at once, is refused, because the two flags would say different things.
 export function parseToolAccessFlags(
   flags: ToolAccessFlags,
 ): Result<ToolAccessChange | null, string> {

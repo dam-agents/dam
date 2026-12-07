@@ -30,7 +30,7 @@ Setting the mode clears each grant's own access, so all Agents follow the mode.
 
 Some tools do several things through their arguments: GitHub's `issue_write` closes, reopens, assigns, relabels, edits or creates an issue.
 Such a tool is decided per **operation**, so an owner can let an Agent relabel issues and block closing them.
-The api-server reads a call's operations from the shape of its arguments only (`operationsOfCall` in `api-server-api`): which arguments are present, and whether an argument such as `method` or `state` holds one of a few words that choose what the tool does, never what an issue says.
+The api-server reads a call's operations from the shape of its arguments only (`readToolOperations` in `api-server-api`): which arguments are present, and whether an argument such as `method` or `state` holds one of a few words that choose what the tool does, never what an issue says.
 A call that does several operations yields all of them, and a shape nothing knows is the **unknown operation**.
 
 A tool's operations are data, not code: `tool-operations.json` in `api-server-api`, keyed by tool name, checked against the `ToolOperationsDefinition` schema when the api-server, the UI or the CLI loads it.
@@ -47,8 +47,29 @@ A value is only ever compared with the words its condition lists, and the answer
 Argument names and words are written trimmed and in lower case, and no operation is named `unknown`.
 
 GitHub's `issue_write` creates an issue with `method: create`, and with `method: update` closes or reopens it from `state`, and assigns, relabels or edits it from the arguments present; an update with none of them edits.
-To add a tool, add its entry to the file: the gate, the tool access screen and the CLI all read the same data, with no code change.
-A Connection's Template could later carry operations for its server in the same format, read by the same `readToolOperations`.
+To add a tool every Connection knows, add its entry to the file: the gate, the tool access screen and the CLI all read the same data, with no code change.
+
+A Connection's Template can also supply the operations of its own MCP server's tools, as data in the same format, in its `toolOperations` field.
+The registry checks them against `ToolOperationsDefinition` when it loads the Template, and a definition the schema refuses, or one on a Template that makes no MCP Connection, fails the load with the Template's id in the error.
+A Connection's operations are the shipped ones with its Template's own over them (`shippedToolOperationsWith`): a tool the Template defines takes the Template's operations in place of any shipped ones of that name, for that Template's Connections only, and every other tool keeps what ships.
+A Connection whose Template defines none, a custom MCP server's included, gets the shipped operations alone.
+A Template for a ticket server could define its `ticket_write` this way:
+
+```ts
+toolOperations: {
+  ticket_write: {
+    operations: [
+      { name: "resolve", when: { equals: { argument: "action", words: ["resolve"] } } },
+      { name: "comment", when: { present: "comment" } },
+    ],
+  },
+},
+```
+
+Each user of operations reads the Connection's own.
+The gate reads a call by the operations of the Connections that decide it: the named Connection's and each channel-limited grant's on the host, else every operation any of the Agent's Connections on the host reads, as each operation is decided and the strictest wins.
+A Connection's view carries them as `toolAccess.operations`, the names of each tool's operations in order, which the tool access screen and the CLI show and check flags against; the api-server refuses a rule of an operation the Connection does not read.
+A custom MCP Connection carries no operations of its own: its owner would choose how its calls are read.
 
 An operation with its own rule takes it, and an operation without one follows its tool's rule.
 The unknown operation has no rule of its own: it takes the stricter of its tool's rule and the rule for every other tool, as a tool the server adds later does.

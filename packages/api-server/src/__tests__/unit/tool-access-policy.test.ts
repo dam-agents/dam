@@ -1,9 +1,10 @@
-// TEST_OVERVIEW: the tool-access policy that the chart ships for the OPA sidecar gives every tool call the verdict the gate gave in TypeScript before the decision moved to OPA, so no Agent gains or loses a tool. The api-server pushes the tool rules as rows, with each Connection's MCP host, its Template's default tool mode and its read tools, and the policy decides from them: for every tool mode of the Connection or none, a Template with its own read list or none, every grant access (each read rule, each rule of every other tool, and no override or each rule for one tool) or none, a read tool, a write tool and a tool the list does not name, and for a host with two granted Connections, whether the request names one, the other, or neither. A tool that does several things through its arguments is decided per operation: for every rule of the tool or none, every rule of one operation or none, a second operation blocked or not, the tool as a read tool or not, and calls of no operation, one operation, an operation with no rule, two operations and the unknown operation. The verdict, and which grant decided it, are the same.
+// TEST_OVERVIEW: the tool-access policy that the chart ships for the OPA sidecar gives every tool call the verdict the gate gave in TypeScript before the decision moved to OPA, so no Agent gains or loses a tool. The api-server pushes the tool rules as rows, with each Connection's MCP host, its Template's default tool mode and its read tools, and the policy decides from them: for every tool mode of the Connection or none, a Template with its own read list or none, every grant access (each read rule, each rule of every other tool, and no override or each rule for one tool) or none, a read tool, a write tool and a tool the list does not name, and for a host with two granted Connections, whether the request names one, the other, or neither. A tool that does several things through its arguments is decided per operation: for every rule of the tool or none, every rule of one operation or none, a second operation blocked or not, the tool as a read tool or not, and calls of no operation, one operation, an operation with no rule, two operations and the unknown operation. A tool a Template defines in its own operations is decided the same way, with the operations its Connection reads from each call. The verdict, and which grant decided it, are the same.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type {
   Connection,
   GrantToolAccess,
   ToolMode,
+  ToolOperationsDefinition,
   ToolRule,
 } from "api-server-api";
 import type {
@@ -11,6 +12,7 @@ import type {
   ToolAccessTemplate,
 } from "../../modules/connections/domain/tool-access.js";
 import type { ToolAccessQuery } from "../../modules/approvals/services/tool-access-gate.js";
+import { toolOperationsOf } from "../../modules/connections/domain/tool-access.js";
 import { createOpaClient } from "../../modules/tool-policy/infrastructure/opa-client.js";
 import {
   TOOL_ACCESS_DATA_PATH,
@@ -34,6 +36,19 @@ const MODES: readonly (ToolMode | undefined)[] = [
   "needs-approval",
 ];
 
+const TICKET_WRITE: ToolOperationsDefinition = {
+  ticket_write: {
+    operations: [
+      {
+        name: "resolve",
+        when: { equals: { argument: "action", words: ["resolve"] } },
+      },
+      { name: "comment", when: { present: "comment" } },
+    ],
+    unknown: { equals: { argument: "action", words: ["delete"] } },
+  },
+};
+
 const templates = {
   notes: {
     toolAccess: { readTools: READ_LIST },
@@ -43,6 +58,11 @@ const templates = {
   },
   asking: {
     defaultToolMode: "needs-approval",
+    authKind: "oauth",
+    contributions: [] as ToolAccessTemplate["contributions"],
+  },
+  tickets: {
+    toolOperations: TICKET_WRITE,
     authKind: "oauth",
     contributions: [] as ToolAccessTemplate["contributions"],
   },
@@ -180,53 +200,98 @@ const OPERATION_SETS: readonly (readonly string[])[] = [
   ["label", "unknown"],
 ];
 
-function operationAccesses(): (GrantToolAccess | null)[] {
+function operationAccesses(
+  tool: string,
+  [first, second]: readonly [string, string],
+): (GrantToolAccess | null)[] {
   const accesses: (GrantToolAccess | null)[] = [null];
   for (const read of RULES)
     for (const write of RULES)
       for (const own of [null, ...RULES])
-        for (const close of [null, ...RULES])
-          for (const label of [null, "block"] as const) {
+        for (const one of [null, ...RULES])
+          for (const two of [null, "block"] as const) {
             const operations = {
-              ...(close ? { close } : {}),
-              ...(label ? { label } : {}),
+              ...(one ? { [first]: one } : {}),
+              ...(two ? { [second]: two } : {}),
             };
             accesses.push({
               read,
               write,
-              overrides: own ? { issue_write: own } : {},
+              overrides: own ? { [tool]: own } : {},
               ...(Object.keys(operations).length > 0
-                ? { operations: { issue_write: operations } }
+                ? { operations: { [tool]: operations } }
                 : {}),
             });
           }
   return accesses;
 }
 
-function operationCases(): Case[] {
+/* UNIT_BOUNDARY_DESCRIPTION: the calls of one tool, each as the operations its Connection reads from it, on a Connection of the Template given, under every rule of the tool and of two of its operations. The shipped issue_write of a custom MCP server is tried with every set of operations a call can do; a tool a Template defines with the operations its own definition reads from each call. */
+function operationCases(
+  templateId: string,
+  tool: string,
+  ruled: readonly [string, string],
+  sets: readonly (readonly string[])[],
+  every = 1,
+): Case[] {
   const cases: Case[] = [];
   let n = 0;
   for (const readOnly of [false, true])
-    for (const access of operationAccesses()) {
-      const id = `ops-${n++}`;
-      const connection = connectionOf(id, "custom", "needs-approval");
+    for (const access of operationAccesses(tool, ruled).filter(
+      (_, i) => i % every === 0,
+    )) {
+      const id = `ops-${templateId}-${n++}`;
+      const connection = connectionOf(id, templateId, "needs-approval");
       const grants = [
         {
           connection: {
             ...connection,
             toolAccess: {
               ...connection.toolAccess!,
-              tools: [{ name: "issue_write", readOnly }],
+              tools: [{ name: tool, readOnly }],
             },
           },
           toolAccess: access,
           channels: null,
         },
       ];
-      for (const operations of OPERATION_SETS)
-        cases.push({ grants, connection: id, tool: "issue_write", operations });
+      for (const operations of sets)
+        cases.push({ grants, connection: id, tool, operations });
     }
   return cases;
+}
+
+function issueWriteCases(): Case[] {
+  return operationCases(
+    "custom",
+    "issue_write",
+    ["close", "label"],
+    OPERATION_SETS,
+  );
+}
+
+const TICKET_CALLS: readonly Record<string, unknown>[] = [
+  { action: "resolve" },
+  { comment: "c" },
+  { action: "resolve", comment: "c" },
+  { action: "reopen" },
+  { action: "delete", comment: "c" },
+];
+
+function ticketCases(): Case[] {
+  const operations = toolOperationsOf(templates.tickets);
+  return operationCases(
+    "tickets",
+    "ticket_write",
+    ["resolve", "comment"],
+    [
+      [],
+      ...TICKET_CALLS.map((args) =>
+        operations.operationsOfCall("ticket_write", args),
+      ),
+    ],
+    3,
+  );
 }
 
 describe("the tool-access policy", () => {
@@ -246,7 +311,8 @@ describe("the tool-access policy", () => {
       const cases = [
         ...singleConnectionCases(),
         ...twoConnectionCases(),
-        ...operationCases(),
+        ...issueWriteCases(),
+        ...ticketCases(),
       ];
       const byAgent = Object.fromEntries(
         cases.map((c, i) => [`agent-${i}`, c.grants]),
