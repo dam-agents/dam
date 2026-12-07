@@ -39,14 +39,9 @@ Nothing in that map is a credential, so an Agent needs no account of its own to 
 The `dam` skill says the same in its map of the web app, which is how an older Agent learns it.
 The DM's hello links the same way: the Agent's own chat page, where its owner changes what it does.
 
-## Not built yet
-
-**Disconnect**, the control that would close a person's DM from this page, is not built.
-This page draws no control that changes anything, and no click on it acts.
-
 ## Guarantees
 
-- The Home tab is drawn per person and never by an Agent, and nothing in it starts a turn.
+- The Home tab is drawn per person and never by an Agent; nothing in it starts a turn or changes anything.
 - The agents a linked person sees are the ones their own link in that workspace names.
 - An app without a Home tab is refused, that refusal is logged once per workspace, and nothing is drawn there, so the Slack app's setting decides whether this page exists.
 - A Slack answer is supplied the web app's own addresses, built by the server, so it never has to invent one.
