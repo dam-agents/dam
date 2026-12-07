@@ -41,3 +41,50 @@ Feature: An agent on the platform
       Given Ada has a running agent called "helper"
       When Ada takes the platform's connection from "helper"
       Then "helper" does not hold the platform's connection
+
+  Rule: An agent never deletes itself
+
+    Example: builder cannot delete itself
+      Given Ada has a running agent called "builder" that deletes "builder" on the platform when it answers
+      When Ada sends "Delete yourself" to "builder"
+      Then the platform refuses "builder"
+      And Ada sees an agent called "builder"
+
+  # The two Rules below replace "The platform refuses every call an agent makes
+  # as itself" when the redesign of ADR-141 to ADR-143 ships.
+
+  @wip
+  Rule: An agent sees itself on the platform, and no other agent
+
+    Example: builder sees itself and not scratch
+      Given Ada has an agent called "scratch"
+      And Ada has a running agent called "builder" that answers with the agents it sees on the platform
+      When Ada sends "Which agents do you see?" to "builder"
+      Then Ada sees "builder" answer with "builder"
+      And Ada sees "builder" answer without "scratch"
+
+  @wip
+  Rule: An agent manages its own schedules on the platform, and no other agent's
+
+    Example: builder makes a schedule for itself
+      Given Ada has a running agent called "builder" that makes a schedule called "nightly" for itself on the platform when it answers
+      When Ada sends "Schedule nightly" to "builder"
+      Then "builder" has a schedule called "nightly"
+
+    Example: builder cannot make a schedule for scratch
+      Given Ada has an agent called "scratch"
+      And Ada has a running agent called "builder" that makes a schedule called "nightly" for "scratch" on the platform when it answers
+      When Ada sends "Schedule nightly" to "builder"
+      Then the platform refuses "builder"
+      And "scratch" has no schedule called "nightly"
+
+  @wip
+  Rule: An owner switches what an agent may do on the platform as itself
+
+    Example: builder cannot make a schedule for itself once Ada switches that off
+      Given Ada has a running agent called "builder" that makes a schedule called "nightly" for itself on the platform when it answers
+      And Ada has switched off managing schedules for "builder" on itself
+      When Ada sends "Schedule nightly" to "builder"
+      Then the platform refuses "builder"
+      And "builder" has no schedule called "nightly"
+

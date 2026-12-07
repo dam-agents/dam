@@ -34,6 +34,24 @@ export interface AgentsDriver {
     name: string,
     section?: string,
   ): Promise<void>;
+  expectOwnedBy(person: Person, name: string, owner: Person): Promise<void>;
+  describe(person: Person, name: string, description: string): Promise<void>;
+  restart(person: Person, name: string): Promise<void>;
+}
+
+export interface EditorsDriver {
+  name(owner: Person, editor: Person, agentName: string): Promise<void>;
+  remove(owner: Person, editor: Person, agentName: string): Promise<void>;
+}
+
+export interface SchedulesDriver {
+  make(person: Person, agentName: string, name: string): Promise<void>;
+  expectListed(
+    owner: Person,
+    agentName: string,
+    name: string,
+    listed: boolean,
+  ): Promise<void>;
 }
 
 export interface ConnectionsDriver {
@@ -61,6 +79,11 @@ export interface ConnectionsDriver {
   ): Promise<void>;
   lookAtAgent(person: Person, agentName: string): Promise<void>;
   takePlatform(person: Person, agentName: string): Promise<void>;
+  switchOffAsItself(
+    person: Person,
+    agentName: string,
+    permission: string,
+  ): Promise<void>;
   expectPlatformHeld(
     person: Person,
     agentName: string,
@@ -264,12 +287,14 @@ export interface ArtifactsDriver {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: what a person does and observes in the When and Then steps of examples and journeys, by capability (session, agents, chat, sessions, live views, environment, egress, assistant, satellites, sidebar order, browser, artifacts, connections), independent of the surface they use. Each surface implements every capability its tagged scenarios reach, and the same feature file runs through each surface as its own Playwright project.
+ * UNIT_BOUNDARY_DESCRIPTION: what a person does and observes in the When and Then steps of examples and journeys, by capability (session, agents, editors, schedules, chat, sessions, live views, environment, egress, assistant, satellites, sidebar order, browser, artifacts, connections), independent of the surface they use. Each surface implements every capability its tagged scenarios reach, and the same feature file runs through each surface as its own Playwright project.
  */
 export interface Driver {
   readonly surface: Surface;
   readonly session: SessionDriver;
   readonly agents: AgentsDriver;
+  readonly editors: EditorsDriver;
+  readonly schedules: SchedulesDriver;
   readonly chat: ChatDriver;
   readonly artifacts: ArtifactsDriver;
   readonly connections: ConnectionsDriver;

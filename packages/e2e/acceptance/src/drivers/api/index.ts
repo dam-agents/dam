@@ -4,6 +4,8 @@ import type { Pages } from "../ui/pages.js";
 import { apiConnections } from "./connections.js";
 import { apiArtifacts } from "./artifacts.js";
 import { apiAgents } from "./agents.js";
+import { apiEditors } from "./editors.js";
+import { apiSchedules } from "./schedules.js";
 import { apiChat } from "./chat.js";
 import { apiAssistant } from "./assistant.js";
 import { apiBrowser } from "./browser.js";
@@ -23,6 +25,8 @@ export function apiDriver(world: World, pages: Pages): Driver {
     surface: "api",
     session: apiSession(world, pages),
     agents: apiAgents(world),
+    editors: apiEditors(world),
+    schedules: apiSchedules(world),
     chat: apiChat(world),
     artifacts: apiArtifacts(world),
     connections: apiConnections(world),

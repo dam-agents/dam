@@ -88,3 +88,63 @@ Feature: API keys
       And Ada has revoked the API key "ci"
       When Ada looks at the agents with the key "ci"
       Then Ada is refused as not signed in
+
+  # The Rules below state the access model of ADR-141, ADR-142 and ADR-143.
+  # They are tagged @wip until the redesign ships; the Rules above describe
+  # the keys of ADR-070 and go when it does.
+
+  @wip
+  Rule: A user's key may do what its scopes name, on everything its user owns, and nothing more
+
+    Example: Ada's key that may manage schedules makes a schedule on helper
+      Given Ada has an agent called "helper"
+      And Ada has an API key called "cron" that may "schedules:manage"
+      When Ada makes a schedule called "nightly" on "helper" with the key "cron"
+      Then "helper" has a schedule called "nightly"
+
+    Example: Ada's key that may manage schedules cannot describe helper
+      Given Ada has an agent called "helper"
+      And Ada has an API key called "cron" that may "schedules:manage"
+      When Ada describes "helper" as "nightly builds" with the key "cron"
+      Then Ada is refused as not allowed
+
+  @wip
+  Rule: Making and deleting agents is managing the account's agents, and nothing else
+
+    Example: Ada's key that may manage agents cannot describe scratch
+      Given Ada has an agent called "scratch"
+      And Ada has an API key called "admin" that may "agents:manage"
+      When Ada describes "scratch" as "nightly builds" with the key "admin"
+      Then Ada is refused as not allowed
+
+  @wip
+  Rule: A key for an agent may act on that agent alone, with the scopes it holds there
+
+    Example: Ada's key for helper makes a schedule on helper
+      Given Ada has a running agent called "helper"
+      And Ada has an API key called "ci" for "helper" that may "schedules:manage" there
+      When Ada makes a schedule called "nightly" on "helper" with the key "ci"
+      Then "helper" has a schedule called "nightly"
+
+    Example: Ada's key for helper cannot make a schedule on scratch
+      Given Ada has a running agent called "helper"
+      And Ada has an agent called "scratch"
+      And Ada has an API key called "ci" for "helper" that may "schedules:manage" there
+      When Ada makes a schedule called "nightly" on "scratch" with the key "ci"
+      Then Ada is refused as not allowed
+
+  @wip
+  Rule: A key for an agent holds only what an agent may ever do
+
+    Example: Ada cannot make a key for helper that manages its connections
+      Given Ada has a running agent called "helper"
+      When Ada makes an API key for "helper" that may "connections:manage" there
+      Then Ada is told an agent may never hold "connections:manage"
+
+  @wip
+  Rule: No key holds a permission that only a person signed in may use
+
+    Example: Ada cannot make a key that makes API keys
+      When Ada makes an API key that may "apiKeys:manage"
+      Then Ada is told only a person signed in may use "apiKeys:manage"
+
