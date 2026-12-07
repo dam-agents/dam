@@ -515,13 +515,19 @@ export function createBoltSlackGateway(
       });
 
       bolt.event("app_home_opened", async ({ event, context }) => {
-        const opened = event as { tab?: string; user: string; team?: string };
+        const opened = event as {
+          tab?: string;
+          user: string;
+          team?: string;
+          channel?: string;
+        };
         /* UNIT_BOUNDARY_DESCRIPTION: Slack sends this for the Messages tab as
          * well, and only the Home tab is the page this app draws. */
         if (opened.tab !== "home") return;
         await handlers.onHomeOpened({
           teamId: opened.team ?? context.teamId ?? NO_WORKSPACE,
           userId: opened.user,
+          ...(opened.channel ? { channel: opened.channel } : {}),
         });
       });
 

@@ -41,6 +41,7 @@ import {
   type SlackWebLinks,
   postDeletedNotice,
   supersededTurnNote,
+  webAppBase,
 } from "./slack-turn-copy.js";
 import { match, P } from "ts-pattern";
 import type { SlackConversationStanding } from "../services/slack-workspace-probe.js";
@@ -232,12 +233,16 @@ import {
   checkChannelBlocks,
   countChannelBlocks,
   type AgentAction,
+  type ChannelBlock,
 } from "../domain/channel-blocks.js";
 import {
   assistantDmGreeting,
   linkButtonReply,
 } from "../domain/slack-onboarding.js";
-import { slackHomeView } from "../domain/slack-home.js";
+import {
+  slackHomeUnavailableView,
+  slackHomeView,
+} from "../domain/slack-home.js";
 import { mentionedCommand, parseSwitchArgs } from "./slack-mention-commands.js";
 import {
   agentContextBlock,
@@ -1766,16 +1771,15 @@ export type SlackWorkerDeps = {
    * it, because the sign-in finishes on whichever replica answers the browser. */
   pendingDmMessages?: TtlStore<SlackMentionEvent[]>;
   dmPairing?: SlackDmPairingPort;
-  /* UNIT_BOUNDARY_DESCRIPTION: the account a link names for a Slack person in
-   * one workspace — the same decision the Bridge reads, so a link proven in
-   * another workspace never shows its owner's agents here. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the Home tab's two reads: the account a link names
+   * for a Slack person in one workspace, so a link proven in another workspace
+   * never shows its owner's agents here, and that owner's agents as an id and a
+   * name — a projection, since the page needs nothing else and Slack is not where
+   * an agent's settings belong. */
   slackOwnerIn: (
     teamId: SlackWorkspace,
     slackUserId: string,
   ) => Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the ids and names of an owner's agents, for the
-   * Home tab only: a projection, since the page needs nothing else about them
-   * and Slack is not where an agent's settings belong. */
   ownedAgentNames: (
     ownerSub: string,
   ) => Promise<{ id: string; name: string }[]>;
@@ -1903,6 +1907,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     untaggedNoteQuietMs = UNTAGGED_NOTE_QUIET_MS,
   } = deps;
   const brandShort = brand.short;
+  const webBase = webAppBase(uiBaseUrl);
   let gateway: SlackGateway | null = null;
 
   /* UNIT_BOUNDARY_DESCRIPTION: A DM the Bridge revoked admits no turn and takes
@@ -6249,16 +6254,16 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .exhaustive();
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the web app's pages a Slack answer or the Home
-   * tab may send a person to, built here from the one base URL the server
-   * knows, so nothing an agent holds has to name an address. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the web app's pages a Slack answer may send a
+   * person to, built on the one base URL the server knows, so nothing an agent
+   * holds has to name an address. */
   function webPages(): SlackWebLinks {
     return {
-      agents: `${uiBaseUrl}/`,
-      settings: `${uiBaseUrl}/settings`,
-      connections: `${uiBaseUrl}/settings/connections`,
-      apiKeys: `${uiBaseUrl}/settings/api-keys`,
-      agentPage: `${uiBaseUrl}/sandboxes/`,
+      agents: `${webBase}/`,
+      settings: `${webBase}/settings`,
+      connections: `${webBase}/settings/connections`,
+      apiKeys: `${webBase}/settings/api-keys`,
+      agentPage: `${webBase}/sandboxes/`,
     };
   }
 
@@ -6277,6 +6282,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   function paintHome(
     teamId: SlackWorkspace,
     slackUserId: string,
+    channel?: string,
   ): Promise<void> {
     const key = `${teamId}|${slackUserId}`;
     const state = homeRenders.get(key) ?? { wanted: 0, running: false };
@@ -6288,7 +6294,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       try {
         while (state.wanted > 0) {
           state.wanted = 0;
-          await drawHome(teamId, slackUserId);
+          await drawHome(teamId, slackUserId, channel);
         }
       } finally {
         state.running = false;
@@ -6297,67 +6303,74 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     })();
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the DM a Get started button signs in to: the one
+   * Slack named on the open when it is an IM, else the one its own
+   * `conversations.open` returns. A linked viewer needs neither. */
+  async function getStartedChannel(
+    gw: SlackGateway,
+    teamId: SlackWorkspace,
+    slackUserId: string,
+    channel: string | undefined,
+  ): Promise<string> {
+    if (channel && isDirectMessageId(channel)) return channel;
+    const opened = await gw.openDirectMessage(slackUserId, teamId);
+    if (!isDirectMessageId(opened))
+      throw new Error("Slack returned no direct message with that person");
+    return opened;
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: what the Home tab of one person shows, drawn on
    * every open: the welcome that offers the same sign-in the DM does, or their
    * agents and the web-app pages. The account is the one this workspace's link
-   * names — never a link proven elsewhere — and a read that could not answer
-   * draws nothing rather than guessing, so a failure never shows one state for
-   * another. */
+   * names — never a link proven elsewhere — and a lookup or link that failed
+   * draws the page that claims nothing rather than leaving the last account's
+   * list on the screen. */
   async function drawHome(
     teamId: SlackWorkspace,
     slackUserId: string,
+    channel?: string,
   ): Promise<void> {
     const gw = await ensureGateway();
     if (!gw || !slackUserId) return;
     const pages = webPages();
-    let ownerSub: string | null;
-    let dmChannelId: string;
-    let agents: { id: string; name: string }[];
-    try {
-      dmChannelId = await gw.openDirectMessage(slackUserId, teamId);
-      if (!isDirectMessageId(dmChannelId)) return;
-      ownerSub = await slackOwnerIn(teamId, slackUserId);
-      agents = ownerSub ? await ownedAgentNames(ownerSub) : [];
-    } catch (err) {
-      getLogger().warn(
-        { teamId, userId: slackUserId, code: slackErrorCode(err) },
-        "slack.home.indeterminate: nothing was drawn",
-      );
-      return;
-    }
     const app = {
       brandName: brand.name,
       agentsUrl: pages.agents,
       settingsUrl: pages.settings,
       connectionsUrl: pages.connections,
     };
+    let view: ChannelBlock;
     try {
-      await gw.publishHome({
-        teamId,
-        userId: slackUserId,
-        /* UNIT_BOUNDARY_DESCRIPTION: a linked page offers no sign-in, so no
-         * flow is minted for a person who will not use it. */
-        view: ownerSub
-          ? slackHomeView({
-              ...app,
-              linked: {
-                agents: agents.map((agent) => ({
-                  name: agent.name,
-                  url: agentPageUrl(uiBaseUrl, agent.id, "setup"),
-                })),
-              },
-            })
-          : slackHomeView({
-              ...app,
-              linked: null,
-              getStartedUrl: await authorizeUrl(
-                "onboard",
-                slackUserId,
-                dmChannelId,
-                teamId,
-              ),
-            }),
-      });
+      const ownerSub = await slackOwnerIn(teamId, slackUserId);
+      view = ownerSub
+        ? slackHomeView({
+            ...app,
+            linked: {
+              agents: (await ownedAgentNames(ownerSub)).map((agent) => ({
+                name: agent.name,
+                url: agentPageUrl(webBase, agent.id, "setup"),
+              })),
+            },
+          })
+        : slackHomeView({
+            ...app,
+            linked: null,
+            getStartedUrl: await authorizeUrl(
+              "onboard",
+              slackUserId,
+              await getStartedChannel(gw, teamId, slackUserId, channel),
+              teamId,
+            ),
+          });
+    } catch (err) {
+      getLogger().warn(
+        { teamId, userId: slackUserId, code: slackErrorCode(err) },
+        "slack.home.unavailable: showing the page that claims nothing",
+      );
+      view = slackHomeUnavailableView({ brandName: brand.name });
+    }
+    try {
+      await gw.publishHome({ teamId, userId: slackUserId, view });
     } catch (err) {
       if (slackErrorCode(err) === "not_enabled") {
         if (!homeOff.has(teamId)) {
@@ -9923,7 +9936,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         onBotJoinedChannel: handleBotJoinedChannel,
         onViewSubmission: handleViewSubmission,
         onMessageAction: handleMessageAction,
-        onHomeOpened: (event) => paintHome(event.teamId, event.userId),
+        onHomeOpened: (event) =>
+          paintHome(event.teamId, event.userId, event.channel),
         onSessionStopped: handleSessionStopped,
       });
       if (!connected) {

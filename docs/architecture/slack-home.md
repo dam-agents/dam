@@ -11,8 +11,7 @@ The same page holds the web addresses a Slack answer links.
 
 ### The page
 
-Slack reports every open of the tab, and the platform draws the page for that person then.
-
+Slack reports every open of the tab, with the direct message it was opened from, and the platform draws the page for that person then.
 A person this workspace has no link for gets a welcome and a **Get started** button.
 That is the same sign-in their DM offers ([assistant](assistant.md)), minted for their own DM, so the page adds no second way in.
 
@@ -22,7 +21,7 @@ The list names at most twenty agents, and then a line that points at the agent l
 
 Which account the page shows is decided per workspace: the link that names this workspace, or a legacy link that recorded none only while the install serves exactly one workspace.
 A link proven in another workspace is no evidence here, so it shows nobody's agents.
-A read that cannot answer draws nothing, rather than showing one state for another.
+A read that cannot answer draws a page that claims nothing, because Slack keeps showing the last page it was given.
 
 Every name is escaped and every long row is cut, so an Agent's name can never become markup and a page never exceeds Slack's limits.
 An install whose app has no Home tab answers the publish with `not_enabled`: the platform logs that once per workspace and draws nothing there.

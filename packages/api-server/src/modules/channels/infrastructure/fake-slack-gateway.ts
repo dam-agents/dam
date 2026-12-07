@@ -113,9 +113,17 @@ export interface FakeSlackGateway extends SlackGateway {
   fireBotJoinedChannel(event: FiredSlackBotJoin): Promise<void>;
   fireViewSubmission(event: SlackViewSubmission): Promise<void>;
   fireMessageAction(event: FiredSlackMessageAction): Promise<void>;
-  fireHomeOpened(event: { teamId?: string; userId: string }): Promise<void>;
+  fireHomeOpened(event: {
+    teamId?: string;
+    userId: string;
+    /* UNIT_BOUNDARY_DESCRIPTION: the conversation Slack names for the open; null
+     * stands for a client that omits it. */
+    channel?: string | null;
+  }): Promise<void>;
   readHomeViews(): { teamId: string; userId: string; view: SlackBlock }[];
   refuseHome(code: string | null): void;
+  readDirectMessageOpens(): string[];
+  refuseOpenDirectMessage(code: string | null): void;
   readCommandMessage(): SlackMessageReplacement | null;
   fireSessionStopped(event: FiredSlackSessionStop): Promise<void>;
   readOutbound(): SlackOutboundRecord[];
@@ -258,6 +266,8 @@ export function createFakeSlackGateway(): FakeSlackGateway {
   const messageReactions = new Map<string, SlackMessageReaction[]>();
   const homeViews: { teamId: string; userId: string; view: SlackBlock }[] = [];
   let homeRefusal: string | null = null;
+  const directMessageOpens: string[] = [];
+  let directMessageRefusal: string | null = null;
   const messagesByRef = new Map<string, SlackMessage & { ts: string }>();
   const withOrigin = <T extends SlackMessage>(message: T): T =>
     message.origin === undefined &&
@@ -540,6 +550,8 @@ export function createFakeSlackGateway(): FakeSlackGateway {
     },
 
     async openDirectMessage(userId) {
+      directMessageOpens.push(userId);
+      if (directMessageRefusal) throw new Error(directMessageRefusal);
       return `D-${userId}`;
     },
 
@@ -590,9 +602,12 @@ export function createFakeSlackGateway(): FakeSlackGateway {
     },
 
     async fireHomeOpened(input) {
+      const channel =
+        input.channel === undefined ? `D-${input.userId}` : input.channel;
       const event: SlackHomeOpenedEvent = {
         teamId: input.teamId ?? FAKE_WORKSPACE,
         userId: input.userId,
+        ...(channel === null ? {} : { channel }),
       };
       await requireHandlers().onHomeOpened(event);
     },
@@ -603,6 +618,14 @@ export function createFakeSlackGateway(): FakeSlackGateway {
 
     refuseHome(code) {
       homeRefusal = code;
+    },
+
+    readDirectMessageOpens() {
+      return [...directMessageOpens];
+    },
+
+    refuseOpenDirectMessage(code) {
+      directMessageRefusal = code;
     },
 
     async fireSessionStopped(input) {

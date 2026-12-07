@@ -155,11 +155,15 @@ export interface SlackSessionStoppedEvent {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Someone opened the app's Home tab in a workspace.
  * Slack sends it for the Messages tab too, which is not this page, so the
- * adapter passes only the Home tab on.
+ * adapter passes only the Home tab on. `channel` is the conversation Slack
+ * names for that open: the IM with the app, which saves a `conversations.open`
+ * on a page that needs no DM. Slack omits it for some clients, so it is a hint
+ * and never a requirement.
  */
 export interface SlackHomeOpenedEvent {
   teamId: SlackWorkspace;
   userId: string;
+  channel?: string;
 }
 
 export interface SlackGatewayHandlers {

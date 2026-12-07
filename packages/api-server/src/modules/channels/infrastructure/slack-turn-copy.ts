@@ -139,6 +139,16 @@ function identitySentences(
 }
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: The one public base every address of the web app is
+ * built on. An operator's `urls.ui` may end in a slash and the UI matches
+ * single-slash paths, so the trailing slashes go once here, and any path the base
+ * already names stays.
+ */
+export function webAppBase(uiBaseUrl: string): string {
+  return uiBaseUrl.replace(/\/+$/, "");
+}
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: The pages of the web app a Slack answer may send a
  * person to, as the server built them. They are addresses, not Slack link
  * markup: your text reaches Slack as Markdown, so a link is `[label](url)` or

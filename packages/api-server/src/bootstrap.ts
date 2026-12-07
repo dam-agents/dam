@@ -178,6 +178,7 @@ import {
 } from "./modules/channels/services/slack-dm-bridge-service.js";
 import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import { ownerLinkedIn } from "./modules/channels/domain/slack-dm-bridge.js";
+import { webAppBase } from "./modules/channels/infrastructure/slack-turn-copy.js";
 import {
   findIdentityByExternalUser,
   findExternalUsersByIdentity,
@@ -2170,11 +2171,11 @@ export async function bootstrap() {
    * every unrelated binding stay, which is why nothing here deletes by
    * conversation alone. */
   const slackDmBridges = createSlackDmBridgesRepository(db);
-  /* UNIT_BOUNDARY_DESCRIPTION: the one decision about who a Slack person is in a
-   * workspace, read by the Home tab and by notifications of their own: the link
-   * that names this workspace, or a legacy link that recorded none only while
-   * this install serves exactly one — otherwise nobody, because a link proven
-   * elsewhere is not evidence about this workspace. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the decision about who a Slack person is in one
+   * workspace that the Home tab reads, and only it: the link that names this
+   * workspace, or a legacy link that recorded none only while this install
+   * serves exactly one — otherwise nobody, because a link proven elsewhere is no
+   * evidence here. The install inventory is read only for a legacy link. */
   const slackOwnerIn = async (
     teamId: string,
     slackUserId: string,
@@ -2182,7 +2183,7 @@ export async function bootstrap() {
     ownerLinkedIn(
       await identityLinkService.resolveLink("slack", slackUserId),
       teamId,
-      await listActiveSlackWorkspaces(),
+      listActiveSlackWorkspaces,
     );
   const slackDmRevoker = createSlackDmRevoker({ bridges: slackDmBridges });
   const dmBridges: SlackDmBridgePort = {
@@ -2492,7 +2493,7 @@ export async function bootstrap() {
       ),
     brandShort: config.brand.short,
     webUrlOf: (agentId) =>
-      `${config.uiBaseUrl}/chat/${encodeURIComponent(agentId)}`,
+      `${webAppBase(config.uiBaseUrl)}/chat/${encodeURIComponent(agentId)}`,
   });
 
   const resourceAlerts = composeResourceAlerts({

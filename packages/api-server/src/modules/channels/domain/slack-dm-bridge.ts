@@ -82,17 +82,21 @@ export function acceptDirectMessage(
  * link a Slack user can have: a link that names this workspace, or — only while
  * this install serves exactly one workspace — a legacy link that recorded none.
  * A link proven elsewhere is no evidence about this workspace, and an ambiguous
- * legacy link names nobody, so neither ever shows what that account holds.
+ * legacy link names nobody, so neither ever shows what that account holds. The
+ * install inventory is read through a function because only a legacy link needs
+ * it, and a Home open must not cost that read otherwise.
  */
-export function ownerLinkedIn(
+export async function ownerLinkedIn(
   link: { keycloakSub: string; teamId: string | null } | null,
   teamId: string,
-  activeWorkspaces: readonly string[],
-): string | null {
+  activeWorkspaces: () => Promise<readonly string[]>,
+): Promise<string | null> {
   if (!link) return null;
   if (link.teamId === teamId) return link.keycloakSub;
   if (link.teamId !== null) return null;
-  const active = activeWorkspaces.filter((workspace) => workspace !== "");
+  const active = (await activeWorkspaces()).filter(
+    (workspace) => workspace !== "",
+  );
   return active.length === 1 && active[0] === teamId ? link.keycloakSub : null;
 }
 
