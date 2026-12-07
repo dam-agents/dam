@@ -51,7 +51,12 @@ export function createSlackOAuthRoutes(deps: {
     const error = c.req.query("error");
 
     if (error) {
-      return c.text(`Login failed: ${error}`, 400);
+      return c.text(
+        error === "access_denied"
+          ? `The sign-in was cancelled. Run \`/${deps.brandShort} login\` again.`
+          : `The sign-in did not finish. Run \`/${deps.brandShort} login\` again.`,
+        400,
+      );
     }
 
     if (!code || !state) {

@@ -89,7 +89,12 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
       return c.redirect(`${deps.uiBaseUrl}${returnTo}?${params.toString()}`);
     };
 
-    if (providerError) return respondError(providerError);
+    if (providerError)
+      return respondError(
+        providerError === "access_denied"
+          ? "The sign-in was cancelled."
+          : "The sign-in did not finish.",
+      );
     if (!code || !state) return respondError("missing parameters");
     if (!peeked) return respondError("invalid state");
 

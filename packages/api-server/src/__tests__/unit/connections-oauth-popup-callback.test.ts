@@ -30,7 +30,7 @@ function app(popup: boolean) {
 }
 
 describe("OAuth popup callback page", () => {
-  // TEST_SCENARIO: the provider answers with an error; the popup page broadcasts it with the connection it belongs to, beside the postMessage to the opener.
+  // TEST_SCENARIO: the provider answers with an error; the popup page broadcasts local copy with the connection it belongs to, beside the postMessage to the opener, and the value the provider wrote goes nowhere.
   it("broadcasts the result with its connection", async () => {
     const res = await app(true).request(
       "/api/oauth/callback?error=access_denied&state=s1",
@@ -41,10 +41,28 @@ describe("OAuth popup callback page", () => {
     expect(html).toContain('new BroadcastChannel("platform-oauth")');
     expect(html).toContain("window.opener.postMessage(result,");
     expect(html).toContain(
-      '{"source":"platform-oauth","oauth":"error","message":"access_denied","connection":"conn-1"}',
+      '{"source":"platform-oauth","oauth":"error","message":"The sign-in was cancelled.","connection":"conn-1"}',
     );
     expect(html).toContain(
       "The sign-in did not finish. You can close this window and try again in Test.",
+    );
+  });
+
+  // TEST_SCENARIO: the provider writes its own reason in the error value, which is not something the person or the app may see; both channels carry the fixed line instead.
+  it("carries none of the provider's own error text", async () => {
+    const popup = await app(true).request(
+      "/api/oauth/callback?error=provider-marker&state=s1",
+    );
+    const html = await popup.text();
+    const fullPage = await app(false).request(
+      "/api/oauth/callback?error=provider-marker&state=s1",
+    );
+
+    expect(html).not.toContain("provider-marker");
+    expect(html).toContain('"message":"The sign-in did not finish."');
+    expect(fullPage.headers.get("location")).not.toContain("provider-marker");
+    expect(fullPage.headers.get("location")).toContain(
+      "message=The+sign-in+did+not+finish.",
     );
   });
 

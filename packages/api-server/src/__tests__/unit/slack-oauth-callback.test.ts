@@ -305,6 +305,26 @@ describe("slack oauth callback — the confirm page", () => {
     expect(login.link).not.toHaveBeenCalled();
   });
 
+  // TEST_SCENARIO: the sign-in comes back refused, and the provider's own error value is not something the person may see; a known outcome gets local copy and anything else one fixed line.
+  it("answers a refused sign-in in its own words", async () => {
+    const h = makeHarness({ intent: "login" });
+
+    const cancelled = await h.routes.request(
+      "/api/slack/oauth/callback?error=access_denied&state=state-1",
+    );
+    const unusual = await h.routes.request(
+      "/api/slack/oauth/callback?error=provider-marker&state=state-1",
+    );
+
+    expect(cancelled.status).toBe(400);
+    expect(await cancelled.text()).toContain("The sign-in was cancelled");
+    expect(unusual.status).toBe(400);
+    const page = await unusual.text();
+    expect(page).not.toContain("provider-marker");
+    expect(page).toContain("The sign-in did not finish");
+    expect(exchangeCodeForTokens).not.toHaveBeenCalled();
+  });
+
   // TEST_SCENARIO: a stale bind pending flow goes to the picker's error page, as before.
   it("expires a stale bind pending flow to the picker error page", async () => {
     const h = makeHarness({
