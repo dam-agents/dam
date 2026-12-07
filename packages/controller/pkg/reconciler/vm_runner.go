@@ -270,6 +270,9 @@ func (r *AgentReconciler) writeRunnerUsageSecret(ctx context.Context, name, ns s
 	if err != nil {
 		return err
 	}
+	if existing.DeletionTimestamp != nil {
+		return errRunnerTerminating
+	}
 	/* UNIT_BOUNDARY_DESCRIPTION: a Secret already at this name that does not carry the runner's own marker belongs to someone else, and writing would overwrite its data: the controller leaves it alone and reports the name it could not take. */
 	if existing.Labels[vmRunnerUsageLabel] != "true" {
 		return fmt.Errorf("secret %s already exists and is not a runner usage Secret", name)
@@ -435,7 +438,11 @@ func (r *AgentReconciler) ensureRunnerToken(ctx context.Context, owner string, r
 	}
 	created, err := r.client.CoreV1().Secrets(ns).Create(ctx, sec, metav1.CreateOptions{})
 	if k8serrors.IsAlreadyExists(err) {
-		return r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		existing, err = r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		if err == nil && existing.DeletionTimestamp != nil {
+			return nil, errRunnerTerminating
+		}
+		return existing, err
 	}
 	return created, err
 }

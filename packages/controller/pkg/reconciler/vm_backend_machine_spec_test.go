@@ -467,6 +467,7 @@ func TestAUsageSecretAppearingBeforeCreateIsCheckedBeforeCaching(t *testing.T) {
 		})
 
 		require.Error(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, raced)
 		_, cached := r.usageSecrets.Load(testOwner)
 		assert.False(t, cached, "a foreign Secret must not be cached as written")
 		require.Error(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil), "later reconciles must keep checking instead of hitting the cache")
@@ -505,6 +506,7 @@ func TestAUsageSecretAppearingBeforeCreateIsCheckedBeforeCaching(t *testing.T) {
 		})
 
 		require.NoError(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, raced)
 		_, cached := r.usageSecrets.Load(testOwner)
 		assert.True(t, cached)
 	})
@@ -534,6 +536,7 @@ func TestAUsageSecretAppearingBeforeCreateIsCheckedBeforeCaching(t *testing.T) {
 		})
 
 		require.NoError(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, raced)
 		_, cached := r.usageSecrets.Load(testOwner)
 		assert.True(t, cached)
 
@@ -542,6 +545,108 @@ func TestAUsageSecretAppearingBeforeCreateIsCheckedBeforeCaching(t *testing.T) {
 		assert.Equal(t, vmRunnerComponent, again.Labels["app.kubernetes.io/component"])
 		assert.Equal(t, vmrunner.MintUsageCapability("tok"), string(again.Data["capability"]))
 	})
+
+	t.Run("terminating winner", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		cs := r.client.(*fake.Clientset)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		now := metav1.Now()
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              name,
+					Namespace:         r.config.Namespace,
+					Labels:            labels,
+					DeletionTimestamp: &now,
+				},
+				Data: map[string][]byte{
+					"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+					"ca.crt":     []byte("ca"),
+					"capability": []byte(vmrunner.MintUsageCapability("tok")),
+				},
+			}))
+			return false, nil, nil
+		})
+
+		err := r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil)
+		assert.True(t, raced)
+		require.ErrorIs(t, err, errRunnerTerminating)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a terminating usage Secret must not be cached")
+	})
+
+	t.Run("already terminating on read", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		now := metav1.Now()
+		_, err := r.client.CoreV1().Secrets(r.config.Namespace).Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              name,
+				Namespace:         r.config.Namespace,
+				Labels:            labels,
+				DeletionTimestamp: &now,
+			},
+			Data: map[string][]byte{
+				"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+				"ca.crt":     []byte("ca"),
+				"capability": []byte(vmrunner.MintUsageCapability("tok")),
+			},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		err = r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil)
+		require.ErrorIs(t, err, errRunnerTerminating)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a terminating usage Secret must not be cached")
+	})
+}
+
+// TEST_SCENARIO: a runner token Secret that appears between the controller's read and its create while already being deleted must not be adopted; the controller reports errRunnerTerminating so the next reconcile creates a fresh token once deletion completes.
+func TestARunnerTokenSecretTerminatingBeforeCreateIsNotAdopted(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	name := r.runnerName(testOwner)
+	require.NoError(t, r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, name, metav1.DeleteOptions{}))
+	cs := r.client.(*fake.Clientset)
+	now := metav1.Now()
+	raced := false
+	cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if raced {
+			return false, nil, nil
+		}
+		sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+		if !ok || sec.Name != name {
+			return false, nil, nil
+		}
+		raced = true
+		require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              name,
+				Namespace:         r.config.Namespace,
+				Labels:            vmRunnerLabels(testOwner, r.config.ReleaseName),
+				DeletionTimestamp: &now,
+			},
+			Data: map[string][]byte{"token": []byte("dying")},
+		}))
+		return false, nil, nil
+	})
+
+	_, err := r.ensureRunnerToken(ctx, testOwner, nil)
+	assert.True(t, raced)
+	require.ErrorIs(t, err, errRunnerTerminating)
 }
 
 // TEST_SCENARIO: the default template's mounts — HOME persisted, /tmp not — are what every shipped template and starter kit declares, and they are exactly what a machine already does: HOME on the disk, everything else discarded with the root at the next stop. So the common case reconciles with nothing to decide.
