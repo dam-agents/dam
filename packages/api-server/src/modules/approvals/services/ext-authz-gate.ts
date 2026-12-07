@@ -8,7 +8,7 @@ import {
 } from "../infrastructure/acp-frames.js";
 import { securityLog } from "../../../core/security-log.js";
 import { emit, EventType } from "../../../events.js";
-import { auditPath } from "../domain/audit-path.js";
+import { auditPath } from "../../../core/audit-path.js";
 import { hasDotSegment } from "../domain/dot-segment.js";
 import { canonicalEgressHost, PLATFORM_REFUSAL_HEADER } from "api-server-api";
 import type { SpendCheck } from "../../spend/index.js";

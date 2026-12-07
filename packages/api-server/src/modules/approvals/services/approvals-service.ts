@@ -15,7 +15,7 @@ import {
   pickOptionId,
 } from "../infrastructure/wrapper-response-frames.js";
 import { securityLog } from "../../../core/security-log.js";
-import { auditedRulePath } from "../domain/audit-path.js";
+import { auditedRulePath } from "../../../core/audit-path.js";
 import { emit, EventType } from "../../../events.js";
 
 function emitResolved(row: PendingApprovalRow, verdict: ApprovalVerdict): void {

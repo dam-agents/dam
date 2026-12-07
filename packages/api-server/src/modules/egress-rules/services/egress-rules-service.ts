@@ -17,7 +17,7 @@ import type { AgentL7HostsPort } from "../infrastructure/k8s-agent-l7-hosts-port
 import type { PresetSeeder } from "./preset-seeder.js";
 import { reconvergeAgentL7Hosts } from "./l7-promotion-reconcile.js";
 import { createEgressRuleWriter } from "./egress-rule-writer.js";
-import { auditedRulePath } from "../../approvals/domain/audit-path.js";
+import { auditedRulePath } from "../../../core/audit-path.js";
 import { securityLog } from "../../../core/security-log.js";
 
 export interface CreateEgressRulesServiceDeps {

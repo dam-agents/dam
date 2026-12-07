@@ -4,7 +4,7 @@ import type { EgressProposalInput } from "api-server-api";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { PendingApprovalRow } from "../domain/types.js";
 import type { EgressRuleMatcher } from "./ext-authz-gate.js";
-import { auditPath } from "../domain/audit-path.js";
+import { auditPath } from "../../../core/audit-path.js";
 import { securityLog } from "../../../core/security-log.js";
 import { emit, EventType } from "../../../events.js";
 
