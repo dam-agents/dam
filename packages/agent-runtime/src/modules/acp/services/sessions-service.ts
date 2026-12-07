@@ -37,56 +37,11 @@ function newestTail(
     : { frames: history.frames.slice(start), truncated: true };
 }
 
-const HARNESS_LISTING_TTL_MS = 30_000;
-// UNIT_BOUNDARY_DESCRIPTION: how long a list read waits for a harness listing still being read. The first read after a boot starts the harness cold, which takes seconds; past this the read answers from the platform's own session records and the last listing, and announces a change once the harness answers.
-const HARNESS_LISTING_GRACE_MS = 300;
-
-const HARNESS_ONLY_META: PlatformSessionMeta = { mode: "terminal" };
 const MAX_HARNESS_PAGES = 200;
 
 interface HarnessListPage {
-  sessions?: (ListedHarnessSession & {
-    _meta?: { platform?: { autoTitle?: string | null } };
-  })[];
+  sessions?: ListedHarnessSession[];
   nextCursor?: string | null;
-}
-
-async function readHarnessListing(
-  caller: InProcessCaller,
-  log: (msg: string) => void,
-): Promise<ListedHarnessSession[]> {
-  await caller.request("initialize", {
-    protocolVersion: 1,
-    clientCapabilities: { fs: {} },
-    clientInfo: { name: "platform-sessions", version: "1.0.0" },
-  });
-  const byId = new Map<string, ListedHarnessSession>();
-  let cursor: string | undefined;
-  for (let page = 0; ; page++) {
-    if (page === MAX_HARNESS_PAGES) {
-      log(
-        `session list: stopped after ${MAX_HARNESS_PAGES} harness pages with ${byId.size} sessions; older ones are not listed`,
-      );
-      break;
-    }
-    const result = await caller.request<HarnessListPage>("session/list", {
-      cwd: ".",
-      ...(cursor !== undefined && { cursor }),
-    });
-    for (const { sessionId, title, updatedAt, _meta } of result.sessions ??
-      []) {
-      const autoTitle = _meta?.platform?.autoTitle;
-      if (!byId.has(sessionId))
-        byId.set(sessionId, {
-          sessionId,
-          title: (autoTitle !== undefined ? autoTitle : title) ?? null,
-          updatedAt: updatedAt ?? null,
-        });
-    }
-    cursor = result.nextCursor ?? undefined;
-    if (cursor === undefined) break;
-  }
-  return [...byId.values()];
 }
 
 export interface RuntimeSessionsService extends SessionsService {
@@ -131,73 +86,8 @@ export function createSessionsService(deps: {
   terminalSessionPins?: () => PlatformSessionOf;
   sessionRepositories?: (sessionId: string) => SessionRepository[];
   log: (msg: string) => void;
-  now?: () => number;
 }): RuntimeSessionsService {
-  const now = deps.now ?? Date.now;
   const adopting = new Set<string>();
-  let listing:
-    | {
-        readAt: number;
-        sessions: Promise<ListedHarnessSession[]>;
-        announced: boolean;
-      }
-    | undefined;
-  let lastListed: ListedHarnessSession[] = [];
-  deps.changes.watch(() => {
-    listing = undefined;
-  });
-
-  function harnessListing() {
-    if (listing && now() - listing.readAt < HARNESS_LISTING_TTL_MS)
-      return listing;
-    const caller = deps.openCaller();
-    const entry = {
-      readAt: now(),
-      sessions: readHarnessListing(caller, deps.log).finally(() =>
-        caller.close(),
-      ),
-      announced: false,
-    };
-    entry.sessions.then(
-      (sessions) => {
-        lastListed = sessions;
-      },
-      () => {
-        if (listing === entry) listing = undefined;
-      },
-    );
-    listing = entry;
-    return entry;
-  }
-
-  async function listedWithinGrace(): Promise<{
-    listed: ListedHarnessSession[];
-    complete: boolean;
-  }> {
-    const entry = harnessListing();
-    const late = Symbol("late");
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const result = await Promise.race([
-      entry.sessions,
-      new Promise<typeof late>((resolve) => {
-        timer = setTimeout(() => resolve(late), HARNESS_LISTING_GRACE_MS);
-      }),
-    ]).finally(() => clearTimeout(timer));
-    if (result !== late) return { listed: result, complete: true };
-    if (!entry.announced) {
-      entry.announced = true;
-      entry.sessions.then(
-        () => deps.changes.announce(),
-        (error: unknown) => {
-          deps.log(
-            `session list: the harness listing failed after the list was answered without it: ${error instanceof Error ? error.message : String(error)}`,
-          );
-          deps.changes.announce();
-        },
-      );
-    }
-    return { listed: lastListed, complete: false };
-  }
 
   function withRepositories(page: SessionPage): SessionPage {
     const repositoriesOf = deps.sessionRepositories;
@@ -214,15 +104,13 @@ export function createSessionsService(deps: {
   return {
     async list(query?: SessionListQuery): Promise<SessionPage> {
       const platformSessionOf = deps.terminalSessionPins?.();
-      const { listed, complete } = await listedWithinGrace();
-      const composed = composeSessionList(listed, deps.sessionMetadata.all(), {
+      const composed = composeSessionList([], deps.sessionMetadata.all(), {
         isTombstoned: (sessionId) =>
           deps.sessionMetadata.isTombstoned(sessionId),
         isRunning: deps.isRunning,
         platformSessionOf,
       });
-      const paged = withRepositories(pageSessions(composed, query));
-      return complete ? paged : { ...paged, incomplete: true };
+      return withRepositories(pageSessions(composed, query));
     },
 
     /**
@@ -328,15 +216,8 @@ export function createSessionsService(deps: {
       )
         return false;
       const entry = deps.sessionMetadata.get(sessionId);
-      if (
-        !entry &&
-        !(await harnessListing().sessions).some(
-          (s) => s.sessionId === sessionId,
-        )
-      )
-        return false;
-      const { customTitle: _previous, ...meta } =
-        entry?.meta ?? HARNESS_ONLY_META;
+      if (!entry) return false;
+      const { customTitle: _previous, ...meta } = entry.meta;
       deps.sessionMetadata.set(
         sessionId,
         input.title === null ? meta : { ...meta, customTitle: input.title },

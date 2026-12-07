@@ -164,6 +164,7 @@ import {
   type KeycloakOAuthConfig,
 } from "./identity-oauth.js";
 import { formatError } from "../../../core/format-error.js";
+import { slackErrorCode } from "./slack-error-code.js";
 import { channelDeny } from "./channel-authz.js";
 import { agentIconUrl } from "./agent-avatar-icons.js";
 import { getLogger } from "../../../core/logger.js";
@@ -1904,7 +1905,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         : null;
     } catch (err) {
       getLogger().warn(
-        { agentId, channelId, error: formatError(err) },
+        { agentId, channelId, code: slackErrorCode(err) },
         "slack.dm_bridge.unreadable",
       );
       return { error: BRIDGE_UNKNOWN_COPY };
@@ -2050,7 +2051,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           };
         } catch (err) {
           getLogger().warn(
-            { agentId: instanceName, error: formatError(err) },
+            { agentId: instanceName, code: slackErrorCode(err) },
             "slack.owner_dm_lookup.failed",
           );
           return { owner, ownerDirectMessage: false };
@@ -2347,7 +2348,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       ignored = await ignoredApps.list(channelId);
     } catch (err) {
       getLogger().warn(
-        { channelId, error: formatError(err) },
+        { channelId, code: slackErrorCode(err) },
         "slack.ignored_apps.unread",
       );
       return false;
@@ -2402,7 +2403,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
     } catch (err) {
       getLogger().warn(
-        { channelId: event.channel, error: formatError(err) },
+        { channelId: event.channel, code: slackErrorCode(err) },
         "slack.bot_post.pause_unposted",
       );
     }
@@ -2427,7 +2428,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
     } catch (err) {
       getLogger().warn(
-        { channelId, error: formatError(err) },
+        { channelId, code: slackErrorCode(err) },
         "slack.bot_post.drop_unrecorded",
       );
     }
@@ -2557,7 +2558,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
     } catch (err) {
       getLogger().warn(
-        { agentId: instanceName, error: formatError(err) },
+        { agentId: instanceName, code: slackErrorCode(err) },
         "owner_request.turn_end_lines_failed",
       );
     }
@@ -2795,8 +2796,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       const user = await lookupUser(gw, workspace, userId);
       return user?.displayName || user?.realName || user?.username || null;
     } catch (err) {
+      const code = slackErrorCode(err);
       process.stderr.write(
-        `[slack] users.info failed for ${userId}: ${formatError(err)}\n`,
+        `[slack] users.info failed for ${userId}${code ? ` (${code})` : ""}\n`,
       );
       return null;
     }
@@ -2820,8 +2822,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       try {
         lookup = await gw.getConversationInfo(ref.channelId, ref.teamId);
       } catch (err) {
+        const code = slackErrorCode(err);
         process.stderr.write(
-          `[slack] conversations.info failed for ${ref.channelId}: ${formatError(err)}\n`,
+          `[slack] conversations.info failed for ${ref.channelId}${code ? ` (${code})` : ""}\n`,
         );
         return null;
       } finally {
@@ -2894,7 +2897,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       owner = await getInstanceOwner(instanceName);
     } catch (err) {
       getLogger().warn(
-        { agentId: instanceName, step: "owner", error: formatError(err) },
+        { agentId: instanceName, step: "owner", code: slackErrorCode(err) },
         "slack.owner_lookup.failed",
       );
       return null;
@@ -2915,7 +2918,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return await ownerDisplayName(owner);
     } catch (err) {
       getLogger().warn(
-        { agentId: instanceName, step: "name", error: formatError(err) },
+        { agentId: instanceName, step: "name", code: slackErrorCode(err) },
         "slack.owner_lookup.failed",
       );
       return null;
@@ -2935,7 +2938,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return inWorkspace?.externalUserId ?? null;
     } catch (err) {
       getLogger().warn(
-        { agentId: instanceName, step: "link", error: formatError(err) },
+        { agentId: instanceName, step: "link", code: slackErrorCode(err) },
         "slack.owner_lookup.failed",
       );
       return null;
@@ -3246,7 +3249,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         .resolveSlackChannelsByInstance(instanceName)
         .catch((err: unknown) => {
           getLogger().warn(
-            { instanceName, err: formatError(err) },
+            { instanceName, code: slackErrorCode(err) },
             "slack.persona.bindings_unavailable: posting with the robot face",
           );
           return [];
@@ -3355,7 +3358,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       const refusal = post.cardBlocks ? slackBlocksRefusal(err) : null;
       if (!refusal) throw err;
       getLogger().warn(
-        { channelId, err: formatError(err) },
+        { channelId, code: slackErrorCode(err) },
         "slack.card.refused",
       );
       throw refusal;
@@ -3438,7 +3441,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         .deleteFile(fileId, teamId)
         .catch((err: unknown) =>
           getLogger().warn(
-            { fileId, err: formatError(err) },
+            { fileId, code: slackErrorCode(err) },
             "slack.post_edit.file_left: a replaced file stays in the workspace",
           ),
         );
@@ -3483,7 +3486,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       })
       .catch((err: unknown) =>
         getLogger().warn(
-          { channelId: target.id, ts, err: formatError(err) },
+          { channelId: target.id, ts, code: slackErrorCode(err) },
           "slack.file_post.mark_failed: the post cannot be edited later",
         ),
       );
@@ -3499,7 +3502,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     threadTs: string | undefined,
     persona: Pick<SlackPostMessage, "username" | "iconUrl">,
     share: FileShare,
-  ): Promise<{ ts?: string } | { error: string }> {
+  ): Promise<{ ts?: string } | { error: string; code?: string }> {
     const staged = await stageFile(gw, target.teamId, attachment);
     if ("error" in staged) return staged;
     const bytesError = await staged.bytesSent;
@@ -3516,7 +3519,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         teamId: target.teamId,
       });
     } catch (err) {
-      return { error: formatError(err) };
+      const code = slackErrorCode(err);
+      return { error: formatError(err), ...(code ? { code } : {}) };
     }
     const ts = await sharedPostTs(gw, target, staged.reserved.fileId, share);
     return ts ? { ts } : {};
@@ -3546,9 +3550,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         fileShare,
       );
       if (!("error" in shared)) return { uploadError: null, ...shared };
-      const failure = shared.error;
       getLogger().warn(
-        { channelId: target.id, err: failure },
+        { channelId: target.id, code: shared.code },
         "slack.file_post.failed: posting the text and the file apart",
       );
     }
@@ -3747,7 +3750,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     } catch (err) {
       pendingPostDeletes.delete(pendingId);
       getLogger().warn(
-        { agentId, err: formatError(err) },
+        { agentId, code: slackErrorCode(err) },
         "slack.post_delete.modal_failed",
       );
       await ack({
@@ -3805,20 +3808,20 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     let deleted: boolean;
     try {
       deleted = await gw.deleteMessage(channel, post.ts, teamId);
-    } catch (err) {
-      return `Couldn't delete the post (${formatError(err)}). Run \`/${brandShort} delete\` again to retry.`;
+    } catch {
+      return `Couldn't delete the post. Run \`/${brandShort} delete\` again to retry.`;
     }
-    let fileFailure: string | null = null;
+    let fileFailed = false;
     for (const fileId of fileIds) {
       try {
         await gw.deleteFile(fileId, teamId);
-      } catch (err) {
-        fileFailure ??= formatError(err);
+      } catch {
+        fileFailed = true;
       }
     }
     if (!deleted)
-      return fileFailure
-        ? `This post was already deleted, but an attachment could not be (${fileFailure}).`
+      return fileFailed
+        ? "This post was already deleted, but an attachment could not be."
         : "This post was already deleted.";
     securityLog("info", "channel.post_deleted", {
       category: "channel",
@@ -3826,18 +3829,18 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       actorKind: "user",
       surface: "slack",
       agentId,
-      result: fileFailure ? "failure" : "success",
+      result: fileFailed ? "failure" : "success",
       detail: { channelId: channel, ts: post.ts, fileIds },
     });
     const told = await tellAgentPostDeleted({
       agentId,
       channel,
       post,
-      withFiles: fileIds.length > 0 && fileFailure === null,
+      withFiles: fileIds.length > 0 && !fileFailed,
       reason,
     });
-    if (fileFailure)
-      return `The post was deleted, but an attachment could not be (${fileFailure}).`;
+    if (fileFailed)
+      return "The post was deleted, but an attachment could not be.";
     return told ? "Post deleted. The agent will be told." : "Post deleted.";
   }
 
@@ -3872,7 +3875,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       },
     ).catch((err: unknown) => {
       getLogger().warn(
-        { agentId, sessionId, err: formatError(err) },
+        { agentId, sessionId, code: slackErrorCode(err) },
         "slack.post_deleted.notice_failed",
       );
     });
@@ -3895,8 +3898,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     try {
       await gateway.postEphemeral({ channel, user, threadTs, text, teamId });
     } catch (err) {
+      const code = slackErrorCode(err);
       process.stderr.write(
-        `[slack] postEphemeral failed: ${formatError(err)}\n`,
+        `[slack] postEphemeral failed${code ? ` (${code})` : ""}\n`,
       );
     }
   }
@@ -4617,7 +4621,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         {
           agentId: instanceName,
           reason: failureReason,
-          error: formatError(err),
+          code: slackErrorCode(err),
         },
         "slack.turn.failed",
       );
@@ -4709,7 +4713,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if (stopped()) {
         outcome = "success";
         getLogger().info(
-          { agentId: instanceName, error: formatError(err) },
+          { agentId: instanceName, code: slackErrorCode(err) },
           "slack.turn.stopped_with_error",
         );
         return;
@@ -5059,7 +5063,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           agentId: ctx.instanceName,
           channelId: ctx.channel,
           threadTs: ctx.threadTs,
-          error: formatError(err),
+          code: slackErrorCode(err),
         },
         "slack.catchup.failed",
       );
@@ -5177,7 +5181,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         })
         .catch((err: unknown) =>
           getLogger().warn(
-            { channelId: channel, error: formatError(err) },
+            { channelId: channel, code: slackErrorCode(err) },
             "owner_request.idle_line_failed",
           ),
         );
@@ -5219,7 +5223,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         })
         .catch((err: unknown) =>
           getLogger().warn(
-            { agentId: turn.instanceName, error: formatError(err) },
+            { agentId: turn.instanceName, code: slackErrorCode(err) },
             "owner_request.release_failed",
           ),
         );
@@ -5254,7 +5258,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         .stopStream({ channel, ts, teamId })
         .catch((err) =>
           getLogger().debug(
-            { channelId: channel, ts, err: formatError(err) },
+            { channelId: channel, ts, code: slackErrorCode(err) },
             "slack.stop.stream_stop_failed",
           ),
         );
@@ -5265,7 +5269,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         .setStatus({ channel, threadTs, teamId, status: "" })
         .catch((err) =>
           getLogger().debug(
-            { channelId: channel, threadTs, err: formatError(err) },
+            { channelId: channel, threadTs, code: slackErrorCode(err) },
             "slack.stop.status_clear_failed",
           ),
         );
@@ -5331,7 +5335,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             });
         } catch (err) {
           getLogger().warn(
-            { agentId: turn.instanceName, error: formatError(err) },
+            { agentId: turn.instanceName, code: slackErrorCode(err) },
             "owner_request.stop_mark_failed",
           );
         }
@@ -5458,7 +5462,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           ?.unlinked({ ownerSub: existing, teamId: command.teamId })
           .catch((err: unknown) =>
             getLogger().warn(
-              { error: formatError(err) },
+              { code: slackErrorCode(err) },
               "owner_request.unlink_failed",
             ),
           );
@@ -5500,7 +5504,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             })) ?? [];
         } catch (err) {
           getLogger().warn(
-            { error: formatError(err) },
+            { code: slackErrorCode(err) },
             "slack.unbind.bridge_unreadable",
           );
           await ack({
@@ -5721,7 +5725,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       );
     } catch (err) {
       getLogger().warn(
-        { channelId, error: formatError(err) },
+        { channelId, code: slackErrorCode(err) },
         "slack.command_menu.state_unread",
       );
       return commandMenuNotice(
@@ -5818,7 +5822,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       );
     } catch (err) {
       getLogger().warn(
-        { action, error: formatError(err) },
+        { action, code: slackErrorCode(err) },
         "owner_request.command_failed",
       );
       await reply
@@ -5836,7 +5840,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       await replace(list);
     } catch (err) {
       getLogger().warn(
-        { channelId: event.channelId, error: formatError(err) },
+        { channelId: event.channelId, code: slackErrorCode(err) },
         "owner_request.list_refresh_failed",
       );
       const gw = await ensureGateway();
@@ -5849,7 +5853,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         })
         .catch((postErr: unknown) =>
           getLogger().warn(
-            { channelId: event.channelId, error: formatError(postErr) },
+            { channelId: event.channelId, code: slackErrorCode(postErr) },
             "owner_request.list_post_failed",
           ),
         );
@@ -5866,7 +5870,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       await reply.respond(menu.text, menu.blocks);
     } catch (err) {
       getLogger().warn(
-        { channelId: command.channelId, error: formatError(err) },
+        { channelId: command.channelId, code: slackErrorCode(err) },
         "slack.command_menu.open_failed",
       );
       await reply.respond(usageText()).catch(() => {});
@@ -5906,7 +5910,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       );
     } catch (err) {
       getLogger().warn(
-        { channelId: event.channelId, error: formatError(err) },
+        { channelId: event.channelId, code: slackErrorCode(err) },
         "slack.command_menu.action_failed",
       );
       await once("That didn't work. Try again in a moment.");
@@ -5989,7 +5993,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         })
         .catch((err: unknown) =>
           getLogger().warn(
-            { channelId: event.channelId, error: formatError(err) },
+            { channelId: event.channelId, code: slackErrorCode(err) },
             "slack.interaction.notice_failed",
           ),
         );
@@ -6052,7 +6056,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         () => {},
       ).catch((err: unknown) =>
         getLogger().warn(
-          { channelId: event.channelId, error: formatError(err) },
+          { channelId: event.channelId, code: slackErrorCode(err) },
           "slack.interaction.field_change_failed",
         ),
       );
@@ -6137,7 +6141,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         await replace(message);
       } catch (err) {
         getLogger().warn(
-          { channelId: event.channelId, error: formatError(err) },
+          { channelId: event.channelId, code: slackErrorCode(err) },
           "slack.command_menu.update_failed",
         );
       }
@@ -6287,7 +6291,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ).includes(command.channelId);
       } catch (err) {
         getLogger().warn(
-          { channelId: command.channelId, error: formatError(err) },
+          { channelId: command.channelId, code: slackErrorCode(err) },
           "slack.whisper.membership_unknown",
         );
         return {
@@ -6329,7 +6333,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       rootTs = root?.ts ?? null;
     } catch (err) {
       getLogger().warn(
-        { agentId: target.instanceName, error: formatError(err) },
+        { agentId: target.instanceName, code: slackErrorCode(err) },
         "slack.whisper.open_failed",
       );
     }
@@ -6366,7 +6370,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         questionTs = question?.ts ?? null;
       } catch (err) {
         getLogger().warn(
-          { agentId: target.instanceName, error: formatError(err) },
+          { agentId: target.instanceName, code: slackErrorCode(err) },
           "slack.whisper.question_failed",
         );
       }
@@ -6539,7 +6543,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ).includes(session.origin);
       } catch (err) {
         getLogger().warn(
-          { agentId: entry.instanceName, error: formatError(err) },
+          { agentId: entry.instanceName, code: slackErrorCode(err) },
           "slack.whisper.membership_unknown",
         );
         await ephemeral(
@@ -6690,7 +6694,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .then((ready) => (typeof ready === "string" ? { text: ready } : ready))
       .catch((err: unknown): CommandAnswer => {
         getLogger().warn(
-          { error: formatError(err) },
+          { code: slackErrorCode(err) },
           "slack.command.reply_failed",
         );
         return { text: failText };
@@ -6710,7 +6714,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       await reply.respond(late.text, late.blocks);
     } catch (err) {
       getLogger().warn(
-        { error: formatError(err) },
+        { code: slackErrorCode(err) },
         "slack.command.late_reply_failed",
       );
     }
@@ -7124,7 +7128,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return agent !== null && agent.spec.whispersOff !== true;
     } catch (err) {
       getLogger().warn(
-        { agentId: instanceName, error: formatError(err) },
+        { agentId: instanceName, code: slackErrorCode(err) },
         "slack.whisper.setting_unread",
       );
       return null;
@@ -7165,7 +7169,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       }
     } catch (err) {
       getLogger().warn(
-        { error: formatError(err) },
+        { code: slackErrorCode(err) },
         "slack.whisper.switch_lookup_failed",
       );
       await ack({
@@ -7200,7 +7204,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       updated = await owned.update({ id: target.id, whisper: enable });
     } catch (err) {
       getLogger().warn(
-        { agentId: target.id, error: formatError(err) },
+        { agentId: target.id, code: slackErrorCode(err) },
         "slack.whisper.switch_failed",
       );
       updated = null;
@@ -7448,7 +7452,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               agentId: opts.agentId,
               file: f.name,
               bytes: f.bytes.length,
-              error: formatError(err),
+              code: slackErrorCode(err),
             },
             "slack.file.undelivered",
           );
@@ -7461,7 +7465,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       }
     } catch (err) {
       getLogger().warn(
-        { agentId: opts.agentId, error: formatError(err) },
+        { agentId: opts.agentId, code: slackErrorCode(err) },
         "slack.file_delivery.failed",
       );
       for (const f of opts.files) {
@@ -7510,7 +7514,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           );
         } catch (err) {
           getLogger().warn(
-            { channelId: event.channel, error: formatError(err) },
+            { channelId: event.channel, code: slackErrorCode(err) },
             "slack.onboarding.stash_failed",
           );
         }
@@ -7577,7 +7581,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return paired !== null;
     } catch (err) {
       getLogger().warn(
-        { channelId: event.channel, error: formatError(err) },
+        { channelId: event.channel, code: slackErrorCode(err) },
         "slack.dm_pairing.failed",
       );
       return false;
@@ -7734,7 +7738,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           agentId: instanceName,
           channelId: owned.channelId,
           threadTs: owned.threadTs,
-          error: formatError(err),
+          code: slackErrorCode(err),
         },
         "slack.owned_thread.catchup_failed",
       );
@@ -7759,7 +7763,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             {
               channelId: msg.channelId,
               threadTs: msg.threadTs,
-              error: formatError(err),
+              code: slackErrorCode(err),
             },
             "slack.owned_thread.boundary_unsaved",
           ),
@@ -7941,7 +7945,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               agentId: instanceName,
               sessionId,
               reason: failureReason,
-              error: formatError(err),
+              code: slackErrorCode(err),
             },
             "slack.owned_thread.turn_failed",
           );
@@ -8004,7 +8008,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       },
       onError: (err) => {
         getLogger().warn(
-          { agentId: instanceName, sessionId, error: formatError(err) },
+          { agentId: instanceName, sessionId, code: slackErrorCode(err) },
           "slack.owned_thread.drain_failed",
         );
       },
@@ -8077,7 +8081,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       owned = await ownedThreads.find(event.channel, event.threadTs);
     } catch (err) {
       getLogger().warn(
-        { channelId: event.channel, error: formatError(err) },
+        { channelId: event.channel, code: slackErrorCode(err) },
         "slack.owned_thread.unread",
       );
       return { owner: null };
@@ -8189,7 +8193,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       );
     } catch (err) {
       getLogger().warn(
-        { channelId: event.channel, err: formatError(err) },
+        { channelId: event.channel, code: slackErrorCode(err) },
         "slack.mention.command_tip_failed",
       );
     }
@@ -8266,7 +8270,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         })) ?? "none";
     } catch (err) {
       getLogger().warn(
-        { error: formatError(err), agentId: record.agentId },
+        { code: slackErrorCode(err), agentId: record.agentId },
         "slack.unbind.bridge_release_failed",
       );
       outcome = "failed";
@@ -8396,7 +8400,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         );
       } catch (err) {
         getLogger().warn(
-          { channelId: event.channel, error: formatError(err) },
+          { channelId: event.channel, code: slackErrorCode(err) },
           "slack.whisper.root_unread",
         );
         await ephemeral(
@@ -8809,7 +8813,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           getLogger().warn(
             {
               channelId: conversation.channelId,
-              error: formatError(err),
+              code: slackErrorCode(err),
             },
             "slack.addressed_drain.failed",
           );
@@ -9189,7 +9193,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           args.messages.map((m) => m.eventTs),
         );
         getLogger().info(
-          { agentId: args.instanceName, error: formatError(err) },
+          { agentId: args.instanceName, code: slackErrorCode(err) },
           "slack.ambient_turn.superseded",
         );
         return { posted: false, replyText: null, replies: [] };
@@ -9200,7 +9204,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         {
           agentId: args.instanceName,
           reason: failureReason,
-          error: formatError(err),
+          code: slackErrorCode(err),
         },
         "slack.ambient_turn.failed",
       );
@@ -9462,7 +9466,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       },
       onError: (err) => {
         getLogger().warn(
-          { channelId, error: formatError(err) },
+          { channelId, code: slackErrorCode(err) },
           "slack.ambient_drain.failed",
         );
       },
@@ -9488,7 +9492,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     noteExpiring(recordedSlackUsers, user);
     await untaggedReplyNotes.used(user, opts).catch((err: unknown) => {
       getLogger().warn(
-        { error: formatError(err) },
+        { code: slackErrorCode(err) },
         "slack.untagged_note.record_failed",
       );
     });
@@ -9598,7 +9602,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           bindings,
         ).catch((err: unknown) => {
           getLogger().warn(
-            { channelId: event.channel, error: formatError(err) },
+            { channelId: event.channel, code: slackErrorCode(err) },
             "slack.untagged_note.failed",
           );
         });
@@ -9918,7 +9922,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ?.leaderStarted()
         .catch((err: unknown) =>
           getLogger().warn(
-            { error: formatError(err) },
+            { code: slackErrorCode(err) },
             "owner_request.leader_lines_failed",
           ),
         );
@@ -10020,7 +10024,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
       if ("error" in posted)
         getLogger().warn(
-          { agentId: instanceName, dmChannelId, error: posted.error },
+          { agentId: instanceName, dmChannelId },
           "slack.welcome.greeting_failed",
         );
       const key = pendingDmKey(teamId, dmChannelId);
@@ -10039,7 +10043,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           );
       })().catch((err: unknown) =>
         getLogger().warn(
-          { agentId: instanceName, dmChannelId, error: formatError(err) },
+          { agentId: instanceName, dmChannelId, code: slackErrorCode(err) },
           "slack.welcome.replay_failed",
         ),
       );
@@ -10074,7 +10078,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ?.sweep()
         .catch((err: unknown) =>
           getLogger().warn(
-            { error: formatError(err) },
+            { code: slackErrorCode(err) },
             "owner_request.sweep_failed",
           ),
         );
@@ -10128,7 +10132,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         })
         .catch((err: unknown) => {
           getLogger().warn(
-            { agentId: instanceName, error: formatError(err) },
+            { agentId: instanceName, code: slackErrorCode(err) },
             "slack.bind.closed_notice_failed",
           );
         });
@@ -10279,8 +10283,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           try {
             botChannels.push(...(await gw.listBotChannels(teamId)));
           } catch (err) {
+            const code = slackErrorCode(err);
             process.stderr.write(
-              `[slack] listBotChannels failed: ${formatError(err)}\n`,
+              `[slack] listBotChannels failed${code ? ` (${code})` : ""}\n`,
             );
           }
         }
@@ -10577,7 +10582,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             agentId: target.instanceName,
             from: instanceName,
             channelId: ref.channel,
-            error: formatError(err),
+            code: slackErrorCode(err),
           },
           "slack.hand_off.failed",
         );
@@ -11652,8 +11657,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           );
           if (await gw.postMessage({ channel, text, teamId })) sent++;
         } catch (err) {
+          const code = slackErrorCode(err);
           process.stderr.write(
-            `[slack] could not notify ${link.externalUserId}: ${formatError(err)}\n`,
+            `[slack] could not notify ${link.externalUserId}${code ? ` (${code})` : ""}\n`,
           );
         }
       }

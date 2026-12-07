@@ -44,13 +44,6 @@ func (r *AgentReconciler) unwatchMachine(name string) {
 	}
 }
 
-func (r *AgentReconciler) watchingMachine(name string) bool {
-	r.machineWatchMu.Lock()
-	defer r.machineWatchMu.Unlock()
-	_, ok := r.machineWatches[name]
-	return ok
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: reads until the version moves, then requeues the Agent. A read that fails — the runner rolling, its token rotated — also ends the watch, with a requeue after the readiness poll, because only a full reconcile can find the runner again. The watch is removed before the requeue, so the reconcile it causes can start the next one.
 func (r *AgentReconciler) awaitMachineChange(ctx context.Context, w *machineWatch, runner *vmrunner.Client, name string, since uint64) {
 	after := time.Duration(0)

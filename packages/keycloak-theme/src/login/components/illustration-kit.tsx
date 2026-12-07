@@ -193,11 +193,9 @@ export function Reveal({
 
 export function TypingDots({
   visible,
-  keyframeName,
   avatar = <AgentLogo size={36} />,
 }: {
   visible: boolean;
-  keyframeName: string;
   avatar?: React.ReactNode;
 }) {
   return (
@@ -217,7 +215,7 @@ export function TypingDots({
             className="size-[5px] rounded-full bg-muted-foreground/50"
             style={{
               animation: visible
-                ? `${keyframeName} 1.2s ${i * 0.2}s ease-in-out infinite`
+                ? `typingDots 1.2s ${i * 0.2}s ease-in-out infinite`
                 : "none",
             }}
           />

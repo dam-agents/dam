@@ -46,8 +46,6 @@ type IdleChecker struct {
 	config                  *config.Config
 	halt                    MachineHalt
 	ownerLock               func(owner string) *sync.Mutex
-	ownerLocks              map[string]*sync.Mutex
-	ownerLocksMu            sync.Mutex
 	shortestObservedTimeout atomic.Int64
 	// UNIT_BOUNDARY_DESCRIPTION: the runtime's own idle flag and whether it answered at all, which the sweep has to tell apart: only an answer of idle proves an agent quiet, and an answer of busy proves it at work, while a probe that does not answer proves nothing and must never be the reason a machine goes down.
 	idleProbe func(ctx context.Context, agentName string) (idle, answered bool)
@@ -67,18 +65,7 @@ func (c *IdleChecker) WithOwnerLock(lock func(owner string) *sync.Mutex) *IdleCh
 }
 
 func (c *IdleChecker) lockOf(owner string) *sync.Mutex {
-	if c.ownerLock != nil {
-		return c.ownerLock(owner)
-	}
-	c.ownerLocksMu.Lock()
-	defer c.ownerLocksMu.Unlock()
-	if c.ownerLocks == nil {
-		c.ownerLocks = map[string]*sync.Mutex{}
-	}
-	if c.ownerLocks[owner] == nil {
-		c.ownerLocks[owner] = &sync.Mutex{}
-	}
-	return c.ownerLocks[owner]
+	return c.ownerLock(owner)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: WithAgentBackend points the sweep at the same Agent store as the reconciler,
@@ -90,7 +77,8 @@ func (c *IdleChecker) WithAgentBackend(backend AgentBackend) *IdleChecker {
 
 func NewIdleChecker(client kubernetes.Interface, dyn dynamic.Interface, cfg *config.Config) *IdleChecker {
 	c := &IdleChecker{client: client, dynamic: dyn, config: cfg,
-		backend: crAgentBackend{dynamic: dyn, namespace: cfg.Namespace}}
+		backend:   crAgentBackend{dynamic: dyn, namespace: cfg.Namespace},
+		ownerLock: (&ownerLocker{}).lock}
 	c.idleProbe = func(ctx context.Context, name string) (bool, bool) {
 		return agentIdleStatus(ctx, c.config.Namespace, name)
 	}
@@ -403,7 +391,8 @@ func (c *IdleChecker) agentsAtZero(ctx context.Context) map[string]bool {
 	}
 	atZero := map[string]bool{}
 	for name := range sets {
-		atZero[name] = pairAtZero(sets[name], nil)
+		up, known := gatewayDesiredUpFrom(sets[name], nil)
+		atZero[name] = known && !up
 	}
 	svcs, err := c.client.CoreV1().Services(c.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelRole + "=" + RoleGateway})
 	if err != nil {
@@ -415,7 +404,8 @@ func (c *IdleChecker) agentsAtZero(ctx context.Context) map[string]bool {
 		gateways[svc.Labels[LabelAgent]] = append(gateways[svc.Labels[LabelAgent]], svc)
 	}
 	for name, own := range gateways {
-		atZero[name] = pairAtZero(sets[name], own)
+		up, known := gatewayDesiredUpFrom(sets[name], own)
+		atZero[name] = known && !up
 	}
 	return atZero
 }
@@ -430,23 +420,8 @@ func (c *IdleChecker) agentAtZero(ctx context.Context, name string) (bool, error
 	if err != nil {
 		return false, fmt.Errorf("listing gateway services for %s: %w", name, err)
 	}
-	return pairAtZero(sss.Items, svcs.Items), nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: whether a pair reads at zero: the desired-up record of its gateway Services, written before the pods move, decides where there is one, and otherwise every StatefulSet of it holds no replica. A name nothing is known about is not at zero.
-func pairAtZero(sets []appsv1.StatefulSet, gateways []corev1.Service) bool {
-	atZero := len(sets) > 0
-	for _, ss := range sets {
-		if ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 {
-			atZero = false
-		}
-	}
-	for _, svc := range gateways {
-		if up, ok := desiredUpRecord(&svc); ok {
-			atZero = !up
-		}
-	}
-	return atZero
+	up, known := gatewayDesiredUpFrom(sss.Items, svcs.Items)
+	return known && !up, nil
 }
 
 func hibernationOverride(agent *unstructured.Unstructured) *metav1.Duration {
@@ -471,18 +446,21 @@ var idleProbeTransport = sync.OnceValue(func() http.RoundTripper {
 	return t
 })
 
+var idleProbeClient = sync.OnceValue(func() *http.Client {
+	return &http.Client{
+		Timeout:   3 * time.Second,
+		Transport: telemetry.WrapProbeTransport(idleProbeTransport()),
+		/* UNIT_BOUNDARY_DESCRIPTION: an answer about the guest's state is the one this address gives: a redirect would let the guest hand the question to another service, and the address it hands it to answer instead. */
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+})
+
 // UNIT_BOUNDARY_DESCRIPTION: reports whether the agent's `/api/status` says `idle`, and whether it answered at all within three seconds. A runner roll takes a silence as idle, so a stuck guest does not hold up the roll that would replace it; the idle checker asks twice, since a working guest that misses one probe is not an idle one; and a reclaim does not take it at all, since a guest saturated by a long turn is silent too.
 func agentIdleStatus(ctx context.Context, namespace, agentName string) (idle, answered bool) {
 	return readIdleStatus(ctx, fmt.Sprintf("http://%s.%s.svc:8080/api/status", agentName, namespace))
 }
 
 func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
-	client := &http.Client{
-		Timeout:   3 * time.Second,
-		Transport: telemetry.WrapProbeTransport(idleProbeTransport()),
-		/* UNIT_BOUNDARY_DESCRIPTION: an answer about the guest's state is the one this address gives: a redirect would let the guest hand the question to another service, and the address it hands it to answer instead. */
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false, false
@@ -490,7 +468,7 @@ func readIdleStatus(ctx context.Context, url string) (idle, answered bool) {
 	// UNIT_BOUNDARY_DESCRIPTION: nothing of this answer is kept for the next request: a connection the transport holds open would be drained past the read budget, so it is closed instead.
 	req.Close = true
 	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := client.Do(req)
+	resp, err := idleProbeClient().Do(req)
 	if err != nil {
 		return false, false
 	}
@@ -597,8 +575,7 @@ func scaleAgentPairToZero(ctx context.Context, kube kubernetes.Interface, halt M
 			if err != nil {
 				return err
 			}
-			zero := int32(0)
-			fresh.Spec.Replicas = &zero
+			fresh.Spec.Replicas = new(int32(0))
 			_, err = kube.AppsV1().StatefulSets(namespace).Update(ctx, fresh, metav1.UpdateOptions{})
 			return err
 		}); err != nil {

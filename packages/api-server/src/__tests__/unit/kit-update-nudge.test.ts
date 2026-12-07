@@ -3,7 +3,10 @@ import type { Session } from "agent-runtime-api";
 import { describe, expect, it } from "vitest";
 import type { KitUpdatePending } from "api-server-api";
 
-import { lastTurnReply } from "../../modules/starter-kits/infrastructure/turn-reply.js";
+import {
+  createSessionListReader,
+  lastTurnReply,
+} from "../../modules/starter-kits/infrastructure/turn-reply.js";
 import { createKitUpdateNudge } from "../../modules/starter-kits/services/kit-update-nudge.js";
 
 const NEW = "b".repeat(40);
@@ -178,5 +181,102 @@ describe("kit update nudge", () => {
         chunk("agent_message_chunk", "the checkout is up to date."),
       ]),
     ).toBe("Done, the checkout is up to date.");
+  });
+});
+
+describe("createSessionListReader", () => {
+  // TEST_SCENARIO: the runtime is still coming up when the first dial hits it, so fetch fails with ECONNREFUSED. The reader retries transient transport errors until the runtime answers within the caller's abort budget.
+  it("retries transient connection refusals until the runtime responds", async () => {
+    let attempts = 0;
+    const expected = session("s-update");
+    const reader = createSessionListReader("ns-test", {
+      retryBaseMs: 5,
+      fetch: async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw new TypeError("fetch failed", {
+            cause: Object.assign(new Error("connect ECONNREFUSED"), {
+              code: "ECONNREFUSED",
+            }),
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            result: { data: { sessions: [expected], incomplete: false } },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+
+    const result = await reader("agent-1", new AbortController().signal);
+    expect(attempts).toBe(3);
+    expect(result.sessions).toEqual([expected]);
+  });
+
+  // TEST_SCENARIO: the runtime answered with a tRPC application error rather than a refused socket. Retrying cannot fix an application error, so the reader must fail on the first attempt.
+  it("does not retry tRPC application errors", async () => {
+    let attempts = 0;
+    const reader = createSessionListReader("ns-test", {
+      retryBaseMs: 5,
+      fetch: async () => {
+        attempts += 1;
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: "session list failed",
+              code: -32603,
+              data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
+            },
+          }),
+          { status: 500, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+
+    await expect(
+      reader("agent-1", new AbortController().signal),
+    ).rejects.toThrow("session list failed");
+    expect(attempts).toBe(1);
+  });
+
+  // TEST_SCENARIO: the caller's abort signal fires while the reader is waiting to retry a refused connection. The reader must stop retrying immediately and reject instead of keeping the timer alive.
+  it("stops retrying when the caller aborts", async () => {
+    let attempts = 0;
+    const abort = new AbortController();
+    const reader = createSessionListReader("ns-test", {
+      retryBaseMs: 50,
+      fetch: async () => {
+        attempts += 1;
+        setTimeout(() => abort.abort(new Error("timed out")), 10);
+        throw new TypeError("fetch failed", {
+          cause: Object.assign(new Error("connect ECONNREFUSED"), {
+            code: "ECONNREFUSED",
+          }),
+        });
+      },
+    });
+
+    await expect(reader("agent-1", abort.signal)).rejects.toThrow("timed out");
+    expect(attempts).toBe(1);
+  });
+
+  // TEST_SCENARIO: fetch rejects with a permanent TypeError whose cause has no transient transport error code (such as a refused redirect). Retrying cannot fix it, so the reader must fail on the first attempt.
+  it("does not retry permanent fetch TypeErrors without a transient code", async () => {
+    let attempts = 0;
+    const reader = createSessionListReader("ns-test", {
+      retryBaseMs: 5,
+      fetch: async () => {
+        attempts += 1;
+        throw new TypeError("fetch failed", {
+          cause: new Error("unexpected redirect"),
+        });
+      },
+    });
+
+    await expect(
+      reader("agent-1", new AbortController().signal),
+    ).rejects.toThrow("fetch failed");
+    expect(attempts).toBe(1);
   });
 });

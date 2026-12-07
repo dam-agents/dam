@@ -1,6 +1,6 @@
 import type { Person } from "../people.js";
 
-export type Surface = "api" | "ui" | "cli";
+export type Surface = "api" | "ui";
 
 export type CliAnswer = "allows" | "refuses";
 

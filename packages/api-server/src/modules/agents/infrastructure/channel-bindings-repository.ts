@@ -1,11 +1,10 @@
-import type { Db } from "db";
+import type { Db, DbTx } from "db";
 import { channels, eq, and, sql } from "db";
 import {
   ChannelType,
   type ChannelConfig,
   type SessionPair,
 } from "api-server-api";
-import type { Tx } from "../../../core/unit-of-work.js";
 import { isUniqueViolation } from "../../../core/db-errors.js";
 
 function toChannelConfig(row: {
@@ -70,7 +69,7 @@ export function hasAnyBinding(db: Db) {
 }
 
 export async function upsertChannelTx(
-  tx: Tx,
+  tx: DbTx,
   owner: string,
   agentId: string,
   channel: ChannelConfig,
@@ -98,7 +97,7 @@ export async function upsertChannelTx(
 }
 
 export async function listChannelsByAgentTx(
-  tx: Tx,
+  tx: DbTx,
   owner: string,
   agentId: string,
 ): Promise<ChannelConfig[]> {
@@ -107,12 +106,6 @@ export async function listChannelsByAgentTx(
     .from(channels)
     .where(and(eq(channels.agentId, agentId), eq(channels.owner, owner)));
   return rows.map(toChannelConfig);
-}
-
-export function deleteChannelsByAgent(db: Db) {
-  return async (agentId: string): Promise<void> => {
-    await db.delete(channels).where(eq(channels.agentId, agentId));
-  };
 }
 
 export function deleteChannelByType(db: Db, owner: string) {
@@ -137,15 +130,6 @@ export function findChannelOwnerByAgent(db: Db) {
       .where(eq(channels.agentId, agentId))
       .limit(1);
     return rows[0]?.owner ?? null;
-  };
-}
-
-export function allChannelAgentIds(db: Db) {
-  return async (): Promise<string[]> => {
-    const rows = await db
-      .selectDistinct({ agentId: channels.agentId })
-      .from(channels);
-    return rows.map((r) => r.agentId);
   };
 }
 
@@ -314,7 +298,7 @@ export function isSlackDefaultUniqueViolation(e: unknown): boolean {
 }
 
 async function claimDefault(
-  runner: Db | Tx,
+  runner: Db | DbTx,
   owner: string,
   agentId: string,
   slackChannelId: string,
@@ -340,7 +324,7 @@ async function claimDefault(
 }
 
 export function claimSlackDefaultIfVacantTx(
-  tx: Tx,
+  tx: DbTx,
   owner: string,
   agentId: string,
   slackChannelId: string,
@@ -355,7 +339,7 @@ export function claimSlackDefaultIfVacantTx(
  * connected. Returns the Agent that took it, or null when none is reachable
  * or the conversation has a default already. */
 export async function handSlackDefaultToFirstReachableTx(
-  tx: Tx,
+  tx: DbTx,
   slackChannelId: string,
 ): Promise<string | null> {
   try {

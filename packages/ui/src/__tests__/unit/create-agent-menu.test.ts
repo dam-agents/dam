@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // TEST_OVERVIEW: the + of the sidebar's Agents section opens a menu with two ways to start, General agent and From a starter kit, and creates nothing until the user picks one. General agent creates the default agent, From a starter kit opens the kit browser and creates no agent, each pick is recorded as the entry point the user chose, and the + has focus again after the user closes the kit browser.
-import { act, createElement, type ReactElement, useRef, useState } from "react";
+import { act, createElement, type ReactElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -27,7 +27,7 @@ vi.mock("../../modules/usage/api/mutations.js", () => ({
 
 const { CreateAgentMenu } =
   await import("../../modules/agents/components/create-agent-menu.js");
-const { useFocusTrap } = await import("../../components/modal.js");
+const { Modal } = await import("../../components/modal.js");
 
 let root: Root;
 let container: HTMLDivElement;
@@ -125,16 +125,13 @@ it("disables General agent until a default agent can be created", async () => {
 });
 
 function KitBrowser({ onClose }: { onClose: () => void }) {
-  const panel = useRef<HTMLDivElement>(null);
-  useFocusTrap(panel);
-  return createElement(
-    "div",
-    { ref: panel },
-    createElement("button", {
+  return createElement(Modal, {
+    onClose,
+    children: createElement("button", {
       "data-testid": "kit-browser-close",
       onClick: onClose,
     }),
-  );
+  });
 }
 
 function SidebarWithKitBrowser() {

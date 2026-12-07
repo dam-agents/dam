@@ -6,10 +6,13 @@ import {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { parseOrExit } from "../../shared/parse-or-exit.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { printable } from "../../shared/printable.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
@@ -21,20 +24,20 @@ import {
 import { remainingSteps, shellWord } from "../domain/kit-plan.js";
 import { kitRefOf } from "../domain/kit-ref.js";
 import { renderSteps } from "../domain/render-steps.js";
-import type { KitService } from "../services/kit-service.js";
 import {
   checkKitFlagsOrExit,
   kitGrantsOrExit,
   type KitFlags,
 } from "./kit-flags.js";
-import { kitErrorDescription, resolveKitOrExit } from "./resolve-kit.js";
+import {
+  kitErrorDescription,
+  refusable,
+  resolveKitOrExit,
+} from "./resolve-kit.js";
 import { KIT_REF_HELP } from "./show.js";
 
-interface Deps {
-  compatService: CompatService;
-  configService: ConfigService;
+interface Deps extends TrpcCommandDeps {
   createAgentService: (host: string) => AgentService;
-  createKitService: (host: string) => KitService;
 }
 
 type Opts = KitFlags & { server?: string; json?: boolean };
@@ -123,17 +126,23 @@ export function buildApplyCommand(deps: Deps): Command {
         agentRef,
         host,
       );
-      const kits = deps.createKitService(host);
-      const { kit, catalogKits } = await resolveKitOrExit(kits, kitRef, host);
+      const trpc = deps.buildTrpc(host);
+      const { kit, catalogKits } = await resolveKitOrExit(trpc, kitRef, host);
       checkKitFlagsOrExit(
         kit,
         opts,
         "so the kit applied is the one you checked",
       );
-      const heldRes = await kits.grantedConnectionIds(target.id);
+      const heldRes = await trpcCall(async () =>
+        (
+          await trpc.connections.getAgentConnections.query({
+            agentId: target.id,
+          })
+        ).connections.map((c) => c.connectionId),
+      );
       const held = heldRes.ok ? heldRes.value : [];
       const { owned, templates, connectionIds } = await kitGrantsOrExit(
-        kits,
+        trpc,
         kit,
         opts.connection,
         host,
@@ -150,7 +159,9 @@ export function buildApplyCommand(deps: Deps): Command {
         skipSchedules: opts.skipSchedule,
       });
 
-      const applied = await kits.applyToAgent(input);
+      const applied = await refusable(() =>
+        trpc.starterKits.applyToAgent.mutate(input),
+      );
       exitOnServiceError(applied, host, (error, h) => {
         const described = kitErrorDescription(error, h);
         return {

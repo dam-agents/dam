@@ -9,11 +9,15 @@ import {
 } from "api-server-api";
 import type { Result } from "../../../result.js";
 import type { AuthRequiredError, TransportError } from "../../shared/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import type { AgentService } from "../../agent/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import {
   resolveConnectionRef,
@@ -48,7 +52,6 @@ import {
   scopeOf,
 } from "../domain/github-scope.js";
 import { grantScopeKindOf } from "../domain/github-grant.js";
-import type { ConnectionService } from "../services/connection-service.js";
 import { scopeGrantToolAccess } from "./grant-tool-access.js";
 import { scopeGrantPlatformAccess } from "./grant-platform-access.js";
 import { scopeGrantGithubAccess } from "./grant-github-access.js";
@@ -71,12 +74,11 @@ interface ScopeOpts extends ScopeFlags {
 
 type Available = GitHubUserTokenProbe | GitHubAppInstallationProbe;
 
-export function buildScopeCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildScopeCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("scope")
     .description(
       "Show what a GitHub sign-in or installation reaches and set what one agent reaches through it, " +
@@ -247,9 +249,9 @@ export function buildScopeCommand(deps: {
         process.exit(EXIT_INVALID_INPUT);
       }
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createConnectionService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const listed = await svc.list();
+      const listed = await trpcCall(() => trpc.connections.list.query());
       exitOnServiceError(listed, host);
       const match = resolveConnectionRef(listed.value, ref);
       if (!match) {
@@ -293,7 +295,7 @@ export function buildScopeCommand(deps: {
         }
         return scopeGrantPlatformAccess({
           createAgentService: deps.createAgentService,
-          svc,
+          trpc,
           host,
           connection: match,
           agentRef: opts.agent,
@@ -312,7 +314,7 @@ export function buildScopeCommand(deps: {
         }
         return scopeGrantGithubAccess({
           createAgentService: deps.createAgentService,
-          svc,
+          trpc,
           host,
           connection: match,
           kind: accountKind,
@@ -338,7 +340,7 @@ export function buildScopeCommand(deps: {
         }
         return scopeGrantToolAccess({
           createAgentService: deps.createAgentService,
-          svc,
+          trpc,
           host,
           connection: { ...match, toolAccess: match.toolAccess },
           agentRef: opts.agent,
@@ -347,7 +349,7 @@ export function buildScopeCommand(deps: {
         });
       }
       if (match.toolAccess) {
-        return scopeToolMode(svc, host, match, match.toolAccess, {
+        return scopeToolMode(trpc, host, match, match.toolAccess, {
           mode,
           other: hasScopeFlags(opts) || opts.fullAccess === true,
           json,
@@ -378,7 +380,7 @@ export function buildScopeCommand(deps: {
           );
           process.exit(EXIT_INVALID_INPUT);
         }
-        const available = await probe(svc, match.id, kind);
+        const available = await probe(trpc, match.id, kind);
         exitOnServiceError(available, host);
         return showAccount(
           match,
@@ -404,7 +406,7 @@ export function buildScopeCommand(deps: {
         );
         process.exit(EXIT_INVALID_INPUT);
       }
-      const available = await probe(svc, match.id, kind);
+      const available = await probe(trpc, match.id, kind);
       exitOnServiceError(available, host);
       return showLeftOver(match, kind, account, available.value, json);
     });
@@ -415,7 +417,7 @@ const LEFT_OVER_NOTE =
   "  for each agent that holds it.\n";
 
 async function scopeToolMode(
-  svc: ConnectionService,
+  trpc: TrpcClient,
   host: string,
   match: ConnectionView,
   toolAccess: ConnectionToolAccess,
@@ -440,7 +442,9 @@ async function scopeToolMode(
   }
   const changes = opts.mode !== undefined;
   if (changes) {
-    const res = await svc.setToolMode({ id: match.id, mode });
+    const res = await trpcCall(async () => {
+      await trpc.connections.setToolMode.mutate({ id: match.id, mode });
+    });
     exitOnServiceError(res, host);
   }
   if (opts.json) {
@@ -457,13 +461,21 @@ async function scopeToolMode(
 }
 
 function probe(
-  svc: ConnectionService,
+  trpc: TrpcClient,
   id: string,
   kind: ScopeKind,
 ): Promise<Result<Available, TransportError | AuthRequiredError>> {
   return kind === "github-user-token"
-    ? svc.probeGitHubUserToken(id)
-    : svc.probeGitHubApp(id);
+    ? trpcCall(() =>
+        trpc.connections.probeGitHubUserTokenForConnection.mutate({
+          connectionId: id,
+        }),
+      )
+    : trpcCall(() =>
+        trpc.connections.probeGitHubAppInstallationForConnection.mutate({
+          connectionId: id,
+        }),
+      );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: shows a connection that an earlier release made from a GitHub sign-in or installation: its scope and what its account reaches. Nothing changes it any more. */

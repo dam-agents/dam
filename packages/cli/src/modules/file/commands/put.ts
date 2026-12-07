@@ -1,32 +1,22 @@
 import { type FileHandle, open } from "node:fs/promises";
 import { resolve } from "node:path";
-import { TRPCClientError } from "@trpc/client";
 import { Command } from "commander";
-import type { TokenProvider } from "../../auth/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import type { AgentService } from "../../agent/index.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
-import {
-  exitOnAgentCallError,
-  resolveAgentOrExit,
-} from "../../agent/commands/errors.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import { serverDetail } from "../../shared/trpc/print.js";
-import { createAgentTrpcClient } from "../../shared/trpc/trpc-client.js";
+import { exitOnAgentCallError } from "../../agent/commands/errors.js";
+import { trpcErrorCode } from "../../shared/trpc/classify.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
+import {
+  openAgentFilesClient,
+  payloadTooLargeMessage,
+  type FileCommandDeps,
+} from "./shared.js";
 
-export interface FilePutDeps {
-  tokenProvider: TokenProvider;
-  configService: ConfigService;
-  compatService: CompatService;
-  createAgentService: (host: string) => AgentService;
-}
-
-export function buildFilePutCommand(deps: FilePutDeps): Command {
+export function buildFilePutCommand(deps: FileCommandDeps): Command {
   return new Command("put")
     .description("Upload a single local file into an Agent's workspace")
     .argument("<ref>", "Agent Ref — name or 'agent-…' ID")
@@ -44,10 +34,11 @@ export function buildFilePutCommand(deps: FilePutDeps): Command {
         remotePath: string,
         opts: { server?: string; overwrite?: boolean },
       ) => {
-        const host = await resolveActiveHost(deps, opts.server);
-
-        const svc = deps.createAgentService(host);
-        const agent = await resolveAgentOrExit(svc, ref, host);
+        const { host, svc, agent, trpc } = await openAgentFilesClient(
+          deps,
+          ref,
+          opts.server,
+        );
 
         const absLocal = resolve(localPath);
         let fh: FileHandle;
@@ -82,12 +73,6 @@ export function buildFilePutCommand(deps: FilePutDeps): Command {
 
         const contentBase64 = buf.toString("base64");
 
-        const trpc = createAgentTrpcClient({
-          host,
-          agentId: agent.id,
-          tokenProvider: deps.tokenProvider,
-        });
-
         try {
           await trpc.files.upload.mutate({
             path: remotePath,
@@ -114,10 +99,7 @@ async function printTrpcUploadError(
   agent: AgentView,
   host: string,
 ): Promise<void> {
-  const code =
-    e instanceof TRPCClientError
-      ? (e.data?.code as string | undefined)
-      : undefined;
+  const code = trpcErrorCode(e);
   if (code === "CONFLICT") {
     process.stderr.write(
       `error: ${remotePath} already exists on the agent; pass --overwrite to clobber\n`,
@@ -129,12 +111,12 @@ async function printTrpcUploadError(
     return;
   }
   if (code === "PAYLOAD_TOO_LARGE") {
-    const detail = serverDetail(e);
     process.stderr.write(
-      `error: ${remotePath} exceeds the server's per-file cap` +
-        (detail ? ` (${detail})` : "") +
-        `. Streaming transfer for individual large files isn't implemented yet ` +
-        `(use \`dam import\` for bulk transfer).\n`,
+      payloadTooLargeMessage(
+        remotePath,
+        e,
+        " (use `dam import` for bulk transfer)",
+      ),
     );
     return;
   }

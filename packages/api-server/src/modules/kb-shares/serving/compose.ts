@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Db } from "db";
-import { createMemoryTtlStore } from "../../../core/ttl-store.js";
+import { createTtlMap } from "../../../core/ttl-map.js";
 import type { ArtifactService } from "../../artifacts/services/artifact-service.js";
 import type { KubeObject } from "../../agents/infrastructure/k8s.js";
 import {
@@ -21,14 +21,17 @@ export function composeKbShareServing(opts: {
   getAgent: (id: string) => Promise<KubeObject | null>;
   grepDeadlineMs: number;
 }): Hono {
-  const nameCache = createMemoryTtlStore<string>(AGENT_NAME_TTL_MS);
+  const nameCache = createTtlMap<string, string>({
+    ttlMs: AGENT_NAME_TTL_MS,
+    evictLive: true,
+  });
 
   async function agentName(agentId: string): Promise<string> {
-    const cached = await nameCache.peek(agentId);
-    if (cached !== null) return cached;
+    const cached = nameCache.get(agentId);
+    if (cached !== undefined) return cached;
     const obj = await opts.getAgent(agentId).catch(() => null);
     const name = (obj?.spec as { name?: string } | undefined)?.name ?? agentId;
-    await nameCache.set(agentId, name);
+    nameCache.set(agentId, name);
     return name;
   }
 

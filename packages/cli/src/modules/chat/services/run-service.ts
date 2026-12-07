@@ -18,11 +18,12 @@ import { NO_MODEL_REASON } from "agent-runtime-api";
 import { err, ok, type Result } from "../../../result.js";
 import {
   connectRun,
+  initializeAcp,
   type RpcOutcome,
   type RunConnection,
 } from "../infrastructure/acp-run-connection.js";
 import { acpUrl } from "../infrastructure/acp-session-client.js";
-import type { BootstrapContext, BootstrapError } from "./bootstrap.js";
+import type { BootstrapContext, BootstrapError } from "./chat-service.js";
 
 export const DEFAULT_RUN_TIMEOUT_SECONDS = 3600;
 
@@ -305,11 +306,7 @@ export function createRunService(deps: RunServiceDeps): RunService {
     } catch {
       return null;
     }
-    const init = await conn.request("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: {},
-      clientInfo: { name: "platform-cli-run", version: "1.0.0" },
-    });
+    const init = await initializeAcp(conn, "platform-cli-run");
     if (!init.ok) {
       conn.close();
       return null;

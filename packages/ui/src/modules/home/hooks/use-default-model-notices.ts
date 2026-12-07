@@ -1,7 +1,7 @@
 import type { DefaultModelNotice } from "api-server-api";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 
-import { useDismissedKind } from "./use-dismissals.js";
+import { type AttentionData, useDismissibleNotices } from "./use-dismissals.js";
 
 interface DefaultModelNotices {
   all: readonly DefaultModelNotice[];
@@ -10,28 +10,25 @@ interface DefaultModelNotices {
   dismiss: (notice: DefaultModelNotice) => void;
 }
 
-export function useDefaultModelNotices(): DefaultModelNotices {
-  const { data, dismissed, dismissIds } = useDismissedKind("default-model");
+const selectDefaultModels = (data: AttentionData) => data.defaultModels ?? [];
+const defaultModelId = (notice: DefaultModelNotice) => notice.id;
 
-  const { all, byAgentEvenDismissed, waiting } = useMemo(() => {
-    const notices = data?.defaultModels ?? [];
+export function useDefaultModelNotices(): DefaultModelNotices {
+  const { all, waiting, dismiss } = useDismissibleNotices(
+    "default-model",
+    selectDefaultModels,
+    defaultModelId,
+  );
+
+  const byAgentEvenDismissed = useMemo(() => {
     const byAgent = new Map<string, DefaultModelNotice[]>();
-    for (const notice of notices)
+    for (const notice of all)
       byAgent.set(notice.agentId, [
         ...(byAgent.get(notice.agentId) ?? []),
         notice,
       ]);
-    return {
-      all: notices,
-      byAgentEvenDismissed: byAgent,
-      waiting: notices.filter((n) => !dismissed.has(n.id)),
-    };
-  }, [data, dismissed]);
-
-  const dismiss = useCallback(
-    (notice: DefaultModelNotice) => dismissIds([notice.id]),
-    [dismissIds],
-  );
+    return byAgent;
+  }, [all]);
 
   return { all, byAgentEvenDismissed, waiting, dismiss };
 }

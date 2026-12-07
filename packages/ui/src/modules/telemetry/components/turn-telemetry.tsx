@@ -6,10 +6,10 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { formatDurationMs } from "@/lib/format-time";
 import { cn } from "@/lib/utils";
 
-import { formatTokens } from "../../metrics/lib/format.js";
 import { useCallCosts } from "../../spend/api/queries.js";
 import { amountsLabel } from "../../spend/lib/amounts-label.js";
 import { turnLineHelp } from "../../spend/lib/copy.js";
+import { formatTokens } from "../../spend/lib/format.js";
 import { useTurn } from "../api/queries.js";
 import { callCostOf, routerCallIdsOf } from "../lib/call-costs.js";
 import { RecordDetail, SpanDetail } from "./record-detail.js";

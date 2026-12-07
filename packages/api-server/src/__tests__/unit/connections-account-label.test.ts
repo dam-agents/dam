@@ -25,7 +25,8 @@ import { configureLogger } from "../../core/logger.js";
  * unlabelled instead of failing the connect.
  */
 
-configureLogger({ level: "info", write: () => {} });
+const logLines: string[] = [];
+configureLogger({ level: "info", write: (line) => logLines.push(line) });
 
 const templates = createConnectionTemplateRegistry(buildCatalog());
 
@@ -88,6 +89,7 @@ describe("connection account label", () => {
   beforeEach(() => {
     configureOutboundTransport();
     configureOutboundTargets({ allowPrivateTargets: false });
+    logLines.length = 0;
   });
   afterEach(() => {
     configureOutboundTransport();
@@ -202,5 +204,100 @@ describe("connection account label", () => {
     expect(
       accountLabelOf({ ...conn, inputs: merged.get(conn.id) ?? {} }),
     ).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: malformed JSON, custom status text, or non-code-shaped Slack errors from account lookup endpoints never reach thrown errors or security logs.
+  it("keeps provider response text out of account lookup errors and logs", async () => {
+    const marker = "ACCT_LOOKUP_MARKER_409";
+
+    stubTransport(
+      vi.fn(async () => new Response(`${marker} not json`, { status: 200 })),
+    );
+    const { repo, merged } = fakeRepo();
+    await recordAccountLabel(connection("slack"), "xoxp-tok", {
+      repo,
+      templates,
+    });
+    expect(logLines.join("\n")).not.toContain(marker);
+    expect(JSON.stringify([...merged.values()])).not.toContain(marker);
+
+    logLines.length = 0;
+    stubTransport(
+      vi.fn(async () => json({ ok: false, error: `denied: ${marker}` })),
+    );
+    const slackErr = await lookupSlackAccount("xoxp-tok").catch(
+      (e: Error) => e,
+    );
+    expect(slackErr).toBeInstanceOf(Error);
+    expect((slackErr as Error).message).not.toContain(marker);
+
+    stubTransport(
+      vi.fn(async () =>
+        json({ ok: false, error: "secret_lowercase_slack_code" }),
+      ),
+    );
+    const slackLowerErr = await lookupSlackAccount("xoxp-tok").catch(
+      (e: Error) => e,
+    );
+    expect(slackLowerErr).toBeInstanceOf(Error);
+    expect((slackLowerErr as Error).message).toBe(
+      "Slack auth.test failed: refused",
+    );
+    expect((slackLowerErr as Error).message).not.toContain(
+      "secret_lowercase_slack_code",
+    );
+
+    stubTransport(
+      vi.fn(
+        async () =>
+          new Response("", { status: 500, statusText: `err ${marker}` }),
+      ),
+    );
+    const googleErr = await lookupGoogleAccount("ya29.tok").catch(
+      (e: Error) => e,
+    );
+    expect(googleErr).toBeInstanceOf(Error);
+    expect((googleErr as Error).message).toContain("500");
+    expect((googleErr as Error).message).not.toContain(marker);
+
+    logLines.length = 0;
+    const secretUser = "U_SECRET_QUERY_908";
+    stubTransport(
+      vi.fn(async (url: string | URL) =>
+        String(url).endsWith("/auth.test")
+          ? json({ ok: true, user: "jan", user_id: secretUser, team: "Acme" })
+          : new Response("oops", { status: 503 }),
+      ),
+    );
+    const { repo: r2 } = fakeRepo();
+    await recordAccountLabel(connection("slack"), "xoxp-tok", {
+      repo: r2,
+      templates,
+    });
+    expect(logLines.join("\n")).toContain("Slack users.info");
+    expect(logLines.join("\n")).not.toContain(secretUser);
+    expect(logLines.join("\n")).not.toContain("https://slack.com/api/users");
+  });
+
+  // TEST_SCENARIO: a malformed bearer token triggers Node's header-validation TypeError carrying the token itself; the account-lookup adapter translates fetch rejections to a fixed message so the connection.account_lookup security log never carries the token.
+  it("keeps a malformed bearer out of the connection.account_lookup security log", async () => {
+    const marker = "ACCT_BEARER_SECRET_114";
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const { repo } = fakeRepo();
+
+    await recordAccountLabel(connection("slack"), `xoxp_${marker}\r\nbad`, {
+      repo,
+      templates,
+    });
+
+    const audit = logLines.filter((l) =>
+      l.includes("connection.account_lookup"),
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toContain("Slack auth.test could not be reached");
+    expect(audit[0]).not.toContain(marker);
   });
 });

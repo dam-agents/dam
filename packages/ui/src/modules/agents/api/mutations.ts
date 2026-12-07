@@ -14,7 +14,6 @@ import {
   ACTS_AS_ITSELF_SCOPE,
   isDamConnection,
 } from "../../connections/lib/dam-connection.js";
-import { egressRulesKeys } from "../../egress-rules/api/queries.js";
 import {
   type BundleEntry,
   importBundle,
@@ -331,7 +330,7 @@ export function useChangeAgentConnections() {
     meta: {
       invalidates: [
         trpc.connections.getAgentConnections.queryKey(),
-        egressRulesKeys.all,
+        trpc.egressRules.pathKey(),
         trpc.attention.pathKey(),
       ],
       errorToast: "Couldn't update app connections",

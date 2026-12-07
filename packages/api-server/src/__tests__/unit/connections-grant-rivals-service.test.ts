@@ -117,6 +117,9 @@ function setup(
       listConnectionsForAgent: async () =>
         [...grants].map((id) => byId.get(id)!),
       grant,
+      grantSet: async (_agentId: string, { grants: wanted }) => {
+        for (const row of wanted) await grant(row.connectionId);
+      },
       revoke: async (connectionId: string) => {
         grants.delete(connectionId);
       },

@@ -8,7 +8,6 @@ export {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
-  inheritanceCleanup,
   nearestOwnEgress,
   inheritanceOf,
   ownEgressAgentIds,
@@ -67,9 +66,7 @@ export {
   type DefaultResourceLimits,
 } from "./domain/spec-assembly.js";
 export {
-  allChannelAgentIds,
   findChannelOwnerByAgent,
-  deleteChannelsByAgent,
   listChannelsByOwner,
   findSlackBindingsByChannelId,
   claimUnscopedSlackBindings,

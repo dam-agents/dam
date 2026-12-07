@@ -192,7 +192,7 @@ func (r *AgentReconciler) nudgeCredentialSync(ctx context.Context, pod *corev1.P
 	return recheck, nil
 }
 
-func ensureGatewayService(ctx context.Context, client kubernetes.Interface, desired *corev1.Service, _, _ string, adopt bool) (*corev1.Service, error) {
+func ensureGatewayService(ctx context.Context, client kubernetes.Interface, desired *corev1.Service, adopt bool) (*corev1.Service, error) {
 	cli := client.CoreV1().Services(desired.Namespace)
 
 	existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})

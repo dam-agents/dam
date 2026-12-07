@@ -7,4 +7,5 @@ export interface TransportError {
 export interface AuthRequiredError {
   kind: "auth-required";
   reason: string;
+  moved?: boolean;
 }

@@ -51,10 +51,6 @@ function memoryRepo(): AssistantSchedulesRepository & {
     delete: async (_owner, kind) => {
       stored.delete(kind);
     },
-    listAgentIds: async () => [...stored.values()].map((row) => row.agentId),
-    deleteForAgent: async () => {
-      stored.clear();
-    },
   };
 }
 

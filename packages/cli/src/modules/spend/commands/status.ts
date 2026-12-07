@@ -11,7 +11,7 @@ import {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import type { ConnectionService } from "../../connection/index.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
   resolveActiveHost,
@@ -145,12 +145,12 @@ function renderStatus(
 
 async function connectionNamesOf(
   status: SpendStatus,
-  connections: ConnectionService,
+  trpc: TrpcClient,
 ): Promise<ReadonlyMap<string, string>> {
   if (!status.limits.some((limit) => "connectionId" in limit.scope)) {
     return new Map();
   }
-  const listed = await connections.list();
+  const listed = await trpcCall(() => trpc.connections.list.query());
   return listed.ok
     ? new Map(listed.value.map((c) => [c.id, c.name]))
     : new Map();
@@ -159,7 +159,6 @@ async function connectionNamesOf(
 export function buildStatusCommand(
   deps: TrpcCommandDeps & {
     createAgentService: (host: string) => AgentService;
-    createConnectionService: (host: string) => ConnectionService;
   },
 ): Command {
   return new Command("status")
@@ -198,10 +197,9 @@ export function buildStatusCommand(
                 ref,
                 host,
               );
+        const trpc = deps.buildTrpc(host);
         const result = await trpcCall(() =>
-          deps
-            .buildTrpc(host)
-            .spend.status.query(agent ? { agentId: agent.id } : undefined),
+          trpc.spend.status.query(agent ? { agentId: agent.id } : undefined),
         );
         exitOnServiceError(result, host);
         if (opts.json) {
@@ -214,10 +212,7 @@ export function buildStatusCommand(
           renderStatus(
             result.value,
             agent ? agent.name : "All your Agents",
-            await connectionNamesOf(
-              result.value,
-              deps.createConnectionService(host),
-            ),
+            await connectionNamesOf(result.value, trpc),
           ),
           EXIT_SUCCESS,
         );

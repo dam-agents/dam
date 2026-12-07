@@ -2,14 +2,16 @@ import { Command } from "commander";
 import type { SkillSource } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { sourceKind } from "../domain/source-ref.js";
-import type { SkillsService } from "../services/skills-service.js";
 
 const HEADER = ["ID", "NAME", "GIT URL", "PATH", "KIND"];
 
@@ -21,12 +23,11 @@ function tableFor(sources: readonly SkillSource[]): string {
   ]);
 }
 
-export function buildSourceListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createSkillsService: (host: string) => SkillsService;
-}): Command {
+export function buildSourceListCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("list")
     .description(
       "List registered skill sources (optionally including an Agent's template sources)",
@@ -61,9 +62,11 @@ export function buildSourceListCommand(deps: {
           agentId = agent.id;
         }
 
-        const result = await deps
-          .createSkillsService(host)
-          .listSources(agentId);
+        const result = await trpcCall(() =>
+          deps
+            .buildTrpc(host)
+            .skills.sources.list.query(agentId ? { agentId } : undefined),
+        );
         exitOnServiceError(result, host);
 
         if (opts.json) {

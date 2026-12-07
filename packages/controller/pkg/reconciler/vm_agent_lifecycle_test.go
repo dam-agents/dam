@@ -97,8 +97,8 @@ func TestARunnerChangeWakesOnlyItsOwnersVMAgents(t *testing.T) {
 	add("vm-other", "someone-else")
 	r.WithAgentCache(cache.NewGenericLister(indexer, schema.GroupResource{Group: AgentsGVR.Group, Resource: AgentsGVR.Resource}))
 
-	assert.ElementsMatch(t, []string{"vm-one", "vm-two"}, r.OwnerVMAgents(testOwner))
-	assert.Empty(t, r.OwnerVMAgents(""))
+	assert.ElementsMatch(t, []string{"vm-one", "vm-two"}, r.OwnerAgentNames(testOwner))
+	assert.Empty(t, r.OwnerAgentNames(""))
 }
 
 // TEST_SCENARIO: an idle vm agent is hibernated while its owner's runner cannot be reached. The machine cannot be stopped yet, but that is no reason to keep its gateway up or the agent reported ready: the gateway is scaled down and readiness goes down. The agent must not read hibernated while its machine may still run, because the api-server trusts a health check answer on a wake from hibernation, and an old guest still running would answer it.

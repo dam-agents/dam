@@ -1,5 +1,4 @@
-import { DEFAULT_EXPORT_NAME } from "./history-worker.js";
-import { createWorkerCall } from "./worker-call.js";
+import { createWorkerCall, DEFAULT_EXPORT_NAME } from "./module-worker.js";
 
 export interface HistoryWindow {
   lines: string[];

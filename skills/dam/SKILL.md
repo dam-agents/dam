@@ -193,7 +193,7 @@ Your shell has no terminal attached, and the CLI behaves accordingly:
   `dam network create`, `dam network update` and `dam network revoke` when the change restarts the agent's network gateway, and `dam network apply-preset --preset all`.
   The deletes and disconnects among them also wait for the answer hard rule 3 makes you ask; the rest run when the user asks.
   `dam terms accept` needs `--yes` too, and only after the user accepts (hard rule 4).
-- `dam chat <agent>` attaches to the agent's interactive session, `dam ssh connect <agent>` without a command opens a shell, and `dam agent create-interactive` walks through a form; they need a terminal, so offer the command to the user instead.
+- `dam chat <agent>` attaches to the agent's interactive session, and `dam ssh connect <agent>` without a command opens a shell; they need a terminal, so offer the command to the user instead.
   `dam run` and `dam ssh connect <agent> -- <command>` are the ways in that need none.
 - A prompt the CLI would show a person becomes an error that names the flag to pass.
 

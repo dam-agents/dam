@@ -494,17 +494,6 @@ export function connectionsParentOf(
   return (agentId) => repo.connectionsParentOf(agentId);
 }
 
-export function inheritanceCleanup(db: Db): {
-  listAgentIds: () => Promise<string[]>;
-  cleanup: (agentId: string) => Promise<void>;
-} {
-  const repo = createInheritanceRepository(db);
-  return {
-    listAgentIds: () => repo.listAgentIds(),
-    cleanup: (agentId) => repo.deleteForAgent(agentId),
-  };
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: the nearest Agent on a child's launch chain, the child itself first, whose egress is its own (open or scoped), for the egress gate to decide its requests under; null when every Agent up the chain follows its parent, so the gate resolves the chain as it always has. A chain is walked through the inheritance records alone, which every child that can have egress of its own carries, and at most MAX_INHERITANCE_DEPTH Agents up.
 export function nearestOwnEgress(db: Db): (agentId: string) => Promise<{
   agentId: string;
@@ -531,14 +520,12 @@ export function nearestOwnEgress(db: Db): (agentId: string) => Promise<{
 
 const MAX_INHERITANCE_DEPTH = 16;
 
-// UNIT_BOUNDARY_DESCRIPTION: the owner's toggle that lets an Agent's sub-agents and Environments have network access of their own, wider than the Agent's. Only a root Agent's toggle counts: a driver anywhere down a launch chain is granted when the root of its chain is, so a child never gives its own children more than the owner allowed at the root, and a chain longer than MAX_INHERITANCE_DEPTH is never granted. Also the cleanup that drops a deleted Agent's row.
+// UNIT_BOUNDARY_DESCRIPTION: the owner's toggle that lets an Agent's sub-agents and Environments have network access of their own, wider than the Agent's. Only a root Agent's toggle counts: a driver anywhere down a launch chain is granted when the root of its chain is, so a child never gives its own children more than the owner allowed at the root, and a chain longer than MAX_INHERITANCE_DEPTH is never granted.
 export function childEgressGrants(db: Db): {
   isGrantedFor(driverId: string): Promise<boolean>;
   isGranted(agentId: string): Promise<boolean>;
   rootOf(agentId: string): Promise<string | null>;
   set(agentId: string, on: boolean, decidedBy: string): Promise<void>;
-  listAgentIds(): Promise<string[]>;
-  cleanup(agentId: string): Promise<void>;
 } {
   const inheritance = createInheritanceRepository(db);
   const grants = createChildEgressGrantsRepository(db);
@@ -559,8 +546,6 @@ export function childEgressGrants(db: Db): {
     isGranted: (agentId) => grants.isGranted(agentId),
     rootOf,
     set: (agentId, on, decidedBy) => grants.set(agentId, on, decidedBy),
-    listAgentIds: () => grants.listAgentIds(),
-    cleanup: (agentId) => grants.deleteForAgent(agentId),
   };
 }
 

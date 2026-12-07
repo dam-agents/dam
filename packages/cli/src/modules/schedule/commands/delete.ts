@@ -1,16 +1,14 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
-import type { ScheduleService } from "../services/schedule-service.js";
 
-export function buildDeleteCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createScheduleService: (host: string) => ScheduleService;
-}): Command {
+export function buildDeleteCommand(deps: TrpcCommandDeps): Command {
   return new Command("delete")
     .description("Delete a schedule. Idempotent — unknown ids exit 0.")
     .argument("<schedule-id>", "Schedule id (from `dam schedule list`)")
@@ -41,7 +39,9 @@ export function buildDeleteCommand(deps: {
           if (!(await confirm(`Delete schedule ${id}?`))) exitCancelled(opts);
         }
 
-        const result = await deps.createScheduleService(host).delete(id);
+        const result = await trpcCall(async () => {
+          await deps.buildTrpc(host).schedules.delete.mutate({ id });
+        });
         exitOnServiceError(result, host);
 
         if (opts.json) {

@@ -1,9 +1,9 @@
 import { expect } from "@playwright/test";
 import type { AgentState } from "api-server-api";
+import { type Account, tokenSource } from "e2e-shared";
 
-import { baseUrl } from "../config.js";
+import { baseUrl, testUser } from "../config.js";
 import type { ApiClient } from "./api-client.js";
-import { getAccessToken } from "./auth.js";
 import {
   AGENT_NS,
   kubectl,
@@ -13,23 +13,10 @@ import {
 
 const tokenMaxAgeMs = 120_000;
 
-// UNIT_BOUNDARY_DESCRIPTION: a token minted from any account's password, reminted before the five minutes Keycloak gives it, so a spec that signs in as an account of its own reads and writes through it for as long as it runs.
-export function refreshingToken(user?: {
-  username: string;
-  password: string;
-}): () => Promise<string> {
-  let token: Promise<string> | undefined;
-  let mintedAt = 0;
-  return () => {
-    if (!token || Date.now() - mintedAt > tokenMaxAgeMs) {
-      mintedAt = Date.now();
-      token = getAccessToken(user);
-      token.catch(() => {
-        token = undefined;
-      });
-    }
-    return token;
-  };
+export function refreshingToken(
+  user: Account = testUser,
+): () => Promise<string> {
+  return tokenSource(user, tokenMaxAgeMs);
 }
 
 export async function createAgentOn(

@@ -1,6 +1,7 @@
 import { Close, Download, RequestQuote, Save } from "@carbon/icons-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { RenderToggle } from "@/components/render-toggle";
 import { Button } from "@/components/ui/button";
 
@@ -36,26 +37,26 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
 
   const selectedAgent = useStore((s) => s.selectedAgent);
   const promotion = useFilePromotion(selectedAgent, file);
-  const setOpenFileDirty = useStore((s) => s.setOpenFileDirty);
+  const setDockDirty = useStore((s) => s.setDockDirty);
   const showConfirm = useStore((s) => s.showConfirm);
-  const openFileEdit = useStore((s) => s.openFileEdit);
-  const setOpenFileEdit = useStore((s) => s.setOpenFileEdit);
+  const dockEdit = useStore((s) => s.dockEdit);
+  const setDockEdit = useStore((s) => s.setDockEdit);
 
   const [renderMd, setRenderMd] = useState(true);
   const [renderSvg, setRenderSvg] = useState(true);
   const [renderHtml, setRenderHtml] = useState(true);
-  const [editMode, setEditMode] = useState(editable && openFileEdit);
+  const [editMode, setEditMode] = useState(editable && dockEdit);
   const [draft, setDraft] = useState(content);
   const [baseMtimeMs, setBaseMtimeMs] = useState<number | undefined>(
     file.mtimeMs,
   );
 
   useEffect(() => {
-    if (openFileEdit) {
+    if (dockEdit) {
       if (editable) setEditMode(true);
-      setOpenFileEdit(false);
+      setDockEdit(false);
     }
-  }, [openFileEdit, editable, setOpenFileEdit]);
+  }, [dockEdit, editable, setDockEdit]);
 
   const dirty = editMode && draft !== content;
   const changedOnDisk =
@@ -65,9 +66,9 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
     file.mtimeMs !== baseMtimeMs;
   useUnsavedGuard(dirty);
   useEffect(() => {
-    setOpenFileDirty(dirty);
-    return () => setOpenFileDirty(false);
-  }, [dirty, setOpenFileDirty]);
+    setDockDirty(dirty);
+    return () => setDockDirty(false);
+  }, [dirty, setDockDirty]);
 
   useEffect(() => {
     if (!editMode) {
@@ -141,7 +142,7 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="@container/file-toolbar flex items-center gap-2 px-4 h-12 border-b border-border shrink-0">
+      <DockedPanelHeader className="@container/file-toolbar">
         <TruncateStart
           className="text-sm font-medium text-foreground flex-1 min-w-0"
           title={path}
@@ -252,7 +253,7 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
           </>
         )}
         <SidePanelCloseButton onClose={onClose} />
-      </div>
+      </DockedPanelHeader>
       {platformInstructions && (
         <p className="px-4 py-2 border-b border-border text-xs text-muted-foreground">
           This file holds the platform's instructions and is read-only. Put your

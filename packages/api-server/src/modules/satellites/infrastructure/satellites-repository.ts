@@ -62,8 +62,7 @@ function settlementFailure(message: string, err: unknown): Error {
  * in a fraction of a second, so the check travels inside the statement that
  * would act rather than in a read before it.
  */
-function sameRegistration(incarnation: string | undefined) {
-  if (incarnation === undefined) return undefined;
+function sameRegistration(incarnation: string) {
   return sql`(select ${satellites.incarnation} from ${satellites} where ${satellites.owner} = ${satelliteJobs.owner} and ${satellites.name} = ${satelliteJobs.satellite}) = ${incarnation}`;
 }
 
@@ -232,7 +231,7 @@ export function createSatellitesRepository(db: Db) {
     async touch(
       owner: string,
       name: string,
-      incarnation?: string,
+      incarnation: string,
     ): Promise<void> {
       await db
         .update(satellites)
@@ -241,9 +240,7 @@ export function createSatellitesRepository(db: Db) {
           and(
             eq(satellites.owner, owner),
             eq(satellites.name, name),
-            ...(incarnation === undefined
-              ? []
-              : [eq(satellites.incarnation, incarnation)]),
+            eq(satellites.incarnation, incarnation),
           ),
         );
     },
@@ -515,7 +512,7 @@ export function createSatellitesRepository(db: Db) {
       satellite: string,
       capacity: number,
       leaseUntil: Date,
-      incarnation?: string,
+      incarnation: string,
     ): Promise<JobRow[]> {
       if (capacity <= 0) return [];
       return db.transaction(async (tx) => {
@@ -570,7 +567,7 @@ export function createSatellitesRepository(db: Db) {
       owner: string,
       satellite: string,
       resendBefore: Date,
-      incarnation?: string,
+      incarnation: string,
     ): Promise<JobRow[]> {
       const rows = await db
         .update(satelliteJobs)
@@ -597,7 +594,7 @@ export function createSatellitesRepository(db: Db) {
       satellite: string,
       sequences: number[],
       leaseUntil: Date,
-      incarnation?: string,
+      incarnation: string,
     ): Promise<void> {
       if (sequences.length === 0) return;
       await db
@@ -648,7 +645,9 @@ export function createSatellitesRepository(db: Db) {
             ...(expiredBefore === undefined
               ? []
               : [lt(satelliteJobs.leaseUntil, expiredBefore)]),
-            sameRegistration(incarnation),
+            ...(incarnation === undefined
+              ? []
+              : [sameRegistration(incarnation)]),
           ),
         )
         .returning()
@@ -665,7 +664,7 @@ export function createSatellitesRepository(db: Db) {
       owner: string,
       satellite: string,
       sequence: number,
-      incarnation?: string,
+      incarnation: string,
     ): Promise<void> {
       await db
         .update(satelliteJobs)

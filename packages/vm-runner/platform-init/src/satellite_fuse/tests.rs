@@ -1380,10 +1380,7 @@ impl Tree {
     }
 
     fn joined(&self) -> bool {
-        self.gate
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .joined
+        crate::locked(&self.gate).joined
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: holds an operation that names `gate/` until another one arrives, so the caller learns whether two were ever in flight together.
@@ -1391,7 +1388,7 @@ impl Tree {
         if !path.starts_with("gate/") {
             return;
         }
-        let mut gate = self.gate.lock().unwrap_or_else(|held| held.into_inner());
+        let mut gate = crate::locked(&self.gate);
         gate.arrived += 1;
         if gate.arrived >= gate.expected {
             gate.joined = true;
@@ -1407,21 +1404,18 @@ impl Tree {
     }
 
     fn trace(&self) -> Vec<String> {
-        std::mem::take(&mut *self.trace.lock().unwrap_or_else(|held| held.into_inner()))
+        std::mem::take(&mut *crate::locked(&self.trace))
     }
 
     fn operate(&self, satellite: &'static str, body: &serde_json::Value) -> serde_json::Value {
         let answer = self.operate_inner(satellite, body);
-        self.trace
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .push(format!(
-                "platform op={:?} path={:?} target={:?} -> {}",
-                body["op"].as_str().unwrap_or_default(),
-                body["path"].as_str().unwrap_or_default(),
-                body["target"].as_str().unwrap_or_default(),
-                answer
-            ));
+        crate::locked(&self.trace).push(format!(
+            "platform op={:?} path={:?} target={:?} -> {}",
+            body["op"].as_str().unwrap_or_default(),
+            body["path"].as_str().unwrap_or_default(),
+            body["target"].as_str().unwrap_or_default(),
+            answer
+        ));
         answer
     }
 

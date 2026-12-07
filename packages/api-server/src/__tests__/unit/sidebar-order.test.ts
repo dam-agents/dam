@@ -13,10 +13,6 @@ function memoryRepo(): SidebarOrderRepository {
     async replaceAgents(owner, agentIds) {
       agents.set(owner, [...agentIds]);
     },
-    async listAgentIds() {
-      return [];
-    },
-    async deleteForAgent() {},
   };
 }
 

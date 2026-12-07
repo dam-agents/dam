@@ -342,7 +342,7 @@ func ownerGatewayFingerprint(members map[string]ownerGatewayMember, names []stri
 // UNIT_BOUNDARY_DESCRIPTION: renders and applies the owner gateway for every vm Agent of the owner, from an agent's reconcile while it holds the owner's lock. Every agent gets its slot first, recorded on its own gateway Service, so the listeners render on their final ports. The Secret holding the files and the credentials must fit in 1 MiB, the limit of one object, and it is one object so that a file and the credential it names reach the pod together; a larger owner is refused, until an xDS server in the controller replaces the files. A refused owner, or one whose flag is off, renders only the agents still on it, so their grants stay current while each moves back to its own gateway, and the owner gateway goes once none is left on it.
 func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) (map[string]ownerGatewayMember, error) {
 	refs := r.runnerOwnerRef(ctx)
-	items, err := r.ownerAgents(ctx, owner)
+	owned, err := r.ownerAgents(ctx, owner, true)
 	if err != nil {
 		return nil, err
 	}
@@ -352,9 +352,8 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	}
 	var vmAgents []*apiv1.Agent
 	var vmNames []string
-	for _, obj := range items {
-		agent, err := FromCacheObject[apiv1.Agent](obj)
-		if err != nil || agent.DeletionTimestamp != nil {
+	for _, agent := range owned {
+		if agent.DeletionTimestamp != nil {
 			continue
 		}
 		vmAgents = append(vmAgents, agent)
@@ -569,7 +568,6 @@ func (r *AgentReconciler) recordOwnerGatewaySlot(ctx context.Context, svcName, o
 }
 
 func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, owner string, refs []metav1.OwnerReference) error {
-	falseVal := false
 	desired := &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            ownerGatewayName(r.config.ReleaseName, owner),
@@ -577,16 +575,9 @@ func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, 
 			Labels:          ownerGatewayLabels(r.config.ReleaseName, owner),
 			OwnerReferences: refs,
 		},
-		AutomountServiceAccountToken: &falseVal,
+		AutomountServiceAccountToken: new(false),
 	}
-	sas := r.client.CoreV1().ServiceAccounts(desired.Namespace)
-	if _, err := sas.Get(ctx, desired.Name, metav1.GetOptions{}); !k8serrors.IsNotFound(err) {
-		return err
-	}
-	_, err := sas.Create(ctx, desired, metav1.CreateOptions{})
-	if k8serrors.IsAlreadyExists(err) {
-		return nil
-	}
+	_, err := applyResource(ctx, r.client.CoreV1().ServiceAccounts(desired.Namespace), desired.Name, desired, nil)
 	return err
 }
 
@@ -1394,7 +1385,7 @@ func (r *AgentReconciler) cutOverToOwnerGateway(ctx context.Context, owner strin
 			// UNIT_BOUNDARY_DESCRIPTION: the move records the agent up when it should run, the wake its reconcile would record, and otherwise carries over whether its own gateway was up, since its reconcile records only a wake: a moved agent with no record would read as asleep, and a turn running past the idle timeout would lose its machine. A first start or a start after a park moves before its own gateway pod is applied, so its own gateway alone reads as down.
 			awake := shouldRun(m.agent.Annotations, effectiveIdleTimeout(m.agent.Spec.HibernationTimeout, r.config.AgentBase), time.Now().UTC())
 			if !awake {
-				if awake, err = r.pairAwake(ctx, name); err != nil {
+				if awake, err = r.gatewayDesiredUp(ctx, name); err != nil {
 					return err
 				}
 			}
@@ -1439,8 +1430,8 @@ func recordDesiredUp(ctx context.Context, kube kubernetes.Interface, namespace, 
 	})
 }
 
-func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up, ok bool, err error) {
-	svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
+func servedDesiredUp(ctx context.Context, kube kubernetes.Interface, namespace, name string) (up, ok bool, err error) {
+	svc, err := kube.CoreV1().Services(namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
 	if k8serrors.IsNotFound(err) {
 		return false, false, nil
 	}
@@ -1449,6 +1440,10 @@ func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up,
 	}
 	up, ok = desiredUpRecord(svc)
 	return up, ok, nil
+}
+
+func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up, ok bool, err error) {
+	return servedDesiredUp(ctx, r.client, r.config.Namespace, name)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner whose agents all sleep has no reconcile to carry a new owner gateway template, so the rollout sweep offers every existing owner gateway its turn, in name order, under its owner's lock. It only updates a gateway that exists, so it never brings back one the orphan sweep removed. It renders the gateway rather than only its Deployment: a template that mounts a files Secret the old layout never wrote would leave the new pod waiting for one, and an owner whose combined files are past the limit must be refused here too, so its old pod keeps the objects it mounts while its agents move back. With the flag off the same render removes a gateway none is left on, such as one whose last agent was deleted before it moved back.

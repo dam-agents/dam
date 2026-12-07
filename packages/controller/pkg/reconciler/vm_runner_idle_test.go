@@ -352,7 +352,7 @@ func TestAHibernatedAgentLeavesAScaledDownRunnerAlone(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	scaleRunnerToZero(t, r)
 
-	st, reached, err := r.reconcileVMAgent(ctx, agent, metav1.OwnerReference{}, "10.96.42.42", false)
+	st, reached, _, err := r.reconcileVMAgent(ctx, agent, metav1.OwnerReference{}, "10.96.42.42", false)
 
 	require.NoError(t, err)
 	assert.True(t, reached, "nothing was asked of the runner, so nothing failed")
@@ -416,7 +416,7 @@ func TestTheSweepLeavesAScaledDownRunnerAlone(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	scaleRunnerToZero(t, r)
-	r.orphanMachines.Store(testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 
 	r.ReconcileOrphanMachines(ctx)
 
@@ -438,7 +438,7 @@ func TestTheSweepScalesAScaledDownRunnerUpWhenItsOwnerHasNoAgents(t *testing.T) 
 	r.ReconcileOrphanMachines(ctx)
 	assert.Equal(t, int32(1), runnerReplicas(t, r), "a runner nobody would ever start again is started so its machines can be collected")
 
-	r.orphanMachines.Store(testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 	assert.Equal(t, []string{"my-agent"}, node.deleted)
 }

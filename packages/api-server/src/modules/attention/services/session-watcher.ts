@@ -1,4 +1,4 @@
-import type { Session, RuntimeFeatures } from "agent-runtime-api";
+import type { Session } from "agent-runtime-api";
 
 import { emit, EventType } from "../../../events.js";
 import type { InfraAgent } from "../../agents/infrastructure/agent-mappers.js";
@@ -14,7 +14,6 @@ const RECONCILE_BACKSTOP_MS = 60_000;
 const RECONCILE_COALESCE_MS = 250;
 const CAPTURE_DEBOUNCE_MS = 250;
 const CAPTURE_RETRY_MS = 15_000;
-const COMPAT_POLL_MS = 15_000;
 const REHOLD_BASE_MS = 1_000;
 
 export interface SessionWatcher {
@@ -34,7 +33,6 @@ interface Held {
   ownerSub: string;
   close(): void;
   read(): Promise<WatchedSessionList>;
-  poll: ReturnType<typeof setInterval> | null;
   debounce: ReturnType<typeof setTimeout> | null;
   /**
    * UNIT_BOUNDARY_DESCRIPTION: Re-arms a capture the runtime read or the database
@@ -101,9 +99,6 @@ export function createSessionWatcher(deps: {
   listAgents: () => Promise<InfraAgent[]>;
   onTurnEnded: (agentId: string, sessionId: string) => void;
   onSessionsGone?: (agentId: string, sessionIds: readonly string[]) => void;
-  runtimeFeaturesFor: (
-    agentIds: string[],
-  ) => Promise<Map<string, RuntimeFeatures>>;
   sessions: SessionWatchClient;
   repo: AttentionRepository;
   log: (message: string) => void;
@@ -248,21 +243,18 @@ export function createSessionWatcher(deps: {
     const entry = held.get(agentId);
     if (!entry) return;
     entry.close();
-    if (entry.poll) clearInterval(entry.poll);
     if (entry.debounce) clearTimeout(entry.debounce);
     clearRetry(entry);
     held.delete(agentId);
   }
 
-  function hold(agent: InfraAgent, live: boolean): void {
+  function hold(agent: InfraAgent): void {
     const ownerSub = agent.owner;
     if (!ownerSub) return;
-    const reads = new AbortController();
     const entry: Held = {
       ownerSub,
-      close: () => reads.abort(),
-      read: () => deps.sessions.listSessions(agent.id, reads.signal),
-      poll: null,
+      close: () => {},
+      read: () => Promise.resolve({ sessions: [], incomplete: false }),
       debounce: null,
       retry: null,
       known: null,
@@ -270,22 +262,16 @@ export function createSessionWatcher(deps: {
       repeat: false,
     };
     held.set(agent.id, entry);
-    if (live) {
-      const subscription = deps.sessions.watchAgent(
-        agent.id,
-        () => {
-          clearReconnect(agent.id);
-          scheduleCapture(agent.id);
-        },
-        () => reholdLater(agent, entry),
-      );
-      entry.close = () => subscription.close();
-      entry.read = () => subscription.listSessions();
-    } else {
-      deps.log(`${agent.id} has no live updates, polling its sessions`);
-      entry.poll = setInterval(() => void capture(agent.id), COMPAT_POLL_MS);
-      entry.poll.unref?.();
-    }
+    const subscription = deps.sessions.watchAgent(
+      agent.id,
+      () => {
+        clearReconnect(agent.id);
+        scheduleCapture(agent.id);
+      },
+      () => reholdLater(agent, entry),
+    );
+    entry.close = () => subscription.close();
+    entry.read = () => subscription.listSessions();
     void capture(agent.id);
   }
 
@@ -306,16 +292,9 @@ export function createSessionWatcher(deps: {
         release(agentId);
         clearReconnect(agentId);
       }
-      const fresh = agents.filter(
-        (agent) => !held.has(agent.id) && !reconnects.get(agent.id)?.timer,
-      );
-      if (fresh.length === 0) return;
-
-      const features = await deps.runtimeFeaturesFor(fresh.map((a) => a.id));
-      if (!running) return;
-      for (const agent of fresh) {
-        if (held.has(agent.id)) continue;
-        hold(agent, features.get(agent.id)?.liveUpdates === true);
+      for (const agent of agents) {
+        if (held.has(agent.id) || reconnects.get(agent.id)?.timer) continue;
+        hold(agent);
       }
     } catch (error) {
       deps.log(`reconcile failed: ${(error as Error).message}`);

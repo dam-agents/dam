@@ -135,7 +135,12 @@ impl Pod {
             stage_release(&dir, release, RUNS, "runtime-a", None, Some(loader));
             let loader_dir = dir.join("loader");
             std::fs::create_dir_all(&loader_dir).unwrap();
-            release::replace(&release::target_file(&loader_dir), release.as_bytes()).unwrap();
+            vm_runner::files::write(
+                &release::target_file(&loader_dir),
+                release.as_bytes(),
+                0o644,
+            )
+            .unwrap();
         }
         let loader = Command::new(env!("CARGO_BIN_EXE_vm-runner-loader"))
             .args(["run", "--builtin"])
@@ -175,14 +180,19 @@ impl Pod {
     fn name(&self, release: &str) {
         let loader = self.dir.join("loader");
         std::fs::create_dir_all(&loader).unwrap();
-        release::replace(&release::target_file(&loader), release.as_bytes()).unwrap();
+        vm_runner::files::write(&release::target_file(&loader), release.as_bytes(), 0o644).unwrap();
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: names a release as the runner does when the controller calls its machine API, with the digests of its manifest where a published chart pins them.
     fn name_verified(&self, release: &str, digests: &str) {
         let loader = self.dir.join("loader");
         std::fs::create_dir_all(&loader).unwrap();
-        release::replace(&release::target_digest_file(&loader), digests.as_bytes()).unwrap();
+        vm_runner::files::write(
+            &release::target_digest_file(&loader),
+            digests.as_bytes(),
+            0o644,
+        )
+        .unwrap();
         self.name(release);
     }
 
@@ -211,7 +221,7 @@ impl Pod {
 // UNIT_BOUNDARY_DESCRIPTION: writes the manifest an image's release carries, naming each file's bytes, as the release build does.
 fn manifests(dir: &Path) {
     let mut files = std::collections::BTreeMap::new();
-    for file in FILES.iter().copied().chain([LOADER, REBOOT_ID]) {
+    for file in FILES {
         if let Ok(Some(bytes)) = release::digest(&dir.join(file)) {
             files.insert(file, hex::encode(bytes));
         }
@@ -487,36 +497,6 @@ fn a_release_declaring_another_reboot_key_is_held_and_hands_nothing_over() {
     assert!(
         alive(&machine),
         "a hand-off between two releases of one key stopped the machine"
-    );
-    let exited = pod.terminate();
-    assert!(exited.success(), "the loader exited with {exited}");
-}
-
-// TEST_SCENARIO: rolling a pod back to a release built before keys hands off in place: the pod declares a key and the release none, so nothing compares them, and the machine that was running keeps running on the older release.
-#[test]
-fn a_pod_that_declares_a_reboot_key_takes_a_keyless_release_in_place() {
-    let mut pod = Pod::start("rollback-to-keyless", RUNS);
-    let dir = pod.dir.clone();
-    wait_for("the pod's own runner", || {
-        pod.status().running == "runner:1" && lines(&dir.join("machines")).len() == 1
-    });
-    let machine = lines(&dir.join("machines"))[0].clone();
-    pod.boots("generation-2");
-
-    pod.stage("runner:2", RUNS, "runtime-a");
-    pod.name("runner:2");
-    wait_for(
-        "the hand-off to runner:2, which declares no key, and its machine, so it takes the stop",
-        || pod.status().running == "runner:2" && lines(&dir.join("machines")).len() == 2,
-    );
-    assert!(
-        alive(&machine),
-        "the rollback to a release built before keys stopped the machine"
-    );
-    assert_eq!(
-        pod.status().held,
-        "",
-        "a release that declares no key is not held"
     );
     let exited = pod.terminate();
     assert!(exited.success(), "the loader exited with {exited}");
@@ -936,8 +916,8 @@ fn a_release_staged_again_with_another_loader_is_become_again() {
     wait_for("the pod to become runner:2's loader", || {
         pod.status().running == "runner:2"
     });
-    // TEST_SCENARIO: a release of its own with no loader, so the pod keeps the loader it became for the restaging below.
-    pod.stage_declaring("runner:3", RUNS, "runtime-a", None, None);
+    // TEST_SCENARIO: a release carrying the same loader, so the pod keeps the loader it became for the restaging below.
+    pod.stage_declaring("runner:3", RUNS, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:3");
     wait_for("runner:3 to run", || pod.status().running == "runner:3");
 

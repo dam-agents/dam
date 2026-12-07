@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { err, ok, type Result } from "../../../result.js";
-import { isVersion } from "../domain/compat.js";
+import { isNpmVersion } from "../domain/compat.js";
 import type { ProbeError } from "../domain/errors.js";
 import { errorMessage } from "../../shared/error-message.js";
 
 export const CLI_PACKAGE = "@dam-agents/cli";
 export const DEFAULT_NPM_REGISTRY = "https://registry.npmjs.org";
 
-const distTagsSchema = z.object({ latest: z.string().refine(isVersion) });
+const distTagsSchema = z.object({ latest: z.string().refine(isNpmVersion) });
 
 export interface NpmLatestProbe {
   latest(): Promise<Result<string, ProbeError>>;

@@ -147,7 +147,7 @@ const headerButtons = () => [
 const last = <T>(items: T[]): T => items[items.length - 1]!;
 
 beforeEach(() => {
-  useStore.setState({ selectedAgent: "agent-a", openArtifactDirty: false });
+  useStore.setState({ selectedAgent: "agent-a", dockDirty: false });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -230,7 +230,7 @@ describe("a panel docked beside the chat", () => {
       showConfirm,
     });
     renderInChat(createElement(DockedArtifactPanel, { agentId: "agent-a" }));
-    useStore.setState({ openArtifactDirty: true });
+    useStore.setState({ dockDirty: true });
     await act(async () => last(headerButtons()).click());
     expect(showConfirm).toHaveBeenCalledOnce();
     expect(useStore.getState().dock).toEqual({ kind: "artifact", id: "art-1" });

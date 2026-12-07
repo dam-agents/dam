@@ -5,26 +5,25 @@ import {
   gatewayRestartImpact,
 } from "api-server-api";
 import { gatewayRestartNotice } from "../domain/restart-notice.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   printServiceError,
   exitOnServiceError,
 } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RULE_NOT_FOUND,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
-import type { EgressService } from "../services/egress-service.js";
+import { getEgressRule, mapRuleNotFound } from "../domain/errors.js";
 
-export function buildUpdateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createEgressService: (host: string) => EgressService;
-}): Command {
+export function buildUpdateCommand(deps: TrpcCommandDeps): Command {
   return new Command("update")
     .description(
       "Update a network access rule; flips source to 'manual'. Partial — pass only the fields you want to change.",
@@ -72,8 +71,8 @@ export function buildUpdateCommand(deps: {
 
         const host = await resolveActiveHost(deps, opts.server);
 
-        const egress = deps.createEgressService(host);
-        const current = await egress.get(id);
+        const trpc = deps.buildTrpc(host);
+        const current = await getEgressRule(trpc, id);
         if (!current.ok) {
           if (current.error.kind === "rule-not-found") {
             process.stderr.write(
@@ -86,7 +85,9 @@ export function buildUpdateCommand(deps: {
         }
 
         const rule = current.value;
-        const siblings = await egress.listForAgent(rule.agentId);
+        const siblings = await trpcCall(() =>
+          trpc.egressRules.listForAgent.query({ agentId: rule.agentId }),
+        );
         exitOnServiceError(siblings, host);
         const impact = gatewayRestartImpact({
           current: siblings.value,
@@ -112,12 +113,16 @@ export function buildUpdateCommand(deps: {
           if (!(await confirm("Continue?"))) exitCancelled(opts);
         }
 
-        const result = await egress.update({
-          id,
-          method: opts.method,
-          pathPattern: opts.path,
-          verdict: opts.verdict,
-        });
+        const result = await trpcCall(
+          () =>
+            trpc.egressRules.update.mutate({
+              id,
+              method: opts.method,
+              pathPattern: opts.path,
+              verdict: opts.verdict,
+            }),
+          mapRuleNotFound(id),
+        );
         if (!result.ok) {
           if (result.error.kind === "rule-not-found") {
             process.stderr.write(

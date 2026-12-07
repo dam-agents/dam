@@ -10,7 +10,7 @@ const fake = vi.hoisted(() => ({
   desktop: true,
   store: {
     dock: null as { kind: string; id: string } | null,
-    openArtifactDirty: false,
+    dockDirty: false,
     sidePanelTab: null as string | null,
     sidePanelMaximized: null as string | null,
     view: "home",
@@ -99,7 +99,7 @@ beforeEach(() => {
   window.localStorage.clear();
   fake.desktop = true;
   fake.store.dock = null;
-  fake.store.openArtifactDirty = false;
+  fake.store.dockDirty = false;
   fake.store.sidePanelTab = null;
   fake.store.sidePanelMaximized = null;
   fake.store.view = "home";
@@ -193,7 +193,7 @@ it("shows a full-screen mobile overlay and closes on Escape", () => {
 // TEST_SCENARIO: a dirty artifact stays mounted while hidden so its unsaved draft survives closing the panel.
 it("keeps a dirty docked artifact mounted while hidden", () => {
   fake.store.dock = { kind: "artifact", id: "artifact-1" };
-  fake.store.openArtifactDirty = true;
+  fake.store.dockDirty = true;
   fake.store.sidePanelTab = null;
   fake.store.view = "artifacts";
   const { container } = mountHost();

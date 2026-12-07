@@ -165,6 +165,7 @@ async function uploadAndReport(args: {
       `${args.host}/api/agents/${encodeURIComponent(args.agentId)}/import`,
       {
         method: "POST",
+        redirect: "error",
         headers: {
           Authorization: `Bearer ${token}`,
         },

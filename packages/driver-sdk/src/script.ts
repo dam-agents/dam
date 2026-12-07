@@ -14,9 +14,9 @@ import { log, req, spawnInvocation } from "./http.js";
 import {
   awaitInvocation,
   defaultTimeoutMs,
-  inheritanceBody,
   InvocationFailed,
   Stopped,
+  targetBody,
   type Inheritance,
   type Setup,
   type Stoppable,
@@ -158,11 +158,6 @@ export async function spawnScript(
     ttlMs,
     pollMs = 5000,
     timeoutMs = defaultTimeoutMs(ttlMs),
-    seed,
-    install,
-    env,
-    resources,
-    skills,
     signal,
   } = opts;
 
@@ -175,17 +170,8 @@ export async function spawnScript(
 
   const body: SpawnScriptInvocationRequest = {
     script,
-    ...inheritanceBody(opts),
+    ...targetBody(opts),
   };
-  if (harness) body.harness = harness;
-  if (image) body.image = image;
-  if (label !== undefined) body.label = label;
-  if (ttlMs !== undefined) body.ttlMs = ttlMs;
-  if (seed) body.seed = seed;
-  if (install) body.install = install;
-  if (env) body.env = env;
-  if (resources) body.resources = resources;
-  if (skills) body.skills = skills;
 
   if (signal?.aborted)
     throw new Stopped(undefined, label ?? "spawnScript", signal.reason);

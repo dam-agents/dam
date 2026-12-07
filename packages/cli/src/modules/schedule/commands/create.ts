@@ -6,11 +6,15 @@ import {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { describeScheduleError } from "../domain/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { scheduleInvalidMessage } from "./get.js";
 import { profileOrExit } from "./profile-ref.js";
 import {
   buildPresetFromFlags,
@@ -22,7 +26,6 @@ import {
   recurringFlagsGiven,
 } from "../domain/once-flags.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
-import type { ScheduleService } from "../services/schedule-service.js";
 
 interface CreateOpts {
   name: string;
@@ -46,16 +49,11 @@ interface CreateOpts {
   json?: boolean;
 }
 
-export function buildCreateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createScheduleService: (host: string) => ScheduleService;
-  findProfile: (
-    host: string,
-    ref: string,
-  ) => Promise<{ id: string; name: string } | null>;
-}): Command {
+export function buildCreateCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("create")
     .description(
       "Create an RRULE schedule on an Agent, or with --once a one-time task",
@@ -187,14 +185,21 @@ export function buildCreateCommand(deps: {
 
       if (opts.once) {
         const timezone = opts.timezone ?? detectTimezone();
-        const created = await deps.createScheduleService(host).createOnce({
-          name: opts.name,
-          agentId: agent.id,
-          task: opts.task,
-          timezone,
-          ...(at ? { at } : {}),
-          ...choices,
-        });
+        const created = await trpcCall(
+          () =>
+            deps.buildTrpc(host).schedules.createOnce.mutate({
+              name: opts.name,
+              agentId: agent.id,
+              task: opts.task,
+              timezone,
+              ...(at ? { at } : {}),
+              ...choices,
+            }),
+          (e, code) =>
+            code === "BAD_REQUEST"
+              ? { kind: "invalid-input", message: scheduleInvalidMessage(e) }
+              : undefined,
+        );
         exitOnServiceError(created, host, describeScheduleError);
         if (opts.json) {
           process.stdout.write(`${JSON.stringify(created.value)}\n`);
@@ -232,17 +237,24 @@ export function buildCreateCommand(deps: {
         process.exit(EXIT_INVALID_INPUT);
       }
 
-      const result = await deps.createScheduleService(host).createRRule({
-        name: opts.name,
-        agentId: agent.id,
-        rrule,
-        timezone,
-        quietHours,
-        task: opts.task,
-        ...(opts.sessionMode ? { sessionMode: opts.sessionMode } : {}),
-        ...(opts.precheck ? { precheck: opts.precheck } : {}),
-        ...choices,
-      });
+      const result = await trpcCall(
+        () =>
+          deps.buildTrpc(host).schedules.createRRule.mutate({
+            name: opts.name,
+            agentId: agent.id,
+            rrule,
+            timezone,
+            quietHours,
+            task: opts.task,
+            ...(opts.sessionMode ? { sessionMode: opts.sessionMode } : {}),
+            ...(opts.precheck ? { precheck: opts.precheck } : {}),
+            ...choices,
+          }),
+        (e, code) =>
+          code === "BAD_REQUEST"
+            ? { kind: "invalid-input", message: scheduleInvalidMessage(e) }
+            : undefined,
+      );
       exitOnServiceError(result, host, describeScheduleError);
 
       if (opts.json) {

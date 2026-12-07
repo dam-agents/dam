@@ -1,7 +1,7 @@
 import { TRPCClientError } from "@trpc/client";
 import { describe, expect, it, vi } from "vitest";
 import { buildRevokeCommand } from "../modules/egress/commands/revoke.js";
-import { createEgressService } from "../modules/egress/services/egress-service.js";
+import { getEgressRule } from "../modules/egress/domain/errors.js";
 import {
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
@@ -53,15 +53,13 @@ describe("egress revoke fail-closed lookup", () => {
         revoke: { mutate: revoke },
       },
     };
-    const svc = createEgressService({ trpc: trpc as never });
-
-    const lookup = await svc.get("rule-1");
+    const lookup = await getEgressRule(trpc as never, "rule-1");
     expect(lookup.ok).toBe(false);
     if (!lookup.ok) expect(lookup.error.kind).toBe("transport");
 
     const cmd = buildRevokeCommand({
       ...okPreflightDeps(),
-      createEgressService: () => svc,
+      buildTrpc: () => trpc as never,
     });
     await runCommand(cmd, ["rule-1"], EXIT_RUNTIME_FAILURE);
 
@@ -87,11 +85,9 @@ describe("egress revoke fail-closed lookup", () => {
         revoke: { mutate: revoke },
       },
     };
-    const svc = createEgressService({ trpc: trpc as never });
-
     const cmd = buildRevokeCommand({
       ...okPreflightDeps(),
-      createEgressService: () => svc,
+      buildTrpc: () => trpc as never,
     });
     const stdout = await runCommand(cmd, ["rule-1"], EXIT_SUCCESS);
 

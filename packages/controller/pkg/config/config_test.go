@@ -276,7 +276,7 @@ func TestLoadFromEnv_GatewayEgressPeers(t *testing.T) {
 const (
 	minAgentBaseJSON               = `{"vmIdleTimeout": "5m"}`
 	minAgentVMJSON                 = `{"runner":{"image":"vm-runner:1","storage":"40Gi","resources":{"limits":{"memory":"8Gi"}},"releaseHostPath":"/var/lib/r"}}`
-	minHarnessTemplateDefaultsJSON = `{"storageSize": "10Gi", "resources": {"limits": {"cpu": "1", "memory": "1Gi"}}}`
+	minHarnessTemplateDefaultsJSON = `{"storageSize": "10Gi"}`
 )
 
 func setEnv(t *testing.T, vars map[string]string) {

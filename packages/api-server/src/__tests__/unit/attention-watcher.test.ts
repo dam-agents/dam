@@ -172,8 +172,6 @@ function harness(): Harness {
     onTurnEnded: (agentId, sessionId) =>
       state.turnEnded?.push(`${agentId}:${sessionId}`),
     onSessionsGone: (_agentId, sessionIds) => state.gone?.push([...sessionIds]),
-    runtimeFeaturesFor: async () =>
-      new Map([["a1", { liveUpdates: true } as never]]),
     sessions: {
       watchAgent: (_agentId, notice, end) => {
         state.watches = (state.watches ?? 0) + 1;
@@ -187,7 +185,6 @@ function harness(): Harness {
           listSessions: read,
         };
       },
-      listSessions: read,
     },
     repo,
     log: () => {},
@@ -621,45 +618,6 @@ describe("createSessionWatcher", () => {
   });
 
   /*
-   * TEST_SCENARIO: an Agent is deleted seconds after it was created, before its
-   * runtime ever answered. It has no live updates yet, so it is polled, and
-   * the poll's read is still waiting on a runtime that will never exist. The
-   * delete must end that read, or its socket retries until the process
-   * restarts.
-   */
-  it("aborts a polled agent's read when the agent is deleted", async () => {
-    let agents = [agent("a1", "owner-1")];
-    const signals: AbortSignal[] = [];
-    const watcher = createSessionWatcher({
-      listAgents: async () => agents,
-      onTurnEnded: () => {},
-      runtimeFeaturesFor: async () => new Map(),
-      sessions: {
-        watchAgent: () => {
-          throw new Error("a polled agent opens no watch");
-        },
-        listSessions: (_agentId, signal) => {
-          signals.push(signal);
-          return new Promise(() => {});
-        },
-      },
-      repo: {} as AttentionRepository,
-      log: () => {},
-    });
-
-    watcher.start();
-    await flush();
-    expect(signals).toHaveLength(1);
-
-    agents = [];
-    watcher.agentsChanged();
-    await vi.advanceTimersByTimeAsync(RECONCILE_COALESCE_MS);
-    expect(signals[0]?.aborted).toBe(true);
-
-    watcher.stop();
-  });
-
-  /*
    * TEST_SCENARIO: a new api-server leader's agent watch replays every Agent
    * (2,023 in production), one change notice each, spread over many event-loop
    * turns. Each re-list parses every agent, so one re-list per notice blocked
@@ -677,8 +635,6 @@ describe("createSessionWatcher", () => {
         return agents;
       },
       onTurnEnded: () => {},
-      runtimeFeaturesFor: async (ids) =>
-        new Map(ids.map((id) => [id, { liveUpdates: true } as never])),
       sessions: {
         watchAgent: (agentId) => {
           opened.push(agentId);
@@ -687,7 +643,6 @@ describe("createSessionWatcher", () => {
             listSessions: async () => ({ sessions: [], incomplete: false }),
           };
         },
-        listSessions: async () => ({ sessions: [], incomplete: false }),
       },
       repo: { listForAgent: async () => [] } as unknown as AttentionRepository,
       log: () => {},
@@ -730,8 +685,6 @@ describe("createSessionWatcher", () => {
         return agents;
       },
       onTurnEnded: () => {},
-      runtimeFeaturesFor: async (ids) =>
-        new Map(ids.map((id) => [id, { liveUpdates: true } as never])),
       sessions: {
         watchAgent: (agentId, _notice, end) => {
           opened.push(agentId);
@@ -741,7 +694,6 @@ describe("createSessionWatcher", () => {
             listSessions: async () => ({ sessions: [], incomplete: false }),
           };
         },
-        listSessions: async () => ({ sessions: [], incomplete: false }),
       },
       repo: { listForAgent: async () => [] } as unknown as AttentionRepository,
       log: () => {},
@@ -981,38 +933,6 @@ describe("createSessionWatchClient", () => {
     expect(dials.length).toBe(seenDials);
   }, 10_000);
 
-  /*
-   * TEST_SCENARIO: a one-off read targets an Agent whose runtime cannot be
-   * reached. Once the caller gives up, the read must fail and its socket must
-   * stop retrying, rather than keep dialling a name that no longer resolves.
-   * A dial already in flight at the abort may still fail once, so the count
-   * is taken after it settles. The socket is a fake that fails every dial, so
-   * the test opens no network connection and does not depend on a proxy.
-   */
-  it("stops a read and its retries when the caller aborts", async () => {
-    const errors: string[] = [];
-    const sessions = createSessionWatchClient(
-      "no-such-namespace.invalid",
-      (m) => errors.push(m),
-      UnreachableRuntimeSocket as unknown as typeof WebSocket,
-    );
-    const reads = new AbortController();
-
-    const read = sessions.listSessions("agent-gone", reads.signal);
-    await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0));
-    reads.abort();
-    await expect(read).rejects.toThrow();
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-
-    expect(dials[0]).toBe(
-      "ws://agent-gone.no-such-namespace.invalid.svc:8080/api/trpc-ws",
-    );
-    const seenErrors = errors.length;
-    const seenDials = dials.length;
-    await new Promise((resolve) => setTimeout(resolve, 4_500));
-    expect(errors.length).toBe(seenErrors);
-    expect(dials.length).toBe(seenDials);
-  }, 15_000);
   /*
    * TEST_SCENARIO: a live watch's read targets a runtime that stops answering.
    * The read must be bounded like a one-off read, so a capture cannot wait on

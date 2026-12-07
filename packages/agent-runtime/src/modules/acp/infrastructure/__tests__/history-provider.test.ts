@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { createWorkerHistoryProvider } from "../history-provider.js";
-import { prestartHistoryWorkers } from "../history-worker.js";
+import { prestartHistoryWorkers } from "../module-worker.js";
 
 /**
  * TEST_OVERVIEW: the session-history providers turn a harness image's
