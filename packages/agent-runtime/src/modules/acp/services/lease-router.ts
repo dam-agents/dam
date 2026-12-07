@@ -920,6 +920,8 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       choice = sessionChoice(sessionId, true);
       if (waitsForModel && unresolved(choice)) {
         if (holdForModel(real, data)) return;
+        if (method === "session/prompt")
+          deps.sessionMetadata.markFailed(sessionId);
         if (isRequest(frame)) {
           refuse(real, frame.id, noModel());
           return;

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { createWorld, frames, promptTextsOf } from "./acp-world.js";
+import {
+  createSessionMetadata,
+  createWorld,
+  frames,
+  promptTextsOf,
+} from "./acp-world.js";
 
 /**
  * TEST_OVERVIEW: prompt delivery feedback.
@@ -238,5 +243,39 @@ describe("acp-runtime: prompt delivery", () => {
 
     expect(promptTextsOf(world.harness())).toEqual(["first task"]);
     expect(world.runtime.status().idle).toBe(true);
+  });
+
+  /**
+   * TEST_SCENARIO: The harness answers a prompt with a JSON-RPC error while
+   * another prompt waits in the queue. The Prompt Scheduler starts the queued
+   * prompt before the runtime reads the error of the turn that ended. The
+   * Session must not be marked failed while the queued turn runs, because the
+   * mark is about the last turn. When that turn fails too, the mark is set.
+   */
+  it("should not mark the Session failed while the queued turn after a failed one runs", () => {
+    const meta = createSessionMetadata();
+    const world = createWorld({ sessionMetadata: meta.store });
+
+    const alice = world.connect();
+    alice.send(frames.newSession(1));
+    world.harness().replyTo("session/new", { sessionId: SESSION });
+    alice.send(promptWithId(2, SESSION, "first task", "p-1"));
+    alice.send(promptWithId(3, SESSION, "second task", "p-2"));
+
+    world
+      .harness()
+      .refuseTo("session/prompt", { code: -32000, message: "model refused" });
+
+    expect(promptTextsOf(world.harness())).toEqual([
+      "first task",
+      "second task",
+    ]);
+    expect(meta.store.get(SESSION)?.failed).toBeUndefined();
+
+    world
+      .harness()
+      .refuseTo("session/prompt", { code: -32000, message: "model refused" });
+
+    expect(meta.store.get(SESSION)?.failed).toBe(true);
   });
 });

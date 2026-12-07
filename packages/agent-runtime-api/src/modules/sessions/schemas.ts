@@ -48,6 +48,10 @@ export const sessionSchema = z.object({
   follows: z.enum(["chat", "channel", "scheduled"]).nullable().optional(),
   repositories: z.array(sessionRepositorySchema).optional(),
   startedBy: senderSchema.optional(),
+  failed: z.boolean().optional(),
+  lastPrompts: z
+    .array(z.object({ sub: z.string().min(1), at: z.string() }))
+    .optional(),
 });
 
 export const SESSION_CATEGORIES = [

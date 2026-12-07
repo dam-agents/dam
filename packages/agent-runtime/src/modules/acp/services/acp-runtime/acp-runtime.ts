@@ -458,6 +458,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     log: (msg) => deps.log?.(msg),
   });
 
+  function markTurnFailed(sessionId: string): void {
+    if (promptScheduler.hasTurnInFlight(sessionId)) return;
+    deps.sessionMetadata?.markFailed(sessionId);
+  }
+
   function finishHeldRun(sessionId: string): void {
     const held = heldRuns.get(sessionId);
     if (held === undefined) return;
@@ -548,6 +553,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         echoId,
       );
       announceTurnStart(sessionId, sender);
+      deps.sessionMetadata?.clearFailed(sessionId);
       if (sender !== undefined) recordSender(sessionId, echoId, sender);
       deps.activeTurns.record(
         sessionId,
@@ -607,11 +613,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     },
     onTurnInterrupted: (sessionId, turn) => {
       turnSenders.delete(sessionId);
-      if (harnessGone)
+      if (harnessGone) {
         deps.onTurnOutcome?.(sessionId, {
           stopReason: null,
           error: `${harnessGone} mid-turn`,
         });
+        markTurnFailed(sessionId);
+      }
       const unstoredPrompt = processExiting
         ? undefined
         : deps.activeTurns.promptOf(sessionId);
@@ -648,6 +656,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           stopReason: null,
           error: `${harnessGone} before it took the prompt`,
         });
+      if (harnessGone || cause === "harness-refused") markTurnFailed(sessionId);
     },
   });
 
@@ -1253,11 +1262,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         ...heldRuns.keys(),
         ...harnessActivity.busySessions(),
       ])) {
-        if (harnessGone && !promptScheduler.hasTurnInFlight(sessionId))
+        if (harnessGone && !promptScheduler.hasTurnInFlight(sessionId)) {
           deps.onTurnOutcome?.(sessionId, {
             stopReason: null,
             error: `${harnessGone} in its Autonomous Turn`,
           });
+          markTurnFailed(sessionId);
+        }
         dropHarnessWork(sessionId);
       }
     heldRuns.clear();
@@ -2556,7 +2567,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               heldRuns.set(sid, { promptId, stopReason, cancelled: false });
             else finishRun(sid, promptId, stopReason);
           }
-          if (turnEnded && (!lost || !promptScheduler.hasWork(sid)))
+          if (turnEnded && (!lost || !promptScheduler.hasWork(sid))) {
             deps.onTurnOutcome?.(sid, {
               stopReason,
               error:
@@ -2572,6 +2583,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
                       .filter(Boolean)
                       .join(": "),
             });
+            if ((lost || error !== undefined) && stopReason !== "cancelled")
+              markTurnFailed(sid);
+          }
           maybeCloseIdleSession(sid);
         }
         lease.maybeRecycle();
