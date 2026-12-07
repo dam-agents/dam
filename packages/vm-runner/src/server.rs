@@ -1721,8 +1721,20 @@ impl Server {
         if spec.running {
             self.hold_images();
         }
+        // UNIT_BOUNDARY_DESCRIPTION: the record is written before the spec a machine was asked for, so an update stopped between the two leaves a spec naming one digest while the record boots another digest's tree. That tree is never reused for the pin: it is another image, and the generation it names clears the pin's kept root. A staged tree names no digest, and the record then holds what the spec can ask of it.
+        let other_tree = pinned_digest(&spec.image).is_some_and(|pinned| {
+            self.runtime
+                .image_digest(id)
+                .is_some_and(|held| held != pinned)
+        });
         let image = match &applied {
-            Some(applied) if applied.image == spec.image && self.runtime.image_present(id)? => None,
+            Some(applied)
+                if applied.image == spec.image
+                    && !other_tree
+                    && self.runtime.image_present(id)? =>
+            {
+                None
+            }
             _ => Some(self.resolve(id, spec, auths)?),
         };
         let port = state::port(&self.config.state_dir, id);

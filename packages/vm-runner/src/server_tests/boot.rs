@@ -333,6 +333,33 @@ async fn wakes_on_its_own_tree(h: &Harness) {
     );
 }
 
+// TEST_SCENARIO: a machine records the digest it is about to boot before it writes the spec it was asked for, so an update stopped between the two leaves a spec pinned to one digest while the record boots another digest's tree. A wake must not reuse that tree for the pin: it is another image, whose generation clears the pin's kept root. The wake resolves the pin again and moves the machine onto that digest's tree.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_of_a_pin_never_reuses_another_digests_tree() {
+    let h = Harness::new("pin-other-tree");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    let digest = format!("sha256:{}", "c".repeat(64));
+    let mut asked = spec(true);
+    asked.image = format!("quay.io/x/vm:1@{digest}");
+    write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
+    assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR)),
+        "the wake reused the tree another digest's record boots"
+    );
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        digest,
+        "the machine was moved off the digest it pinned"
+    );
+}
+
 // TEST_SCENARIO: a new revision restarts the running machine in place — stop, update, start — keeping its disk. A spec that has not changed does nothing at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_shape_restarts_the_machine_in_place() {

@@ -383,7 +383,7 @@ impl Runtime for Smolvm {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. Only a directory that is not there is absent. One that cannot be looked up for another reason is an error, never absent: an absent tree makes the wake resolve the image's tag again, and a tag moved to another root generation would clear the machine's kept root.
+    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. Only a directory that is not there is absent. One that cannot be looked up for another reason is an error, never absent: an absent tree makes the wake resolve the image's tag again, and a tag moved to another root generation would clear the machine's kept root. A cache entry is whole only with the launch record the cache publishes beside it, so an entry that lost that record is absent too, and the wake has the cache fetch that digest again rather than failing every start on the missing record.
     fn image_present(&self, id: &str) -> anyhow::Result<bool> {
         let Some(dir) = self
             .existing(id)?
@@ -394,7 +394,9 @@ impl Runtime for Smolvm {
             return Ok(true);
         };
         match std::fs::metadata(&dir) {
-            Ok(found) => Ok(found.is_dir()),
+            Ok(found) if !found.is_dir() => Ok(false),
+            Ok(_) => Ok(cache_entry_of(&dir)
+                .is_none_or(|entry| crate::launch::read_launch(entry).ok().flatten().is_some())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => {
                 Err(e).with_context(|| format!("looking up the image tree {}", dir.display()))
@@ -404,6 +406,13 @@ impl Runtime for Smolvm {
 
     fn console_tail(&self, id: &str) -> String {
         console::machine_tail(&vm_data_dir(id))
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: the digest of the entry this machine's record boots, read from the path the record holds under the entry's own name, and only for a tree the cache staged: a staged tree keeps the name it was staged under.
+    fn image_digest(&self, id: &str) -> Option<String> {
+        let record = self.record(id).ok()??;
+        let rootfs = packed_layers_dir_for_ref(record.image.as_deref()?)?;
+        crate::cache::entry_digest(cache_entry_of(&rootfs)?)
     }
 
     fn kernel_log(&self, id: &str) -> Option<std::path::PathBuf> {
@@ -733,24 +742,28 @@ fn image_identity(image: &str, image_env: Option<&[String]>) -> anyhow::Result<S
     ))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside. A cached tree is staged under its digest, and the image cache publishes a launch record with every tree it stages — that record is what marks the entry complete — so one whose record is gone lost its entry to an eviction under this boot, and it is an error rather than an image named by its path alone, which platform-init reads as another image and clears the kept root. A staged tree keeps the old answer: one an install staged without a record names none.
+// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside. A tree the image cache staged carries the launch record the cache publishes with it, and that record is what marks the entry complete: a tree that carries the cache's origin but no record is incomplete, which the presence check has the cache fetch again, and one that loses its record between that check and this start was evicted under the boot. Either way it is an error here rather than an image named by its path alone, which platform-init reads as another image and clears the kept root. A staged tree keeps the old answer: one an install staged without a record names none.
 fn recorded_image_env(image: Option<&str>) -> anyhow::Result<Option<Vec<String>>> {
     let Some(rootfs) = image.and_then(packed_layers_dir_for_ref) else {
         return Ok(None);
     };
     let env = image_env_beside(&rootfs)?;
-    if env.is_none()
-        && rootfs
-            .parent()
-            .and_then(crate::cache::entry_digest)
-            .is_some()
-    {
+    if env.is_none() && cache_entry_of(&rootfs).is_some() {
         anyhow::bail!(
-            "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so its entry was evicted under this boot; it is not named here",
+            "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so its entry is incomplete or was evicted under this boot; it is not named here",
             rootfs.display()
         );
     }
     Ok(env)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the directory of the cache entry a tree belongs to, when the image cache staged it: the cache writes the origin of every tree it unpacks beside it, so an entry carrying an origin is the cache's. Nothing else is: a staged tree, and a `local-dir:` target another install or a person keeps, boots as it always has, whatever the directory above it is named.
+fn cache_entry_of(rootfs: &Path) -> Option<&Path> {
+    let entry = rootfs.parent()?;
+    entry
+        .join(crate::imagecache::ORIGIN_FILE)
+        .is_file()
+        .then_some(entry)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the image env var that names which root generation an image boots, as a key its build changes on a change that breaks what an older image's root kept: a new base distribution release, or a file the image changes that an agent's writes would hide. The default image's key is one segment, such as `default-1`, and an image built on another appends its own, such as `default-1/gepa-1`, so the key names the image's lineage. Images of one key keep each other's root. It replaces PLATFORM_ROOT_COMPAT, whose roots hold the boot's writes to /etc/passwd and the trust store, so no root kept under that one is kept again.
@@ -1365,7 +1378,7 @@ mod tests {
         assert!(smolvm.image_present("m1").unwrap());
     }
 
-    // TEST_SCENARIO: a tree the image cache stages under a digest always has a launch record beside it, and that record is the entry's own mark of being complete. An eviction that takes the entry between the wake's look and the start leaves a tree the record no longer names: naming it by its path alone is another image to platform-init, so the start fails and the wake is retried, and the share keeps the generation the machine had. Once the record is back, the next start names the same generation, so nothing is cleared.
+    // TEST_SCENARIO: a tree the image cache stages under a digest always has a launch record beside it, and that record is the entry's own mark of being complete. A start that finds the record gone names nothing, so an eviction that takes the entry between the wake's look and the start leaves the machine's kept root as it was and the wake is retried. Once the record is back, the next start writes the generation again, and nothing is cleared.
     #[test]
     fn a_start_on_a_cached_tree_whose_record_is_gone_keeps_the_kept_root() {
         let home = Home::new("evicted-record");
@@ -1377,6 +1390,7 @@ mod tests {
         let launch_file = entry.join(crate::launch::LAUNCH_FILE);
         let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
         fs::write(&launch_file, &declared).unwrap();
+        fs::write(entry.join(crate::imagecache::ORIGIN_FILE), "{}").unwrap();
         let smolvm = Smolvm::open(false, test_template()).unwrap();
         smolvm
             .create(
@@ -1408,11 +1422,83 @@ mod tests {
         assert!(gone.contains("launch record"), "{gone}");
 
         fs::write(&launch_file, &declared).unwrap();
+        fs::remove_file(&named).unwrap();
         let _ = smolvm.start("m1", 1024, 1024);
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n",
-            "the tree another request restored names the generation it kept"
+            "the tree whose record is back writes the generation the machine kept"
+        );
+    }
+
+    // TEST_SCENARIO: an entry that lost its launch record is not a tree anyone boots, and the cache fetches that digest again rather than serving it. The presence check reads it as absent, so a wake asks the cache again instead of every start failing on the naming, while a staged tree without a record stays present, since no cache can repair one.
+    #[test]
+    fn a_cached_tree_that_lost_its_record_is_not_present() {
+        let home = Home::new("incomplete-entry");
+        let share = home.path.join("share");
+        let entry = home.path.join(format!("images/sha256_{}", "a".repeat(64)));
+        let tree = entry.join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(entry.join(crate::imagecache::ORIGIN_FILE), "{}").unwrap();
+        let launch_file = entry.join(crate::launch::LAUNCH_FILE);
+        fs::write(&launch_file, r#"{"env":[]}"#).unwrap();
+        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        assert!(smolvm.image_present("m1").unwrap());
+
+        fs::remove_file(&launch_file).unwrap();
+        assert!(
+            !smolvm.image_present("m1").unwrap(),
+            "an entry without its launch record must be fetched again"
+        );
+    }
+
+    // TEST_SCENARIO: only a tree the image cache staged owes a launch record. A machine can boot a staged tree under a directory named like a cache entry, so the parent's name alone says nothing: a tree with no origin of the cache's beside it is named by its path and inode as any staged tree is, and is not refused for a record no cache ever wrote there.
+    #[test]
+    fn a_staged_tree_under_a_digests_name_is_named_as_before() {
+        let home = Home::new("digest-shaped-staged");
+        let share = home.path.join("share");
+        let tree = home
+            .path
+            .join(format!("builds/sha256_{}/unpacked", "a".repeat(64)));
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        assert!(
+            smolvm.image_present("m1").unwrap(),
+            "a staged tree with no record is present"
+        );
+        let _ = smolvm.start("m1", 1024, 1024);
+        let named = share.join(crate::share::IMAGE_FILE);
+        let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            format!("{}\n", image_identity(&image, None).unwrap()),
+            "a staged tree is named by its path and inode, whatever the directory above it is called"
         );
     }
 

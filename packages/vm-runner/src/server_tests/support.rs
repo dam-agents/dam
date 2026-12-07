@@ -265,6 +265,12 @@ impl Runtime for Fake {
         locked(&self.console).clone()
     }
 
+    // UNIT_BOUNDARY_DESCRIPTION: the digest a machine's tree is named under, as the real runtime reads it from the record's path: the entry's own name.
+    fn image_digest(&self, id: &str) -> Option<String> {
+        let image = locked(&self.images).get(id).cloned()?;
+        crate::cache::entry_digest(Path::new(&image).parent()?)
+    }
+
     fn kernel_log(&self, _id: &str) -> Option<std::path::PathBuf> {
         locked(&self.kernel).clone()
     }
