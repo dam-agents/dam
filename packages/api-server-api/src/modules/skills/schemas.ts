@@ -50,6 +50,7 @@ const scanFailureCodes = [
   "source_path_not_found",
   "source_path_empty",
   "source_too_large",
+  "source_has_links",
   "other",
 ] as const;
 
