@@ -1614,7 +1614,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a staged tree can stage a `rootfs` that links to a digest-shaped target, and smolvm records the target's canonical path. The machine recorded no digest, so that tree is not a cache entry and owes no launch record beside the target: it is named by its own launch record, and the start is not refused for a record no cache wrote there.
+    // TEST_SCENARIO: a staged tree can stage a `rootfs` that links to a digest-shaped target, and smolvm records the target's canonical path. The machine recorded no digest, so that tree is not a cache entry, and the start reads the launch record beside the tree it boots — the target — not the one beside the link: the link declares a root generation the boot does not take, so the tree is named by its path and inode, and the start is not refused for a record no cache wrote beside the target.
     #[test]
     fn a_staged_tree_linking_to_a_digests_name_is_named_as_before() {
         let home = Home::new("staged-link");
@@ -1627,7 +1627,11 @@ mod tests {
         fs::create_dir_all(&share).unwrap();
         fs::create_dir_all(&target).unwrap();
         fs::create_dir_all(&staged).unwrap();
-        fs::write(staged.join(crate::launch::LAUNCH_FILE), r#"{"env":[]}"#).unwrap();
+        fs::write(
+            staged.join(crate::launch::LAUNCH_FILE),
+            format!(r#"{{"env":["{ROOT_GENERATION_ENV}=staged-link"]}}"#),
+        )
+        .unwrap();
         std::os::unix::fs::symlink(&target, staged.join(crate::imagecache::ROOTFS_DIR)).unwrap();
         let smolvm = Smolvm::open(false, test_template(), images).unwrap();
         smolvm
@@ -1648,7 +1652,7 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             staged_marker(&image),
-            "a staged tree whose target is digest-shaped is named by its launch record, not by the cache entry its target is shaped like"
+            "a staged tree is named by the record beside the tree it boots, and the generation declared beside the link is not read"
         );
     }
 
