@@ -84,7 +84,7 @@ export function createSlackTokenRotation(creds: {
     method: string,
     params: Record<string, string>,
   ): Promise<SlackTokenGrantResult> {
-    let body: SlackGrantResponse;
+    let body: SlackGrantResponse | null;
     try {
       const res = await fetch(`https://slack.com/api/${method}`, {
         method: "POST",
@@ -97,12 +97,14 @@ export function createSlackTokenRotation(creds: {
           client_secret: creds.clientSecret,
         }),
       });
-      body = (await res.json()) as SlackGrantResponse;
+      body = (await res.json()) as SlackGrantResponse | null;
     } catch {
       return { ok: false, credentialDead: false, error: "grant-failed" };
     }
-    if (!body?.ok) {
-      const refusal = recognizedSlackRefusal(body?.error);
+    if (body === null || typeof body !== "object")
+      throw new Error("the Slack grant answer was not an object");
+    if (!body.ok) {
+      const refusal = recognizedSlackRefusal(body.error);
       return {
         ok: false,
         credentialDead: refusal !== null,

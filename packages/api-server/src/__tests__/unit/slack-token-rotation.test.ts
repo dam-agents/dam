@@ -84,4 +84,11 @@ describe("a Slack token grant", () => {
       error: "grant-failed",
     });
   });
+
+  // TEST_SCENARIO: the answer is JSON but names no fields at all, so nothing says what Slack decided. The call fails rather than reporting a refusal, because a refusal holds the caller off for minutes.
+  it("fails a grant whose answer is not an object", async () => {
+    await expect(slackAnswering("null").refresh("xoxe-1-old")).rejects.toThrow(
+      "the Slack grant answer was not an object",
+    );
+  });
 });
