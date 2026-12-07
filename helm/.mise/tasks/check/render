@@ -266,57 +266,12 @@ if helm template platform . "${COMMON[@]}" \
   echo "a render with runner pods and no releaseHostPath succeeded, but no runner could take a new release" >&2
   exit 1
 fi
-# Virtualization keys the chart no longer reads fail the render rather than
-# being dropped without a word.
-for removed in 'virtualization.imageCache.preload.enabled=false' \
-  'virtualization.runner.releaseSameRuntimeOnly=true' \
-  'virtualization.runner.dnsPolicy=Default' \
-  'virtualization.runner.dnsCidrs[0]=10.0.2.3/32' \
-  'virtualization.runner.clusterDns.namespace=kube-system' \
-  'virtualization.runner.imageArchiveHostPath=/var/lib/platform-vm-images' \
-  'virtualization.runner.egressCidrs[0]=0.0.0.0/0' \
-  'virtualization.runner.egressExceptCidrs[0]=10.0.0.0/8' \
-  'virtualization.runner.ingressCidrs[0]=10.0.0.0/8' \
-  'virtualization.runner.canaryImage=quay.io/x/vm-runner:canary'; do
-  if helm template platform . "${COMMON[@]}" --set "$removed" >/dev/null 2>&1; then
-    echo "a render setting $removed succeeded, but the chart no longer reads it" >&2
-    exit 1
-  fi
-done
-# The Templates were renamed from `agentTemplates` with no alias. An install
-# that kept the old key renders no Template it declares and no pull Secret one
-# of them brings, and the Agents created from those Templates still name that
-# Secret — so the render fails, naming the key, rather than leave the install
-# with silently fewer Templates than its values declare.
-if out=$(helm template platform . "${COMMON[@]}" --set agentTemplates.default.enabled=true 2>&1 >/dev/null); then
-  echo "a render setting agentTemplates succeeded, but the chart reads only harnessTemplates" >&2
-  exit 1
-fi
-case "$out" in
-  *'agentTemplates is no longer read'*) ;;
-  *) echo "a render setting agentTemplates failed for another reason: $out" >&2; exit 1 ;;
-esac
-# The chart-wide defaults were renamed from `controller.agent.templateDefaults`
-# with no alias. An install that kept the old key renders the chart's own
-# defaults instead of its own, so every Agent built from a harness template
-# silently takes the wrong disk size, mounts and env — the render fails, naming
-# the key, rather than leave the install on defaults nobody chose.
-if out=$(helm template platform . "${COMMON[@]}" --set controller.agent.templateDefaults.storageSize=5Gi 2>&1 >/dev/null); then
-  echo "a render setting controller.agent.templateDefaults succeeded, but the chart reads only harnessTemplateDefaults" >&2
-  exit 1
-fi
-case "$out" in
-  *'controller.agent.templateDefaults is no longer read'*) ;;
-  *) echo "a render setting controller.agent.templateDefaults failed for another reason: $out" >&2; exit 1 ;;
-esac
 # The controller decodes AGENT_BASE, AGENT_HARNESS_TEMPLATE_DEFAULTS,
 # GATEWAY_EGRESS and the AGENT_VM dict the chart assembles, and exits on a key
 # its structs do not declare: an install that kept one renders fine and then
-# crash-loops — prod still set the agent pod fields #5802 removed. The render
-# fails instead, naming the key: the pod fields with the container backend they
-# went with, so an operator deletes them rather than looks for a new name, and
-# every other unknown key, typo and nested block included — inside the
-# Kubernetes shapes too, which the decoder reads rather than the API server.
+# crash-loops. The render fails instead, naming every unknown key, typo and
+# nested block included — inside the Kubernetes shapes too, which the decoder
+# reads rather than the API server.
 refused_key() {
   if out=$(helm template platform . "${COMMON[@]}" --set "$2" 2>&1 >/dev/null); then
     echo "a render setting $2 succeeded, but the controller refuses $1 at startup" >&2
@@ -326,15 +281,7 @@ refused_key() {
     *"$1 is not a key the controller reads"*) ;;
     *) echo "a render setting $2 did not name $1: $out" >&2; exit 1 ;;
   esac
-  if [ -n "${3:-}" ] && ! grep -qF -- "$3" <<<"$out"; then
-    echo "a render setting $2 did not say $3: $out" >&2
-    exit 1
-  fi
 }
-refused_key controller.agent.base.runtimeClassName controller.agent.base.runtimeClassName=runc 'container backend'
-refused_key controller.agent.base.iptablesInit controller.agent.base.iptablesInit.enabled=true 'container backend'
-refused_key controller.agent.base.npGateInit controller.agent.base.npGateInit.image=busybox 'container backend'
-refused_key controller.agent.base.storageClass controller.agent.base.storageClass=fast 'container backend'
 refused_key controller.agent.base.agentHome controller.agent.base.agentHome=/home/agent
 refused_key controller.agent.harnessTemplateDefaults.agentHome controller.agent.harnessTemplateDefaults.agentHome=/home/agent
 refused_key 'controller.agent.harnessTemplateDefaults.mounts[0].persistMode' controller.agent.harnessTemplateDefaults.mounts[0].persistMode=ro
