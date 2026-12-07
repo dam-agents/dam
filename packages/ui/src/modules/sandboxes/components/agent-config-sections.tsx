@@ -29,7 +29,7 @@ export function AgentDescriptionSection({ agent }: { agent: AgentView }) {
     ? getErrorMessage(update.error, "Couldn't save the description.")
     : undefined;
 
-  if (!holds(agent.access, "settings"))
+  if (!holds(agent.access, "settings:manage"))
     return saved ? (
       <section className="mb-8">
         <FormField label="Description">

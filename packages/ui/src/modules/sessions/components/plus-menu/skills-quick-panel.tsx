@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 
 import { useAgent } from "../../../agents/api/queries.js";
 import { useOperableState } from "../../../agents/hooks/use-operable-state.js";
+import { isOwnAgent } from "../../../agents/lib/agent-editors.js";
 import { holds } from "../../../agents/lib/agent-permissions.js";
 import type { SkillsModal } from "../../../sandboxes/components/skills/skills-modals.js";
 import { SkillsSurface } from "../../../sandboxes/components/skills/skills-surface.js";
@@ -38,8 +39,8 @@ export function SkillsQuickPanel({
 }) {
   const agent = useAgent(agentId);
   const { operable, comingUp } = useOperableState(agentId);
-  const changes = !!agent && holds(agent.access, "skills");
-  const addsSources = !!agent && holds(agent.access, "skillSources");
+  const changes = !!agent && holds(agent.access, "skills:manage");
+  const addsSources = !!agent && isOwnAgent(agent);
 
   return (
     <PlusMenuPanelFrame

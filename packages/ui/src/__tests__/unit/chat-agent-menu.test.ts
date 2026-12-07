@@ -64,7 +64,12 @@ const ALPHA = {
   id: "agent-a",
   name: "Alpha",
   avatar: null,
-  access: { role: "owner", editors: [], permissions: ["settings", "editors"] },
+  access: {
+    role: "editor",
+    ownerEmail: null,
+    editors: [],
+    scopes: ["settings:manage", "editors:manage"],
+  },
 } as unknown as AgentView;
 
 let host: HTMLDivElement;
@@ -177,15 +182,16 @@ describe("the agent menu", () => {
   // TEST_SCENARIO: a viewer who manages the Agent's channels, on an installation with Slack, finds Add to Slack channel among the quick settings, as in the sidebar's menu.
   it("offers Add to Slack channel with the quick settings", async () => {
     channels.value = { slack: true };
-    const owner = {
+    const viewer = {
       ...ALPHA,
       access: {
-        role: "owner",
+        role: "editor",
+        ownerEmail: null,
         editors: [],
-        permissions: ["settings", "editors", "channels"],
+        scopes: ["settings:manage", "editors:manage", "channels:manage"],
       },
     } as unknown as AgentView;
-    menu({ extras: false, agent: owner });
+    menu({ extras: false, agent: viewer });
     await openMenu();
     expect(labels()?.slice(0, 4)).toEqual([
       "Rename",
@@ -209,17 +215,23 @@ describe("the agent menu", () => {
     ]);
   });
 
-  // TEST_SCENARIO: an owner who may stop and delete the Agent finds Disable and Delete last, as the design draws them; Disable asks the shared confirmation, and on a disabled Agent the same item reads Enable.
+  // TEST_SCENARIO: a viewer who may stop and delete the Agent finds Disable and Delete last, as the design draws them; Disable asks the shared confirmation, and on a disabled Agent the same item reads Enable.
   it("ends with Disable and Delete for a viewer who may use them", async () => {
-    const owner = {
+    const viewer = {
       ...ALPHA,
       access: {
-        role: "owner",
+        role: "editor",
+        ownerEmail: null,
         editors: [],
-        permissions: ["settings", "editors", "lifecycle", "delete"],
+        scopes: [
+          "settings:manage",
+          "editors:manage",
+          "lifecycle:manage",
+          "agent:delete",
+        ],
       },
     } as unknown as AgentView;
-    menu({ extras: false, agent: owner });
+    menu({ extras: false, agent: viewer });
     await openMenu();
     expect(labels()?.slice(-3)).toEqual([
       "Agent settings",
@@ -227,11 +239,11 @@ describe("the agent menu", () => {
       "Delete",
     ]);
     act(() => item("Disable").click());
-    expect(management.disable).toHaveBeenCalledWith(owner);
+    expect(management.disable).toHaveBeenCalledWith(viewer);
 
     act(() => root.unmount());
     root = createRoot(host);
-    const disabled = { ...owner, disabled: true } as AgentView;
+    const disabled = { ...viewer, disabled: true } as AgentView;
     menu({ extras: false, agent: disabled });
     await openMenu();
     act(() => item("Enable").click());

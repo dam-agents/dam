@@ -37,7 +37,7 @@ const editor: Pick<RelayActor, "sub" | "email" | "editor"> = {
   editor: {
     email: "editor@example.com",
     ownerSub: "owner-sub",
-    permissions: ["sessions"],
+    scopes: ["sessions:manage"],
   },
 };
 

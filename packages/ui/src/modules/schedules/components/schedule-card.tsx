@@ -6,7 +6,8 @@ import { formatDateTime, timeUntil } from "@/lib/format-time";
 import { cn } from "@/lib/utils";
 
 import type { Schedule } from "../../../types.js";
-import { useAgentDisplayName } from "../../agents/api/queries.js";
+import { useAgent, useAgentDisplayName } from "../../agents/api/queries.js";
+import { holds } from "../../agents/lib/agent-permissions.js";
 import { AskAssistantLink } from "../../assistants/components/ask-assistant-link.js";
 import { askAboutSchedule } from "../../assistants/lib/ask-prefill.js";
 import { useDefaultModelNotices } from "../../home/hooks/use-default-model-notices.js";
@@ -48,7 +49,10 @@ export function ScheduleCard({
   const defaultModels = useDefaultModelNotices();
   /* UNIT_BOUNDARY_DESCRIPTION: the row names the profile it runs on (D92), so
    * two schedules of one agent that differ only there can be told apart. */
-  const { data: profiles = [] } = useProfiles(schedule.agentId);
+  const access = useAgent(schedule.agentId)?.access;
+  const { data: profiles = [] } = useProfiles(
+    access && holds(access, "profiles:read") ? schedule.agentId : null,
+  );
   const profileName = schedule.profile
     ? (profiles.find((p) => p.id === schedule.profile)?.name ?? "Unavailable")
     : null;

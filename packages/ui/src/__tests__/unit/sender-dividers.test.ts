@@ -48,7 +48,6 @@ function labelsFor(
   const names = senderNames(viewer, {
     role: "owner",
     editors: [],
-    permissions: [],
   });
   return threadItems(messages, [], { entries, viewerSub: viewer }).flatMap(
     (item) =>

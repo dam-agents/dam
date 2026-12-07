@@ -27,7 +27,7 @@ export interface FileUploadProxyDeps {
 
 type FileUploadCtx = Context<{ Variables: ApiVariables }>;
 
-// UNIT_BOUNDARY_DESCRIPTION: the api-server end of a raw file upload — the Files panel and a chat attachment put one file into an Agent's home as the request body itself, streamed to the runtime, so its size is bounded by the upload cap and the Agent's disk and not by the 32 MB request-body bound of tRPC or a relay message. Whoever may call the runtime's `files.upload` may call this: the owner, or an Agent Editor with `sessions`.
+// UNIT_BOUNDARY_DESCRIPTION: the api-server end of a raw file upload — the Files panel and a chat attachment put one file into an Agent's home as the request body itself, streamed to the runtime, so its size is bounded by the upload cap and the Agent's disk and not by the 32 MB request-body bound of tRPC or a relay message. Whoever may call the runtime's `files.upload` may call this: the owner, or an Agent Editor whose list holds `sessions:manage`.
 export function createFileUploadProxy(deps: FileUploadProxyDeps) {
   const maxBytes = deps.maxBytes ?? MAX_FILE_UPLOAD_BYTES;
   const upstreamBase =

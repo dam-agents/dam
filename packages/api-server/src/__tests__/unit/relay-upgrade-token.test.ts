@@ -47,7 +47,7 @@ describe("the credential of a relay upgrade", () => {
       request({ authorization: `Bearer ${REAL_KEY}` }),
       url(`?token=${encodeURIComponent(PLACEHOLDER)}`),
       "bot",
-      { kind: "acp", permission: "sessions" },
+      { kind: "acp", needs: "sessions:manage" },
     );
     expect(admitted).toMatchObject({ ok: true, user: { sub: "alice" } });
   });

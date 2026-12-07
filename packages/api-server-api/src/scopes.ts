@@ -446,6 +446,12 @@ export function agentKeyHolds(
   return holds(held, needs);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what an Agent does with the platform as itself, in one list: on its own Agent, reading it and managing its schedules; nothing on its sub-agents. The Agent's own key, which the platform issues, holds it. An Agent Editor holds the list `itself` on a Shared Agent, so a person the owner lets help never holds less than the Agent does. */
+export const AGENT_OWN_KEY_SCOPES = {
+  itself: ["agent:read", "schedules:manage"],
+  subAgents: [],
+} as const satisfies { itself: readonly Scope[]; subAgents: readonly Scope[] };
+
 /* UNIT_BOUNDARY_DESCRIPTION: the scopes an Agent key may hold, on its own Agent and on that Agent's sub-agents: every scope whose row does not say `never` for that list. Nothing else decides it. */
 export const AGENT_KEY_SCOPES: Readonly<
   Record<AgentKeyList, readonly Scope[]>

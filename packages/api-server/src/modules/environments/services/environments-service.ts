@@ -192,7 +192,7 @@ function refuse(
  * its Agent carries the idle timeout it sleeps after; either may be "never",
  * set by the owner or the owning Agent, whoever changed it last,
  * and the owner alone adds people to one Environment, beside the people of its
- * Agent, whom the owner and the Agent's editors name. A `start` command becomes its first Startup Item through the
+ * Agent, whom the owner names. A `start` command becomes its first Startup Item through the
  * runtime channel. The owning Agent wakes a sleeping one before it opens the
  * Environment Link, which reaches only a running machine. Deleting one deletes
  * its Agent through the agents service, so the Agent's own cleanup runs too.

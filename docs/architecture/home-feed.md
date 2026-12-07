@@ -1,6 +1,6 @@
 # Home feed
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 Home answers one question: what has happened since you last looked, and what still needs you.
 It is the first surface a user sees, and the only one that spans every Agent they own, including the ones that are asleep.
@@ -64,7 +64,7 @@ In **All agents**, the default, the Agents section lists every Agent and the Ses
 A click on an Agent opens its **agent view**: the Sessions section lists only that Agent's own list, and opening the view wakes a sleeping Agent.
 
 The Agents are in one manual order the user sets, kept per user on the server.
-**Shared with me** lists the Shared Agents of an [Agent Editor](agent-editors.md), whose Sessions show only in their agent view.
+**Shared with me** lists the Shared Agents of an [Agent Editor](agent-editors.md).
 
 Sessions are listed by last activity, newest first.
 A row shows its title in bold while it is unread, and a dot while an approval waits on the user.
@@ -134,7 +134,7 @@ The owner is stored as their real identity, not a pseudonym, because the feed na
 - The Agent decides which Sessions exist; the record, the order and the pins never do.
 - Home's cards never wake a sleeping Agent.
 - Dismissing an approval hides it from the bell without resolving it, marking anything read, or touching running work.
-- Read state is per Session and the owner's: an Agent Editor reading a Session leaves it unread for the owner.
+- Read state is per Session and the owner's: nothing an Agent Editor does marks a Session seen.
 - An Agent Editor gets no Home feed items or unread marks for a Shared Agent.
 - Dropping the attention record loses feed history and nothing else.
 - The record has one writer at a time.
@@ -152,5 +152,5 @@ Turning the Agent's session report into a push would make cost track events, but
 - [sessions](sessions.md): what a Session is, inside the machine.
 - [tool-approval](tool-approval.md): where tool approvals come from.
 - [security-and-credentials](security-and-credentials.md): network approvals.
-- [agent-editors](agent-editors.md): Shared Agents and Agent Permissions.
+- [agent-editors](agent-editors.md): Shared Agents and what an editor holds.
 - [getting-started](getting-started.md): the checklist in the sidebar footer.

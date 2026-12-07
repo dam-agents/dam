@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: In the Agent's settings modal, as the design draws it, the section list fills the left column, two lines a row, and scrolls up and down on its own when it does not fit, never sideways; the open section scrolls beside it with room for its bar. The Agent's editable name and avatar are no longer above the list: they head the General section. The scrolling column holds its own side padding and keeps room for its bar, so the bar never sits on the content. On the configuration page the nav keeps its sticky place in the page's own scroll. Every owner sees Interactive chat in navigation and opens its settings, and General shows lifecycle actions without a per-agent idle-sleep setting or Always on label.
-import { AGENT_PERMISSIONS } from "api-server-api";
+// TEST_OVERVIEW: In the Agent's settings modal, as the design draws it, the section list fills the left column, two lines a row, and scrolls up and down on its own when it does not fit, never sideways; the open section scrolls beside it with room for its bar. The Agent's editable name and avatar are no longer above the list: they head the General section. The scrolling column holds its own side padding and keeps room for its bar, so the bar never sits on the content. On the configuration page the nav keeps its sticky place in the page's own scroll. Every owner sees Interactive chat in navigation and opens its settings, and General shows lifecycle actions without a per-agent idle-sleep setting or Always on label. A viewer who is not the owner gets only the sections they may see: with the list every editor holds, General, People and Schedules. A link to any other section opens General, and General leaves out the blocks whose reads the server would refuse: the model settings and the restart bar ask nothing.
+import { EDITOR_SCOPES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type * as AgentConfigSections from "../../modules/sandboxes/components/agent-config-sections.js";
 import type { AgentView } from "../../types.js";
+
+const reads = vi.hoisted(() => ({
+  processes: vi.fn(() => ({ data: undefined })),
+}));
 
 vi.mock("../../store.js", () => ({
   useStore: (select: (s: Record<string, unknown>) => unknown) =>
@@ -31,7 +35,7 @@ vi.mock("../../modules/sandboxes/hooks/use-section-summaries.js", () => ({
   useSectionSummaries: () => ({ summaries: {}, warnings: {} }),
 }));
 vi.mock("../../modules/processes/api/queries.js", () => ({
-  useProcesses: () => ({ data: undefined }),
+  useProcesses: reads.processes,
 }));
 vi.mock("../../modules/processes/components/pending-restart-banner.js", () => ({
   useApplyPendingRestartWithConfirm: () => ({ apply: vi.fn() }),
@@ -44,7 +48,7 @@ vi.mock(
   "../../modules/sandboxes/components/agent-config-sections.js",
   async (importOriginal) => ({
     ...(await importOriginal<typeof AgentConfigSections>()),
-    AgentModelSettingsSection: () => null,
+    AgentModelSettingsSection: () => createElement("p", null, "MODEL-SETTINGS"),
   }),
 );
 vi.mock("../../modules/sandboxes/components/agent-usage-actions.js", () => ({
@@ -83,7 +87,17 @@ const agent = {
   name: "Alpha",
   disabled: false,
   env: [],
-  access: { role: "owner", editors: [], permissions: ["sessions"] },
+  access: { role: "owner", editors: [] },
+} as unknown as AgentView;
+
+const sharedAgent = {
+  ...agent,
+  access: {
+    role: "editor",
+    ownerEmail: "alice@example.com",
+    editors: ["bob@example.com"],
+    scopes: [...EDITOR_SCOPES],
+  },
 } as unknown as AgentView;
 
 function renderHtml(
@@ -206,11 +220,7 @@ describe("the settings modal's layout", () => {
   it("lists Interactive chat for every owner and renders its settings", () => {
     const ownerAgent = {
       ...agent,
-      access: {
-        role: "owner",
-        editors: [],
-        permissions: [...AGENT_PERMISSIONS],
-      },
+      access: { role: "owner", editors: [] },
     } as unknown as AgentView;
     const nav = render("setup", ownerAgent).querySelector(
       '[data-testid="configure-agent-modal-nav"]',
@@ -227,11 +237,7 @@ describe("the settings modal's layout", () => {
       const html = renderHtml("setup", {
         ...agent,
         hibernationTimeoutMin: minutes,
-        access: {
-          role: "owner",
-          editors: [],
-          permissions: [...AGENT_PERMISSIONS],
-        },
+        access: { role: "owner", editors: [] },
       } as unknown as AgentView);
       expect(html).toContain("Restart agent");
       expect(html).toContain("Disable agent");
@@ -239,5 +245,45 @@ describe("the settings modal's layout", () => {
       expect(html).not.toContain("sleep-after-idle");
       expect(html).not.toContain("Always on");
     }
+  });
+});
+
+describe("the settings of a Shared Agent", () => {
+  const navTitles = (doc: Document) =>
+    [...doc.querySelectorAll('[data-testid="section-nav-item"]')].map(
+      (r) => r.querySelector("span span")?.textContent,
+    );
+
+  // TEST_SCENARIO: an editor holds `agent:read` and `schedules:manage`, so the navigation lists General, People and Schedules and no section the server would refuse to read.
+  it("lists only the sections the viewer may see", () => {
+    expect(navTitles(render("setup", sharedAgent))).toEqual([
+      "General",
+      "People",
+      "Schedules",
+    ]);
+    expect(navTitles(render("setup")).length).toBeGreaterThan(8);
+  });
+
+  // TEST_SCENARIO: an old link or a stale request for Providers reaches an editor who may not see it; the first section they may see, General, opens in its place, and the Providers body is never rendered.
+  it("opens General in place of a section the viewer may not see", () => {
+    const doc = render("providers", sharedAgent);
+    expect(doc.body.textContent).not.toContain("PROVIDERS-BODY");
+    expect(
+      doc.querySelector('[data-testid="agent-general-identity"]'),
+    ).not.toBeNull();
+    const open = doc.querySelector(
+      '[data-testid="section-nav-item"][aria-current="page"]',
+    )!;
+    expect(open.textContent).toContain("General");
+  });
+
+  // TEST_SCENARIO: General for an editor without `settings:read` and `backgroundWork:read` shows no model settings and no restart bar, and the Agent's processes are never asked for; the owner still gets both.
+  it("leaves out the blocks of General the viewer may not read", () => {
+    reads.processes.mockClear();
+    expect(renderHtml("setup", sharedAgent)).not.toContain("MODEL-SETTINGS");
+    expect(reads.processes).not.toHaveBeenCalled();
+
+    expect(renderHtml("setup")).toContain("MODEL-SETTINGS");
+    expect(reads.processes).toHaveBeenCalled();
   });
 });

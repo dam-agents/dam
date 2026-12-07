@@ -4,6 +4,7 @@ import {
   RETIRED_TEMPLATE_HARNESS,
 } from "../../templates/index.js";
 import {
+  EDITOR_SCOPES,
   isProtectedAgentEnvName,
   type Agent,
   type AgentDefaultProvider,
@@ -46,7 +47,6 @@ import type { AgentEnvRepository } from "../infrastructure/agent-env-repository.
 import type { AgentServiceStatusClient } from "../infrastructure/agent-service-status-client.js";
 import type { AgentEditorsRepository } from "../infrastructure/agent-editors-repository.js";
 import { accessTo, namesOwner } from "../domain/agent-access.js";
-import { permissionsOf } from "../domain/agent-permissions.js";
 import { minutesToDuration } from "../../../duration.js";
 import { getLogger } from "../../../core/logger.js";
 import {
@@ -1506,7 +1506,7 @@ export function createAgentsService(deps: {
         ? await deps.resolveUserEmail(infra.owner).catch(() => null)
         : null,
       editors,
-      permissions: permissionsOf("editor"),
+      scopes: [...EDITOR_SCOPES],
     };
   }
 
@@ -1540,7 +1540,6 @@ export function createAgentsService(deps: {
         access: {
           role: "owner" as const,
           editors: editors.get(agent.id) ?? [],
-          permissions: permissionsOf("owner"),
         },
       }));
       return match(scope)
@@ -1566,7 +1565,7 @@ export function createAgentsService(deps: {
         agent,
         access:
           role === "owner"
-            ? { role, editors, permissions: permissionsOf(role) }
+            ? { role, editors }
             : await editorAccess(infra, editors),
       };
     },

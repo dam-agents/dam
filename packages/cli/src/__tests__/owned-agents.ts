@@ -1,18 +1,9 @@
-import {
-  AGENT_PERMISSIONS,
-  type Agent,
-  type AgentsService,
-  type AgentWithAccess,
-} from "api-server-api";
+import type { Agent, AgentsService, AgentWithAccess } from "api-server-api";
 
 function owned(agent: Agent): AgentWithAccess {
   return {
     agent,
-    access: {
-      role: "owner",
-      editors: [],
-      permissions: [...AGENT_PERMISSIONS],
-    },
+    access: { role: "owner", editors: [] },
   };
 }
 

@@ -1,9 +1,5 @@
-// TEST_OVERVIEW: The command palette lists, for what the app holds now, the pages, settings tabs, approvals and each agent's sessions, configuration sections and management tasks, each named "agent <name>: …" and allowed by the person's permissions on that agent; it leaves out a command that would go where the person already is.
-import {
-  AGENT_PERMISSIONS,
-  type AgentPermission,
-  SessionMode,
-} from "api-server-api";
+// TEST_OVERVIEW: The command palette lists, for what the app holds now, the pages, settings tabs, approvals and each agent's sessions, configuration sections and management tasks, each named "agent <name>: …" and allowed by the scopes the person holds on that agent; it leaves out a command that would go where the person already is.
+import { EDITOR_SCOPES, type Scope, SessionMode } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
 import { buildCommands } from "../../modules/command-palette/lib/commands.js";
@@ -22,13 +18,13 @@ const owned = (id: string, name: string, over: Partial<AgentView> = {}) =>
     overBudget: false,
     requireConnectionAddress: true,
     webSearchControl: false,
-    access: { role: "owner", editors: [], permissions: [...AGENT_PERMISSIONS] },
+    access: { role: "owner", editors: [] },
     ...over,
   }) as unknown as AgentView;
 
-const shared = (id: string, name: string, permissions: AgentPermission[]) =>
+const shared = (id: string, name: string, scopes: Scope[]) =>
   owned(id, name, {
-    access: { role: "editor", ownerEmail: "o@x", editors: [], permissions },
+    access: { role: "editor", ownerEmail: "o@x", editors: [], scopes },
   });
 
 const alice = owned("alice", "Alice");
@@ -155,13 +151,36 @@ describe("agent commands", () => {
   });
 
   // TEST_SCENARIO: an editor who may not delete, restart or open sessions sees none of those, sees no locked section, and may leave the agent.
-  it("follows the person's permissions on a shared agent", () => {
-    const carol = shared("carol", "Carol", ["view", "connections"]);
+  it("follows the person's scopes on a shared agent", () => {
+    const carol = shared("carol", "Carol", [
+      "agent:read",
+      "connections:manage",
+    ]);
     const names = titles(input({ agents: [carol], ownAgents: [] }));
     const carols = names.filter((n) => n.startsWith("agent Carol: "));
     expect(carols).toEqual([
       "agent Carol: configure Providers",
       "agent Carol: leave",
+    ]);
+  });
+
+  // TEST_SCENARIO: a section is offered only when the person may see it. `spendLimits:manage` changes something in Providers, but without `connections:read` the server refuses that section's read, so it is not offered; with the list every editor holds, Schedules is the one section offered.
+  it("offers no section the person may not see on a shared agent", () => {
+    const sections = [
+      { section: "providers" as const, title: "Providers" },
+      { section: "schedules" as const, title: "Schedules" },
+    ];
+    const dave = shared("dave", "Dave", ["agent:read", "spendLimits:manage"]);
+    const erin = shared("erin", "Erin", [...EDITOR_SCOPES]);
+    const names = titles(
+      input({ agents: [dave, erin], ownAgents: [], sections }),
+    );
+    expect(names.filter((n) => n.startsWith("agent Dave: "))).toEqual([
+      "agent Dave: leave",
+    ]);
+    expect(names.filter((n) => n.startsWith("agent Erin: "))).toEqual([
+      "agent Erin: configure Schedules",
+      "agent Erin: leave",
     ]);
   });
 

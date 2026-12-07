@@ -329,7 +329,7 @@ vi.doMock("../../modules/agents/api/queries.js", async (importOriginal) => ({
     disabled: fake.disabled,
     overBudget: false,
     features: { liveUpdates: true },
-    access: { role: "owner", editors: [], permissions: [] },
+    access: { role: "owner", editors: [] },
     env: [],
     workspaceFailures: [],
     reclaimReason: null,

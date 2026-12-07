@@ -1,5 +1,9 @@
-// TEST_OVERVIEW: A schedule runs on a profile (D92): what a new one (or a new channel, D91) starts on, the one field that picks it, what a save sends, and the custom pickers that stand in for a schedule written before profiles.
-import type { ProfileWithUsage } from "api-server-api";
+// TEST_OVERVIEW: A schedule runs on a profile (D92): what a new one (or a new channel, D91) starts on, the one field that picks it, what a save sends, and the custom pickers that stand in for a schedule written before profiles. A viewer who may not read a Shared Agent's providers sees a schedule's own values without the provider's name.
+import {
+  type AgentAccess,
+  EDITOR_SCOPES,
+  type ProfileWithUsage,
+} from "api-server-api";
 import { createElement, Fragment, type PropsWithChildren } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useForm } from "react-hook-form";
@@ -15,6 +19,7 @@ import {
   scheduleFields,
   scheduleSlots,
 } from "../../modules/schedules/forms/schedule-form-schema.js";
+import { StoredPairSummary } from "../../modules/sessions/components/stored-pair-summary.js";
 import { nextSlots } from "../../modules/sessions/lib/subagent-choice.js";
 import type { Schedule } from "../../types.js";
 
@@ -30,6 +35,7 @@ const state = vi.hoisted(() => ({
     | undefined,
   routed: true,
   operable: true,
+  access: { role: "owner", editors: [] } as AgentAccess,
 }));
 
 vi.mock("@/components/ui/popover", () => {
@@ -114,6 +120,7 @@ vi.mock("../../modules/agents/api/harness-config.js", () => ({
 
 vi.mock("../../modules/agents/api/queries.js", () => ({
   useIsAgentOperable: () => state.operable,
+  useAgent: () => ({ access: state.access }),
 }));
 
 vi.mock("../../modules/sessions/api/session-pair.js", () => ({
@@ -475,6 +482,30 @@ describe("what a schedule's details say it runs on", () => {
       expect(custom).not.toContain("chat default");
     } finally {
       state.fallback = undefined;
+    }
+  });
+
+  /** TEST_SCENARIO: an Agent Editor with the list every editor holds may not read the Shared Agent's connections or its model settings, so a schedule's own values name the model alone: no provider, which would otherwise come from a list the server refuses them. */
+  it("names the model alone for a viewer who may not read the agent's providers", () => {
+    state.access = {
+      role: "editor",
+      ownerEmail: "alice@example.com",
+      editors: [],
+      scopes: [...EDITOR_SCOPES],
+    };
+    try {
+      const html = renderToStaticMarkup(
+        createElement(StoredPairSummary, {
+          agentId: "agent-a",
+          harness: "claude-code",
+          model: "bedrock/fable",
+          settings: { effort: "low" },
+        }),
+      );
+      expect(html).toContain("fable");
+      expect(html).not.toContain("AWS Bedrock");
+    } finally {
+      state.access = { role: "owner", editors: [] };
     }
   });
 });

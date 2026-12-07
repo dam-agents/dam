@@ -2,7 +2,11 @@ import { Cloud, Power, Restart, TrashCan } from "@carbon/icons-react";
 
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
-import { holds, ownerName } from "../../agents/lib/agent-permissions.js";
+import {
+  holds,
+  maySeeSection,
+  ownerName,
+} from "../../agents/lib/agent-permissions.js";
 import type { AgentDisplay } from "../../agents/utils/agent-resolver.js";
 import {
   useEnvironments,
@@ -21,7 +25,11 @@ export function AgentManagementActions({
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const management = useAgentManagement();
   const environmentsEnabled = useEnvironmentsEnabled();
-  const environments = useEnvironments(environmentsEnabled ? agent.id : null);
+  const environments = useEnvironments(
+    environmentsEnabled && maySeeSection(agent.access, "environments")
+      ? agent.id
+      : null,
+  );
   const accessListReach = environments.data?.length === 0;
 
   const lifecycle: Action[] = [
@@ -89,10 +97,12 @@ export function AgentManagementActions({
     },
   ];
 
-  const canDelete = holds(agent.access, "delete");
+  const canDelete = holds(agent.access, "agent:delete");
   const actions = [
-    ...(holds(agent.access, "lifecycle") ? lifecycle : []),
-    ...(holds(agent.access, "environments") ? environmentAccess : []),
+    ...(holds(agent.access, "lifecycle:manage") ? lifecycle : []),
+    ...(holds(agent.access, "environmentMembers:manage")
+      ? environmentAccess
+      : []),
     ...(canDelete ? removal : []),
   ];
 

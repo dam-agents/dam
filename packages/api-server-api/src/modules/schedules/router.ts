@@ -21,7 +21,7 @@ import {
   scheduleUpdateOnceInputSchema,
   scheduleUpdateRRuleInputSchema,
 } from "./schemas.js";
-import type { AgentTarget } from "../agents/permissions.js";
+import type { AgentTarget } from "../agents/agent-target.js";
 import type { OnceSessionChoice, Schedule, ScheduleSpecOnce } from "./types.js";
 
 function onceSessionChoice(spec: ScheduleSpecOnce): OnceSessionChoice {

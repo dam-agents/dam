@@ -20,7 +20,7 @@ const activityOf = (pin: SessionPin) =>
  * exists. The list joins each pin with the user's attention record row, so
  * the sidebar shows a pinned row as it shows any other without waking the
  * Agent, newest activity first and pins with no row last. Pinning needs the
- * user to own the Agent or to hold its `sessions` permission as an Agent
+ * user to own the Agent or to hold `sessions:manage` on it as an Agent
  * Editor, and a user holds at most SESSION_PINS_MAX pins; unpinning needs
  * nothing, since it only removes the user's own row.
  */

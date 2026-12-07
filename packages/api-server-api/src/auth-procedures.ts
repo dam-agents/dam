@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import { AGENT_KEY_NOT_HERE, procedureAnAgentKeyMayCall, t } from "./trpc.js";
 import type { ApiContext } from "./context.js";
-import type { AgentTarget } from "./modules/agents/permissions.js";
+import type { AgentTarget } from "./modules/agents/agent-target.js";
 import { agentKeyHolds, holds, SCOPES, type Scope } from "./scopes.js";
 
 const SIGNED_IN_ONLY = "This needs a person signed in, not an API key.";
@@ -84,11 +84,10 @@ export function agentTarget(agentId: string | undefined): AgentTarget | null {
  * the request's own check answers for the Agent the input names. An Agent key
  * is refused an Agent that is neither its own nor a sub-agent of it, and a
  * scope its list for that Agent does not hold, and runs bound to the Agents
- * the input names. An Agent Editor who holds the scope's Agent Permission
- * runs in the owner's context, bound to that one Agent, because the Agent
- * runs on its owner's budget, connections and skill library; an editor
- * without it is refused, and where the scope names no permission an editor is
- * answered as any other caller. A person and an owner key run as themselves,
+ * the input names. An Agent Editor whose list holds the scope runs in the
+ * owner's context, bound to that one Agent, because the Agent runs on its
+ * owner's budget, connections and skill library; an editor whose list lacks
+ * it is refused. A person and an owner key run as themselves,
  * so the services' own owner checks answer them. A target of null means the
  * input names no Agent: the procedure then runs across the caller's Agents.
  * An Agent key is refused there, whatever it holds: a call that names no

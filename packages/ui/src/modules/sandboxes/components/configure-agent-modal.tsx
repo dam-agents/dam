@@ -14,6 +14,7 @@ import {
 } from "../../agents/components/avatar/agent-avatar.js";
 import { AvatarPicker } from "../../agents/components/avatar/avatar-picker.js";
 import { useResolvedAgentDisplay } from "../../agents/hooks/use-resolved-agent-display.js";
+import { holds } from "../../agents/lib/agent-permissions.js";
 import {
   agentSettingsPath,
   type SandboxSection,
@@ -67,23 +68,27 @@ export function ConfigureAgentModal({ agent, initialSection, onClose }: Props) {
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the modal's banner, as the design draws it: the Agent's avatar and name on the left, read-only, and the close button on the right; a screen reader hears "<name> settings". */
-/* UNIT_BOUNDARY_DESCRIPTION: the banner's avatar is the avatar picker, as the design's chat refresh draws it; the General section keeps its own picker beside the name. */
+/* UNIT_BOUNDARY_DESCRIPTION: the banner's avatar is the avatar picker, as the design's chat refresh draws it; the General section keeps its own picker beside the name. A viewer who does not hold `settings:manage` gets the avatar alone, with no picker. */
 function BannerAvatar({ agent }: { agent: AgentView }) {
   const change = useUpdateAgent();
   const avatar =
     (change.isPending ? change.variables.avatar : undefined) ?? agent.avatar;
   const current = resolveCharacter(agent.name, avatar);
+  const drawn = (
+    <AgentAvatar
+      name={agent.name}
+      avatar={avatar}
+      size={28}
+      mood={avatarMood(undefined, agent)}
+    />
+  );
+  if (!holds(agent.access, "settings:manage")) return drawn;
   return (
     <AvatarPicker
       value={current}
       onChange={(next) => change.mutate({ id: agent.id, avatar: next })}
     >
-      <AgentAvatar
-        name={agent.name}
-        avatar={avatar}
-        size={28}
-        mood={avatarMood(undefined, agent)}
-      />
+      {drawn}
     </AvatarPicker>
   );
 }

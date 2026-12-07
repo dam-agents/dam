@@ -69,7 +69,7 @@ describe("verdict lines", () => {
 
   // TEST_SCENARIO: AC-5, the owner reads "by <editor's email>"; the editor reads their own answer as it is today.
   it("names only someone else", () => {
-    const access: AgentAccess = { role: "owner", editors: [], permissions: [] };
+    const access: AgentAccess = { role: "owner", editors: [] };
     expect(senderNames(OWNER.sub, access).otherName(EDITOR)).toBe(
       "editor@example.com",
     );

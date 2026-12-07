@@ -357,7 +357,7 @@ describe("a permission answer the chat relay mirrors", () => {
       editor: {
         email: "editor@example.com",
         ownerSub: "owner-1",
-        permissions: [],
+        scopes: [],
       },
     });
     await settled(() => attached.length === 1);

@@ -82,7 +82,7 @@ export function createAgentTrpcRelay(
       return (client, data, isBinary) => {
         if (isBinary) return null;
         const screened = screenEditorFrame(data.toString(), (path) =>
-          editorMayCall(editor.permissions, path),
+          editorMayCall(editor.scopes, path),
         );
         for (const refusal of screened.refusals) client.send(refusal);
         for (const path of screened.mutations)

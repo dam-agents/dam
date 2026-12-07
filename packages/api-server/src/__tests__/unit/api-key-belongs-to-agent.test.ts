@@ -125,7 +125,7 @@ describe("a call made with an Agent key", () => {
       { headers: {}, socket: {} } as never,
       new URL("http://x/api/agents/other/acp?token=pk_token"),
       "other",
-      { kind: "acp", permission: "sessions" },
+      { kind: "acp", needs: "sessions:manage" },
     );
     expect(admitted).toEqual({ ok: false, kind: "not-owner" });
     const refusal = cap.records().find((r) => r.msg === "ws.owner_mismatch");

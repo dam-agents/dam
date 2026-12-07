@@ -1,9 +1,9 @@
-// TEST_OVERVIEW: An Agent Editor opens a Shared Agent's live sockets like its owner, as far as their Agent Permissions reach. The chat, the runtime's tRPC socket and the browser stream need `sessions`; a terminal and SSH need `terminal`, which only the owner holds. When the owner removes the editor, or deletes the Agent, every replica closes that editor's open sockets with "access revoked", so a removed editor loses an open chat at once.
+// TEST_OVERVIEW: An Agent Editor opens a Shared Agent's live sockets only as far as the scopes they hold reach, by the same list and the same `holds` as every other check. The chat, the runtime's tRPC socket and the browser stream need `sessions:manage`; a terminal and SSH need `terminal:manage`. Every editor holds the list of the Agent's own key, which names neither, so today an editor opens none of them and the owner opens all. An editor whose list did hold the scope would be let in, with an audit record. When the owner removes the editor, or deletes the Agent, every replica closes that editor's open sockets with "access revoked".
 import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { WebSocket } from "ws";
-import type { AgentPermission } from "api-server-api";
+import { EDITOR_SCOPES, type Scope } from "api-server-api";
 import { createRelayAdmission } from "../../apps/api-server/agent-proxies/upgrade.js";
 import { person } from "../helpers/callers.js";
 import {
@@ -16,9 +16,15 @@ import { emit, EventType } from "../../events.js";
 const securityLog = vi.hoisted(() => vi.fn());
 vi.mock("../../core/security-log.js", () => ({ securityLog }));
 
-const EDITOR_PERMISSIONS: AgentPermission[] = ["view", "sessions"];
+const RELAYS: { kind: string; needs: Scope }[] = [
+  { kind: "acp", needs: "sessions:manage" },
+  { kind: "trpc", needs: "sessions:manage" },
+  { kind: "browser", needs: "sessions:manage" },
+  { kind: "terminal", needs: "terminal:manage" },
+  { kind: "ssh", needs: "terminal:manage" },
+];
 
-function admission() {
+function admission(editorScopes: readonly Scope[]) {
   return createRelayAdmission({
     authenticate: async (token) =>
       ({
@@ -35,7 +41,7 @@ function admission() {
             role: "editor",
             email: "bob@example.com",
             ownerSub: "alice",
-            permissions: EDITOR_PERMISSIONS,
+            scopes: editorScopes,
           }
         : user.sub === "alice"
           ? { role: "owner" }
@@ -46,51 +52,72 @@ function admission() {
   });
 }
 
-const admit = (who: string, kind: string, permission: AgentPermission) =>
-  admission()(
+const admit = (
+  who: string,
+  relay: { kind: string; needs: Scope },
+  editorScopes: readonly Scope[] = EDITOR_SCOPES,
+) =>
+  admission(editorScopes)(
     { headers: {}, socket: {} } as IncomingMessage,
-    new URL(`http://x/api/agents/bot/${kind}?token=${who}`),
+    new URL(`http://x/api/agents/bot/${relay.kind}?token=${who}`),
     "bot",
-    { kind, permission },
+    relay,
   );
 
 describe("who opens a shared agent's live sockets", () => {
-  // TEST_SCENARIO: An editor who holds sessions opens the chat. The relay learns who the owner is and what the editor holds, and the admission is an audit record naming the editor and the owner.
-  it("admits an editor to the chat", async () => {
+  // TEST_SCENARIO: every editor holds the list of the Agent's own key, which names neither the chat nor the terminal. An editor is refused each live socket with 403, and each refusal is an audit record naming the editor, the owner and the scope asked.
+  it.each(RELAYS)("refuses an editor the $kind socket", async (relay) => {
     securityLog.mockClear();
-    const admitted = await admit("bob", "acp", "sessions");
-    expect(admitted).toMatchObject({
+    expect(await admit("bob", relay)).toEqual({
+      ok: false,
+      kind: "not-permitted",
+    });
+    expect(securityLog).toHaveBeenCalledWith(
+      "warn",
+      "agent.editor_act",
+      expect.objectContaining({
+        actor: "bob",
+        decision: "deny",
+        detail: { ownerSub: "alice", scope: relay.needs, relay: relay.kind },
+      }),
+    );
+  });
+
+  // TEST_SCENARIO: the owner opens every live socket, and a stranger reads as an agent that does not exist.
+  it.each(RELAYS)(
+    "admits the owner to the $kind socket, and no stranger",
+    async (relay) => {
+      expect(await admit("alice", relay)).toMatchObject({
+        ok: true,
+        editor: null,
+      });
+      expect(await admit("carol", relay)).toEqual({
+        ok: false,
+        kind: "not-owner",
+      });
+    },
+  );
+
+  // TEST_SCENARIO: the check is the list, not the role. An editor whose list held `sessions:manage` would open the chat: the relay learns who the owner is and what the editor holds, and the admission is an audit record. The same list opens no terminal.
+  it("admits an editor whose list holds the scope the socket needs", async () => {
+    securityLog.mockClear();
+    const held: Scope[] = [...EDITOR_SCOPES, "sessions:manage"];
+    const chat = { kind: "acp", needs: "sessions:manage" } as const;
+    expect(await admit("bob", chat, held)).toMatchObject({
       ok: true,
-      editor: {
-        email: "bob@example.com",
-        ownerSub: "alice",
-        permissions: EDITOR_PERMISSIONS,
-      },
+      editor: { email: "bob@example.com", ownerSub: "alice", scopes: held },
     });
     expect(securityLog).toHaveBeenCalledWith(
       "info",
       "agent.editor_act",
       expect.objectContaining({
         actor: "bob",
-        detail: { ownerSub: "alice", permission: "sessions", relay: "acp" },
+        detail: { ownerSub: "alice", scope: "sessions:manage", relay: "acp" },
       }),
     );
-  });
-
-  // TEST_SCENARIO: Terminals and SSH need the terminal permission, which only the owner holds. An editor is refused with 403, the owner is admitted, and a stranger reads as an agent that does not exist.
-  it("keeps terminals with the owner", async () => {
-    expect(await admit("bob", "terminal", "terminal")).toEqual({
-      ok: false,
-      kind: "not-permitted",
-    });
-    expect(await admit("alice", "terminal", "terminal")).toMatchObject({
-      ok: true,
-      editor: null,
-    });
-    expect(await admit("carol", "acp", "sessions")).toEqual({
-      ok: false,
-      kind: "not-owner",
-    });
+    expect(
+      await admit("bob", { kind: "terminal", needs: "terminal:manage" }, held),
+    ).toEqual({ ok: false, kind: "not-permitted" });
   });
 });
 
@@ -129,7 +156,7 @@ describe("an editor losing access with a socket open", () => {
       bus: memoryBus(),
       editorStanding: async (_agentId, caller) =>
         listed.has(caller.editorEmail)
-          ? { ownerSub: "alice", permissions: EDITOR_PERMISSIONS }
+          ? { ownerSub: "alice", scopes: EDITOR_SCOPES }
           : null,
     });
     const bob = fakeClient();

@@ -1,10 +1,10 @@
 import {
   agentKeyHolds,
-  EDITOR_PERMISSION_FOR,
   editorEmailOf,
-  type AgentPermission,
+  holds,
   type AgentTarget,
   type ApiContext,
+  type Scope,
   type UserIdentity,
 } from "api-server-api";
 import { securityLog } from "../../../core/security-log.js";
@@ -19,12 +19,18 @@ import type { TargetAgents } from "./agent-target.js";
  * at all when the input names a record that does not exist. A person or an
  * owner key who is no Agent Editor of the Agent keeps their own context, so
  * nothing changes for owners or strangers: the owner-scoped services answer
- * them. An editor holding the scope's permission, and any permission the
- * target's records need, gets a context made for the Agent's owner, bound to
- * that one Agent and naming the editor as the person acting. Each change an editor makes, and each
- * refusal, is an audit record naming the editor, the owner and the
- * procedure. A scope that names no permission asks no editor check.
+ * them. An editor is answered by the one list every editor holds, with the
+ * same `holds` as any caller. Holding the scope the procedure needs, and any
+ * scope the target's records need, they get a context made for the Agent's
+ * owner, bound to that one Agent and naming the editor as the person acting.
+ * Not holding one, they are refused before any service runs. Each change an
+ * editor makes, and each refusal, is an audit record naming the editor, the
+ * owner and the procedure. Reading the Agent itself is never done as its
+ * owner: the agents service shows a Shared Agent to its editors as
+ * themselves, with the editor's own view of it.
  */
+const SEEN_AS_ONESELF: Scope = "agent:read";
+
 export function createActOnAgent(deps: {
   user: UserIdentity;
   self: () => ApiContext;
@@ -32,7 +38,7 @@ export function createActOnAgent(deps: {
   editorStanding: (
     agentId: string,
     caller: { sub: string; editorEmail: string },
-  ) => Promise<{ ownerSub: string; permissions: AgentPermission[] } | null>;
+  ) => Promise<{ ownerSub: string; scopes: readonly Scope[] } | null>;
   contextFor: (identity: UserIdentity) => ApiContext;
   subAgentParent: (agentId: string) => Promise<string | null>;
 }): ApiContext["actOnAgent"] {
@@ -62,9 +68,8 @@ export function createActOnAgent(deps: {
       }
       return { ok: true, ctx: deps.contextFor({ ...deps.user, agentIds }) };
     }
-    const permission = EDITOR_PERMISSION_FOR[needs] ?? null;
     const editorEmail = editorEmailOf(deps.user);
-    if (permission === null || editorEmail === null) return asCaller;
+    if (editorEmail === null || needs === SEEN_AS_ONESELF) return asCaller;
     const resolved = (await deps.agentOfTarget(target)).one;
     if (resolved === null) return asCaller;
     const { agentId } = resolved;
@@ -73,8 +78,8 @@ export function createActOnAgent(deps: {
       editorEmail,
     });
     if (!standing) return asCaller;
-    const required = [...new Set([permission, ...resolved.needs])];
-    const allowed = required.every((p) => standing.permissions.includes(p));
+    const required = [...new Set([needs, ...resolved.needs])];
+    const allowed = required.every((scope) => holds(standing.scopes, scope));
     if (call.mutation || !allowed)
       securityLog(allowed ? "info" : "warn", "agent.editor_act", {
         category: "authz",
@@ -85,11 +90,12 @@ export function createActOnAgent(deps: {
         decision: allowed ? "allow" : "deny",
         detail: {
           ownerSub: standing.ownerSub,
-          permission: required.join(","),
+          scope: required.join(","),
           procedure: call.path,
         },
       });
-    if (!allowed) return { ok: false, error: "Forbidden", lacks: "permission" };
+    if (!allowed)
+      return { ok: false, error: "Forbidden", lacks: "editorScope" };
     return {
       ok: true,
       ctx: deps.contextFor({

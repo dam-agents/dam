@@ -83,7 +83,7 @@ const noAccessInput = z
 function refuseAccess(access: unknown): void {
   if (access !== undefined)
     throw new Error(
-      "access: only a person can share an Environment, in the app — your owner in its Share dialog, or your owner and editors on your page. Tell them whom to add.",
+      "access: only a person can share an Environment, in the app — your owner, in its Share dialog or on your page. Tell them whom to add.",
     );
 }
 

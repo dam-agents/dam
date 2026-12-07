@@ -211,32 +211,32 @@ export function composeApiServerApp(deps: ApiServerDeps) {
       relayAdmission,
       acpRelay,
       "acp",
-      "sessions",
+      "sessions:manage",
     ),
     "/api/agents/:id/terminal": relayRoute(
       relayAdmission,
       terminalRelay,
       "terminal",
-      "terminal",
+      "terminal:manage",
     ),
     "/api/agents/:id/ssh": relayRoute(
       relayAdmission,
       sshRelay,
       "ssh",
-      "terminal",
+      "terminal:manage",
     ),
     "/api/public/browser-stream/:id/api/websockets": relayRoute(
       relayAdmission,
       browserStreamRelay,
       "browser",
-      "sessions",
+      "sessions:manage",
       (agentId) => requiresConnectionAddress(deps.agentsRepo, agentId),
     ),
     "/api/agents/:id/trpc-ws": relayRoute(
       relayAdmission,
       agentTrpcRelay,
       "trpc",
-      "sessions",
+      "sessions:manage",
     ),
   };
 

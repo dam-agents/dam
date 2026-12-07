@@ -9,7 +9,7 @@ import {
   environmentMembersInputSchema,
   environmentSetAwakeInputSchema,
 } from "./schemas.js";
-import type { AgentTarget } from "../agents/permissions.js";
+import type { AgentTarget } from "../agents/agent-target.js";
 
 function environmentTarget(environmentId: string): AgentTarget {
   return { kind: "environment", environmentId };

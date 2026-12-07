@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Agent's settings open in one modal over whatever is on screen: from the chat's agent menu, or the Agent actions menu of a sidebar row or a Home card. Its banner shows the Agent's avatar, the avatar picker, and name, with no link to a page beside it; it switches sections in place, closes from its X or when one of the Agent's sessions opens from it, and belongs to the Agent it was opened for, so a chat that comes to show another Agent drops it.
+// TEST_OVERVIEW: The Agent's settings open in one modal over whatever is on screen: from the chat's agent menu, or the Agent actions menu of a sidebar row or a Home card. Its banner shows the Agent's avatar, the avatar picker, and name, with no link to a page beside it, and the avatar alone for a viewer who may not change it; it switches sections in place, closes from its X or when one of the Agent's sessions opens from it, and belongs to the Agent it was opened for, so a chat that comes to show another Agent drops it.
+import { EDITOR_SCOPES } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,7 +97,7 @@ function agentNamed(id: string, name: string): AgentView {
     id,
     name,
     avatar: null,
-    access: { role: "owner", editors: [], permissions: [] },
+    access: { role: "owner", editors: [] },
   } as unknown as AgentView;
 }
 
@@ -184,6 +185,26 @@ describe("the settings modal", () => {
       dialog()!.querySelector('[data-testid="banner-avatar-picker"]'),
     ).not.toBeNull();
     expect(bannerName()).toBe("Alpha settings");
+  });
+
+  // TEST_SCENARIO: an Agent Editor who does not hold `settings:manage` may not change the avatar, so the banner draws it without the picker.
+  it("draws the avatar without a picker for a viewer who may not change it", () => {
+    const shared = {
+      ...ALPHA,
+      access: {
+        role: "editor",
+        ownerEmail: "alice@example.com",
+        editors: [],
+        scopes: [...EDITOR_SCOPES],
+      },
+    } as unknown as AgentView;
+    known.agents = [shared];
+    render(createElement(Harness, { agent: shared }));
+    clickText("open settings");
+    expect(dialog()!.querySelector('[data-testid="avatar"]')).not.toBeNull();
+    expect(
+      dialog()!.querySelector('[data-testid="banner-avatar-picker"]'),
+    ).toBeNull();
   });
 
   // TEST_SCENARIO: picking another section switches it inside the modal, and the chat's address stays.

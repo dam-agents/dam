@@ -1,5 +1,11 @@
-// TEST_OVERVIEW: A Shared Agent's page tells an Agent Editor up front which sections only the owner changes. A section carries a lock when the viewer holds none of the Agent Permissions it needs; a section where they hold some, like Providers, is not locked. With today's editor permissions that is People, Connections and Channels, and nothing else. The owner holds every permission, so their page has no lock. Notices name the owner by email, or a former user when the account is gone.
-import { AGENT_PERMISSIONS, type AgentAccess } from "api-server-api";
+// TEST_OVERVIEW: A Shared Agent's page tells an Agent Editor up front which sections only the owner changes. A section carries a lock when the viewer holds none of the scopes that change something in it; a section where they hold some, like Providers, is not locked. With the scopes the editor of this test holds, that is People, Connections, Browser and Channels, and nothing else. The owner holds every scope, so their page has no lock. Notices name the owner by email, or a former user when the account is gone. A viewer may see a section only when they hold the one scope its read needs: the owner sees every section, an editor with the list every editor holds sees General, People and Schedules, and a longer list opens more sections, locked until the list also holds a scope that changes them.
+import {
+  type AgentAccess,
+  EDITOR_SCOPES,
+  isScope,
+  SANDBOX_SECTIONS,
+  type Scope,
+} from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -7,7 +13,9 @@ import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "../../components/ui/tooltip.js";
 import {
   isLockedSection,
+  maySeeSection,
   ownerName,
+  SECTION_READ_SCOPE,
 } from "../../modules/agents/lib/agent-permissions.js";
 import {
   SandboxSectionNav,
@@ -17,24 +25,23 @@ import {
 const OWNER: AgentAccess = {
   role: "owner",
   editors: ["bob@example.com"],
-  permissions: [...AGENT_PERMISSIONS],
 };
 
 const EDITOR: AgentAccess = {
   role: "editor",
   ownerEmail: "alice@example.com",
   editors: ["bob@example.com"],
-  permissions: [
-    "view",
-    "settings",
-    "envVars",
-    "lifecycle",
-    "spendLimits",
-    "egressRules",
-    "skills",
-    "schedules",
-    "chatForms",
-    "environments",
+  scopes: [
+    "agent:read",
+    "settings:manage",
+    "envVars:manage",
+    "lifecycle:manage",
+    "spendLimits:manage",
+    "egressRules:manage",
+    "skills:manage",
+    "schedules:manage",
+    "chatForms:manage",
+    "environments:manage",
   ],
 };
 
@@ -73,6 +80,50 @@ describe("locked sections", () => {
     );
     expect(html.match(/data-testid="section-lock"/g)).toHaveLength(4);
     expect(html).toContain("Only the owner changes this");
+  });
+});
+
+const editorHolding = (scopes: readonly Scope[]): AgentAccess => ({
+  ...EDITOR,
+  scopes: [...scopes],
+});
+
+const seenBy = (access: AgentAccess) =>
+  SANDBOX_SECTIONS.filter((s) => maySeeSection(access, s));
+
+describe("the sections a viewer may see", () => {
+  // TEST_SCENARIO: The owner holds every scope, so every section opens for them.
+  it("shows the owner every section", () => {
+    expect(seenBy(OWNER)).toEqual([...SANDBOX_SECTIONS]);
+  });
+
+  // TEST_SCENARIO: An editor holds `agent:read` and `schedules:manage` today. The server refuses them every other read on the Agent, so only General, People and Schedules open.
+  it("shows General, People and Schedules to an editor with the list every editor holds", () => {
+    expect(seenBy(editorHolding(EDITOR_SCOPES))).toEqual([
+      "setup",
+      "people",
+      "schedules",
+    ]);
+  });
+
+  // TEST_SCENARIO: The list will grow per Agent. A viewer who also holds `egressRules:read` opens Network access and finds it locked; with `egressRules:manage`, which includes the read, it opens without a lock.
+  it("opens a section for a longer list, locked until the list changes it", () => {
+    const reads = editorHolding([...EDITOR_SCOPES, "egressRules:read"]);
+    expect(seenBy(reads)).toContain("network");
+    expect(isLockedSection(reads, "network")).toBe(true);
+
+    const manages = editorHolding([...EDITOR_SCOPES, "egressRules:manage"]);
+    expect(seenBy(manages)).toContain("network");
+    expect(isLockedSection(manages, "network")).toBe(false);
+  });
+
+  // TEST_SCENARIO: Every section names one scope to see it, and each of those is a scope the platform knows, so no section opens by default and none asks for a scope nobody can hold.
+  it("names a known scope for every section", () => {
+    expect(Object.keys(SECTION_READ_SCOPE).sort()).toEqual(
+      [...SANDBOX_SECTIONS].sort(),
+    );
+    for (const scope of Object.values(SECTION_READ_SCOPE))
+      expect(isScope(scope), scope).toBe(true);
   });
 });
 

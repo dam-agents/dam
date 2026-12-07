@@ -1,12 +1,9 @@
-import { AGENT_PERMISSIONS } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
   agentFallback,
   departedAgents,
 } from "../../modules/agents/lib/deleted-agent.js";
-
-const OWNS = [...AGENT_PERMISSIONS];
 
 /**
  * TEST_OVERVIEW: A tab open on an agent learns that it is gone only when its
@@ -20,7 +17,7 @@ const OWNS = [...AGENT_PERMISSIONS];
 const own = (id: string) => ({
   id,
   name: id,
-  access: { role: "owner" as const, editors: [], permissions: OWNS },
+  access: { role: "owner" as const, editors: [] },
 });
 const shared = (id: string) => ({
   id,
@@ -29,7 +26,7 @@ const shared = (id: string) => ({
     role: "editor" as const,
     ownerEmail: null,
     editors: [],
-    permissions: [],
+    scopes: [],
   },
 });
 

@@ -1,14 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { err, ok, type Result } from "../../../core/result.js";
 import { emit, EventType } from "../../../events.js";
-import type { Scope } from "api-server-api";
+import { AGENT_OWN_KEY_SCOPES } from "api-server-api";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
-/* UNIT_BOUNDARY_DESCRIPTION: what every Agent's own key holds when the platform issues it: on its Agent, reading it and managing its schedules; nothing on its sub-agents. */
-export const AGENT_OWN_KEY_SCOPES = {
-  itself: ["agent:read", "schedules:manage"],
-  subAgents: [],
-} as const satisfies { itself: readonly Scope[]; subAgents: readonly Scope[] };
+export { AGENT_OWN_KEY_SCOPES };
 
 export type AgentKeyRefusal = "not-owned";
 

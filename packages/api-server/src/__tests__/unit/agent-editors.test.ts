@@ -1,6 +1,6 @@
 // TEST_OVERVIEW: An Agent's owner names Agent Editors by email on its Editor List. An editor finds the Agent through their verified email, listed apart from their own agents and marked with who owns it; anyone else does not find it at all. Only the owner changes the list, the owner's own email cannot go on it, and an editor can take themselves off. Each change tells the people it adds or removes.
 import { afterEach, describe, expect, it } from "vitest";
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { EDITOR_SCOPES } from "api-server-api";
 import type { Subscription } from "rxjs";
 import { createAgentsService } from "../../modules/agents/services/agents-service.js";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
@@ -30,21 +30,7 @@ const AGENTS = [
   infra("bob-bot", "bob"),
 ];
 
-const OWNS = [...AGENT_PERMISSIONS];
-
-const EDITS = [
-  "view",
-  "settings",
-  "envVars",
-  "lifecycle",
-  "spendLimits",
-  "egressRules",
-  "skills",
-  "schedules",
-  "chatForms",
-  "environments",
-  "sessions",
-];
+const EDITS = [...EDITOR_SCOPES];
 
 const EMAILS: Record<string, string> = {
   alice: "alice@example.com",
@@ -147,7 +133,7 @@ function recordEvents(): DomainEvent[] {
 }
 
 describe("listing agents with their access", () => {
-  // TEST_SCENARIO: The CLI asks for "mine" and must see exactly the agents the caller owns. The app asks for "all" and also gets the agents shared with the caller, each marked as an editor's, with the owner's email for the "Owned by" line.
+  // TEST_SCENARIO: The CLI asks for "mine" and must see exactly the agents the caller owns. The app asks for "all" and also gets the agents shared with the caller, each marked as an editor's, with the scopes every editor holds and the owner's email for the "Owned by" line.
   it("adds the agents shared with the caller only when asked for all", async () => {
     const editors = inMemoryEditors({
       "alice-bot": ["bob@example.com", "carol@example.com"],
@@ -155,19 +141,19 @@ describe("listing agents with their access", () => {
 
     const mine = await serviceFor(BOB, editors).listWithAccess("mine");
     expect(mine.map((l) => [l.agent.id, l.access])).toEqual([
-      ["bob-bot", { role: "owner", editors: [], permissions: OWNS }],
+      ["bob-bot", { role: "owner", editors: [] }],
     ]);
 
     const all = await serviceFor(BOB, editors).listWithAccess("all");
     expect(all.map((l) => [l.agent.id, l.access])).toEqual([
-      ["bob-bot", { role: "owner", editors: [], permissions: OWNS }],
+      ["bob-bot", { role: "owner", editors: [] }],
       [
         "alice-bot",
         {
           role: "editor",
           ownerEmail: "alice@example.com",
           editors: ["bob@example.com", "carol@example.com"],
-          permissions: EDITS,
+          scopes: EDITS,
         },
       ],
     ]);
@@ -178,11 +164,8 @@ describe("listing agents with their access", () => {
     const editors = inMemoryEditors({ "alice-bot": ["bob@example.com"] });
     const all = await serviceFor(ALICE, editors).listWithAccess("all");
     expect(all.map((l) => [l.agent.id, l.access])).toEqual([
-      [
-        "alice-bot",
-        { role: "owner", editors: ["bob@example.com"], permissions: OWNS },
-      ],
-      ["alice-other", { role: "owner", editors: [], permissions: OWNS }],
+      ["alice-bot", { role: "owner", editors: ["bob@example.com"] }],
+      ["alice-other", { role: "owner", editors: [] }],
     ]);
   });
 
@@ -207,7 +190,7 @@ describe("reading one agent", () => {
       role: "editor",
       ownerEmail: "alice@example.com",
       editors: ["bob@example.com"],
-      permissions: EDITS,
+      scopes: EDITS,
     });
     expect(
       await serviceFor(CAROL, editors).getWithAccess("alice-bot"),

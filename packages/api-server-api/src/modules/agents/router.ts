@@ -36,7 +36,6 @@ import {
 } from "./schemas.js";
 import type { ApiContext } from "../../context.js";
 import type { AgentUpdateInput } from "./types.js";
-import { AGENT_PERMISSIONS } from "./permissions.js";
 import { listedAgents, toAgentView, toListedAgentView } from "./view.js";
 
 async function updated(ctx: ApiContext, patch: AgentUpdateInput) {
@@ -138,11 +137,7 @@ export const agentsRouter = t.router({
       return {
         ...toListedAgentView({
           agent,
-          access: {
-            role: "owner",
-            editors: [],
-            permissions: [...AGENT_PERMISSIONS],
-          },
+          access: { role: "owner", editors: [] },
         }),
         ...(agent.defaultProvider && {
           defaultProvider: agent.defaultProvider,

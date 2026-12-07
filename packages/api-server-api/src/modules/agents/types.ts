@@ -1,9 +1,9 @@
 import type { RuntimeFeatures } from "agent-runtime-api";
 import type { z } from "zod";
 import { ChannelType } from "../shared.js";
-import type { AgentPermission } from "./permissions.js";
 import type { SessionChoiceSlots } from "../harness-config/types.js";
 import type { AgentSpecCR } from "../../crd-types.gen.js";
+import type { Scope } from "../../scopes.js";
 import type {
   KitUpdatePending,
   OnboardingStep,
@@ -386,13 +386,14 @@ export interface RuntimeFleet {
   outdated: RuntimeFleetAgent[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: How the caller stands on an Agent they see. Its owner holds every scope on it, so no list is sent. An Agent Editor holds the scopes listed, and acts as the owner for those alone. */
 export type AgentAccess =
-  | { role: "owner"; editors: string[]; permissions: AgentPermission[] }
+  | { role: "owner"; editors: string[] }
   | {
       role: "editor";
       ownerEmail: string | null;
       editors: string[];
-      permissions: AgentPermission[];
+      scopes: Scope[];
     };
 
 export interface AgentWithAccess {

@@ -230,14 +230,11 @@ export {
 export { listedAgents, toAgentView } from "./modules/agents/view.js";
 export { editorEmailOf } from "./modules/agents/editor-email.js";
 export { agentPageUrl, SANDBOX_SECTIONS } from "./modules/agents/agent-page.js";
-export {
-  AGENT_PERMISSIONS,
-  type AgentPermission,
-  type AgentTarget,
-} from "./modules/agents/permissions.js";
-export { EDITOR_PERMISSION_FOR } from "./modules/agents/editor-permission-for.js";
+export { type AgentTarget } from "./modules/agents/agent-target.js";
+export { EDITOR_SCOPES } from "./modules/agents/editor-scopes.js";
 export {
   AGENT_KEY_SCOPES,
+  AGENT_OWN_KEY_SCOPES,
   agentKeyHolds,
   agentKeyWord,
   holds,

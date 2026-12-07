@@ -1,5 +1,5 @@
 import type { AgentsService } from "./modules/agents/types.js";
-import type { AgentTarget } from "./modules/agents/permissions.js";
+import type { AgentTarget } from "./modules/agents/agent-target.js";
 import type { ApiKeysService } from "./modules/api-keys/types.js";
 import { holds, type Scope } from "./scopes.js";
 import type { LoginTestimonialsService } from "./modules/login-testimonials/types.js";
@@ -116,10 +116,10 @@ export function actingAgentOf(
   return user.holder.kind === "agentKey" ? user.holder.agentId : undefined;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: The answer to an act on one Agent: the context the procedure runs in, or what the caller lacks. An Agent Editor lacks the permission. An Agent key lacks the Agent when the target is neither its Agent nor a sub-agent of it, and the scope when its list for that Agent does not hold it. */
+/* UNIT_BOUNDARY_DESCRIPTION: The answer to an act on one Agent: the context the procedure runs in, or what the caller lacks. An Agent Editor lacks a scope that the list every editor holds does not name. An Agent key lacks the Agent when the target is neither its Agent nor a sub-agent of it, and the scope when its list for that Agent does not hold it. */
 export type AgentActing =
   | { ok: true; ctx: ApiContext }
-  | { ok: false; error: "Forbidden"; lacks: "permission" | "scope" }
+  | { ok: false; error: "Forbidden"; lacks: "scope" | "editorScope" }
   | { ok: false; error: "Forbidden"; lacks: "agent"; agentId: string };
 
 export interface ApiContext {

@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -44,7 +44,7 @@ The one place that admits a request lets such a key reach only the procedures of
 
 What the key may do there is two lists of **key scopes**: on its own Agent, and on the sub-agents that belong to it.
 A key scope names a thing and what is done with it, such as `agent:read` or `schedules:manage`; managing a thing includes reading it.
-A procedure that acts on one Agent names the key scope it needs ([agent-editors](agent-editors.md#agent-permissions)).
+A procedure that acts on one Agent names the key scope it needs ([agent-editors](agent-editors.md#how-a-call-is-answered)).
 It lets the key through when the Agent the call names is the key's own Agent, or a sub-agent of it, and the list for that Agent holds the scope.
 No Agent is recorded as the sub-agent of another for this check yet, so the second list reaches no Agent.
 A call that names no Agent refuses the key.

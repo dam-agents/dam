@@ -20,7 +20,7 @@ export function SandboxChannelsSection({
   const { data } = useAgents();
   const agent = findAgent(data, agentId) ?? undefined;
   const available = data?.availableChannels ?? {};
-  const readOnly = agent ? !holds(agent.access, "channels") : false;
+  const readOnly = agent ? !holds(agent.access, "channels:manage") : false;
   const telegramChats = useTelegramChats(
     available.telegram ? agentId : undefined,
   ).data?.chats.length;

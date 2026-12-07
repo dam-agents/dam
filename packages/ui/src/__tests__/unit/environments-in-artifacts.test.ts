@@ -55,14 +55,14 @@ vi.mock("../../modules/agents/api/queries.js", () => {
         return {
           role: state.role,
           editors: ["ed@example.com"],
-          permissions: [],
+          ...(state.role === "editor" && { scopes: [] }),
         };
       },
     },
     {
       id: "agent-qa",
       name: "qa",
-      access: { role: "owner", editors: [], permissions: [] },
+      access: { role: "owner", editors: [] },
     },
   ];
   return {

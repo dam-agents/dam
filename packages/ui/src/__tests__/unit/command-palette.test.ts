@@ -15,11 +15,7 @@ const owner = (id: string, name: string) =>
     avatar: null,
     state: "running",
     overBudget: false,
-    access: {
-      role: "owner",
-      editors: [],
-      permissions: ["view", "sessions", "connections", "settings"],
-    },
+    access: { role: "owner", editors: [] },
   }) as unknown as AgentView;
 
 const fake = vi.hoisted(() => ({

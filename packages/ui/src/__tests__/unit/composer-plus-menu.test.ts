@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // TEST_OVERVIEW: The + button at the start of the composer opens a menu so a person reaches what the Agent works with without leaving the chat. Its first level offers Attach file and the Agent's Skills, Schedules and Connections, each with how many are on, with no icon or chevron. Each of those opens a panel listing the Agent's items with the switch the platform already offers: the Skills panel is the Agent's own skills surface, compact, a recurring schedule pauses or resumes, the Connections panel lists the Connections the Agent holds in one card per service, each with its menu, and Add connection opens the catalog to grant more. Each panel's add opens the existing create dialog after the menu closes, Manage opens the same section of the Agent's settings, and for skills and schedules "Or, describe to create" leaves a starting prompt in the composer, focused, and sends nothing. A viewer who may not change a list sees it without switches or add, and the Connections panel draws no switch until the Agent's grants have loaded.
-import { PROVIDER_TEMPLATE_IDS } from "api-server-api";
+import { type AgentAccess, PROVIDER_TEMPLATE_IDS } from "api-server-api";
 import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 const PROVIDER_TEMPLATE = [...PROVIDER_TEMPLATE_IDS][0]!;
 
 const fake = vi.hoisted(() => ({
-  permissions: [] as string[],
+  access: { role: "owner", editors: [] } as AgentAccess,
   operable: true,
   installed: new Set<string>(),
   toggleSkill: vi.fn(async () => {}),
@@ -41,11 +41,7 @@ vi.mock("../../modules/agents/api/queries.js", () => ({
           id: agentId,
           name: "Alpha",
           state: "running",
-          access: {
-            role: "owner",
-            editors: [],
-            permissions: fake.permissions,
-          },
+          access: fake.access,
         }
       : null,
   useAgentConnections: () => ({
@@ -393,7 +389,7 @@ async function flush() {
 }
 
 beforeEach(() => {
-  fake.permissions = ["skills", "skillSources", "schedules", "connections"];
+  fake.access = { role: "owner", editors: [] };
   fake.operable = true;
   fake.installed = new Set(["pr-review"]);
   fake.grantedIds = new Set(["c-gh"]);
@@ -531,8 +527,8 @@ describe("the Skills panel", () => {
   });
 
   // TEST_SCENARIO: a viewer who may not change the Agent's skills or sources gets the design's read-only state: the skills with no switches, no footer and no Manage.
-  it("is read-only for a viewer without the skills permission", () => {
-    fake.permissions = [];
+  it("is read-only for a viewer without the skills scope", () => {
+    fake.access = { role: "editor", ownerEmail: null, editors: [], scopes: [] };
     renderMenu();
     openPanel("Skills");
     expect(byTestId("skills-surface")!.dataset.hideSwitches).toBe("true");
@@ -622,8 +618,8 @@ describe("the Schedules panel", () => {
   });
 
   // TEST_SCENARIO: a viewer who may not change schedules sees them as the design's read-only state draws it: no switch and no footer.
-  it("is read-only for a viewer without the schedules permission", () => {
-    fake.permissions = [];
+  it("is read-only for a viewer without the schedules scope", () => {
+    fake.access = { role: "editor", ownerEmail: null, editors: [], scopes: [] };
     renderMenu();
     openPanel("Schedules");
     expect(switchNamed("Daily triage schedule enabled")).toBeNull();

@@ -17,7 +17,7 @@ import {
   egressChildEgressInputSchema,
   egressSetChildEgressInputSchema,
 } from "./schemas.js";
-import type { AgentTarget } from "../agents/permissions.js";
+import type { AgentTarget } from "../agents/agent-target.js";
 
 function ruleTarget(ruleId: string): AgentTarget {
   return { kind: "egressRule", ruleId };

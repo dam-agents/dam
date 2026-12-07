@@ -3,6 +3,7 @@ import {
   isProtectedAgentEnvName,
   isTelemetryIdentityEnv,
   providerTypeForTemplateId,
+  type Scope,
 } from "api-server-api";
 import { useMemo } from "react";
 
@@ -19,6 +20,7 @@ import {
 } from "../../agents/api/skills.js";
 import { useRootDriver } from "../../agents/hooks/use-root-driver.js";
 import { peopleSummary } from "../../agents/lib/agent-editors.js";
+import { holds } from "../../agents/lib/agent-permissions.js";
 import {
   useAgentPageConnections,
   useConnectionTemplates,
@@ -72,19 +74,29 @@ function formatNameList(names: string[], max = 2): string | undefined {
   return extra > 0 ? `${shown.join(", ")}, +${extra} more` : shown.join(", ");
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The one-line summary and the warning under each
+ * section's name in an Agent's settings. Each read names the scope its
+ * procedure needs and is asked only of a viewer who holds it, so a section
+ * the viewer may not see asks the server nothing.
+ */
 export function useSectionSummaries(agent: AgentView | null): {
   summaries: SectionSummaries;
   warnings: SectionWarnings;
 } {
+  const idWith = (scope: Scope) =>
+    agent && holds(agent.access, scope) ? agent.id : null;
   const { data: apps = [], isSuccess: appsLoaded } = useAgentPageConnections(
     agent?.id ?? null,
   );
-  const connectionsQuery = useAgentConnections(agent?.id ?? null);
+  const connectionsQuery = useAgentConnections(idWith("connections:read"));
   const { data: satellites = NO_SATELLITES } = useSatellites();
   const agentId = agent?.id;
-  const { data: schedules = [] } = useSchedules(agent?.id ?? null);
-  const skillsState = useSkillsState(agent?.id ?? null);
-  const { data: configStatus } = useHarnessConfigStatus(agent?.id ?? null);
+  const { data: schedules = [] } = useSchedules(idWith("schedules:read"));
+  const skillsState = useSkillsState(idWith("skills:read"));
+  const { data: configStatus } = useHarnessConfigStatus(
+    idWith("settings:read"),
+  );
 
   const providerAppIds = useMemo(
     () =>
@@ -106,14 +118,14 @@ export function useSectionSummaries(agent: AgentView | null): {
   const defaultNotice = useDefaultModelNotices()
     .byAgentEvenDismissed.get(agent?.id ?? "")
     ?.find(defaultModelStopsRuns);
-  const sourceCount = useSkillSourceCount(agent?.id ?? null);
+  const sourceCount = useSkillSourceCount(idWith("skills:read"));
   const { hasRun, pending: configPending } = useResolvedHarnessConfig(
-    agent?.id ?? null,
+    idWith("settings:read"),
   );
 
   const setup = "Manage this agent";
 
-  const { data: currentPreset } = useCurrentPreset(agent?.id ?? null);
+  const { data: currentPreset } = useCurrentPreset(idWith("egressRules:read"));
   const network = currentPreset ? PRESET_SUMMARY[currentPreset] : undefined;
 
   const envCount = agent?.env?.filter(
@@ -169,7 +181,9 @@ export function useSectionSummaries(agent: AgentView | null): {
 
   const availableChannels = useAgents().data?.availableChannels;
   const telegramChatCount = useTelegramChats(
-    availableChannels?.telegram ? agent?.id : undefined,
+    availableChannels?.telegram
+      ? (idWith("telegramChats:read") ?? undefined)
+      : undefined,
   ).data?.chats.length;
   const channelsSummary = useMemo(() => {
     if (!agent || !availableChannels) return undefined;
@@ -187,7 +201,7 @@ export function useSectionSummaries(agent: AgentView | null): {
     return schedulesNavSummary(schedules);
   }, [agent, schedules]);
 
-  const providers = useProviderConnections(agent?.id ?? null);
+  const providers = useProviderConnections(idWith("connections:read"));
   const providersSummary = providers.loaded
     ? providers.granted.length === 0
       ? "None attached"
@@ -200,7 +214,7 @@ export function useSectionSummaries(agent: AgentView | null): {
   const root = useRootDriver(agentId ?? null);
   const rootName = root?.name;
   const { data: spendStatus, isError: spendUnavailable } = useAgentSpendStatus(
-    agentId && root === null ? agentId : null,
+    root === null ? idWith("spend:read") : null,
   );
   const usageSummary = useMemo(() => {
     if (rootName !== undefined) return `Counts toward ${rootName}`;
@@ -230,7 +244,7 @@ export function useSectionSummaries(agent: AgentView | null): {
     limitCoverage.paid,
   ]);
 
-  const { data: chatForms } = useChatFormPreferences(agentId ?? null);
+  const { data: chatForms } = useChatFormPreferences(idWith("chatForms:read"));
   const chatFormsSummary = chatForms
     ? [
         CHAT_FORMS_SUMMARY[chatForms.forms],

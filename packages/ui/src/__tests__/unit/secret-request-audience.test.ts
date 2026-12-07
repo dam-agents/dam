@@ -23,7 +23,7 @@ vi.mock("../../modules/agents/api/queries.js", () => ({
       ? {
           id,
           name: agent.name,
-          access: { role: "owner", editors: agent.editors, permissions: [] },
+          access: { role: "owner", editors: agent.editors },
         }
       : null;
   },

@@ -8,15 +8,15 @@ import { ChatView } from "./chat-view.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The chat route. A person who may not use an
- * Agent's sessions, such as an Agent Editor whose sessions permission is
- * taken away, never reaches its chat: a chat link to it opens the Agent's
+ * Agent's sessions, such as an Agent Editor who does not hold
+ * `sessions:manage`, never reaches its chat: a chat link to it opens the Agent's
  * settings over Home instead. The redirect replaces the entry, so Back does
  * not return to the chat link and redirect again.
  */
 export function ChatRoute() {
   const agentId = useStore((s) => s.selectedAgent);
   const agent = useAgent(agentId);
-  const barred = agent !== null && !holds(agent.access, "sessions");
+  const barred = agent !== null && !holds(agent.access, "sessions:manage");
 
   useEffect(() => {
     if (!barred || !agentId) return;

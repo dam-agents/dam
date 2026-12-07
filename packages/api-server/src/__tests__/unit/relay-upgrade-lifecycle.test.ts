@@ -1,7 +1,7 @@
 // TEST_OVERVIEW: An admitted relay socket lasts as long as the person's access to the Agent, not as long as one session token. The relay asks again, while the socket lives, whether the owner may still act and whether the caller still owns or edits that Agent, and closes the socket on a no. A session token that expires renews nothing in the socket, and a client that cannot renew one inside it keeps its shell. A request that cannot be parsed into a URL closes its socket quietly, without a rejection nothing awaits.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IncomingMessage } from "node:http";
-import type { AgentPermission } from "api-server-api";
+import type { Scope } from "api-server-api";
 import { PassThrough } from "node:stream";
 import {
   createRelayAdmission,
@@ -18,7 +18,7 @@ const request = (headers: IncomingMessage["headers"], url: string) =>
 
 const acp = new URL("http://x/api/agents/bot/acp?token=t");
 
-const RELAY = { kind: "acp", permission: "sessions" } as const;
+const RELAY = { kind: "acp", needs: "sessions:manage" } as const;
 
 function realAdmission(
   opts: {
@@ -79,7 +79,7 @@ async function open(
   socket: PassThrough,
   target = relayTarget(),
 ) {
-  await relayRoute(admissionOf, target, RELAY.kind, RELAY.permission)(
+  await relayRoute(admissionOf, target, RELAY.kind, RELAY.needs)(
     request({}, "/api/agents/bot/acp"),
     socket,
     Buffer.alloc(0),
@@ -133,14 +133,14 @@ describe("the lifetime of a relay socket", () => {
       role: "editor",
       email: "ed@example.com",
       ownerSub: "owner",
-      permissions: ["sessions"],
+      scopes: ["sessions:manage"],
     };
     vi.advanceTimersByTime(RECHECK_MS);
     await vi.advanceTimersByTimeAsync(0);
     expect(socket.destroyed).toBe(true);
   });
 
-  // TEST_SCENARIO: an Agent Editor loses the permission the relay needs, or the owner takes them off the list. The recheck asks for both again and closes the socket.
+  // TEST_SCENARIO: an Agent Editor loses the scope the relay needs, or the owner takes them off the list. The recheck asks for both again and closes the socket.
   it("closes the socket when the caller no longer stands where the relay needs", async () => {
     vi.useFakeTimers();
     const socket = new PassThrough();
@@ -148,7 +148,7 @@ describe("the lifetime of a relay socket", () => {
       role: "editor",
       email: "ed@example.com",
       ownerSub: "owner",
-      permissions: ["sessions"],
+      scopes: ["sessions:manage"],
     };
     await open(realAdmission({ standing: async () => standing }), socket);
     standing = null;
@@ -157,23 +157,23 @@ describe("the lifetime of a relay socket", () => {
     expect(socket.destroyed).toBe(true);
   });
 
-  // TEST_SCENARIO: an editor keeps their place but loses the one permission this relay needs, so the socket closes while another relay they may still use does not.
-  it("closes the socket when the permission the relay needs is gone", async () => {
+  // TEST_SCENARIO: an editor keeps their place but loses the one scope this relay needs, so the socket closes while another relay they may still use does not.
+  it("closes the socket when the scope the relay needs is gone", async () => {
     vi.useFakeTimers();
     const socket = new PassThrough();
-    let permissions: AgentPermission[] = ["sessions"];
+    let scopes: Scope[] = ["sessions:manage"];
     await open(
       realAdmission({
         standing: async () => ({
           role: "editor",
           email: "ed@example.com",
           ownerSub: "owner",
-          permissions,
+          scopes,
         }),
       }),
       socket,
     );
-    permissions = ["terminal"];
+    scopes = ["terminal:manage"];
     vi.advanceTimersByTime(RECHECK_MS);
     await vi.advanceTimersByTimeAsync(0);
     expect(socket.destroyed).toBe(true);
@@ -238,7 +238,7 @@ describe("the lifetime of a relay socket", () => {
       },
       relayTarget(),
       RELAY.kind,
-      RELAY.permission,
+      RELAY.needs,
     );
     const handled = route(
       request({}, "/api/agents/bot/acp"),

@@ -2,7 +2,12 @@ import type { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { URLPattern } from "node:url";
-import type { AgentPermission, UserIdentity } from "api-server-api";
+import {
+  holds,
+  holdsScope,
+  type Scope,
+  type UserIdentity,
+} from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
 import { securityLog } from "../../../core/security-log.js";
 import type { IsAcceptedPort } from "../../../modules/terms/index.js";
@@ -17,7 +22,6 @@ import {
   type SurfaceAttribution,
   type WsAuthSite,
 } from "../admission/auth.js";
-import { holdsScope } from "api-server-api";
 import { watchApiKey } from "../admission/api-key-watch.js";
 import { emit, EventType } from "../../../events.js";
 import type { EditorSockets } from "./editor-sockets.js";
@@ -40,7 +44,7 @@ const upgradeDenial: Record<RelayAdmissionDenialKind, string> = {
 export interface RelayEditor {
   email: string;
   ownerSub: string;
-  permissions: AgentPermission[];
+  scopes: readonly Scope[];
 }
 
 export type RelayStanding =
@@ -75,7 +79,7 @@ export type RelayAdmission = (
   req: IncomingMessage,
   url: URL,
   agentId: string,
-  relay: { kind: string; permission: AgentPermission },
+  relay: { kind: string; needs: Scope },
 ) => Promise<RelayAdmissionResult>;
 
 const BEARER = "Bearer ";
@@ -94,7 +98,7 @@ export function upgradeToken(req: IncomingMessage, url: URL): string | null {
 }
 
 export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
-  return async (req, url, agentId, { kind: relayKind, permission }) => {
+  return async (req, url, agentId, { kind: relayKind, needs }) => {
     const connectedAt = performance.now();
     const site: WsAuthSite = {
       edge: "ws",
@@ -124,7 +128,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
     }
     const editor = standing.role === "editor" ? standing : null;
     if (editor) {
-      const allowed = editor.permissions.includes(permission);
+      const allowed = holds(editor.scopes, needs);
       securityLog(allowed ? "info" : "warn", "agent.editor_act", {
         category: "authz",
         actor: user.sub,
@@ -134,17 +138,11 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
         result: allowed ? "success" : "failure",
         decision: allowed ? "allow" : "deny",
         sourceIp: site.sourceIp,
-        detail: { ownerSub: editor.ownerSub, permission, relay: relayKind },
+        detail: { ownerSub: editor.ownerSub, scope: needs, relay: relayKind },
       });
       if (!allowed) return { ok: false, kind: "not-permitted" };
     }
-    if (
-      !holdsScope(
-        user,
-        permission === "terminal" ? "terminal:manage" : "sessions:manage",
-      ) ||
-      !hasAgentBinding(user, agentId)
-    ) {
+    if (!holdsScope(user, needs) || !hasAgentBinding(user, agentId)) {
       return { ok: false, kind: "not-permitted" };
     }
 
@@ -184,7 +182,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
           const again = await deps.standingOf(agentId, user);
           if (again === null) return false;
           return editor
-            ? again.role === "editor" && again.permissions.includes(permission)
+            ? again.role === "editor" && holds(again.scopes, needs)
             : again.role === "owner";
         } catch {
           return true;
@@ -193,7 +191,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       editor: editor && {
         email: editor.email,
         ownerSub: editor.ownerSub,
-        permissions: editor.permissions,
+        scopes: editor.scopes,
       },
       opened: (client) => {
         if (editor)
@@ -296,7 +294,7 @@ export function relayRoute(
   admission: RelayAdmission,
   relay: RelayTarget,
   relayKind: string,
-  permission: AgentPermission,
+  needs: Scope,
   agentAllows?: (agentId: string) => Promise<boolean>,
 ): UpgradeRouteHandler {
   return async (req, socket, head, url, params) => {
@@ -311,7 +309,7 @@ export function relayRoute(
     };
     const admitted = await admission(req, url, agentId, {
       kind: relayKind,
-      permission,
+      needs,
     });
     if (!admitted.ok) return deny(admitted.kind);
     if (agentAllows && !(await agentAllows(agentId)))

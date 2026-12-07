@@ -1,8 +1,8 @@
 # Agent editors
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
-An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
+An Agent has exactly one owner, who can name **Agent Editors**: other people who help with the Agent.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
 An editor is not a second owner: the Agent keeps running on its owner's budget and connections.
 A Channel Binding never makes an Agent shared; that is Shared Access ([channels](channels.md)).
@@ -11,14 +11,24 @@ A Channel Binding never makes an Agent shared; that is Shared Access ([channels]
 
 ### What an editor may do
 
-An editor changes the Agent's set-up much as its owner does.
-That covers its settings, environment variables, Egress Rules, skills, schedules, chat forms, Environments and spend limits, and restarting, disabling, enabling and updating it.
-An editor also uses its sessions as the owner does: they start and continue them, chat, and answer the approvals the Agent asks for in the chat.
+An editor holds key scopes, as every other caller does ([grant-scopes](grant-scopes.md#the-dam-connection)).
+Every editor of every Agent holds the same list: the scopes the Agent's own key holds on its Agent.
+Today that is `agent:read` and `schedules:manage`.
+So an editor sees the Agent and who works on it, and creates, changes, runs and deletes its schedules.
+The list is the same value in the code as the key's, so it grows only when the key's does.
+A person the owner lets help therefore never holds less than the Agent itself.
+An owner cannot yet give one Agent's editors more.
 
-What reaches the owner's credentials, or decides who can talk to the Agent, stays with the owner.
-That covers its connections and providers, the credential injection switch, a Secret named by `secretRef`, its Channel Bindings and whispers, and its skill library.
+A schedule makes the Agent work.
+So an editor can make the Agent act, with its connections and on its owner's spend limits, by scheduling a prompt.
+
+Everything else on the Agent stays with the owner.
+That covers its sessions and chat, settings, environment variables, Egress Rules, skills, connections, Channel Bindings, spend limits and approvals.
 Terminals and SSH stay with the owner too.
-Only the owner changes the Editor List or deletes the Agent.
+Only the owner changes the Editor List, or disables, restarts or deletes the Agent.
+
+An editor also opens every Environment of the Agent in the browser ([environments](environments.md)).
+That comes from the Environment's own rule for who may open it, not from a scope.
 
 ### The Editor List
 
@@ -33,45 +43,47 @@ So editors reach a Shared Agent only in the web UI, never through the CLI or an 
 One check decides how a person stands to an Agent: **owner**, **editor**, or no access.
 No access reads exactly like an Agent that does not exist.
 The web UI lists the caller's own agents and the ones shared with them, each with the caller's role and the owner's name.
+For an editor the answer also carries the scopes they hold.
 
-### Agent Permissions
+### How a call is answered
 
-What a person may do to an Agent is a fixed list of named **Agent Permissions**, such as `schedules`, `egressRules`, `connections` or `delete`.
-One policy maps a role to its permissions: the owner holds every one, an editor a fixed set.
-Every check, and every lock in the UI, asks for a permission rather than a role, so an owner could later choose the set.
-
-Each procedure in the api-server that acts on one Agent declares the one scope it needs there, such as `schedules:manage`, from the one table of scopes.
-A map names the permission each of those scopes asks of an editor.
+Each procedure in the api-server that acts on one Agent declares the one scope it needs there, such as `schedules:manage`.
 The declaration also says which Agent the input names, and the checks are built from it and from nothing else.
-An editor who holds the permission runs the procedure as if they were the Agent's owner, bound to that one Agent and named as the person acting.
+An editor's list is compared with that scope by the same comparison as every other caller's.
+An editor whose list holds the scope runs the procedure as if they were the Agent's owner, bound to that one Agent and named as the person acting.
 The services then work as they do for the owner, on the owner's budget, connections and records.
-An editor without the permission is refused as forbidden, never as not found.
+An editor whose list lacks the scope is refused as forbidden, never as not found.
 An Agent key is refused every Agent but its own and that Agent's sub-agents by the same check.
 The owner and a stranger keep their own context, so nothing changes for them.
 
-Reading the Agent's set-up needs `view`.
-Reading its connections gives an editor each granted connection's display fields, never a secret.
-An approval adds the permission of what it lets through: `sessions` for a tool call, and `egressRules` for network access, a proposed rule or a web search ([web-search-control](web-search-control.md)).
+Reading the Agent itself is the one call an editor makes as themselves.
+Its answer names their role, their list and the owner.
+
+An approval also needs the scope of what it lets through.
+A tool call needs `sessions:manage`.
+Network access, a proposed rule, a web search and a tool of an MCP connection need `egressRules:manage` ([web-search-control](web-search-control.md)).
+A Slack post needs `channels:manage`.
 A spend limit question stays with the owner, because continuing it raises the owner's own spending.
+The list holds none of these scopes today, so an editor answers no approval.
 
 ### Sessions
 
-The agent proxies admit the owner, and an editor who holds the permission each socket needs.
-The chat, the runtime's own calls and the browser stream need `sessions`; the terminal and SSH need `terminal`, which only the owner holds.
-Every runtime call an editor may make maps to one permission, and a call not on the map stays with the owner.
-A session is full access to the Agent's machine anyway, so the side panels give an editor nothing more.
+The agent proxies admit the owner, and an editor whose list holds the scope each socket needs.
+The chat, the runtime's own calls and the browser stream need `sessions:manage`; the terminal and SSH need `terminal:manage`.
+Every runtime call maps to one scope, and a call not on the map stays with the owner.
+The list holds neither scope today, so an editor opens no chat, browser stream, terminal or SSH.
 
-Read state stays the owner's: an editor's view never marks a session seen ([home feed](home-feed.md)).
-In Slack only the owner answers a request card, so editors answer in the web ([owner requests in Slack](slack-owner-requests.md)).
+Read state stays the owner's: nothing an editor does marks a session seen ([home feed](home-feed.md)).
+In Slack only the owner answers a request card ([owner requests in Slack](slack-owner-requests.md)).
 
 ### Who did what
 
-The owner and the editors work in the same Sessions, so a Session records who did what.
+A Session records who did what.
 The chat relay writes the signed-in person into every prompt as its **Sender**, and into every answer to a tool call approval.
 It replaces whatever the client wrote there, because only the relay knows who is signed in.
 The runtime keeps each Sender, and the person who started the Session, in the Session's metadata ([sessions](sessions.md)).
-A Sender keeps the email they had at the time, so a person removed later is still named.
-Only a person is a Sender: a prompt the platform makes has none.
+A Sender keeps the email they had at the time, so a person who wrote in a Session earlier is still named.
+Only a person is a Sender: a prompt the platform makes, such as a schedule's, has none.
 
 The chat marks a change of Sender with a divider that names the person, or "You".
 A running turn, a queued prompt and a tool call's verdict name their person when it is not the viewer.
@@ -82,25 +94,27 @@ Live hints for the Agent reach its editors too, so it appears in or leaves their
 
 ### In the web UI
 
-The owner's sidebar marks a Shared Agent with a people icon, and the agent's **People** settings edit the list, under a warning of what an editor can see and do.
+The owner's sidebar marks a Shared Agent with a people icon, and the agent's **People** settings edit the list.
+People shows who can do what with the Agent in four rows, from most to least.
+They are the owner, the editors, the Agent itself, and anyone who can put text in front of it.
 An editor finds the Agent under **Shared with me**, with a Shared badge and its owner's name.
-Their page is the owner's, with every control they lack permission for hidden or disabled.
-A section they hold no permission in, such as People, Connections or Channels, carries a lock and says whom to ask.
+Their page shows only the sections their list lets them read: General, People and Schedules today.
+A section they can read but not change carries a lock and says whom to ask.
 
-An editor's approval prompts name the owner and the Agent's other connections, since the platform cannot know which one a tool call will use.
-Wherever the owner gives a Shared Agent a connection, they are reminded that its editors can use it with the owner's access.
+Wherever the owner gives a Shared Agent a connection, they are reminded that its editors can make the Agent use it.
 When an editor loses access while the Agent is open, the page goes home and says so.
 
 **Profiles** are the owner's, not the Agent's ([profiles](profiles.md)).
-An editor may pick one of the owner's profiles for the Agent, but never saves, renames or deletes one, since the owner's other Agents use them too.
+An editor never saves, renames or deletes one, whatever their list holds, since the owner's other Agents use them too.
 
 ## Guarantees
 
 - An Agent has one owner, and it always runs on that owner's budget and connections.
 - Only a verified email from a sign-in matches an Editor List; no API key ever does.
 - No access to an Agent reads exactly like an Agent that does not exist.
+- An editor holds exactly the list the Agent's own key holds on its Agent.
 - An editor never sees a secret of the owner's connections.
-- Only the owner changes the Editor List, deletes the Agent, opens a terminal or SSH, or continues a spend limit.
+- Only the owner changes the Editor List.
 - Only the relay writes a Sender, and attribution never depends on the Agent being shared now.
 - Every change of the list, every change an editor makes, every socket they open and every refusal is an audit record naming the editor and the owner ([logging](logging.md)).
 
@@ -108,8 +122,8 @@ An editor may pick one of the owner's profiles for the Agent, but never saves, r
 
 - An expired connection stops the Agent until its owner fixes it.
 - Editors have no CLI or API access to Shared Agents.
-- An editor's turns count toward the owner's own spend limits.
-- An editor can delete any session of the Agent, the owner's included.
+- A schedule an editor makes runs the Agent with its connections, on the owner's own spend limits.
+- An owner cannot give one Agent's editors more than the list, or less.
 - Two people saving the whole Editor List at once: the last save wins.
 - A new host an Environment asks for, and a spend limit that stops the Agent, file approvals on the owner's Home only.
 - The owner is not told when an editor changes something; the audit trail names the editor.
@@ -118,8 +132,9 @@ An editor may pick one of the owner's profiles for the Agent, but never saves, r
 ## Related
 
 - [channels](channels.md): Shared Access, which is not editing.
+- [grant-scopes](grant-scopes.md): the key scopes and the Agent's own key.
 - [sessions](sessions.md): where a Session keeps its Senders.
 - [home-feed](home-feed.md): why read state stays the owner's.
-- [environments](environments.md): how an editor opens and shares Environments.
-- [profiles](profiles.md): the owner's profiles an editor may pick.
+- [environments](environments.md): who may open an Environment.
+- [profiles](profiles.md): the owner's profiles.
 - [logging](logging.md): the audit records.

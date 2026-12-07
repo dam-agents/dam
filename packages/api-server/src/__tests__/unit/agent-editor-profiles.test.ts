@@ -1,6 +1,6 @@
-// TEST_OVERVIEW: The profile set an agent can reference is its owner's. A call made from an agent re-binds the Agent's owner as the acting user, so an Agent Editor lists and changes the owner's profiles and the reference it picks resolves against the owner's set; the editor's own profiles are never the ones a shared agent sees, and an editor's model catalog holds the agent's grants alone.
+// TEST_OVERVIEW: The profile set an agent can reference is its owner's. A call made from an agent re-binds the Agent's owner as the acting user, so an Agent Editor whose list holds `profiles:read` lists the owner's profiles and the reference it picks resolves against the owner's set, which no list every editor holds today names; the editor's own profiles are never the ones a shared agent sees, and an editor's model catalog holds the agent's grants alone.
 import { describe, expect, it, vi } from "vitest";
-import type { AgentPermission, ApiContext, UserIdentity } from "api-server-api";
+import type { ApiContext, Scope, UserIdentity } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { AGENT_KEY_NOT_HERE, markTermsProven } from "api-server-api/trpc";
 import { AGENT_KEY_SCOPES } from "api-server-api/scopes";
@@ -14,7 +14,7 @@ const OWNER = "alice";
 const EDITOR_EMAIL = "bob@example.com";
 const AGENT = "alice-bot";
 
-const EDITS: AgentPermission[] = ["view", "settings"];
+const EDITS: Scope[] = ["profiles:read", "settings:manage", "connections:read"];
 
 const person = (sub: string, email: string): UserIdentity => ({
   sub,
@@ -50,7 +50,7 @@ const resolveTarget = createAgentTargetResolver({
 });
 
 const editorOf: Record<string, string[]> = { [AGENT]: [EDITOR_EMAIL] };
-let editorPermissions = EDITS;
+let editorScopes: readonly Scope[] = EDITS;
 
 async function standing(
   agentId: string,
@@ -58,7 +58,7 @@ async function standing(
 ) {
   if (caller.sub === OWNER) return null;
   if (!(editorOf[agentId] ?? []).includes(caller.editorEmail)) return null;
-  return { ownerSub: OWNER, permissions: editorPermissions };
+  return { ownerSub: OWNER, scopes: editorScopes };
 }
 
 const PROFILE = {
@@ -170,10 +170,10 @@ describe("an Agent Editor and the profile set", () => {
     ]);
   });
 
-  /** TEST_SCENARIO: An editor without the settings permission is refused, and
+  /** TEST_SCENARIO: An editor who does not hold `settings:manage` is refused, and
    * no profile set is asked at all. */
   it("refuses an editor who may not change settings", async () => {
-    editorPermissions = ["view"];
+    editorScopes = ["profiles:read"];
     const w = world(BOB);
     await expect(
       w.caller.profiles.create({
@@ -186,7 +186,7 @@ describe("an Agent Editor and the profile set", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(w.ownerProfiles.create).not.toHaveBeenCalled();
     expect(w.ownProfiles.create).not.toHaveBeenCalled();
-    editorPermissions = EDITS;
+    editorScopes = EDITS;
   });
 
   /** TEST_SCENARIO: With no agent named, nothing is re-bound: an editor's own
@@ -296,8 +296,9 @@ describe("an Agent Editor and the profile set", () => {
   );
 
   /** TEST_SCENARIO: an agent's picker may list its owner's providers the
-   * agent is not connected to, but only for the owner signed in: an editor's
-   * and an Agent key's catalog keep the agent's own grants. */
+   * agent is not connected to, but only for the owner signed in: the catalog
+   * of an editor whose list holds `connections:read`, and an Agent key's,
+   * keep the agent's own grants. */
   it("lists unattached providers to the owner alone", async () => {
     const asOwner = world(person(OWNER, "alice@example.com"));
     await asOwner.caller.connections.agentCatalog({

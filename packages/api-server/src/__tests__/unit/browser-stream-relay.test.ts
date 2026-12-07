@@ -158,7 +158,7 @@ describe("who reaches an agent's browser stream", () => {
           },
         },
         "browser",
-        "sessions",
+        "sessions:manage",
         async () => true,
       ),
     });
@@ -221,7 +221,7 @@ describe("browser stream relay", () => {
         },
       },
       "browser",
-      "sessions",
+      "sessions:manage",
       async () => false,
     );
     const server = createServer();
@@ -374,7 +374,7 @@ describe("browser stream relay", () => {
         aliceAdmission(),
         relay,
         "browser",
-        "sessions",
+        "sessions:manage",
         async () => true,
       ),
     });

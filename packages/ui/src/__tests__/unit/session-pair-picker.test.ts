@@ -288,7 +288,7 @@ vi.mock("../../modules/agents/api/harness-config.js", () => ({
 
 vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgent: () => ({
-    access: { role: "owner", editors: [], permissions: [] },
+    access: { role: "owner", editors: [] },
   }),
 }));
 

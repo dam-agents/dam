@@ -1,5 +1,5 @@
 import { useAgent } from "../api/queries.js";
-import { ownerName } from "../lib/agent-permissions.js";
+import { holds, ownerName } from "../lib/agent-permissions.js";
 import {
   type OwnerConnectionsLine,
   ownerConnectionsLine,
@@ -11,7 +11,9 @@ export function useOwnerConnectionsLine(
 ): OwnerConnectionsLine | null {
   const agent = useAgent(agentId);
   const editor = agent?.access.role === "editor";
-  const names = useActingConnectionNames(editor ? agentId : null);
+  const names = useActingConnectionNames(
+    editor && holds(agent.access, "connections:read") ? agentId : null,
+  );
   if (!agent || !editor || !names) return null;
   return ownerConnectionsLine(ownerName(agent.access), names);
 }

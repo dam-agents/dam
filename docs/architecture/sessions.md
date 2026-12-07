@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
@@ -42,7 +42,7 @@ A load reads the newest tail, and older pages reach the first message ([session-
 An image may declare a **session-history provider**, which fills the log from the harness's own store with no harness process running.
 It may also declare a **session-cut provider**, which cuts a stored conversation in place.
 
-The runtime also keeps who did what in a Session, for [Agent Editors](agent-editors.md).
+The runtime also keeps who did what in a Session ([agent-editors](agent-editors.md#who-did-what)).
 The api-server's relay stamps each prompt with its **Sender**, and the runtime records it with the prompt; the harness never sees it.
 The first Sender is the Session's **Session Starter**.
 

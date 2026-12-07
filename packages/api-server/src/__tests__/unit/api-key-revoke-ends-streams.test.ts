@@ -198,7 +198,7 @@ describe("API key revocation and open streams", () => {
           wss.handleUpgrade(req, socket, head, () => {}),
       },
       "terminal",
-      "terminal",
+      "terminal:manage",
     );
     const server = createServer();
     server.on("upgrade", (req, socket, head) => {

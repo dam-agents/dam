@@ -186,7 +186,7 @@ describe("raw file upload proxy", () => {
     expect(rt.received).toEqual([]);
   });
 
-  // TEST_SCENARIO: an Agent Editor is checked against the same runtime procedure the tRPC upload uses, as a mutation, so the same permission admits both.
+  // TEST_SCENARIO: an Agent Editor is checked against the same runtime procedure the tRPC upload uses, as a mutation, so the same scope admits both.
   it("admits an editor whom the rules allow files.upload", async () => {
     const rt = await runtime();
     const calls: { paths: readonly string[]; mutation: boolean }[] = [];

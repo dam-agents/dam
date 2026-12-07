@@ -71,7 +71,7 @@ export function AgentActionsMenu({
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const management = useAgentManagement();
   const { access } = agent;
-  const channels = holds(access, "channels");
+  const channels = holds(access, "channels:manage");
   const settings = (section?: "people") => {
     opening.current = true;
     openAgentSettings(agent.id, section);
@@ -80,7 +80,7 @@ export function AgentActionsMenu({
 
   const groups: ReactNode[][] = [
     [
-      holds(access, "settings") && (
+      holds(access, "settings:manage") && (
         <DropdownMenuItem
           key="rename"
           onSelect={() => open({ kind: "rename" })}
@@ -88,7 +88,7 @@ export function AgentActionsMenu({
           <Edit size={13} /> Rename
         </DropdownMenuItem>
       ),
-      holds(access, "editors") && (
+      holds(access, "editors:manage") && (
         <DropdownMenuItem key="editors" onSelect={() => settings("people")}>
           <UserFollow size={13} /> Add editors
         </DropdownMenuItem>
@@ -116,7 +116,7 @@ export function AgentActionsMenu({
       <DropdownMenuItem key="settings" onSelect={() => settings()}>
         <Settings size={13} /> Agent settings
       </DropdownMenuItem>,
-      holds(access, "lifecycle") && (
+      holds(access, "lifecycle:manage") && (
         <DropdownMenuItem
           key="disable"
           disabled={management.togglingDisabled}
@@ -129,7 +129,7 @@ export function AgentActionsMenu({
           <Power size={13} /> {agent.disabled ? "Enable" : "Disable"}
         </DropdownMenuItem>
       ),
-      holds(access, "delete") && (
+      holds(access, "agent:delete") && (
         <DropdownMenuItem
           key="delete"
           tone="danger"

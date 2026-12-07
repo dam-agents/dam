@@ -32,8 +32,7 @@ import { createInheritanceRepository } from "./infrastructure/inheritance-reposi
 import { createChildEgressGrantsRepository } from "./infrastructure/child-egress-grants-repository.js";
 import { createAgentEditorsRepository } from "./infrastructure/agent-editors-repository.js";
 import { accessTo } from "./domain/agent-access.js";
-import { permissionsOf } from "./domain/agent-permissions.js";
-import type { AgentPermission } from "api-server-api";
+import { EDITOR_SCOPES, type Scope } from "api-server-api";
 import {
   createAgentsService,
   type AgentCleanupHook,
@@ -449,8 +448,8 @@ export function composeAgentEditors(db: Db): {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: How a signed-in person stands as an Agent Editor
- * of one Agent: whose Agent it is and which Agent Permissions they hold on
- * it. Null when they are not its editor: they own it, it does not exist, or
+ * of one Agent: whose Agent it is and which scopes they hold on it, the same
+ * list for every editor. Null when they are not its editor: they own it, it does not exist, or
  * their verified email is not on its Editor List.
  */
 export function composeEditorStanding(deps: {
@@ -459,14 +458,14 @@ export function composeEditorStanding(deps: {
 }): (
   agentId: string,
   caller: { sub: string; editorEmail: string },
-) => Promise<{ ownerSub: string; permissions: AgentPermission[] } | null> {
+) => Promise<{ ownerSub: string; scopes: readonly Scope[] } | null> {
   const editors = createAgentEditorsRepository(deps.db);
   return async (agentId, caller) => {
     const infra = await deps.repo.get(agentId);
     if (!infra?.owner || infra.owner === caller.sub) return null;
     const list = await editors.list(agentId);
     if (accessTo(infra.owner, list, caller) !== "editor") return null;
-    return { ownerSub: infra.owner, permissions: permissionsOf("editor") };
+    return { ownerSub: infra.owner, scopes: EDITOR_SCOPES };
   };
 }
 

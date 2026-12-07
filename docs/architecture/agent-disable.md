@@ -1,6 +1,6 @@
 # Disable an Agent
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 A **disabled** Agent is stopped, and nothing starts it until a person enables it again.
 Disable is the one step that takes an Agent out of service, to park it or to stop it fast when something goes wrong.
@@ -11,8 +11,8 @@ Its definition, Schedules, channels, Sessions and disk stay as they are.
 
 ### Who disables an Agent
 
-A person who holds the Agent's `lifecycle` permission disables and enables it.
-That is its owner, and an Agent Editor ([agent-editors](agent-editors.md)).
+A person who holds `lifecycle:manage` on the Agent disables and enables it.
+That is its owner; no Agent Editor holds it today ([agent-editors](agent-editors.md)).
 The web UI offers the action in the Agent actions menu, in the chat's agent menu and in the Agent's settings.
 The CLI offers `dam agent disable` and `dam agent enable` ([CLI](cli.md)).
 
@@ -20,7 +20,7 @@ The CLI offers `dam agent disable` and `dam agent enable` ([CLI](cli.md)).
 
 The api-server writes a disabled mark and a stop request on the Agent, in the same write.
 The write also clears the Session and Invocation pins and makes the Agent's activity stale.
-It records who disabled the Agent: "owner" for its owner, or an Agent Editor's email.
+It records who disabled the Agent: "owner" for its owner, or the email of an Agent Editor acting for them.
 The controller then stops the machine exactly as for a Sleep ([agent-lifecycle](agent-lifecycle.md)).
 The controller never reads the disabled mark itself.
 No settle step clears this stop request, so it stands for as long as the mark does.
@@ -55,7 +55,7 @@ Nothing needs to be set up again: its Schedules and channels work as before.
 The owner's sidebar leaves a disabled Agent out, and Home lists it under *Disabled*.
 Its card stays as it is and only its avatar turns grey.
 An Agent Editor's Home lists only their own Agents, so for them it stays in the sidebar under *Shared with me*, with the grey avatar.
-A click on that row opens its chat but not its Sessions list, since the Sessions are on the stopped machine.
+For an editor who holds `sessions:manage`, a click on that row opens its chat but not its Sessions list, since the Sessions are on the stopped machine.
 A sidebar narrowed to an Agent goes back to all agents when that Agent is disabled, for the same reason.
 Its chat still opens, but without an input box.
 In its place a bar says who disabled the Agent and when, with an *Enable* button.
@@ -73,6 +73,6 @@ Opening one, or disabling the Agent while one is open, shows the Agent's disable
 
 - [agent-lifecycle](agent-lifecycle.md): wake, Sleep and the stop request a disable reuses.
 - [schedules](schedules.md): how fires are held, skipped and recorded.
-- [agent-editors](agent-editors.md): which permissions an editor holds.
+- [agent-editors](agent-editors.md): which scopes an editor holds.
 - [channels](channels.md): how a channel reaches an Agent.
 - [cli](cli.md): the commands that disable and enable an Agent.

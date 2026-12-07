@@ -15,7 +15,7 @@ const server = vi.hoisted(() => ({
   access: undefined as
     | undefined
     | { role: "owner"; editors: string[] }
-    | { role: "viewer"; permissions: string[] },
+    | { role: "editor"; scopes: string[] },
 }));
 
 vi.mock("../../api.js", () => ({

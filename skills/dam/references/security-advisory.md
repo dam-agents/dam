@@ -9,7 +9,7 @@ Anyone who can put words in front of a DAM agent can use everything the agent ho
 That is everyone who steers it:
 
 - its owner, the user;
-- its editors, who chat with it and start its sessions on the owner's connections;
+- its editors, who schedule its work, which runs with the owner's connections;
 - everyone in a Slack channel, group DM or Telegram group it is bound to;
 - the viewers of an interactive page it shared, who send it prompts under the owner's grant;
 - everyone who wrote what it reads: an issue, a pull request comment, a web page, a post that an app or a webhook puts into a channel it reads along in.

@@ -2,6 +2,7 @@
 // TEST_OVERVIEW: The agent's configuration pages pick what its chats, channel turns and schedule fires run on. A channel and a schedule follow the default model until they pick their own, and their list's first row takes them back to it.
 import type { HarnessCapability } from "agent-runtime-api";
 import type {
+  AgentAccess,
   SessionChoiceReferences,
   SessionChoiceSlots,
   SessionPair,
@@ -36,11 +37,7 @@ const state = vi.hoisted(() => ({
   saved: undefined as Record<string, unknown> | undefined,
   remembered: undefined as SessionPair | undefined,
   owned: true,
-  access: { role: "owner", editors: [], permissions: [] } as {
-    role: string;
-    editors: string[];
-    permissions: string[];
-  },
+  access: { role: "owner", editors: [] } as AgentAccess,
   remember: vi.fn(),
   clear: vi.fn(),
   navigate: vi.fn(),
@@ -140,11 +137,7 @@ const disabledFieldset = (): boolean | undefined =>
 beforeEach(() => {
   state.owned = true;
   state.remembered = undefined;
-  state.access = {
-    role: "owner",
-    editors: [],
-    permissions: ["view", "settings"],
-  };
+  state.access = { role: "owner", editors: [] };
   state.saved = {
     chat: opus,
     channel: null,
@@ -325,12 +318,13 @@ describe("the values a page stores and the pair a run shows", () => {
     },
   };
 
-  /** TEST_SCENARIO: an Agent Editor holds the agent's settings permission, so the picker is live on their page and a pick saves the default like the owner's. */
+  /** TEST_SCENARIO: an Agent Editor holds the agent's settings scope, so the picker is live on their page and a pick saves the default like the owner's. */
   it("lets an editor holding settings pick", () => {
     state.access = {
       role: "editor",
+      ownerEmail: null,
       editors: [],
-      permissions: ["view", "settings"],
+      scopes: ["agent:read", "settings:manage"],
     };
     mount("channel");
     expect(disabledFieldset()).toBe(false);
@@ -345,9 +339,14 @@ describe("the values a page stores and the pair a run shows", () => {
     );
   });
 
-  /** TEST_SCENARIO: a person without the agent's settings permission sees the picker read-only, since the server would refuse their save. */
+  /** TEST_SCENARIO: a person without the agent's settings scope sees the picker read-only, since the server would refuse their save. */
   it("disables the picker without settings", () => {
-    state.access = { role: "editor", editors: [], permissions: ["view"] };
+    state.access = {
+      role: "editor",
+      ownerEmail: null,
+      editors: [],
+      scopes: ["agent:read"],
+    };
     mount("chat");
     expect(disabledFieldset()).toBe(true);
   });

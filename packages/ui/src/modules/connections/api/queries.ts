@@ -4,6 +4,7 @@ import type { ConnectionView } from "api-server-api";
 import { queryClient } from "../../../query-client.js";
 import { trpc } from "../../../trpc.js";
 import { useAgent, useAgentConnections } from "../../agents/api/queries.js";
+import { holds } from "../../agents/lib/agent-permissions.js";
 
 export function useAppConnections(options?: {
   enabled?: boolean;
@@ -23,7 +24,9 @@ export function useAppConnections(options?: {
  * UNIT_BOUNDARY_DESCRIPTION: The connections an Agent's settings show. On the
  * viewer's own agent that is their whole library. On a Shared Agent it is the
  * owner's connections granted to that agent, read on the owner's behalf:
- * all an Agent Editor sees of the owner's library, and never their own.
+ * all an Agent Editor sees of the owner's library, and never their own. An
+ * editor who does not hold `connections:read` there is not asked for them and
+ * sees none.
  */
 export function useAgentPageConnections(agentId: string | null): {
   data: ConnectionView[] | undefined;
@@ -31,9 +34,12 @@ export function useAgentPageConnections(agentId: string | null): {
   isPending: boolean;
   isError: boolean;
 } {
-  const shared = useAgent(agentId)?.access.role === "editor";
+  const access = useAgent(agentId)?.access;
+  const shared = access?.role === "editor";
   const own = useAppConnections({ enabled: !shared });
-  const granted = useAgentConnections(shared ? agentId : null);
+  const granted = useAgentConnections(
+    shared && holds(access, "connections:read") ? agentId : null,
+  );
   if (!shared) return own;
   return {
     data: granted.data?.connections.flatMap((c) =>

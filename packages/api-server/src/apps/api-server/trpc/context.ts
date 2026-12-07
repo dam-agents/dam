@@ -1,4 +1,4 @@
-import { actingAgentOf } from "api-server-api";
+import { actingAgentOf, holds } from "api-server-api";
 import type { ApiContext, UserIdentity } from "api-server-api";
 import {
   ChannelType,
@@ -881,7 +881,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           sub: user.sub,
           editorEmail,
         });
-        return standing?.permissions.includes("sessions") ?? false;
+        return standing !== null && holds(standing.scopes, "sessions:manage");
       }),
       files,
       harnessConfig,

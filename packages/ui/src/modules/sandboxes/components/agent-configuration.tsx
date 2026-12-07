@@ -6,7 +6,11 @@ import { Button } from "@/components/ui/button";
 import type { AgentView } from "../../../types.js";
 import { ChatFormSettings } from "../../a2ui/components/chat-form-settings.js";
 import { EnvTab } from "../../agents/components/configure-agent/env-tab.js";
-import { holds, isLockedSection } from "../../agents/lib/agent-permissions.js";
+import {
+  holds,
+  isLockedSection,
+  maySeeSection,
+} from "../../agents/lib/agent-permissions.js";
 import type { AgentDisplay } from "../../agents/utils/agent-resolver.js";
 import { AgentEgressEditor } from "../../egress-rules/components/agent-egress-editor.js";
 import {
@@ -65,28 +69,38 @@ interface Props {
  * UNIT_BOUNDARY_DESCRIPTION: An Agent's configuration: the section navigation,
  * the open section (General with the Agent's editable identity), and the bar that asks
  * for a restart when a saved change needs one. The Agent's settings modal
- * shows it and keeps the open section in itself.
+ * shows it and keeps the open section in itself. A viewer who is not the
+ * owner gets only the sections they may see: the others are not in the
+ * navigation, and a link to one opens the first section they may see instead.
  */
 export function AgentConfiguration({
   agent,
   display,
-  section,
+  section: asked,
   onNavigate,
   onOpenSession,
   oauthReturnView,
 }: Props) {
   const { summaries, warnings } = useSectionSummaries(agent);
   const environmentsEnabled = useEnvironmentsEnabled();
-  const environments = useEnvironments(environmentsEnabled ? agent.id : null);
+  const environments = useEnvironments(
+    environmentsEnabled && maySeeSection(agent.access, "environments")
+      ? agent.id
+      : null,
+  );
   const agentHasEnvironments = environmentsShown({
     enabled: environmentsEnabled,
     count: environments.data?.length,
   });
   const sections = SECTIONS.filter(
     (e) =>
+      maySeeSection(agent.access, e.section) &&
       (agentHasEnvironments || e.section !== "environments") &&
       (agent.requireConnectionAddress === true || e.section !== "browser"),
   );
+  const section = maySeeSection(agent.access, asked)
+    ? asked
+    : (sections[0]?.section ?? "setup");
   const locked = new Set(
     sections
       .map((e) => e.section)
@@ -152,7 +166,12 @@ export function AgentConfiguration({
       >
         <div className="md:max-w-[760px]">
           {content}
-          <PendingRestartBar agentId={agent.id} />
+          {holds(agent.access, "backgroundWork:read") && (
+            <PendingRestartBar
+              agentId={agent.id}
+              mayRestart={holds(agent.access, "lifecycle:manage")}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -171,8 +190,10 @@ function SectionBody({
     .with("setup", () => (
       <>
         <AgentDescriptionSection agent={agent} />
-        {holds(agent.access, "sessions") && <AgentUsageActions agent={agent} />}
-        <AgentModelSettingsSection agentId={agent.id} />
+        <AgentUsageActions agent={agent} />
+        {holds(agent.access, "settings:read") && (
+          <AgentModelSettingsSection agentId={agent.id} />
+        )}
         <SecurityCheckLevelSetting agentId={agent.id} />
         <AgentManagementActions agent={agent} display={display} />
       </>
@@ -215,18 +236,32 @@ function SectionBody({
     .exhaustive();
 }
 
-function PendingRestartBar({ agentId }: { agentId: string }) {
+function PendingRestartBar({
+  agentId,
+  mayRestart,
+}: {
+  agentId: string;
+  mayRestart: boolean;
+}) {
   const { data } = useProcesses(agentId, { enabled: true, poll: true });
   if (!data?.pendingRestart) return null;
-  return <RestartBar agentId={agentId} pendingRestart={data.pendingRestart} />;
+  return (
+    <RestartBar
+      agentId={agentId}
+      pendingRestart={data.pendingRestart}
+      mayRestart={mayRestart}
+    />
+  );
 }
 
 function RestartBar({
   agentId,
   pendingRestart,
+  mayRestart,
 }: {
   agentId: string;
   pendingRestart: PendingRestart;
+  mayRestart: boolean;
 }) {
   const restart = useApplyPendingRestartWithConfirm(agentId, pendingRestart);
   return (
@@ -238,9 +273,14 @@ function RestartBar({
         <p className="text-sm text-muted-foreground">
           Changes need agent restart to fully apply.
         </p>
-        <Button disabled={restart.pending} onClick={() => void restart.apply()}>
-          Restart now
-        </Button>
+        {mayRestart && (
+          <Button
+            disabled={restart.pending}
+            onClick={() => void restart.apply()}
+          >
+            Restart now
+          </Button>
+        )}
       </div>
     </div>
   );

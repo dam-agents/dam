@@ -43,7 +43,7 @@ export function useAgentSessionList(agentId: string, filter?: ActivityFilters) {
   const narrowing = sessionListNarrowing(filter);
 
   const agent = useAgent(agentId);
-  const terminals = !agent || holds(agent.access, "terminal");
+  const terminals = !agent || holds(agent.access, "terminal:manage");
   const unreadMarks = !agent || isOwnAgent(agent);
   const operable = useIsAgentOperable(agentId);
   const answerableSoon = useIsAgentAnswerableSoon(agentId);

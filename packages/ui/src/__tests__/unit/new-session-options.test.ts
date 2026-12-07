@@ -1,5 +1,5 @@
-// TEST_OVERVIEW: An empty chat offers ways to start a session elsewhere, as launcher cards. Each way shows only to a person who holds the Agent Permission it needs, so an Agent Editor of a Shared Agent is offered no terminal, local editor or messenger.
-import { AGENT_PERMISSIONS, type AgentPermission } from "api-server-api";
+// TEST_OVERVIEW: An empty chat offers ways to start a session elsewhere, as launcher cards. Each way shows only to a person who holds the scope it needs, so an Agent Editor of a Shared Agent is offered no terminal, local editor or messenger.
+import { type Scope, SCOPE_NAMES } from "api-server-api";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -25,15 +25,15 @@ vi.mock("../../modules/sessions/components/terminal-harness-menu.js", () => ({
   TerminalHarnessMenu: ({ children }: { children: ReactElement }) => children,
 }));
 
-const OWNER = { role: "owner", editors: [], permissions: AGENT_PERMISSIONS };
-const EDITOR_PERMISSIONS: AgentPermission[] = AGENT_PERMISSIONS.filter(
-  (p) => p !== "terminal" && p !== "channels",
+const OWNER = { role: "owner", editors: [] };
+const EDITOR_SCOPES: Scope[] = SCOPE_NAMES.filter(
+  (s) => s !== "terminal:manage" && s !== "channels:manage",
 );
 const EDITOR = {
   role: "editor",
   ownerEmail: "jordan@example.com",
   editors: ["alex@example.com"],
-  permissions: EDITOR_PERMISSIONS,
+  scopes: EDITOR_SCOPES,
 };
 
 function render(access: object = OWNER) {
@@ -53,17 +53,17 @@ it("keeps the launcher cards", () => {
   expect(html).not.toContain("aria-expanded");
 });
 
-// TEST_SCENARIO: an editor's empty chat in the current layout offers no cards at all: every card needs the terminal or the channels permission, which only the owner holds.
+// TEST_SCENARIO: an editor's empty chat in the current layout offers no cards at all: every card needs the terminal or the channels scope, which only the owner holds.
 it("offers an editor no launcher cards", () => {
   const html = render(EDITOR);
   expect(html).toBe("");
 });
 
 // TEST_SCENARIO: a person who may open terminals but not bind channels gets the terminal cards and no Slack card.
-it("keeps the terminal cards without the channels permission", () => {
+it("keeps the terminal cards without the channels scope", () => {
   const html = render({
-    ...OWNER,
-    permissions: AGENT_PERMISSIONS.filter((p) => p !== "channels"),
+    ...EDITOR,
+    scopes: SCOPE_NAMES.filter((s) => s !== "channels:manage"),
   });
   expect(html).toContain("Web terminal");
   expect(html).toContain("VS Code and Zed");

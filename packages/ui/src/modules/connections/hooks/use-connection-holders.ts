@@ -4,6 +4,7 @@ import { useCallback, useMemo } from "react";
 
 import { trpc } from "../../../trpc.js";
 import { useAgents } from "../../agents/api/queries.js";
+import { holds } from "../../agents/lib/agent-permissions.js";
 
 export interface ConnectionHolder {
   id: string;
@@ -20,13 +21,22 @@ export type ConnectionHolders = ReadonlyMap<
  * UNIT_BOUNDARY_DESCRIPTION: Which agents hold each connection, by id and name, for
  * the Connections page, where a row says who uses it, with each grant's own
  * tool access where it has one. It counts the viewer's
- * own agents and the agents shared with the viewer, since the viewer can add a
- * connection to both. It reads every agent's grants and is null until all of
+ * own agents and the agents shared with the viewer on which they hold
+ * `connections:read`: the server refuses the grants of any other Shared
+ * Agent, and one refusal would leave every count unread. It reads each of
+ * those agents' grants and is null until all of
  * them are read, so a row never shows a count that is still filling in.
  */
 export function useConnectionHolders(): ConnectionHolders | null {
   const data = useAgents().data;
-  const agents = useMemo(() => data && [...data.list, ...data.shared], [data]);
+  const agents = useMemo(
+    () =>
+      data && [
+        ...data.list,
+        ...data.shared.filter((a) => holds(a.access, "connections:read")),
+      ],
+    [data],
+  );
   const combine = useCallback(
     (grants: { data?: AgentConnections; isSuccess: boolean }[]) => {
       if (!agents || !grants.every((grant) => grant.isSuccess)) return null;

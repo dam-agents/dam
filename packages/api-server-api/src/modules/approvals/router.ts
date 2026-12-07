@@ -4,7 +4,7 @@ import {
   actsOnAgent,
   agentTarget,
 } from "../../auth-procedures.js";
-import type { AgentTarget } from "../agents/permissions.js";
+import type { AgentTarget } from "../agents/agent-target.js";
 import {
   approvalApproveHostInputSchema,
   approvalApproveForChildrenInputSchema,

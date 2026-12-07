@@ -13,7 +13,11 @@ import {
 } from "@carbon/icons-react";
 
 import type { AgentView } from "../../../types.js";
-import { holds, isLockedSection } from "../../agents/lib/agent-permissions.js";
+import {
+  holds,
+  isLockedSection,
+  maySeeSection,
+} from "../../agents/lib/agent-permissions.js";
 import { cliAgentRef } from "../../sandboxes/lib/cli-agent-ref.js";
 import { sessionTitleLabel } from "../../sessions/lib/session-title.js";
 import {
@@ -36,8 +40,8 @@ export function agentCommands(
   const { route } = input;
   const here = route.agentId === agent.id;
   const inChat = here && route.view === "chat";
-  const may = (permission: Parameters<typeof holds>[1]) =>
-    holds(agent.access, permission);
+  const may = (scope: Parameters<typeof holds>[1]) =>
+    holds(agent.access, scope);
   const of = (spec: Omit<CommandSpec, "prefix" | "agentId">) =>
     command({
       ...spec,
@@ -50,7 +54,7 @@ export function agentCommands(
   const session = inChat ? input.openSession : null;
 
   return [
-    ...(may("sessions")
+    ...(may("sessions:manage")
       ? [
           of({
             id: "new-session",
@@ -81,7 +85,7 @@ export function agentCommands(
             ),
         ]
       : []),
-    ...(may("terminal")
+    ...(may("terminal:manage")
       ? [
           of({
             id: "new-terminal",
@@ -111,6 +115,7 @@ export function agentCommands(
     ...input.sections
       .filter(
         ({ section }) =>
+          maySeeSection(agent.access, section) &&
           !isLockedSection(agent.access, section) &&
           !(here && route.section === section),
       )
@@ -168,7 +173,7 @@ export function agentCommands(
           }),
         ]
       : []),
-    ...(may("settings")
+    ...(may("settings:manage")
       ? [
           of({
             id: "rename",
@@ -184,7 +189,7 @@ export function agentCommands(
           }),
         ]
       : []),
-    ...(may("lifecycle")
+    ...(may("lifecycle:manage")
       ? [
           ...(agent.state === "running" && !settling
             ? [
@@ -199,7 +204,7 @@ export function agentCommands(
             : []),
         ]
       : []),
-    ...(may("delete")
+    ...(may("agent:delete")
       ? [
           of({
             id: "delete",

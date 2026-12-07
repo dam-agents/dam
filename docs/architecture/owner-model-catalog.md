@@ -53,7 +53,7 @@ Nothing polls: the api-server lists only what a request asks for.
 
 - Only the owner, signed in or with an owner key, reads the owner-wide catalog.
   An Agent key is refused.
-- An Agent Editor and an Agent key see only the providers granted to the agent.
+- An Agent key, and an Agent Editor whose list holds `connections:read`, see only the providers granted to the agent.
 - A provider's credential is never returned by a listing.
 - An internal model is never offered in a model menu.
 
@@ -61,5 +61,5 @@ Nothing polls: the api-server lists only what a request asks for.
 
 - [harness-config](harness-config.md): the per-agent model catalog and session settings.
 - [profiles](profiles.md): the profiles Settings builds from this catalog.
-- [agent-editors](agent-editors.md): what an editor may read.
+- [agent-editors](agent-editors.md): the scopes an editor holds.
 - [connections](connections.md): provider Connections and their grants.
