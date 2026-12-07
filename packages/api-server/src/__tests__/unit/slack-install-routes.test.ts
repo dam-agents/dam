@@ -1,3 +1,5 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 import type { ApiVariables } from "../../apps/api-server/deps.js";
@@ -330,5 +332,83 @@ describe("slack install routes", () => {
 
     expect(res.status).toBe(400);
     expect(h.recorded).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: An out-of-organization install triggers bot token
+   * revocation, whose POST carries the bot token in headers and body. When
+   * auth.revoke answers with a redirect, revocation must fail instead of
+   * forwarding the token to the redirect target.
+   */
+  it("refuses a redirect on bot token revocation", async () => {
+    const forwarded: string[] = [];
+    const realFetch = globalThis.fetch;
+    const listen = (
+      handle: (
+        req: import("node:http").IncomingMessage,
+        res: import("node:http").ServerResponse,
+      ) => void,
+    ) =>
+      new Promise<{ port: number; close: () => Promise<void> }>((resolve) => {
+        const server: Server = createServer((req, res) => {
+          req.on("data", () => {});
+          req.on("end", () => handle(req, res));
+        });
+        server.listen(0, "127.0.0.1", () =>
+          resolve({
+            port: (server.address() as AddressInfo).port,
+            close: () => {
+              server.closeAllConnections();
+              return new Promise<void>((r) => server.close(() => r()));
+            },
+          }),
+        );
+      });
+
+    const elsewhere = await listen((req, res) => {
+      forwarded.push(req.url ?? "");
+      res.end(JSON.stringify({ ok: true, revoked: true }));
+    });
+    const revoker = await listen((_req, res) => {
+      res.writeHead(307, {
+        location: `http://127.0.0.1:${elsewhere.port}/revoke`,
+      });
+      res.end();
+    });
+
+    try {
+      const h = harness({ enterpriseId: "E-OURS" });
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+        if (url.includes("auth.revoke")) {
+          return realFetch(
+            `http://127.0.0.1:${revoker.port}/auth.revoke`,
+            init,
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              access_token: "xoxb-outsider",
+              team: { id: "T-OUTSIDE", name: "Someone else" },
+              enterprise: { id: "E-THEIRS" },
+            }),
+          ),
+        );
+      });
+      const start = await h.routes.request("/api/slack/install/start");
+      const { url } = (await start.json()) as { url: string };
+      const state = new URL(url).searchParams.get("state")!;
+
+      const res = await h.routes.request(
+        `/api/slack/install/callback?code=abc&state=${state}`,
+      );
+
+      expect(res.status).toBe(403);
+      expect(forwarded).toEqual([]);
+    } finally {
+      await revoker.close();
+      await elsewhere.close();
+    }
   });
 });
