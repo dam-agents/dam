@@ -27,6 +27,7 @@ import { VENDORED_PRICE_TABLE } from "api-server-api/model-prices";
 import { getLogger } from "../../../core/logger.js";
 import { connectionEnv as envOf } from "../domain/connection-env.js";
 import type { SecretStore } from "../../secret-store/index.js";
+import { outboundFetch } from "../infrastructure/outbound-fetch.js";
 import {
   harnessCapabilityOf,
   loadShippedHarnessFacts,
@@ -65,7 +66,9 @@ export function createProviderModelCatalog(deps: {
   refreshMs?: number;
   shipped?: Record<string, ShippedHarnessFacts>;
 }): ProviderModelCatalog {
-  const discover = deps.discover ?? createModelDiscovery({ log: logListing });
+  const discover =
+    deps.discover ??
+    createModelDiscovery({ log: logListing, fetchImpl: outboundFetch });
   const table = deps.table ?? VENDORED_PRICE_TABLE;
   const now = deps.now ?? (() => new Date());
   const refreshMs = deps.refreshMs ?? REFRESH_MS;

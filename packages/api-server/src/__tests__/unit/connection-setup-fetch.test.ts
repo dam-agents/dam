@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
+import type { Connection } from "api-server-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   lookupGoogleAccount,
@@ -19,6 +20,7 @@ import {
   configureOutboundTransport,
   outboundFetch,
 } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { createProviderBalanceSource } from "../../modules/connections/infrastructure/provider-balance-source.js";
 import { createProviderKeyProbe } from "../../modules/connections/infrastructure/provider-key-probe.js";
 import {
   configureOutboundTargets,
@@ -28,6 +30,9 @@ import {
 import { createCredentialProbe } from "../../modules/connections/infrastructure/credential-probe.js";
 import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
 import { createS3CredentialProbe } from "../../modules/connections/infrastructure/s3-credential-probe.js";
+import { createProviderModelCatalog } from "../../modules/connections/services/provider-model-catalog.js";
+import { createModelInfoPriceFetch } from "../../modules/spend/infrastructure/model-info-prices.js";
+import type { SecretStore } from "../../modules/secret-store/index.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 
 const outsideTransport = vi.fn(() => {
@@ -848,5 +853,106 @@ describe("provider-key probe and account lookups", () => {
     );
     expect(asked).toEqual(["https://api.github.com/user"]);
     expect(inits[0]?.redirect).toBe("manual");
+  });
+});
+
+describe("post-setup provider reads", () => {
+  // TEST_SCENARIO: the owner model catalog sends the provider key (including Anthropic's x-api-key) through discovery; it must route through the guarded transport and refuse redirects and private targets.
+  it("routes provider model catalog discovery through the guarded transport", async () => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const { asked, inits } = stubFetch(() =>
+      redirect("https://203.0.113.11/v1/models"),
+    );
+    const secretStore = {
+      getField: async () => "sk-ant-secret",
+    } as unknown as SecretStore;
+    const catalog = createProviderModelCatalog({ secretStore });
+    const conn: Connection = {
+      id: "conn-anthropic",
+      ownerId: "owner",
+      templateId: "anthropic",
+      name: "Anthropic",
+      inputs: {},
+      auth: {
+        kind: "header",
+        valueRef: { storeId: "test", path: "conn-anthropic", field: "" },
+        headerName: "x-api-key",
+        valueFormat: "{value}",
+      },
+      contributions: [],
+    };
+
+    const view = await catalog.read([conn], { default: "pi", harnesses: [] });
+
+    expect(view.providers[0]?.status).toBe("unavailable");
+    expect(asked.length).toBeGreaterThan(0);
+    expect(
+      asked.every((u) => u === "https://api.anthropic.com/v1/models"),
+    ).toBe(true);
+    expect(inits[0]?.redirect).toBe("manual");
+  });
+
+  // TEST_SCENARIO: spend's model-info price reader sends the stored LiteLLM credential through discovery; with outboundFetch injected it refuses redirects and private targets without touching global fetch.
+  it("routes model-info price discovery through the guarded transport", async () => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const { asked, inits } = stubFetch(() =>
+      redirect("https://203.0.113.11/v1/model/info"),
+    );
+    const fetchPrices = createModelInfoPriceFetch({ fetchImpl: outboundFetch });
+
+    const redirected = await fetchPrices({
+      provider: "ibm-litellm",
+      env: { OPENAI_BASE_URL: "https://203.0.113.9" },
+      credential: async () => "sk-litellm-secret",
+    });
+
+    expect(redirected).toEqual({ kind: "refused", status: null });
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((u) => u === "https://203.0.113.9/v1/model/info")).toBe(
+      true,
+    );
+    expect(inits[0]?.redirect).toBe("manual");
+
+    const priv = await fetchPrices({
+      provider: "ibm-litellm",
+      env: { OPENAI_BASE_URL: "https://10.0.0.5" },
+      credential: async () => "sk-litellm-secret",
+    });
+    expect(priv).toEqual({ kind: "refused", status: null });
+    expect(asked.some((u) => u.includes("10.0.0.5"))).toBe(false);
+  });
+
+  // TEST_SCENARIO: provider balance reads carry the stored LiteLLM or Bob credential, so private targets with the switch off and redirects are refused through the guarded transport.
+  it("routes provider balance reads through the guarded transport", async () => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const { asked, inits } = stubFetch(() =>
+      redirect("https://203.0.113.11/elsewhere"),
+    );
+    const source = createProviderBalanceSource();
+
+    await expect(
+      source.lookup({ kind: "litellm", host: "10.0.0.5" }, "sk-secret"),
+    ).rejects.toThrow(/private network/);
+    await expect(
+      source.lookup({ kind: "litellm", host: "203.0.113.9" }, "sk-secret"),
+    ).rejects.toThrow(/redirect/);
+    await expect(
+      source.lookup({ kind: "bob", pins: {} }, "sk-bob"),
+    ).rejects.toThrow(/redirect/);
+
+    expect(asked).toEqual([
+      "https://203.0.113.9/key/info",
+      expect.stringMatching(/^https:\/\/.+\/admin\/v1\/profile$/),
+    ]);
+    expect(inits.map((i) => i?.redirect)).toEqual(["manual", "manual"]);
   });
 });
