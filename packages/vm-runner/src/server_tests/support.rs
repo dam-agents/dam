@@ -256,7 +256,8 @@ impl Runtime for Fake {
         match fs::metadata(&image) {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e.into()),
+            Err(e) => Err(anyhow::Error::from(e)
+                .context(format!("looking up the image tree {}", image.display()))),
         }
     }
 
