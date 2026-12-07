@@ -48,6 +48,8 @@ pub(super) struct Fake {
     // UNIT_BOUNDARY_DESCRIPTION: the signal the runtime's own code kept for a VMM it reaped itself, as smolvm's boot monitor and sweep leave it.
     exit_signals: Mutex<HashMap<i32, i32>>,
     pub(super) state_reads: AtomicUsize,
+    // UNIT_BOUNDARY_DESCRIPTION: how often the runtime was asked for a machine's VMM pid, which is a read of that machine's record: a test watches the reporting pass of a tick that collected no exit take no scan of its own.
+    pub(super) vmm_pid_reads: AtomicUsize,
 }
 
 impl Fake {
@@ -109,6 +111,7 @@ impl Runtime for Fake {
     }
 
     fn vmm_pid(&self, id: &str) -> Option<i32> {
+        self.vmm_pid_reads.fetch_add(1, Ordering::SeqCst);
         let pid = locked(&self.vmm_pids).get(id).copied()?;
         // UNIT_BOUNDARY_DESCRIPTION: a record keeps naming the pid of a VMM that has died, which is the pid the loader's own record of the death is written under; only a pid the kernel has handed to another process is refused.
         (!locked(&self.recycled).contains(&pid)).then_some(pid)

@@ -39,6 +39,58 @@ async fn idle_ticks_give_up_on_a_credit_before_a_handoff() {
     );
 }
 
+// TEST_SCENARIO: the count is sampled at every tick, and the file that keeps it sits on the owner's claim. A tick that has nothing new to keep must not write the figure it already wrote, while a credit that ages out or is spent still moves it, or the runner that replaces this one credits a kill twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_tick_does_not_write_the_count_it_already_kept() {
+    let h = Harness::with("idle-kept-count", |config| {
+        let cgroup = config.state_dir.parent().unwrap().join("cgroup");
+        fs::create_dir_all(&cgroup).unwrap();
+        counted(&cgroup, 0);
+        config.cgroup_dir = Some(cgroup);
+    });
+    let cgroup = h.server.config.cgroup_dir.clone().unwrap();
+    let count = h.server.config.state_dir.join(OOM_KILL_COUNT);
+    assert_eq!(
+        fs::read_to_string(&count).unwrap().trim(),
+        "0",
+        "the runner did not keep the count it started from"
+    );
+    // TEST_SCENARIO: the file is set back in time, so a tick that writes it again is one whose time moves.
+    let then = SystemTime::now() - Duration::from_secs(60);
+    let file = fs::File::options().write(true).open(&count).unwrap();
+    file.set_modified(then).unwrap();
+    drop(file);
+    let written = fs::metadata(&count).unwrap().modified().unwrap();
+    h.server.reap_killed();
+    h.server.reap_killed();
+    assert_eq!(
+        fs::metadata(&count).unwrap().modified().unwrap(),
+        written,
+        "an idle tick rewrote the count it had already kept"
+    );
+
+    // TEST_SCENARIO: a kill the count brings is still owed to a machine, so it is not kept as accounted for; once its credit ages out it is.
+    counted(&cgroup, 1);
+    h.server.reap_killed();
+    assert_eq!(
+        fs::read_to_string(&count).unwrap().trim(),
+        "0",
+        "a kill still owed to a machine was kept as accounted for"
+    );
+    locked(&h.server.oom).credits = vec![Instant::now() - OOM_CREDIT_TTL - Duration::from_secs(1)];
+    h.server.reap_killed();
+    assert_eq!(
+        fs::read_to_string(&count).unwrap().trim(),
+        "1",
+        "the kill an expired credit released was not kept"
+    );
+    assert_ne!(
+        fs::metadata(&count).unwrap().modified().unwrap(),
+        written,
+        "a figure that moved was not written"
+    );
+}
+
 // TEST_SCENARIO: a count whose victim this runner never saw ages out while another machine boots, and an operator then kills a settled machine with the count unchanged. The old unmatched kill must not become spendable on that SIGKILL merely because some action is running.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_machines_boot_does_not_make_an_old_kill_spendable() {

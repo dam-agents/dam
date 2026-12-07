@@ -1,6 +1,22 @@
 use super::support::*;
 use super::*;
 
+// TEST_SCENARIO: the reaper reads each machine's VMM pid, a record of that machine, once per tick, before it reports what died. Reporting an empty exit map has nothing to name, so it must take no second scan of the machines under the exits and machines locks.
+#[tokio::test(flavor = "multi_thread")]
+async fn reporting_an_empty_exit_map_scans_no_pid_again() {
+    let h = Harness::new("idle-reaper");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.fake.set_vmm("m1", 4242);
+    h.fake.vmm_pid_reads.store(0, Ordering::SeqCst);
+    assert!(h.server.reportable_kills().is_empty());
+    assert_eq!(
+        h.fake.vmm_pid_reads.load(Ordering::SeqCst),
+        0,
+        "reporting an empty exit map read every machine's record again"
+    );
+}
+
 // TEST_SCENARIO: a machine's VMM killed by a signal is the one thing that tells a seccomp kill from a guest that flapped: nothing else on the host records it, since the runtime's own sweep discards the status and it drops the record's pid the moment it notices the death. The status says which kill it was, with a counter for the dashboards, and the machine reads stopped at once so the controller restarts it rather than trusting a machine that is up.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_machine_whose_vmm_the_kernel_killed_says_which_kill_it_was() {
