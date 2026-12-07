@@ -329,35 +329,6 @@ describe("a satellite forwarding to an MCP server by URL", () => {
     );
   });
 
-  // TEST_SCENARIO: the MCP server answers the initialize request with a redirect inside its own origin, which the transport library follows. The headers the user passed would ride along to the new path, so the connection fails and that path is never asked.
-  it("refuses a redirect from the server instead of following it", async () => {
-    const asked: string[] = [];
-    const redirecting = createServer((req, res) => {
-      asked.push(req.url ?? "");
-      if (req.url === "/elsewhere") {
-        res.writeHead(200).end();
-        return;
-      }
-      res.writeHead(307, { location: "/elsewhere" });
-      res.end();
-    });
-    await new Promise<void>((r) => redirecting.listen(0, "127.0.0.1", r));
-    try {
-      await expect(
-        createMcpBackend({
-          kind: "url",
-          url: new URL(
-            `http://127.0.0.1:${(redirecting.address() as AddressInfo).port}/mcp`,
-          ),
-          headers: { Authorization: "Bearer secret" },
-        }),
-      ).rejects.toThrow();
-      expect(asked).not.toContain("/elsewhere");
-    } finally {
-      redirecting.close();
-    }
-  });
-
   it("fails to connect with a reason when nothing listens there", async () => {
     await expect(
       createMcpBackend({

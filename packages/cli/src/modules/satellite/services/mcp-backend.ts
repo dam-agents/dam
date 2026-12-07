@@ -139,9 +139,6 @@ export type McpServerSpec =
 
 const CLIENT_INFO = { name: "satellite", version: "1.0.0" };
 
-const refuseRedirects: typeof fetch = (input, init) =>
-  globalThis.fetch(input, { ...init, redirect: "error" });
-
 async function connectClient(spec: McpServerSpec): Promise<Client> {
   if (spec.kind === "stdio") {
     const client = new Client(CLIENT_INFO);
@@ -160,21 +157,13 @@ async function connectClient(spec: McpServerSpec): Promise<Client> {
   try {
     const client = new Client(CLIENT_INFO);
     await client.connect(
-      new StreamableHTTPClientTransport(spec.url, {
-        requestInit,
-        fetch: refuseRedirects,
-      }),
+      new StreamableHTTPClientTransport(spec.url, { requestInit }),
     );
     return client;
   } catch (streamableError) {
     const client = new Client(CLIENT_INFO);
     try {
-      await client.connect(
-        new SSEClientTransport(spec.url, {
-          requestInit,
-          fetch: refuseRedirects,
-        }),
-      );
+      await client.connect(new SSEClientTransport(spec.url, { requestInit }));
       return client;
     } catch {
       throw streamableError;
