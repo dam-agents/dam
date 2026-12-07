@@ -1,11 +1,14 @@
 // TEST_OVERVIEW: a tool's operations are data in the `ToolOperationsDefinition` format: each operation names the condition on the call's arguments under which a call does it, a condition is an argument present, an argument's value among a few words, or all, any or none of other conditions, and the schema refuses a definition that is not one. GitHub's `issue_write` ships as such data, a tool defined only in data gets its operations with no code, and the answer never holds an argument's value.
 import { describe, expect, it } from "vitest";
 import {
-  operationsOfCall,
+  operationNamesOf,
   readToolOperations,
+  shippedToolOperationsWith,
   ToolOperationsDefinition,
   UNKNOWN_OPERATION,
 } from "api-server-api";
+
+const { operationsOfCall } = shippedToolOperationsWith();
 
 const TICKET_WRITE = {
   ticket_write: {
@@ -94,6 +97,19 @@ describe("tool operations as data", () => {
       [],
     );
     expect(tools.operationsOfTool("constructor")).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a client reads a Connection's operations as names by tool, as the Connection's view carries them. A tool they name gives its operations in order; a tool they do not name, one named like a property every object has among them, gives none.
+  it("reads the names of a Connection's operations by tool", () => {
+    const { names } = shippedToolOperationsWith(TICKET_WRITE);
+    expect(operationNamesOf(names, "ticket_write")).toEqual([
+      "resolve",
+      "assign",
+      "comment",
+    ]);
+    expect(operationNamesOf(names, "issue_write")).toHaveLength(6);
+    for (const tool of ["issue_read", "constructor", "__proto__", "toString"])
+      expect(operationNamesOf(names, tool)).toEqual([]);
   });
 
   // TEST_SCENARIO: only the values of the arguments a word condition names are read, and only to compare them with the listed words; the answer holds only operation names, never an argument's value, whatever the title, body or labels say.

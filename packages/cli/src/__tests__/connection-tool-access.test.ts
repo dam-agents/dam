@@ -4,6 +4,7 @@ import type {
   GrantToolAccess,
   ToolRule,
 } from "api-server-api";
+import { shippedToolOperationsWith } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildGrantCommand } from "../modules/connection/commands/grant.js";
@@ -47,6 +48,7 @@ const connectionAccess = (
   mode: "read-only",
   modes: ["allow-all", "read-only", "needs-approval"],
   defaultMode: "read-only",
+  operations: shippedToolOperationsWith().names,
   tools: [
     { name: "slack_search", readOnly: true },
     { name: "slack_add_reaction", readOnly: false },
@@ -553,6 +555,100 @@ describe("operations within a tool", () => {
         "    .edit      ask\n" +
         "    .create    ask\n",
     );
+  });
+});
+
+describe("operations a Connection's Template defines", () => {
+  const ticketsOf = (operations: ConnectionToolAccess["operations"]) =>
+    view({
+      id: "conn-tickets",
+      name: "tickets",
+      templateId: "tickets",
+      category: "mcp",
+      toolAccess: connectionAccess({
+        operations,
+        tools: [
+          { name: "ticket_read", readOnly: true },
+          { name: "ticket_write", readOnly: false },
+          { name: "issue_write", readOnly: false },
+        ],
+      }),
+    });
+  const ASKS = access("allow", "ask");
+  const ticketsService = (
+    connection: ReturnType<typeof ticketsOf>,
+    current: GrantToolAccess = ASKS,
+    stored = current,
+  ) => {
+    const svc = service([grant("conn-tickets", current)], {
+      list: async () => ok([connection]),
+    });
+    svc.agentGrants
+      .mockResolvedValueOnce(ok([grant("conn-tickets", current)]))
+      .mockResolvedValueOnce(ok([grant("conn-tickets", stored)]));
+    return svc;
+  };
+
+  /** TEST_SCENARIO: the Tickets Template defines ticket_write's operations, which the Connection's view carries. `scope --operation` sets a rule of resolve, and `tools --agent` prints resolve and comment under ticket_write, beside the shipped operations of issue_write. */
+  it("sets and prints a Template's own tool's operations", async () => {
+    const tickets = ticketsOf({
+      ...shippedToolOperationsWith().names,
+      ticket_write: ["resolve", "comment"],
+    });
+    const resolves: GrantToolAccess = {
+      ...ASKS,
+      operations: { ticket_write: { resolve: "block" } },
+    };
+    const svc = ticketsService(tickets, ASKS, resolves);
+    await run(scope(svc), [
+      "tickets",
+      "--agent",
+      "standup",
+      "--operation",
+      "ticket_write.resolve=block",
+    ]);
+    expect(svc.setGrantToolAccess).toHaveBeenCalledExactlyOnceWith({
+      agentId: STANDUP,
+      connectionId: "conn-tickets",
+      access: resolves,
+    });
+    const shown = await run(
+      buildToolsCommand(deps(ticketsService(tickets, resolves), agents)),
+      ["tickets", "--agent", "standup"],
+    );
+    expect(shown).toContain(
+      "  ticket_write  ask\n" +
+        "    .resolve    block (exception)\n" +
+        "    .comment    ask\n" +
+        "  issue_write   ask\n" +
+        "    .close      ask\n",
+    );
+  });
+
+  /** TEST_SCENARIO: a Template that replaces issue_write with create and change refuses the shipped close before anything is sent, naming the Connection's own operations; a Connection whose view names no operations refuses every operation flag. */
+  it("refuses an operation the Connection does not read", async () => {
+    const cases: [ConnectionToolAccess["operations"], string, string][] = [
+      [
+        { issue_write: ["create", "change"] },
+        "issue_write.close=block",
+        "--operation: issue_write has no operation 'close'; its operations are create, change",
+      ],
+      [
+        {},
+        "issue_write.close=block",
+        "--operation: issue_write has no operations; give it a rule with --tool",
+      ],
+    ];
+    for (const [operations, flag, message] of cases) {
+      const svc = ticketsService(ticketsOf(operations));
+      await run(
+        scope(svc),
+        ["tickets", "--agent", "standup", "--operation", flag],
+        EXIT_INVALID_INPUT,
+      );
+      expect(output.stderr).toContain(message);
+      expect(svc.setGrantToolAccess).not.toHaveBeenCalled();
+    }
   });
 });
 

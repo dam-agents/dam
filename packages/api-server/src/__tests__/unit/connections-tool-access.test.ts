@@ -1,6 +1,10 @@
-// TEST_OVERVIEW: the tool mode and the tool list of an MCP Connection. A Slack Account is read only unless the create names another mode, and its owner switches it with one verb. The Templates that make an MCP Connection list the modes they offer, so a client shows the picker only there. Every MCP Connection with a Secret offers all three modes, and its Secret tells the gateway to send request bodies on its MCP host to the check; one with no auth offers allow all alone. The api-server reads the server's tool list with the Connection's own credential, at create, when a new credential replaces the old one, and on refresh, and stores which tools read: the server's `readOnlyHint`, or the Template's own read list where it declares one. A list that fails never fails the create. When a call of a Slack Account that writes a message is held, the api-server names where the message goes with the Connection's own token: the channel, or the person of a direct message; any other call, or a Slack answer that is not ok, gets no name. The listing shows the mode on MCP Connections only, and an owner sets needs approval at create or later. Setting the mode clears the tool access of every grant of the Connection, so every Agent follows the mode again.
+// TEST_OVERVIEW: the tool mode and the tool list of an MCP Connection. A Slack Account is read only unless the create names another mode, and its owner switches it with one verb. The Templates that make an MCP Connection list the modes they offer, so a client shows the picker only there. Every MCP Connection with a Secret offers all three modes, and its Secret tells the gateway to send request bodies on its MCP host to the check; one with no auth offers allow all alone. The api-server reads the server's tool list with the Connection's own credential, at create, when a new credential replaces the old one, and on refresh, and stores which tools read: the server's `readOnlyHint`, or the Template's own read list where it declares one. A list that fails never fails the create. When a call of a Slack Account that writes a message is held, the api-server names where the message goes with the Connection's own token: the channel, or the person of a direct message; any other call, or a Slack answer that is not ok, gets no name. The listing shows the mode on MCP Connections only, with the operations of the Connection's tools, the shipped ones for a Template that defines none, and an owner sets needs approval at create or later. Setting the mode clears the tool access of every grant of the Connection, so every Agent follows the mode again.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { Connection, ToolMode } from "api-server-api";
+import {
+  shippedToolOperationsWith,
+  type Connection,
+  type ToolMode,
+} from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import { toolAccessFor } from "../../modules/connections/domain/tool-access.js";
@@ -98,6 +102,7 @@ describe("the tool mode of a Slack Account Connection", () => {
       mode: "read-only",
       modes: ["allow-all", "read-only", "needs-approval"],
       defaultMode: "read-only",
+      operations: shippedToolOperationsWith().names,
       tools: null,
       listedAt: null,
       listError: null,
@@ -250,6 +255,7 @@ describe("the tool list of an MCP Connection", () => {
       mode: "allow-all",
       modes: ["allow-all", "read-only", "needs-approval"],
       defaultMode: "allow-all",
+      operations: shippedToolOperationsWith().names,
       tools: NOTES_TOOLS,
       listedAt: expect.any(String),
       listError: null,
@@ -417,6 +423,7 @@ describe("the tool mode of other Connections", () => {
       mode: "allow-all",
       modes: ["allow-all"],
       defaultMode: "allow-all",
+      operations: shippedToolOperationsWith().names,
       tools: null,
       listedAt: null,
       listError: null,

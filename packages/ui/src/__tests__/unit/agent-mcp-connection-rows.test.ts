@@ -5,6 +5,7 @@ import type {
   ConnectionToolAccess,
   ConnectionView,
 } from "api-server-api";
+import { shippedToolOperationsWith } from "api-server-api";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -46,6 +47,7 @@ const toolAccess = (
   mode: "read-only",
   modes: ALL_MODES,
   defaultMode: "read-only",
+  operations: shippedToolOperationsWith().names,
   tools: null,
   listedAt: null,
   listError: null,

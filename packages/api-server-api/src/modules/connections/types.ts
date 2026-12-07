@@ -280,12 +280,13 @@ export interface ProviderKeyRecheck {
   check: ProviderKeyCheck | null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool mode of an MCP Connection as its owner sees it, with the modes it offers: only `allow-all` where the gateway cannot read the Connection's requests. `defaultMode` is its Template's default, `read-only` for a Slack Account, so a client can mark a Connection that allows more than its Template does.
+// UNIT_BOUNDARY_DESCRIPTION: the tool mode of an MCP Connection as its owner sees it, with the modes it offers: only `allow-all` where the gateway cannot read the Connection's requests. `defaultMode` is its Template's default, `read-only` for a Slack Account, so a client can mark a Connection that allows more than its Template does. `operations` are the operations of each tool that does several things through its arguments, as this Connection reads its calls: the shipped ones with its Template's own over them, in the order the tool access screen shows them; a tool it does not name does one thing.
 export const connectionToolAccess = connectionToolAccessRecord.extend({
   mode: toolMode,
   modes: z.array(toolMode).readonly(),
   defaultMode: toolMode,
   tools: z.array(connectionTool).readonly().nullable(),
+  operations: z.record(z.string(), z.array(z.string()).readonly()),
 });
 export type ConnectionToolAccess = z.infer<typeof connectionToolAccess>;
 
