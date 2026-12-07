@@ -2,7 +2,6 @@ import type { TemplateProps } from "keycloakify/login/TemplateProps";
 
 import { MessageAlert } from "./components/message-alert.js";
 import {
-  BRAND_FALLBACK,
   showsMessage,
   useLoginPageSetup,
 } from "./hooks/use-login-page-setup.js";
@@ -60,5 +59,3 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
     </div>
   );
 }
-
-export { BRAND_FALLBACK };
