@@ -26,7 +26,9 @@ export function serviceErrorDescription(
 ): ErrorDescription {
   if (error.kind === "auth-required") {
     return {
-      stderr: formatAuthRejection(error.reason, error.moved === true),
+      stderr: formatAuthRejection(error.reason, {
+        moved: error.moved === true,
+      }),
       exitCode: EXIT_RUNTIME_FAILURE,
     };
   }

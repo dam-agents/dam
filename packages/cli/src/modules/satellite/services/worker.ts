@@ -6,7 +6,11 @@ import type {
   SatelliteTool,
   WorkItem,
 } from "api-server-api";
-import { AuthRequiredAtTransportError } from "../../shared/trpc/trpc-client.js";
+import {
+  AuthRequiredAtTransportError,
+  HostMovedAtTransportError,
+} from "../../shared/trpc/trpc-client.js";
+import { authRejectionLines } from "../../shared/auth-message.js";
 import {
   createBackoff,
   type Backoff,
@@ -120,8 +124,13 @@ function firstLine(text: string): string {
  */
 export function describeOffline(err: unknown): string {
   for (let at: unknown = err; at instanceof Error; at = at.cause) {
-    if (at instanceof AuthRequiredAtTransportError)
-      return `not signed in (${at.message}) — run \`dam login\`, or set DAM_TOKEN to a key with the satellites:serve scope`;
+    if (
+      at instanceof AuthRequiredAtTransportError ||
+      at instanceof HostMovedAtTransportError
+    )
+      return authRejectionLines(at.message, {
+        moved: at instanceof HostMovedAtTransportError,
+      }).replace(/\nhint: /, " — ");
   }
   return `offline: ${String(err)}`;
 }
