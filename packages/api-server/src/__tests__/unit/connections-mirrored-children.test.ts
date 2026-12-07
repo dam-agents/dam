@@ -68,6 +68,9 @@ function setup(mirrors: Record<string, string[]>) {
       grant: async (connectionId, agentId) => {
         held(agentId).add(connectionId);
       },
+      grantSet: async (agentId, { grants: wanted }) => {
+        for (const row of wanted) held(agentId).add(row.connectionId);
+      },
       revoke: async (connectionId, agentId) => {
         held(agentId).delete(connectionId);
       },

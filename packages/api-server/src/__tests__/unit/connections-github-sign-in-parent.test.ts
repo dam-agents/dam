@@ -190,7 +190,10 @@ function makeSecretStore() {
   return { store, stored, annotations, deleted };
 }
 
-function makeRepo(initial: Connection[]) {
+function makeRepo(
+  initial: Connection[],
+  opts: { grantSetFails?: (connectionIds: readonly string[]) => boolean } = {},
+) {
   const rows = new Map(initial.map((c) => [c.id, c]));
   const grants = new Set<string>();
   const own = new Map<
@@ -253,6 +256,21 @@ function makeRepo(initial: Connection[]) {
       if (grants.has(`${c}|${a}`)) return;
       grants.add(`${c}|${a}`);
       if (held) own.set(`${c}|${a}`, held);
+    },
+    grantSet: async (a, { grants: wanted, rescopes }) => {
+      if (opts.grantSetFails?.(wanted.map((row) => row.connectionId)))
+        throw new Error("grant failed");
+      for (const row of wanted) {
+        if (grants.has(`${row.connectionId}|${a}`)) continue;
+        grants.add(`${row.connectionId}|${a}`);
+        if (row.own) own.set(`${row.connectionId}|${a}`, row.own);
+      }
+      for (const rescope of rescopes)
+        if (grants.has(`${rescope.connectionId}|${a}`))
+          own.set(`${rescope.connectionId}|${a}`, {
+            scope: rescope.scope,
+            derivedKey: rescope.derivedKey,
+          });
     },
     revoke: async (c, a) => {
       grants.delete(`${c}|${a}`);
@@ -318,8 +336,11 @@ const unusedOAuthFlow: OAuthFlowService = {
   },
 };
 
-function makeService(initial: Connection[] = [signIn()]) {
-  const { repo, rows, grants, own } = makeRepo(initial);
+function makeService(
+  initial: Connection[] = [signIn()],
+  opts: { grantSetFails?: (connectionIds: readonly string[]) => boolean } = {},
+) {
+  const { repo, rows, grants, own } = makeRepo(initial, opts);
   const secrets = makeSecretStore();
   const github = makeGitHub();
   const fannedOut: string[] = [];
@@ -403,6 +424,20 @@ const FULL: LeftOver = {
 
 const secretOf = (left: LeftOver) => `secret-of-${left.id}`;
 
+function secondSignIn(): Connection {
+  const second = signIn();
+  return {
+    ...second,
+    id: "conn-signin-2",
+    name: "github-2",
+    auth: {
+      ...oauthAuthOf(second),
+      refreshTokenRef: ref("secret-signin-2", "refresh_token"),
+      accessTokenRef: ref("secret-signin-2", "access_token"),
+    },
+  };
+}
+
 function serviceWith(...left: LeftOver[]) {
   const parent = signIn();
   const { isParent: _isParent, ...row } = parent;
@@ -466,6 +501,43 @@ describe("GitHub sign-in — given to an agent", () => {
   };
   const derivedOf = (rows: Map<string, Connection>) =>
     oauthAuthOf(rows.get("conn-signin")).derived ?? [];
+
+  // TEST_SCENARIO: a set names two scopes and the second does not fit its Connection, so the set fails after the first scope's token was issued. The failure collects that token: the sign-in keeps no token that no grant names.
+  it("collects a token it issued when a later scope is refused", async () => {
+    const t = makeService([signIn(), secondSignIn()]);
+    t.stored.set("secret-signin-2", {
+      access_token: "ghu_user",
+      refresh_token: "ghr_2",
+    });
+    await expect(
+      t.svc.setAgentConnections("agent-a", ["conn-signin", "conn-signin-2"], {
+        scopes: new Map<string, GrantScope>([
+          ["conn-signin", SCOPE],
+          ["conn-signin-2", { kind: "platform", reach: "own" }],
+        ]),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(derivedOf(t.rows)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the set's write fails, so none of its rows landed. The rollback must write nothing back: the grant keeps the scope it had and no scope write runs.
+  it("compensates nothing when the set's write fails", async () => {
+    let fails = false;
+    const { svc, repo, own } = makeService([signIn()], {
+      grantSetFails: () => fails,
+    });
+    await svc.setAgentConnections("agent-a", ["conn-signin"]);
+    const before = own.get("conn-signin|agent-a")?.scope;
+    const written = vi.spyOn(repo, "setGrantScope");
+    fails = true;
+    await expect(
+      svc.setAgentConnections("agent-a", ["conn-signin"], {
+        scopes: new Map([["conn-signin", SCOPE]]),
+      }),
+    ).rejects.toThrow(/grant failed/);
+    expect(written).not.toHaveBeenCalled();
+    expect(own.get("conn-signin|agent-a")?.scope).toEqual(before);
+  });
 
   // TEST_SCENARIO: a grant of a sign-in with no scope reaches all the sign-in does. The grant names a token of its own, in a derived Secret with the sign-in's injection; the sign-in's own Secret, which holds the refresh token, is never named.
   it("gives an agent a token for all the sign-in reaches when it names no scope", async () => {

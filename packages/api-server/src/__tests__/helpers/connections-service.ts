@@ -144,7 +144,11 @@ export function serviceHarness(opts: {
   damKey?: DamKeyPort;
   mcpToolLister?: McpToolLister;
   insert?: (row: Connection) => Promise<void>;
-  fanOutApply?: (agentId: string) => Promise<void>;
+  grantSetFails?: (connectionId: string) => boolean;
+  fanOutApply?: (
+    agentId: string,
+    ownedSourceIds: ReadonlySet<string>,
+  ) => Promise<void>;
   fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
   fanOutPublish?: (agentId: string) => Promise<void>;
   adoptDamKey?: (input: {
@@ -161,6 +165,17 @@ export function serviceHarness(opts: {
   const fannedOut: string[] = [];
   const grantKey = (connectionId: string, agentId: string) =>
     `${connectionId}|${agentId}`;
+  const grantOne = (
+    connectionId: string,
+    agentId: string,
+    toolAccess: GrantToolAccess | null,
+    own?: { scope: GrantScope | null; derivedKey: string },
+  ) => {
+    if (grants.has(grantKey(connectionId, agentId))) return;
+    grants.add(grantKey(connectionId, agentId));
+    grantAccess.set(grantKey(connectionId, agentId), toolAccess);
+    if (own) grantScopes.set(grantKey(connectionId, agentId), own);
+  };
   const agentsOf = (connectionId: string) =>
     [...grants]
       .map((g) => g.split("|"))
@@ -214,10 +229,20 @@ export function serviceHarness(opts: {
         for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
       },
       grant: async (c, a, toolAccess, own) => {
-        if (grants.has(grantKey(c, a))) return;
-        grants.add(grantKey(c, a));
-        grantAccess.set(grantKey(c, a), toolAccess);
-        if (own) grantScopes.set(grantKey(c, a), own);
+        if (opts.grantSetFails?.(c)) throw new Error("grant failed");
+        grantOne(c, a, toolAccess, own);
+      },
+      grantSet: async (agentId, { grants: wanted, rescopes }) => {
+        if (wanted.some((row) => opts.grantSetFails?.(row.connectionId)))
+          throw new Error("grant failed");
+        for (const row of wanted)
+          grantOne(row.connectionId, agentId, row.toolAccess, row.own);
+        for (const rescope of rescopes)
+          if (grants.has(grantKey(rescope.connectionId, agentId)))
+            grantScopes.set(grantKey(rescope.connectionId, agentId), {
+              scope: rescope.scope,
+              derivedKey: rescope.derivedKey,
+            });
       },
       revoke: async (c, a) => {
         grants.delete(grantKey(c, a));
@@ -283,7 +308,8 @@ export function serviceHarness(opts: {
             await opts.fanOutProject(agentId, connectionIds);
         },
         syncEgressHosts: async (input) => {
-          if (opts.fanOutApply) await opts.fanOutApply(input.agentId);
+          if (opts.fanOutApply)
+            await opts.fanOutApply(input.agentId, input.ownedSourceIds);
         },
       }),
       runtimeMutator: unused<RuntimeMutator>({

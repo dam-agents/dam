@@ -93,6 +93,7 @@ function makeRepoFake() {
       rows.delete(id);
     },
     grant: async () => {},
+    grantSet: async () => {},
     revoke: async () => {},
     setPreferred: async () => {},
     listAgentGrants: async () => [],
