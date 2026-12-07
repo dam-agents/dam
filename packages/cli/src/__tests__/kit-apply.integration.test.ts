@@ -21,6 +21,7 @@ import { runDam } from "./run-dam.js";
 import { ownedAgents } from "./owned-agents.js";
 
 const KIT_COMMIT = "a".repeat(40);
+const KIT_DIGEST = "d".repeat(64);
 
 const RESEARCH: StarterKitView = {
   schemaVersion: "v1",
@@ -48,6 +49,7 @@ const RESEARCH: StarterKitView = {
   version: KIT_COMMIT,
   source: "https://github.com/acme/kits",
   skillsInKit: [],
+  reviewedDigest: KIT_DIGEST,
 };
 
 const { onboarding: _none, ...BRIEFED } = RESEARCH;
@@ -195,6 +197,7 @@ describe("dam kit apply (integration)", () => {
         slackChannelIds: [],
         skipSchedules: [],
         scheduleOverrides: [],
+        reviewedDigest: KIT_DIGEST,
       },
     ]);
     expect(r.stdout).toContain(

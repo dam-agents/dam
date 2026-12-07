@@ -299,6 +299,8 @@ An abandoned update stays pending; the button then reopens its session or starts
 
 - **Kits are catalog or link inputs, never workspace ones.** A kit reaches the platform from a catalog or from a link the user pastes; the platform never reads configuration back out of an Agent's own repository or workspace, so an agent committing to either can widen nothing the platform enforces — connections, egress, channels and the Template stay owner-managed platform state.
 - **Requirements are checked before any change.** A missing required connection is refused with nothing to clean up.
+- **A kit is applied as the resolution its page showed, its seed's commit included.**
+  An apply that names that resolution is refused when the version or the seed commit moved since.
 - **Kits are defined in git; the platform stores only their resolution.** The catalog locators are the only configuration, the resolved rows are a cache the refresh job rebuilds from the catalogs, a Linked Kit is resolved on each read and never stored, and the Kit Version is provenance, not a source the platform re-reads; the Seed Stamp is read only to detect updates.
 
 ## Where the code lives

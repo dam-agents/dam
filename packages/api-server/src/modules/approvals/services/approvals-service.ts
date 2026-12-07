@@ -14,6 +14,7 @@ import {
   pickOptionId,
 } from "../infrastructure/wrapper-response-frames.js";
 import { securityLog } from "../../../core/security-log.js";
+import { auditPath } from "../domain/audit-path.js";
 import { emit, EventType } from "../../../events.js";
 
 function emitResolved(row: PendingApprovalRow, verdict: ApprovalVerdict): void {
@@ -208,6 +209,17 @@ function verdictConflict(
   });
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the rule an audit line records when the owner answers a held network request for good. It names the rule the owner chose, which is the whole path because the rule matches it, but not the query values behind it: a signed link carries its signature there, and the log is read outside the owner's workspace.
+function auditedRulePath(path: string): Record<string, unknown> {
+  const audited = auditPath(path);
+  return {
+    pathPattern: audited.path,
+    ...(audited.queryParameters
+      ? { queryParameters: audited.queryParameters }
+      : {}),
+  };
+}
+
 function auditRuleFields(
   outcome: Exclude<EgressRuleWriteOutcome, { kind: "verdict-clash" }>,
 ): Record<string, unknown> {
@@ -304,7 +316,7 @@ export function createApprovalsService(
           deps,
           row,
           { host, port, method, pathPattern: path, verdict: "allow" },
-          { host, method, pathPattern: path },
+          { host, method, ...auditedRulePath(path) },
         );
       }
       return resolveAndDeliverAcpNative(deps, row, "allow");
@@ -359,7 +371,7 @@ export function createApprovalsService(
         deps,
         row,
         { host, port, method, pathPattern: path, verdict: "allow" },
-        { host, method, pathPattern: path, childEgressGranted: true },
+        { host, method, ...auditedRulePath(path), childEgressGranted: true },
       );
       await deps.childEgressSwitch.turnOnForRootOf(forAgentId, deps.actor);
       return outcome;
@@ -382,7 +394,7 @@ export function createApprovalsService(
           deps,
           row,
           { host, port, method, pathPattern: path, verdict: "deny" },
-          { host, method, pathPattern: path },
+          { host, method, ...auditedRulePath(path) },
         );
       }
       return resolveAndDeliverAcpNative(deps, row, "deny");

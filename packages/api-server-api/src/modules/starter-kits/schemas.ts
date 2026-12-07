@@ -9,7 +9,8 @@ import {
 } from "../connections/providers.js";
 import {
   egressPresetSchema,
-  egressRuleCreateInputSchema,
+  egressRuleFieldsSchema,
+  refuseNarrowedWildcardHost,
   ruleVerdictSchema,
 } from "../egress-rules/schemas.js";
 import { precheckSchema, quietWindowSchema } from "../schedules/schemas.js";
@@ -88,9 +89,9 @@ export const starterKitImageSchema = z.object({
   providers: providerListSchema.optional(),
 });
 
-export const starterKitEgressRuleSchema = egressRuleCreateInputSchema
-  .omit({ agentId: true })
-  .extend({ verdict: ruleVerdictSchema.default("allow") });
+export const starterKitEgressRuleSchema = egressRuleFieldsSchema
+  .extend({ verdict: ruleVerdictSchema.default("allow") })
+  .superRefine(refuseNarrowedWildcardHost);
 
 export const starterKitKnowledgeBaseSchema = z.object({
   shareRoots: z.array(z.string().min(1)).min(1).max(20),
@@ -249,6 +250,11 @@ const kitApplyFields = {
   catalog: starterKitCatalogNameSchema,
   kitId: starterKitIdSchema,
   link: starterKitLinkSchema.optional(),
+  // UNIT_BOUNDARY_DESCRIPTION: the `reviewedDigest` of the view the person looked at, so an apply that would set up a different resolution is refused; a client that sends none is applied as the resolution the server reads now.
+  reviewedDigest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   connectionIds: z.array(z.string().min(1)).default([]),
   slackChannelIds: z.array(z.string().min(1)).optional(),
   skipSchedules: z.array(z.string().min(1)).default([]),

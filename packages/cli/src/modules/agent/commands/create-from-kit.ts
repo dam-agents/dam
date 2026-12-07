@@ -84,6 +84,7 @@ export async function runCreateFromKit(
     catalog: kit.catalog,
     kitId: kit.id,
     ...(kit.link && { link: { url: kit.link.url, commit: kit.version } }),
+    ...(kit.reviewedDigest && { reviewedDigest: kit.reviewedDigest }),
     name,
     ...(avatar && { avatar }),
     ...(opts.template !== undefined && { templateId: opts.template }),

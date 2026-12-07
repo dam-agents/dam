@@ -20,6 +20,7 @@ export function useStarterKit(catalog: string | null, id: string | null) {
       id: id ?? "",
     }),
     enabled: !linked && catalog !== null && id !== null,
+    refetchOnMount: "always",
     retry: (failures, error) =>
       error.data?.code !== "NOT_FOUND" && failures < 3,
   });
@@ -27,6 +28,7 @@ export function useStarterKit(catalog: string | null, id: string | null) {
     ...trpc.starterKits.inspect.queryOptions({ url: kitLinkUrl(id ?? "") }),
     enabled: linked && id !== null,
     staleTime: Infinity,
+    refetchOnMount: "always",
     retry: (failures, error) =>
       error.data?.code === "BAD_GATEWAY" && failures < 2,
   });

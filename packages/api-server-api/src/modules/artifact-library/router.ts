@@ -5,6 +5,7 @@ import {
   manageAgentsProcedure,
   operateAgentsProcedure,
   readAgentProcedure,
+  requireWildcardBinding,
 } from "../../auth-procedures.js";
 import { editorEmailOf } from "../agents/editor-email.js";
 import {
@@ -96,9 +97,9 @@ export const artifactLibraryRouter = t.router({
       ctx.artifactLibrary.createUploadUrl(input.fileName),
     ),
 
-  listFolders: readAgentProcedure.query(({ ctx }) =>
-    ctx.artifactLibrary.listFolders(),
-  ),
+  listFolders: readAgentProcedure
+    .use(requireWildcardBinding)
+    .query(({ ctx }) => ctx.artifactLibrary.listFolders()),
 
   createFolder: manageAgentsProcedure
     .input(folderCreateInputSchema)
@@ -115,6 +116,7 @@ export const artifactLibraryRouter = t.router({
     .mutation(({ ctx, input }) => ctx.artifactLibrary.deleteFolder(input.id)),
 
   folderShareUrl: readAgentProcedure
+    .use(requireWildcardBinding)
     .input(folderIdInputSchema)
     .query(({ ctx, input }) => ctx.artifactLibrary.folderShareUrl(input.id)),
 

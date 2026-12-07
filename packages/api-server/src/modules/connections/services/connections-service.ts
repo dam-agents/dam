@@ -1705,6 +1705,7 @@ export function createConnectionsService(deps: {
     let applied: string[] = [];
     await deps.connectionLock(`agent:connections:${agentId}`, async () => {
       const current = await deps.repo.listAgentGrants(agentId);
+      const ownerRows = await deps.repo.listByOwner(deps.ownerId);
       const deduped = Array.from(
         new Set(desiredFrom(current.map((c) => c.connectionId))),
       );
@@ -1746,6 +1747,30 @@ export function createConnectionsService(deps: {
       for (const id of toGrant)
         await deps.repo.grant(id, agentId, starting.get(id) ?? null);
       grantedNew = toGrant;
+      const fanOutInput = {
+        agentId,
+        ownerId: deps.ownerId,
+        grantedConnections,
+        allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
+      };
+      try {
+        await deps.fanOut.project(fanOutInput);
+      } catch (err) {
+        const restored = await deps.fanOut
+          .project({
+            ...fanOutInput,
+            grantedConnections: current.flatMap((grant) => {
+              const conn = ownerRows.find((c) => c.id === grant.connectionId);
+              return conn ? [conn] : [];
+            }),
+          })
+          .then(() => true)
+          .catch(() => false);
+        if (restored)
+          for (const id of toGrant) await deps.repo.revoke(id, agentId);
+        throw err;
+      }
+
       for (const id of toRevoke) await deps.repo.revoke(id, agentId);
 
       if (toGrant.length > 0 || toRevoke.length > 0) {
@@ -1759,12 +1784,7 @@ export function createConnectionsService(deps: {
         });
       }
 
-      await deps.fanOut.apply({
-        agentId,
-        ownerId: deps.ownerId,
-        grantedConnections,
-        allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
-      });
+      await deps.fanOut.publish(agentId);
     });
     for (const id of grantedNew) {
       const access = starting.get(id);

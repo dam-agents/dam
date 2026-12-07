@@ -1,7 +1,8 @@
-// TEST_OVERVIEW: the tool access of a grant at the ext_authz gate. Each Agent's grant of an MCP Connection gives each tool one rule: allow sends the call, ask holds it as a tool-call approval, and block refuses it. The rule of a tool is its override, else the rule of the read tools for a read tool, else the rule of every other tool, which a tool the read list does not name takes too. A grant that stores no access follows its Connection's tool mode: read only allows the read tools and blocks the rest, needs approval allows the read tools and asks for the rest, and allow all limits nothing. A blocked call is answered with a JSON-RPC error the agent can read that names the Connection and says the tool is blocked for this agent, and it is never sent on, even when an egress rule allows the host. A call that asks waits as a tool-call approval that names the tool and its arguments: approve once sends it, and deny once, the end of the hold window or a channel turn nobody attends answers it with a JSON-RPC error. The same call sent again within the approval's hold window joins it, and a batch with such a call is refused, since one approval answers one call; a batch of allowed calls only passes. A new approval also names the call's target, which the Connection's Template looks up; a lookup that fails or takes more than two seconds files the approval without a name. A held call whose client goes away stops waiting and leaves the approval pending. Each approve once makes exactly one call: the held call it releases, or else the next identical call sent before the hold window ends. The access is read once on every request, and each Agent gets the rules of its own grant. A request that names no Connection, or one the Agent does not hold, gets for each tool the strictest rule among the Agent's grants on the host: block, then ask, then allow. A body the gateway did not send, or that is not one strict JSON document, is refused rather than passed, and so is a TLS request with a body that comes without its server name while the Agent holds a grant that limits tool calls.
+// TEST_OVERVIEW: the tool access of a grant at the ext_authz gate. Each Agent's grant of an MCP Connection gives each tool one rule: allow sends the call, ask holds it as a tool-call approval, and block refuses it. The rule of a tool is its override, else the rule of the read tools for a read tool, else the rule of every other tool, which a tool the read list does not name takes too. A grant that stores no access follows its Connection's tool mode: read only allows the read tools and blocks the rest, needs approval allows the read tools and asks for the rest, and allow all limits nothing. A blocked call is answered with a JSON-RPC error the agent can read that names the Connection and says the tool is blocked for this agent, and it is never sent on, even when an egress rule allows the host. A call that asks waits as a tool-call approval that names the tool and its arguments: approve once sends it, and deny once, the end of the hold window or a channel turn nobody attends answers it with a JSON-RPC error. The same call sent again within the approval's hold window joins it, and a batch with such a call is refused, since one approval answers one call; a batch of allowed calls only passes. A new approval also names the call's target, which the Connection's Template looks up; a lookup that fails or takes more than two seconds files the approval without a name. A held call whose client goes away stops waiting and leaves the approval pending. Each approve once makes exactly one call: the held call it releases, or else the next identical call sent before the hold window ends. The access is read once on every request, and each Agent gets the rules of its own grant. A request that names no Connection gets for each tool the strictest rule among the Agent's grants on the host: block, then ask, then allow. A request that names a Connection the Agent holds no grant of is refused, so a gateway that still carries a revoked Connection's credential does not spend it,  A body the gateway did not send, or that is not one strict JSON document, is refused rather than passed, and so is a TLS request with a body that comes without its server name while the Agent holds a grant that limits tool calls.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Connection, GrantToolAccess, ToolMode } from "api-server-api";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
+import type { MatchedEgressRule } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createToolAccessGate } from "../../modules/approvals/services/tool-access-gate.js";
 import type { ModelCallBody } from "../../modules/approvals/services/web-search-gate.js";
 import {
@@ -112,9 +113,14 @@ function world(
     channelTurn?: boolean;
     labels?: ToolCallLabels;
     otherAgents?: Record<string, GrantedConnection[]>;
+    identityOf?: (agentId: string) => string;
+    environment?: string;
+    rule?: { verdict: "allow" | "deny"; rule: MatchedEgressRule } | null;
+    onRuleMatch?: () => void;
   } = {},
 ) {
   const reads: string[] = [];
+  const ruleReads: string[] = [];
   const repo = makeFakeApprovalsRepo();
   const bus = makeFakeApprovalsBus();
   const gate = createExtAuthzGate({
@@ -126,13 +132,23 @@ function world(
       hasInteractiveSession: async () => false,
     }),
     identityResolver: {
-      resolve: async (agentId) => ({ ownerSub: "user-1", agentId }),
+      resolve: async (agentId) => ({
+        ownerSub: "user-1",
+        agentId: opts.identityOf?.(agentId) ?? agentId,
+        ...(opts.environment ? { environment: opts.environment } : {}),
+      }),
     },
     ruleMatcher: {
-      match: async () => ({
-        verdict: "allow" as const,
-        rule: { host: "*", method: "*", pathPattern: "*" },
-      }),
+      match: async (_agentId: string, host: string) => {
+        ruleReads.push(host);
+        opts.onRuleMatch?.();
+        return opts.rule === undefined
+          ? {
+              verdict: "allow" as const,
+              rule: { host: "*", method: "*", pathPattern: "*" },
+            }
+          : opts.rule;
+      },
     },
     providerScopes: { covers: async () => false },
     holdSeconds: 30,
@@ -144,13 +160,16 @@ function world(
       connections: {
         forAgent: async (agentId) => {
           reads.push(agentId);
-          const held =
-            agentId === "agent-1"
+          const held = [
+            ...(agentId === "agent-1"
               ? granted
-              : (opts.otherAgents?.[agentId] ?? []);
+              : (opts.otherAgents?.[agentId] ?? [])),
+          ];
           return {
             limiting: (request) => toolAccessFor(held, templateOf, request),
             held: () => heldToolAccess(held, templateOf),
+            granted: (connectionId) =>
+              held.some((grant) => grant.connection.id === connectionId),
           };
         },
       },
@@ -182,7 +201,7 @@ function world(
       tlsHost: opts.tlsHost === undefined ? (opts.host ?? HOST) : opts.tlsHost,
       signal: opts.signal,
     });
-  return { send, reads, granted, repo, bus };
+  return { send, reads, ruleReads, granted, repo, bus };
 }
 
 function refusalOf(
@@ -253,17 +272,43 @@ describe("a grant that follows a read-only Connection at the gate", () => {
     refusalOf(await call());
   });
 
-  // TEST_SCENARIO: the gateway adds a credential to a request that names no Connection when nothing contests the host. Such a request could carry the read-only Connection's credential, so it gets the strictest mode, and so does a request that names a Connection the Agent does not hold.
-  it("limits a request that names no Connection, or an unknown one", async () => {
+  // TEST_SCENARIO: the gateway adds a credential to a request that names no Connection when nothing contests the host. Such a request could carry the read-only Connection's credential, so it gets the strictest mode among the Agent's grants there.
+  it("limits a request that names no Connection", async () => {
     const { send } = world([
       grantOf("conn-full", { mode: "allow-all" }),
       grantOf("conn-read"),
     ]);
     const write = bodyOf(toolCall("notes_write"));
     refusalOf(await send(write, { connectionId: null }));
-    refusalOf(await send(write, { connectionId: "conn-unknown" }));
     expect(await send(write, { connectionId: "conn-full" })).toBe("allow");
     refusalOf(await send(write, { connectionId: "conn-read" }));
+  });
+
+  // TEST_SCENARIO: an owner revokes a grant while the gateway still addresses the Connection's requests to the check, because it has not reloaded without it. Nothing holds the tool call, so the request is refused rather than sent with the Connection's credential, and an egress rule that allows the host does not change that.
+  it("refuses a request that names a Connection the Agent does not hold", async () => {
+    const { send } = world([grantOf("conn-a", { mode: "allow-all" })]);
+    const response = refusalOf(
+      await send(bodyOf(toolCall("notes_write")), {
+        connectionId: "conn-gone",
+      }),
+    );
+    expect(response.status).toBe(503);
+    expect(response.headers["retry-after"]).toBe("5");
+    expect(response.body).toContain("does not hold a grant of");
+  });
+
+  // TEST_SCENARIO: a request judged as another Agent, such as one from an Environment, names a Connection only that Agent holds. The gateway mounts a Connection's credential from the grant of the Agent that sends the request, so the request cannot carry one, and it is refused rather than judged under rules of a grant it does not hold.
+  it("refuses a Connection the Agent holds no grant of, whoever the request is judged as", async () => {
+    const { send } = world([grantOf("conn-a")], {
+      identityOf: () => "agent-1",
+      environment: "env-1",
+    });
+    refusalOf(
+      await send(bodyOf(toolCall("notes_read")), {
+        agentId: "agent-inside",
+        connectionId: "conn-a",
+      }),
+    );
   });
 
   // TEST_SCENARIO: one POST carries several JSON-RPC messages and one of them calls a write tool. No part of the body is sent, so every request of the batch that has an id gets the error, as an array.
@@ -526,7 +571,7 @@ describe("a Connection that needs approval at the gate", () => {
     return payload;
   };
 
-  // TEST_SCENARIO: the agent calls a write tool on a Connection that needs approval. One tool-call approval is filed with the Connection, the tool and the arguments, the in-session prompt goes to attached clients, and approve once sends the call on, even past the egress rules.
+  // TEST_SCENARIO: the agent calls a write tool on a Connection that needs approval. One tool-call approval is filed with the Connection, the tool and the arguments, the in-session prompt goes to attached clients, and approve once sends the call on through the gate's own checks, where the egress rule allows the host.
   it("holds a write call and sends it on when approved", async () => {
     const w = asking();
     const inflight = w.send(
@@ -553,6 +598,54 @@ describe("a Connection that needs approval at the gate", () => {
     w.repo.resolve(row.id, "allow_once");
     w.bus.fire(`approval:${row.id}`, "");
     expect(await inflight).toBe("allow");
+  });
+
+  // TEST_SCENARIO: an egress rule denies the MCP host while the tool's rule asks. The owner answers the tool, not the network rule, so the call is still refused by that rule: ask and approve reaches no further than an allowed tool on the same grant, and no second approval is filed.
+  it("keeps an egress deny after the owner approves the call", async () => {
+    const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
+      rule: {
+        verdict: "deny",
+        rule: { host: HOST, method: "POST", pathPattern: "/mcp" },
+      },
+    });
+    const inflight = w.send(
+      bodyOf(toolCall("notes_write", 3, { query: "q" })),
+      named,
+    );
+    await flushMicrotasks();
+    expect(w.repo.rows).toHaveLength(1);
+
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    const decision = await inflight;
+    expect(decision).toMatchObject({ verdict: "refuse", basis: "rule" });
+    const body = typeof decision === "object" ? decision.response.body : "";
+    expect(body).toContain(
+      'Blocked by network rule "deny mcp.example.com, method POST, path /mcp"',
+    );
+    expect(w.repo.rows).toHaveLength(1);
+  });
+
+  // TEST_SCENARIO: no egress rule matches the MCP host while the tool's rule asks. The owner's approval answers the whole request, so the call goes out and no second approval is filed for the network.
+  it("files no second approval for an approved call no rule matches", async () => {
+    const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
+      rule: null,
+    });
+    const inflight = w.send(
+      bodyOf(toolCall("notes_write", 3, { query: "q" })),
+      named,
+    );
+    await flushMicrotasks();
+
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+
+    expect(await inflight).toBe("allow");
+    expect(w.repo.rows).toHaveLength(1);
+    expect(w.ruleReads).toEqual([HOST]);
   });
 
   // TEST_SCENARIO: reading needs no answer from anyone. On a Connection that needs approval, a call of a tool on the Template's read list passes at once with no approval, and a call of a write tool on the same Connection is held.
@@ -587,6 +680,53 @@ describe("a Connection that needs approval at the gate", () => {
       }),
     ).toBe("deny");
     expect(w.repo.inserts).toBe(0);
+  });
+
+  // TEST_SCENARIO: the owner revokes the grant while the call waits for an answer. The approval must not send it afterwards: no grant holds it any more, so the agent reads that instead of a silent send with the Connection's credential.
+  it("does not release a call whose Connection was revoked while it waited", async () => {
+    const w = asking();
+    const inflight = w.send(bodyOf(toolCall("notes_write", 4)), named);
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    w.granted.length = 0;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.status).toBe(503);
+    expect(response.body).toContain("does not hold a grant of");
+  });
+
+  // TEST_SCENARIO: the owner approves the call, and the grant is revoked while the egress rules are read. An allow rule on the host must not send the call: the check that the Connection is still held comes last, after the rule lookup.
+  it("does not send an approved call whose Connection was revoked during the rule lookup", async () => {
+    let revoke = () => {};
+    const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
+      onRuleMatch: () => revoke(),
+    });
+    revoke = () => {
+      w.granted.length = 0;
+    };
+    const inflight = w.send(bodyOf(toolCall("notes_write", 6)), named);
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.status).toBe(503);
+    expect(response.body).toContain("does not hold a grant of");
+  });
+
+  // TEST_SCENARIO: the same happens to a call the gateway sent without addressing it, so the hold itself names the Connection. A revoke while it waits must refuse it too.
+  it("does not release a call that named its Connection only by its host", async () => {
+    const w = asking();
+    const inflight = w.send(bodyOf(toolCall("notes_write", 5)));
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    w.granted.length = 0;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.status).toBe(503);
+    expect(response.body).toContain("does not hold a grant of");
   });
 
   // TEST_SCENARIO: the owner denies the call. The agent gets a JSON-RPC error for the call's id on a successful HTTP reply, marked as the platform's refusal, so it can say why and its session goes on.

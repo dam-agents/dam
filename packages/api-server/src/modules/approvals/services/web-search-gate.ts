@@ -98,7 +98,7 @@ function sha256(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the step of the ext_authz gate that holds web searches for an agent with web search control on. It reads the whole body of each model call and finds a Messages call that declares a native web search tool; the agent's web search rule answers it; otherwise the shared hold decision refuses it at once (a channel turn nobody attends, a released Slack turn, or a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a retry of the same search joins and an approve once given after its client left still lets through once; a held retry that joins an approval a refused search filed makes it wait again. A refused search is answered as a failed search, so the agent keeps working. Every other call passes on to the gate's other checks.
+// UNIT_BOUNDARY_DESCRIPTION: the step of the ext_authz gate that holds web searches for an agent with web search control on. It reads the whole body of each model call and finds a Messages call that declares a native web search tool; the agent's web search rule answers it; otherwise the shared hold decision refuses it at once (a channel turn nobody attends, a released Slack turn, or a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a retry of the same search joins and an approve once given after its client left still lets through once; one approve once lets one search run, so of two searches that waited on it only the one that spends the answer runs, and the other is refused as a failed search that says it did not get the answer; a held retry that joins an approval a refused search filed makes it wait again. A refused search is answered as a failed search, so the agent keeps working. Every other call passes on to the gate's other checks.
 export function createWebSearchGate(
   deps: CreateWebSearchGateDeps,
 ): WebSearchGate {
@@ -345,16 +345,24 @@ export function createWebSearchGate(
         });
       }
       const expired = settled.reason === "hold-expired";
-      log(settled.verdict === "deny" ? "warn" : "info", input, {
-        decision: expired ? "expired" : settled.verdict,
-        reason: settled.reason,
+      const singleUse = settled.verdict === "allow" && settled.singleUse;
+      const spent = singleUse
+        ? await deps.repo
+            .consumeAllowOnce({ id: pendingId })
+            .catch(() => undefined)
+        : undefined;
+      const lost = singleUse && spent == null;
+      log(settled.verdict === "deny" || lost ? "warn" : "info", input, {
+        decision: expired ? "expired" : lost ? "deny" : settled.verdict,
+        reason: !lost
+          ? settled.reason
+          : spent === undefined
+            ? "allow-once-unreadable"
+            : "allow-once-taken",
         correlationId: pendingId,
         detail: { basis: "hold", queryKnown, ...routeDetail },
       });
-      if (settled.verdict === "allow") {
-        await deps.repo.consumeAllowOnce({ id: pendingId }).catch(() => null);
-        return PASS;
-      }
+      if (settled.verdict === "allow") return lost ? refuse("used-up") : PASS;
       if (settled.reason === "hold-released") return refuse("released");
       return refuse(expired ? "expired" : "denied");
     },
