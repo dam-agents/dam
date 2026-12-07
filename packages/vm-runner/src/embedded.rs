@@ -403,7 +403,7 @@ impl Runtime for Smolvm {
             .and_then(|record| record.image.as_deref().and_then(packed_layers_dir_for_ref)))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. A cache entry is whole only with the launch record the cache publishes beside every entry it stages; the layout says which tree is an entry's, and never a file inside one, because an eviction renames the whole entry away. A record that cannot be read is an error, not a tree to fetch again: the disk is what fails, and fetching would not fix it.
+    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. A cache entry is whole only with the launch record the cache publishes beside every entry it stages; the layout says which tree is an entry's, and never a file inside one, because an eviction renames the whole entry away. An entry without that record is `Incomplete`, which a wake refuses rather than boots. A record that cannot be read or parsed is an error naming it: the disk is what fails, and that entry is neither whole nor one to replace.
     fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>> {
         let Some(tree) = self.image_path(id)? else {
             return Ok(None);
@@ -417,10 +417,12 @@ impl Runtime for Smolvm {
                 match crate::launch::read_launch(&entry) {
                     Ok(Some(_)) => Ok(Some(ImageTree::Whole(tree))),
                     Ok(None) => Ok(Some(ImageTree::Incomplete { tree, digest })),
-                    Err(e) if e.downcast_ref::<serde_json::Error>().is_some() => {
-                        Ok(Some(ImageTree::Incomplete { tree, digest }))
-                    }
-                    Err(e) => Err(e),
+                    Err(e) => Err(e).with_context(|| {
+                        format!(
+                            "reading the launch record beside {}",
+                            entry.join(crate::launch::LAUNCH_FILE).display()
+                        )
+                    }),
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(ImageTree::Gone)),
@@ -1498,7 +1500,7 @@ mod tests {
         assert!(left.contains("launch record"), "{left}");
     }
 
-    // TEST_SCENARIO: the launch record is what makes a cache entry whole, and the cache fetches that digest again rather than serving a tree without one. A record read that fails is not an entry without one: the disk is what fails, and fetching would not fix it, so it stops the wake instead. A tree that is not shaped like an entry owes no record at all, and is whole as it always was.
+    // TEST_SCENARIO: the launch record is what makes a cache entry whole, and an entry without one is refused rather than booted. A record that cannot be read or parsed is not an entry without one: it is an error naming the record, so the wake says why instead of reporting the entry incomplete. A tree that is not shaped like an entry owes no record at all, and is whole as it always was.
     #[test]
     fn an_entry_without_its_record_is_incomplete_and_one_it_cannot_read_stops_the_wake() {
         let home = Home::new("incomplete-entry");
@@ -1539,14 +1541,27 @@ mod tests {
                 smolvm.image_tree("m1").unwrap(),
                 Some(ImageTree::Incomplete { .. })
             ),
-            "an entry without its launch record must be fetched again"
+            "an entry without its launch record must be refused"
         );
 
+        fs::write(&launch_file, b"{not json").unwrap();
+        let unparsable = match smolvm.image_tree("m1").map_err(|e| format!("{e:#}")) {
+            Err(error) => error,
+            Ok(_) => panic!("a record that cannot be parsed did not fail"),
+        };
+        fs::remove_file(&launch_file).unwrap();
         fs::create_dir(&launch_file).unwrap();
-        assert!(
-            smolvm.image_tree("m1").is_err(),
-            "a record that cannot be read is a disk that failed, not a tree to fetch again"
-        );
+        let unreadable = match smolvm.image_tree("m1").map_err(|e| format!("{e:#}")) {
+            Err(error) => error,
+            Ok(_) => panic!("a record that cannot be read did not fail"),
+        };
+        fs::remove_dir(&launch_file).unwrap();
+        for error in [unparsable, unreadable] {
+            assert!(
+                error.contains("launch record"),
+                "a record that cannot be read is a disk that failed, named with the record: {error}"
+            );
+        }
     }
 
     // TEST_SCENARIO: only a tree under the cache root is the cache's entry, and no file or directory name says otherwise. A machine can boot a staged tree beside a build tool's own `origin.json`, under a directory named like an entry, outside the cache root: it is whole, and it is named by its path and inode as any staged tree is.

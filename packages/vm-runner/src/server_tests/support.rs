@@ -286,12 +286,6 @@ impl Runtime for Fake {
                         tree: image,
                         digest,
                     })),
-                    Err(e) if e.downcast_ref::<serde_json::Error>().is_some() => {
-                        Ok(Some(ImageTree::Incomplete {
-                            tree: image,
-                            digest,
-                        }))
-                    }
                     Err(e) => Err(e),
                 }
             }

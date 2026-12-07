@@ -788,6 +788,157 @@ async fn a_staged_tree_shaped_like_the_pin_is_not_the_pin() {
     );
 }
 
+// TEST_SCENARIO: an update from cached A to a staged image clears `image-digest` before it changes smolvm, so an update stopped between the two leaves no digest beside a machine still booting A's entry. The wake proves which tree it boots from the tree staged for its spec, not from the shape of a path: A's entry is the tree the record names but not the staged one, so its digest is recorded again, held, and passed to the start, never passed as none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_proves_the_digest_of_the_entry_it_reuses() {
+    let h = Harness::new("entry-proof");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    fs::remove_file(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        locked(&h.fake.started_digest).last().cloned().flatten(),
+        Some(digest.clone()),
+        "the start was given no digest for a tree that is this cache's entry"
+    );
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        digest,
+        "the digest of the entry the machine boots was not recorded again"
+    );
+}
+
+// TEST_SCENARIO: a staged tree's `rootfs` may link to a tree shaped like a cache entry, and an update that recorded another image's digest before it stopped leaves that digest beside the staged machine. The staged link is what proves which tree the machine boots, so the stale digest is cleared and the start is given none: the staged tree is never refused for a launch record the cache never published beside its target.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_clears_a_stale_digest_beside_a_staged_tree() {
+    let h = Harness::new("staged-stale-digest");
+    let reference = "quay.io/x/default:1";
+    let target = h
+        .dir
+        .join("build")
+        .join(format!("sha256_{}", "4".repeat(64)))
+        .join(ROOTFS_DIR);
+    let staged = staged_path(&h.dir.join("images"), reference);
+    fs::create_dir_all(&target).unwrap();
+    fs::create_dir_all(&staged).unwrap();
+    fs::write(
+        staged.join(LAUNCH_FILE),
+        r#"{"entrypoint":["/staged"],"cmd":[],"env":[],"workingDir":"/"}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&target, staged.join(ROOTFS_DIR)).unwrap();
+
+    let mut asked = spec(true);
+    asked.image = reference.to_string();
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    locked(&h.fake.images).insert("m1".to_string(), target.to_string_lossy().into_owned());
+    let stale = format!("sha256:{}", "3".repeat(64));
+    fs::write(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE), &stale).unwrap();
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    h.server.put("m1", asked).unwrap();
+    let woken = h.settle("m1").await;
+    assert_eq!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert_eq!(
+        locked(&h.fake.started_digest).last().cloned().flatten(),
+        None,
+        "the start was given a digest for a staged tree"
+    );
+    assert!(
+        !h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE).exists(),
+        "a stale digest beside a staged tree was kept"
+    );
+}
+
+// TEST_SCENARIO: a pin is reused only from the digest the machine recorded for it, so a stale digest of another image cannot make an old, entry-shaped target stand for the pin: the record still boots that target and the state keeps another image's digest, and the pin is resolved again to its staged tree, which has since been staged afresh.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_wake_ignores_a_stale_digest_beside_the_pin() {
+    let h = Harness::new("pin-stale-digest");
+    let digest = format!("sha256:{}", "2".repeat(64));
+    let pin = format!("quay.io/x/default@{digest}");
+    let old = h
+        .dir
+        .join("images")
+        .join(digest.replace(':', "_"))
+        .join(ROOTFS_DIR);
+    let staged = staged_path(&h.dir.join("images"), &pin);
+    let healthy = h
+        .dir
+        .join("images")
+        .join(format!("sha256_{}", "1".repeat(64)))
+        .join(ROOTFS_DIR);
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(&healthy).unwrap();
+    fs::create_dir_all(&staged).unwrap();
+    fs::write(
+        staged.join(LAUNCH_FILE),
+        r#"{"entrypoint":["/staged"],"cmd":[],"env":[],"workingDir":"/"}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&healthy, staged.join(ROOTFS_DIR)).unwrap();
+
+    let mut asked = spec(true);
+    asked.image = pin;
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    locked(&h.fake.images).insert("m1".to_string(), old.to_string_lossy().into_owned());
+    fs::write(
+        h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE),
+        format!("sha256:{}", "0".repeat(64)),
+    )
+    .unwrap();
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    h.server.put("m1", asked).unwrap();
+    let woken = h.settle("m1").await;
+    assert_eq!(
+        woken.state, STATE_RUNNING,
+        "a stale digest made the pin's old target stand for it: {woken:?}"
+    );
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(staged.join(ROOTFS_DIR)),
+        "the pin was not resolved to its staged tree"
+    );
+}
+
+// TEST_SCENARIO: an image update never reads the digest of the image it leaves, so a digest record that cannot be parsed holds no update back: the new image is resolved and booted, and its digest is what the machine records.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_update_reads_no_digest_of_the_image_it_leaves() {
+    let h = Harness::new("update-past-digest");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::write(
+        h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE),
+        b"not a digest",
+    )
+    .unwrap();
+
+    let mut next = spec(true);
+    next.image = "quay.io/x/vm:2".into();
+    h.server.put("m1", next).unwrap();
+    let woken = h.settle("m1").await;
+    assert_eq!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert_eq!(
+        read_spec(&h.dir.join("machines"), "m1").unwrap().image,
+        "quay.io/x/vm:2"
+    );
+}
+
 // TEST_SCENARIO: a new revision restarts the running machine in place — stop, update, start — keeping its disk. A spec that has not changed does nothing at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_shape_restarts_the_machine_in_place() {
