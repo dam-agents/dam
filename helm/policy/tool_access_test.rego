@@ -816,3 +816,65 @@ test_stale_data_stays_refused_with_company_rules if {
 	d.verdict == "deny"
 	d.rules == []
 }
+
+# An owner may make a rule a company rule covers stricter, in any direction
+# among the stricter modes, and no owner mode loosens the company rule: the
+# strictest verdict wins across sources. For each owner mode of the covered
+# operation (close), and of every tool of an Agent a company rule covers, a
+# developer is always refused by the company rule, and a tester gets the
+# owner's own verdict, an ask once's remembered answer included.
+owner_mode_cases := [
+	{"mode": "allow", "answer": null, "tester": "allow"},
+	{"mode": "ask_always", "answer": null, "tester": "ask"},
+	{"mode": "ask_once", "answer": null, "tester": "ask"},
+	{"mode": "ask_once", "answer": "allow", "tester": "allow"},
+	{"mode": "ask_once", "answer": "deny", "tester": "deny"},
+	{"mode": "block", "answer": null, "tester": "deny"},
+]
+
+owner_row(id, tool, operation, c) := r if {
+	c.answer == null
+	r := object.union(id_row(id, null, tool, c.mode), {"operation": operation})
+} else := answered_op_row(id, tool, operation, c.mode, c.answer)
+
+owner_rules_of_close(c) := array.concat(grant_rows("allow", "allow"), [owner_row("r-close", "w_tool", "close", c)])
+
+owner_group_row(id, group, c) := r if {
+	c.answer == null
+	r := id_row(id, group, null, c.mode)
+} else := answered_row(id, group, null, c.mode, c.answer)
+
+owner_rules_of_agent(c) := [id_row("r-read", "read", null, "allow"), owner_group_row("r-other", "other", c)]
+
+owner_mode_failures contains [scope, c, person.username, got] if {
+	some scope in ["operation", "agent"]
+	some c in owner_mode_cases
+	some person in [alice, bob]
+	d := {
+		"operation": with_company(one_connection(null, [], owner_rules_of_close(c)), [close_rule]),
+		"agent": with_company(one_connection(null, [], owner_rules_of_agent(c)), [agent_rule]),
+	}[scope]
+	i := {
+		"operation": as_people(ops_call("w_tool", ["close"]), [person]),
+		"agent": as_people(call("w_tool"), [person]),
+	}[scope]
+	want := {"alice": "deny", "bob": c.tester}[person.username]
+	got := verdict_of(d, i)
+	got != want
+}
+
+test_no_owner_mode_loosens_a_company_rule if {
+	print(owner_mode_failures)
+	count(owner_mode_failures) == 0
+}
+
+# The developer's refusal under every owner mode but Block is the company
+# rule's; under Block it is the owner's own, which keeps its reason.
+test_the_company_rule_refuses_the_developer_under_every_looser_owner_mode if {
+	looser := [c | some c in owner_mode_cases; c.tester != "deny"]
+	count(looser) == 4
+	every c in looser {
+		d := decided(with_company(one_connection(null, [], owner_rules_of_close(c)), [close_rule]), as_people(ops_call("w_tool", ["close"]), [alice]))
+		d.rules[0].source == "company"
+	}
+}
