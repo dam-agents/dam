@@ -3,6 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use anyhow::Context;
+
 // UNIT_BOUNDARY_DESCRIPTION: the image cache directory as eviction and a boot read it: how an entry is named, what counts as one, and how the cache is trimmed to its budget. Exactly one process writes a cache directory — the node's image cache service, or the one runner that owns a claim — so nothing here coordinates with another writer. Runners on a node directory only read it, through a read-only mount.
 
 // UNIT_BOUNDARY_DESCRIPTION: an unpack in progress, named apart from a finished entry and dot-prefixed so the entry pattern cannot match it — a half-written tree must never be counted as one a machine can boot.
@@ -179,12 +181,31 @@ pub fn entry_digest(path: &Path) -> Option<String> {
     is_digest_entry(name).then(|| name.replacen('_', ":", 1))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the directory of the cache entry a tree belongs to, when the tree is this cache's: an entry is a digest-named directory directly under the cache root, and its tree is the `rootfs` inside it. The layout is what says so, never a file the entry holds: an eviction renames the whole entry away, and a tree under another root, or under a directory named like an entry elsewhere, is not this cache's. The root is compared as it resolves, since a record names the path a start resolves and the root may be configured through a symlink.
-pub fn entry_of<'a>(rootfs: &'a Path, cache_root: &Path) -> Option<&'a Path> {
-    let entry = rootfs.parent()?;
-    let root = entry.parent()?;
-    let same = root == cache_root || root.canonicalize().ok()? == cache_root.canonicalize().ok()?;
-    (same && entry_digest(entry).is_some()).then_some(entry)
+// UNIT_BOUNDARY_DESCRIPTION: the cache entry a tree belongs to, when the tree is this cache's: the directory and the digest that names it. An entry is a digest-named directory directly under the cache root, and its tree is the `rootfs` inside it, named exactly so. The layout is what says this, never a file the entry holds: an eviction renames the whole entry away, and a tree under another root, or under a directory named like an entry elsewhere, is not this cache's. The root is compared as it resolves, since a record names the path a start resolves and the root may be configured through a symlink; a root or a tree whose path cannot be resolved is an error, never a tree of another cache's.
+pub fn entry_of(rootfs: &Path, cache_root: &Path) -> anyhow::Result<Option<(PathBuf, String)>> {
+    if rootfs
+        .file_name()
+        .is_none_or(|name| name != crate::imagecache::ROOTFS_DIR)
+    {
+        return Ok(None);
+    }
+    let Some(entry) = rootfs.parent() else {
+        return Ok(None);
+    };
+    let Some(root) = entry.parent() else {
+        return Ok(None);
+    };
+    let Some(digest) = entry_digest(entry) else {
+        return Ok(None);
+    };
+    let same = root == cache_root
+        || root
+            .canonicalize()
+            .with_context(|| format!("resolving {}", root.display()))?
+            == cache_root.canonicalize().with_context(|| {
+                format!("resolving the image cache root {}", cache_root.display())
+            })?;
+    Ok(same.then(|| (entry.to_path_buf(), digest)))
 }
 
 #[cfg(test)]
@@ -304,6 +325,37 @@ mod tests {
 
     fn entry_name(hex: char) -> String {
         format!("sha256_{}", hex.to_string().repeat(64))
+    }
+
+    // TEST_SCENARIO: an entry is the cache's by its layout: a digest-named directory directly under the cache root, and the tree inside it named `rootfs`. A recorded `local-dir:` of another name in such a directory — a stager's `unpacked` — is not an entry's tree, and a tree under another root is not this cache's. A root this cannot resolve is an error, never a tree of another cache's.
+    #[test]
+    fn only_a_rootfs_under_the_cache_root_is_an_entry() {
+        let root = TempDir::new("entry-of");
+        let images = root.path().join("images");
+        let entry = images.join(format!("sha256_{}", "a".repeat(64)));
+        fs::create_dir_all(&entry).unwrap();
+        let digest = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(
+            crate::cache::entry_of(&entry.join(crate::imagecache::ROOTFS_DIR), &images).unwrap(),
+            Some((entry.clone(), digest))
+        );
+        assert_eq!(
+            crate::cache::entry_of(&entry.join("unpacked"), &images).unwrap(),
+            None
+        );
+        assert_eq!(
+            crate::cache::entry_of(&entry.join(crate::imagecache::ROOTFS_DIR), root.path())
+                .unwrap(),
+            None,
+            "a tree under another root is not this cache's"
+        );
+
+        let dangling = root.path().join("link");
+        std::os::unix::fs::symlink(root.path().join("gone"), &dangling).unwrap();
+        assert!(
+            crate::cache::entry_of(&entry.join(crate::imagecache::ROOTFS_DIR), &dangling).is_err(),
+            "a root that cannot be resolved must not read as another cache's"
+        );
     }
 
     // TEST_SCENARIO: a digest entry is the digest with its one colon replaced, so it is a single path segment. The runner builds the path from its own mount of the directory, so both sides must build the same name.

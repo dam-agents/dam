@@ -76,10 +76,13 @@ pub trait Runtime: Send + Sync {
     fn forget_vmm_exit(&self, _pid: i32) {}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what a start would find at the tree the machine's record names to boot: `Whole` is a tree a start can boot, `Incomplete` a cache entry the record names without the launch record the cache publishes beside every entry, and `Gone` no tree at all.
+// UNIT_BOUNDARY_DESCRIPTION: what a start would find at the tree the machine's record names to boot: `Whole` is a tree a start can boot, `Incomplete` a cache entry the record names without the launch record the cache publishes beside every entry, and `Gone` no tree at all. An incomplete entry carries the digest that names it, which is what it is fetched again under: the caller needs no lookup of its own, so nothing it does can lose the digest or read the cache's layout a second way.
 pub enum ImageTree {
     Whole(std::path::PathBuf),
-    Incomplete(std::path::PathBuf),
+    Incomplete {
+        tree: std::path::PathBuf,
+        digest: String,
+    },
     Gone,
 }
 

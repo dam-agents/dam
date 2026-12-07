@@ -258,15 +258,23 @@ impl Runtime for Fake {
         }
         match fs::metadata(&image) {
             Ok(_) => {
-                let incomplete =
-                    crate::cache::entry_of(&image, &self.image_dir).is_some_and(|entry| {
-                        crate::launch::read_launch(entry).ok().flatten().is_none()
-                    });
-                Ok(Some(if incomplete {
-                    ImageTree::Incomplete(image)
-                } else {
-                    ImageTree::Whole(image)
-                }))
+                let Some((entry, digest)) = crate::cache::entry_of(&image, &self.image_dir)? else {
+                    return Ok(Some(ImageTree::Whole(image)));
+                };
+                match crate::launch::read_launch(&entry) {
+                    Ok(Some(_)) => Ok(Some(ImageTree::Whole(image))),
+                    Ok(None) => Ok(Some(ImageTree::Incomplete {
+                        tree: image,
+                        digest,
+                    })),
+                    Err(e) if e.downcast_ref::<serde_json::Error>().is_some() => {
+                        Ok(Some(ImageTree::Incomplete {
+                            tree: image,
+                            digest,
+                        }))
+                    }
+                    Err(e) => Err(e),
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(ImageTree::Gone)),
             Err(e) => Err(anyhow::Error::from(e)

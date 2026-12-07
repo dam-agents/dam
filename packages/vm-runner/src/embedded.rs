@@ -399,17 +399,19 @@ impl Runtime for Smolvm {
         };
         match std::fs::metadata(&tree) {
             Ok(found) if !found.is_dir() => Ok(Some(ImageTree::Gone)),
-            Ok(_) => match crate::cache::entry_of(&tree, &self.image_dir) {
-                Some(entry) => match crate::launch::read_launch(entry) {
-                    Ok(None) => Ok(Some(ImageTree::Incomplete(tree))),
+            Ok(_) => {
+                let Some((entry, digest)) = crate::cache::entry_of(&tree, &self.image_dir)? else {
+                    return Ok(Some(ImageTree::Whole(tree)));
+                };
+                match crate::launch::read_launch(&entry) {
                     Ok(Some(_)) => Ok(Some(ImageTree::Whole(tree))),
+                    Ok(None) => Ok(Some(ImageTree::Incomplete { tree, digest })),
                     Err(e) if e.downcast_ref::<serde_json::Error>().is_some() => {
-                        Ok(Some(ImageTree::Incomplete(tree)))
+                        Ok(Some(ImageTree::Incomplete { tree, digest }))
                     }
                     Err(e) => Err(e),
-                },
-                None => Ok(Some(ImageTree::Whole(tree))),
-            },
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(ImageTree::Gone)),
             Err(e) => {
                 Err(e).with_context(|| format!("looking up the image tree {}", tree.display()))
@@ -762,7 +764,7 @@ fn recorded_image_env(
         return Ok(None);
     };
     let env = image_env_beside(&rootfs)?;
-    if env.is_none() && crate::cache::entry_of(&rootfs, image_dir).is_some() {
+    if env.is_none() && crate::cache::entry_of(&rootfs, image_dir)?.is_some() {
         anyhow::bail!(
             "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so its entry was evicted under this boot; it is not named here",
             rootfs.display()
@@ -1481,7 +1483,7 @@ mod tests {
         assert!(
             matches!(
                 smolvm.image_tree("m1").unwrap(),
-                Some(ImageTree::Incomplete(_))
+                Some(ImageTree::Incomplete { .. })
             ),
             "an entry without its launch record must be fetched again"
         );

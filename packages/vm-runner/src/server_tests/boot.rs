@@ -416,6 +416,129 @@ async fn a_wake_repairs_the_digest_its_entry_lost_rather_than_its_tag() {
     );
 }
 
+// TEST_SCENARIO: an image update resolves the image it asks for, whatever the record's old tree is. An entry the image it leaves lost is not repaired for the one it asks for, or the machine would boot the old image and record the new one as applied; and a record of that entry the disk cannot read holds no update back, since the new image is asked for by its own reference.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_update_resolves_its_own_image_whatever_the_old_entry_is() {
+    let h = Harness::new("update-past-old-entry");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let left = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    fs::remove_file(h.entry("m1").join(LAUNCH_FILE)).unwrap();
+    fs::write(h.dir.join("crane.log"), "").unwrap();
+
+    let mut next = spec(true);
+    next.image = "quay.io/x/vm:2".into();
+    h.server.put("m1", next.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_ne!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        left,
+        "the update repaired the entry of the image it was leaving"
+    );
+    assert!(
+        fs::read_to_string(h.dir.join("crane.log"))
+            .unwrap()
+            .lines()
+            .any(|l| l.starts_with("digest quay.io/x/vm:2")),
+        "the update never resolved the image it was asked for"
+    );
+    assert_eq!(
+        read_spec(&h.dir.join("machines"), "m1").unwrap().image,
+        "quay.io/x/vm:2"
+    );
+
+    let mut down = next;
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let launch = h.entry("m1").join(LAUNCH_FILE);
+    fs::remove_file(&launch).unwrap();
+    fs::create_dir(&launch).unwrap();
+    let mut third = spec(true);
+    third.image = "quay.io/x/vm:3".into();
+    h.server.put("m1", third).unwrap();
+    assert_eq!(
+        h.settle("m1").await.state,
+        STATE_RUNNING,
+        "a record of the old entry the disk cannot read held the update back"
+    );
+    assert_eq!(
+        read_spec(&h.dir.join("machines"), "m1").unwrap().image,
+        "quay.io/x/vm:3"
+    );
+}
+
+// TEST_SCENARIO: a staged pin is reused when it is the pin's own tree, whatever the paths look like: the record names the path a start resolved, so a cache directory this runner reaches through a symlink is the same tree as the one under it. A tree staged for the pin is not resolved again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_wake_reuses_the_staged_tree_its_pin_names() {
+    let h = Harness::with("pin-staged-linked", |c| {
+        let link = c.image_dir.with_extension("link");
+        std::os::unix::fs::symlink(&c.image_dir, &link).unwrap();
+        c.image_dir = link;
+    });
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    let pin = format!("quay.io/x/default@sha256:{}", "e".repeat(64));
+    let tree = staged_path(&h.dir.join("images"), &pin);
+    fs::create_dir_all(tree.join(ROOTFS_DIR)).unwrap();
+    fs::write(
+        tree.join(LAUNCH_FILE),
+        r#"{"entrypoint":["/staged"],"cmd":[],"env":[],"workingDir":"/"}"#,
+    )
+    .unwrap();
+    locked(&h.fake.images).insert(
+        "m1".to_string(),
+        tree.join(ROOTFS_DIR).to_string_lossy().into_owned(),
+    );
+    let mut asked = spec(true);
+    asked.image = pin;
+    write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
+    assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image,
+        None,
+        "the staged tree the pin names was resolved again"
+    );
+}
+
+// TEST_SCENARIO: a repository at the reference limit boots, so its entry must be repairable too. The repair names the repository its spec asks and the digest the entry was to the cache, rather than a reference that appends the digest to that repository and passes the length a reference may carry. The machine stays on its digest and its tag is never resolved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_repairs_a_repository_at_the_reference_limit() {
+    let h = Harness::new("repair-long");
+    let mut asked = spec(true);
+    asked.image = format!("quay.io/{}:v1", "l".repeat(176));
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    let h = h.hand_off(|_| {}).await;
+    fs::write(h.dir.join("crane.log"), "").unwrap();
+    fs::remove_file(digest_path(&h.dir.join("images"), &digest).join(LAUNCH_FILE)).unwrap();
+    fs::write(h.dir.join("moved"), "moved").unwrap();
+
+    h.server.put("m1", asked).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        digest,
+        "the repair was refused, so the wake moved the machine off its digest"
+    );
+    assert_eq!(
+        h.crane_log("digest"),
+        0,
+        "the wake resolved the tag instead of the digest its entry recorded"
+    );
+}
+
 // TEST_SCENARIO: a new revision restarts the running machine in place — stop, update, start — keeping its disk. A spec that has not changed does nothing at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_shape_restarts_the_machine_in_place() {

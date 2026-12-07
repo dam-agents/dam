@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use anyhow::Context;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -1721,24 +1722,22 @@ impl Server {
         if spec.running {
             self.hold_images();
         }
-        // UNIT_BOUNDARY_DESCRIPTION: a tree a start can boot is reused only where the stored spec names it. A machine's record is written before the spec it was asked for, so an update stopped between the two leaves a spec naming one digest while the record boots another tree: that tree is not the pin, and booting it can clear the pin's kept root if the two declare different generations. A pin is reused only on a positive match, the cache entry of that digest or the tree staged for that reference, never because nothing says otherwise. An entry the record names without its launch record is the cache's to fetch again, and it is asked for by digest: the tag may have moved while the machine slept.
-        let image = match (&applied, self.runtime.image_tree(id)?) {
-            (_, Some(ImageTree::Incomplete(tree))) if pinned_digest(&spec.image).is_none() => {
-                let mut repair = spec.clone();
-                repair.image = match cache::entry_of(&tree, &self.config.image_dir)
-                    .and_then(cache::entry_digest)
+        // UNIT_BOUNDARY_DESCRIPTION: the tree the record boots is a question only for a spec the record already names. An image update resolves the image it asks for, whatever the old tree is or whether it can be read at all: repairing the old entry there would boot the old image and record the new one as applied. A machine's record is written before the spec it was asked for, so an update stopped between the two leaves a spec naming one digest while the record boots another tree: that tree is not the pin, and booting it can clear the pin's kept root if the two declare different generations. A pin is reused only on a positive match, the cache entry of that digest or the tree staged for that very reference, never because nothing says otherwise. An entry the record names without its launch record is the cache's to fetch again, and it is asked for by digest: the tag may have moved while the machine slept.
+        let image = if applied
+            .as_ref()
+            .is_some_and(|applied| applied.image == spec.image)
+        {
+            match self.runtime.image_tree(id)? {
+                Some(ImageTree::Whole(tree)) if self.names_the_pin(&tree, &spec.image)? => None,
+                Some(ImageTree::Incomplete { digest, .. })
+                    if pinned_digest(&spec.image).is_none() =>
                 {
-                    Some(digest) => format!("{}@{digest}", cache::repository(&spec.image)),
-                    None => spec.image.clone(),
-                };
-                Some(self.resolve(id, &repair, auths)?)
+                    Some(self.repair(id, &spec.image, auths, &digest)?)
+                }
+                _ => Some(self.resolve(id, spec, auths)?),
             }
-            (Some(applied), Some(ImageTree::Whole(tree)))
-                if applied.image == spec.image && self.names_the_pin(&tree, &spec.image) =>
-            {
-                None
-            }
-            _ => Some(self.resolve(id, spec, auths)?),
+        } else {
+            Some(self.resolve(id, spec, auths)?)
         };
         let port = state::port(&self.config.state_dir, id);
         if port != 0 {
@@ -1819,16 +1818,28 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether the tree a machine's record boots is the one a spec names when it pins a digest: the cache entry of that digest, or the tree staged for that very reference. Every other tree is not the pin, a tree of another digest and one nothing here names alike.
-    fn names_the_pin(&self, tree: &Path, image: &str) -> bool {
+    // UNIT_BOUNDARY_DESCRIPTION: whether the tree a machine's record boots is the one a spec names when it pins a digest: the cache entry of that digest, or the tree staged for that very reference. The two are compared as paths resolve, since the record names the path a start resolved and the cache root may be reached through a symlink. Every other tree is not the pin: another digest's entry, another reference's staged tree, and one nothing here names alike.
+    fn names_the_pin(&self, tree: &Path, image: &str) -> anyhow::Result<bool> {
         let Some(pinned) = pinned_digest(image) else {
-            return true;
+            return Ok(true);
         };
-        cache::entry_of(tree, &self.config.image_dir)
-            .and_then(cache::entry_digest)
-            .as_deref()
-            == Some(pinned)
-            || tree == cache::staged_path(&self.config.image_dir, image).join(ROOTFS_DIR)
+        if cache::entry_of(tree, &self.config.image_dir)?
+            .is_some_and(|(_, digest)| digest == pinned)
+        {
+            return Ok(true);
+        }
+        let staged = cache::staged_path(&self.config.image_dir, image).join(ROOTFS_DIR);
+        let staged = match staged.canonicalize() {
+            Ok(staged) => staged,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => {
+                return Err(e).with_context(|| format!("resolving {}", staged.display()));
+            }
+        };
+        Ok(tree
+            .canonicalize()
+            .with_context(|| format!("resolving {}", tree.display()))?
+            == staged)
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: what a machine of this spec boots: the tree an install with no registry staged for the reference, or else the tree the image cache resolves it to, with the launch recorded beside it. If the node's cache service cannot be reached, a reference one of this runner's own machines already boots still boots the tree that machine holds: it is only read, and it was checked for this owner when that machine got it. Anything else the cache cannot serve is refused as the cache's fault or the image's, whichever it is, and never booted straight from the registry. The machine stops waiting for the cache once its token is cancelled; the fetch itself is the cache's, may serve other machines of the image, and runs on to its own end.
@@ -1846,19 +1857,46 @@ impl Server {
             self.metrics.lookup(true);
             return Ok((staged.to_string_lossy().into_owned(), launch, None));
         }
+        self.fetch(id, image, auths)
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: fetches one exact digest for a machine whose cache entry is incomplete, named by the repository its spec asks and the digest that entry was. The reference is built here and never looked up as a staged tree, and the repository and the digest are what the cache validates: a repository at the reference limit can still be repaired, where appending the digest to it would pass that limit.
+    fn repair(
+        &self,
+        id: &str,
+        image: &str,
+        auths: &[String],
+        digest: &str,
+    ) -> anyhow::Result<(String, ImageLaunch, Option<String>)> {
+        let repository = cache::repository(image);
+        anyhow::ensure!(
+            is_image_ref(repository),
+            "invalid image repository {repository:?}"
+        );
+        self.fetch(id, &format!("{repository}@{digest}"), auths)
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: the tree the image cache resolves this reference to, with the launch recorded beside it, and the digest it answered with.
+    fn fetch(
+        &self,
+        id: &str,
+        reference: &str,
+        auths: &[String],
+    ) -> anyhow::Result<(String, ImageLaunch, Option<String>)> {
         let Some(images) = self.config.images.clone() else {
             return Err(unusable(format!(
-                "{image} is not staged in {}, and this runner has no image cache to fetch it from",
+                "{reference} is not staged in {}, and this runner has no image cache to fetch it from",
                 self.config.image_dir.display()
             )));
         };
-        let (reference, asked) = (image.clone(), auths.to_vec());
+        let image = reference.to_string();
+        let (fetching, asked) = (image.clone(), auths.to_vec());
         let lookup = bounded(
             "fetching the image",
             None,
             Some(&self.cancel_token(id)),
             Some(&self.work),
-            move || Ok(images.resolve(&reference, &asked)),
+            move || Ok(images.resolve(&fetching, &asked)),
         )?;
         if let Some(fetched) = &lookup.fetched {
             self.metrics
@@ -1873,7 +1911,7 @@ impl Server {
         let resolved = match lookup.resolved {
             Ok(resolved) => resolved,
             Err(e) if lookup.unreachable => {
-                let Some(held) = self.held_tree(image) else {
+                let Some(held) = self.held_tree(&image) else {
                     return Err(e);
                 };
                 tracing::warn!(error = %format!("{e:#}"), digest = %held.digest, "image cache: the service cannot be reached, so this machine boots the tree another of this runner's machines holds");
