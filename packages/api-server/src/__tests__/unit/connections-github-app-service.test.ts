@@ -14,10 +14,12 @@ import {
 } from "../../modules/connections/domain/connection-sds.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
-import type { OAuthFlowService } from "../../modules/connections/services/oauth-flow.js";
 import {
   fakeMcpToolLister,
+  memorySecretStore,
   noConnectionsParent,
+  type StoredSecret,
+  unused,
 } from "../helpers/connections-service.js";
 
 const NOW_MS = 1_800_000_000_000;
@@ -29,12 +31,16 @@ const { privateKey: PRIVATE_KEY_PEM } = crypto.generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs1", format: "pem" },
 });
 
-function makeRepoFake() {
+function makeService(
+  respond: (url: string) => Response = () =>
+    new Response(
+      JSON.stringify({ token: "ghs_1", expires_at: "2027-01-15T13:00:00Z" }),
+      { status: 201, headers: { "content-type": "application/json" } },
+    ),
+) {
   const rows = new Map<string, Connection>();
-  const repo: ConnectionsRepository = {
-    insert: async (input) => {
-      rows.set(input.id, { ...input });
-    },
+  const repo = unused<ConnectionsRepository>({
+    insert: async (input) => void rows.set(input.id, { ...input }),
     listByOwner: async (ownerId) =>
       [...rows.values()].filter((c) => c.ownerId === ownerId),
     listChildren: async (parentId) =>
@@ -46,82 +52,29 @@ function makeRepoFake() {
       return c && c.ownerId === ownerId ? c : null;
     },
     getById: async (id) => rows.get(id) ?? null,
-    listDue: async () => [],
     updateAuth: async (id, auth) => {
       const c = rows.get(id);
       if (c) rows.set(id, { ...c, auth });
     },
-    updateToolAccess: async () => {},
-    updateContributions: async () => {},
-    adoptDamKey: async () => {},
     mergeInputs: async (id, inputs) => {
       const c = rows.get(id);
       if (c) rows.set(id, { ...c, inputs: { ...c.inputs, ...inputs } });
     },
-    delete: async (id) => {
-      rows.delete(id);
-    },
-    grant: async () => {},
-    grantSet: async () => {},
-    revoke: async () => {},
-    setPreferred: async () => {},
-    listAgentGrants: async () => [],
-    listConnectionsForAgent: async () => [],
-    setGrantToolAccess: async () => false,
-    setGrantScope: async () => false,
-    clearGrantToolAccess: async () => {},
-    listGrantedConnections: async () => [],
+    delete: async (id) => void rows.delete(id),
     listAgentsForConnection: async () => [],
     listGrantKeys: async () => [],
-    revokeAllForAgent: async () => {},
-    listDistinctGrantAgentIds: async () => [],
-    updateName: async () => {},
-    listOwnersOfTemplate: async () => [],
-  };
-  return { repo, rows };
-}
-
-function makeSecretStoreFake() {
-  const stored = new Map<string, Record<string, string>>();
+  });
+  const stored = new Map<string, StoredSecret>();
   const deleted: string[] = [];
-  const minted = new Map<string, number>();
-  const store: SecretStore = {
-    storeId: "test",
-    mintRef: (meta) => {
-      const n = (minted.get(meta.purpose) ?? 0) + 1;
-      minted.set(meta.purpose, n);
-      return {
-        storeId: "test",
-        path:
-          n === 1 ? `secret-${meta.purpose}` : `secret-${meta.purpose}-${n}`,
-        field: "",
-      };
-    },
-    put: async (ref, fields) => {
-      stored.set(ref.path, { ...fields });
-    },
-    putFields: async (ref, fields) => {
-      stored.set(ref.path, { ...(stored.get(ref.path) ?? {}), ...fields });
-    },
-    get: async (ref) => stored.get(ref.path) ?? null,
-    getField: async (ref) => stored.get(ref.path)?.[ref.field] ?? null,
+  const baseStore = memorySecretStore(stored);
+  const store = unused<SecretStore>({
+    ...baseStore,
+    put: async (ref, fields, meta) => baseStore.put(ref, { ...fields }, meta),
     delete: async (ref) => {
       deleted.push(ref.path);
-      stored.delete(ref.path);
+      await baseStore.delete(ref);
     },
-  };
-  return { store, stored, deleted };
-}
-
-function makeService(
-  respond: (url: string) => Response = () =>
-    new Response(
-      JSON.stringify({ token: "ghs_1", expires_at: "2027-01-15T13:00:00Z" }),
-      { status: 201, headers: { "content-type": "application/json" } },
-    ),
-) {
-  const { repo, rows } = makeRepoFake();
-  const { store, stored, deleted } = makeSecretStoreFake();
+  });
   const tokenCalls: string[] = [];
   const tokenBodies: (string | undefined)[] = [];
   const githubAppEngine = createGitHubAppEngine({
@@ -137,17 +90,6 @@ function makeService(
     }) as typeof fetch,
   });
   const lockKeys: string[] = [];
-  const oauthFlow: OAuthFlowService = {
-    startOAuth: async () => {
-      throw new Error("startOAuth must not be called for github-app");
-    },
-    completeOAuth: async () => {
-      throw new Error("completeOAuth must not be called");
-    },
-    finishOAuth: async () => {
-      throw new Error("finishOAuth must not be called");
-    },
-  };
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
@@ -162,27 +104,15 @@ function makeService(
       publish: async () => {},
       apply: async () => {},
     },
-    oauthFlow,
+    oauthFlow: unused(),
     oauthEngine: createOAuthEngine({
       pendingStore: createMemoryTtlStore(600_000),
       now: () => NOW_MS,
     }),
     githubAppEngine,
-    s3CredentialProbe: {
-      probe: async () => {
-        throw new Error("Unexpected dependency: s3CredentialProbe");
-      },
-    },
-    providerModelCatalog: {
-      read: async () => {
-        throw new Error("Unexpected dependency: providerModelCatalog");
-      },
-    },
-    providerBalance: {
-      lookup: async () => {
-        throw new Error("Unexpected dependency: providerBalance");
-      },
-    },
+    s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
+    providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
     providerKeyProbe: { probe: async () => ({ ok: true }) },
     oauthCallbackUrl: "https://cb.example/oauth/callback",
@@ -191,7 +121,7 @@ function makeService(
       lockKeys.push(key);
       return fn();
     },
-    resolveKbShare: async () => null,
+    resolveKbShare: unused(),
   });
   /* UNIT_BOUNDARY_DESCRIPTION: a connection made from an installation by an earlier release, as it lies at rest: its reach on its own auth and its token in a Secret of its own. Nothing makes one any more; the platform renews and removes those that are left until they are converted into grants. */
   async function leftOver(
@@ -203,11 +133,15 @@ function makeService(
       (await svc.createFromTemplate(createInput()));
     const { isParent: _isParent, ...installation } = rows.get(installationId)!;
     if (installation.auth.kind !== "github-app") throw new Error("kind");
-    const path = `secret-connection:github-app-${n}`;
+    const path = `connection:github-app-${n}`;
     const token = `ghs_left_${n}`;
     stored.set(path, {
-      access_token: token,
-      ...buildConnectionSdsFields(installation.contributions, token),
+      fields: {
+        access_token: token,
+        ...buildConnectionSdsFields(installation.contributions, token),
+      },
+      annotations: {},
+      purpose: "connection:github-app",
     });
     const id = `conn-left-${n}`;
     rows.set(id, {
@@ -250,8 +184,8 @@ function createInput(overrides: Record<string, string | boolean> = {}) {
   };
 }
 
-const SECRET_PATH = "secret-connection:github-app";
-const CHILD_SECRET_PATH = "secret-connection:github-app-2";
+const SECRET_PATH = "connection:github-app-1";
+const CHILD_SECRET_PATH = "connection:github-app-2";
 
 function parentIdOf(rows: Map<string, Connection>, childId: string): string {
   const parentId = rows.get(childId)?.parentId;
@@ -270,7 +204,7 @@ describe("github-app connection create", () => {
     expect(installation.isParent).toBe(true);
     expect(installation.auth).not.toHaveProperty("expiresAt");
     expect(JSON.stringify(installation.inputs)).not.toContain("PRIVATE KEY");
-    const fields = stored.get(SECRET_PATH)!;
+    const fields = stored.get(SECRET_PATH)!.fields;
     expect(fields.private_key).toBe(PRIVATE_KEY_PEM.trim());
     expect(fields).not.toHaveProperty("access_token");
     expect(fields).not.toHaveProperty(sdsFileKeyForHost("api.github.com"));
@@ -375,7 +309,9 @@ describe("github-app connection create", () => {
     const id = await leftOver();
     await svc.deleteConnection(id);
     expect(deleted).toEqual([CHILD_SECRET_PATH]);
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(PRIVATE_KEY_PEM.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(
+      PRIVATE_KEY_PEM.trim(),
+    );
     expect(rows.size).toBe(1);
   });
 
@@ -424,7 +360,7 @@ describe("github-app connection create", () => {
       value: rotatedPem.replaceAll("\n", "\\n"),
     });
 
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(rotatedPem.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(rotatedPem.trim());
     const auth = rows.get(id)!.auth;
     if (auth.kind !== "github-app") throw new Error("kind");
     expect(auth.refreshFailedAt).toBeUndefined();
@@ -441,7 +377,9 @@ describe("github-app connection create", () => {
       code: "BAD_REQUEST",
       message: /Replace the key on the installation/,
     });
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(PRIVATE_KEY_PEM.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(
+      PRIVATE_KEY_PEM.trim(),
+    );
   });
 
   it("stores the new private key even when a re-mint went first", async () => {
@@ -464,7 +402,7 @@ describe("github-app connection create", () => {
     });
     await svc.update(id, { value: rotatedPem });
 
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(rotatedPem.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(rotatedPem.trim());
   });
 
   it("leaves the connection untouched when the new key is unusable", async () => {
@@ -477,7 +415,9 @@ describe("github-app connection create", () => {
       message: /PEM-encoded/,
     });
 
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(PRIVATE_KEY_PEM.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(
+      PRIVATE_KEY_PEM.trim(),
+    );
     expect(rows.get(id)!.auth).toEqual(authBefore);
   });
 });
@@ -647,7 +587,9 @@ describe("github-app credential check", () => {
     expect(check).toMatchObject({ status: "passed", account: "dam-bot[bot]" });
     expect(mints).toBe(2);
     expect(tokenCalls.at(-1)).toBe("https://api.github.com/installation/token");
-    expect(stored.get(CHILD_SECRET_PATH)!.access_token).toBe("ghs_left_2");
+    expect(stored.get(CHILD_SECRET_PATH)!.fields.access_token).toBe(
+      "ghs_left_2",
+    );
     expect((await svc.getConnection(id))?.check?.status).toBe("passed");
   });
 
@@ -792,8 +734,8 @@ describe("github-app connections made from one installation", () => {
     await svc.update(parentId, { value: PRIVATE_KEY_PEM });
 
     const fresh = [
-      stored.get(CHILD_SECRET_PATH)!.access_token,
-      stored.get("secret-connection:github-app-3")!.access_token,
+      stored.get(CHILD_SECRET_PATH)!.fields.access_token,
+      stored.get("connection:github-app-3")!.fields.access_token,
     ];
     expect(fresh.every((token) => /^ghs_\d+$/.test(token ?? ""))).toBe(true);
     expect(new Set(fresh).size).toBe(2);

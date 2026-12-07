@@ -1,34 +1,25 @@
 // TEST_OVERVIEW: a permanent answer to a held network request writes the rule the owner chose, and the audit line of that answer names the rule without the query values the request carried. The rule keeps the whole path, because it matches it; the log keeps the path and the names of its query parameters.
 import { describe, expect, it, vi, type MockInstance } from "vitest";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
 import * as securityLogModule from "../../core/security-log.js";
-import { makeFakeApprovalsRepo } from "../helpers/approvals-fakes.js";
+import {
+  makeFakeApprovalsRepo,
+  makePendingApprovalRow,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 const PATH = "/v1/x?X-Amz-Signature=s3cr3t&sig=a%20b";
 
 function row(overrides: Partial<PendingApprovalRow> = {}): PendingApprovalRow {
-  return {
-    id: "appr-1",
-    type: "ext_authz",
-    agentId: "agent-1",
-    ownerSub: "owner-1",
-    sessionId: null,
+  return makePendingApprovalRow({
     payload: {
       kind: "ext_authz",
       host: "api.example.com",
       method: "GET",
       path: PATH,
     },
-    createdAt: new Date(),
-    expiresAt: new Date(Date.now() + 60_000),
-    resolvedAt: null,
-    verdict: null,
-    decidedBy: null,
-    status: "pending",
-    deliveredAt: null,
     ...overrides,
-  };
+  });
 }
 
 function world(
@@ -38,9 +29,8 @@ function world(
   const repo = makeFakeApprovalsRepo();
   repo.setInitial(seed);
   const written: { pathPattern: string; verdict: string }[] = [];
-  const service = createApprovalsService({
+  const service = makeTestApprovalsService({
     repo: repo.repo,
-    webSearchRuleWriter: { write: async () => {} },
     egressRuleWriter: {
       insert: async (input) => {
         written.push({
@@ -62,12 +52,6 @@ function world(
         };
       },
     },
-    wrapperFrameSender: { send: async () => {} },
-    isAgentOwnedBy: async () => true,
-    ownerSub: "owner-1",
-    actor: "owner-1",
-    actorEmail: null,
-    agentBinding: "*",
     childEgressSwitch: { turnOnForRootOf: async () => {} },
   });
   return { service, written };

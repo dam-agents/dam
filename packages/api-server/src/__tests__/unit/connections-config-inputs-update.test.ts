@@ -10,6 +10,7 @@ import { configureLogger } from "../../core/logger.js";
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  unused,
 } from "../helpers/connections-service.js";
 
 /**
@@ -20,15 +21,6 @@ import {
  */
 
 configureLogger({ level: "error", write: () => {} });
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
 
 function makeService() {
   const rows = new Map<string, Connection>();

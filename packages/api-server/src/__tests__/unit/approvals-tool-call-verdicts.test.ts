@@ -1,18 +1,19 @@
 // TEST_OVERVIEW: the verdicts on a held MCP tool call. A tool-call approval takes approve once and deny once only: each answers the one held call and writes no rule. Nothing is remembered for the next call, so always allow, allow the whole host and always deny change nothing and answer not actionable. An approve once counts only inside the hold window: after it, the approval answers not actionable.
 import { describe, expect, it } from "vitest";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
+import {
+  allowMethods,
+  makeFakeApprovalsRepo,
+  makePendingApprovalRow,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 function toolCallRow(
   expiresAt = new Date(Date.now() + 60_000),
 ): PendingApprovalRow {
-  return {
+  return makePendingApprovalRow({
     id: "call-1",
     type: "mcp_tool_call",
-    agentId: "agent-1",
-    ownerSub: "owner-1",
-    sessionId: null,
     payload: {
       kind: "mcp_tool_call",
       connectionId: "conn-1",
@@ -23,34 +24,21 @@ function toolCallRow(
       arguments: { text: "hello" },
       argumentsBytes: 16,
     },
-    createdAt: new Date(),
     expiresAt,
-    resolvedAt: null,
-    verdict: null,
-    decidedBy: null,
-    status: "pending",
-    deliveredAt: null,
-  };
+  });
 }
 
 function makeService(row = toolCallRow()) {
-  const rows = [row];
+  const fake = makeFakeApprovalsRepo();
+  fake.setInitial(row);
   const rules: unknown[] = [];
-  const repo = {
-    getPending: async (id: string) => {
-      const row = rows.find((r) => r.id === id);
-      return row ? { ...row } : null;
-    },
-    resolvePending: async (id: string, verdict: string) => {
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      row.status = "resolved";
-      row.verdict = verdict as PendingApprovalRow["verdict"];
-      return true;
-    },
-    resolveExpired: async () => false,
-  } as unknown as ApprovalsRepository;
-  const service = createApprovalsService({
+  const repo = allowMethods(fake.repo, [
+    "getPending",
+    "resolvePending",
+    "resolveExpired",
+  ]);
+  repo.resolveExpired = async () => false;
+  const service = makeTestApprovalsService({
     repo,
     webSearchRuleWriter: { write: async (input) => void rules.push(input) },
     egressRuleWriter: {
@@ -59,14 +47,8 @@ function makeService(row = toolCallRow()) {
         throw new Error("a tool-call verdict writes no egress rule");
       },
     },
-    wrapperFrameSender: { send: async () => {} },
-    isAgentOwnedBy: async () => true,
-    ownerSub: "owner-1",
-    actor: "owner-1",
-    actorEmail: null,
-    agentBinding: "*",
   });
-  return { rows, rules, service };
+  return { rows: fake.rows, rules, service };
 }
 
 describe("verdicts on a held MCP tool call", () => {
