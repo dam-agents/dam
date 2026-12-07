@@ -1703,9 +1703,7 @@ export function createConnectionsService(deps: {
           const conn = ownerById.get(id);
           if (conn === undefined) return false;
           if (isGitHubParent(conn) || scopes.has(id)) return true;
-          return (
-            isDamConnection(conn.templateId) && opts.asOwner?.has(id) !== true
-          );
+          return isDamConnection(conn.templateId) && asOwner?.has(id) !== true;
         };
         if (toGrant.some((id) => !issued.has(id) && needsKey(id)))
           throw staleSet();

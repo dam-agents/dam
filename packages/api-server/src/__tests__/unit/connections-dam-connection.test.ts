@@ -1254,6 +1254,34 @@ describe("an agent's own scope on the platform connection", () => {
     expect(store.grantScopes.get(`${id}|child-1`)?.scope).toEqual(SCOPE);
   });
 
+  // TEST_SCENARIO: a child holds the platform Connection as itself, and a set that asks for its owner's access on it finds that grant revoked at the lock boundary. The mark means nothing on a child, so the replacement needs a key the set did not prepare: the set refuses instead of writing the child a grant with its owner's access.
+  it("refuses a child's platform grant that lost its key before the lock", async () => {
+    const store = newConnectionsStore();
+    let revokeOnLock: string | null = null;
+    const lock: XactLock = async (key, fn) => {
+      if (revokeOnLock && key === "agent:connections:child-1") {
+        store.grants.delete(revokeOnLock);
+        store.grantScopes.delete(revokeOnLock);
+        revokeOnLock = null;
+      }
+      return fn();
+    };
+    const { svc, id } = await optedIn({
+      store,
+      lock,
+      parentOf: async (agentId) => (agentId === "child-1" ? "agent-1" : null),
+    });
+    await svc.setAgentConnections("child-1", [id]);
+
+    revokeOnLock = `${id}|child-1`;
+    await expect(
+      svc.setAgentConnections("child-1", [id], { asOwner: new Set([id]) }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    expect(store.grants.has(`${id}|child-1`)).toBe(false);
+    expect(store.grantScopes.has(`${id}|child-1`)).toBe(false);
+  });
+
   // TEST_SCENARIO: the owner set a mirroring child to act as itself while its parent acts as the owner. A later change of the parent's connections reaches the child's set of connections but never takes the child's scope away, so the child does not get the owner's key back without the owner saying so.
   it("keeps a child's own scope when its unscoped parent's connections change", async () => {
     const children: Record<string, string[]> = { "agent-1": ["child-1"] };
