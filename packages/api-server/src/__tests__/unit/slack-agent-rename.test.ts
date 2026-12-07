@@ -1,5 +1,6 @@
 // TEST_OVERVIEW: The Slack worker keeps each Agent's name, avatar and description for a while, so a busy channel does not read the Agent for every post. A change to the Agent, or word that any Agent may have changed, drops what it keeps, so a rename shows in the Agent's next post, and a read that began before the change keeps nothing, since it may hold the name from before.
-import { describe, expect, it } from "vitest";
+import type { AgentsService } from "api-server-api";
+import { describe, expect, it, vi } from "vitest";
 import { configureLogger } from "../../core/logger.js";
 import { slackWorkerHarness } from "../helpers/slack-worker.js";
 
@@ -45,32 +46,55 @@ describe("an Agent's name in Slack", () => {
 
   // TEST_SCENARIO: the change arrives while a post is still reading the Agent's old name; that post goes out under the old name, and the one after it reads the Agent again rather than keeping what the earlier read found.
   it("keeps nothing from a read that began before the change", async () => {
-    const names: Record<string, string> = { "agent-1": "Scout" };
-    let duringRead: (() => void) | null = null;
-    const agentNames = new Proxy(names, {
-      get(target, key: string) {
-        const name = target[key];
-        const change = duringRead;
-        duringRead = null;
-        change?.();
-        return name;
-      },
-    });
-    const h = slackWorkerHarness({ agentNames });
-    h.gw.setGrantedScopes(["chat:write", "chat:write.customize"]);
-    await h.worker.connect();
-    const postedAs = async () => {
-      const before = h.gw.readOutbound().length;
-      expect(await h.worker.postMessage("agent-1", "hello")).toMatchObject({
-        ok: true,
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const names: Record<string, string> = { "agent-1": "Scout" };
+      let holdReads = true;
+      const pending: Array<() => void> = [];
+      let onReadStarted: (() => void) | null = null;
+      const readStarted = new Promise<void>((resolve) => {
+        onReadStarted = resolve;
       });
-      return (h.gw.readOutbound()[before] as { username?: string }).username;
-    };
+      const h = slackWorkerHarness({
+        deps: {
+          agents: () =>
+            ({
+              ensureReady: async () => {},
+              get: async (id: string) => {
+                const name = names[id];
+                if (holdReads) {
+                  onReadStarted?.();
+                  onReadStarted = null;
+                  await new Promise<void>((resolve) => pending.push(resolve));
+                }
+                return name ? { id, name, spec: { whispersOff: false } } : null;
+              },
+            }) as unknown as AgentsService,
+        },
+      });
+      h.gw.setGrantedScopes(["chat:write", "chat:write.customize"]);
+      await h.worker.connect();
+      const postedAs = async () => {
+        const before = h.gw.readOutbound().length;
+        expect(await h.worker.postMessage("agent-1", "hello")).toMatchObject({
+          ok: true,
+        });
+        return (h.gw.readOutbound()[before] as { username?: string }).username;
+      };
 
-    duringRead = () => h.worker.agentChanged("agent-1");
-    expect(await postedAs()).toBe("Scout");
+      const firstPost = postedAs();
+      await readStarted;
 
-    names["agent-1"] = "Ranger";
-    expect(await postedAs()).toBe("Ranger");
+      vi.advanceTimersByTime(1);
+      h.worker.agentChanged("agent-1");
+      holdReads = false;
+      for (const release of pending) release();
+      expect(await firstPost).toBe("Scout");
+
+      names["agent-1"] = "Ranger";
+      expect(await postedAs()).toBe("Ranger");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
