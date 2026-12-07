@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-12-03
+Last verified: 2026-12-07
 
 The **assistant** is the Agent the platform gives every person, under the install brand's assistant name.
 It is an ordinary [Agent](agent-lifecycle.md), made through the ordinary create, and its owner may rename it, change its model, give it editors, bind it to a channel or delete it.
@@ -19,6 +19,7 @@ A request with an API key, or with an Agent's own credentials, is not a person a
 A small per-owner **record** names the Agent the platform made.
 It says the person was already given one, so a later request never undoes a delete.
 The record is written before the Agent exists, so concurrent requests make one Agent between them.
+It also keeps whether the person has closed the welcome to the product, so the welcome opens once per onboarding.
 
 The Agent runs on the owner's [default for new agents](profiles.md), with ordinary hibernation and on the owner's budget.
 Its `~/AGENTS.md` is written at create, in place of the usual template, and the owner's later edits to it stand.

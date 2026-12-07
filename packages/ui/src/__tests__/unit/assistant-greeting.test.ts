@@ -133,6 +133,7 @@ describe("the record's used mark", () => {
       resetAt: null,
       ready: true,
       firstResult: null,
+      welcomed: false,
     };
     queryClient.setQueryData(key, row);
     markAssistantUsed(ASSISTANT);
@@ -154,6 +155,7 @@ describe("the record's used mark", () => {
       resetAt: null,
       ready: true,
       firstResult: null,
+      welcomed: false,
     };
     queryClient.setQueryData(key, row);
     markAssistantUsed("agent-2");

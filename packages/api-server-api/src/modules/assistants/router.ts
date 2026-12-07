@@ -16,4 +16,7 @@ export const assistantsRouter = t.router({
   resetOnboarding: signedInProcedure.mutation(({ ctx }) =>
     ctx.assistants.resetOnboarding(),
   ),
+  markWelcomed: signedInProcedure.mutation(({ ctx }) =>
+    ctx.assistants.markWelcomed(),
+  ),
 });
