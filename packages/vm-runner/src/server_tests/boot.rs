@@ -558,7 +558,7 @@ async fn a_wake_never_reuses_a_tree_for_a_digest_it_cannot_key_by() {
     );
 }
 
-// TEST_SCENARIO: a pin is ruled out by the digest the record's path names, before the cache root is looked at: an old cache root whose ancestor became a file cannot resolve, and a tree of another digest is not the pin whatever that lookup would say. The pin is fetched, not refused.
+// TEST_SCENARIO: a pin is ruled out by the digest the record's path names, before the cache root is looked at: the record names the pinned digest and the machine recorded that pin, so the cache root is all that is left to decide, and an old root whose ancestor became a file cannot resolve. The pin is fetched, not refused.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pinned_wake_is_not_blocked_by_an_unresolvable_old_root() {
     let h = Harness::new("pin-root-broken");
@@ -567,17 +567,18 @@ async fn a_pinned_wake_is_not_blocked_by_an_unresolvable_old_root() {
     h.server.put("m1", spec(false)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
 
+    let digest = format!("sha256:{}", "e".repeat(64));
     let broken = h.dir.join("broken");
-    let entry = broken
+    let tree = broken
         .join("old")
-        .join(format!("sha256_{}", "a".repeat(64)));
-    let tree = entry.join(ROOTFS_DIR);
+        .join(digest.replace(':', "_"))
+        .join(ROOTFS_DIR);
     fs::create_dir_all(&tree).unwrap();
     locked(&h.fake.images).insert("m1".to_string(), tree.to_string_lossy().into_owned());
+    fs::write(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE), &digest).unwrap();
     fs::remove_dir_all(&broken).unwrap();
     fs::write(&broken, b"not a directory").unwrap();
 
-    let digest = format!("sha256:{}", "e".repeat(64));
     let mut asked = spec(true);
     asked.image = format!("quay.io/x/vm@{digest}");
     write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
@@ -936,6 +937,117 @@ async fn an_image_update_reads_no_digest_of_the_image_it_leaves() {
     assert_eq!(
         read_spec(&h.dir.join("machines"), "m1").unwrap().image,
         "quay.io/x/vm:2"
+    );
+    let booted = locked(&h.fake.images).get("m1").cloned().unwrap();
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        crate::cache::entry_shaped(Path::new(&booted)).unwrap(),
+        "the machine did not record the digest of the image it moved to"
+    );
+}
+
+// TEST_SCENARIO: a restart that keeps its image and revokes a network setting stops the old VM even when the image cannot be validated: the machine is down until the next attempt, rather than running on an allowlist its owner gave up. A restart that replaces the image still fetches first, so a pull that fails leaves it running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_that_keeps_its_image_stops_the_old_vm_first() {
+    let h = Harness::new("restart-revokes");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let entry = h.entry("m1");
+    fs::write(entry.join(LAUNCH_FILE), b"{not json").unwrap();
+    let mut revoked = spec(true);
+    revoked.allow_cidrs = vec!["10.9.0.1/32".into()];
+
+    h.server.put("m1", revoked).unwrap();
+    let status = h.settle("m1").await;
+    assert_ne!(status.state, STATE_RUNNING, "{status:?}");
+    assert!(
+        h.fake.calls().contains(&"stop m1".to_string()),
+        "the old VM was left running on an allowlist its owner gave up: {:?}",
+        h.fake.calls()
+    );
+}
+
+// TEST_SCENARIO: a bare `rootfs` link in a staged directory is no staged tree: it carries no launch record, so creation skips it and fetches the cache entry, and a wake keeps booting and holding that entry — a staged directory whose `rootfs` links at that entry, with no launch record beside it, changes nothing. A digest cleared by such a link would let eviction take the tree the machine boots once its lease lapsed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bare_staged_link_does_not_clear_the_entry_the_machine_recorded() {
+    let h = Harness::with("staged-bare-link", on_node_cache);
+    let (service, _stop) = node_service(&h, HOLD_LEASE, |_| {}).await;
+    let reference = "quay.io/x/default:1";
+    let mut asked = spec(true);
+    asked.image = reference.to_string();
+    h.server.put("m1", asked.clone()).unwrap();
+    let woken = h.settle("m1").await;
+    assert_eq!(woken.state, STATE_RUNNING, "{woken:?}");
+    let entry = h.entry("m1");
+    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    let staged = staged_path(&h.dir.join("images"), reference);
+    fs::create_dir_all(&staged).unwrap();
+    std::os::unix::fs::symlink(entry.join(ROOTFS_DIR), staged.join(ROOTFS_DIR)).unwrap();
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    h.server.put("m1", asked).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        digest,
+        "a bare staged link cleared the digest of the entry the machine boots"
+    );
+    let server = h.server.clone();
+    tokio::task::spawn_blocking(move || server.hold_images())
+        .await
+        .unwrap();
+    service.evict(None);
+    assert!(
+        entry.exists(),
+        "the entry the machine boots was not held after a bare staged link"
+    );
+}
+
+// TEST_SCENARIO: a staged tree whose `rootfs` was replaced by a regular file is no staged tree, even while its launch record is still there: the machine's tree is not a directory, so the image is resolved again rather than booted as it stands, and once the record is gone the resolution reaches the cache that holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_tree_that_became_a_file_is_resolved_again() {
+    let h = Harness::new("staged-became-file");
+    let reference = "quay.io/x/default:1";
+    let staged = staged_path(&h.dir.join("images"), reference);
+    fs::create_dir_all(staged.join(ROOTFS_DIR)).unwrap();
+    fs::write(
+        staged.join(LAUNCH_FILE),
+        r#"{"entrypoint":["/staged"],"cmd":[],"env":[],"workingDir":"/"}"#,
+    )
+    .unwrap();
+    let mut asked = spec(true);
+    asked.image = reference.to_string();
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::remove_dir_all(staged.join(ROOTFS_DIR)).unwrap();
+    fs::write(staged.join(ROOTFS_DIR), b"not a tree").unwrap();
+
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(staged.join(ROOTFS_DIR)),
+        "a staged tree that became a file was reused instead of resolved again"
+    );
+
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::remove_file(staged.join(LAUNCH_FILE)).unwrap();
+    h.server.put("m1", asked).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(h.entry("m1").join(ROOTFS_DIR)),
+        "a staged tree that became a file was booted again instead of resolved from the cache"
     );
 }
 

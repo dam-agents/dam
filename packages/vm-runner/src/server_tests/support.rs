@@ -276,6 +276,7 @@ impl Runtime for Fake {
             return Ok(None);
         };
         match fs::metadata(&image) {
+            Ok(found) if !found.is_dir() => Ok(Some(ImageTree::Gone)),
             Ok(_) => {
                 let Some((entry, digest)) = crate::cache::entry_of(&image, &self.image_dir)? else {
                     return Ok(Some(ImageTree::Whole(image)));

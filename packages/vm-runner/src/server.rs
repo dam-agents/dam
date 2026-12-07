@@ -1721,10 +1721,28 @@ impl Server {
         if spec.running {
             self.hold_images();
         }
-        // UNIT_BOUNDARY_DESCRIPTION: the tree the record boots is a question only for a spec the record already names. An image update resolves the image it asks for and reads no digest of the one it leaves, so a digest record that cannot be read or parsed cannot hold an update back. A machine's record is written before the spec it was asked for, so an update stopped between the two leaves a spec naming one image while the record boots another tree: that tree is not the pin, and booting it can clear the pin's kept root if the two declare different generations. What the wake reuses is what it can prove: the tree staged for the spec's own image, or this cache's entry of the digest that names that tree, whether or not the state kept that digest. A tree it can prove neither of is not booted, and neither is an entry whose launch record is gone: the wake says so and is retried, since naming either by its path would clear the kept root.
+        // UNIT_BOUNDARY_DESCRIPTION: a restart that keeps the image stops the old VM first, so a setting it revokes — an egress allowlist above all — is off the moment the owner gives it up, even when the image cannot be validated and the machine has to wait for the next attempt. A restart that replaces the image is the other way round: the new image is fetched and its launch read before the machine is touched, so a pull that fails leaves it running as it was.
         let names_it = applied
             .as_ref()
             .is_some_and(|applied| applied.image == spec.image);
+        let restarts = matches!(action, Action::Restart { .. });
+        if let Action::Restart { unhealthy: true } = action {
+            if let Some(entry) = locked(&self.machines).entries.get_mut(id) {
+                entry.restarts += 1;
+                entry.gave_up = Some(Instant::now());
+                let quiet = entry
+                    .health
+                    .quiet_since
+                    .and_then(|since| since.elapsed().ok());
+                tracing::warn!(machine = %id, restarts = entry.restarts, quiet_secs = quiet.map_or(0, |q| q.as_secs()), "guest stopped answering; restarting the machine");
+                self.bump(entry);
+            }
+            self.metrics.unhealthy_restart();
+        }
+        if restarts && names_it {
+            self.stop_machine(id)?;
+        }
+        // UNIT_BOUNDARY_DESCRIPTION: the tree the record boots is a question only for a spec the record already names. An image update resolves the image it asks for, and no digest of the one it leaves decides that image, so a digest record that cannot be parsed leaves the replacement to its own resolution. A machine's record is written before the spec it was asked for, so an update stopped between the two leaves a spec naming one image while the record boots another tree: that tree is not the pin, and booting it can clear the pin's kept root if the two declare different generations. What the wake reuses is what it can prove: the tree staged for the spec's own image, or this cache's entry of the digest that names that tree, whether or not the state kept that digest. A tree it can prove neither of is not booted, and neither is an entry whose launch record is gone: the wake says so and is retried, since naming either by its path would clear the kept root.
         let mut boot_digest: Option<String> = None;
         let image = if !names_it {
             let resolved = self.resolve(id, spec, auths)?;
@@ -1733,20 +1751,23 @@ impl Server {
         } else {
             let tree = self.runtime.image_path(id)?;
             let recorded = self.recorded_digest(id)?;
-            let entry = match tree.as_deref() {
-                Some(tree) => cache::entry_of(tree, &self.config.image_dir)?,
-                None => None,
-            };
-            let staged = self.stages_the_tree(tree.as_deref(), &spec.image);
             let names_pin =
                 self.names_the_pin(recorded.as_deref(), tree.as_deref(), &spec.image)?;
+            // UNIT_BOUNDARY_DESCRIPTION: the staged tree is the one with the launch record the runner boots it by beside it, so a bare `rootfs` link is no proof of anything and never overrides the cache entry the machine recorded.
+            let staged = self.stages_the_tree(tree.as_deref(), &spec.image);
+            let entry = match tree.as_deref() {
+                Some(tree) if names_pin && !staged => {
+                    cache::entry_of(tree, &self.config.image_dir)?
+                }
+                _ => None,
+            };
             if !names_pin {
                 // UNIT_BOUNDARY_DESCRIPTION: a spec naming a digest the machine did not record, or one this runner cannot key an entry by, is resolved again: its tree is not booted on a match of its path.
                 let resolved = self.resolve(id, spec, auths)?;
                 boot_digest = resolved.2.clone();
                 Some(resolved)
             } else if staged {
-                // UNIT_BOUNDARY_DESCRIPTION: the staged link proves which tree the machine boots, so a digest another image recorded beside it is stale: it is cleared and the tree is named by its path and inode, never by the cache entry its target is shaped like.
+                // UNIT_BOUNDARY_DESCRIPTION: the staged link and its launch record prove which tree the machine boots, so a digest another image recorded beside it is stale: it is cleared, and the tree is named by its own launch record — the root generation that declares, or its path and inode when it declares none — never by the cache entry its target is shaped like.
                 if recorded.is_some() {
                     self.record_digest(id, None)?;
                 }
@@ -1795,20 +1816,7 @@ impl Server {
             self.forwarder.publish(id, port)?;
         }
         self.serve_link(id, spec);
-        if let Action::Restart { unhealthy } = action {
-            if unhealthy {
-                if let Some(entry) = locked(&self.machines).entries.get_mut(id) {
-                    entry.restarts += 1;
-                    entry.gave_up = Some(Instant::now());
-                    let quiet = entry
-                        .health
-                        .quiet_since
-                        .and_then(|since| since.elapsed().ok());
-                    tracing::warn!(machine = %id, restarts = entry.restarts, quiet_secs = quiet.map_or(0, |q| q.as_secs()), "guest stopped answering; restarting the machine");
-                    self.bump(entry);
-                }
-                self.metrics.unhealthy_restart();
-            }
+        if restarts && !names_it {
             self.stop_machine(id)?;
         }
         if let Some((_, _, digest)) = &image {
@@ -1891,15 +1899,20 @@ impl Server {
         Ok(cache::entry_of(tree, &self.config.image_dir)?.is_some())
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether a tree is the one staged for the image a spec names, compared as the paths resolve: smolvm records the tree it resolved, and a staged `rootfs` is often a link. It is the only positive evidence that a machine boots a staged tree.
+    // UNIT_BOUNDARY_DESCRIPTION: whether a tree is the one staged for the image a spec names: the staged tree carries the launch record a start boots it by, its `rootfs` resolves to that tree, and that tree is a directory. Compared as the paths resolve, since smolvm records the tree it resolved and a staged `rootfs` is often a link. It is the only positive evidence that a machine boots a staged tree.
     fn stages_the_tree(&self, tree: Option<&Path>, image: &str) -> bool {
         let Some(tree) = tree else {
             return false;
         };
-        let staged = cache::staged_path(&self.config.image_dir, image).join(ROOTFS_DIR);
+        let staged = cache::staged_path(&self.config.image_dir, image);
+        if read_launch(&staged).ok().flatten().is_none() {
+            return false;
+        }
         staged
+            .join(ROOTFS_DIR)
             .canonicalize()
             .is_ok_and(|staged| tree.canonicalize().is_ok_and(|tree| tree == staged))
+            && std::fs::metadata(tree).is_ok_and(|found| found.is_dir())
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: what a machine of this spec boots: the tree an install with no registry staged for the reference, or else the tree the image cache resolves it to, with the launch recorded beside it. If the node's cache service cannot be reached, a reference one of this runner's own machines already boots still boots the tree that machine holds: it is only read, and it was checked for this owner when that machine got it. Anything else the cache cannot serve is refused as the cache's fault or the image's, whichever it is, and never booted straight from the registry. The machine stops waiting for the cache once its token is cancelled; the fetch itself is the cache's, may serve other machines of the image, and runs on to its own end.
@@ -2438,7 +2451,7 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: the digest a machine recorded, or nothing when it recorded none. A record that cannot be read, or that names no digest, is an error: reading it as nothing would make a machine that boots a cache entry look like one that boots a staged tree, and its start would then name the entry by its path instead of the generation it declares.
+    // UNIT_BOUNDARY_DESCRIPTION: the digest a machine recorded, or nothing when it recorded none. A record that cannot be read, or that names no digest, is an error: reading it as nothing would make a machine that boots a cache entry look like one that boots a staged tree, so the entry's launch record would not be required of its start, and the tree could be booted under whatever name a path yields rather than the generation it declares.
     fn recorded_digest(&self, id: &str) -> anyhow::Result<Option<String>> {
         let Some(dir) = machine_dir(&self.config.state_dir, id) else {
             return Ok(None);

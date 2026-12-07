@@ -1564,7 +1564,20 @@ mod tests {
         }
     }
 
-    // TEST_SCENARIO: only a tree under the cache root is the cache's entry, and no file or directory name says otherwise. A machine can boot a staged tree beside a build tool's own `origin.json`, under a directory named like an entry, outside the cache root: it is whole, and it is named by its path and inode as any staged tree is.
+    // UNIT_BOUNDARY_DESCRIPTION: the line a staged tree that declares no root generation is named by, worked out from the filesystem here rather than from the function under test: its image, and the inode and mtime of the tree a start maps it to.
+    fn staged_marker(image: &str) -> String {
+        use std::os::unix::fs::MetadataExt;
+        let tree = Path::new(image.trim_start_matches("local-dir:"));
+        let found = fs::metadata(tree).unwrap();
+        format!(
+            "{image} {} {}.{:09}\n",
+            found.ino(),
+            found.mtime(),
+            found.mtime_nsec()
+        )
+    }
+
+    // TEST_SCENARIO: only a tree under the cache root is the cache's entry, and no file or directory name says otherwise. A machine can boot a staged tree beside a build tool's own `origin.json`, under a directory named like an entry, outside the cache root: it is whole, and it is named by its own launch record — the root generation it declares, or its path and inode when it declares none.
     #[test]
     fn a_staged_tree_under_a_digests_name_is_named_as_before() {
         let home = Home::new("digest-shaped-staged");
@@ -1596,12 +1609,12 @@ mod tests {
         let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
-            format!("{}\n", image_identity(&image, None).unwrap()),
+            staged_marker(&image),
             "a staged tree is named by its path and inode, whatever the directory above it is called"
         );
     }
 
-    // TEST_SCENARIO: a staged tree can stage a `rootfs` that links to a digest-shaped target, and smolvm records the target's canonical path. The machine recorded no digest, so that tree is not a cache entry and owes no launch record beside the target: it is named by that path and its inode, as any staged tree is, and the start is not refused for a record no cache wrote there.
+    // TEST_SCENARIO: a staged tree can stage a `rootfs` that links to a digest-shaped target, and smolvm records the target's canonical path. The machine recorded no digest, so that tree is not a cache entry and owes no launch record beside the target: it is named by its own launch record, and the start is not refused for a record no cache wrote there.
     #[test]
     fn a_staged_tree_linking_to_a_digests_name_is_named_as_before() {
         let home = Home::new("staged-link");
@@ -1634,8 +1647,8 @@ mod tests {
         let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
-            format!("{}\n", image_identity(&image, None).unwrap()),
-            "a staged tree whose target is digest-shaped is named by that path and its inode"
+            staged_marker(&image),
+            "a staged tree whose target is digest-shaped is named by its launch record, not by the cache entry its target is shaped like"
         );
     }
 
