@@ -14,7 +14,8 @@ import { createSentryApi } from "../../apps/sentry-api/app.js";
 import { sentryToolRulesOf } from "../../modules/connections/compose.js";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
-import { UNNAMED_TOOLS_REASON } from "../../modules/connections/infrastructure/tool-rule-rows.js";
+const UNNAMED_READ = "Not named by this agent's description: allowed.";
+const UNNAMED_OTHER = "Not named by this agent's description: asked once.";
 import {
   fakeMcpToolLister,
   serviceHarness,
@@ -174,7 +175,7 @@ describe("the Sentry API's tool rules", () => {
     ).toBe(false);
   });
 
-  // TEST_SCENARIO: the onboarding writes four rules on a new grant, whose starting access is stored as the owner's rows. They land as rules from the description, with its words, beside the tool access; both group rules, still the starting access, become Ask once from the description; the API's read shows the rules with their origin; and the security log names the write.
+  // TEST_SCENARIO: the onboarding writes four rules on a new grant, whose starting access is stored as the owner's rows. They land as rules from the description, with its words, beside the tool access; both group rules, still the starting access, become the description's: Allow for the read tools, Ask once for every other tool; the API's read shows the rules with their origin; and the security log names the write.
   it("writes rules from the description", async () => {
     const log = vi.spyOn(securityLogModule, "securityLog");
     const w = await world();
@@ -194,7 +195,7 @@ describe("the Sentry API's tool rules", () => {
 
     const grant = await w.grant();
     expect(grant.toolAccess).toMatchObject({
-      read: "ask_once",
+      read: "allow",
       write: "ask_once",
       overrides: { issue_read: "allow", add_issue_comment: "block" },
       operations: { issue_write: { label: "allow", close: "block" } },
@@ -209,7 +210,12 @@ describe("the Sentry API's tool rules", () => {
         expect.objectContaining({
           rule: { group: "write" },
           origin: "description",
-          reason: UNNAMED_TOOLS_REASON,
+          reason: UNNAMED_OTHER,
+        }),
+        expect.objectContaining({
+          rule: { group: "read" },
+          origin: "description",
+          reason: UNNAMED_READ,
         }),
       ]),
     );
@@ -422,8 +428,8 @@ describe("the Sentry API's tool rules", () => {
 });
 
 describe("the group rules a write from the description sets", () => {
-  // TEST_SCENARIO: a grant with no rule of its own on an allow-all Connection, as after its tool mode was set. The first write sets both group rules to Ask once, from the description, with the short reason, beside the four rules it names.
-  it("sets both groups to Ask once on an allow-all Connection", async () => {
+  // TEST_SCENARIO: a grant with no rule of its own on an allow-all Connection, as after its tool mode was set. The first write sets the read tools to Allow and every other tool to Ask once, from the description, each with its short reason, beside the four rules it names.
+  it("allows the read tools and asks once for the others on an allow-all Connection", async () => {
     const w = await world();
     await w.h.svc.setToolMode({ id: w.id, mode: "allow-all" });
     expect((await w.grant()).toolOrigins ?? []).toEqual([]);
@@ -431,15 +437,18 @@ describe("the group rules a write from the description sets", () => {
     expect(await res.json()).toMatchObject({ written: 6, filled: true });
     const grant = await w.grant();
     expect(grant.toolAccess).toMatchObject({
-      read: "ask_once",
+      read: "allow",
       write: "ask_once",
     });
-    for (const group of ["read", "write"] as const)
+    for (const [group, reason] of [
+      ["read", UNNAMED_READ],
+      ["write", UNNAMED_OTHER],
+    ] as const)
       expect(
         grant.toolOrigins?.find(
           (o) => "group" in o.rule && o.rule.group === group,
         ),
-      ).toMatchObject({ origin: "description", reason: UNNAMED_TOOLS_REASON });
+      ).toMatchObject({ origin: "description", reason });
   });
 
   // TEST_SCENARIO: the owner set the read tools to Ask always and every other tool to Block, both other than the grant's starting access (Allow and Ask always); the description's write keeps both group rules the owner's, and writes only the rules it names.
@@ -462,7 +471,7 @@ describe("the group rules a write from the description sets", () => {
     ]);
   });
 
-  // TEST_SCENARIO: a read-only Connection blocks every tool that does not read. The description's group rule for those tools stays Block, never looser than the Connection, and the read tools ask once; a tool the server adds later stays blocked.
+  // TEST_SCENARIO: a read-only Connection blocks every tool that does not read. The description's group rule for those tools stays Block, never looser than the Connection, and the read tools are allowed; a tool the server adds later stays blocked.
   it("keeps a read-only Connection's write tools blocked", async () => {
     for (const regrant of [false, true]) {
       const w = await world();
@@ -473,7 +482,7 @@ describe("the group rules a write from the description sets", () => {
       }
       await w.put({ rules: DESCRIBED });
       expect((await w.grant()).toolAccess).toMatchObject({
-        read: "ask_once",
+        read: "allow",
         write: "block",
       });
     }

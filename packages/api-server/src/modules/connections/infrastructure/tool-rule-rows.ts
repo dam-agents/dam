@@ -280,17 +280,24 @@ export function effectiveModeOf(
 const groupOfRow = (group: "read" | "other"): "read" | "write" =>
   group === "read" ? "read" : "write";
 
-/* UNIT_BOUNDARY_DESCRIPTION: the reason of the two group rules a write from the description sets, so a tool the description does not name, or one the server adds later, asks once. */
-export const UNNAMED_TOOLS_REASON =
-  "Not named by this agent's description: asked once.";
+/* UNIT_BOUNDARY_DESCRIPTION: the reason of a group rule a write from the description sets, by its mode, for a tool the description does not name, or one the server adds later: "Not named by this agent's description: allowed.", "… asked once." or "… blocked.". */
+export function unnamedToolsReason(mode: ToolRuleMode): string {
+  const then = {
+    allow: "allowed",
+    ask_always: "asked every time",
+    ask_once: "asked once",
+    block: "blocked",
+  }[mode];
+  return `Not named by this agent's description: ${then}.`;
+}
 
-/* UNIT_BOUNDARY_DESCRIPTION: the group rules a write from the description sets, and the group rules it may replace: `groups` is what it writes for the read tools and every other tool (Ask once, or stricter where the Connection's own tool mode is), and `starting` the grant's starting access, which a person's group rule that still equals it is taken to be, so the description replaces it. */
+/* UNIT_BOUNDARY_DESCRIPTION: the group rules a write from the description sets, and the group rules it may replace: `groups` is what it writes for the read tools (Allow) and every other tool (Ask once, or Block where the Connection's own tool mode blocks them), and `starting` the grant's starting access, which a person's group rule that still equals it is taken to be, so the description replaces it. */
 export interface DescriptionGroups {
   readonly groups: { readonly read: ToolRule; readonly write: ToolRule };
   readonly starting: { readonly read: ToolRule; readonly write: ToolRule };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. Beside the description's rules of tools and operations, both group rules, the read tools and every other tool, come from the description as `groups` gives them, so a tool the description does not name asks once, or is blocked where the Connection blocks it. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins; the one exception is a person's group rule that still equals the grant's starting access, which the description replaces. Only skipped rules of a tool or an operation are listed, and each such person's rule notes the description's rule of its scope (`noted`), or forgets it where the description no longer names one, so the owner can reset to it. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
+/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. Beside the description's rules of tools and operations, both group rules, the read tools and every other tool, come from the description as `groups` gives them, so a read tool the description does not name is allowed, and any other asks once, or is blocked where the Connection blocks it. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins; the one exception is a person's group rule that still equals the grant's starting access, which the description replaces. Only skipped rules of a tool or an operation are listed, and each such person's rule notes the description's rule of its scope (`noted`), or forgets it where the description no longer names one, so the owner can reset to it. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
 export function descriptionRewriteOf<
   R extends ToolRuleRow & {
     readonly id: string;
@@ -325,7 +332,9 @@ export function descriptionRewriteOf<
         tool: null,
         operation: null,
         mode: MODE_OF_RULE[defaults.groups[groupOfRow(toolGroup)]],
-        reason: UNNAMED_TOOLS_REASON,
+        reason: unnamedToolsReason(
+          MODE_OF_RULE[defaults.groups[groupOfRow(toolGroup)]],
+        ),
       }),
     ),
     ...rules.map((rule): ToolRuleRow & { readonly reason: string } => ({
@@ -357,7 +366,12 @@ export function descriptionRewriteOf<
   });
   const described = stored.filter(takes);
   const kept = (row: ToolRuleRow) =>
-    described.find((old) => sameScope(old, row) && old.mode === row.mode);
+    described.find(
+      (old) =>
+        old.origin === "description" &&
+        sameScope(old, row) &&
+        old.mode === row.mode,
+    );
   const reworded: { row: R; reason: string }[] = [];
   let unchanged = 0;
   const keptIds = new Set<string>();
